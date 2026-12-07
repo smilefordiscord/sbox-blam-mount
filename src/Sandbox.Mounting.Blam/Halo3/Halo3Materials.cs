@@ -248,7 +248,10 @@ static partial class Halo3Materials
 		if ( material is null )
 			return null;
 		if ( blend >= 0 )
+		{
 			material.SetFeature( "F_BLEND_MODE", blend );
+			material.SetFeature( "F_TRANSLUCENT", 1 );
+		}
 
 		SetDefaults( material, StandardSlots );
 		foreach ( var texture in tag.Textures )
@@ -400,6 +403,7 @@ static partial class Halo3Materials
 		if ( material is null )
 			return null;
 		material.SetFeature( "F_BLEND_MODE", 4 );
+		material.SetFeature( "F_TRANSLUCENT", 1 );
 		SetDefaults( material, StandardSlots );
 		material.Set( "g_flWorldScale", Halo3Mount.WorldScale );
 

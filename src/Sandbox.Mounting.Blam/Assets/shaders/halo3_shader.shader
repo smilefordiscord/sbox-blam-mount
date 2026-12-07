@@ -26,6 +26,10 @@ FEATURES
 	// Decorators (and anything else seen from both sides): no back face culling.
 	Feature( F_TWO_SIDED, 0..1, "Rendering" );
 
+	// Borealis reads only features from a shader shipped as source: these tell it a material blends (a static combo must follow it) or clips, so it keeps the material out of its depth prepass or clips it there.
+	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
+
 	// halo3_shader_transparent.shader only: the render method's blend mode.
 	Feature( F_BLEND_MODE, 0..5( 0="Additive", 1="Alpha Blend", 2="Multiply", 3="Double Multiply", 4="Premultiplied Alpha", 5="Inverse Alpha Blend" ), "Blending" );
 }
@@ -326,6 +330,7 @@ PS
 
 	#if HALO3_TRANSPARENT
 		StaticCombo( S_BLEND_MODE, F_BLEND_MODE, Sys( ALL ) );
+		StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
 		RenderState( DepthWriteEnable, false );
 		RenderState( BlendEnable, true );
