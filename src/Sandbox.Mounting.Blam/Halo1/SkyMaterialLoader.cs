@@ -20,12 +20,11 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// an editor that was still starting up.
 ///
 /// The layers draw in Halo's order (region order: b30's 00.sky, 14.threshold, ..., 31.clouds,
-/// 40.fog band). s&amp;box sorts translucent objects by the distance from the camera to their bounds
-/// (farthest first) and doesn't promise to keep a model's meshes in order, and with every layer
-/// around the camera they tied, broken by render world slots, which other objects being removed
-/// reshuffle: b30's dome came out over the ring and clouds on some loads. So each face gets its
-/// own copy of every layer, as its own object, bounded by a box straight ahead of that face's
-/// camera that starts nearer for each later layer. Their distances then put them in order.
+/// 40.fog band). s&amp;box's translucent sort can't be relied on for that: with every layer around
+/// the camera the order changed from frame to frame, even with per-layer bounds at different
+/// distances (death island's dome came out over its planet, ring and clouds on some faces only).
+/// So each layer is drawn by its own camera, one after another, into the same float target
+/// without clearing it in between, as Halo draws them.
 /// </remarks>
 sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 {
@@ -74,25 +73,19 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 			return material;
 
 		var gbxModel = new GbxModelTag( cache, sky.Model );
-		var regions = Enumerable.Range( 0, gbxModel.Regions.Count ).ToList();
-		var layers = new List<Model>[Faces.Length];
+		var layers = new List<Model>();
 		// The sky's own copies of its textures (see RenderAtlas).
 		using ( MaterialTextures.PrivateCopies( cache ) )
 		{
-			for ( var face = 0; face < Faces.Length; face++ )
+			for ( var region = 0; region < gbxModel.Regions.Count; region++ )
 			{
-				layers[face] = new List<Model>();
-				for ( var i = 0; i < regions.Count; i++ )
-				{
-					var layer = GbxModelBuilder.Build( Host, $"{Path}/sky_{face}_{regions[i]}.vmdl", cache, gbxModel, scale: 1, collision: false,
-						region: regions[i], meshBounds: LayerBounds( Faces[face].Forward, regions.Count - i ) );
-					if ( layer is not null )
-						layers[face].Add( layer );
-				}
+				var layer = GbxModelBuilder.Build( Host, $"{Path}/sky_{region}.vmdl", cache, gbxModel, scale: 1, collision: false, region: region );
+				if ( layer is not null )
+					layers.Add( layer );
 			}
 		}
 
-		if ( layers[0].Count == 0 )
+		if ( layers.Count == 0 )
 			return material;
 
 		// This loads while a map's scene is being built, and rendering another scene in the
@@ -101,28 +94,7 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 		return material;
 	}
 
-	/// <summary>
-	/// Bounds straight ahead of a face's camera, starting <paramref name="rank"/> thousand units
-	/// out and covering everything it sees beyond that (see above).
-	/// </summary>
-	static BBox LayerBounds( Vector3 forward, int rank )
-	{
-		const float far = 10_000_000;
-		var near = rank * 1000f;
-		var mins = new Vector3( -far );
-		var maxs = new Vector3( far );
-		for ( var axis = 0; axis < 3; axis++ )
-		{
-			if ( forward[axis] > 0.5f )
-				mins[axis] = near;
-			else if ( forward[axis] < -0.5f )
-				maxs[axis] = -near;
-		}
-
-		return new BBox( mins, maxs );
-	}
-
-	async Task RenderLater( Material material, List<Model>[] layers, SkyTag sky )
+	async Task RenderLater( Material material, List<Model> layers, SkyTag sky )
 	{
 		// Wait for the next frame, by which time the scene build that loaded this has finished.
 		await GameTask.Yield();
@@ -158,36 +130,47 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 		catch { return false; }
 	}
 
-	/// <summary>
-	/// Renders the six faces into <paramref name="atlas"/>, returning each face's average color.
-	/// </summary>
-	static Vector3[] RenderFaces( Scene[] scenes, CameraComponent[] cameras, Bitmap bitmap, byte[] atlas )
+	// Renders the six faces into the atlas, returning each face's average color.
+	static async Task<Vector3[]> RenderFaces( Scene scene, CameraComponent[] cameras, Texture target, byte[] atlas )
 	{
 		var averages = new Vector3[Faces.Length];
 		for ( var face = 0; face < Faces.Length; face++ )
 		{
-			var camera = cameras[face];
-			using ( scenes[face].Push() )
-				Sandbox.Rendering.TextureStreaming.ExecuteWithDisabled( () => camera.RenderToBitmap( bitmap, false ) );
+			// A frame per layer, so each draws over the one before.
+			foreach ( var camera in cameras )
+			{
+				camera.WorldRotation = Rotation.LookAt( Faces[face].Forward, Faces[face].Up );
+				using ( scene.Push() )
+					Sandbox.Rendering.TextureStreaming.ExecuteWithDisabled( () => camera.RenderToTexture( target ) );
+				await GameTask.Yield();
+			}
 
+			using var bitmap = target.GetBitmap( 0 );
 			var pixels = bitmap.GetPixels();
 			var sum = Vector3.Zero;
 			for ( var y = 0; y < FaceSize; y++ )
 			for ( var x = 0; x < FaceSize; x++ )
 			{
 				var color = pixels[y * FaceSize + x];
+				var srgb = new Vector3( LinearToSrgb( color.r ), LinearToSrgb( color.g ), LinearToSrgb( color.b ) );
 				var i = ((y * FaceSize * 6) + face * FaceSize + x) * 4;
-				atlas[i] = ToByte( color.r );
-				atlas[i + 1] = ToByte( color.g );
-				atlas[i + 2] = ToByte( color.b );
+				atlas[i] = ToByte( srgb.x );
+				atlas[i + 1] = ToByte( srgb.y );
+				atlas[i + 2] = ToByte( srgb.z );
 				atlas[i + 3] = 255;
-				sum += new Vector3( color.r, color.g, color.b );
+				sum += srgb;
 			}
 
 			averages[face] = sum / (FaceSize * FaceSize);
 		}
 
 		return averages;
+	}
+
+	static float LinearToSrgb( float value )
+	{
+		value = Math.Clamp( value, 0, 1 );
+		return value <= 0.0031308f ? value * 12.92f : 1.055f * MathF.Pow( value, 1 / 2.4f ) - 0.055f;
 	}
 
 	static byte ToByte( float value ) => (byte)(Math.Clamp( value, 0, 1 ) * 255);
@@ -201,35 +184,37 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 	/// So it renders again a few frames later, until no face's average color changes any more
 	/// (the clouds scroll, so the pixels themselves never settle).
 	/// </remarks>
-	static async Task<Texture> RenderAtlas( List<Model>[] layers, SkyTag sky )
+	static async Task<Texture> RenderAtlas( List<Model> layers, SkyTag sky )
 	{
 		var atlas = new byte[FaceSize * 6 * FaceSize * 4];
 		var fog = (Vector3)sky.OutdoorFogColor;
 
-		// A scene per face, with that face's copy of the layers (see above).
-		var scenes = new Scene[Faces.Length];
-		var cameras = new CameraComponent[Faces.Length];
+		// A camera per layer that draws only that layer; the first clears to the fog color.
+		var scene = new Scene();
+		var cameras = new CameraComponent[layers.Count];
+		using var target = Texture.CreateRenderTarget().WithSize( FaceSize, FaceSize ).WithFormat( ImageFormat.RGBA16161616F ).Create();
 		try
 		{
-			for ( var face = 0; face < Faces.Length; face++ )
+			using ( scene.Push() )
 			{
-				scenes[face] = new Scene();
-				using ( scenes[face].Push() )
+				for ( var i = 0; i < layers.Count; i++ )
 				{
-					foreach ( var layer in layers[face] )
-						new GameObject( true, "sky layer" ).AddComponent<ModelRenderer>().Model = layer;
+					var tag = $"sky_layer_{i}";
+					var layer = new GameObject( true, "sky layer" );
+					layer.Tags.Add( tag );
+					layer.AddComponent<ModelRenderer>().Model = layers[i];
 
 					var camera = new GameObject( true, "camera" ).AddComponent<CameraComponent>();
+					camera.RenderTags.Add( tag );
+					camera.ClearFlags = i == 0 ? ClearFlags.Color | ClearFlags.Depth | ClearFlags.Stencil : ClearFlags.Depth | ClearFlags.Stencil;
 					camera.BackgroundColor = new Color( fog.x, fog.y, fog.z );
 					camera.FieldOfView = 90;
 					camera.ZNear = 1;
 					camera.ZFar = 100_000_000;
-					camera.WorldRotation = Rotation.LookAt( Faces[face].Forward, Faces[face].Up );
-					cameras[face] = camera;
+					cameras[i] = camera;
 				}
 			}
 
-			using var bitmap = new Bitmap( FaceSize, FaceSize );
 			Vector3[] previous = null;
 			for ( var pass = 0; pass < 8; pass++ )
 			{
@@ -239,7 +224,7 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 						await GameTask.Yield();
 				}
 
-				var averages = RenderFaces( scenes, cameras, bitmap, atlas );
+				var averages = await RenderFaces( scene, cameras, target, atlas );
 
 				if ( previous is not null && averages.Zip( previous ).All( p => (p.First - p.Second).Length < 0.002f ) )
 					break;
@@ -248,8 +233,7 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 		}
 		finally
 		{
-			foreach ( var scene in scenes )
-				scene?.Destroy();
+			scene.Destroy();
 		}
 
 		return Texture.Create( FaceSize * 6, FaceSize )

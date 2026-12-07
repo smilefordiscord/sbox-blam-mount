@@ -177,7 +177,9 @@ static class StructureBspBuilder
 				aggregate.Model = model;
 				aggregate.Fragments = fragments;
 				// The level's shadows are baked into its lightmaps; only objects cast into the sun's shadow map (Halo3SunLight).
+#pragma warning disable CS0618 // CastShadows is obsolete on newer engines but still the switch on older ones.
 				aggregate.CastShadows = false;
+#pragma warning restore CS0618
 			}
 		}
 
@@ -287,7 +289,9 @@ static class StructureBspBuilder
 				var aggregate = new GameObject( parent, true, $"{System.IO.Path.GetFileName( setTag.Path )} {part++}" ).AddComponent<AggregateRenderer>();
 				aggregate.Model = model;
 				aggregate.Fragments = infos;
+#pragma warning disable CS0618 // CastShadows is obsolete on newer engines but still the switch on older ones.
 				aggregate.CastShadows = false;
+#pragma warning restore CS0618
 			}
 		}
 
