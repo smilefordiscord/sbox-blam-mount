@@ -9,7 +9,7 @@ namespace Sandbox.Mounting.Blam;
 static class SourceVisibility
 {
 	// Bumped whenever what the maps hold changes, so old ones are built again.
-	const int Version = 3;
+	const int Version = 4;
 
 	// The object a scene's maps are listed under; its children are named after the maps, tagged with what each is for.
 	public const string MarkerName = "halo world visibility";
@@ -26,9 +26,16 @@ static class SourceVisibility
 		}
 	}
 
-	// The map path (maps/halo/<name>.vpk) of a level's visibility, building it first if this version of it isn't on disk yet; null if it can't be built.
+	// Borealis (s&box's renderer since December 2026) reads a map's visibility only for network culling, not to draw, so there it isn't built.
+	static bool Wanted => _wanted ??= !AppDomain.CurrentDomain.GetAssemblies().Any( a => a.GetName().Name == "Borealis.Backend" );
+	static bool? _wanted;
+
+	// The map path (maps/halo/<name>.vpk) of a level's visibility, building it first if this version of it isn't on disk yet; null if it can't be built or isn't wanted.
 	public static string Package( string name, string identity, Func<(byte[] Visibility, string Stats)> build, Sandbox.Diagnostics.Logger logger )
 	{
+		if ( !Wanted )
+			return null;
+
 		var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( System.Text.Encoding.UTF8.GetBytes( $"{Version}|{identity}" ) ) )[..8].ToLowerInvariant();
 		var file = $"{name}_{hash}";
 		var mapPath = $"maps/halo/{file}.vpk";

@@ -116,7 +116,8 @@ public sealed class VoxelVisibilityBuilder
 		builder.Node( 0, lo, size );
 
 		var total = clusterCount + 1;
-		var rowBytes = (total + 31) / 32 * 4;
+		// The sky and sun clusters come last and count toward the base cluster count; s&box rejects a map whose rows can't hold them.
+		var rowBytes = (total + 2 + 31) / 32 * 4;
 		var rows = new byte[(total + 2) * rowBytes];
 		void Set( int row, int cluster ) => rows[row * rowBytes + (cluster >> 3)] |= (byte)(1 << (cluster & 7));
 		for ( var c = 0; c < total; c++ )
@@ -140,7 +141,7 @@ public sealed class VoxelVisibilityBuilder
 		var w = new BinaryWriter( block );
 		var data = new Kv3Object
 		{
-			{ "m_nBaseClusterCount", (uint)total },
+			{ "m_nBaseClusterCount", (uint)(total + 2) },
 			{ "m_nPVSBytesPerCluster", (uint)rowBytes },
 			{ "m_vMinBounds", new List<object> { lo.X, lo.Y, lo.Z } },
 			{ "m_vMaxBounds", new List<object> { lo.X + size, lo.Y + size, lo.Z + size } },
