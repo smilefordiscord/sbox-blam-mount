@@ -121,6 +121,10 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			() => (global::Blam.Halo2.WorldVisibility.Build( bsps.Select( b => b.Bsp ).ToList(), Halo2Mount.WorldScale, out var stats ), stats), Host.Logger );
 	}
 
+	public override string Title => MccMaps.Halo2.Title( mapPath );
+
+	protected override Texture GetThumbnail() => MccMaps.Halo2.Picture( mapPath );
+
 	protected override void BuildScene()
 	{
 		var cache = Host.GetCache( mapPath );

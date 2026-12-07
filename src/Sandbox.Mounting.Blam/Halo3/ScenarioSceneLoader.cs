@@ -20,6 +20,10 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : SceneLoad
 			Kept.Clear();
 	}
 
+	public override string Title => sky ? null : MccMaps.Halo3.Title( mapPath );
+
+	protected override Texture GetThumbnail() => sky ? null : MccMaps.Halo3.Picture( mapPath );
+
 	// A map's scene loads its sky scene first: the 3D skybox it builds (ScenarioObjectsBuilder.BuildSky) can only refer to a loaded scene file.
 	protected override async Task<object> LoadAsync()
 	{

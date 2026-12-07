@@ -587,8 +587,10 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	/// </summary>
 	static string BreakableTag( int breakable ) => $"breakable_{breakable}";
 
+	public override string Title => MccMaps.Halo1.Title( mapPath );
+
 	/// <summary>
-	/// The map's thumbnail, rendered on the user's machine by s&amp;box's <c>mount_generatethumbs haloce</c>.
+	/// The map's thumbnail: MCC's own picture of it, else one rendered on the user's machine by s&amp;box's <c>mount_generatethumbs haloce</c>.
 	/// That writes to <c>mount/haloce/assets/thumbs/haloce/</c>, a folder named after the mount's
 	/// ident, but s&amp;box looks for thumbnails in the folder of the mount's DLL, which is
 	/// <c>mount/blam/</c>. Read them from where they're written; when there's none there, s&amp;box
@@ -596,6 +598,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	/// </summary>
 	protected override Texture GetThumbnail()
 	{
+		if ( MccMaps.Halo1.Picture( mapPath ) is { } picture )
+			return picture;
+
 		// s&box's working directory is its install folder, where mount_generatethumbs writes.
 		var ident = base.Host.Ident;
 		var path = System.IO.Path.Combine( Environment.CurrentDirectory, "mount", ident, "assets", "thumbs", ident, System.IO.Path.ChangeExtension( RelativePath, ".png" ) );
