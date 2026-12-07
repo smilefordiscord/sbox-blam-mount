@@ -217,6 +217,8 @@ static class DecalModels
 			{
 				material = Material.Create( $"{baseName}/decorators/{Halo2Mount.ResourcePath( shaderTag.Path )}.vmat", DecoratorShaderPath );
 				material?.Set( "g_tMap", texture );
+				// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
+				material?.SetFeature( "F_ALPHA_TEST", 1 );
 			}
 
 			return materials[shaderTag] = material;

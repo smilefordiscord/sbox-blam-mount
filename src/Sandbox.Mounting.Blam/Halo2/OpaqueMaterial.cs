@@ -177,6 +177,8 @@ static class OpaqueMaterial
 		}
 
 		material.Set( "g_flAlphaTest", (float)setup.AlphaTest );
+		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
+		material.SetFeature( "F_ALPHA_TEST", setup.AlphaTest != 0 ? 1 : 0 );
 		material.Set( "g_flAlphaTestBump", setup.AlphaTestBump ? 1f : 0f );
 
 		// Self-illumination. Three channel glows keep each channel's intensity in one byte of its constant (red's

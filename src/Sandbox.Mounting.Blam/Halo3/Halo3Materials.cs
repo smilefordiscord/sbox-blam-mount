@@ -260,6 +260,8 @@ static partial class Halo3Materials
 		material.Set( "g_flAlbedoMode", (float)AlbedoMode( tag.Option( "albedo" ) ) );
 		material.Set( "g_flBumpMode", (float)BumpMode( tag.Option( "bump_mapping" ) ) );
 		material.Set( "g_flAlphaTest", tag.Option( "alpha_test" ) is null or "none" ? 0f : 1f );
+		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
+		material.SetFeature( "F_ALPHA_TEST", tag.Option( "alpha_test" ) is null or "none" ? 0 : 1 );
 		material.Set( "g_flSpecularMaskMode", (float)SpecularMaskMode( tag.Option( "specular_mask" ) ) );
 		material.Set( "g_flMaterialModel", (float)MaterialModel( tag ) );
 		material.Set( "g_flEnvMode", (float)EnvMode( tag.Option( "environment_mapping" ) ) );
@@ -384,6 +386,7 @@ static partial class Halo3Materials
 			SetTexture( material, "AlphaTestMap", texture, null );
 			// 2: a decorator's alpha test, against 0.3 as MCC's (halo3_shader).
 			material.Set( "g_flAlphaTest", 2f );
+			material.SetFeature( "F_ALPHA_TEST", 1 );
 		}
 		var shading = dctr.Data.U8( 0x31 );
 		material.Set( "g_flMaterialModel", shading is 2 or 5 ? 0f : 4f );

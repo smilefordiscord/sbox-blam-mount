@@ -40,6 +40,8 @@ static class EnvironmentMaterial
 		material.Set( "g_flDetailFunction", (float)shader.DetailMapFunction );
 		material.Set( "g_flMicroDetailFunction", (float)shader.MicroDetailMapFunction );
 		material.Set( "g_flAlphaTested", shader.Flags.HasFlag( EnvironmentShaderFlags.AlphaTested ) ? 1f : 0f );
+		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
+		material.SetFeature( "F_ALPHA_TEST", shader.Flags.HasFlag( EnvironmentShaderFlags.AlphaTested ) ? 1 : 0 );
 		material.Set( "g_flHasLightmap", lightmap is null ? 0f : 1f );
 		material.Set( "g_flObjectLit", onObject ? 1f : 0f );
 		if ( onObject )

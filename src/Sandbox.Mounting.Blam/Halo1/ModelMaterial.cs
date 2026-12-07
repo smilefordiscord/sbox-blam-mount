@@ -56,6 +56,8 @@ static class ModelMaterial
 		material.Set( "g_vDetailScale", new Vector2( shader.DetailMapScale, shader.DetailMapScale * shader.DetailMapVScale ) );
 		material.Set( "g_flDetailFunction", (float)shader.DetailFunction );
 		material.Set( "g_flAlphaTested", shader.IsAlphaTested ? 1f : 0f );
+		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
+		material.SetFeature( "F_ALPHA_TEST", shader.IsAlphaTested ? 1 : 0 );
 		material.SetFeature( "F_TWO_SIDED", shader.Flags.HasFlag( ModelShaderFlags.TwoSided ) ? 1 : 0 );
 		material.Set( "g_flTwoSidedNearDistance", shader.Flags.HasFlag( ModelShaderFlags.DisableTwoSidedCulling ) ? 8 * HaloCeMount.WorldScale : 0f );
 		material.Set( "g_flTranslucency", shader.Translucency );
