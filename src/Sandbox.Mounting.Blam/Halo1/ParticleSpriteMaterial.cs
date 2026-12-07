@@ -30,7 +30,7 @@ static class ParticleSpriteMaterial
 	/// mirroring; null for a particle system state, which has none.</param>
 	public static Material Create( HaloCeMount host, string name, FramebufferBlendFunction blend, bool nonlinearTint, TagEntry zmap, float zspriteRadiusScale, ParticleTag part = null )
 	{
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

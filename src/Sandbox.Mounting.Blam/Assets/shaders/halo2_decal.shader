@@ -27,6 +27,9 @@ HEADER
 FEATURES
 {
 	#include "common/features.hlsl"
+
+	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
+	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 	Feature( F_DECAL_MODE, 0..4( 0="Alpha Blend", 1="Double Multiply", 2="Multiply", 3="Max", 4="Add" ), "Blending" );
 }
 
@@ -79,6 +82,8 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+
+	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
 	StaticCombo( S_DECAL_MODE, F_DECAL_MODE, Sys( ALL ) );
 

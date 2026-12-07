@@ -27,7 +27,7 @@ static class ActiveCamouflageMaterial
 
 	public static Material Create( HaloCeMount host, string name, CacheFile cache )
 	{
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

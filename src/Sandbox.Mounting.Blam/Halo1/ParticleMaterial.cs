@@ -73,7 +73,7 @@ static class ParticleMaterial
 	/// </summary>
 	public static Material Create( HaloCeMount host, string name, CacheFile cache, TagEntry bitmap, int sequence, FramebufferBlendFunction blend, ParticleRenderMode orientation, bool weather )
 	{
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

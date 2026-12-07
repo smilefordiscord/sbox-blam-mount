@@ -118,7 +118,7 @@ static class Halo3FlareBuilder
 		var builder = Model.Builder.WithName( name );
 		foreach ( var ((bitmapPath, index), (vertices, bounds)) in meshes )
 		{
-			var material = Material.Create( $"{name}/{Halo3Mount.ResourcePath( bitmapPath )}_{index}.vmat", ShaderPath );
+			var material = Material.Create( $"{name}/{Halo3Mount.ResourcePath( bitmapPath )}_{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 				continue;
 			material.Set( "g_tFlare", Texture.Load( Halo3Mount.TexturePath( bitmapPath, index ) ) is { IsError: false } map ? map : Texture.White );

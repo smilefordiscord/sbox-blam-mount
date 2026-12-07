@@ -30,7 +30,7 @@ static class TransparentMaterial
 	public static Material Create( HaloCeMount host, string name, CacheFile cache, TagEntry shaderTag, bool onObject = true, int permutation = 0 )
 	{
 		var shader = new ShaderTransparentTag( cache, shaderTag );
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 
@@ -125,7 +125,7 @@ static class TransparentMaterial
 	/// </summary>
 	public static Material CreateDecal( HaloCeMount host, string name, CacheFile cache, DecalTag decal, int bitmapIndex )
 	{
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

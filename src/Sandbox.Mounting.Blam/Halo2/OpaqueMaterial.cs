@@ -84,6 +84,8 @@ static class OpaqueMaterial
 		float? randomConstant = null, bool named = false, bool camouflaged = false, IReadOnlyList<string> functions = null )
 	{
 		var material = Material.Create( name, camouflaged ? CamoShaderPath : ShaderPath, anonymous: !named );
+		if ( camouflaged )
+			material.AsTranslucent();
 		if ( material is null )
 			return null;
 

@@ -432,7 +432,7 @@ sealed partial class HaloParticleWorld
 
 		Material Make( string name, int mode )
 		{
-			var material = Material.Create( name, ParticleSpriteMaterial.ShaderPath );
+			var material = Material.Create( name, ParticleSpriteMaterial.ShaderPath ).AsTranslucent();
 			material?.SetFeature( "F_BLEND_MODE", mode );
 			material?.SetFeature( "F_ZSPRITE", 0 );
 			return material;

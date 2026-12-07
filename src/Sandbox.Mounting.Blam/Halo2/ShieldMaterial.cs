@@ -38,7 +38,7 @@ static class ShieldMaterial
 		if ( !ShieldCurves.IsShield( shader ) )
 			return null;
 
-		var material = Material.Create( name, ShaderPath, anonymous: !named );
+		var material = Material.Create( name, ShaderPath, anonymous: !named ).AsTranslucent();
 		if ( material is null )
 			return null;
 

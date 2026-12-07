@@ -426,7 +426,7 @@ static class GbxModelBuilder
 				var skin = SkinMaps( shader );
 				var materialName = $"{_name}/{shader.Path.Replace( '\\', '/' )}{(permutation > 0 ? $"_perm{permutation}" : "")}{(GlassPass > 0 ? $"_pass{GlassPass}" : "")}.vmat";
 				material = _parts == Parts.DepthPrepass
-					? _prepassMaterial ??= Material.Create( $"{_name}/depth_prepass.vmat", ObjectSelfOcclusion.PrepassShaderPath )
+					? _prepassMaterial ??= Material.Create( $"{_name}/depth_prepass.vmat", ObjectSelfOcclusion.PrepassShaderPath ).AsTranslucent()
 					: GlassPass > 0
 					? GlassWaterMaterial.CreateGlass( _host, materialName, _cache, shader, null, GlassPass )
 					: skin is not null

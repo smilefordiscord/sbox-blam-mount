@@ -95,7 +95,7 @@ static class LightVolumeModels
 		{
 			index++;
 			var count = Math.Clamp( volume.SpriteCount, 1, MaximumSprites );
-			var material = Material.Create( $"{name}/volume{index}.vmat", ShaderPath );
+			var material = Material.Create( $"{name}/volume{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 			{
 				Halo2Mount.Current?.Logger.Warning( $"{name}: couldn't create its material" );

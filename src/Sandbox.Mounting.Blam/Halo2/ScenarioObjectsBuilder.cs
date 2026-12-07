@@ -496,6 +496,13 @@ static class ScenarioObjectsBuilder
 		}
 	}
 
+	// Borealis sorts translucent meshes by their own bounds (the camera is inside all of the sky's), not the ones SceneUpkeep sets, so as translucents the layers swap order from frame to frame; in its opaque pass they at least hold still.
+	static void KeepOutOfTranslucentSort( Model model )
+	{
+		foreach ( var material in model.Materials )
+			material?.SetFeature( "F_TRANSLUCENT", 0 );
+	}
+
 	/// <summary>
 	/// What Halo clears the frame to before the sky (its clear colour, or black for a sky without one) as the sky's
 	/// first layer: a box around the world in that colour, which halo2_transparent.shader draws at the far plane like
@@ -604,6 +611,7 @@ static class ScenarioObjectsBuilder
 				if ( model is null )
 					continue;
 
+				KeepOutOfTranslucentSort( model );
 				models.Add( model );
 				var go = new GameObject( root, true, $"sky layer {count++} ({mode.Regions[layer.Region].Name})" );
 				go.Tags.Add( SceneUpkeep.SkyLayerTag );

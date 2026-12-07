@@ -160,7 +160,7 @@ static class LensFlareModels
 		var builder = Model.Builder.WithName( name );
 		foreach ( var ((bitmapPath, index), (vertices, bounds)) in meshes )
 		{
-			var material = Material.Create( $"{name}/{Halo2Mount.ResourcePath( bitmapPath )}_{index}.vmat", ShaderPath );
+			var material = Material.Create( $"{name}/{Halo2Mount.ResourcePath( bitmapPath )}_{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 				continue;
 

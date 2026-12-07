@@ -466,7 +466,7 @@ sealed partial class Halo2ParticleWorld
 		if ( _clampWhite is not null && _clampWhite.IsValid() )
 			return;
 
-		_clampWhite = Material.Create( "halo 2 particles clamp white", Halo2ParticleMaterialLoader.ShaderPath );
+		_clampWhite = Material.Create( "halo 2 particles clamp white", Halo2ParticleMaterialLoader.ShaderPath ).AsTranslucent();
 		_clampWhite?.SetFeature( "F_BLEND_MODE", 8 );
 		_clampWhite?.SetFeature( "F_ZSPRITE", 0 );
 	}

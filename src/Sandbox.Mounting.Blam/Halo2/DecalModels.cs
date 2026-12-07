@@ -184,7 +184,7 @@ static class DecalModels
 		if ( texture is null || texture.IsError )
 			return null;
 
-		var material = Material.Create( name, DecalShaderPath );
+		var material = Material.Create( name, DecalShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

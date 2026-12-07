@@ -16,6 +16,9 @@ HEADER
 FEATURES
 {
 	#include "common/features.hlsl"
+
+	// Borealis reads only features from a shader shipped as source: this tells it a material clips, so its depth prepass clips it too.
+	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 }
 
 MODES

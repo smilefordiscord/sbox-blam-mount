@@ -25,7 +25,7 @@ static class ContrailMaterial
 	public static Material Create( HaloCeMount host, string name, CacheFile cache, TagEntry tag )
 	{
 		var contrail = new ContrailTag( cache, tag );
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

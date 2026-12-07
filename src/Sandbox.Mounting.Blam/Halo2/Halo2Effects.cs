@@ -186,7 +186,7 @@ sealed class Halo2ParticleMaterialLoader( string mapPath, uint tagId ) : Halo2Lo
 		if ( Halo2Effects.Look( particle ) is not { } look )
 			return null;
 
-		var material = Material.Create( Path, ShaderPath );
+		var material = Material.Create( Path, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

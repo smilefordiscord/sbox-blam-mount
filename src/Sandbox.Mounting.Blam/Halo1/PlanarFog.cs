@@ -320,7 +320,7 @@ static class PlanarFog
 	/// <param name="screen">The screen layers' draw rather than the fog's.</param>
 	static Model BuildModel( CacheFile cache, string name, Volume volume, Level level, bool screen )
 	{
-		var material = Material.Create( $"{name}.vmat", ShaderPath );
+		var material = Material.Create( $"{name}.vmat", ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

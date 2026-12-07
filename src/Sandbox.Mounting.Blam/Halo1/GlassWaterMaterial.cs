@@ -14,7 +14,7 @@ static class GlassWaterMaterial
 	public static Material CreateWater( HaloCeMount host, string name, CacheFile cache, TagEntry shaderTag )
 	{
 		var water = new ShaderWaterTag( cache, shaderTag );
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 
@@ -71,7 +71,7 @@ static class GlassWaterMaterial
 	public static Material CreateGlass( HaloCeMount host, string name, CacheFile cache, TagEntry shaderTag, Texture lightmap, int pass = 0 )
 	{
 		var glass = new ShaderGlassTag( cache, shaderTag );
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

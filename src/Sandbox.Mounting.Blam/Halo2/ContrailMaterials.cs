@@ -27,7 +27,7 @@ sealed class ContrailMaterialLoader( string mapPath, uint tagId ) : Halo2Loader
 		if ( !contrail.HasClassicBlend )
 			return null;
 
-		var material = Material.Create( Path, Halo1.ContrailMaterial.ShaderPath );
+		var material = Material.Create( Path, Halo1.ContrailMaterial.ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

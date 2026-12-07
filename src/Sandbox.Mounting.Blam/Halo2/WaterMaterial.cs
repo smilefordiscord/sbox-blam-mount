@@ -84,7 +84,7 @@ static class WaterMaterial
 		if ( pass is null )
 			return null;
 
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

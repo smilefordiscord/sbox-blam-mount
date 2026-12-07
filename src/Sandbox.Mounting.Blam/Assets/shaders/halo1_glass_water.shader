@@ -23,6 +23,9 @@ HEADER
 FEATURES
 {
 	#include "common/features.hlsl"
+
+	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
+	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 	Feature( F_GLASS_PASS, 0..2( 0="Over the frame buffer copy", 1="Glass tint", 2="Glass reflection and diffuse" ), "Glass" );
 	Feature( F_TWO_SIDED, 0..1, "Rendering" );
 }
@@ -67,6 +70,8 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+
+	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 	#include "common/classes/DynamicReflections.hlsl"
 
 	// Pass 0 (water, and the glass in object models' own resources) draws what's behind from the

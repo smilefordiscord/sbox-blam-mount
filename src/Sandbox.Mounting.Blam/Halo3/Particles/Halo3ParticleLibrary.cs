@@ -446,7 +446,7 @@ static class Halo3ParticleLibrary
 					continue;
 
 				var blend = Array.IndexOf( BlendModes, volume.Option( "blend_mode" ) ?? "additive" );
-				var material = Material.Create( $"halo3 light volume {tag.Path} {volume.Name}", ShaderPath, anonymous: true );
+				var material = Material.Create( $"halo3 light volume {tag.Path} {volume.Name}", ShaderPath, anonymous: true ).AsTranslucent();
 				if ( material is null )
 					continue;
 
@@ -517,7 +517,7 @@ static class Halo3ParticleLibrary
 		if ( blend < 0 )
 			blend = 3;
 
-		var material = Material.Create( $"halo3 particle {tag.Path}", ShaderPath, anonymous: true );
+		var material = Material.Create( $"halo3 particle {tag.Path}", ShaderPath, anonymous: true ).AsTranslucent();
 		if ( material is null )
 			return null;
 

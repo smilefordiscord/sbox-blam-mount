@@ -48,6 +48,9 @@ FEATURES
 {
 	#include "common/features.hlsl"
 
+	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
+	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+
 	// Halo's framebuffer blend function: alpha blend, multiply, double multiply, add, subtract,
 	// component min, component max, alpha-multiply add. 8 and 9 are the passes that clamp what adds
 	// and subtracts left at white and black, drawn over them (see the top).
@@ -250,6 +253,8 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+
+	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
 	StaticCombo( S_BLEND_MODE, F_BLEND_MODE, Sys( ALL ) );
 	StaticCombo( S_ZSPRITE, F_ZSPRITE, Sys( ALL ) );

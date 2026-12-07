@@ -39,6 +39,10 @@ HEADER
 FEATURES
 {
 	#include "common/features.hlsl"
+
+	// Borealis reads only features from a shader shipped as source: these tell it a material blends (a static combo must follow it) or clips, so it keeps the material out of its depth prepass or clips it there.
+	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 }
 
 MODES
@@ -169,6 +173,10 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+
+	#if HALO2_OPAQUE_CAMO
+	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
+	#endif
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 

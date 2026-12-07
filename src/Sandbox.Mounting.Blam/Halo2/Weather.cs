@@ -94,7 +94,7 @@ sealed class Weather
 
 		// On the main thread (rendering isn't).
 		_plateMaterial ??= Material.Create( "halo2/weather_plate.vmat", PlateShaderPath );
-		_flakeMaterial ??= Material.Create( "halo2/weather.vmat", FlakeShaderPath );
+		_flakeMaterial ??= Material.Create( "halo2/weather.vmat", FlakeShaderPath ).AsTranslucent();
 		_patchyFogMaterial ??= Material.Create( "halo2/patchy_fog.vmat", PatchyFogShaderPath );
 
 		_object?.Delete();

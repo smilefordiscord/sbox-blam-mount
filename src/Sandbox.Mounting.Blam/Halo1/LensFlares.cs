@@ -231,7 +231,7 @@ static class LensFlares
 		var builder = Model.Builder.WithName( name );
 		foreach ( var (key, (bitmap, vertices)) in meshes )
 		{
-			var material = Material.Create( $"{name}/{bitmap.Path.Replace( '\\', '/' )}_{key.Index}.vmat", ShaderPath );
+			var material = Material.Create( $"{name}/{bitmap.Path.Replace( '\\', '/' )}_{key.Index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 				continue;
 

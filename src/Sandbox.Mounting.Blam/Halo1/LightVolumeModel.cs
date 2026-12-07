@@ -57,7 +57,7 @@ static class LightVolumeModel
 		if ( sprites.Count == 0 || brightness <= 0 )
 			return null;
 
-		var material = Material.Create( $"{name}/light_volume.vmat", ShaderPath );
+		var material = Material.Create( $"{name}/light_volume.vmat", ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

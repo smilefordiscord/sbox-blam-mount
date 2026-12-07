@@ -83,7 +83,7 @@ static class Halo2Materials
 		Material prepass = null;
 		// Layer 7 holds a glow-only template's own pass rather than a prepass (TransparentMaterial.GlowPass).
 		if ( template.Passes( ShaderTemplateTag.DepthPrepassLayer ).Count > 0 && !TransparentMaterial.IsGlow( shader ) )
-			prepass = Material.Create( $"{baseName}_prepass.vmat", DepthPrepassShaderPath, anonymous: !named );
+			prepass = Material.Create( $"{baseName}_prepass.vmat", DepthPrepassShaderPath, anonymous: !named ).AsTranslucent();
 
 		var passes = template.Passes( ShaderTemplateTag.TransparentLayer );
 		for ( var p = 1; p < passes.Count; p++ )

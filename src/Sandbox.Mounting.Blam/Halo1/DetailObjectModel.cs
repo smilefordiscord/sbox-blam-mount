@@ -140,7 +140,7 @@ static class DetailObjectModel
 
 	static Material CreateMaterial( HaloCeMount host, string name, DetailObjectCollectionTag collection, DetailObjectType type, int bitmapIndex )
 	{
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

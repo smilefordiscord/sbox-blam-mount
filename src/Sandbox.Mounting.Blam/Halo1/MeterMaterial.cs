@@ -22,7 +22,7 @@ static class MeterMaterial
 	public static Material Create( HaloCeMount host, string name, CacheFile cache, TagEntry shaderTag )
 	{
 		var shader = new ShaderTransparentMeterTag( cache, shaderTag );
-		var material = Material.Create( name, ShaderPath );
+		var material = Material.Create( name, ShaderPath ).AsTranslucent();
 		if ( material is null )
 			return null;
 

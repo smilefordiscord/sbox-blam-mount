@@ -27,8 +27,7 @@ static class SourceVisibility
 	}
 
 	// Borealis (s&box's renderer since December 2026) reads a map's visibility only for network culling, not to draw, so there it isn't built.
-	static bool Wanted => _wanted ??= !AppDomain.CurrentDomain.GetAssemblies().Any( a => a.GetName().Name == "Borealis.Backend" );
-	static bool? _wanted;
+	static bool Wanted => !Borealis.Active;
 
 	// The map path (maps/halo/<name>.vpk) of a level's visibility, building it first if this version of it isn't on disk yet; null if it can't be built or isn't wanted.
 	public static string Package( string name, string identity, Func<(byte[] Visibility, string Stats)> build, Sandbox.Diagnostics.Logger logger )

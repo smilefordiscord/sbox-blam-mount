@@ -48,6 +48,9 @@ FEATURES
 {
 	#include "common/features.hlsl"
 
+	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
+	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+
 	// From the pass's D3D9 blend factors: premultiplied ONE / INVSRCALPHA (most glass), ONE / ONE (lights),
 	// SRCALPHA / INVSRCALPHA (clouds, gas, waves, meters), SRCALPHA / ONE, DESTCOLOR / SRCCOLOR (overlays).
 	Feature( F_BLEND_MODE, 0..4( 0="Premultiplied", 1="Additive", 2="Alpha Blend", 3="Alpha Additive", 4="Double Multiply" ), "Blending" );
@@ -109,6 +112,8 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+
+	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
 	StaticCombo( S_BLEND_MODE, F_BLEND_MODE, Sys( ALL ) );
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );

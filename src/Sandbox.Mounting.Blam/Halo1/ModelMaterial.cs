@@ -38,6 +38,8 @@ static class ModelMaterial
 	{
 		var shader = new ShaderModelTag( cache, shaderTag );
 		var material = Material.Create( name, skin is not null ? SkinShaderPath : camouflaged ? CamouflagedShaderPath : ShaderPath );
+		if ( camouflaged && skin is null )
+			material.AsTranslucent();
 		if ( material is null )
 			return null;
 
