@@ -3,6 +3,7 @@ namespace HaloWeapons;
 // Halo's multiplayer weapons as weapon prefabs tagged "weapon", which Sandbox lists under the game's name in its spawn menu and puts in the player's inventory, the way Facepunch's mounts expose theirs.
 static class SandboxWeapons
 {
+	// Slot is Sandbox's weapon bucket: 0 melee, 1 sidearm, 2 primary, 3 shotgun or precision, 4 explosive, 5 equipment.
 	public sealed record Entry( string Tag, string Title, int Slot, int Order, int Value );
 
 	public static readonly Entry[] HaloCe =
@@ -12,7 +13,7 @@ static class SandboxWeapons
 		new( "weapons/needler/mp_needler.weap", "Needler", 1, 3, 15 ),
 		new( "weapons/assault rifle/assault rifle.weap", "MA5B Assault Rifle", 2, 1, 20 ),
 		new( "weapons/plasma rifle/plasma rifle.weap", "Plasma Rifle", 2, 2, 20 ),
-		new( "weapons/sniper rifle/sniper rifle.weap", "S2 AM Sniper Rifle", 2, 3, 30 ),
+		new( "weapons/sniper rifle/sniper rifle.weap", "S2 AM Sniper Rifle", 3, 3, 30 ),
 		new( "weapons/shotgun/shotgun.weap", "M90 Shotgun", 3, 1, 25 ),
 		new( "weapons/flamethrower/flamethrower.weap", "M7057 Flamethrower", 3, 2, 25 ),
 		new( "weapons/rocket launcher/rocket launcher.weap", "M19 SSM Rocket Launcher", 4, 1, 40 ),
@@ -29,10 +30,10 @@ static class SandboxWeapons
 		new( "objects/weapons/rifle/plasma_rifle/plasma_rifle.weap", "Plasma Rifle", 2, 13, 20 ),
 		new( "objects/weapons/rifle/brute_plasma_rifle/brute_plasma_rifle.weap", "Brute Plasma Rifle", 2, 14, 20 ),
 		new( "objects/weapons/rifle/covenant_carbine/covenant_carbine.weap", "Covenant Carbine", 2, 15, 25 ),
-		new( "objects/weapons/rifle/sniper_rifle/sniper_rifle.weap", "S2 AM Sniper Rifle", 2, 16, 30 ),
-		new( "objects/weapons/rifle/beam_rifle/beam_rifle.weap", "Beam Rifle", 2, 17, 30 ),
+		new( "objects/weapons/rifle/sniper_rifle/sniper_rifle.weap", "S2 AM Sniper Rifle", 3, 13, 30 ),
+		new( "objects/weapons/rifle/beam_rifle/beam_rifle.weap", "Beam Rifle", 3, 14, 30 ),
 		new( "objects/weapons/rifle/shotgun/shotgun.weap", "M90 Shotgun", 3, 11, 25 ),
-		new( "objects/weapons/melee/energy_blade/energy_blade.weap", "Energy Sword", 3, 12, 30 ),
+		new( "objects/weapons/melee/energy_blade/energy_blade.weap", "Energy Sword", 0, 11, 30 ),
 		new( "objects/weapons/support_low/brute_shot/brute_shot.weap", "Brute Shot", 4, 11, 35 ),
 		new( "objects/weapons/support_high/rocket_launcher/rocket_launcher.weap", "M19 SSM Rocket Launcher", 4, 12, 40 ),
 		new( "objects/weapons/support_high/flak_cannon/flak_cannon.weap", "Fuel Rod Gun", 4, 13, 35 ),
