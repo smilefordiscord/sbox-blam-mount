@@ -20,3 +20,7 @@ out/
 scratch/
 .claude
 shadertoolsconfig.json
+
+# Files the s&box editor writes when it opens the repo as a project.
+.sbox/
+*.slnx

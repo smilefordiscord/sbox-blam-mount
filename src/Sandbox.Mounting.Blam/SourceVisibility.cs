@@ -26,9 +26,17 @@ static class SourceVisibility
 		}
 	}
 
+	// Whether levels get Source visibility at all. Off since s&box's Borealis renderer: it culls on the GPU and reads a map's
+	// world_visibility.vvis only for network visibility (Sandbox.WorldVisibility), and SceneMap only finds a .vpk in the game's
+	// file system, not the menu's that mounts' Assets are added to. Building it would cost every level load and do nothing.
+	public static bool Enabled => false;
+
 	// The map path (maps/halo/<name>.vpk) of a level's visibility, building it first if this version of it isn't on disk yet; null if it can't be built.
 	public static string Package( string name, string identity, Func<(byte[] Visibility, string Stats)> build, Sandbox.Diagnostics.Logger logger )
 	{
+		if ( !Enabled )
+			return null;
+
 		var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( System.Text.Encoding.UTF8.GetBytes( $"{Version}|{identity}" ) ) )[..8].ToLowerInvariant();
 		var file = $"{name}_{hash}";
 		var mapPath = $"maps/halo/{file}.vpk";

@@ -95,9 +95,9 @@ Start s&box (or the editor) and enable **Halo: Combat Evolved**, **Halo 2**, and
 - `src/Sandbox.Mounting.Blam/Blam/` — standalone Blam format readers (`Halo1/`, `Halo2/`, `Halo3/`, `Audio/` decoders, `Unreal/` pak reader for MCC weapon skins) with no s&box dependency.
 - `src/Sandbox.Mounting.Blam/Halo1/`, `Halo2/`, `Halo3/` — the s&box mounts that convert tags into scenes, models, materials, textures, effects, and sounds.
 - `src/Sandbox.Mounting.Blam/Gameplay/` — Sandbox weapons, Halo CE/Halo 2 combat simulation, HUD, and player pose components.
-- `src/Sandbox.Mounting.Blam/Assets/shaders/` — custom shaders for Halo CE, Halo 2, and Halo 3 rendering.
+- `src/Sandbox.Mounting.Blam/Assets/shaders/` — custom Slang shaders for Halo CE, Halo 2, and Halo 3 rendering.
 - `tools/GameplayCodeGen/` — build-time wrapper around s&box's code generator so `[Sync]` and `[Rpc]` work in `Gameplay/`.
-- `tools/compile-shaders.ps1` — invokes s&box's `ShaderCompiler.exe` during the build.
+- `tools/compile-shaders.ps1` — invokes s&box's Slang `ShaderCompiler.exe` during the build, including the shader variants.
 
 ## Credits
 

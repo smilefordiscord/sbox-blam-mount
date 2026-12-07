@@ -6,17 +6,19 @@ Compiles the mount's shaders with s&box's command line shader compiler, without 
 s&box only renders with compiled shaders (<name>.shader_c next to <name>.shader), and only the editor
 or bin/managed/ShaderCompiler.exe can compile them: the game can't. So the mount ships them compiled.
 
-ShaderCompiler.exe only compiles .shader files under the s&box folder it runs from, which it finds
-from its own path. To compile without writing to the s&box install, this runs it from a stand-in
-folder in %TEMP%: bin and core are junctions to the real install, and mounts/blam/Assets/shaders holds
-a copy of the shaders. The compiler writes its caches and logs into that folder, and nothing into
-bin or core. The junctions only exist while the compiler runs. A killed run can leave them behind
-(the next run removes them): remove them with rmdir, never Windows PowerShell's Remove-Item -Recurse,
-which follows junctions into the install.
+s&box renders with Slang (the Borealis renderer), and the mount's shaders are Slang modules.
+`ShaderCompiler -slang -assets <folder>` compiles every .shader under a folder beside itself.
+It treats its working directory as the s&box folder (bin for the Slang compiler, core/shaders for the
+includes) and keeps its caches in that folder's .source2. To compile without writing to the s&box
+install, this runs it from a stand-in folder in %TEMP%: bin and core are junctions to the real
+install, and mounts/blam/Assets/shaders holds a copy of the shaders. The compiler writes its caches
+and logs into that folder, and nothing into bin or core. The junctions only exist while the compiler
+runs. A killed run can leave them behind (the next run removes them): remove them with rmdir, never
+Windows PowerShell's Remove-Item -Recurse, which follows junctions into the install.
 
 Compiled shaders are built against the shader includes of the s&box that compiled them, so they need
-compiling again after s&box updates. A change to s&box's .version recompiles them all; otherwise
-the compiler skips shaders that are up to date.
+compiling again after s&box updates. The compiler tracks that itself (its version and every include a
+shader uses) and skips shaders that are up to date. -Force deletes the compiled shaders first.
 
 Writes <name>.shader and <name>.shader_c for every shader to -OutDir.
 
@@ -65,11 +67,6 @@ $root = Join-Path ([IO.Path]::GetTempPath()) "sbox-blam-shaders-$id"
 $work = Join-Path $root "mounts\blam\Assets\shaders"
 New-Item -ItemType Directory -Force $work | Out-Null
 
-# The compiler's file system mounts every addon's Assets folder the install has (citizen, content, ...) and fails on a missing one, so give each an empty stand-in.
-foreach ( $addon in Get-ChildItem (Join-Path $Engine "addons") -Directory ) {
-	if ( Get-ChildItem $addon.FullName -Directory | Where-Object Name -eq "Assets" ) { New-Item -ItemType Directory -Force (Join-Path $root "addons\$($addon.Name)\Assets") | Out-Null }
-}
-
 function Get-Hash( $path ) { if ( Test-Path $path ) { (Get-FileHash $path).Hash } else { $null } }
 
 # Removes a junction without touching what it points to. Never Remove-Item -Recurse a junction.
@@ -81,7 +78,7 @@ function Remove-Junction( $path ) {
 	if ( Test-Path $path ) { throw "Couldn't remove the junction $path." }
 }
 
-# Shader variants: a copy of a shader with a define added at the top of its COMMON section.
+# Shader variants: a copy of a shader with its define set to 1, above the #ifndef that defaults it to 0.
 $variants = @(
 	@{ Name = "halo1_model_camo.shader"; From = "halo1_model.shader"; Define = "HALO1_MODEL_CAMOUFLAGED" },
 	@{ Name = "halo1_model_skin.shader"; From = "halo1_model.shader"; Define = "HALO1_MODEL_SKIN" },
@@ -95,7 +92,7 @@ $variants = @(
 $shaders = @(Get-ChildItem $Source -Filter *.shader | ForEach-Object { $_.Name })
 foreach ( $variant in $variants ) {
 	$text = [IO.File]::ReadAllText( (Join-Path $Source $variant.From) )
-	$text = [regex]::Replace( $text, "(?m)^COMMON\s*\r?\n\{\r?\n", { param( $m ) "$($m.Value)`t#define $($variant.Define) 1`r`n" } )
+	$text = [regex]::Replace( $text, "(?m)^#ifndef $($variant.Define)\s*$", { param( $m ) "#define $($variant.Define) 1`r`n$($m.Value)" } )
 	if ( $text -notmatch [regex]::Escape( "#define $($variant.Define) 1" ) ) { throw "Couldn't add $($variant.Define) to $($variant.From)." }
 	$target = Join-Path $work $variant.Name
 	if ( -not (Test-Path $target) -or [IO.File]::ReadAllText( $target ) -ne $text ) { [IO.File]::WriteAllText( $target, $text ) }
@@ -107,13 +104,13 @@ foreach ( $shader in Get-ChildItem $Source -Filter *.shader ) {
 	if ( (Get-Hash $target) -ne (Get-Hash $shader.FullName) ) { Copy-Item $shader.FullName $target -Force }
 }
 
-# A different s&box build may have different shader includes: compile everything again.
-$version = Get-Content (Join-Path $Engine ".version") -Raw -ErrorAction SilentlyContinue
-$stamp = Join-Path $root "sbox.version"
-if ( $version -ne (Get-Content $stamp -Raw -ErrorAction SilentlyContinue) ) { $Force = $true }
+# Shaders compiled by the pre-Slang compiler can't load; the compiler's own staleness check covers the rest.
+$stamp = Join-Path $root "compiler.version"
+$compilerVersion = "slang"
+if ( $compilerVersion -ne (Get-Content $stamp -Raw -ErrorAction SilentlyContinue) ) { $Force = $true }
+if ( $Force ) { Get-ChildItem $work -Filter *.shader_c | Remove-Item }
 
-$arguments = @($shaders | ForEach-Object { Join-Path $work $_ })
-if ( $Force ) { $arguments += "-f" }
+$arguments = @("-slang", "-assets", $work)
 
 Write-Host "Compiling shaders with $Engine\bin\managed\ShaderCompiler.exe..."
 # s&box writes its logs to $env:FACEPUNCH_ENGINE\logs (the launcher sets it for the user), so point
@@ -128,7 +125,10 @@ try {
 
 	# The compiler logs to stderr too, which Windows PowerShell turns into errors.
 	$ErrorActionPreference = "Continue"
-	$output = & (Join-Path $root "bin\managed\ShaderCompiler.exe") $arguments 2>&1 | ForEach-Object { "$_" }
+	# Run from the stand-in folder: the compiler takes its working directory as the s&box folder.
+	Push-Location $root
+	try { $output = & (Join-Path $root "bin\managed\ShaderCompiler.exe") $arguments 2>&1 | ForEach-Object { "$_" } }
+	finally { Pop-Location }
 	$exitCode = $LASTEXITCODE
 	$ErrorActionPreference = "Stop"
 } finally {
@@ -136,26 +136,17 @@ try {
 	foreach ( $folder in "bin", "core" ) { Remove-Junction (Join-Path $root $folder) }
 }
 
-# On failure, show what the shaders that failed printed (or everything, if the compiler itself
-# failed), each line starting with "ShaderCompiler: " so the build reports them as errors.
+# On failure, show everything the compiler printed but the shaders that compiled, each line starting
+# with "ShaderCompiler: " so the build reports them as errors.
 if ( $exitCode -ne 0 ) {
-	$lines = @($output | Where-Object { $_.Trim() -and $_ -notmatch " engine/V " })
-	$failed = @()
-	$section = @()
-	foreach ( $line in $lines ) {
-		if ( $line -match "^\(\d+/\d+\) " ) { $section = @() }
-		$section += $line
-		if ( $line -match "^\s*Compile failed\." ) { $failed += $section }
-	}
-	if ( -not $failed ) { $failed = $lines }
-	$failed | ForEach-Object { Write-Host "ShaderCompiler: $_" }
+	$output | Where-Object { $_.Trim() -and $_ -notmatch "\.shader: (Compiled|UpToDate)$" } | ForEach-Object { Write-Host "ShaderCompiler: $_" }
 	Write-Host "ShaderCompiler: shader compile failed (exit code $exitCode)." -ForegroundColor Red
 	exit 1
 }
 
 # The compiler's own progress lines; the engine's timestamped log lines are noise here.
-$output | Where-Object { $_ -notmatch "\d\d:\d\d:\d\d " -and $_ -notmatch "^\s+VFX_PROGRAM_" } | Write-Host
-[IO.File]::WriteAllText( $stamp, "$version" )
+$output | Where-Object { $_ -notmatch "\d\d:\d\d:\d\d " } | Write-Host
+[IO.File]::WriteAllText( $stamp, $compilerVersion )
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 foreach ( $shader in $shaders ) {

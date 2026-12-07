@@ -1,3 +1,4 @@
+// halo_hud: a standalone module, the whole shader for Borealis.Vulkan (docs/reference/borealis-standalone-modules.md).
 //
 // Halo CE's HUD bitmaps, drawn the way Halo blends them: in gamma space.
 //
@@ -36,23 +37,16 @@
 // texture (no mips) did.
 //
 
-HEADER
-{
-	Description = "Halo CE HUD bitmaps, accumulated in gamma space";
-	DevShader = true;
-}
+// HEADER: Description = "Halo CE HUD bitmaps, accumulated in gamma space";
+// HEADER: DevShader = true;
 
-MODES
-{
-	Default();
-	Forward();
-}
+#include "sbox/pass.slangh"
 
-COMMON
-{
-	#include "system.fxc"
-	#include "common.fxc"
-}
+Mode( Default );
+Mode( Forward );
+
+#include "system.fxc"
+#include "common.fxc"
 
 // s&box's Vertex, filled by HaloHudRenderer.
 struct VertexInput
@@ -81,175 +75,176 @@ struct PixelInput
 	float4 vRegionBounds : TEXCOORD5;
 };
 
-VS
+#if ( PROGRAM == VFX_PROGRAM_VS )
+[shader( "vertex" )] PixelInput MainVs( VertexInput i )
 {
-	PixelInput MainVs( VertexInput i )
-	{
-		PixelInput o;
-		o.vPositionPs = float4( i.vPosition.xy, 0.5, 1.0 );
-		o.vUv = i.vUv.xy;
-		o.vColor = i.vColor;
-		o.vAdditive = i.vKind.x;
-		o.vOpaque = i.vKind.y;
-		o.vRegion = i.vKind.z;
-		o.vRegionBounds = float4( i.vUv.zw, i.vRegionMax.xy );
-		return o;
-	}
+	PixelInput o;
+	o.vPositionPs = float4( i.vPosition.xy, 0.5, 1.0 );
+	o.vUv = i.vUv.xy;
+	o.vColor = i.vColor;
+	o.vAdditive = i.vKind.x;
+	o.vOpaque = i.vKind.y;
+	o.vRegion = i.vKind.z;
+	o.vRegionBounds = float4( i.vUv.zw, i.vRegionMax.xy );
+	return o;
 }
 
-PS
+#endif // VS
+
+#if ( PROGRAM == VFX_PROGRAM_PS )
+RenderState( DepthEnable, false );
+RenderState( DepthWriteEnable, false );
+RenderState( CullMode, NONE );
+RenderState( BlendEnable, true );
+RenderState( SrcBlend, ONE );
+RenderState( DstBlend, INV_SRC_ALPHA );
+RenderState( BlendOp, ADD );
+RenderState( SrcBlendAlpha, ONE );
+RenderState( DstBlendAlpha, INV_SRC_ALPHA );
+RenderState( BlendOpAlpha, ADD );
+
+SamplerState g_sHud < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+// The bitmap: Halo's bytes, not decoded. For modes 1-3, the raw RGBA8 copy of the meter, the
+// primary map or the sweep mask, and of the secondary map or the sweep bitmap in the second.
+Texture2D g_tHud < Attribute( "HaloHudTexture" ); SrgbRead( false ); >;
+Texture2D g_tHud2 < Attribute( "HaloHudTexture2" ); SrgbRead( false ); >;
+
+float g_flMode < Attribute( "HaloHudMode" ); Default( 0.0 ); >;
+// The mode's parameters (HaloHudRenderer.QuadEffect).
+float4 g_vA < Attribute( "HaloHudA" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vB < Attribute( "HaloHudB" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vC < Attribute( "HaloHudC" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vD < Attribute( "HaloHudD" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vE < Attribute( "HaloHudE" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+int2 Size( Texture2D t )
 {
-	RenderState( DepthEnable, false );
-	RenderState( DepthWriteEnable, false );
-	RenderState( CullMode, NONE );
-	RenderState( BlendEnable, true );
-	RenderState( SrcBlend, ONE );
-	RenderState( DstBlend, INV_SRC_ALPHA );
-	RenderState( BlendOp, ADD );
-	RenderState( SrcBlendAlpha, ONE );
-	RenderState( DstBlendAlpha, INV_SRC_ALPHA );
-	RenderState( BlendOpAlpha, ADD );
-
-	SamplerState g_sHud < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	// The bitmap: Halo's bytes, not decoded. For modes 1-3, the raw RGBA8 copy of the meter, the
-	// primary map or the sweep mask, and of the secondary map or the sweep bitmap in the second.
-	Texture2D g_tHud < Attribute( "HaloHudTexture" ); SrgbRead( false ); >;
-	Texture2D g_tHud2 < Attribute( "HaloHudTexture2" ); SrgbRead( false ); >;
-
-	float g_flMode < Attribute( "HaloHudMode" ); Default( 0.0 ); >;
-	// The mode's parameters (HaloHudRenderer.QuadEffect).
-	float4 g_vA < Attribute( "HaloHudA" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vB < Attribute( "HaloHudB" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vC < Attribute( "HaloHudC" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vD < Attribute( "HaloHudD" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vE < Attribute( "HaloHudE" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-
-	int2 Size( Texture2D t )
-	{
-		uint w, h;
-		t.GetDimensions( w, h );
-		return int2( w, h );
-	}
-
-	// A raw texel's bytes (exact multiples of 1/255).
-	int4 Bytes( float4 v ) { return (int4)round( v * 255.0 ); }
-
-	// HudMeterTexture.Update's texel: clear where the mask is, else the gradient from the minimum
-	// to the maximum colour below the lit threshold (a + (b - a) * gray / 255 in integers), the flash
-	// colour below the flash threshold, the empty colour above, with the bitmap's alpha.
-	// A: the lit and flash thresholds; B-E: the min, max, flash and empty colours as bytes.
-	float4 MeterTexel( int2 p )
-	{
-		int4 raw = Bytes( g_tHud.Load( int3( p, 0 ) ) );
-		if ( raw.a == 0 ) return 0;
-
-		int gray = raw.r;
-		int3 c;
-		if ( gray < (int)g_vA.x )
-		{
-			int3 a = (int3)g_vB.rgb;
-			int3 b = (int3)g_vC.rgb;
-			c = a + ( b - a ) * gray / 255;
-		}
-		else if ( gray < (int)g_vA.y ) c = (int3)g_vD.rgb;
-		else c = (int3)g_vE.rgb;
-		return float4( c, raw.a ) / 255.0;
-	}
-
-	// The map's texel at uv, wrapped or clamped, as 0..1.
-	float4 MapTexel( Texture2D t, float u, float v, bool wrap )
-	{
-		if ( wrap )
-		{
-			u -= floor( u );
-			v -= floor( v );
-		}
-		int2 size = Size( t );
-		int x = clamp( (int)( u * size.x ), 0, size.x - 1 );
-		int y = clamp( (int)( v * size.y ), 0, size.y - 1 );
-		return (float4)Bytes( t.Load( int3( x, y, 0 ) ) ) / 255.0;
-	}
-
-	// DrawMultitexture's texel: the maps at the texel centre's uv / scale + offset, faded, combined
-	// by the zero-to-one function and rounded to a byte (ToByte).
-	// A: the primary's scale (xy) and offset (zw); B: the secondary's; C: fade 0, fade 1, the
-	// function (0 multiply, 1 add, 2 subtract, 3 multiply 2x), flags (1 the primary wraps, 2 the
-	// secondary wraps, 4 there's a secondary); D: the overlay's size in texels.
-	float4 MultitextureTexel( int2 p )
-	{
-		float u = ( p.x + 0.5 ) / g_vD.x;
-		float v = ( p.y + 0.5 ) / g_vD.y;
-		int flags = (int)g_vC.w;
-		float4 a = MapTexel( g_tHud, u * g_vA.x + g_vA.z, v * g_vA.y + g_vA.w, ( flags & 1 ) != 0 ) * g_vC.x;
-		float4 b = 1.0;
-		if ( ( flags & 4 ) != 0 ) b = MapTexel( g_tHud2, u * g_vB.x + g_vB.z, v * g_vB.y + g_vB.w, ( flags & 2 ) != 0 ) * g_vC.y;
-		int function = (int)g_vC.z;
-		float4 c = a * b;
-		if ( function == 1 ) c = a + b;
-		else if ( function == 2 ) c = a - b;
-		else if ( function == 3 ) c = ( a * b ) * 2.0;
-		return (float4)clamp( (int4)( c * 255.0 + 0.5 ), 0, 255 ) / 255.0;
-	}
-
-	// HudPixels.Sample: the nearest texel, nothing outside 0..1.
-	int4 BorderTexel( Texture2D t, float u, float v )
-	{
-		if ( u < 0 || v < 0 || u >= 1 || v >= 1 ) return 0;
-		int2 size = Size( t );
-		int x = clamp( (int)( u * size.x ), 0, size.x - 1 );
-		int y = clamp( (int)( v * size.y ), 0, size.y - 1 );
-		return Bytes( t.Load( int3( x, y, 0 ) ) );
-	}
-
-	// DrawSweep's texel: the sweep bitmap scaled by theta about the centre, times the sweep colour
-	// and the mask's alpha, truncated to bytes, opaque.
-	// A: x theta; B: the sweep colour; D: the composite's size in texels.
-	float4 SweepTexel( int2 p )
-	{
-		float u = ( p.x + 0.5 ) / g_vD.x;
-		float v = ( p.y + 0.5 ) / g_vD.y;
-		float mask = BorderTexel( g_tHud, u, v ).a / 255.0;
-		int4 s = BorderTexel( g_tHud2, 0.5 + ( u - 0.5 ) * g_vA.x, 0.5 + ( v - 0.5 ) * g_vA.x );
-		float3 c = floor( ( (float3)s.rgb * g_vB.rgb ) * mask );
-		return float4( c / 255.0, 1.0 );
-	}
-
-	float4 Texel( int mode, int2 p )
-	{
-		if ( mode == 1 ) return MeterTexel( p );
-		if ( mode == 2 ) return MultitextureTexel( p );
-		return SweepTexel( p );
-	}
-
-	// Bilinear filtering of a generated texture of this size, clamped at its edges.
-	float4 Filtered( int mode, float2 uv, int2 size )
-	{
-		float2 t = uv * (float2)size - 0.5;
-		float2 f = t - floor( t );
-		int2 i0 = (int2)floor( t );
-		int2 i1 = clamp( i0 + 1, 0, size - 1 );
-		i0 = clamp( i0, 0, size - 1 );
-		float4 a = Texel( mode, int2( i0.x, i0.y ) );
-		float4 b = Texel( mode, int2( i1.x, i0.y ) );
-		float4 c = Texel( mode, int2( i0.x, i1.y ) );
-		float4 d = Texel( mode, int2( i1.x, i1.y ) );
-		return lerp( lerp( a, b, f.x ), lerp( c, d, f.x ), f.y );
-	}
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		int mode = (int)g_flMode;
-		float4 map;
-		if ( mode == 1 ) map = Filtered( 1, i.vUv, Size( g_tHud ) );
-		else if ( mode == 2 || mode == 3 ) map = Filtered( mode, i.vUv, (int2)g_vD.xy );
-		else if ( i.vRegion > 0.5 ) map = g_tHud.SampleLevel( g_sHud, clamp( i.vUv, i.vRegionBounds.xy, i.vRegionBounds.zw ), 0 );
-		else map = g_tHud.Sample( g_sHud, i.vUv );
-		if ( i.vOpaque > 0.5 ) map.a = 1.0;
-
-		float4 color = saturate( i.vColor );
-		float coverage = map.a * color.a;
-		float3 c = map.rgb * color.rgb * coverage;
-		return float4( c, i.vAdditive > 0.5 ? 0.0 : coverage );
-	}
+	uint w, h;
+	t.GetDimensions( w, h );
+	return int2( w, h );
 }
+
+// A raw texel's bytes (exact multiples of 1/255).
+int4 Bytes( float4 v ) { return (int4)round( v * 255.0 ); }
+
+// HudMeterTexture.Update's texel: clear where the mask is, else the gradient from the minimum
+// to the maximum colour below the lit threshold (a + (b - a) * gray / 255 in integers), the flash
+// colour below the flash threshold, the empty colour above, with the bitmap's alpha.
+// A: the lit and flash thresholds; B-E: the min, max, flash and empty colours as bytes.
+float4 MeterTexel( int2 p )
+{
+	int4 raw = Bytes( g_tHud.Load( int3( p, 0 ) ) );
+	if ( raw.a == 0 ) return 0;
+
+	int gray = raw.r;
+	int3 c;
+	if ( gray < (int)g_vA.x )
+	{
+		int3 a = (int3)g_vB.rgb;
+		int3 b = (int3)g_vC.rgb;
+		c = a + ( b - a ) * gray / 255;
+	}
+	else if ( gray < (int)g_vA.y ) c = (int3)g_vD.rgb;
+	else c = (int3)g_vE.rgb;
+	return float4( c, raw.a ) / 255.0;
+}
+
+// The map's texel at uv, wrapped or clamped, as 0..1.
+float4 MapTexel( Texture2D t, float u, float v, bool wrap )
+{
+	if ( wrap )
+	{
+		u -= floor( u );
+		v -= floor( v );
+	}
+	int2 size = Size( t );
+	int x = clamp( (int)( u * size.x ), 0, size.x - 1 );
+	int y = clamp( (int)( v * size.y ), 0, size.y - 1 );
+	return (float4)Bytes( t.Load( int3( x, y, 0 ) ) ) / 255.0;
+}
+
+// DrawMultitexture's texel: the maps at the texel centre's uv / scale + offset, faded, combined
+// by the zero-to-one function and rounded to a byte (ToByte).
+// A: the primary's scale (xy) and offset (zw); B: the secondary's; C: fade 0, fade 1, the
+// function (0 multiply, 1 add, 2 subtract, 3 multiply 2x), flags (1 the primary wraps, 2 the
+// secondary wraps, 4 there's a secondary); D: the overlay's size in texels.
+float4 MultitextureTexel( int2 p )
+{
+	float u = ( p.x + 0.5 ) / g_vD.x;
+	float v = ( p.y + 0.5 ) / g_vD.y;
+	int flags = (int)g_vC.w;
+	float4 a = MapTexel( g_tHud, u * g_vA.x + g_vA.z, v * g_vA.y + g_vA.w, ( flags & 1 ) != 0 ) * g_vC.x;
+	float4 b = 1.0;
+	if ( ( flags & 4 ) != 0 ) b = MapTexel( g_tHud2, u * g_vB.x + g_vB.z, v * g_vB.y + g_vB.w, ( flags & 2 ) != 0 ) * g_vC.y;
+	int function = (int)g_vC.z;
+	float4 c = a * b;
+	if ( function == 1 ) c = a + b;
+	else if ( function == 2 ) c = a - b;
+	else if ( function == 3 ) c = ( a * b ) * 2.0;
+	return (float4)clamp( (int4)( c * 255.0 + 0.5 ), 0, 255 ) / 255.0;
+}
+
+// HudPixels.Sample: the nearest texel, nothing outside 0..1.
+int4 BorderTexel( Texture2D t, float u, float v )
+{
+	if ( u < 0 || v < 0 || u >= 1 || v >= 1 ) return 0;
+	int2 size = Size( t );
+	int x = clamp( (int)( u * size.x ), 0, size.x - 1 );
+	int y = clamp( (int)( v * size.y ), 0, size.y - 1 );
+	return Bytes( t.Load( int3( x, y, 0 ) ) );
+}
+
+// DrawSweep's texel: the sweep bitmap scaled by theta about the centre, times the sweep colour
+// and the mask's alpha, truncated to bytes, opaque.
+// A: x theta; B: the sweep colour; D: the composite's size in texels.
+float4 SweepTexel( int2 p )
+{
+	float u = ( p.x + 0.5 ) / g_vD.x;
+	float v = ( p.y + 0.5 ) / g_vD.y;
+	float mask = BorderTexel( g_tHud, u, v ).a / 255.0;
+	int4 s = BorderTexel( g_tHud2, 0.5 + ( u - 0.5 ) * g_vA.x, 0.5 + ( v - 0.5 ) * g_vA.x );
+	float3 c = floor( ( (float3)s.rgb * g_vB.rgb ) * mask );
+	return float4( c / 255.0, 1.0 );
+}
+
+float4 Texel( int mode, int2 p )
+{
+	if ( mode == 1 ) return MeterTexel( p );
+	if ( mode == 2 ) return MultitextureTexel( p );
+	return SweepTexel( p );
+}
+
+// Bilinear filtering of a generated texture of this size, clamped at its edges.
+float4 Filtered( int mode, float2 uv, int2 size )
+{
+	float2 t = uv * (float2)size - 0.5;
+	float2 f = t - floor( t );
+	int2 i0 = (int2)floor( t );
+	int2 i1 = clamp( i0 + 1, 0, size - 1 );
+	i0 = clamp( i0, 0, size - 1 );
+	float4 a = Texel( mode, int2( i0.x, i0.y ) );
+	float4 b = Texel( mode, int2( i1.x, i0.y ) );
+	float4 c = Texel( mode, int2( i0.x, i1.y ) );
+	float4 d = Texel( mode, int2( i1.x, i1.y ) );
+	return lerp( lerp( a, b, f.x ), lerp( c, d, f.x ), f.y );
+}
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
+{
+	int mode = (int)g_flMode;
+	float4 map;
+	if ( mode == 1 ) map = Filtered( 1, i.vUv, Size( g_tHud ) );
+	else if ( mode == 2 || mode == 3 ) map = Filtered( mode, i.vUv, (int2)g_vD.xy );
+	else if ( i.vRegion > 0.5 ) map = g_tHud.SampleLevel( g_sHud, clamp( i.vUv, i.vRegionBounds.xy, i.vRegionBounds.zw ), 0 );
+	else map = g_tHud.Sample( g_sHud, i.vUv );
+	if ( i.vOpaque > 0.5 ) map.a = 1.0;
+
+	float4 color = saturate( i.vColor );
+	float coverage = map.a * color.a;
+	float3 c = map.rgb * color.rgb * coverage;
+	return float4( c, i.vAdditive > 0.5 ? 0.0 : coverage );
+}
+
+#endif // PS
+

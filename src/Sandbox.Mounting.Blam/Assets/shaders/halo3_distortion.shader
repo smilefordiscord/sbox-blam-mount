@@ -1,3 +1,4 @@
+// halo3_distortion: a standalone module, the whole shader for Borealis.Vulkan (docs/reference/borealis-standalone-modules.md).
 //
 // Halo 3's distortion particles (Halo3/Halo3Distortion.cs) into Halo3PostFx's offset target: MCC's particle template with specialized_rendering distortion.
 // Per pixel: the base map's signed xy (BC5, uploaded re-biased: tex * 2 - 1) as ( x, -y ) along the sprite's u and up axes, times the particle's alpha and its depth fade into the scene behind (which also hides it behind geometry), projected to the screen at the particle's depth, times distortion_scale / 32: a uv offset, added up (blend one, one).
@@ -6,26 +7,15 @@
 // Vertex: POSITION corner, NORMAL the sprite's u axis, TANGENT ( its up axis, alpha ), TEXCOORD0 ( base map uv, bindless index, 1 expensive ), TEXCOORD1 ( depth fade range in s&box units, distortion scale, world scale ).
 //
 
-HEADER
-{
-	Description = "Halo 3 distortion";
-	DevShader = true;
-}
+// HEADER: Description = "Halo 3 distortion";
+// HEADER: DevShader = true;
 
-MODES
-{
-	Default();
-	Forward();
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-}
+Mode( Default );
+Mode( Forward );
 
-COMMON
-{
-	#include "common/shared.hlsl"
-}
+#include "common/shared.hlsl"
 
 struct VertexInput
 {
@@ -46,61 +36,62 @@ struct PixelInput
 	float vAlpha : TEXCOORD3;
 };
 
-VS
+#if ( PROGRAM == VFX_PROGRAM_VS )
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	PixelInput MainVs( VertexInput v )
-	{
-		PixelInput o = (PixelInput)0;
-		o.vPositionPs = Position3WsToPs( v.vPosition );
-		float w = max( o.vPositionPs.w, 1e-3 );
-		float scale = v.vLook.z;
-		o.vAxes = float4( mul( g_matWorldToProjection, float4( v.vAxisU * scale, 0 ) ).xy, mul( g_matWorldToProjection, float4( v.vAxisUp.xyz * scale, 0 ) ).xy ) / w;
-		o.vUv = v.vUv;
-		o.vLook = v.vLook;
-		o.vAlpha = v.vAxisUp.w;
-		return o;
-	}
+	PixelInput o = (PixelInput)0;
+	o.vPositionPs = Position3WsToPs( v.vPosition );
+	float w = max( o.vPositionPs.w, 1e-3 );
+	float scale = v.vLook.z;
+	o.vAxes = float4( mul( g_matWorldToProjection, float4( v.vAxisU * scale, 0 ) ).xy, mul( g_matWorldToProjection, float4( v.vAxisUp.xyz * scale, 0 ) ).xy ) / w;
+	o.vUv = v.vUv;
+	o.vLook = v.vLook;
+	o.vAlpha = v.vAxisUp.w;
+	return o;
 }
 
-PS
+#endif // VS
+
+#if ( PROGRAM == VFX_PROGRAM_PS )
+#include "common/classes/Depth.hlsl"
+
+RenderState( CullMode, NONE );
+RenderState( DepthEnable, false );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, true );
+RenderState( SrcBlend, ONE );
+RenderState( DstBlend, ONE );
+RenderState( SrcBlendAlpha, ONE );
+RenderState( DstBlendAlpha, ONE );
+RenderState( BlendOp, ADD );
+
+SamplerState g_sWrap < Filter( Bilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
+
+// The offset target's size against the screen's (Halo3PostFx: half).
+float g_flTargetScale < Attribute( "Halo3DistortionTargetScale" ); Default( 2.0 ); >;
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#include "common/classes/Depth.hlsl"
+	float2 pixel = i.vPositionPs.xy * g_flTargetScale;
+	float depth = i.vPositionPs.w;
+	float scene = Depth::GetLinear( pixel );
 
-	RenderState( CullMode, NONE );
-	RenderState( DepthEnable, false );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, true );
-	RenderState( SrcBlend, ONE );
-	RenderState( DstBlend, ONE );
-	RenderState( SrcBlendAlpha, ONE );
-	RenderState( DstBlendAlpha, ONE );
-	RenderState( BlendOp, ADD );
+	// MCC's depth fade into what's behind: saturate( ( scene - particle ) / range ), no range a plain depth test.
+	float range = i.vLook.x;
+	float fade = range > 0 ? saturate( ( scene - depth ) / range ) : ( scene > depth ? 1 : 0 );
 
-	SamplerState g_sWrap < Filter( Bilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
+	float2 t = Bindless::GetTexture2D( (int)round( i.vUv.z ) ).Sample( g_sWrap, i.vUv.xy ).xy * 2 - 1;
+	float2 move = float2( t.x, -t.y ) * i.vAlpha * fade;
+	float2 ndc = move.x * i.vAxes.xy + move.y * i.vAxes.zw;
+	float2 offset = ndc * float2( 0.5, -0.5 ) * i.vLook.y / 32;
+	if ( dot( offset, offset ) == 0 )
+		discard;
 
-	// The offset target's size against the screen's (Halo3PostFx: half).
-	float g_flTargetScale < Attribute( "Halo3DistortionTargetScale" ); Default( 2.0 ); >;
+	if ( i.vUv.w > 0.5 && Depth::GetLinear( clamp( pixel + offset * g_vViewportSize, 0, g_vViewportSize - 1 ) ) < depth )
+		discard;
 
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float2 pixel = i.vPositionPs.xy * g_flTargetScale;
-		float depth = i.vPositionPs.w;
-		float scene = Depth::GetLinear( pixel );
-
-		// MCC's depth fade into what's behind: saturate( ( scene - particle ) / range ), no range a plain depth test.
-		float range = i.vLook.x;
-		float fade = range > 0 ? saturate( ( scene - depth ) / range ) : ( scene > depth ? 1 : 0 );
-
-		float2 t = Bindless::GetTexture2D( (int)round( i.vUv.z ) ).Sample( g_sWrap, i.vUv.xy ).xy * 2 - 1;
-		float2 move = float2( t.x, -t.y ) * i.vAlpha * fade;
-		float2 ndc = move.x * i.vAxes.xy + move.y * i.vAxes.zw;
-		float2 offset = ndc * float2( 0.5, -0.5 ) * i.vLook.y / 32;
-		if ( dot( offset, offset ) == 0 )
-			discard;
-
-		if ( i.vUv.w > 0.5 && Depth::GetLinear( clamp( pixel + offset * g_vViewportSize, 0, g_vViewportSize - 1 ) ) < depth )
-			discard;
-
-		return float4( offset, 0, 1 );
-	}
+	return float4( offset, 0, 1 );
 }
+
+#endif // PS
+
