@@ -52,6 +52,13 @@
     <MountShaderInput Include="$(SboxDir)\.version" Condition="Exists('$(SboxDir)\.version')" />
   </ItemGroup>
 
+  <!-- Borealis s&box compiles the shader sources itself (see tools/compile-shaders.ps1), so the build ships no .shader_c there. -->
+  <PropertyGroup>
+    <SboxBorealis Condition="Exists('$(SboxDir)\core\shaders\sbox\surface.slang')">true</SboxBorealis>
+    <MountShaderOutputExtension Condition="'$(SboxBorealis)' == 'true'">.shader</MountShaderOutputExtension>
+    <MountShaderOutputExtension Condition="'$(SboxBorealis)' != 'true'">.shader_c</MountShaderOutputExtension>
+  </PropertyGroup>
+
   <!-- Where the built mount's Assets folder goes. OutDir only exists once the SDK's targets are in. -->
   <Target Name="GetMountAssetsDir">
     <PropertyGroup>
@@ -70,11 +77,11 @@
     Skip with -p:CompileShaders=false.
   -->
   <Target Name="CompileShaders" AfterTargets="Build" DependsOnTargets="GetMountAssetsDir" Condition="'$(CompileShaders)' != 'false'"
-          Inputs="@(MountShaderInput)" Outputs="@(MountShader->'$(MountAssetsDir)\shaders\%(Filename).shader_c')">
+          Inputs="@(MountShaderInput)" Outputs="@(MountShader->'$(MountAssetsDir)\shaders\%(Filename)$(MountShaderOutputExtension)')">
     <Error Condition="!Exists('$(SboxManagedDir)\ShaderCompiler.exe')" Text="s&amp;box's shader compiler isn't at $(SboxManagedDir)\ShaderCompiler.exe. Build with -p:CompileShaders=false to skip compiling shaders." />
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\compile-shaders.ps1&quot; -Engine &quot;$(SboxDir.TrimEnd('\'))&quot; -OutDir &quot;$(MountAssetsDir)\shaders&quot;" CustomErrorRegularExpression="^ShaderCompiler: " />
     <!-- Unchanged outputs keep their old time; mark them current so the next build skips this. -->
-    <Touch Files="@(MountShader->'$(MountAssetsDir)\shaders\%(Filename).shader_c')" />
+    <Touch Files="@(MountShader->'$(MountAssetsDir)\shaders\%(Filename)$(MountShaderOutputExtension)')" />
   </Target>
 
   <!--
@@ -85,6 +92,11 @@
     <ItemGroup>
       <BuiltMountAsset Include="$(MountAssetsDir)\**\*" />
     </ItemGroup>
+    <!-- Compiles left from a pre-Borealis build would only be compiled again from source. -->
+    <ItemGroup Condition="'$(SboxBorealis)' == 'true'">
+      <StaleMountShader Include="$(SboxDir)\mounts\blam\Assets\shaders\*.shader_c" />
+    </ItemGroup>
+    <Delete Files="@(StaleMountShader)" />
     <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(SboxDir)\mounts\blam\Assets\%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFiles="$(SboxDir)\mounts\blam\blam.dll" />
     <Message Importance="high" Text="Deployed mount to $(SboxDir)\mounts\blam\blam.dll" />

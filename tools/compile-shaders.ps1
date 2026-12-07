@@ -107,6 +107,20 @@ foreach ( $shader in Get-ChildItem $Source -Filter *.shader ) {
 	if ( (Get-Hash $target) -ne (Get-Hash $shader.FullName) ) { Copy-Item $shader.FullName $target -Force }
 }
 
+# Borealis (s&box's renderer since December 2026) compiles VFX .shader sources itself on first use and caches them, and its
+# offline compiler can't see the legacy includes they use (the engine embeds them), so ship the sources without .shader_c.
+if ( Test-Path (Join-Path $Engine "core\shaders\sbox\surface.slang") ) {
+	New-Item -ItemType Directory -Force $OutDir | Out-Null
+	foreach ( $shader in $shaders ) {
+		$from = Join-Path $work $shader
+		$to = Join-Path $OutDir $shader
+		if ( (Get-Hash $from) -ne (Get-Hash $to) ) { Copy-Item $from $to -Force }
+		Remove-Item (Join-Path $OutDir "$($shader)_c") -ErrorAction SilentlyContinue
+	}
+	Write-Host "Borealis s&box: shipping $($shaders.Count) shader sources for the engine to compile."
+	exit 0
+}
+
 # A different s&box build may have different shader includes: compile everything again.
 $version = Get-Content (Join-Path $Engine ".version") -Raw -ErrorAction SilentlyContinue
 $stamp = Join-Path $root "sbox.version"
