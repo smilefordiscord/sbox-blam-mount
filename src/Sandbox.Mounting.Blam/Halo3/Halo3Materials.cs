@@ -156,7 +156,11 @@ static partial class Halo3Materials
 		if ( surface is not null )
 			LightLike( material, tag, ShaderTag.Get( surface ) );
 		if ( tag?.Kind == "decal" )
+		{
 			material.Set( "g_flDecalKill", 1f );
+			// The kill is a clip, which halo3_shader compiles only into its alpha test variants.
+			material.SetFeature( "F_ALPHA_TEST", 1 );
+		}
 		if ( albedoDecal is not null && ShaderTag.Get( albedoDecal ) is { } decalTag )
 			AddModelDecalAlbedo( material, decalTag );
 		SetLighting( material, lighting, lightmap );

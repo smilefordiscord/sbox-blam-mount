@@ -65,8 +65,9 @@ COMMON
 	#define BLEND_MODE_ALREADY_SET 1
 	#endif
 
+	// Alpha test is a pixel combo (F_ALPHA_TEST): only cut-outs clip or turn on alpha to coverage, so every other material keeps early depth.
 	#ifndef S_ALPHA_TEST
-	#define S_ALPHA_TEST 1
+	#define S_ALPHA_TEST 0
 	#endif
 	#ifndef S_TRANSLUCENT
 	#define S_TRANSLUCENT 0
@@ -322,6 +323,8 @@ PS
 	#include "common/pixel.hlsl"
 
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
+	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
+	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 	#if HALO3_WATER
 		RenderState( CullMode, NONE );
 	#else
@@ -2044,11 +2047,46 @@ PS
 	}
 	#endif
 
+	#if S_ALPHA_TEST && !HALO3_TERRAIN
+	// Decorators (g_flAlphaTest 2) test their alpha times the distance fade against 0.3, as MCC's decorator pixel shader, with or without a fade (Zanzibar's kelp has none); everything else against 0.5. Decals (F_ALPHA_TEST too) drop what falls outside their uv.
+	void H3AlphaClip( PixelInput i, float2 uv )
+	{
+		if ( g_flAlphaTest > 0.5 )
+		{
+			if ( g_vDecoratorFade.y > g_vDecoratorFade.x )
+				clip( SAMPLE( AlphaTestMap, uv ).a * i.vSh3.w - 0.3 );
+			else
+				clip( SAMPLE( AlphaTestMap, uv ).a - ( g_flAlphaTest > 1.5 ? 0.3 : 0.5 ) );
+		}
+
+		if ( g_flDecalKill > 0.5 && g_flDecalAlbedoUv1 < 0.5 && ( any( uv < 0 ) || any( uv > 1 ) ) )
+			discard;
+	}
+	#endif
+
+	// Depth passes (prepasses, shadows) decide coverage only: a material that doesn't clip does no pixel work there and keeps early depth, so the lit shader runs once per pixel, in forward (running it in the prepass cost Guardian 25 ms a frame).
+	float4 H3DepthPs( PixelInput i )
+	{
+		#if HALO3_WATER
+			discard;
+		#elif S_ALPHA_TEST && !HALO3_TERRAIN
+			float2 uv = i.vTextureCoords.xy;
+			if ( g_flParallaxMode > 0.5 )
+			{
+				float3 viewWs = normalize( g_vCameraPositionWs - ( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz ) );
+				float3 viewTs = float3( dot( viewWs, normalize( i.vTangentUWs ) ), dot( viewWs, normalize( i.vTangentVWs ) ), dot( viewWs, normalize( i.vNormalWs ) ) );
+				uv += viewTs.xy * ( SAMPLE( HeightMap, uv ).g - 0.5 ) * g_flHeightScale;
+			}
+			H3AlphaClip( i, uv );
+		#endif
+		return float4( 0, 0, 0, 1 );
+	}
+
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
-		#if HALO3_WATER && S_MODE_DEPTH
-			discard;
-		#endif
+		#if S_MODE_DEPTH
+		return H3DepthPs( i );
+		#else
 
 		// MCC culls the water's back faces, and its front faces with the camera under water.
 		#if HALO3_WATER
@@ -2153,17 +2191,9 @@ PS
 				return H3Water( i, uv, tangentWs, binormalWs, vertexNormal, viewWs, fogExtinction, fogInscatter );
 			#endif
 
-			// Decorators (g_flAlphaTest 2) test their alpha times the distance fade against 0.3, as MCC's decorator pixel shader, with or without a fade (Zanzibar's kelp has none); everything else against 0.5.
-			if ( g_flAlphaTest > 0.5 )
-			{
-				if ( g_vDecoratorFade.y > g_vDecoratorFade.x )
-					clip( SAMPLE( AlphaTestMap, uv ).a * i.vSh3.w - 0.3 );
-				else
-					clip( SAMPLE( AlphaTestMap, uv ).a - ( g_flAlphaTest > 1.5 ? 0.3 : 0.5 ) );
-			}
-
-			if ( g_flDecalKill > 0.5 && g_flDecalAlbedoUv1 < 0.5 && ( any( uv < 0 ) || any( uv > 1 ) ) )
-				discard;
+			#if S_ALPHA_TEST
+				H3AlphaClip( i, uv );
+			#endif
 
 			float4 albedo = H3Albedo( uv, viewWs, vertexNormal );
 
@@ -2279,6 +2309,7 @@ PS
 			#else
 				return float4( finished, HALO3_BLEND < 0 ? 1 : opacity );
 			#endif
+		#endif
 		#endif
 	}
 }
