@@ -43,9 +43,11 @@ public static class HaloMountCheck {
 	// Call while loading: mounts Halo 2 if needed and reads the gameplay data off the first frames of play.
 	public static async Task<HaloMountStatus> Prepare( string mapName ) {
 		var mount = Mount;
-		if ( mount is { IsInstalled: true, IsMounted: false } ) {
+		if ( mount is { IsInstalled: true } ) {
 			try {
-				await Sandbox.Mounting.Directory.Mount( Ident );
+				if ( !mount.IsMounted ) await Sandbox.Mounting.Directory.Mount( Ident );
+				// Mounts index on first use, so index it here on a worker rather than on the first read in play.
+				await mount.PrepareAsync();
 			}
 			catch ( Exception e ) {
 				Log.Warning( $"Couldn't mount {Ident}: {e.Message}" );
