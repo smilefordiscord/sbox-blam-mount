@@ -10,7 +10,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// (halo2_patchy_fog.shader).
 /// </summary>
 /// <remarks>
-/// <para>As MCC does it (scratch research notes, patchy_fog.md): the sky's patchy fog block, blended toward the
+/// <para>As MCC does it (docs/halo2: patchy_fog.md): the sky's patchy fog block, blended toward the
 /// planar fog's by how deep the camera is in that fog (from its minimum depth fraction on), gives the colour, the
 /// density range and the view depth range; the patchy fog tag (fpch) the noise and how it moves. Each frame the four
 /// layers sit at even steps through the range, pushed through it as the camera moves forward (a layer leaving one

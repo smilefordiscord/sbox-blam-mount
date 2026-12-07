@@ -5,7 +5,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 
 /// <summary>
 /// A Halo 2 level's weather (Lockout's snow): its weather systems' particles and background plates, simulated and
-/// drawn the way MCC does it (scratch research notes, weather.md), in one translucent object that
+/// drawn the way MCC does it (docs/halo2: weather.md), in one translucent object that
 /// <see cref="SceneUpkeep"/> keeps sorted right after the sky's layers and the water, as Halo draws weather.
 /// </summary>
 /// <remarks>

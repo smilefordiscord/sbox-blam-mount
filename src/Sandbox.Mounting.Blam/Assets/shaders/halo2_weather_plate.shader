@@ -1,5 +1,5 @@
 //
-// A Halo 2 weather background plate (Halo2/Weather.cs; scratch research notes, weather.md section 3): three scrolling
+// A Halo 2 weather background plate (Halo2/Weather.cs; docs/halo2: weather.md section 3): three scrolling
 // texture layers whose alpha, combined, lays the plate's tint over everything from one view depth (none) to another
 // (all), the sky included. MCC's pixel shader for it:
 //   fade = sat( ( view depth - near ) / ( far - near ) )        (packed depth; the sky is at the far plane)

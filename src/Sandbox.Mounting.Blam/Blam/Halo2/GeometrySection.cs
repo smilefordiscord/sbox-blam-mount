@@ -13,7 +13,7 @@ using Vector3 = System.Numerics.Vector3;
 /// One part of a geometry section: a run of indices drawn with one material.
 /// </summary>
 /// <param name="LodMagic">The "LOD mipmap magic number" (part +0x2C): scales the projected size of its cluster or instance
-/// before the shader's LOD thresholds see it; 0 or less counts as 1 (scratch research notes, bsp_lod.md).</param>
+/// before the shader's LOD thresholds see it; 0 or less counts as 1 (docs/halo2: bsp_lod.md).</param>
 public sealed record GeometryPart( int Type, int Flags, int Material, int IndexStart, int IndexLength, float LodMagic = 1 )
 {
 	/// <summary>

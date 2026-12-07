@@ -234,8 +234,8 @@ static class OpaqueMaterial
 	}
 
 	/// <summary>
-	/// The projected height scale of each shader LOD bias (shad +0x3C); bias 5 never leaves LOD0 (scratch research
-	/// notes, bsp_lod.md).
+	/// The projected height scale of each shader LOD bias (shad +0x3C); bias 5 never leaves LOD0 (docs/halo2:
+	/// bsp_lod.md).
 	/// </summary>
 	static readonly float[] LodBiasScales = [1, 0.25f, 0.5f, 2, 4, float.NaN, 1, 0];
 

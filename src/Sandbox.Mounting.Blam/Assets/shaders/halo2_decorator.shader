@@ -1,5 +1,5 @@
 //
-// Halo 2 decorators (Halo2/DecoratorModels.cs; scratch research notes, decorators.md): the grass, rocks and debris a
+// Halo 2 decorators (Halo2/DecoratorModels.cs; docs/halo2: decorators.md): the grass, rocks and debris a
 // structure BSP scatters over its surfaces, drawn with the decorator_tex template.
 //
 // Models (rocks, tufts) are placed in world space by the mount; grass cards are a quad per placement that turns about

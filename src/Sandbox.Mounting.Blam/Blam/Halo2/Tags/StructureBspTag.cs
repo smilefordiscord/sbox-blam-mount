@@ -117,7 +117,7 @@ public sealed class StructureBspTag
 	public IReadOnlyList<GeometrySection> Clusters { get; }
 
 	/// <summary>
-	/// Each cluster's bounding box (world units), which MCC sizes it by for shader LODs (scratch research notes,
+	/// Each cluster's bounding box (world units), which MCC sizes it by for shader LODs (docs/halo2:
 	/// bsp_lod.md): the box's centre and half diagonal.
 	/// </summary>
 	public IReadOnlyList<(Vector3 Center, float Radius)> ClusterBounds { get; }

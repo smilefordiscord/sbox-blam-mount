@@ -1,5 +1,5 @@
 //
-// Halo 2 decals (Halo2/DecalModels.cs; scratch research notes, decals.md and decorators.md): scenario decals (signs,
+// Halo 2 decals (Halo2/DecalModels.cs; docs/halo2: decals.md and decorators.md): scenario decals (signs,
 // stripes, stains) laid onto the level's collision surfaces, and decorators' floating decals. Unlit, as MCC draws them:
 // the bitmap times the decal's colour, blended over the lit level in one of Halo's decal layers.
 //

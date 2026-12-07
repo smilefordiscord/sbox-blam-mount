@@ -7,7 +7,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// s&amp;box's post-processing.
 /// </summary>
 /// <remarks>
-/// <para>Halo's own chain (scratch research notes, bloom.md): a bright pass of the frame into a target 480 pixels tall,
+/// <para>Halo's own chain (docs/halo2: bloom.md): a bright pass of the frame into a target 480 pixels tall,
 /// bilinear copies down to 240 and 120, four 4-tap blurs between two 120-pixel targets, each reaching 1.25 times as far
 /// as the last, then a screen blend of twice the blur times the brightness over the frame, all in gamma space as here.
 /// Halo's targets are 8-bit; here they are 16-bit float (s&amp;box's 8-bit targets came back brightened, as if written

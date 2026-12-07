@@ -1,5 +1,5 @@
 //
-// Halo 2's bloom (MCC classic), the passes Halo2/Bloom.cs runs on the finished frame (scratch research notes,
+// Halo 2's bloom (MCC classic), the passes Halo2/Bloom.cs runs on the finished frame (docs/halo2:
 // bloom.md). Halo works on its 8-bit gamma space frame: the frame is read through the sRGB curve and the result
 // goes back the same way.
 //

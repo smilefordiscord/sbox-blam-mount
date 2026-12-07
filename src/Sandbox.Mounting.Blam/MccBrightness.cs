@@ -8,7 +8,7 @@ namespace Sandbox.Mounting.Blam;
 /// over the finished frame of every Halo scene, Halo 1's and Halo 2's alike.
 /// </summary>
 /// <remarks>
-/// <para>MCC applies the slider itself, over everything a game draws, the HUD included (scratch research notes,
+/// <para>MCC applies the slider itself, over everything a game draws, the HUD included (docs/halo2:
 /// gamma.md: the games' own gamma passes ignore it). Measured live on Halo 2's Lockout from the same view at 1, 6 and
 /// 10: an offset of about 0.0622 per step in its gamma space frame, clamped, with 6 changing nothing (flat colours
 /// reach the screen at 0.97 times their value there, which the mount's colours already match). So at 6, the default,

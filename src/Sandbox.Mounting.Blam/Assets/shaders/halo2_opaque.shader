@@ -126,7 +126,7 @@ VS
 {
 	#include "common/vertex.hlsl"
 
-	// MCC's shader LOD for level geometry (scratch research notes, bsp_lod.md): the cluster's or instance's bounding
+	// MCC's shader LOD for level geometry (docs/halo2: bsp_lod.md): the cluster's or instance's bounding
 	// sphere sized as 480 r / (depth tan(vfov / 2)) (its depth along the view, at least 0.1 world units), in steps of
 	// 4 up to 1020, times the part's magic number, 0.85 and the shader's LOD bias scale, over 480; LOD1 below the
 	// template's LOD0 threshold. A 480-line screen at the view's own vertical field of view, so the resolution doesn't
@@ -183,7 +183,7 @@ PS
 		// then blends its camouflage pass over them at equal depth by the camouflage (layer 18,
 		// rasterizer\render_layer_disabled, implementation 0); fully camouflaged (from 255/256) it draws only the
 		// camouflage pass, opaque (implementation 1). s&box copies the frame after the opaque things, so this variant
-		// is translucent and writes its colour as is, both steps in one (scratch research notes,
+		// is translucent and writes its colour as is, both steps in one (docs/halo2:
 		// overnight/shields_camo/re_notes.md).
 		BoolAttribute( bWantsFBCopyTexture, true );
 		RenderState( BlendEnable, false );
@@ -1032,7 +1032,7 @@ PS
 		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
 	}
 
-	// Halo 2's planar fog (Halo2/PlanarFog.cs; scratch research notes, planar_fog.md), drawn by MCC before its
+	// Halo 2's planar fog (Halo2/PlanarFog.cs; docs/halo2: planar_fog.md), drawn by MCC before its
 	// atmospheric fog: u = view depth / opaque distance, v = depth below the plane / opaque depth, both world units;
 	// the amount is the gradient bitmap's alpha at (u, v) (none above the plane) while the camera is above the plane,
 	// blending toward its rgb (the smoothstep along u) as the camera sinks in, times the maximum density.

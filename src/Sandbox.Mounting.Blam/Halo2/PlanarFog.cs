@@ -9,7 +9,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// below the plane by its depth there through MCC's gradient bitmap.
 /// </summary>
 /// <remarks>
-/// MCC (scratch research notes, planar_fog.md) picks the planar fog of the camera's cluster's fog plane and draws it
+/// MCC (docs/halo2: planar_fog.md) picks the planar fog of the camera's cluster's fog plane and draws it
 /// on geometry and objects in clusters inside that fog (cluster +0x70, <see cref="StructureBspTag.ClusterPlanarFog"/>);
 /// above the plane nothing gets any while the camera is above it. Here level geometry in those clusters gets it
 /// (halo2_opaque.shader reads the membership from its vertices): Headlong's plane runs at street level with only one

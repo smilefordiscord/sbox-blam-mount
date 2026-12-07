@@ -1,5 +1,5 @@
 //
-// Halo 2 weather particles (snowflakes; Halo2/Weather.cs, scratch research notes, weather.md section 2.4): a camera
+// Halo 2 weather particles (snowflakes; Halo2/Weather.cs, docs/halo2: weather.md section 2.4): a camera
 // facing quad per particle, sized in pixels by its view depth as MCC sizes them, 1000 · size · H / (480 · depth in
 // world units) pixels across for a viewport H pixels tall, clamped to H/480..64 H/480. The sprite times the
 // particle's alpha is alpha blended over the frame in Halo's gamma space (MCC's frame buffer): the frame grabbed

@@ -7,7 +7,7 @@ using Vector3 = System.Numerics.Vector3;
 /// A Halo 2 patchy fog (<c>fpch</c>): how the noise of patchy fog layers looks and moves. Where it is, its colour and
 /// density come from the block that references it (<see cref="PatchyFogBlock"/>, in a sky or a planar fog).
 /// </summary>
-/// <remarks>Engine behaviour: scratch research notes, patchy_fog.md.</remarks>
+/// <remarks>Engine behaviour: docs/halo2/patchy_fog.md.</remarks>
 public sealed class PatchyFogTag
 {
 	public static readonly TagClass Class = new( "fpch" );

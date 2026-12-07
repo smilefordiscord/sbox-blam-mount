@@ -8,7 +8,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </summary>
 /// <remarks>
 /// <para>The lens flare (<see cref="LensFlareModels.AddSuns"/>) draws the sun's corona and its ghosts; the disc is a pass
-/// of its own (scratch research notes, overnight/effects/sun_glare_re.md; live: the gate byte off took the disc away on
+/// of its own (docs/halo2: overnight/effects/sun_glare_re.md; live: the gate byte off took the disc away on
 /// Dune and left a frame like the mount's). Halo marks the pixels of a square around the sun that show sky, draws
 /// rasterizer\glow's cone into them, stretches the square into a small target, blurs it four times inside the visible
 /// part, and adds 16 growing copies of it over the frame.</para>

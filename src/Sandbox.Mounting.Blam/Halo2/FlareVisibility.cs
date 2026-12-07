@@ -10,7 +10,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </summary>
 /// <remarks>
 /// Halo tests each flare with an occlusion query and moves a visibility byte toward the result every frame it draws:
-/// 1/8 of the way in, half of it out (scratch research notes, overnight/effects/lens_flare_re.md). Measured afresh
+/// 1/8 of the way in, half of it out (docs/halo2: overnight/effects/lens_flare_re.md). Measured afresh
 /// each frame, a flare stepped on and off as an edge crossed it, where MCC's fades.
 /// </remarks>
 sealed class FlareVisibility
@@ -131,8 +131,8 @@ sealed class FlareVisibility
 
 	/// <summary>
 	/// Sorts the lens flares in view after every other transparent thing, right after a grab of the frame they add to:
-	/// Halo draws them in a pass of their own after the transparent things, before the post-processing (scratch research
-	/// notes, overnight/effects/lens_flare_re.md). Each renderer in view gets bounds just ahead of the camera
+	/// Halo draws them in a pass of their own after the transparent things, before the post-processing (docs/halo2:
+	/// overnight/effects/lens_flare_re.md). Each renderer in view gets bounds just ahead of the camera
 	/// (<see cref="InFront"/>), the grab a little farther; out of view they're as they are.
 	/// </summary>
 	/// <remarks>

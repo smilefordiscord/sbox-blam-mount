@@ -1,5 +1,5 @@
 //
-// Halo 2's patchy fog (Halo2/PatchyFog.cs; scratch research notes, patchy_fog.md section 2.3-2.4): MCC's two passes in
+// Halo 2's patchy fog (Halo2/PatchyFog.cs; docs/halo2: patchy_fog.md section 2.3-2.4): MCC's two passes in
 // one. Its four noise layers, each n_k = dot( noise_k( uv_k ).rgb, weights_k ) with uv_k = U_k/V_k rows applied to
 // the screen in -1..1 (y up), combined as N = 1 - (1 - n0)(1 - n1)(1 - n2)(1 - n3), or with separate layer depths
 // N = sum of n_k max( 0, F - sat( u_k - 0.5 ) ) (u_k the layer's place in the depth range); then

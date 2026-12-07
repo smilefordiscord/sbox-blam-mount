@@ -1,6 +1,6 @@
 //
 // Halo 2's sun glare (MCC classic), the crisp disc over a level's sun: the passes Halo2/SunGlare.cs runs after the bloom
-// (scratch research notes, overnight/effects/sun_glare_re.md). The sun's square is a view-facing square 64 world units
+// (docs/halo2: overnight/effects/sun_glare_re.md). The sun's square is a view-facing square 64 world units
 // across half at the far plane (1024): half a sixteenth of the view's tangent, wherever the sun is on screen.
 //
 // HaloSunPass picks the pass:

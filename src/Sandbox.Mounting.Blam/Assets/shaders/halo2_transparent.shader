@@ -6,7 +6,7 @@
 // the sky's layers, the bump-mapped reflection passes that follow a first pass (Cortana's sheen, some glass), and the
 // one lit template (brute hair: the object's direct light and change colours).
 //
-// Each program is a transliteration of the template pass's pixel shader in MCC (scratch research notes,
+// Each program is a transliteration of the template pass's pixel shader in MCC (docs/halo2:
 // shader_templates_other.md sections 3-5), in Halo's gamma space with its 8-bit clamps, converted to linear at
 // the end. The parameters arrive the way Halo 2 hands them to its pixel shaders: textures by texture stage
 // (g_tMap0-3 = t0-t3; on the "reflection" programs t0 is the environment cube map), constants by register
