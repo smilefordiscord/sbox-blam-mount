@@ -18,6 +18,8 @@ sealed class Halo3PatchyFog
 
 	// skya header: noise bitmap (bindless index), texture repeat, distance between sheets, depth fade factor, transparent sort distance (world units).
 	readonly int _noise;
+	// The noise texture, held so its bindless index stays its own.
+	Texture NoiseTexture { get; init; }
 	readonly float _repeat;
 	readonly float _spacing;
 	readonly float _depthFade;
@@ -66,7 +68,7 @@ sealed class Halo3PatchyFog
 		var texture = Texture.Load( Halo3Mount.TexturePath( bitmap.Path ) );
 		if ( texture is null || texture.IsError )
 			return null;
-		return new Halo3PatchyFog( world, texture.Index, d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ), d.F32( 0x2C ) > 0 ? d.F32( 0x2C ) : 100 );
+		return new Halo3PatchyFog( world, texture.Index, d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ), d.F32( 0x2C ) > 0 ? d.F32( 0x2C ) : 100 ) { NoiseTexture = texture };
 	}
 
 	// The camera cluster's setting (null or not patchy: none) and the scene camera, a fallback for where the fog sorts until a view has drawn it.

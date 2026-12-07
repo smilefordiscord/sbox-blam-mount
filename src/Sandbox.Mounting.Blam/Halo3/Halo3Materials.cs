@@ -192,6 +192,17 @@ static partial class Halo3Materials
 		material.Set( "g_flHasEnvMap", 1f );
 	}
 
+	// Textures materials reach by bindless index: the material holds them, since an index alone doesn't keep a texture alive and Borealis gives a collected texture's slot to its error texture.
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Material, List<Texture>> BindlessTextures = new();
+
+	static void SetBindless( Material material, string name, Texture texture )
+	{
+		if ( texture is not null )
+			lock ( BindlessTextures )
+				BindlessTextures.GetOrCreateValue( material ).Add( texture );
+		material.Set( name, texture is null ? -1f : texture.Index );
+	}
+
 	// Lighting path and, per pixel, the BSP's lightmap arrays as bindless indices with their scales.
 	static void SetLighting( Material material, Halo3Lighting lighting, Halo3Lightmap lightmap )
 	{
@@ -210,8 +221,8 @@ static partial class Halo3Materials
 
 		var intensity = lightmap.IntensityArray;
 		var s = lightmap.Scales;
-		material.Set( "g_flLightprobeArray", (float)lightprobe.Index );
-		material.Set( "g_flIntensityArray", intensity is null ? -1f : intensity.Index );
+		SetBindless( material, "g_flLightprobeArray", lightprobe );
+		SetBindless( material, "g_flIntensityArray", intensity );
 		material.Set( "g_vLightmapScales", new Vector4( s[0], s[1], s[2], s[3] ) );
 		material.Set( "g_flLightmapScale4", s[4] );
 	}
@@ -412,7 +423,7 @@ static partial class Halo3Materials
 			var waves = Texture.Load( Halo3Mount.TexturePath( slopes.Bitmap.Path, Math.Max( 0, slopes.BitmapIndex ) ) );
 			if ( waves is not null && !waves.IsError && waves.Depth > 1 )
 			{
-				material.Set( "g_flWaveSlopeArray", (float)waves.Index );
+				SetBindless( material, "g_flWaveSlopeArray", waves );
 				SetTransform( material, "g_vWaveSlope", slopes, tag );
 				material.Set( "g_vWaterWave", new Vector4( tag.Scalar( "slope_range_x", 0.5f ), tag.Scalar( "slope_range_y", 0.5f ), waves.Depth, WarpPeriod( tag, "time_warp", 1 ) ) );
 				material.Set( "g_vWaterDetail", new Vector4( tag.Scalar( "detail_slope_scale_x", 4 ), tag.Scalar( "detail_slope_scale_y", 4 ), tag.Scalar( "detail_slope_steepness", 0.5f ), WarpPeriod( tag, "time_warp_aux", 1.3f ) ) );
@@ -424,7 +435,7 @@ static partial class Halo3Materials
 				var displacementArray = tag.Option( "waveshape" ) == "default" && displacementTexture is { Bitmap: not null } ? Texture.Load( Halo3Mount.TexturePath( displacementTexture.Bitmap.Path, Math.Max( 0, displacementTexture.BitmapIndex ) ) ) : null;
 				if ( displacementArray is { IsError: false } && displacementArray.Depth > 1 )
 				{
-					material.Set( "g_flWaveDisplacementArray", (float)displacementArray.Index );
+					SetBindless( material, "g_flWaveDisplacementArray", displacementArray );
 					material.Set( "g_vDisplacementRange", new Vector4( tag.Scalar( "displacement_range_x", 0 ), tag.Scalar( "displacement_range_y", 0 ), tag.Scalar( "displacement_range_z", 0 ), 0 ) );
 					material.Set( "g_vChoppiness", new Vector4( tag.Scalar( "choppiness_forward", 1 ), tag.Scalar( "choppiness_backward", 1 ), tag.Scalar( "choppiness_side", 1 ), 0 ) );
 				}
@@ -455,7 +466,7 @@ static partial class Halo3Materials
 		material.Set( "g_vWaterRefract", new Vector4( tag.Scalar( "refraction_texcoord_shift", 0 ), tag.Scalar( "minimal_wave_disturbance", 1 ), tag.Option( "refraction" ) == "dynamic" ? 1 : 0, 0 ) );
 
 		var shapeTexture = (globalShape == 1 || foam >= 2) && tag.Texture( "global_shape_texture" ) is { Bitmap: not null } shape ? Texture.Load( Halo3Mount.TexturePath( shape.Bitmap.Path, Math.Max( 0, shape.BitmapIndex ) ) ) : null;
-		material.Set( "g_flGlobalShapeTexture", shapeTexture is { IsError: false } ? shapeTexture.Index : -1f );
+		SetBindless( material, "g_flGlobalShapeTexture", shapeTexture is { IsError: false } ? shapeTexture : null );
 		material.Set( "g_flGlobalShapeSrgb", tag.Texture( "global_shape_texture" ) is { Bitmap: not null } s && ShaderBitmaps.IsSrgb( s.Bitmap, s.BitmapIndex ) ? 1f : 0f );
 		// The reflection as MCC's water PS scales it (reflection_coefficient, Valhalla's 600, against a sunspot_cut of 0.01); the sun's glint comes from the cube's alpha, not an analytic term.
 		material.Set( "g_vWaterFresnel", new Vector4( Math.Clamp( tag.Scalar( "fresnel_coefficient", 0.1f ), 0, 1 ), tag.Scalar( "reflection_coefficient", 1 ), bank, 0 ) );
