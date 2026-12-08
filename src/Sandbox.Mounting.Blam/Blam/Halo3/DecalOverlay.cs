@@ -63,8 +63,8 @@ public static class DecalOverlay
 			// A piece is cut along every region it overlaps, so cap what's kept, not only what's started.
 			if ( regions.Count >= MaxRegions )
 				break;
-			var p = Ccw( polygon );
-			if ( Area( p ) < MinArea )
+			var p = Clean( polygon ) is { } cleaned ? Ccw( cleaned ) : null;
+			if ( p is null || Area( p ) < MinArea )
 				continue;
 			var next = new List<Region>();
 			var rest = new List<Vector2[]> { p };
@@ -118,9 +118,24 @@ public static class DecalOverlay
 			var dn = Side( n );
 			if ( dc >= 0 )
 				output.Add( c );
-			if ( (dc >= 0) != (dn >= 0) )
+			// Only a strict crossing adds a point: a corner on the line added it twice, and that zero length edge then clipped nothing, so Difference returned the whole polygon as outside and regions overlapped.
+			if ( dc > 0 && dn < 0 || dc < 0 && dn > 0 )
 				output.Add( c + (n - c) * (dc / (dc - dn)) );
 		}
+		return Clean( output );
+	}
+
+	// Without repeated corners, or null below a triangle.
+	static Vector2[] Clean( IReadOnlyList<Vector2> p )
+	{
+		var output = new List<Vector2>( p.Count );
+		foreach ( var x in p )
+		{
+			if ( output.Count == 0 || Vector2.DistanceSquared( output[^1], x ) > 1e-12f )
+				output.Add( x );
+		}
+		while ( output.Count > 1 && Vector2.DistanceSquared( output[0], output[^1] ) <= 1e-12f )
+			output.RemoveAt( output.Count - 1 );
 		return output.Count >= 3 ? output.ToArray() : null;
 	}
 
