@@ -1,5 +1,6 @@
 using Blam.Halo2;
 using Blam.Halo2.Tags;
+using static Sandbox.Mounting.Blam.AggregateModels;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -16,13 +17,16 @@ namespace Sandbox.Mounting.Blam.Halo2;
 static class StructureBspModel
 {
 	// The BSP as built: its collision, and the models drawing it, one per cluster (with the instances whose centre is in it) and one per instance in no cluster, so the engine's visibility culls them by cluster (see SourceVisibility).
-	public sealed record Parts( Model Collision, List<Model> Pieces, BBox Bounds );
+	// Under Borealis there are no pieces but aggregates instead, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Halo3/StructureBspBuilder draws Halo 3's level).
+	public sealed record Parts( Model Collision, List<Model> Pieces, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
 
 	/// <param name="globals">The map's globals, which name the collision surfaces' materials; null for none.</param>
 	public static Parts Build( string name, StructureBspTag bsp, LightmapTag lightmap, GlobalsTag globals )
 	{
 		var builder = Model.Builder.WithName( name );
 		var pieces = new SortedDictionary<int, List<Mesh>>();
+		var aggregated = Borealis.Active;
+		var fragments = new Dictionary<Material, List<AggregateFragment<LevelVertex>>>();
 		BBox? bounds = null;
 		var collisionVertices = new List<Vector3>();
 		var collisionIndices = new List<int>();
@@ -84,14 +88,36 @@ static class StructureBspModel
 					materials[(group.Key, page)] = material = OpaqueMaterial.Create( materialName, shader, lightmapTexture, page == PerVertexLit, levelLod: true );
 				}
 
-				var mesh = new Mesh( material );
-				mesh.CreateVertexBuffer( lodVertices.Count, lodVertices );
-				mesh.CreateIndexBuffer( indices.Count, indices );
 				var meshBounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
-				mesh.Bounds = meshBounds;
-				if ( !pieces.TryGetValue( piece, out var list ) )
-					pieces[piece] = list = new();
-				list.Add( mesh );
+				if ( aggregated )
+				{
+					// A fragment holds only the vertices its triangles use.
+					var used = new Dictionary<int, int>();
+					var fragmentVertices = new List<LevelVertex>();
+					var fragmentIndices = new int[indices.Count];
+					for ( var i = 0; i < indices.Count; i++ )
+					{
+						if ( !used.TryGetValue( indices[i], out var index ) )
+						{
+							used[indices[i]] = index = fragmentVertices.Count;
+							fragmentVertices.Add( lodVertices[indices[i]] );
+						}
+						fragmentIndices[i] = index;
+					}
+					if ( !fragments.TryGetValue( material, out var materialFragments ) )
+						fragments[material] = materialFragments = new();
+					materialFragments.Add( new AggregateFragment<LevelVertex>( fragmentVertices.ToArray(), fragmentIndices, meshBounds ) );
+				}
+				else
+				{
+					var mesh = new Mesh( material );
+					mesh.CreateVertexBuffer( lodVertices.Count, lodVertices );
+					mesh.CreateIndexBuffer( indices.Count, indices );
+					mesh.Bounds = meshBounds;
+					if ( !pieces.TryGetValue( piece, out var list ) )
+						pieces[piece] = list = new();
+					list.Add( mesh );
+				}
 				bounds = bounds?.AddBBox( meshBounds ) ?? meshBounds;
 				meshCount++;
 
@@ -161,7 +187,12 @@ static class StructureBspModel
 				pieceBuilder.AddMesh( mesh );
 			models.Add( pieceBuilder.Create() );
 		}
-		return new Parts( builder.Create(), models, bounds.Value );
+
+		var aggregates = new List<(Model, List<AggregateFragmentInfo>)>();
+		foreach ( var (material, materialFragments) in fragments )
+			aggregates.AddRange( Aggregates( $"{baseName}_aggregate_{aggregates.Count}", material, materialFragments, int.MaxValue ) );
+
+		return new Parts( builder.Create(), models, aggregates, bounds.Value );
 	}
 
 	/// <summary>
