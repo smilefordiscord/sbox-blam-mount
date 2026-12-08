@@ -111,6 +111,7 @@ PS
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 	// Water base maps are drawn once over the whole water (b30's "water mask" is the island's
 	// shape, cutting the reflection near the shore), and the open sea past them takes the edge
@@ -172,6 +173,7 @@ PS
 	float3 g_vPerpendicularTint < Default3( 1.0, 1.0, 1.0 ); >;
 	float3 g_vParallelTint < Default3( 1.0, 1.0, 1.0 ); >;
 	float g_flHasReflection < Default( 0.0 ); >;
+	float g_flReflectionCube < Default( -1.0 ); >;
 
 	// Bump layers: xy scroll per second, z repeats, w contribution (layers are averaged by it).
 	// Offsets packed two per float4.
@@ -349,6 +351,13 @@ PS
 		return g_tReflectionMap.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 ).rgb;
 	}
 
+	float3 SampleReflection( float3 dir )
+	{
+		if ( g_flReflectionCube >= 0 )
+			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
+		return SampleCubeAtlas( dir );
+	}
+
 	// The mirror glass's reflection at a screen position (pixels), gamma space: its mirror, else
 	// s&box's dynamic reflections, else black.
 	float3 SampleMirror( float2 screenPosition )
@@ -447,7 +456,7 @@ PS
 				// Mirror glass reflects only the mirror (Halo never uses its cube map).
 				float3 cube = g_flDynamicMirror > 0.5
 					? SampleMirror( i.vPositionSs.xy + bump * 20 )
-					: SampleCubeAtlas( reflect( -toCamera, normal ) );
+					: SampleReflection( reflect( -toCamera, normal ) );
 				reflection = SrgbGammaToLinear( saturate( GlassReflection( cube, normal ) ) );
 			}
 
@@ -540,7 +549,7 @@ PS
 
 		if ( g_flHasReflection > 0.5 )
 		{
-			float3 cube = SampleCubeAtlas( reflect( -toCamera, normal ) );
+			float3 cube = SampleReflection( reflect( -toCamera, normal ) );
 			float3 reflection;
 			if ( g_flWaterReflection > 0.5 )
 			{

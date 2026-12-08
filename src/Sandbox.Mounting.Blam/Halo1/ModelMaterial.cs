@@ -103,8 +103,8 @@ static class ModelMaterial
 		material.Set( "g_tSkinEmissive", SkinTexture( host, skin.Emissive ) ?? MaterialTextures.Transparent );
 
 		var cubeMap = shader.ReflectionCubeMap ?? fallbackCubeMap;
-		material.Set( "g_tReflectionMap", MaterialTextures.Load( host, material, cubeMap, 0 ) ?? MaterialTextures.Transparent );
-		material.Set( "g_tSkinReflection", SkinReflection.Get( host, cache, cubeMap, out var cubeMean ) ?? MaterialTextures.Transparent );
+		SetCube( material, "g_tReflectionMap", "g_flReflectionCube", MaterialTextures.Load( host, material, cubeMap, 0 ) );
+		SetCube( material, "g_tSkinReflection", "g_flSkinReflectionCube", SkinReflection.Get( host, cache, cubeMap, out var cubeMean ) );
 		material.Set( "g_vSkinCubeMean", cubeMean );
 		material.Set( "g_flSkinReflectionLevels", (float)SkinReflection.Levels );
 		material.Set( "g_flHasReflection", 0f );
@@ -180,11 +180,26 @@ static class ModelMaterial
 		var parallel = (Vector3)shader.ParallelTint * shader.ParallelBrightness;
 		var reflection = perpendicular.Length > 0 || parallel.Length > 0 ? MaterialTextures.LoadPermutation( host, material, cache, shader.ReflectionCubeMap, permutation ) : null;
 
-		material.Set( "g_tReflectionMap", reflection ?? MaterialTextures.Transparent );
+		SetCube( material, "g_tReflectionMap", "g_flReflectionCube", reflection );
 		material.Set( "g_flHasReflection", reflection is null ? 0f : 1f );
 		material.Set( "g_vPerpendicularReflection", (Vector3)shader.PerpendicularTint );
 		material.Set( "g_vParallelReflection", (Vector3)shader.ParallelTint );
 		material.Set( "g_vReflectionBrightness", new Vector2( shader.PerpendicularBrightness, shader.ParallelBrightness ) );
 		material.Set( "g_vReflectionFade", new Vector2( shader.ReflectionFalloffDistance, shader.ReflectionCutoffDistance ) * HaloCeMount.WorldScale );
+	}
+
+	// Binds a cube map by bindless index under Borealis while keeping the legacy 2D slot on a valid 2D texture.
+	static void SetCube( Material material, string atlasInput, string cubeInput, Texture texture )
+	{
+		if ( Borealis.Active && texture is { Depth: 6 } )
+		{
+			material.Set( atlasInput, MaterialTextures.Transparent );
+			material.SetBindless( cubeInput, texture );
+		}
+		else
+		{
+			material.Set( atlasInput, texture ?? MaterialTextures.Transparent );
+			material.Set( cubeInput, -1f );
+		}
 	}
 }

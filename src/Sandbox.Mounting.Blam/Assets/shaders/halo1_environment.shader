@@ -81,6 +81,7 @@ PS
 	SamplerState g_sSelfIllumPoint < Filter( POINT ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 	// Bump normals use plain trilinear filtering like the original: anisotropic filtering keeps
 	// fine bumps at glancing angles, which sparkle in the reflection.
@@ -166,6 +167,7 @@ PS
 	// Cube map reflection: tint and brightness head on (perpendicular) and at glancing angles
 	// (parallel). The tint picks between the plain reflection (1) and only its highlights (0).
 	float g_flHasReflection < Default( 0.0 ); >;
+	float g_flReflectionCube < Default( -1.0 ); >;
 	float g_flReflectionBumped < Default( 1.0 ); >;
 	float3 g_vPerpendicularColor < Default3( 1.0, 1.0, 1.0 ); >;
 	float3 g_vParallelColor < Default3( 1.0, 1.0, 1.0 ); >;
@@ -482,6 +484,13 @@ PS
 		return g_tReflectionMap.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 ).rgb;
 	}
 
+	float3 SampleReflection( float3 dir )
+	{
+		if ( g_flReflectionCube >= 0 )
+			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
+		return SampleCubeAtlas( dir );
+	}
+
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
 	// objects, on top of the lightmap. ObjectLights marks them by enabling their transmissive
 	// contribution, which nothing else in a Halo level uses; the sun and the other lights are
@@ -767,7 +776,7 @@ PS
 
 			// Flat cube maps reflect off the surface itself; the bump map still shapes the fresnel.
 			float3 reflectNormal = g_flReflectionBumped > 0.5 ? bumpedWs : normalWs;
-			float3 reflection = SampleCubeAtlas( reflect( -toCamera, reflectNormal ) );
+			float3 reflection = SampleReflection( reflect( -toCamera, reflectNormal ) );
 
 			float facing = saturate( dot( bumpedWs, toCamera ) );
 			facing *= facing;
