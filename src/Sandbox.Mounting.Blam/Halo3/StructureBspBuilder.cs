@@ -280,7 +280,7 @@ static class StructureBspBuilder
 
 			var (fadeStart, fadeEnd) = new DecoratorSetTag( setTag ).MccFade();
 			if ( fadeEnd > fadeStart && fadeStart > 0 )
-				s.Material.Set( "g_vDecoratorFade", new Vector2( fadeStart, fadeEnd ) * Halo3Mount.WorldScale );
+				s.Material.SetParam( "g_vDecoratorFade", new Vector2( fadeStart, fadeEnd ) * Halo3Mount.WorldScale );
 
 			var part = 0;
 			foreach ( var (model, infos) in Aggregates( $"{modelName}_decorators_{bySet.Key}", s.Material, fragments, DecoratorMeshVertices ) )

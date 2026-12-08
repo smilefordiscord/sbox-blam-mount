@@ -52,6 +52,11 @@
     <MountShaderInput Include="$(SboxDir)\.version" Condition="Exists('$(SboxDir)\.version')" />
   </ItemGroup>
 
+  <!-- Halo3MaterialParams reads halo3_shader's parameter layout from its own copy of the shader. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\shaders\halo3_shader.shader" LogicalName="halo3_shader.shader" />
+  </ItemGroup>
+
   <!-- Borealis s&box compiles the shader sources itself (see tools/compile-shaders.ps1), so the build ships no .shader_c there. -->
   <PropertyGroup>
     <SboxBorealis Condition="Exists('$(SboxDir)\core\shaders\sbox\surface.slang')">true</SboxBorealis>
