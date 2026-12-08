@@ -79,10 +79,9 @@ sealed class Halo3LevelScript
 	readonly Dictionary<string, ScriptObject> _objects = new( StringComparer.OrdinalIgnoreCase );
 	readonly HashSet<string> _animated;
 	readonly HashSet<string> _unknown = new();
-	readonly Random _random = new();
+	readonly Random _random;
 	Dictionary<string, TagEntry> _placements;
 
-	float _tickTime;
 	int _tick;
 	bool _started;
 	int _bindAttempts;
@@ -90,25 +89,27 @@ sealed class Halo3LevelScript
 
 	float Seconds => _tick * Tick;
 
-	Halo3LevelScript( CacheFile cache, Scene scene, ScenarioScripts scripts )
+	Halo3LevelScript( CacheFile cache, Scene scene, ScenarioScripts scripts, int seed )
 	{
 		_cache = cache;
 		_scene = scene;
 		_scripts = scripts;
+		_random = new Random( seed );
 		foreach ( var script in scripts.Scripts )
 			_scriptsByName.TryAdd( script.Name, script );
 		_globals = new object[scripts.Globals.Count];
 		_animated = AnimatedObjects( cache );
 	}
 
-	// The scripts of the map, or null when there are none to run.
-	public static Halo3LevelScript For( CacheFile cache, Scene scene )
+	// The scripts of the map, their random numbers drawn from seed, or null when there are none to run.
+	public static Halo3LevelScript For( CacheFile cache, Scene scene, int seed )
 	{
 		var scripts = ScenarioScripts.Read( cache.Scenario );
-		return scripts.IsEmpty ? null : new Halo3LevelScript( cache, scene, scripts );
+		return scripts.IsEmpty ? null : new Halo3LevelScript( cache, scene, scripts, seed );
 	}
 
-	public void Update( float dt )
+	// Runs whole ticks until tick of them have run, so machines given the same tick and seed are in the same state.
+	public void AdvanceTo( int tick )
 	{
 		if ( !_started )
 		{
@@ -118,10 +119,8 @@ sealed class Halo3LevelScript
 			Start();
 		}
 
-		_tickTime += dt;
-		while ( _tickTime >= Tick )
+		while ( _tick < tick )
 		{
-			_tickTime -= Tick;
 			_tick++;
 			RunThreads();
 		}
