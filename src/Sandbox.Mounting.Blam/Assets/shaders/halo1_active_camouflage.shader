@@ -97,6 +97,7 @@ PS
 	// The distortion cube map, as a 2D atlas of its six faces (+X, -X, +Y, -Y, +Z, -Z).
 	CreateInputTexture2D( Distortion, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 0.00 ) );
 	Texture2D g_tDistortion < Channel( RGBA, Box( Distortion ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	float g_flDistortionCube < Default( -1.0 ); >;
 
 	// Refraction amount (320x240 pixels), distance falloff (s&box units) and tint, normal and hyper
 	// stealth, from the globals.
@@ -148,6 +149,13 @@ PS
 		return atlas.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 );
 	}
 
+	float4 SampleDistortion( float3 dir )
+	{
+		if ( g_flDistortionCube >= 0 )
+			return Bindless::GetTextureCube( (int)round( g_flDistortionCube ) ).SampleLevel( g_sClamp, dir, 0 );
+		return SampleCubeAtlas( g_tDistortion, dir );
+	}
+
 	float3 ToLinear( float3 c )
 	{
 		c = max( c, 0 );
@@ -174,7 +182,7 @@ PS
 		float3 tint = lerp( g_vCamoTint, g_vCamoHyperStealthTint, hyper );
 
 		// The perturbation, in 320x240 pixels of Halo's frame copy, as a fraction of the screen.
-		float2 perturbation = SampleCubeAtlas( g_tDistortion, viewNormal ).rg * 2 - 1;
+		float2 perturbation = SampleDistortion( viewNormal ).rg * 2 - 1;
 		float depth = max( dot( positionWs - g_vCameraPositionWs, forward ), 1 );
 		float2 offset = perturbation * refraction * camo * saturate( falloff / depth ) / float2( 320, -240 );
 

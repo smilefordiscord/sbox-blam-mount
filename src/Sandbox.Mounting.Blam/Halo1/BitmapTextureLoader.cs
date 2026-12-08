@@ -42,20 +42,23 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 		};
 	}
 
-	/// <summary>
-	/// The format a bitmap goes to the GPU in. DXT3 textures come back empty in s&amp;box (Source 2
-	/// seems not to support BC2), and s&amp;box's DXT1 has no alpha: a three-color block's
-	/// transparent texels come back opaque black, where Halo's are transparent (b40's control room
-	/// glass, whose diffuse map is all transparent, covered its panels in black). Those are decoded
-	/// like the uncompressed formats; the other block formats go to the GPU untouched.
-	/// </summary>
-	static ImageFormat UploadFormat( BitmapFormat format, ReadOnlySpan<byte> pixels ) => format switch
-	{
-		BitmapFormat.Dxt1 when !BitmapDecoder.Dxt1HasTransparency( pixels ) => ImageFormat.DXT1,
-		BitmapFormat.Dxt5 => ImageFormat.DXT5,
-		BitmapFormat.Bc7 => ImageFormat.BC7,
-		_ => ImageFormat.RGBA8888,
-	};
+	// Borealis uploads DXT3 and DXT1 with 1-bit alpha natively; the old renderer decodes DXT3 and transparent DXT1 to RGBA8888.
+	static ImageFormat UploadFormat( BitmapFormat format, ReadOnlySpan<byte> pixels ) => Borealis.Active
+		? format switch
+		{
+			BitmapFormat.Dxt1 => ImageFormat.DXT1,
+			BitmapFormat.Dxt3 => ImageFormat.DXT3,
+			BitmapFormat.Dxt5 => ImageFormat.DXT5,
+			BitmapFormat.Bc7 => ImageFormat.BC7,
+			_ => ImageFormat.RGBA8888,
+		}
+		: format switch
+		{
+			BitmapFormat.Dxt1 when !BitmapDecoder.Dxt1HasTransparency( pixels ) => ImageFormat.DXT1,
+			BitmapFormat.Dxt5 => ImageFormat.DXT5,
+			BitmapFormat.Bc7 => ImageFormat.BC7,
+			_ => ImageFormat.RGBA8888,
+		};
 
 	/// <summary>
 	/// A bitmap's stored pixels (every face and level), from <c>bitmaps.map</c> or the map itself.
@@ -66,10 +69,9 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 
 	Texture Load2D( byte[] pixels, ImageFormat format )
 	{
-		// Block compressed mips smaller than one 4x4 block come out black in s&box, so those
-		// chains stop at 4x4. The GPU clamps to the smallest level, so distant surfaces look the same.
+		// Block compressed mips smaller than one 4x4 block come out black on the old renderer, while Borealis uploads them down to 1x1.
 		var levelCount = bitmap.LevelCount;
-		if ( format != ImageFormat.RGBA8888 )
+		if ( !Borealis.Active && format != ImageFormat.RGBA8888 )
 		{
 			while ( levelCount > 1 && Math.Min( bitmap.Width >> (levelCount - 1), bitmap.Height >> (levelCount - 1) ) < 4 )
 				levelCount--;
@@ -133,33 +135,75 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 		}
 
 		return Texture.CreateVolume( bitmap.Width, bitmap.Height, bitmap.Depth, ImageFormat.RGBA8888 )
-			.WithName( Path )
+			.WithName( _name )
 			.WithData( output )
 			.WithMips( levels.Length )
 			.WithStaticUsage()
 			.Finish();
 	}
 
-	/// <summary>
-	/// Cube maps become a 2D atlas with the six faces side by side (+X, -X, +Y, -Y, +Z, -Z), which
-	/// the shaders sample with their own face lookup. s&amp;box doesn't bind cube textures set on a
-	/// runtime material, and 2D textures work everywhere.
-	/// </summary>
-	/// <remarks>
-	/// Halo stores cube maps level by level, with all six faces of a level together, so the full
-	/// size faces are the first six images. Only those are used: cube maps are only used for
-	/// reflections, where the missing mips aren't noticeable. The faces are stored in the order
-	/// +X, +Y, -X, -Y, +Z, -Z, each laid out by Direct3D's rules for its direction.
-	/// </remarks>
+	// Uploads a real mipmapped cube map under Borealis, or a 6:1 2D atlas on the old renderer.
 	Texture LoadCubeMap( byte[] pixels, ImageFormat format )
 	{
 		// Where each atlas face (+X, -X, +Y, -Y, +Z, -Z) is stored.
 		ReadOnlySpan<int> storedFace = [0, 2, 1, 3, 4, 5];
 
-		var faceSize = bitmap.GetLevelSize( 0 );
+		if ( Borealis.Active )
+		{
+			var maxLevels = 1;
+			for ( var s = Math.Max( bitmap.Width, bitmap.Height ); s > 1; s >>= 1 )
+				maxLevels++;
+			var maxCount = Math.Min( bitmap.LevelCount, maxLevels );
+			var mipOffsets = new int[maxCount];
+			var levelCount = 0;
+			var offset = 0;
+			for ( var level = 0; level < maxCount; level++ )
+			{
+				var levelBytes = bitmap.GetLevelSize( level ) * 6;
+				if ( offset + levelBytes > pixels.Length )
+					break;
+				mipOffsets[level] = offset;
+				offset += levelBytes;
+				levelCount++;
+			}
+
+			var levels = new byte[levelCount][][];
+			var totalBytes = 0;
+			for ( var level = 0; level < levelCount; level++ )
+			{
+				var faceSize = bitmap.GetLevelSize( level );
+				levels[level] = new byte[6][];
+				for ( var face = 0; face < 6; face++ )
+				{
+					var data = Convert( pixels.AsSpan( mipOffsets[level] + storedFace[face] * faceSize, faceSize ), level, format );
+					levels[level][face] = data;
+					totalBytes += data.Length;
+				}
+			}
+
+			var output = new byte[totalBytes];
+			var destination = 0;
+			for ( var level = levelCount - 1; level >= 0; level-- )
+			{
+				for ( var face = 0; face < 6; face++ )
+				{
+					levels[level][face].CopyTo( output, destination );
+					destination += levels[level][face].Length;
+				}
+			}
+
+			return Texture.CreateCube( bitmap.Width, bitmap.Height, format )
+				.WithName( _name )
+				.WithData( output )
+				.WithMips( levelCount )
+				.WithStaticUsage()
+				.Finish();
+		}
+
+		var faceSize0 = bitmap.GetLevelSize( 0 );
 		var faces = new byte[6][];
 		for ( var face = 0; face < 6; face++ )
-			faces[face] = Convert( pixels.AsSpan( storedFace[face] * faceSize, faceSize ), 0, format );
+			faces[face] = Convert( pixels.AsSpan( storedFace[face] * faceSize0, faceSize0 ), 0, format );
 
 		// Interleave the faces row by row. Block compressed data is laid out in rows of 4x4
 		// blocks, so for those a "row" is one row of blocks.

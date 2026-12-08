@@ -117,7 +117,16 @@ static class GlassWaterMaterial
 	static void SetReflection( HaloCeMount host, Material material, TagEntry cubeMap, Vector3 perpendicularTint, Vector3 parallelTint, float perpendicularBrightness, float parallelBrightness )
 	{
 		var reflection = MaterialTextures.Load( host, material, cubeMap, 0 );
-		material.Set( "g_tReflectionMap", reflection ?? MaterialTextures.Transparent );
+		if ( Borealis.Active && reflection is { Depth: 6 } )
+		{
+			material.Set( "g_tReflectionMap", MaterialTextures.Transparent );
+			material.SetBindless( "g_flReflectionCube", reflection );
+		}
+		else
+		{
+			material.Set( "g_tReflectionMap", reflection ?? MaterialTextures.Transparent );
+			material.Set( "g_flReflectionCube", -1f );
+		}
 		material.Set( "g_flHasReflection", reflection is null ? 0f : 1f );
 		material.Set( "g_vPerpendicularTint", perpendicularTint );
 		material.Set( "g_vParallelTint", parallelTint );

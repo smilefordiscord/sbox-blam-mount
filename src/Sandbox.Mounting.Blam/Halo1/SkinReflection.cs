@@ -22,6 +22,7 @@ static class SkinReflection
 {
 	public const int Levels = 5;
 	public const int FaceSize = 32;
+	const int CubeSize = 64;
 	const int SampleCount = 128;
 
 	static readonly ConditionalWeakTable<CacheFile, Dictionary<uint, (Texture Texture, Vector3 Mean)>> _cache = new();
@@ -92,6 +93,9 @@ static class SkinReflection
 
 	static Texture Build( Vec3[][] source, int sourceSize, string name )
 	{
+		if ( Borealis.Active )
+			return BuildCube( source, sourceSize, name );
+
 		// Box filtered down to the output size first, so the samples don't alias.
 		var faces = source;
 		var size = sourceSize;
@@ -124,6 +128,73 @@ static class SkinReflection
 		return Texture.Create( outSize * 6, outSize * Levels, ImageFormat.RGBA8888 )
 			.WithName( name )
 			.WithData( atlas )
+			.WithStaticUsage()
+			.Finish();
+	}
+
+	// Builds a 6-mip 64x64 cube map: mip 0 is the sharp source and mips 1..5 are GGX-prefiltered for roughness 1/5..1.
+	static Texture BuildCube( Vec3[][] source, int sourceSize, string name )
+	{
+		var sharpFaces = source;
+		var sharpSize = sourceSize;
+		while ( sharpSize > CubeSize )
+		{
+			sharpFaces = sharpFaces.Select( f => Halve( f, sharpSize ) ).ToArray();
+			sharpSize /= 2;
+		}
+
+		var prefilterFaces = sharpFaces;
+		var prefilterSize = sharpSize;
+		while ( prefilterSize > FaceSize )
+		{
+			prefilterFaces = prefilterFaces.Select( f => Halve( f, prefilterSize ) ).ToArray();
+			prefilterSize /= 2;
+		}
+
+		var mipCount = Levels + 1;
+		var totalBytes = 0;
+		for ( var level = 0; level < mipCount; level++ )
+		{
+			var mipSize = CubeSize >> level;
+			totalBytes += mipSize * mipSize * 6 * 4;
+		}
+
+		// Pack smallest mip first, faces 0..5 per mip, as Texture.CreateCube expects.
+		var output = new byte[totalBytes];
+		var destination = 0;
+		for ( var level = Levels; level >= 0; level-- )
+		{
+			var mipSize = CubeSize >> level;
+			var lobe = level > 0 ? Lobe( (level / (float)Levels) * (level / (float)Levels) ) : null;
+			for ( var face = 0; face < 6; face++ )
+			for ( var y = 0; y < mipSize; y++ )
+			for ( var x = 0; x < mipSize; x++ )
+			{
+				Vec3 color;
+				if ( level == 0 )
+				{
+					color = sharpSize == CubeSize
+						? sharpFaces[face][y * CubeSize + x]
+						: Sample( sharpFaces, sharpSize, Direction( face, (x + 0.5f) / mipSize, (y + 0.5f) / mipSize ) );
+				}
+				else
+				{
+					var n = Direction( face, (x + 0.5f) / mipSize, (y + 0.5f) / mipSize );
+					color = Prefilter( prefilterFaces, prefilterSize, n, lobe );
+				}
+
+				output[destination] = ToDisplay( color.X );
+				output[destination + 1] = ToDisplay( color.Y );
+				output[destination + 2] = ToDisplay( color.Z );
+				output[destination + 3] = 255;
+				destination += 4;
+			}
+		}
+
+		return Texture.CreateCube( CubeSize, CubeSize, ImageFormat.RGBA8888 )
+			.WithName( name )
+			.WithData( output )
+			.WithMips( mipCount )
 			.WithStaticUsage()
 			.Finish();
 	}

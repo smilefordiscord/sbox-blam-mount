@@ -44,7 +44,17 @@ static class ActiveCamouflageMaterial
 	public static void SetGlobals( HaloCeMount host, Material material, CacheFile cache )
 	{
 		var camo = ActiveCamouflageGlobals.Read( cache );
-		material.Set( "g_tDistortion", MaterialTextures.Load( host, material, camo?.Distortion, 0 ) ?? MaterialTextures.FlatNormal );
+		var distortion = MaterialTextures.Load( host, material, camo?.Distortion, 0 );
+		if ( Borealis.Active && distortion is { Depth: 6 } )
+		{
+			material.Set( "g_tDistortion", MaterialTextures.FlatNormal );
+			material.SetBindless( "g_flDistortionCube", distortion );
+		}
+		else
+		{
+			material.Set( "g_tDistortion", distortion ?? MaterialTextures.FlatNormal );
+			material.Set( "g_flDistortionCube", -1f );
+		}
 		if ( camo is not null )
 		{
 			material.Set( "g_vCamoRefraction", new Vector2( camo.RefractionAmount, camo.HyperStealthRefractionAmount ) );

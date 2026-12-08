@@ -211,6 +211,7 @@ PS
 		// pixels), distance falloff (s&box units) and tint, normal and hyper stealth.
 		CreateInputTexture2D( Distortion, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 0.00 ) );
 		Texture2D g_tDistortion < Channel( RGBA, Box( Distortion ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+		float g_flDistortionCube < Default( -1.0 ); >;
 		float2 g_vCamoRefraction < Default2( 11.0, 9.0 ); >;
 		float2 g_vCamoDistanceFalloff < Default2( 2270.0, 929.0 ); >;
 		float3 g_vCamoTint < Default3( 0.84, 0.84, 0.91 ); >;
@@ -225,6 +226,7 @@ PS
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 	CreateInputTexture2D( BaseMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	CreateInputTexture2D( DetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
@@ -251,6 +253,7 @@ PS
 		// The cube map blurred for roughness 1/n to 1, n rows of six faces (SkinReflection).
 		Texture2D g_tSkinReflection < Channel( RGBA, Box( SkinReflection ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 		float g_flSkinReflectionLevels < Default( 5.0 ); >;
+		float g_flSkinReflectionCube < Default( -1.0 ); >;
 
 		// The cube map's average color (display values), what it's divided by to shape Halo's light
 		// in reflections, and how much it shapes them (0 not at all, 1 fully).
@@ -371,6 +374,7 @@ PS
 	float2 g_vReflectionBrightness < Default2( 0.0, 0.0 ); >;
 	float2 g_vReflectionFade < Default2( 0.0, 0.0 ); >;
 	float g_flHasReflection < Default( 0.0 ); >;
+	float g_flReflectionCube < Default( -1.0 ); >;
 
 	// How much of the main light reaches faces turned away from it (the shader's translucency).
 	float g_flTranslucency < Default( 0.0 ); >;
@@ -559,6 +563,13 @@ PS
 	float3 SampleCubeAtlas( float3 dir )
 	{
 		return SampleCubeAtlas( g_tReflectionMap, dir ).rgb;
+	}
+
+	float3 SampleReflection( float3 dir )
+	{
+		if ( g_flReflectionCube >= 0 )
+			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
+		return SampleCubeAtlas( dir );
 	}
 
 	// ShadingModelStandard::Shade, except that the reflection and self-illumination are added to
@@ -761,6 +772,9 @@ PS
 	// above it, blended between levels.
 	float3 SampleSkinReflection( float3 dir, float roughness )
 	{
+		if ( g_flSkinReflectionCube >= 0 )
+			return Bindless::GetTextureCube( (int)round( g_flSkinReflectionCube ) ).SampleLevel( g_sCubeTrilinear, dir, saturate( roughness ) * g_flSkinReflectionLevels ).rgb;
+
 		float levels = g_flSkinReflectionLevels;
 		float level = saturate( roughness ) * levels;
 		float lower = floor( level );
@@ -863,6 +877,13 @@ PS
 	}
 
 	#if HALO1_MODEL_CAMOUFLAGED
+	float4 SampleDistortion( float3 dir )
+	{
+		if ( g_flDistortionCube >= 0 )
+			return Bindless::GetTextureCube( (int)round( g_flDistortionCube ) ).SampleLevel( g_sClamp, dir, 0 );
+		return SampleCubeAtlas( g_tDistortion, dir );
+	}
+
 	// The level behind a camouflaged unit, as Halo's camouflage pass drew it: the frame copy read
 	// off the pixel's own position by a perturbation looked up by the surface's normal as the
 	// camera sees it, the refraction amount times the camouflage, less with distance, tinted.
@@ -878,7 +899,7 @@ PS
 		float falloff = lerp( g_vCamoDistanceFalloff.x, g_vCamoDistanceFalloff.y, hyper );
 		float3 tint = lerp( g_vCamoTint, g_vCamoHyperStealthTint, hyper );
 
-		float2 perturbation = SampleCubeAtlas( g_tDistortion, viewNormal ).rg * 2 - 1;
+		float2 perturbation = SampleDistortion( viewNormal ).rg * 2 - 1;
 		float depth = max( dot( positionWs - g_vCameraPositionWs, forward ), 1 );
 		float2 offset = perturbation * refraction * camo * saturate( falloff / depth ) / float2( 320, -240 );
 
@@ -1114,7 +1135,7 @@ PS
 					* saturate( lerp( g_vReflectionBrightness.y, g_vReflectionBrightness.x, facing ) );
 			float fade = g_vReflectionFade.y > g_vReflectionFade.x ? 1 - saturate( ( dist - g_vReflectionFade.x ) / ( g_vReflectionFade.y - g_vReflectionFade.x ) ) : 1;
 
-			float3 reflection = SampleCubeAtlas( reflect( -toCamera, normal ) ) * tint * reflectionTint * reflectionMask * fade;
+			float3 reflection = SampleReflection( reflect( -toCamera, normal ) ) * tint * reflectionTint * reflectionMask * fade;
 
 			// Detail after reflection: the detail map darkens or brightens the reflection as well.
 			if ( g_vDetailMask.z > 0.5 )
