@@ -25,12 +25,11 @@ This mount contains no game content, and no code from other projects apart from 
 
 - **CELT 0.11.0** (https://downloads.xiph.org/releases/celt/), by Jean-Marc Valin, Timothy B. Terriberry, Gregory Maxwell, CSIRO, and the Xiph.Org Foundation. BSD license. Floating-point decoder ported to C# in `src/Sandbox.Mounting.Blam/Blam/Audio/Celt`, keeping license and copyright notices (used for MCC Halo CE sound banks).
 - **Concentus** (https://github.com/lostromb/concentus), by Logan Stromberg — a C# port of libopus (Xiph.Org Foundation, Skype Limited, CSIRO, Microsoft Corporation, Jean-Marc Valin, Gregory Maxwell, Mark Borgerding, Timothy B. Terriberry, and the Opus contributors). Opus BSD license. Decoder included in `src/Sandbox.Mounting.Blam/Blam/Audio/Concentus` with license and copyright notices (used for MCC Halo 2 Opus sounds).
-- **NVorbis 0.10.5** (https://github.com/NVorbis/NVorbis), by Andrew Ward (MDCT and Huffman codeword generator derived from public domain `stb_vorbis`). MIT license. Included in `src/Sandbox.Mounting.Blam/Blam/Audio/NVorbis` with its license (used for MCC Halo 3 FMOD Vorbis sounds).
 
 ## Platform
 
 - **s&box** (https://github.com/Facepunch/sbox-public), by Facepunch Studios. MIT.
-  The mounting API and built-in mounts as structural examples for runtime models, bones, skinning weights, and animation frames.
+  The mounting API and built-in mounts as structural examples for runtime models, bones, skinning weights, and animation frames. Halo 3's FMOD Vorbis sounds are decoded by s&box's own Ogg Vorbis decoder, after the mount wraps them in Ogg pages.
 
 ## Halo
 

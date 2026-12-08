@@ -164,7 +164,7 @@ public sealed class Fsb5Bank : IDisposable
 	/// <summary>
 	/// Whether <see cref="Decode"/> can decode this bank's samples.
 	/// </summary>
-	public bool CanDecode => Codec is FsbCodec.ImaAdpcm or FsbCodec.Celt or FsbCodec.Pcm16 || Codec == FsbCodec.Vorbis && VorbisSetups is not null;
+	public bool CanDecode => Codec is FsbCodec.ImaAdpcm or FsbCodec.Celt or FsbCodec.Pcm16 || Codec == FsbCodec.Vorbis && VorbisSetups is not null && Fsb5Vorbis.OggDecoder is not null;
 
 	/// <summary>
 	/// Decodes a sample to interleaved 16 bit PCM, mono or stereo. Samples with more channels
