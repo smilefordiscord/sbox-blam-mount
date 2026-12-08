@@ -6,15 +6,15 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
 
 **Halo: Combat Evolved**, **Halo 2 (classic)**, and **Halo 3** all mount as separate entries (`haloce`, `halo2`, `halo3`) in s&box's mount list. Only the Steam version of MCC is supported.
 
-| Game | Mount | Status | Maps | Shaders | Models | Effects | Audio | Weapons | Vehicles |
-|---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Halo: Combat Evolved** | `haloce` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(10)* | ⬜ |
-| **Halo 2** *(Classic)* | `halo2` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(WIP)* | ⬜ |
-| **Halo 2: Anniversary** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| **Halo 3** | `halo3` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ |
-| **Halo 3: ODST** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| **Halo: Reach** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| **Halo 4** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| Game | Mount | Status | Maps | Shaders | Models | Effects | Audio | Weapons | Vehicles | NPCs |
+|---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Halo: Combat Evolved** | `haloce` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(10)* | ⬜ | ⬜ |
+| **Halo 2** *(Classic)* | `halo2` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(WIP)* | ⬜ | ⬜ |
+| **Halo 2: Anniversary** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| **Halo 3** | `halo3` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ |
+| **Halo 3: ODST** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| **Halo: Reach** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| **Halo 4** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
 <sub>✅ Supported &nbsp;·&nbsp; 🚧 Work in progress &nbsp;·&nbsp; ⬜ Not started yet</sub>
 
