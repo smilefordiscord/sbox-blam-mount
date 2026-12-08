@@ -43,9 +43,9 @@ sealed class Halo3PostFx
 			Update( PostFrame.Neutral );
 			_params = Texture.Create( ParamTexels, 1, ImageFormat.RGBA32323232F ).WithData( new ReadOnlySpan<float>( _paramData ) ).Finish();
 		}
-		// 32-bit like MCC's state: in half floats the small steps near the target round away and the exposure stalls short of it.
-		_state ??= Texture.CreateRenderTarget( "halo3 exposure", ImageFormat.RGBA32323232F, new Vector2( StateWidth, 1 ) );
-		_previousState ??= Texture.CreateRenderTarget( "halo3 exposure last", ImageFormat.RGBA32323232F, new Vector2( StateWidth, 1 ) );
+		// 32-bit like MCC's state: in half floats the small steps near the target round away and the exposure stalls short of it. The builder, since CreateRenderTarget( name, format, size ) turns float32 into RGBA8888.
+		_state ??= Texture.CreateRenderTarget().WithFormat( ImageFormat.RGBA32323232F ).WithSize( StateWidth, 1 ).Create( "halo3 exposure" );
+		_previousState ??= Texture.CreateRenderTarget().WithFormat( ImageFormat.RGBA32323232F ).WithSize( StateWidth, 1 ).Create( "halo3 exposure last" );
 
 		var commands = new CommandList( "Halo 3 post-processing" ) { Flags = CommandList.Flag.PostProcess };
 		var frame = commands.Attributes.GrabFrameTexture( "Halo3PostFrame" );
