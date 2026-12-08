@@ -3,7 +3,7 @@
 //
 // MCC draws an opaque material in two passes: an albedo pass into a G-buffer, then a lighting entry point (static_per_pixel for lightmapped BSP surfaces, static_per_vertex, static_sh / static_prt_* for objects) reading it back. Here both happen in one pass: albedo, normal and lighting inline.
 //
-// Each render method category is a mode number the mount sets from the tag's chosen option (Halo3/Halo3Materials.cs), so one shader covers the option combinations: g_flAlbedoMode, g_flBumpMode, g_flSpecularMaskMode, g_flMaterialModel, g_flEnvMode, g_flSelfIllumMode, g_flParallaxMode. Only what changes pipeline state is a variant: halo3_shader_transparent.shader (HALO3_TRANSPARENT, blend mode as F_BLEND_MODE) and halo3_terrain.shader (HALO3_TERRAIN, up to four materials by blend map), both made by tools/compile-shaders.ps1.
+// Each render method category is a mode number the mount sets from the tag's chosen option (Halo3/Halo3Materials.cs), so one shader covers the option combinations: g_flAlbedoMode, g_flBumpMode, g_flSpecularMaskMode, g_flMaterialModel, g_flEnvMode, g_flSelfIllumMode, g_flParallaxMode. Only what changes pipeline state is a variant: halo3_shader_transparent.shader (HALO3_TRANSPARENT, the blend's pipeline as F_BLEND_MODE, the blend itself as g_flBlendMode, see H3_SHARED_BLEND) and halo3_terrain.shader (HALO3_TERRAIN, up to four materials by blend map), both made by tools/compile-shaders.ps1.
 //
 // Static lighting (g_flLightingMode): 1 the BSP's L1 SH lightmap (two DXT5 texture arrays, bindless, with the Lbsp's five decode scales), 2 L1 SH per vertex (Halo3Vertex.Sh0..Sh3), 3 an L2 SH probe per object (render attributes Halo3ProbeSh0..8; a neutral ambient until set), 0 a neutral ambient. Lighting is linear HDR radiance; the result goes through exposure and a tone curve to land near MCC's frame (see FinishColor).
 //
@@ -30,7 +30,7 @@ FEATURES
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
-	// halo3_shader_transparent.shader only: the render method's blend mode.
+	// halo3_shader_transparent.shader only: the blend's pipeline state (Halo3Materials.SetBlendMode puts every blend in 4 or 2; the others remain for materials that set them directly).
 	Feature( F_BLEND_MODE, 0..5( 0="Additive", 1="Alpha Blend", 2="Multiply", 3="Double Multiply", 4="Premultiplied Alpha", 5="Inverse Alpha Blend" ), "Blending" );
 }
 
@@ -354,7 +354,10 @@ PS
 	#include "common/pixel.hlsl"
 
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
+	// Transparents clip by their parameters instead (H3AlphaClip), as a clip without depth writes changes no pipeline state; F_ALPHA_TEST still tells Borealis they clip.
+	#if !HALO3_TRANSPARENT
 	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
+	#endif
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 	#if HALO3_WATER
 		RenderState( CullMode, NONE );
@@ -393,6 +396,16 @@ PS
 		#define HALO3_BLEND S_BLEND_MODE
 	#else
 		#define HALO3_BLEND -1
+	#endif
+
+	// Halo's blend mode (Halo3Materials.SetBlendMode): 0 additive, 1 alpha blend, 4 premultiplied alpha, 5 inverse alpha blend share pipeline 4, whose shader premultiplies its colour for them (H3SharedBlend), so neighbouring transparents of different blends share a pipeline.
+	#define g_flBlendMode H3Param( 240, float4( 4.0, 0.0, 0.0, 0.0 ) ).x
+	#define H3_SHARED_BLEND 0
+	#if HALO3_TRANSPARENT && !HALO3_WATER
+		#if S_BLEND_MODE == 4
+			#undef H3_SHARED_BLEND
+			#define H3_SHARED_BLEND 1
+		#endif
 	#endif
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
@@ -2168,7 +2181,7 @@ PS
 	}
 	#endif
 
-	#if S_ALPHA_TEST && !HALO3_TERRAIN
+	#if ( S_ALPHA_TEST || HALO3_TRANSPARENT ) && !HALO3_TERRAIN
 	// Decorators (g_flAlphaTest 2) test their alpha times the distance fade against 0.3, as MCC's decorator pixel shader, with or without a fade (Zanzibar's kelp has none); everything else against 0.5. Decals (F_ALPHA_TEST too) drop what falls outside their uv.
 	void H3AlphaClip( PixelInput i, float2 uv )
 	{
@@ -2190,7 +2203,7 @@ PS
 	{
 		#if HALO3_WATER
 			discard;
-		#elif S_ALPHA_TEST && !HALO3_TERRAIN
+		#elif ( S_ALPHA_TEST || HALO3_TRANSPARENT ) && !HALO3_TERRAIN
 			float2 uv = i.vTextureCoords.xy;
 			if ( g_flParallaxMode > 0.5 )
 			{
@@ -2203,7 +2216,8 @@ PS
 		return float4( 0, 0, 0, 1 );
 	}
 
-	float4 MainPs( PixelInput i ) : SV_Target0
+	// The colour as the material's own blend mode takes it (MainPs premultiplies it for the shared pipeline).
+	float4 H3MainPs( PixelInput i )
 	{
 		#if S_MODE_DEPTH
 		return H3DepthPs( i );
@@ -2315,7 +2329,7 @@ PS
 				return H3Water( i, uv, tangentWs, binormalWs, vertexNormal, viewWs, fogExtinction, fogInscatter );
 			#endif
 
-			#if S_ALPHA_TEST && !H3_FORWARD_EQUAL
+			#if ( S_ALPHA_TEST || HALO3_TRANSPARENT ) && !H3_FORWARD_EQUAL
 				H3AlphaClip( i, uv );
 			#endif
 
@@ -2421,23 +2435,56 @@ PS
 			}
 
 			// Fog: additive light only fades; everything else also gains the inscattered light. Premultiplied blends then scale the whole colour by the opacity, as MCC's templates do after fog and exposure (lockout's _0_0_0_0_0_0_4_5 and Valhalla's glass_wall alike).
-			#if HALO3_BLEND == 0
-				color *= fogExtinction;
-			#elif HALO3_BLEND == 4
-				color = ( color * fogExtinction + fogInscatter ) * opacity;
+			#if H3_SHARED_BLEND
+				int blend = (int)round( g_flBlendMode );
+				if ( blend == 0 )
+					color *= fogExtinction;
+				else if ( blend == 4 )
+					color = ( color * fogExtinction + fogInscatter ) * opacity;
+				else
+					color = color * fogExtinction + fogInscatter;
+				return float4( H3FinishColor( color ), blend == 0 ? 1 : opacity );
 			#else
-				color = color * fogExtinction + fogInscatter;
-			#endif
-			float3 finished = H3FinishColor( color );
+				#if HALO3_BLEND == 0
+					color *= fogExtinction;
+				#elif HALO3_BLEND == 4
+					color = ( color * fogExtinction + fogInscatter ) * opacity;
+				#else
+					color = color * fogExtinction + fogInscatter;
+				#endif
+				float3 finished = H3FinishColor( color );
 
-			#if HALO3_BLEND == 0
-				return float4( finished, 1 );
-			#elif HALO3_BLEND == 4
-				return float4( finished, opacity );
-			#else
-				return float4( finished, HALO3_BLEND < 0 ? 1 : opacity );
+				#if HALO3_BLEND == 0
+					return float4( finished, 1 );
+				#elif HALO3_BLEND == 4
+					return float4( finished, opacity );
+				#else
+					return float4( finished, HALO3_BLEND < 0 ? 1 : opacity );
+				#endif
 			#endif
 		#endif
+		#endif
+	}
+
+	// Pipeline 4 blends ONE, INV_SRC_ALPHA: additive is ( rgb, 0 ), alpha blend ( rgb a, a ), inverse alpha blend ( rgb ( 1 - a ), 1 - a ), premultiplied as it is.
+	float4 H3SharedBlend( float4 c )
+	{
+		int blend = (int)round( g_flBlendMode );
+		if ( blend == 0 )
+			return float4( c.rgb, 0 );
+		if ( blend == 1 )
+			return float4( c.rgb * c.a, c.a );
+		if ( blend == 5 )
+			return float4( c.rgb * ( 1 - c.a ), 1 - c.a );
+		return c;
+	}
+
+	float4 MainPs( PixelInput i ) : SV_Target0
+	{
+		#if H3_SHARED_BLEND && !S_MODE_DEPTH
+		return H3SharedBlend( H3MainPs( i ) );
+		#else
+		return H3MainPs( i );
 		#endif
 	}
 }
