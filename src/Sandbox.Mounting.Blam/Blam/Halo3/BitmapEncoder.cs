@@ -1,81 +1,10 @@
 using System;
-using System.Buffers.Binary;
 
 namespace Blam.Halo3;
 
-// Re-encodes the formats s&box can't take as they are into block formats it can, instead of 4-byte RGBA:
-// BC1 with transparent texels and BC2 into BC3, R8G8 bump maps into BC5 (biased like BitmapDecoder's output, read as tex.rg * 2 - 1).
+// Re-encodes R8G8 bump maps into BC5 instead of 4-byte RGBA (biased like BitmapDecoder's output, read as tex.rg * 2 - 1).
 public static class BitmapEncoder
 {
-	// BC1 to BC3: colour blocks kept (three colour blocks re-indexed into four colour mode, the midpoint to its nearest third), 1-bit alpha exact.
-	public static byte[] Bc1ToBc3( ReadOnlySpan<byte> source, int width, int height )
-	{
-		var blocks = Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 );
-		var output = new byte[blocks * 16];
-		Span<int> stored = stackalloc int[12];
-		Span<int> four = stackalloc int[12];
-		for ( var b = 0; b < blocks; b++ )
-		{
-			var block = source.Slice( b * 8, 8 );
-			var target = output.AsSpan( b * 16, 16 );
-			var c0 = BinaryPrimitives.ReadUInt16LittleEndian( block );
-			var c1 = BinaryPrimitives.ReadUInt16LittleEndian( block[2..] );
-			var indices = BinaryPrimitives.ReadUInt32LittleEndian( block[4..] );
-			block[..4].CopyTo( target[8..] );
-
-			if ( c0 > c1 )
-			{
-				// Four colour block: the same in BC3, fully opaque.
-				target[0] = 255;
-				target[1] = 255;
-				BinaryPrimitives.WriteUInt32LittleEndian( target[12..], indices );
-				continue;
-			}
-
-			Palette( c0, c1, false, stored );
-			Palette( c0, c1, true, four );
-			uint newIndices = 0;
-			ulong alphaBits = 0;
-			for ( var i = 0; i < 16; i++ )
-			{
-				var index = (int)(indices >> (i * 2) & 3);
-				var transparent = index == 3;
-				var r = transparent ? 0 : stored[index * 3];
-				var g = transparent ? 0 : stored[index * 3 + 1];
-				var bl = transparent ? 0 : stored[index * 3 + 2];
-				newIndices |= (uint)Nearest( four, r, g, bl ) << (i * 2);
-				if ( transparent )
-					alphaBits |= 1UL << (i * 3);
-			}
-
-			// Alpha endpoints 255 and 0 in eight value mode: index 0 opaque, 1 transparent.
-			target[0] = 255;
-			target[1] = 0;
-			for ( var j = 0; j < 6; j++ )
-				target[2 + j] = (byte)(alphaBits >> (8 * j));
-			BinaryPrimitives.WriteUInt32LittleEndian( target[12..], newIndices );
-		}
-		return output;
-	}
-
-	// BC2 to BC3: the colour block is the same (both always four colour), the explicit 4-bit alpha becomes an interpolated alpha block.
-	public static byte[] Bc2ToBc3( ReadOnlySpan<byte> source, int width, int height )
-	{
-		var blocks = Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 );
-		var output = new byte[blocks * 16];
-		Span<byte> alpha = stackalloc byte[16];
-		for ( var b = 0; b < blocks; b++ )
-		{
-			var block = source.Slice( b * 16, 16 );
-			var bits = BinaryPrimitives.ReadUInt64LittleEndian( block );
-			for ( var i = 0; i < 16; i++ )
-				alpha[i] = (byte)((bits >> (i * 4) & 15) * 17);
-			Bc4( alpha, output.AsSpan( b * 16, 8 ) );
-			block[8..].CopyTo( output.AsSpan( b * 16 + 8, 8 ) );
-		}
-		return output;
-	}
-
 	// Two-channel R8G8 (signed or unsigned) to BC5, each channel stored as BitmapDecoder writes it (x * 0.5 + 0.5).
 	public static byte[] R8G8ToBc5( ReadOnlySpan<byte> source, int width, int height, bool signed )
 	{
@@ -190,41 +119,5 @@ public static class BitmapEncoder
 			error += bestError * bestError;
 		}
 		return error;
-	}
-
-	static void Palette( ushort c0, ushort c1, bool fourColors, Span<int> rgb )
-	{
-		Unpack565( c0, rgb[0..] );
-		Unpack565( c1, rgb[3..] );
-		for ( var c = 0; c < 3; c++ )
-		{
-			rgb[6 + c] = fourColors ? (2 * rgb[c] + rgb[3 + c]) / 3 : (rgb[c] + rgb[3 + c]) / 2;
-			rgb[9 + c] = fourColors ? (rgb[c] + 2 * rgb[3 + c]) / 3 : 0;
-		}
-	}
-
-	static int Nearest( ReadOnlySpan<int> rgb, int r, int g, int b )
-	{
-		int best = 0, bestError = int.MaxValue;
-		for ( var k = 0; k < 4; k++ )
-		{
-			var dr = rgb[k * 3] - r;
-			var dg = rgb[k * 3 + 1] - g;
-			var db = rgb[k * 3 + 2] - b;
-			var e = dr * dr + dg * dg + db * db;
-			if ( e < bestError )
-			{
-				bestError = e;
-				best = k;
-			}
-		}
-		return best;
-	}
-
-	static void Unpack565( ushort value, Span<int> rgb )
-	{
-		rgb[0] = (value >> 11 & 31) * 255 / 31;
-		rgb[1] = (value >> 5 & 63) * 255 / 63;
-		rgb[2] = (value & 31) * 255 / 31;
 	}
 }

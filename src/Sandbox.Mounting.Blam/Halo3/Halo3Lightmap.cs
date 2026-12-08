@@ -104,15 +104,13 @@ sealed class Halo3Lightmap
 	// Gives a renderer's dynamic environment_mapping materials a baked cube map (halo3_shader reads it by its bindless index, Halo3EnvMapIndex; the texture attribute keeps it loaded): what a placed object reflects.
 	public static void SetCubemap( RenderAttributes attributes, Halo3Cubemap cubemap )
 	{
-		if ( attributes is null || cubemap is null )
+		if ( attributes is null || cubemap is null || !Halo3Materials.IsCube( cubemap.Bitmap, cubemap.Index ) )
 			return;
 		var loaded = Texture.Load( Halo3Mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
 		if ( loaded is null || loaded.IsError )
 			return;
-		var cube = Halo3Materials.IsCube( cubemap.Bitmap, cubemap.Index );
-		attributes.Set( cube ? "Halo3EnvMapCube" : "Halo3EnvMap", loaded );
+		attributes.Set( "Halo3EnvMapCube", loaded );
 		attributes.Set( "Halo3EnvMapIndex", (float)loaded.Index );
-		attributes.Set( "Halo3EnvMapIsCube", cube ? 1f : 0f );
 		attributes.Set( "Halo3EnvMapSrgb", ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
 		attributes.Set( "Halo3HasEnvMap", 1f );
 	}
