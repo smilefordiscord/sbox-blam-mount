@@ -129,28 +129,6 @@ public static class BitmapDecoder
 	}
 
 	/// <summary>
-	/// Whether DXT1 data has transparent texels: index 3 of a three-color block (first color not
-	/// greater than the second).
-	/// </summary>
-	public static bool Dxt1HasTransparency( ReadOnlySpan<byte> source )
-	{
-		for ( var block = 0; block + 8 <= source.Length; block += 8 )
-		{
-			if ( BinaryPrimitives.ReadUInt16LittleEndian( source[block..] ) > BinaryPrimitives.ReadUInt16LittleEndian( source[(block + 2)..] ) )
-				continue;
-
-			var indices = BinaryPrimitives.ReadUInt32LittleEndian( source[(block + 4)..] );
-			for ( var i = 0; i < 16; i++ )
-			{
-				if ( (indices >> (i * 2) & 3) == 3 )
-					return true;
-			}
-		}
-
-		return false;
-	}
-
-	/// <summary>
 	/// Decodes DXT1 (BC1) data into RGBA8888, including its one-bit alpha: in three-color blocks
 	/// (first color not greater than the second) the fourth index is transparent black.
 	/// </summary>

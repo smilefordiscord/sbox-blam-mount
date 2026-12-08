@@ -118,8 +118,8 @@ static class DetailObjectModel
 			mesh.Bounds = meshBounds;
 
 			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
-			var visible = new VisibleIndices( mesh, indices.ToArray() );
-			var geometry = Borealis.Active ? new VisibleGeometry<DetailObjectVertex>( visible, vertices.ToArray(), material, meshBounds ) : null;
+			var visible = new VisibleIndices( indices.ToArray() );
+			var geometry = new VisibleGeometry<DetailObjectVertex>( visible, vertices.ToArray(), material, meshBounds );
 			ClusterVisibility.Register( model, new DetailObjectCells( visible, cells.ToArray(), geometry ) );
 			models.Add( model );
 		}

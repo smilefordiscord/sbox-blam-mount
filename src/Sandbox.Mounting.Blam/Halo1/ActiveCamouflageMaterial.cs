@@ -45,17 +45,8 @@ static class ActiveCamouflageMaterial
 	{
 		var camo = ActiveCamouflageGlobals.Read( cache );
 		var distortion = MaterialTextures.Load( host, material, camo?.Distortion, 0 );
-		// SetParam: into a camouflaged model material's parameter texture, else material.Set (this material).
-		if ( Borealis.Active && distortion is { Depth: 6 } )
-		{
-			material.SetParam( "g_tDistortion", MaterialTextures.FlatNormal );
-			material.SetBindlessParam( "g_flDistortionCube", distortion );
-		}
-		else
-		{
-			material.SetParam( "g_tDistortion", distortion ?? MaterialTextures.FlatNormal );
-			material.SetParam( "g_flDistortionCube", -1f );
-		}
+		// SetParam: into a camouflaged model material's parameter texture, else material.Set (this material); a bitmap that isn't a cube map distorts nothing.
+		material.SetBindlessParam( "g_flDistortionCube", distortion is { Depth: 6 } ? distortion : null );
 		if ( camo is not null )
 		{
 			material.SetParam( "g_vCamoRefraction", new Vector2( camo.RefractionAmount, camo.HyperStealthRefractionAmount ) );

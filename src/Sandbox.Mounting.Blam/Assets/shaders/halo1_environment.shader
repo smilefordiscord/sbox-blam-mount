@@ -94,7 +94,6 @@ PS
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sSelfIllumPoint < Filter( POINT ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 	// Bump normals use plain trilinear filtering like the original: anisotropic filtering keeps
@@ -108,7 +107,6 @@ PS
 	#define g_tBumpMap H1Texture( 4, float4( 0.5, 0.5, 1.0, 1.0 ) )
 	#define g_tLightmap H1Texture( 5, float4( 1.0, 1.0, 1.0, 1.0 ) )
 	#define g_tSelfIllumMap H1Texture( 6, float4( 0.0, 0.0, 0.0, 0.0 ) )
-	#define g_tReflectionMap H1Texture( 7, float4( 0.0, 0.0, 0.0, 1.0 ) )
 	#define g_tObjectTable H1Texture( 8, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	#define g_flPrimaryDetailScale H1Param( 9, float4( 1.0, 1.0, 1.0, 1.0 ) ).x
@@ -455,45 +453,12 @@ PS
 		return q * q;
 	}
 
-	// Cube maps arrive as a 2D atlas of six faces side by side (+X, -X, +Y, -Y, +Z, -Z), and the
-	// face and position within it are picked with Direct3D's cube map rules. Same lookup as
-	// halo1_glass_water.shader.
-	float3 SampleCubeAtlas( float3 dir )
-	{
-		float3 a = abs( dir );
-		float face;
-		float2 st;
-		float ma;
-
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			ma = a.x;
-			face = dir.x > 0 ? 0 : 1;
-			st = dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y );
-		}
-		else if ( a.y >= a.z )
-		{
-			ma = a.y;
-			face = dir.y > 0 ? 2 : 3;
-			st = dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z );
-		}
-		else
-		{
-			ma = a.z;
-			face = dir.z > 0 ? 4 : 5;
-			st = dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y );
-		}
-
-		// Keep away from the face edges so filtering doesn't pick up the neighbouring face.
-		float2 uv = clamp( st / ma * 0.5 + 0.5, 0.01, 0.99 );
-		return g_tReflectionMap.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 ).rgb;
-	}
-
+	// The reflection cube map, or nothing without one.
 	float3 SampleReflection( float3 dir )
 	{
 		if ( g_flReflectionCube >= 0 )
 			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
-		return SampleCubeAtlas( dir );
+		return 0;
 	}
 
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as

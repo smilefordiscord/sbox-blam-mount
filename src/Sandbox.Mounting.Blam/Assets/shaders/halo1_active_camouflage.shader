@@ -94,9 +94,7 @@ PS
 
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 
-	// The distortion cube map, as a 2D atlas of its six faces (+X, -X, +Y, -Y, +Z, -Z).
-	CreateInputTexture2D( Distortion, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 0.00 ) );
-	Texture2D g_tDistortion < Channel( RGBA, Box( Distortion ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	// The distortion cube map's bindless index; negative bends nothing.
 	float g_flDistortionCube < Default( -1.0 ); >;
 
 	// Refraction amount (320x240 pixels), distance falloff (s&box units) and tint, normal and hyper
@@ -117,43 +115,11 @@ PS
 	// eighth of the screen), 7 draws green wherever the bent read comes back black.
 	float g_flHaloCamoDebug < Attribute( "HaloCamoDebug" ); Default( 0.0 ); >;
 
-	// A cube map atlas texel, the face picked by Direct3D's cube map rules. Same as in
-	// halo1_model.shader.
-	float4 SampleCubeAtlas( Texture2D atlas, float3 dir )
-	{
-		float3 a = abs( dir );
-		float face;
-		float2 st;
-		float ma;
-
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			ma = a.x;
-			face = dir.x > 0 ? 0 : 1;
-			st = dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y );
-		}
-		else if ( a.y >= a.z )
-		{
-			ma = a.y;
-			face = dir.y > 0 ? 2 : 3;
-			st = dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z );
-		}
-		else
-		{
-			ma = a.z;
-			face = dir.z > 0 ? 4 : 5;
-			st = dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y );
-		}
-
-		float2 uv = clamp( st / ma * 0.5 + 0.5, 0.01, 0.99 );
-		return atlas.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 );
-	}
-
 	float4 SampleDistortion( float3 dir )
 	{
 		if ( g_flDistortionCube >= 0 )
 			return Bindless::GetTextureCube( (int)round( g_flDistortionCube ) ).SampleLevel( g_sClamp, dir, 0 );
-		return SampleCubeAtlas( g_tDistortion, dir );
+		return float4( 0.5, 0.5, 1.0, 0.0 );
 	}
 
 	float3 ToLinear( float3 c )

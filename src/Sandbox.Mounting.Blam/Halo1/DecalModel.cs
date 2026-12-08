@@ -80,8 +80,8 @@ static class DecalModel
 		{
 			mesh.Bounds = bounds;
 			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
-			var visible = new VisibleIndices( mesh, indices );
-			var geometry = Borealis.Active ? new VisibleGeometry<HaloVertex>( visible, vertices, material, bounds ) : null;
+			var visible = new VisibleIndices( indices );
+			var geometry = new VisibleGeometry<HaloVertex>( visible, vertices, material, bounds );
 			ClusterVisibility.Register( model, new DecalClusters( visible, clusters, geometry ) );
 			models.Add( model );
 		}
@@ -181,6 +181,6 @@ static class DecalModel
 		var mesh = new Mesh( material );
 		mesh.CreateVertexBuffer( vertices.Count, vertices );
 		mesh.CreateIndexBuffer( indices.Count, indices );
-		return (mesh, Borealis.Active ? vertices.ToArray() : null, indices.ToArray(), centers, BBox.FromPoints( vertices.Select( x => x.Position ) ));
+		return (mesh, vertices.ToArray(), indices.ToArray(), centers, BBox.FromPoints( vertices.Select( x => x.Position ) ));
 	}
 }

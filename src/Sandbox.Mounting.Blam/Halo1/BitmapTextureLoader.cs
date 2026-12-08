@@ -32,7 +32,7 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 	{
 		_name = name;
 		var pixels = ReadPixels( host, mapPath, bitmap );
-		var format = UploadFormat( bitmap.Format, pixels );
+		var format = UploadFormat( bitmap.Format );
 
 		return bitmap.Type switch
 		{
@@ -42,23 +42,15 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 		};
 	}
 
-	// Borealis uploads DXT3 and DXT1 with 1-bit alpha natively; the old renderer decodes DXT3 and transparent DXT1 to RGBA8888.
-	static ImageFormat UploadFormat( BitmapFormat format, ReadOnlySpan<byte> pixels ) => Borealis.Active
-		? format switch
-		{
-			BitmapFormat.Dxt1 => ImageFormat.DXT1,
-			BitmapFormat.Dxt3 => ImageFormat.DXT3,
-			BitmapFormat.Dxt5 => ImageFormat.DXT5,
-			BitmapFormat.Bc7 => ImageFormat.BC7,
-			_ => ImageFormat.RGBA8888,
-		}
-		: format switch
-		{
-			BitmapFormat.Dxt1 when !BitmapDecoder.Dxt1HasTransparency( pixels ) => ImageFormat.DXT1,
-			BitmapFormat.Dxt5 => ImageFormat.DXT5,
-			BitmapFormat.Bc7 => ImageFormat.BC7,
-			_ => ImageFormat.RGBA8888,
-		};
+	// Block compressed formats upload as they are; everything else is decoded to RGBA8888.
+	static ImageFormat UploadFormat( BitmapFormat format ) => format switch
+	{
+		BitmapFormat.Dxt1 => ImageFormat.DXT1,
+		BitmapFormat.Dxt3 => ImageFormat.DXT3,
+		BitmapFormat.Dxt5 => ImageFormat.DXT5,
+		BitmapFormat.Bc7 => ImageFormat.BC7,
+		_ => ImageFormat.RGBA8888,
+	};
 
 	/// <summary>
 	/// A bitmap's stored pixels (every face and level), from <c>bitmaps.map</c> or the map itself.
@@ -69,13 +61,7 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 
 	Texture Load2D( byte[] pixels, ImageFormat format )
 	{
-		// Block compressed mips smaller than one 4x4 block come out black on the old renderer, while Borealis uploads them down to 1x1.
 		var levelCount = bitmap.LevelCount;
-		if ( !Borealis.Active && format != ImageFormat.RGBA8888 )
-		{
-			while ( levelCount > 1 && Math.Min( bitmap.Width >> (levelCount - 1), bitmap.Height >> (levelCount - 1) ) < 4 )
-				levelCount--;
-		}
 
 		// Halo stores the full size image first and the smallest mip last. s&box wants the
 		// smallest first, so the levels are written into the output back to front.
@@ -142,92 +128,63 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 			.Finish();
 	}
 
-	// Uploads a real mipmapped cube map under Borealis, or a 6:1 2D atlas on the old renderer.
+	// Uploads a mipmapped cube map.
 	Texture LoadCubeMap( byte[] pixels, ImageFormat format )
 	{
-		// Where each atlas face (+X, -X, +Y, -Y, +Z, -Z) is stored.
+		// Where each cube face (+X, -X, +Y, -Y, +Z, -Z) is stored.
 		ReadOnlySpan<int> storedFace = [0, 2, 1, 3, 4, 5];
 
-		if ( Borealis.Active )
+		var maxLevels = 1;
+		for ( var s = Math.Max( bitmap.Width, bitmap.Height ); s > 1; s >>= 1 )
+			maxLevels++;
+		var maxCount = Math.Min( bitmap.LevelCount, maxLevels );
+		var mipOffsets = new int[maxCount];
+		var levelCount = 0;
+		var offset = 0;
+		for ( var level = 0; level < maxCount; level++ )
 		{
-			var maxLevels = 1;
-			for ( var s = Math.Max( bitmap.Width, bitmap.Height ); s > 1; s >>= 1 )
-				maxLevels++;
-			var maxCount = Math.Min( bitmap.LevelCount, maxLevels );
-			var mipOffsets = new int[maxCount];
-			var levelCount = 0;
-			var offset = 0;
-			for ( var level = 0; level < maxCount; level++ )
-			{
-				var levelBytes = bitmap.GetLevelSize( level ) * 6;
-				if ( offset + levelBytes > pixels.Length )
-					break;
-				mipOffsets[level] = offset;
-				offset += levelBytes;
-				levelCount++;
-			}
-
-			var levels = new byte[levelCount][][];
-			var totalBytes = 0;
-			for ( var level = 0; level < levelCount; level++ )
-			{
-				var faceSize = bitmap.GetLevelSize( level );
-				levels[level] = new byte[6][];
-				for ( var face = 0; face < 6; face++ )
-				{
-					var data = Convert( pixels.AsSpan( mipOffsets[level] + storedFace[face] * faceSize, faceSize ), level, format );
-					levels[level][face] = data;
-					totalBytes += data.Length;
-				}
-			}
-
-			var output = new byte[totalBytes];
-			var destination = 0;
-			for ( var level = levelCount - 1; level >= 0; level-- )
-			{
-				for ( var face = 0; face < 6; face++ )
-				{
-					levels[level][face].CopyTo( output, destination );
-					destination += levels[level][face].Length;
-				}
-			}
-
-			return Texture.CreateCube( bitmap.Width, bitmap.Height, format )
-				.WithName( _name )
-				.WithData( output )
-				.WithMips( levelCount )
-				.WithStaticUsage()
-				.Finish();
+			var levelBytes = bitmap.GetLevelSize( level ) * 6;
+			if ( offset + levelBytes > pixels.Length )
+				break;
+			mipOffsets[level] = offset;
+			offset += levelBytes;
+			levelCount++;
 		}
 
-		var faceSize0 = bitmap.GetLevelSize( 0 );
-		var faces = new byte[6][];
-		for ( var face = 0; face < 6; face++ )
-			faces[face] = Convert( pixels.AsSpan( storedFace[face] * faceSize0, faceSize0 ), 0, format );
+		var levels = new byte[levelCount][][];
+		var totalBytes = 0;
+		for ( var level = 0; level < levelCount; level++ )
+		{
+			var faceSize = bitmap.GetLevelSize( level );
+			levels[level] = new byte[6][];
+			for ( var face = 0; face < 6; face++ )
+			{
+				var data = Convert( pixels.AsSpan( mipOffsets[level] + storedFace[face] * faceSize, faceSize ), level, format );
+				levels[level][face] = data;
+				totalBytes += data.Length;
+			}
+		}
 
-		// Interleave the faces row by row. Block compressed data is laid out in rows of 4x4
-		// blocks, so for those a "row" is one row of blocks.
-		var compressed = format != ImageFormat.RGBA8888;
-		var rows = compressed ? (bitmap.Height + 3) / 4 : bitmap.Height;
-		var rowSize = faces[0].Length / rows;
+		var output = new byte[totalBytes];
+		var destination = 0;
+		for ( var level = levelCount - 1; level >= 0; level-- )
+		{
+			for ( var face = 0; face < 6; face++ )
+			{
+				levels[level][face].CopyTo( output, destination );
+				destination += levels[level][face].Length;
+			}
+		}
 
-		var atlas = new byte[faces[0].Length * 6];
-		for ( var row = 0; row < rows; row++ )
-		for ( var face = 0; face < 6; face++ )
-			Array.Copy( faces[face], row * rowSize, atlas, (row * 6 + face) * rowSize, rowSize );
-
-		return Texture.Create( bitmap.Width * 6, bitmap.Height, format )
+		return Texture.CreateCube( bitmap.Width, bitmap.Height, format )
 			.WithName( _name )
-			.WithData( atlas )
+			.WithData( output )
+			.WithMips( levelCount )
 			.WithStaticUsage()
 			.Finish();
 	}
 
-	/// <summary>
-	/// A bitmap tag's images side by side in one texture, left to right, for a shader that picks
-	/// one of them as it draws (numeric shaders' digits). Only the full size level, laid out like
-	/// the cube map atlas. Null unless every image is a 2D texture of the same size and format.
-	/// </summary>
+	// A bitmap tag's images side by side, left to right, full size level only, for a shader that picks one as it draws (numeric shaders' digits); null unless every image is a 2D texture of the same size and format.
 	public static Texture CreateStrip( HaloCeMount host, string mapPath, IReadOnlyList<BitmapData> bitmaps, string name )
 	{
 		var first = bitmaps.FirstOrDefault();
@@ -235,8 +192,7 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 			return null;
 
 		var pixels = bitmaps.Select( b => ReadPixels( host, mapPath, b ).AsMemory( 0, b.GetLevelSize( 0 ) ) ).ToList();
-		var formats = pixels.Select( p => UploadFormat( first.Format, p.Span ) ).Distinct().ToList();
-		var format = formats.Count == 1 ? formats[0] : ImageFormat.RGBA8888;
+		var format = UploadFormat( first.Format );
 
 		var images = bitmaps.Select( ( b, i ) => new BitmapTextureLoader( mapPath, b ).Convert( pixels[i].Span, 0, format ) ).ToList();
 
@@ -268,12 +224,7 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 		var depth = bitmap.Type == BitmapType.Texture3D ? Math.Max( 1, bitmap.Depth >> level ) : 1;
 		var rgba = new byte[width * height * depth * 4];
 
-		if ( bitmap.Format == BitmapFormat.Dxt3 )
-			BitmapDecoder.Dxt3ToRgba8888( data, rgba, width, height );
-		else if ( bitmap.Format == BitmapFormat.Dxt1 )
-			BitmapDecoder.Dxt1ToRgba8888( data, rgba, width, height );
-		else
-			BitmapDecoder.ToRgba8888( bitmap.Format, data, rgba, width * height * depth );
+		BitmapDecoder.ToRgba8888( bitmap.Format, data, rgba, width * height * depth );
 
 		return rgba;
 	}

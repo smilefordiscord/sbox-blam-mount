@@ -110,8 +110,8 @@ static class ModelMaterial
 		material.SetParam( "g_tSkinEmissive", SkinTexture( host, skin.Emissive ) ?? MaterialTextures.Transparent );
 
 		var cubeMap = shader.ReflectionCubeMap ?? fallbackCubeMap;
-		SetCube( material, "g_tReflectionMap", "g_flReflectionCube", MaterialTextures.Load( host, material, cubeMap, 0 ) );
-		SetCube( material, "g_tSkinReflection", "g_flSkinReflectionCube", SkinReflection.Get( host, cache, cubeMap, out var cubeMean ) );
+		SetCube( material, "g_flReflectionCube", MaterialTextures.Load( host, material, cubeMap, 0 ) );
+		SetCube( material, "g_flSkinReflectionCube", SkinReflection.Get( host, cache, cubeMap, out var cubeMean ) );
 		material.SetParam( "g_vSkinCubeMean", cubeMean );
 		material.SetParam( "g_flSkinReflectionLevels", (float)SkinReflection.Levels );
 		material.SetParam( "g_flHasReflection", 0f );
@@ -187,26 +187,19 @@ static class ModelMaterial
 		var parallel = (Vector3)shader.ParallelTint * shader.ParallelBrightness;
 		var reflection = perpendicular.Length > 0 || parallel.Length > 0 ? MaterialTextures.LoadPermutation( host, material, cache, shader.ReflectionCubeMap, permutation ) : null;
 
-		SetCube( material, "g_tReflectionMap", "g_flReflectionCube", reflection );
-		material.SetParam( "g_flHasReflection", reflection is null ? 0f : 1f );
+		var hasCube = SetCube( material, "g_flReflectionCube", reflection );
+		material.SetParam( "g_flHasReflection", hasCube ? 1f : 0f );
 		material.SetParam( "g_vPerpendicularReflection", (Vector3)shader.PerpendicularTint );
 		material.SetParam( "g_vParallelReflection", (Vector3)shader.ParallelTint );
 		material.SetParam( "g_vReflectionBrightness", new Vector2( shader.PerpendicularBrightness, shader.ParallelBrightness ) );
 		material.SetParam( "g_vReflectionFade", new Vector2( shader.ReflectionFalloffDistance, shader.ReflectionCutoffDistance ) * HaloCeMount.WorldScale );
 	}
 
-	// Binds a cube map by bindless index under Borealis (the parameter texture holds it) while keeping the legacy 2D slot on a valid 2D texture.
-	static void SetCube( Material material, string atlasInput, string cubeInput, Texture texture )
+	// Binds a cube map by bindless index (the parameter texture holds it); a bitmap that isn't a cube map binds nothing (-1). True when a cube was bound.
+	static bool SetCube( Material material, string cubeInput, Texture texture )
 	{
-		if ( Borealis.Active && texture is { Depth: 6 } )
-		{
-			material.SetParam( atlasInput, MaterialTextures.Transparent );
-			material.SetParam( cubeInput, texture );
-		}
-		else
-		{
-			material.SetParam( atlasInput, texture ?? MaterialTextures.Transparent );
-			material.SetParam( cubeInput, -1f );
-		}
+		var cube = texture is { Depth: 6 } ? texture : null;
+		material.SetBindlessParam( cubeInput, cube );
+		return cube is not null;
 	}
 }
