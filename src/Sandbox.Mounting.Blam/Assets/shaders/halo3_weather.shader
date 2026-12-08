@@ -99,7 +99,8 @@ PS
 	RenderState( SrcBlendAlpha, ZERO );
 	RenderState( DstBlendAlpha, ONE );
 
-	Texture2D g_tSprite < Attribute( "Halo3WeatherSprite" ); SrgbRead( false ); >;
+	// The sprite's bindless index, its sRGB view's for an sRGB sprite whose format has one (then g_flSrgb is 0, else 1 decodes it here).
+	float g_flSprite < Attribute( "Halo3WeatherSprite" ); Default( -1.0 ); >;
 	SamplerState g_sSprite < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	float g_flSrgb < Attribute( "Halo3WeatherSrgb" ); Default( 1.0 ); >;
 	float3 g_vTint < Attribute( "Halo3WeatherTint" ); Default3( 1.0, 1.0, 1.0 ); >;
@@ -122,7 +123,7 @@ PS
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
-		float4 sprite = saturate( g_tSprite.Sample( g_sSprite, i.vUv ) );
+		float4 sprite = saturate( Bindless::GetTexture2D( max( (int)round( g_flSprite ), 0 ) ).Sample( g_sSprite, i.vUv ) );
 		if ( g_flSrgb > 0.5 )
 			sprite.rgb = lerp( pow( ( sprite.rgb + 0.055 ) / 1.055, 2.4 ), sprite.rgb / 12.92, step( sprite.rgb, 0.04045 ) );
 		float a = sprite.a * saturate( i.vAlpha.x );

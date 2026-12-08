@@ -85,7 +85,7 @@ COMMON
 		return index < 0 ? fallback : v;
 	}
 
-	// A texture slot's texture: its bindless index is the slot's x (Srgb y, Unsigned z).
+	// A texture slot's texture: its bindless index is the slot's x (Unsigned z); an sRGB texture's x is its sRGB view's index where its format has one (Halo3MaterialParams.SetSrgbTexture), else Srgb y is 1 and H3SrgbToLinear decodes it.
 	#define H3Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H3Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
 	// Decals: the fraction of the way to the camera their vertices move along the view (0 off), for their depth only.
 	#define g_flDecalPull H3Param( 0, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
@@ -411,7 +411,7 @@ PS
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	// The render method's textures (Halo3Materials.cs maps each Halo parameter to one), each with its scale/offset transform (the real named like it) and whether MCC reads it through an sRGB view.
+	// The render method's textures (Halo3Materials.cs maps each Halo parameter to one), each with its scale/offset transform (the real named like it) and whether the shader decodes it from sRGB (only when its format has no sRGB view to read).
 	// Unset slots keep neutral defaults: base and detail maps MCC's 50% grey in linear (0.2176, which the detail multiplier takes to 1), flat bump maps, no self-illumination.
 	#if HALO3_TERRAIN
 		#define g_tBlendMap H3Texture( 26, float4( 1.0, 0.0, 0.0, 0.0 ) )

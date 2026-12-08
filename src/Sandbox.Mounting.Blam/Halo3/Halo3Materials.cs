@@ -200,8 +200,7 @@ static partial class Halo3Materials
 		var loaded = Texture.Load( Halo3Mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
 		if ( loaded is null || loaded.IsError )
 			return;
-		material.SetParam( "g_tEnvMap", loaded );
-		material.SetParam( "g_flEnvMapSrgb", ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
+		material.SetSlotTexture( "EnvMap", loaded, ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) );
 		material.SetParam( "g_flEnvMapIsCube", IsCube( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
 		material.SetParam( "g_flHasEnvMap", 1f );
 	}
@@ -491,8 +490,8 @@ static partial class Halo3Materials
 		material.SetParam( "g_vWaterRefract", new Vector4( tag.Scalar( "refraction_texcoord_shift", 0 ), tag.Scalar( "minimal_wave_disturbance", 1 ), tag.Option( "refraction" ) == "dynamic" ? 1 : 0, 0 ) );
 
 		var shapeTexture = (globalShape == 1 || foam >= 2) && tag.Texture( "global_shape_texture" ) is { Bitmap: not null } shape ? Texture.Load( Halo3Mount.TexturePath( shape.Bitmap.Path, Math.Max( 0, shape.BitmapIndex ) ) ) : null;
-		SetBindless( material, "g_flGlobalShapeTexture", shapeTexture is { IsError: false } ? shapeTexture : null );
-		material.SetParam( "g_flGlobalShapeSrgb", tag.Texture( "global_shape_texture" ) is { Bitmap: not null } s && ShaderBitmaps.IsSrgb( s.Bitmap, s.BitmapIndex ) ? 1f : 0f );
+		material.SetSrgbTexture( "g_flGlobalShapeTexture", "g_flGlobalShapeSrgb", shapeTexture is { IsError: false } ? shapeTexture : null,
+			tag.Texture( "global_shape_texture" ) is { Bitmap: not null } s && ShaderBitmaps.IsSrgb( s.Bitmap, s.BitmapIndex ) );
 		// The reflection as MCC's water PS scales it (reflection_coefficient, Valhalla's 600, against a sunspot_cut of 0.01); the sun's glint comes from the cube's alpha, not an analytic term.
 		material.SetParam( "g_vWaterFresnel", new Vector4( Math.Clamp( tag.Scalar( "fresnel_coefficient", 0.1f ), 0, 1 ), tag.Scalar( "reflection_coefficient", 1 ), bank, 0 ) );
 		material.SetParam( "g_vWaterReflection", new Vector2( tag.Scalar( "sunspot_cut", 1 ), tag.Scalar( "shadow_intensity_mark", 0 ) ) );
@@ -684,8 +683,7 @@ static partial class Halo3Materials
 		var cube = IsCube( texture.Bitmap, texture.BitmapIndex );
 		if ( cube && slot != "EnvMap" )
 			return;
-		material.SetParam( $"g_t{slot}", loaded );
-		material.SetParam( $"g_fl{slot}Srgb", ShaderBitmaps.IsSrgb( texture.Bitmap, texture.BitmapIndex ) ? 1f : 0f );
+		material.SetSlotTexture( slot, loaded, ShaderBitmaps.IsSrgb( texture.Bitmap, texture.BitmapIndex ) );
 		// A bump map in an unsigned format (the Wraith's DXT5 one) is read as it comes, as MCC's albedo pass samples it (halo3_shader's H3BumpNormal).
 		if ( slot.Contains( "Bump", StringComparison.Ordinal ) && !slot.EndsWith( "MaskMap", StringComparison.Ordinal ) )
 			material.SetParam( $"g_fl{slot}Unsigned", ShaderBitmaps.IsSignedBump( texture.Bitmap, texture.BitmapIndex ) ? 0f : 1f );

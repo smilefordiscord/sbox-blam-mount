@@ -82,7 +82,10 @@ sealed class Halo3PatchyFog
 		var texture = Texture.Load( Halo3Mount.TexturePath( bitmap.Path ) );
 		if ( texture is null || texture.IsError )
 			return null;
-		return new Halo3PatchyFog( world, texture.Index, d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ), d.F32( 0x2C ) > 0 ? d.F32( 0x2C ) : 100 ) { NoiseTexture = texture, NoiseSrgb = Halo3Textures.IsSrgb( bitmap ) };
+		// sRGB noise reads through the texture's sRGB view where it has one, else the shader decodes it.
+		var srgb = Halo3Textures.IsSrgb( bitmap );
+		var view = srgb && Borealis.HasSrgbView( texture );
+		return new Halo3PatchyFog( world, texture.Index + (view ? 1 : 0), d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ), d.F32( 0x2C ) > 0 ? d.F32( 0x2C ) : 100 ) { NoiseTexture = texture, NoiseSrgb = srgb && !view };
 	}
 
 	// The camera cluster's setting (null or not patchy: none) and the scene camera, a fallback for where the fog sorts until a view has drawn it.
