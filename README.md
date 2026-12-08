@@ -64,31 +64,21 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
 
 ### Build and deploy
 
-Close s&box and the s&box editor first (they keep mounted DLLs locked while running), then **double-click `build.bat`** (it auto-detects your Steam s&box install, builds the mount, and deploys it with its shaders).
-
-Or run from a terminal:
+Close s&box and its editor, which lock the mount's DLL, then run `build.bat`. It finds s&box through Steam, builds the mount and copies it to `<sbox>\mounts\blam\`. If s&box isn't found, pass its folder:
 
 ```sh
-build.bat
+build.bat "D:\path\to\sbox"
 ```
 
-If s&box is in a custom location or you prefer running `dotnet` directly:
+Or build with `dotnet`:
 
 ```sh
 dotnet build src/Sandbox.Mounting.Blam -c Release -p:DeployToSbox=true -p:SboxDir="D:\path\to\sbox"
 ```
 
-A Debug build (no `-c Release`) also registers the development console variables: `halo_perf`, `halo3_postfx_debug`, `halo3_shadow_debug`, `halo3_particles_by_system`, `halo3_particles_single_pass` and `halo_hold`.
+Start s&box and enable Halo: Combat Evolved, Halo 2 or Halo 3 in the mount list. The first map load after a build or an s&box update takes longer while s&box compiles the shaders.
 
-This compiles the mount DLL, runs s&box's code generator over the gameplay/weapon code, prepares the mount's `.shader` files (and their variants), and deploys everything to `<sbox>\mounts\blam\`:
-
-- `mounts/blam/blam.dll`
-- `mounts/blam/Assets/` (shader sources)
-- `mounts/blam/ThirdPartyNotices.txt`
-
-Start s&box (or the editor) and enable **Halo: Combat Evolved**, **Halo 2**, and/or **Halo 3** in the mount list.
-
-> **Note on shaders:** Borealis s&box compiles the shader sources itself the first time they're used and caches the results, so the first map load after a build or an s&box update is slow. Pass `-p:CompileShaders=false` to skip the shader step when only building the C# assembly.
+A Debug build (without `-c Release`) adds developer console variables: `halo_perf`, `halo3_postfx_debug`, `halo3_shadow_debug`, `halo3_particles_by_system`, `halo3_particles_single_pass` and `halo_hold`. `-p:CompileShaders=false` skips the shader step.
 
 ### Settings
 
