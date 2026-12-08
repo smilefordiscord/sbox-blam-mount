@@ -39,26 +39,32 @@ static class Halo3ProbeVolume
 		var watch = System.Diagnostics.Stopwatch.StartNew();
 		var count = nx * ny * nz;
 		var probes = new Vector3[count][];
+		var floors = new float[count];
 		var found = 0;
-		for ( var z = 0; z < nz; z++ )
-		for ( var y = 0; y < ny; y++ )
-		for ( var x = 0; x < nx; x++ )
+		System.Threading.Tasks.Parallel.For( 0, nz, z =>
 		{
-			var p = min + new System.Numerics.Vector3( x + 0.5f, y + 0.5f, z + 0.5f ) * cell;
-			if ( sampler.Sample( p, size.Z + 1 ) is not { } sample )
-				continue;
-			var c = sample.ToProbe().Coefficients;
-			var faces = new Vector3[6];
-			for ( var f = 0; f < 6; f++ )
+			for ( var y = 0; y < ny; y++ )
+			for ( var x = 0; x < nx; x++ )
 			{
-				var e = LightmapSample.IrradianceToward( c, Axes[f] );
-				faces[f] = new Vector3( MathF.Max( e.X, 0 ), MathF.Max( e.Y, 0 ), MathF.Max( e.Z, 0 ) ) * scale;
+				var p = min + new System.Numerics.Vector3( x + 0.5f, y + 0.5f, z + 0.5f ) * cell;
+				if ( SampleCell( sampler, p, cell, size.Z + 1 ) is not var (c, floor) )
+					continue;
+				var faces = new Vector3[6];
+				for ( var f = 0; f < 6; f++ )
+				{
+					var e = LightmapSample.IrradianceToward( c, Axes[f] );
+					faces[f] = new Vector3( MathF.Max( e.X, 0 ), MathF.Max( e.Y, 0 ), MathF.Max( e.Z, 0 ) ) * scale;
+				}
+				var i = (z * ny + y) * nx + x;
+				probes[i] = faces;
+				floors[i] = floor;
+				System.Threading.Interlocked.Increment( ref found );
 			}
-			probes[(z * ny + y) * nx + x] = faces;
-			found++;
-		}
+		} );
 		if ( found == 0 )
 			return;
+		Blur( probes, floors, nx, ny, nz, 1 );
+		Blur( probes, floors, nx, ny, nz, nx );
 		Fill( probes, nx, ny, nz );
 
 		// Six faces stacked along z (+X, +Y, +Z, -X, -Y, -Z), as sbox/light_probe_volume.slangh reads them.
@@ -87,6 +93,62 @@ static class Halo3ProbeVolume
 		volume.ScalarsTexture = scalarsTexture;
 		volume.Enabled = true;
 		Halo3Mount.Current?.Logger.Info( $"{cache.Name}: light probe volume {nx}x{ny}x{nz}, {found} of {count} probes sampled, {watch.ElapsedMilliseconds} ms" );
+	}
+
+	// The lightmap's light over a cell rather than at its centre (2 x 2 samples, those on the centre's floor): a point sample can land on a lit edge's few texels and give its whole column their light.
+	static (System.Numerics.Vector3[] Coefficients, float Floor)? SampleCell( LightmapSampler sampler, System.Numerics.Vector3 p, System.Numerics.Vector3 cell, float maxDrop )
+	{
+		if ( sampler.Sample( p, maxDrop ) is not { } centre )
+			return null;
+		var sum = new System.Numerics.Vector3[9];
+		var n = 0;
+		for ( var k = 0; k < 4; k++ )
+		{
+			var at = p + new System.Numerics.Vector3( (k & 1) == 0 ? -0.25f : 0.25f, (k & 2) == 0 ? -0.25f : 0.25f, 0 ) * cell;
+			if ( sampler.Sample( at, maxDrop ) is not { } sample || MathF.Abs( sample.Position.Z - centre.Position.Z ) > SameFloor )
+				continue;
+			var c = sample.ToProbe().Coefficients;
+			for ( var j = 0; j < 9; j++ )
+				sum[j] += c[j];
+			n++;
+		}
+		if ( n == 0 )
+			return (centre.ToProbe().Coefficients.ToArray(), centre.Position.Z);
+		for ( var j = 0; j < 9; j++ )
+			sum[j] /= n;
+		return (sum, centre.Position.Z);
+	}
+
+	// Floors within this (world units) of each other are one floor.
+	const float SameFloor = 0.25f;
+
+	// Cells either side a probe's light is averaged over along one axis (stride 1 = x, nx = y), probes over the same floor only: Halo lights an object with one sample, at its centre, so the light shouldn't change faster across an object than across a body's width (a downlight's pool hard against a wall lit a box's near edge as if the light were beside it).
+	const int BlurCells = 2;
+
+	static void Blur( Vector3[][] probes, float[] floors, int nx, int ny, int nz, int stride )
+	{
+		var source = (Vector3[][])probes.Clone();
+		var length = stride == 1 ? nx : ny;
+		for ( var i = 0; i < probes.Length; i++ )
+		{
+			if ( source[i] is null )
+				continue;
+			var along = stride == 1 ? i % nx : i / nx % ny;
+			var sum = new Vector3[6];
+			var n = 0;
+			for ( var d = -BlurCells; d <= BlurCells; d++ )
+			{
+				var at = along + d;
+				if ( at < 0 || at >= length || source[i + d * stride] is not { } q || MathF.Abs( floors[i + d * stride] - floors[i] ) > SameFloor )
+					continue;
+				for ( var f = 0; f < 6; f++ )
+					sum[f] += q[f];
+				n++;
+			}
+			for ( var f = 0; f < 6; f++ )
+				sum[f] /= n;
+			probes[i] = sum;
+		}
 	}
 
 	static readonly System.Numerics.Vector3[] Axes = [System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitY, System.Numerics.Vector3.UnitZ, -System.Numerics.Vector3.UnitX, -System.Numerics.Vector3.UnitY, -System.Numerics.Vector3.UnitZ];
