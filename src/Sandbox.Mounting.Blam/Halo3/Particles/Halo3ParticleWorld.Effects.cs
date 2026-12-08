@@ -41,6 +41,9 @@ sealed partial class Halo3ParticleWorld
 
 		// Whether this run of its duration has made its timed lights yet.
 		public bool LightsMade;
+
+		// This duration is its slot's event coming round again, so it makes no new timed lights (Halo re-uses the parts).
+		public bool ReusingParts;
 	}
 
 	sealed class EffectInstance
@@ -61,6 +64,9 @@ sealed partial class Halo3ParticleWorld
 		public bool Done;
 
 		public readonly List<EventRun> Runs = new();
+
+		// The event each slot (the one sequence, or each event when they run in parallel) last started its duration in, kept across loops.
+		public readonly Dictionary<int, int> SlotEvents = new();
 
 		public float A = 1, B = 1;
 		public Carrier Carrier;
@@ -270,6 +276,11 @@ sealed partial class Halo3ParticleWorld
 		run.InDuration = true;
 		run.Time = 0;
 		run.LightsMade = false;
+
+		// Halo re-uses an event's light parts when its slot starts the same event again (a one-event loop, or any event of a parallel effect), so those lights come once per effect.
+		var slot = effect.Definition.Parallel ? run.Event : -1;
+		run.ReusingParts = effect.Definition.ReusesParts && effect.SlotEvents.TryGetValue( slot, out var last ) && last == run.Event;
+		effect.SlotEvents[slot] = run.Event;
 
 		// A duration of 0 is one tick.
 		run.End = MathF.Max( Range( ev.Duration.X, ev.Duration.Y ), Tick );

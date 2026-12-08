@@ -129,6 +129,9 @@ sealed class Halo3EffectDefinition
 	public bool Parallel;
 	public bool DeletedWhenDeactivated;
 
+	// Whether an event that comes round again in the same slot skips the light parts it made the first time (MCC's default; the tag's "do not re-use parts when looping" turns it off).
+	public bool ReusesParts;
+
 	// The longest one run of its events takes (seconds), and the longest its particles live.
 	public float LongestRun;
 	public float LongestLife;
@@ -347,6 +350,7 @@ static class Halo3ParticleLibrary
 			LoopStartEvent = effect.LoopStartEvent,
 			Parallel = effect.RunsEventsInParallel,
 			DeletedWhenDeactivated = effect.DeletedWhenAttachmentDeactivates,
+			ReusesParts = !effect.DoesNotReusePartsWhenLooping,
 			LongestRun = effect.Events.Sum( e => MathF.Max( e.Delay.X, e.Delay.Y ) + MathF.Max( e.Duration.X, e.Duration.Y ) ),
 			LongestLife = longestLife,
 		};

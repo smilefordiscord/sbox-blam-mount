@@ -3,6 +3,8 @@ using Blam.Halo3.Tags;
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // Dynamic lights (ligh effect parts): each light part makes a light at each of its places when its event's duration starts, which lives its tag's destroy-after seconds with its functions over that life 0-1 (without one it stays while its event runs, its functions over seconds).
+// As in MCC, an event that comes round again in the same slot (a looping one-event effect such as Icebox's sparks, or any event of a parallel effect) re-uses its parts and makes no new lights, unless the effect says not to re-use them.
+// MCC lights them at the camera fx's self-illumination exposure (g_alt_exposure.x scales every effect light), not the scene's.
 // They're s&box scene lights that halo3_shader's H3DynamicLights knows by a negative linear attenuation and lights with Halo's falloff and cone; s&box's own shaders see a quadratic falloff 1 / (D d^2) cut at R, the same past the light's core.
 sealed partial class Halo3ParticleWorld
 {
@@ -36,7 +38,7 @@ sealed partial class Halo3ParticleWorld
 		{
 			var part = parts[pi];
 			var timed = part.Light.DestroyAfter > 0;
-			if ( timed && !starting )
+			if ( timed && (!starting || run.ReusingParts) )
 				continue;
 
 			var places = effect.Locations[part.Location >= 0 && part.Location < effect.Locations.Length ? part.Location : 0];
@@ -68,7 +70,9 @@ sealed partial class Halo3ParticleWorld
 	// Moves the lights onto their places at their age: a timed one goes after its destroy-after (30 ticks a second), the others when their effects stop showing them.
 	void SnapshotLights()
 	{
-		var stops = Scene.RenderAttributes.GetFloat( "Halo3SceneExposureStops" );
+		var selfIllum = Halo3SceneUpkeep.SelfIllumExposure( Scene );
+		var sceneStops = Scene.RenderAttributes.GetFloat( "Halo3SceneExposureStops" );
+		var stops = selfIllum.x + selfIllum.y * (sceneStops - selfIllum.x);
 		for ( var i = _lights.Count - 1; i >= 0; i-- )
 		{
 			var instance = _lights[i];
@@ -123,7 +127,7 @@ sealed partial class Halo3ParticleWorld
 		instance.Light.Position = origin * Units;
 		instance.Light.Rotation = rotation;
 
-		// Halo's colour x intensity / D, in the map's camera exposure for s&box's own shaders (H3DynamicLights takes it back out).
+		// Halo's colour x intensity / D, at the self-illumination exposure of the map's camera exposure for s&box's own shaders (H3DynamicLights takes it back out).
 		var (color, intensity) = tag.At( input );
 		var scale = intensity * MathF.Pow( 2, stops ) / 1.4938016f / Diffusion( tag );
 		instance.Light.LightColor = new Color( color.X * scale, color.Y * scale, color.Z * scale );

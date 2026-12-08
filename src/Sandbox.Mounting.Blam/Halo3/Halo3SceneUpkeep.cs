@@ -44,6 +44,15 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	float _expectedFrameTime = 0.03f;
 	Transform? _lastView;
 	CameraFxTag _cameraFx;
+
+	// Each Halo 3 scene's camera fx, for what lights at its self-illumination exposure from the CPU (Halo3ParticleWorld's effect lights).
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, CameraFxTag> CameraFxs = new();
+
+	// A scene's self-illumination exposure (preferred stops, change) as halo3_shader's g_vSelfIllumExposure has it; (0, 1), the scene's own exposure, without a camera fx.
+	public static Vector2 SelfIllumExposure( Scene scene ) => scene is not null && CameraFxs.TryGetValue( scene, out var fx )
+		? new Vector2( fx.SelfIllumPreferredExposure, fx.SelfIllumExposureChange )
+		: new Vector2( 0, 1 );
+
 	Halo3Weather _weather;
 	Halo3LevelScript _script;
 	Halo3ScriptClock _scriptClock;
@@ -206,6 +215,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_cookTorranceDd = Table( cache, "rasterizer\\dd0236" );
 			_exposureWeights = Table( cache, "shaders\\default_bitmaps\\bitmaps\\auto_exposure_weight" );
 			_cameraFx = CameraFxTag.ForScenario( cache );
+			if ( _cameraFx is not null )
+				CameraFxs.AddOrUpdate( Scene, _cameraFx );
 			_atmospherics = new ClusterAtmospherics( cache );
 			_weather = new Halo3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );

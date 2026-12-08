@@ -1754,6 +1754,12 @@ PS
 		return g_flSceneLook > 0.5 ? g_flSceneExposureStops : g_flExposureStops;
 	}
 
+	// The self-illumination exposure (stops) at a scene exposure: preferred + change * (stops - preferred).
+	float H3SelfIllumStops( float stops )
+	{
+		return g_vSelfIllumExposure.x + g_vSelfIllumExposure.y * ( stops - g_vSelfIllumExposure.x );
+	}
+
 	// What self-illumination is scaled by relative to the scene's exposure (g_vSelfIllumExposure).
 	float H3SelfIllumExposure()
 	{
@@ -1794,7 +1800,7 @@ PS
 	}
 
 	// s&box's point and spot lights placed in a scene (a Halo 3 level bakes its own): lit as s&box's stock shaders light them (N.L diffuse times the albedo, a normalised Blinn-Phong highlight), in Halo's units so the exposure and tone curve after it give what a stock material shows. The sun stays Halo's (Halo3SunLight).
-	// Halo 3's effect lights (a negative linear falloff) are lit as Halo lights them instead: H3HaloLightMask, diffuse down to N.L 0.05, their colour's camera exposure taken back out so the scene's exposure applies.
+	// Halo 3's effect lights (a negative linear falloff) are lit as Halo lights them instead: H3HaloLightMask, diffuse down to N.L 0.05, at the self-illumination exposure as MCC scales them (g_alt_exposure.x), their colour's fixed one taken back out so the live exposure applies.
 	float3 H3DynamicLights( H3Surface s, float3 positionWs, float4 positionSs, float diffuseScale, float specularScale, float roughness, float3 specularTint )
 	{
 		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
@@ -1803,7 +1809,7 @@ PS
 
 		float a = max( roughness * roughness, 0.002 );
 		float power = 2 / a - 2;
-		float haloExposure = exp2( H3Stops() - g_flSceneExposureStops );
+		float haloExposure = exp2( H3SelfIllumStops( H3Stops() ) - H3SelfIllumStops( g_flSceneExposureStops ) );
 		float3 diffuse = 0;
 		float3 specular = 0;
 		[loop]

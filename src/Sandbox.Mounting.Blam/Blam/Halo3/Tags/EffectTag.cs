@@ -315,7 +315,7 @@ public sealed class EffectTag
 
 	public TagEntry Tag { get; }
 
-	// Flags: 0 deleted when attachment deactivates, 1 run events in parallel, 4 parent position but world orientation, 6 cannot be restarted.
+	// Flags: 0 deleted when attachment deactivates, 1 run events in parallel, 2 do not re-use parts when looping, 4 parent position but world orientation, 6 cannot be restarted.
 	public int Flags { get; }
 	public int FixedRandomSeed { get; }
 	public float RestartIfWithin { get; }
@@ -351,6 +351,7 @@ public sealed class EffectTag
 
 	public bool RunsEventsInParallel => (Flags & 0x2) != 0;
 	public bool DeletedWhenAttachmentDeactivates => (Flags & 0x1) != 0;
+	public bool DoesNotReusePartsWhenLooping => (Flags & 0x4) != 0;
 
 	public string LocationName( int index ) => index >= 0 && index < Locations.Count ? Locations[index] : "";
 
