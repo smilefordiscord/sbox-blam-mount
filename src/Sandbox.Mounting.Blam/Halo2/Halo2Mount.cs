@@ -45,7 +45,6 @@ public sealed class Halo2Mount : MccMount
 	protected override Task Mount( MountContext context )
 	{
 		Current = this;
-		MccBrightness.Start();
 
 		var mapsDirectory = System.IO.Path.Combine( GameDirectory, "h2_maps_win64_dx11" );
 		var sharedPath = System.IO.Path.Combine( mapsDirectory, "shared.map" );
@@ -315,7 +314,6 @@ public sealed class Halo2Mount : MccMount
 
 	protected override void Shutdown()
 	{
-		MccBrightness.Stop();
 		SceneUpkeep.StopWatching();
 		FrameCopyReaders.StopWatching();
 		Halo2ParticleWorld.StopWatching();

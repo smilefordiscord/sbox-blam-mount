@@ -88,10 +88,6 @@ Start s&box (or the editor) and enable **Halo: Combat Evolved**, **Halo 2**, and
 
 > **Note on shaders:** Compiled shaders (`.shader_c`) are tied to the s&box build that compiled them. After s&box updates, run the build command again so they recompile. You can pass `-p:CompileShaders=false` to skip shader compilation when only building the C# assembly.
 
-### Useful console commands
-
-- `halo_gamma` (`1`–`10`, default `6`): adjusts brightness to match MCC's gamma slider.
-
 ## Repository layout
 
 - `src/Sandbox.Mounting.Blam/Blam/` — standalone Blam format readers (`Halo1/`, `Halo2/`, `Halo3/`, `Audio/` decoders, `Unreal/` pak reader for MCC weapon skins) with no s&box dependency.

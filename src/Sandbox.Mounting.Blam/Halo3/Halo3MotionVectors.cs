@@ -19,7 +19,7 @@ sealed class Halo3MotionVectors : BasePostProcess<Halo3MotionVectors>
 
 	public override void Render()
 	{
-		if ( !Halo3SceneUpkeep.MotionBlurEnabled )
+		if ( Halo3SceneUpkeep.MotionBlurScale <= 0 )
 			return;
 		if ( PostProcess?.GetValue( Camera ) is not { } layers )
 			return;

@@ -29,7 +29,6 @@ public sealed class Halo3Mount : MccMount
 		Current = this;
 		Volatile.Write( ref _closed, 0 );
 		ResourceFiles.Open();
-		MccBrightness.Start();
 
 		if ( !System.IO.Directory.Exists( MapsDirectory ) )
 		{
@@ -148,7 +147,6 @@ public sealed class Halo3Mount : MccMount
 	protected override void Shutdown()
 	{
 		Interlocked.Exchange( ref _closed, 1 );
-		MccBrightness.Stop();
 		Halo3SceneUpkeep.StopWatching();
 		FrameCopyReaders.StopWatching();
 		Halo3Sounds.Shutdown();

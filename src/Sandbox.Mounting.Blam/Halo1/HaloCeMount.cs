@@ -49,7 +49,6 @@ public sealed class HaloCeMount : MccMount
 	protected override Task Mount( MountContext context )
 	{
 		Current = this;
-		MccBrightness.Start();
 		SceneBuilding.Register();
 
 		var mapsDirectory = System.IO.Path.Combine( GameDirectory, "maps" );
@@ -409,7 +408,6 @@ public sealed class HaloCeMount : MccMount
 
 	protected override void Shutdown()
 	{
-		MccBrightness.Stop();
 		MirrorReflections.StopWatching();
 		PlanarFogFrame.StopWatching();
 		FrameCopyReaders.StopWatching();

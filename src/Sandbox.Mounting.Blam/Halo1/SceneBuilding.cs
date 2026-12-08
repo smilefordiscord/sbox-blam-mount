@@ -26,7 +26,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// }
 /// </code>
 /// <para>The mount isn't in s&amp;box's type library, so the commands and the variables are added to
-/// its console system by reflection, as <see cref="MccBrightness"/> adds halo_gamma.</para>
+/// its console system by reflection.</para>
 /// </remarks>
 static class SceneBuilding
 {

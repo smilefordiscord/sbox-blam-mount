@@ -14,8 +14,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	public const string MarkerTag = "halo3_screen_effects";
 	const string MarkerPrefix = "halo3 screen effects: ";
 
-	[ConVar( "halo3_motion_blur", Help = "Halo 3's motion blur on Halo 3 scenes: each pixel's own motion, objects' included.", Saved = true )]
-	public static bool MotionBlurEnabled { get; set; } = true;
+	// s&box's motion blur setting: 0 when the player turned it off, else the strength slider (1 is Halo's strength).
+	public static float MotionBlurScale => float.TryParse( ConsoleSystem.GetValue( "r_motionblur_scale" ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s ) ? Math.Max( s, 0 ) : 1;
 
 #if DEBUG
 	[ConVar( "halo3_shadow_debug", Help = "Draws halo3_shader's sun shadow terms instead of the scene: 1 the visibility used, 2 the raw shadow map visibility, 3 the caster volume reach, 4 the sun's share of the diffuse light." )]
@@ -286,7 +286,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var frame = _screenEffects.Evaluate( eye, view.Rotation.Forward );
 
 		// MCC blurs unless the camera turned more than 60 degrees or moved more than 5 world units since the last frame, over the expected frame time / the last one's.
-		var on = MotionBlurEnabled && _lastView is { } last
+		var strength = MotionBlurScale;
+		var on = strength > 0 && _lastView is { } last
 			&& last.Rotation.Forward.Dot( view.Rotation.Forward ) >= 0.5f && last.Rotation.Up.Dot( view.Rotation.Up ) >= 0.5f
 			&& last.Position.Distance( view.Position ) <= 5 * Halo3Mount.WorldScale;
 		_lastView = view;
@@ -298,7 +299,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			on = false;
 		return frame with
 		{
-			Blur = _blur with { On = on, TimeScale = scale },
+			Blur = _blur with { On = on, TimeScale = scale, Strength = strength },
 			Underwater = water is not null,
 			Murkiness = water?.Murkiness ?? 0,
 			FogColor = water is null ? default : new Vector3( water.Color.X, water.Color.Y, water.Color.Z ),

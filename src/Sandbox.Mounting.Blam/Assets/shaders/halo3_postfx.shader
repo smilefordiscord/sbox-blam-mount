@@ -92,7 +92,7 @@ PS
 	// The LDR value after motion blur (pass 10), for the bright pass and the composite.
 	Texture2D g_tLdr < Attribute( "Halo3PostLdr" ); SrgbRead( false ); >;
 	Texture2D g_tWeights < Attribute( "Halo3PostWeights" ); SrgbRead( false ); >;
-	// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows, 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 0, 0 ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ).
+	// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows, 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 0, s&box's motion blur strength ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ).
 	Texture2D g_tParams < Attribute( "Halo3PostParams" ); SrgbRead( false ); >;
 	SamplerState g_sLinear < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
@@ -303,7 +303,7 @@ PS
 		return max( fog + 0.5 * min( exp( -water.y * d ), 1 ) * ( c - fog ), 0 );
 	}
 
-	// Half a pixel's blur, in pixels: its motion this frame (the camera's share fading toward the crosshair), scaled to Halo's 30 fps frame, no longer than Halo's vertical limit.
+	// Half a pixel's blur, in pixels: its motion this frame (the camera's share fading toward the crosshair), scaled to Halo's 30 fps frame and s&box's strength setting, no longer than Halo's vertical limit.
 	float2 BlurHalf( float2 pixel )
 	{
 		float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
@@ -317,8 +317,8 @@ PS
 		float2 ndc = float2( pixel.x * g_vInvViewportSize.x * 2 - 1, 1 - pixel.y * g_vInvViewportSize.y * 2 );
 		float2 fromCrosshair = ndc - motion.zw;
 		float fall = min( dot( fromCrosshair, fromCrosshair ) * taps.y, 1 );
-		float2 v = ( camera * fall + object ) * ( motion.x * blur.w * 0.5 );
-		float most = blur.y * g_vViewportSize.y * 0.25;
+		float2 v = ( camera * fall + object ) * ( motion.x * blur.w * taps.w * 0.5 );
+		float most = blur.y * g_vViewportSize.y * 0.25 * taps.w;
 		float length2 = dot( v, v );
 		return length2 > most * most ? v * ( most * rsqrt( length2 ) ) : v;
 	}
