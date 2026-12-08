@@ -184,7 +184,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		return dot > 0 ? name[..dot] : name;
 	}
 
-	// Lying in the world it's the Halo model at multiplayer's item scale, with a box around it to land on.
+	// Lying in the world it's the Halo model at multiplayer's item scale, colliding with the weapon's collision model, or a box around it without one.
 	void SetUpDropped() {
 		var model = HaloResources.LoadModel( Tag?.Model );
 		if ( model is null ) return;
@@ -198,11 +198,18 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 
 		var scale = Tag?.Scale is > 0 and var s ? s : 1;
 		DroppedGameObject.LocalScale = scale;
+		GetOrAddComponent<Rigidbody>();
+
+		if ( model.Physics is { Parts.Count: > 0 } ) {
+			GetComponent<BoxCollider>( true )?.Destroy();
+			DroppedGameObject.GetOrAddComponent<ModelCollider>().Model = model;
+			return;
+		}
+
 		var box = GetOrAddComponent<BoxCollider>();
 		var bounds = model.Bounds;
 		box.Center = bounds.Center * scale;
 		box.Scale = Vector3.Max( bounds.Size * scale, 2 );
-		GetOrAddComponent<Rigidbody>();
 	}
 
 	protected override void OnUpdate() {
