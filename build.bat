@@ -39,7 +39,7 @@ if not exist "!SBOX_DIR!\bin\managed\Sandbox.Engine.dll" (
 
 where dotnet >nul 2>&1
 if errorlevel 1 (
-    echo .NET 10 SDK is required to build this mount: https://dotnet.microsoft.com/
+    echo .NET 11 SDK is required to build this mount: https://dotnet.microsoft.com/
     goto :fail
 )
 
@@ -56,7 +56,7 @@ if not errorlevel 1 (
 )
 
 echo Building and deploying Halo mounts to: %SBOX_DIR%\mounts\blam
-echo ^(First build compiles all 48 shaders and takes a few minutes.^)
+echo ^(The first map load after a build compiles the shaders and takes a while.^)
 echo.
 
 dotnet build "%REPO_DIR%src\Sandbox.Mounting.Blam" -c Release -p:DeployToSbox=true -p:SboxDir="%SBOX_DIR%" %1 %2 %3 %4 %5 %6 %7 %8 %9

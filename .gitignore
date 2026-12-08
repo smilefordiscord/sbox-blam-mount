@@ -21,3 +21,5 @@ scratch/
 docs/
 .claude
 shadertoolsconfig.json
+.sbox/
+*.slnx

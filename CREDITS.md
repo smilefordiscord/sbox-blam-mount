@@ -11,7 +11,9 @@ This mount contains no game content, and no code from other projects apart from 
 - **Invader** (https://github.com/SnowyMouse/invader), by Snowy Mouse.
   Reference for Halo CE tag semantics, `mcc-cea` cache behaviour, and model animation/effect tag layouts. GPL-3.0; used as a reference only, no code was copied.
 - **Assembly** (https://github.com/XboxChaos/Assembly), by Xbox Chaos.
-  Its per-game plugin layouts (Halo1MCC, Halo2MCC, Halo3MCC) were used as a reference for tag field offsets, enums, and flags across Halo CE, Halo 2, and Halo 3. GPL-3.0; used as a reference only, no code was copied.
+  Its per-game plugin layouts (Halo1MCC, Halo2MCC, Halo3MCC) were used as a reference for tag field offsets, enums, and flags across Halo CE, Halo 2, and Halo 3, and Blamite's cache layouts and HaloScript opcode tables for cache headers and script decoding. GPL-3.0; used as a reference only, no code was copied.
+- **TagTool** (https://github.com/TheGuardians/TagTool), by The Guardians.
+  Reference for Halo 3 model animation resource layouts. GPL-3.0; used as a reference only, no code was copied.
 - **Prometheus** (https://github.com/grimdoomer/Prometheus-Alpha), by Grimdoomer (I Code 4 Coffee).
   Reference for Halo 2 shader templates, passes, layers, and tag layouts. Closed source; used as a reference only, no code was copied.
 - **Halo Asset Blender Development Toolset** (https://github.com/General-101/Halo-Asset-Blender-Development-Toolset), by General-101 and contributors.
@@ -29,7 +31,9 @@ This mount contains no game content, and no code from other projects apart from 
 ## Platform
 
 - **s&box** (https://github.com/Facepunch/sbox-public), by Facepunch Studios. MIT.
-  The mounting API and built-in mounts as structural examples for runtime models, bones, skinning weights, and animation frames. Halo 3's FMOD Vorbis sounds are decoded by s&box's own Ogg Vorbis decoder, after the mount wraps them in Ogg pages.
+  The mounting API and built-in mounts as structural examples for runtime models, bones, skinning weights, and animation frames. Halo 3's FMOD Vorbis sounds are decoded by s&box's own Ogg Vorbis decoder, after the mount wraps them in Ogg pages, and Halo 3's level scripts are compiled with the Roslyn compiler s&box ships.
+- **sbox-mounts** (https://github.com/Facepunch/sbox-mounts), by Facepunch Studios.
+  Reference for how a mount exposes weapons to Facepunch's Sandbox (weapon prefabs on the engine's combat weapon component).
 
 ## Halo
 
