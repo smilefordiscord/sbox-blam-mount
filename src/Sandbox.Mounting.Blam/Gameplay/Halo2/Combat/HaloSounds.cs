@@ -288,8 +288,8 @@ public static class HaloSounds {
 
 	// s&box's default reverb makes Halo audio sound like a big hall with slapback.
 	// Halo's sound environments come from the mount's soundscapes, so sounds play dry unless this is on.
-	[ConVar( "halo2_sound_reverb", Help = "Let s&box add its own reverb and reflections to Halo sounds.", Saved = true )]
-	public static bool EngineReverb { get; set; } = false;
+	// halo_sound_reverb covers both games.
+	public static bool EngineReverb => global::Halo.Combat.HaloSounds.EngineReverb;
 
 	// Applies EngineReverb to a playing sound.
 	public static void Dry( SoundHandle handle ) {

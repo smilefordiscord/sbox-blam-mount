@@ -29,7 +29,9 @@ sealed class Halo3Weather
 	// A particle this close to the camera (world units) fades out.
 	const float NearFade = 0.1f;
 
+#if DEBUG
 	[ConVar( "halo3_weather_occlusion", Help = "Hide Halo 3 weather under cover (a trace down per column), as MCC's GPU occlusion does." )]
+#endif
 	public static bool OcclusionEnabled { get; set; } = true;
 
 	readonly CacheFile _cache;

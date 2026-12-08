@@ -8,10 +8,14 @@ namespace Halo;
 // Sections nest, so engine and GPU time is the frame time minus the top level sections.
 // Off, a scope costs one bool test.
 public static class HaloPerf {
+#if DEBUG
 	[ConVar( "halo_perf", Help = "Log the frame time and the cost of the game's per-frame code once a second (see HaloPerf)." )]
+#endif
 	public static bool Enabled { get; set; }
 
+#if DEBUG
 	[ConVar( "halo_perf_lines", Help = "How many sections halo_perf lists each second." )]
+#endif
 	public static int Lines { get; set; } = 16;
 
 	internal sealed class Section {

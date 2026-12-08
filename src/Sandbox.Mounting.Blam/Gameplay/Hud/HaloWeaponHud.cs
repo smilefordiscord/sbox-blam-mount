@@ -14,10 +14,6 @@ public sealed partial class HaloWeaponHud : Component {
 	[ConVar( "halo_crosshair_scale", Help = "Extra crosshair size on top of the field of view correction (1: MCC's size at its default field of view).", Saved = true )]
 	public static float CrosshairScale { get; set; } = 1f;
 
-	// Off scales the additive pass by the bitmap's alpha, dimming anti-aliased edges.
-	[ConVar( "halo_hud_exact_blend", Help = "Halo's exact HUD blend (colour added unscaled by alpha). 0: colour added scaled by alpha.", Saved = true )]
-	public static bool ExactBlend { get; set; } = true;
-
 	// When the HUD last drew a crosshair for the weapon, so HaloWeapon keeps Sandbox's crosshair hidden.
 	static RealTimeSince _drewCrosshair = 100;
 	public static bool DrawsCrosshair => _drewCrosshair < 0.5f;
@@ -140,7 +136,7 @@ public sealed partial class HaloWeaponHud : Component {
 
 		if ( color.r + color.g + color.b > 0.002f ) {
 			_painter.SetBlendMode( BlendMode.Lighten );
-			_painter.DrawTexture( HudTextures.Mipped( texture ), rect, new Color( color.r, color.g, color.b, 1 ), opaque: ExactBlend );
+			_painter.DrawTexture( HudTextures.Mipped( texture ), rect, new Color( color.r, color.g, color.b, 1 ), opaque: true );
 		}
 
 		_painter.SetBlendMode( BlendMode.Normal );

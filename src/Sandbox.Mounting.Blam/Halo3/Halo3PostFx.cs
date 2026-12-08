@@ -163,7 +163,9 @@ sealed class Halo3PostFx
 		return commands;
 	}
 
+#if DEBUG
 	[ConVar( "halo3_postfx_debug", Help = "Halo 3 post-processing views: 0 off, 1 the bloom alone, 2 no bloom, 4 the exposure (grey = stops from -6 to 6), 5 a linear ramp of 32 steps, 6 the frame luminance / 16, 7 the frame unmapped." )]
+#endif
 	public static int Debug { get; set; } = 0;
 
 	static Vector3 Vec( System.Numerics.Vector3 v ) => new( v.X, v.Y, v.Z );

@@ -5,7 +5,7 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>1701;1702;1573;1591</NoWarn>
-    <!-- Always optimized: the audio decoders are ~7x slower in an unoptimized build. -->
+    <!-- Always optimized: the audio decoders are ~7x slower in an unoptimized build. Debug only adds the DEBUG symbol, which registers the development console variables. -->
     <Optimize>true</Optimize>
   </PropertyGroup>
 
@@ -34,7 +34,7 @@
       <GameplayCodeGenReferences>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)gameplay.codegen.rsp</GameplayCodeGenReferences>
     </PropertyGroup>
     <WriteLinesToFile File="$(GameplayCodeGenReferences)" Lines="@(ReferencePath)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <Exec Command="dotnet &quot;$(GameplayCodeGenTool)&quot; Gameplay @&quot;$(GameplayCodeGenReferences)&quot; Assembly.cs" WorkingDirectory="$(MSBuildProjectDirectory)" StandardOutputImportance="low" />
+    <Exec Command="dotnet &quot;$(GameplayCodeGenTool)&quot; Gameplay &quot;-define:$(DefineConstants)&quot; @&quot;$(GameplayCodeGenReferences)&quot; Assembly.cs" WorkingDirectory="$(MSBuildProjectDirectory)" StandardOutputImportance="low" />
     <ItemGroup>
       <Compile Remove="Gameplay\**\*.cs" />
       <Compile Include="Gameplay\obj\.generated\**\*.cs" />

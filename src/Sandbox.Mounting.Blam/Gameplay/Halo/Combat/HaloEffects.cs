@@ -7,7 +7,9 @@ namespace Halo.Combat;
 // Without a prefab, sounds, decals and a short light flash are played here.
 // Damage parts are applied by the host in HaloCombat, never here.
 public static class HaloEffects {
+#if DEBUG
 	[ConVar( "halo_effect_prefabs", Help = "Use the mount's effect prefabs (particles, lights, sounds, decals).", Saved = true )]
+#endif
 	public static bool PrefabsEnabled { get; set; } = true;
 
 	[ConVar( "halo_decals", Help = "Bullet holes and scorch marks from Halo's decal tags.", Saved = true )]

@@ -265,7 +265,9 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	static RealTimeUntil _heldFor;
 
 	// Holds Halo buttons (CombatButtons bits: 1 fire, 2 zoom, 4 melee, 8 grenade, 16 reload) as if pressed, for testing without a keyboard.
+#if DEBUG
 	[ConCmd( "halo_hold" )]
+#endif
 	public static void Hold( int buttons, float seconds ) {
 		_held = (ushort)buttons;
 		_heldFor = seconds;

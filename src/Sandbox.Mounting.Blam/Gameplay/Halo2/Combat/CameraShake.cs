@@ -9,8 +9,8 @@ namespace Halo2.Combat;
 // Each frame the shake is the falloff of the time left times the wobble, along a fresh random axis and direction.
 // The impulse from damage taken snaps the view back for a moment, like a melee to the face.
 public static class CameraShake {
-	[ConVar( "halo2_camera_shake", Help = "Camera shake and impulses from damage effects: firing (each trigger's firing damage) and being hit.", Saved = true )]
-	public static bool Enabled { get; set; } = true;
+	// halo_camera_shake covers both games.
+	public static bool Enabled => global::Halo.Combat.CameraShake.Enabled;
 
 	static DamageEffectTag _effect;
 	static float _zeroScaleFactor;

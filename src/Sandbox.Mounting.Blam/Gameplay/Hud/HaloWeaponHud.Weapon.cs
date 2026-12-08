@@ -340,9 +340,6 @@ public sealed partial class HaloWeaponHud {
 
 	// multitexture overlays
 
-	[ConVar( "halo_scope_ladders", Help = "Draw the sniper scope's pitch ladders (the weapon HUD's multitexture overlays).", Saved = true )]
-	public static bool Ladders { get; set; } = true;
-
 	int _zoomLevel = -1;
 	float _pitch;
 
@@ -350,7 +347,7 @@ public sealed partial class HaloWeaponHud {
 	// They combine by the zero-to-one function and draw with the framebuffer blend, tinted by the element color.
 	// The sniper's ladders are a vignette mask times a tick ladder, scrolled by pitch and faded in by zoom.
 	bool DrawMultitexture( HudStaticElement element, HudAnchor anchor, HudMultitextureOverlay overlay, Color color ) {
-		if ( !Ladders || overlay is null || element.SequenceIndex is not int sequence ) return false;
+		if ( overlay is null || element.SequenceIndex is not int sequence ) return false;
 
 		var primary = HudTextures.Pixels( PageTexture( overlay.Primary, 0, out _ ) );
 		if ( primary is null ) return false;

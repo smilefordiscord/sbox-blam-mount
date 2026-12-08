@@ -59,7 +59,7 @@ echo Building and deploying Halo mounts to: %SBOX_DIR%\mounts\blam
 echo ^(First build compiles all 48 shaders and takes a few minutes.^)
 echo.
 
-dotnet build "%REPO_DIR%src\Sandbox.Mounting.Blam" -p:DeployToSbox=true -p:SboxDir="%SBOX_DIR%" %1 %2 %3 %4 %5 %6 %7 %8 %9
+dotnet build "%REPO_DIR%src\Sandbox.Mounting.Blam" -c Release -p:DeployToSbox=true -p:SboxDir="%SBOX_DIR%" %1 %2 %3 %4 %5 %6 %7 %8 %9
 if errorlevel 1 goto :fail
 
 rem Clean up any leftover dev-loader installs so mounts aren't loaded twice alongside blam.dll

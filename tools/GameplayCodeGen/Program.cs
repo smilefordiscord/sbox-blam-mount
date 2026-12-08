@@ -5,14 +5,16 @@ using Microsoft.CodeAnalysis.CSharp;
 // compiles and its CodeGen tool does for the engine's projects: [Sync], [Rpc] and the other code generator attributes are woven in.
 // Writes every source, processed, to <folder>/obj/.generated/<its relative path>, leaving unchanged ones alone, and deletes stale ones.
 // Arguments: the folder, then the assemblies the code references (or @file listing them, one per line) and any .cs files it needs to
-// compile that aren't written out (the project's global usings).
+// compile that aren't written out (the project's global usings). -define:A;B sets the build's preprocessor symbols.
+var defines = args.Where( a => a.StartsWith( "-define:" ) ).SelectMany( a => a["-define:".Length..].Split( ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries ) ).ToArray();
+args = args.Where( a => !a.StartsWith( "-define:" ) ).ToArray();
 var folder = Path.GetFullPath( args[0] );
 var output = Path.Combine( folder, "obj", ".generated" );
 var inputs = args.Skip( 1 ).SelectMany( a => a.StartsWith( '@' ) ? File.ReadAllLines( a[1..] ) : [a] ).Select( a => a.Trim().Trim( '"' ) ).Where( File.Exists ).ToArray();
 var references = inputs.Where( a => !a.EndsWith( ".cs", StringComparison.OrdinalIgnoreCase ) );
 var context = inputs.Where( a => a.EndsWith( ".cs", StringComparison.OrdinalIgnoreCase ) ).Select( Path.GetFullPath );
 
-var parse = CSharpParseOptions.Default.WithLanguageVersion( LanguageVersion.Preview );
+var parse = CSharpParseOptions.Default.WithLanguageVersion( LanguageVersion.Preview ).WithPreprocessorSymbols( defines );
 var files = Directory.EnumerateFiles( folder, "*.cs", SearchOption.AllDirectories )
 	.Where( f => !Path.GetRelativePath( folder, f ).Replace( Path.DirectorySeparatorChar, '/' ).StartsWith( "obj/" ) )
 	.Order( StringComparer.OrdinalIgnoreCase )

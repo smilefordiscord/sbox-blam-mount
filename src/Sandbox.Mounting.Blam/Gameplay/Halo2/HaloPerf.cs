@@ -9,11 +9,9 @@ namespace Halo2.Combat;
 // Sections nest, so engine and GPU time is the frame time minus the top level sections.
 // Off, a scope costs one bool test.
 public static class HaloPerf {
-	[ConVar( "halo2_perf", Help = "Log the frame time and the cost of the game's per-frame code once a second (see HaloPerf)." )]
-	public static bool Enabled { get; set; }
-
-	[ConVar( "halo2_perf_lines", Help = "How many sections halo_perf lists each second." )]
-	public static int Lines { get; set; } = 16;
+	// halo_perf and halo_perf_lines cover both games.
+	public static bool Enabled => global::Halo.HaloPerf.Enabled;
+	public static int Lines => global::Halo.HaloPerf.Lines;
 
 	internal sealed class Section {
 		public string Name;

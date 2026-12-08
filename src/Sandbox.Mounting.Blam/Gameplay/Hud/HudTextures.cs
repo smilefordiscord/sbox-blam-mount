@@ -10,7 +10,9 @@ public static class HudTextures {
 	static readonly Dictionary<Texture, HudPixels> _pixels = new();
 
 	// Off by default, using the tags' own hi-res combined bitmaps.
+#if DEBUG
 	[ConVar( "halo_hud_remap", Help = "Draw the Halo HUD with the hud globals' anniversary remap (\"_r\") bitmaps instead of the ones the HUD tags reference.", Saved = true )]
+#endif
 	public static bool UseRemaps { get; set; } = false;
 
 	// Applies the remap ConVar.

@@ -12,7 +12,9 @@ public sealed class HaloScreenEffect : Component {
 	[ConVar( "halo_scope_blur", Help = "Scales the scope blur radius (1 is Halo's, 0 turns the blur off).", Saved = true )]
 	public static float BlurScale { get; set; } = 1f;
 
+#if DEBUG
 	[ConVar( "halo_scope_debug", Help = "Log the scope screen effect's parameters about once a second." )]
+#endif
 	public static bool Debug { get; set; } = false;
 
 	public const string ShaderPath = "shaders/halo_screen_effect.shader";

@@ -225,7 +225,9 @@ public sealed class AnimationClip {
 // Runs as procedural bones on top of the renderer's own animation.
 // Null if the mount hasn't exported the overlays.
 public sealed class ViewPose {
+#if DEBUG
 	[ConVar( "halo_fp_pose", Help = "Halo's first person sway and pose interpolation on the view model (needs the mount's animation export).", Saved = true )]
+#endif
 	public static bool Enabled { get; set; } = true;
 
 	readonly SkinnedModelRenderer _renderer;
@@ -341,7 +343,9 @@ public sealed class ViewPose {
 	public bool Primed => _primed;
 	float _nextDebug;
 
+#if DEBUG
 	[ConVar( "halo_fp_pose_debug", Help = "Log what the first person pose layer is doing, once a second." )]
+#endif
 	public static bool Debug { get; set; } = false;
 
 	// The renderer never gave its animated pose, so the layer is off.
