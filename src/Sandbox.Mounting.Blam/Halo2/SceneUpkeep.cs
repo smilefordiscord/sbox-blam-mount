@@ -90,7 +90,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	bool _rendered;
 	int _frame;
 
-	// Frames since the scene's map was found, which the cube's renders and the planar fog's first passes count.
+	// Frames since the scene's map was found, which the cube's renders count.
 	int _mapFrame;
 
 	CommandList _bloom;
@@ -99,6 +99,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 
 	Weather _weather;
 	PlanarFog _planarFog;
+	bool _planarFogSet;
 	(Vector3 Direction, float SkyFogDensity)? _glareSun;
 	bool _weatherLooked;
 
@@ -134,6 +135,8 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		var go = new GameObject( true, MapPrefix + System.IO.Path.GetFileNameWithoutExtension( mapPath ) );
 		go.Tags.Add( MapTag );
 	}
+
+	protected override void OnDisabled() => ClearPlanarFog();
 
 	protected override void OnDestroy()
 	{
@@ -180,6 +183,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_sunGlare = null;
 		_weather?.Delete();
 		_weather = null;
+		ClearPlanarFog();
 		_planarFog = null;
 		_glareSun = null;
 		_weatherLooked = false;
@@ -202,20 +206,27 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	/// </summary>
 	public static string MapOf( Scene scene ) => MapMarker( scene ) is { } marker ? marker.Name[MapPrefix.Length..] : SourceMap( scene );
 
-	/// <summary>
-	/// Hands the planar fog (<see cref="PlanarFog"/>) to every model in the scene.
-	/// </summary>
+	// Puts the map's planar fog (PlanarFog) on the scene's render attributes once, when the map's weather has been looked up.
 	void ApplyPlanarFog()
 	{
-		SceneWeather();
-		if ( _planarFog is null )
+		if ( _planarFogSet )
 			return;
 
-		foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() )
-		{
-			if ( renderer.SceneObject is { } sceneObject )
-				_planarFog.Apply( sceneObject );
-		}
+		SceneWeather();
+		_planarFogSet = true;
+		if ( _planarFog is not null )
+			_planarFog.Apply( Scene.RenderAttributes );
+		else
+			PlanarFog.Clear( Scene.RenderAttributes );
+	}
+
+	// Takes the planar fog off the scene's render attributes; the next ApplyPlanarFog puts it back.
+	void ClearPlanarFog()
+	{
+		if ( _planarFogSet && Scene is { } scene )
+			PlanarFog.Clear( scene.RenderAttributes );
+
+		_planarFogSet = false;
 	}
 
 	/// <summary>
@@ -260,8 +271,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		if ( _rendered && _frame % ReapplyInterval == 0 )
 			Apply();
 
-		if ( _mapFrame <= 5 || _frame % ReapplyInterval == 0 )
-			ApplyPlanarFog();
+		ApplyPlanarFog();
 
 		AnimatedPrt.Update( Scene );
 		ApplyCamoFrame();

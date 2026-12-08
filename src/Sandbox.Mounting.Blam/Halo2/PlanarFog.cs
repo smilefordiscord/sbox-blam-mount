@@ -5,7 +5,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 
 /// <summary>
 /// A Halo 2 level's planar fog: the fog volume below a structure BSP's fog plane (Lockout's abyss), handed to the
-/// level's and objects' scene objects as attributes for halo2_opaque.shader (HaloPlanarFog*), which fogs what's
+/// scene's render attributes for halo2_opaque.shader (HaloPlanarFog*), which fogs what's
 /// below the plane by its depth there through MCC's gradient bitmap.
 /// </summary>
 /// <remarks>
@@ -80,13 +80,16 @@ sealed class PlanarFog
 		return null;
 	}
 
-	public void Apply( SceneObject sceneObject )
+	// Set once on the scene's render attributes, which every camera of the scene (game, editor viewport, RenderToTexture faces) and its command lists' draws read.
+	public void Apply( RenderAttributes a )
 	{
-		var a = sceneObject.Attributes;
 		a.Set( "HaloPlanarFogPlane", _plane );
 		a.Set( "HaloPlanarFogColor", _color );
 		a.Set( "HaloPlanarFogDepths", _depths );
 		if ( _gradient is not null )
 			a.Set( "HaloPlanarFogGradient", _gradient );
 	}
+
+	// No planar fog: a zero density (w) turns it off in halo2_opaque and halo2_decorator; set rather than removed, as a camera may keep values merged from the scene earlier.
+	public static void Clear( RenderAttributes a ) => a.Set( "HaloPlanarFogColor", Vector4.Zero );
 }
