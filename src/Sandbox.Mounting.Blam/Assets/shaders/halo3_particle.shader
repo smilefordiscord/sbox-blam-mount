@@ -2,7 +2,8 @@
 // Halo 3 particles (prt3 render methods, shaders\particle), drawn by Halo3ParticleWorld: every corner placed on the CPU, one draw per particle system.
 // The pixel math is MCC's particle_templates pixel shaders: albedo diffuse (base map) or palettized (the palette at base map red and the particle's palette row), alpha from the albedo or the alpha map at the billboard's or the sprite's coordinates,
 // frame blending into the next frame, depth fade against the scene, the black point curve, colour = albedo x particle colour + self illumination, premultiplied for pre_multiplied_alpha.
-// HDR colours go through halo3_shader's exposure and tone curve (H3FinishColor) before blending. Not done: lighting (ravi orders), distortion, fog.
+// Fog on render methods with fog on: the map's atmosphere (halo3_shader's H3Atmosphere) fades the colour and adds the inscattered light, as MCC's particle and light volume VS do.
+// HDR colours go through halo3_shader's exposure and tone curve (H3FinishColor) before blending. Not done: lighting (ravi orders), distortion.
 //
 
 HEADER
@@ -175,6 +176,50 @@ PS
 
 	// 1 for render_targets ldr_only: MCC writes them only to its 8-bit LDR target, so each write holds at most 1 and adds nothing to the HDR value bloom reads.
 	float g_flLdrOnly < Default( 0.0 ); >;
+
+	// 1 for render methods with fog on. The map's atmosphere as halo3_shader's (Halo3Atmosphere.Apply), in Halo world units: sun direction and distance bias, sun colour x intensity and max fog thickness, Mie beta and phase g, Rayleigh beta and sea level, Rayleigh theta prefix and height scale, Mie theta prefix and height scale; g_vFogScale x = 1 / s&box units per world unit, y = 1 to fog.
+	float g_flFog < Default( 0.0 ); >;
+	float4 g_vFogSun < Default4( 0.0, 0.0, 1.0, 0.0 ); >;
+	float4 g_vFogSunColor < Default4( 1.0, 1.0, 1.0, 65536.0 ); >;
+	float4 g_vFogMie < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vFogRayleigh < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vFogRayleighTheta < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+	float4 g_vFogMieTheta < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+	float2 g_vFogScale < Default2( 1.0, 0.0 ); >;
+
+	// Optical depth along the view through an exponential atmosphere of height scale h above the sea level, as halo3_shader's H3OpticalDepth.
+	float H3OpticalDepth( float dist, float hc, float hp, float h )
+	{
+		h = max( h, 1e-3 );
+		if ( abs( hp - hc ) < 1e-3 )
+			return dist * exp( -hc / h );
+		return dist * h * ( exp( -hc / h ) - exp( -hp / h ) ) / ( hp - hc );
+	}
+
+	// Rayleigh + Mie single scattering between the camera and a point (before exposure), as halo3_shader's H3Atmosphere: returns the inscattered light, the extinction through out.
+	float3 H3Atmosphere( float3 positionWs, out float3 extinction )
+	{
+		extinction = 1;
+		if ( g_flFog < 0.5 || g_vFogScale.y < 0.5 || g_vFogSunColor.w <= 0 )
+			return 0;
+
+		float3 p = positionWs * g_vFogScale.x;
+		float3 camera = g_vCameraPositionWs * g_vFogScale.x;
+		float3 toPoint = p - camera;
+		float len = length( toPoint );
+		float dist = clamp( len + g_vFogSun.w, 0, g_vFogSunColor.w );
+		float hc = max( camera.z - g_vFogRayleigh.w, 0 ), hp = max( p.z - g_vFogRayleigh.w, 0 );
+		float depthR = H3OpticalDepth( dist, hc, hp, g_vFogRayleighTheta.w );
+		float depthM = H3OpticalDepth( dist, hc, hp, g_vFogMieTheta.w );
+		extinction = exp( -( g_vFogRayleigh.rgb * depthR + g_vFogMie.rgb * depthM ) );
+
+		float cosTheta = len > 1e-4 ? dot( toPoint / len, g_vFogSun.xyz ) : 0;
+		float g = g_vFogMie.w;
+		float mie = pow( max( 1 + g - 2 * g * cosTheta, 1e-3 ), -1.5 );
+		float3 beta = max( g_vFogRayleigh.rgb + g_vFogMie.rgb, 1e-6 );
+		float3 scatter = ( g_vFogRayleighTheta.rgb * ( 1 + cosTheta * cosTheta ) + g_vFogMieTheta.rgb * mie ) / beta;
+		return scatter * g_vFogSunColor.rgb * ( 1 - extinction );
+	}
 	float2 g_vSelfIllumExposure < Attribute( "Halo3SelfIllumExposure" ); Default2( 0.0, 1.0 ); >;
 
 	float H3Stops()
@@ -248,10 +293,14 @@ PS
 
 		alpha = saturate( alpha * i.vColor.a );
 		float alt = H3AltExposure();
+
+		// Fog: the particle's colour faded by the extinction (self-illumination isn't), the inscattered light added at the scene's exposure.
+		float3 extinction;
+		float3 inscatter = H3Atmosphere( i.vPositionWs, extinction );
 		#if S_BLEND_MODE == 1 || S_BLEND_MODE == 8
-			float3 color = ( albedo.rgb * i.vColor.rgb + g_vSelfIllumColor ) * alt;
+			float3 color = ( albedo.rgb * i.vColor.rgb * extinction + g_vSelfIllumColor ) * alt + inscatter;
 		#else
-			float3 color = albedo.rgb * i.vColor.rgb + g_vSelfIllumColor * alt;
+			float3 color = albedo.rgb * i.vColor.rgb * extinction + g_vSelfIllumColor * alt + inscatter;
 		#endif
 
 		#if S_BLEND_MODE == 2

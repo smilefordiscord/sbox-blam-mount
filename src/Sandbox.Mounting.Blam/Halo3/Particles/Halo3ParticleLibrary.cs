@@ -484,6 +484,7 @@ static class Halo3ParticleLibrary
 
 				// MCC's light volume VS exposes the colour by g_alt_exposure.y (the self-illumination exposure) for every blend mode but multiply.
 				material.Set( "g_flAltExposure", 1f );
+				SetFog( material, volume.Option( "fog" ) == "on", tag.Cache );
 				var texture = Texture.Load( Halo3Mount.TexturePath( volume.BaseMap.Path, Math.Max( 0, volume.BaseMapIndex ) ) );
 				if ( texture is null || texture.IsError )
 					continue;
@@ -533,6 +534,14 @@ static class Halo3ParticleLibrary
 		};
 	}
 
+	// Render methods with fog on take the map's atmosphere fog, as halo3_shader's materials do.
+	static void SetFog( Material material, bool fog, CacheFile cache )
+	{
+		material.Set( "g_flFog", fog ? 1f : 0f );
+		if ( fog && Halo3Materials.Atmosphere( cache ) is { } atmosphere )
+			atmosphere.Apply( material );
+	}
+
 	static Halo3ParticleDefinition CompileParticle( TagEntry tag )
 	{
 		var particle = new ParticleTag( tag );
@@ -564,6 +573,7 @@ static class Halo3ParticleLibrary
 
 		// render_targets ldr_only: MCC writes these only to its 8-bit LDR target, never the HDR one bloom is built from.
 		material.Set( "g_flLdrOnly", shader.Option( "render_targets" ) == "ldr_only" ? 1f : 0f );
+		SetFog( material, shader.Option( "fog" ) == "on", tag.Cache );
 
 		var hasBase = false;
 		foreach ( var (name, slot) in new[] { ("base_map", "BaseMap"), ("palette", "Palette"), ("alpha_map", "AlphaMap") } )
