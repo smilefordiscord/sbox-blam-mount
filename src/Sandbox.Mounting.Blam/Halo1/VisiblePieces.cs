@@ -98,6 +98,9 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 		int _drawCount;
 		bool _visible;
 
+		// The hidden renderer's scene object, whose per-object attributes (mirror reflections, lighting) the draw passes on.
+		SceneObject _source;
+
 		public VisibleDraw( VisibleGeometry<TVertex> geometry, SceneWorld world, TVertex[] vertices, Material material, BBox bounds )
 		{
 			_geometry = geometry;
@@ -113,6 +116,7 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 			_object.Flags.IsOpaque = false;
 			_object.Flags.IsTranslucent = true;
 			_object.Flags.CastShadows = false;
+			_object.Flags.WantsFrameBufferCopy = FrameCopyReaders.Reads( material );
 			_object.Bounds = bounds;
 			_object.RenderingEnabled = false;
 		}
@@ -140,6 +144,7 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 			if ( _object is null || !_object.IsValid() || !renderer.IsValid() )
 				return;
 
+			_source = renderer.SceneObject;
 			var transform = renderer.WorldTransform;
 			if ( _syncedTransform != transform )
 			{
@@ -160,8 +165,10 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 		public void Draw( CommandList commands )
 		{
 			if ( _drawCount > 0 && _vertices is { IsValid: true } && _indices is { IsValid: true } )
-				commands.DrawIndexed( _vertices, _indices, _material, 0, _drawCount );
+				commands.DrawIndexed( _vertices, _indices, _material, 0, _drawCount, SourceAttributes );
 		}
+
+		RenderAttributes SourceAttributes => _source is { } source && source.IsValid() ? source.Attributes : null;
 
 		void UpdateRenderingEnabled()
 		{
@@ -178,7 +185,7 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 			if ( _drawCount <= 0 || Graphics.LayerType != SceneLayerType.Translucent || _vertices is not { IsValid: true } || _indices is not { IsValid: true } )
 				return;
 
-			Graphics.Draw( _vertices, _indices, _material, 0, _drawCount );
+			Graphics.Draw( _vertices, _indices, _material, 0, _drawCount, SourceAttributes );
 		}
 
 		public void Dispose()
