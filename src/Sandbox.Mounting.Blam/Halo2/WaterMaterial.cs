@@ -11,7 +11,8 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </summary>
 /// <remarks>
 /// The textures are routed by the template's pass: stage 0 the bump flipbook (all of the bump bitmap's frames as
-/// one atlas, <see cref="BitmapTextureLoader.LoadFlipbook"/>), stage 1 the reflection bitmap or Halo's
+/// one atlas, <see cref="BitmapTextureLoader.LoadFlipbook"/>, or under Borealis one texture array,
+/// <see cref="BitmapTextureLoader.LoadFlipbookArray"/>), stage 1 the reflection bitmap or Halo's
 /// water_reflection target, stage 2 the static texture or Halo's water_refraction target (the frame buffer copy),
 /// stage 3 the fresnel bitmap. The shore's edge blend (water_edge_blend strips writing frame buffer alpha) isn't
 /// drawn; the shader fades open water by its depth instead (<see cref="ShoreDepth"/>).
@@ -100,7 +101,11 @@ static class WaterMaterial
 		var bumpSlot = parameters.Stages[0].BitmapSlot;
 		var bump = bumpSlot >= 0 ? shader.GetBitmap( bumpSlot ) : null;
 		var frames = bump?.Bitmap is { } bumpTag && bumpTag.Class == BitmapTag.Class ? new BitmapTag( bumpTag ).Bitmaps : [];
-		material.Set( "g_tBump", Flipbook( bump?.Bitmap, frames ) ?? MaterialTextures.White );
+		// Under Borealis the flipbook is a texture array, by bindless index; the atlas slot keeps a 2D texture.
+		var flipbook = Flipbook( bump?.Bitmap, frames );
+		var bumpArray = Borealis.Active && flipbook is { Depth: > 1 };
+		material.Set( "g_tBump", bumpArray ? MaterialTextures.White : flipbook ?? MaterialTextures.White );
+		material.SetBindless( "g_flBumpArray", bumpArray ? flipbook : null );
 		material.Set( "g_vBumpFormat", frames.FirstOrDefault()?.Format switch
 		{
 			BitmapFormat.V8U8 => new Vector3( 1, 0, 0 ),
@@ -119,7 +124,11 @@ static class WaterMaterial
 
 		// Stage 1: a reflection bitmap (pools); open water reads its mirror instead. Stage 2: the static texture
 		// (static pools, the ocean plane). Stage 3: the fresnel bitmap.
-		material.Set( "g_tReflection", TemplatePassParameters.Load( shader, parameters.Stages[1].BitmapSlot ) ?? MaterialTextures.Transparent );
+		// Under Borealis a cube reflection is a real cube map, by bindless index; 2D reflections (the plain pools') stay in g_tReflection.
+		var reflection = TemplatePassParameters.Load( shader, parameters.Stages[1].BitmapSlot );
+		var reflectionCube = Borealis.Active && reflection is { Depth: 6 };
+		material.Set( "g_tReflection", reflectionCube ? MaterialTextures.Transparent : reflection ?? MaterialTextures.Transparent );
+		material.SetBindless( "g_flReflectionCube", reflectionCube ? reflection : null );
 		material.Set( "g_tStatic", TemplatePassParameters.Load( shader, parameters.Stages[2].BitmapSlot ) ?? MaterialTextures.White );
 		material.Set( "g_tFresnel", TemplatePassParameters.Load( shader, parameters.Stages[3].BitmapSlot ) ?? MaterialTextures.White );
 
@@ -174,7 +183,11 @@ static class WaterMaterial
 			}
 
 			if ( !Flipbooks.TryGetValue( tag.Path, out var texture ) )
-				Flipbooks[tag.Path] = texture = BitmapTextureLoader.LoadFlipbook( $"{Halo2Mount.ResourcePath( tag.Path )}_flipbook", frames );
+			{
+				// A one frame array would report Depth 1 and land in the 2D slot, so single frames stay 2D.
+				var name = $"{Halo2Mount.ResourcePath( tag.Path )}_flipbook";
+				Flipbooks[tag.Path] = texture = Borealis.Active && frames.Count > 1 ? BitmapTextureLoader.LoadFlipbookArray( name, frames ) : BitmapTextureLoader.LoadFlipbook( name, frames );
+			}
 
 			return texture;
 		}
