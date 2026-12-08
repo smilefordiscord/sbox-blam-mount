@@ -32,12 +32,8 @@ static class PlasmaMaterial
 		if ( material is null )
 			return null;
 
-		var primary = Noise( cache, shader.PrimaryNoiseMap );
-		var secondary = Noise( cache, shader.SecondaryNoiseMap );
-		material.Set( "g_tPrimaryNoise", primary?.Texture ?? MaterialTextures.Grey );
-		material.Set( "g_vPrimaryNoiseSize", primary?.Size ?? Vector4.One );
-		material.Set( "g_tSecondaryNoise", secondary?.Texture ?? MaterialTextures.Grey );
-		material.Set( "g_vSecondaryNoiseSize", secondary?.Size ?? Vector4.One );
+		SetNoise( host, material, cache, shader.PrimaryNoiseMap, "g_tPrimaryNoise", "g_vPrimaryNoiseSize", "g_flPrimaryNoiseVolume" );
+		SetNoise( host, material, cache, shader.SecondaryNoiseMap, "g_tSecondaryNoise", "g_vSecondaryNoiseSize", "g_flSecondaryNoiseVolume" );
 
 		material.Set( "g_vPrimaryAnimation", new Vector4( (Vector3)shader.PrimaryAnimationDirection, shader.PrimaryAnimationPeriod ) );
 		material.Set( "g_vSecondaryAnimation", new Vector4( (Vector3)shader.SecondaryAnimationDirection, shader.SecondaryAnimationPeriod ) );
@@ -54,6 +50,23 @@ static class PlasmaMaterial
 		material.Set( "g_flPlasmaWorldScale", HaloCeMount.WorldScale );
 
 		return material;
+	}
+
+	// Binds a registered 3D noise volume via bindless under Borealis, keeping the 2D slice atlas for the old renderer.
+	static void SetNoise( HaloCeMount host, Material material, CacheFile cache, TagEntry bitmapTag, string textureParam, string sizeParam, string volumeParam )
+	{
+		if ( Borealis.Active && MaterialTextures.Load( host, material, bitmapTag, 0 ) is { Depth: > 1 } volume )
+		{
+			material.Set( textureParam, MaterialTextures.Grey );
+			material.Set( sizeParam, Vector4.One );
+			material.SetBindless( volumeParam, volume );
+			return;
+		}
+
+		var atlas = Noise( cache, bitmapTag );
+		material.Set( textureParam, atlas?.Texture ?? MaterialTextures.Grey );
+		material.Set( sizeParam, atlas?.Size ?? Vector4.One );
+		material.Set( volumeParam, -1f );
 	}
 
 	/// <summary>
