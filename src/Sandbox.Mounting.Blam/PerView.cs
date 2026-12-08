@@ -6,8 +6,9 @@ sealed class PerView<T> where T : class
 	const int Capacity = 4;
 	const ulong UnusedFrames = 60;
 	const float MinForwardDot = 0.5f;
-	const float SameEyeDistanceSquared = 1e-4f;
-	const float SameForwardDot = 0.9999f;
+	// A view drawn again in the same frame (another pass, or one from the previous frame's camera) can be a frame's movement or turn away; within this fraction of the match distance and this turn it is still the same view.
+	const float SameEyeFraction = 0.1f;
+	const float SameForwardDot = 0.98f;
 
 	struct Slot
 	{
@@ -21,6 +22,7 @@ sealed class PerView<T> where T : class
 	readonly Slot[] _slots = new Slot[Capacity];
 	readonly Func<T> _create;
 	readonly float _maxDistanceSquared;
+	readonly float _sameEyeDistanceSquared;
 
 	// Most recently stepped state, for callers that place shared bounds from the last active view.
 	public T Latest { get; private set; }
@@ -29,6 +31,7 @@ sealed class PerView<T> where T : class
 	{
 		_create = create;
 		_maxDistanceSquared = maxDistance * maxDistance;
+		_sameEyeDistanceSquared = _maxDistanceSquared * SameEyeFraction * SameEyeFraction;
 	}
 
 	// Returns the state for this view, setting stepNow the first time that state is asked for in the current frame.
@@ -62,7 +65,7 @@ sealed class PerView<T> where T : class
 
 			if ( slot.LastFrame == frame )
 			{
-				if ( distSq <= SameEyeDistanceSquared && dot > SameForwardDot && distSq < bestSameFrameDistSq )
+				if ( distSq <= _sameEyeDistanceSquared && dot > SameForwardDot && distSq < bestSameFrameDistSq )
 				{
 					bestSameFrame = i;
 					bestSameFrameDistSq = distSq;
