@@ -5,11 +5,8 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 enum BitmapTextureKind
 {
-	// 2D and 3D textures as they are, arrays as texture arrays, cube maps as real cube textures under Borealis and a six face atlas in the old renderer.
+	// 2D and 3D textures as they are, arrays as texture arrays, cube maps as cube textures.
 	Default,
-
-	// A cube map as a real s&box cube texture.
-	Cube,
 
 	// One layer of an array as a 2D texture.
 	Slice,
@@ -37,20 +34,15 @@ sealed class BitmapTextureLoader( string mapPath, uint tagId, int index, BitmapT
 		}
 	}
 
-	// What the running renderer takes natively (BitmapUploadOptions).
-	public static BitmapUploadOptions Options => Borealis.Active ? BitmapUploadOptions.Borealis : BitmapUploadOptions.Legacy;
-
 	public static Texture Create( BitmapPixels pixels, BitmapTextureKind kind, int slice, string name )
 	{
-		var options = Options;
 		var upload = (pixels.Image.Type, kind) switch
 		{
-			(BitmapType.CubeMap, BitmapTextureKind.Cube) => BitmapUpload.Cube( pixels, options ),
-			(BitmapType.CubeMap, _) => Borealis.Active ? BitmapUpload.Cube( pixels, options ) : BitmapUpload.CubeAtlas( pixels, options ),
-			(BitmapType.Array, BitmapTextureKind.Slice) => BitmapUpload.Texture2D( pixels, slice, options ),
-			(BitmapType.Array, _) => BitmapUpload.Array( pixels, options ),
-			(BitmapType.Texture3D, _) => BitmapUpload.Volume( pixels, options ),
-			_ => BitmapUpload.Texture2D( pixels, 0, options ),
+			(BitmapType.CubeMap, _) => BitmapUpload.Cube( pixels ),
+			(BitmapType.Array, BitmapTextureKind.Slice) => BitmapUpload.Texture2D( pixels, slice ),
+			(BitmapType.Array, _) => BitmapUpload.Array( pixels ),
+			(BitmapType.Texture3D, _) => BitmapUpload.Volume( pixels ),
+			_ => BitmapUpload.Texture2D( pixels, 0 ),
 		};
 		return Create( upload, name );
 	}

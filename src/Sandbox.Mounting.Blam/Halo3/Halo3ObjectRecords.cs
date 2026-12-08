@@ -86,9 +86,9 @@ sealed class Halo3ObjectRecords
 		}
 		if ( _scratch.GetFloat( "Halo3HasEnvMap" ) > 0.5f )
 		{
-			if ( (_scratch.GetTexture( "Halo3EnvMapCube" ) ?? _scratch.GetTexture( "Halo3EnvMap" )) is { } held )
+			if ( _scratch.GetTexture( "Halo3EnvMapCube" ) is { } held )
 				_held.Add( held );
-			Put( row, 12, new Vector4( _scratch.GetFloat( "Halo3EnvMapIndex", -1 ), 1, _scratch.GetFloat( "Halo3EnvMapIsCube" ), _scratch.GetFloat( "Halo3EnvMapSrgb" ) ) );
+			Put( row, 12, new Vector4( _scratch.GetFloat( "Halo3EnvMapIndex", -1 ), 1, 0, _scratch.GetFloat( "Halo3EnvMapSrgb" ) ) );
 		}
 	}
 

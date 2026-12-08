@@ -600,24 +600,20 @@ PS
 
 	#endif
 
-	// A cube map as Halo3Textures registers it at its plain path: a 6:1 atlas of the faces (+X -X +Y -Y +Z -Z, D3D face rules on Halo's Z-up directions) in the old renderer, a real cube under Borealis (g_flEnvMapIsCube: the same slot read as g_tEnvMapCube).
+	// The env map slot Halo3Materials fills (only ever with a cube map), read as a cube through g_tEnvMapCube.
 	#define g_tEnvMap H3Texture( 139, float4( 0.0, 0.0, 0.0, 1.0 ) )
 	#define g_flEnvMapSrgb H3Param( 139, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
-	#define g_flEnvMapIsCube H3Param( 139, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
 	#define g_tEnvMapCube Bindless::GetTextureCube( max( (int)round( H3Param( 139, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
 	#define g_flHasEnvMap H3Param( 140, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// A placed object's cube map (Halo3ObjectLighting.SetCubemap: the BSP's baked cube at the scenario cube map point nearest the object, as MCC's dynamic_environment_map_0), read when the material has none of its own.
 	// Read by its bindless index (Halo3EnvMapIndex), from the object's record or its attributes (H3LoadObject).
 	float g_flObjectEnvMapIndexAttr < Attribute( "Halo3EnvMapIndex" ); Default( -1.0 ); >;
-	float g_flObjectEnvMapIsCubeAttr < Attribute( "Halo3EnvMapIsCube" ); Default( 0.0 ); >;
 	float g_flObjectEnvMapSrgbAttr < Attribute( "Halo3EnvMapSrgb" ); Default( 0.0 ); >;
 	float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >;
 	#define g_nObjectEnvMap max( (int)round( H3ObjectValue( 12, g_flObjectEnvMapIndexAttr ).x ), 0 )
-	#define g_flObjectEnvMapIsCube H3ObjectValue( 12, g_flObjectEnvMapIsCubeAttr ).z
 	#define g_flObjectEnvMapSrgb H3ObjectValue( 12, g_flObjectEnvMapSrgbAttr ).w
 	#define g_flHasObjectEnvMap H3ObjectHasEnvMap()
-	#define g_tObjectEnvMap Bindless::GetTexture2D( g_nObjectEnvMap )
 	#define g_tObjectEnvMapCube Bindless::GetTextureCube( g_nObjectEnvMap )
 
 	// Category modes, from the render method's options (Halo3Materials.cs has the numbering).
@@ -1248,39 +1244,7 @@ PS
 	// Trilinear, as MCC's cube samplers: water reads the cube at the level its waves pick, and Valhalla's sky alpha (1..3 / 255) only evens out between levels.
 	SamplerState g_sEnv < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	// A direction's cube face (+X -X +Y -Y +Z -Z) and its position on it, -1..1 (D3D face rules).
-	float H3EnvFace( float3 dir, out float2 st )
-	{
-		float3 a = abs( dir );
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			st = ( dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y ) ) / max( a.x, 1e-6 );
-			return dir.x > 0 ? 0 : 1;
-		}
-		if ( a.y >= a.z )
-		{
-			st = ( dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z ) ) / max( a.y, 1e-6 );
-			return dir.y > 0 ? 2 : 3;
-		}
-		st = ( dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y ) ) / max( a.z, 1e-6 );
-		return dir.z > 0 ? 4 : 5;
-	}
-
-	// The direction through a position on a cube face, the inverse of H3EnvFace.
-	float3 H3EnvFaceDir( float face, float2 st )
-	{
-		if ( face < 0.5 ) return float3( 1, -st.y, -st.x );
-		if ( face < 1.5 ) return float3( -1, -st.y, st.x );
-		if ( face < 2.5 ) return float3( st.x, 1, st.y );
-		if ( face < 3.5 ) return float3( st.x, -1, -st.y );
-		if ( face < 4.5 ) return float3( st.x, -st.y, 1 );
-		return float3( -st.x, -st.y, -1 );
-	}
-
 	bool H3EnvIsObject() { return g_flHasEnvMap < 0.5 && g_flHasObjectEnvMap > 0.5; }
-
-	// Whether the env map read is a real cube (Borealis), which no GetDimensions or atlas read may touch.
-	bool H3EnvIsCube() { return H3EnvIsObject() ? g_flObjectEnvMapIsCube > 0.5 : g_flEnvMapIsCube > 0.5; }
 
 	float4 H3EnvDecode( float4 c )
 	{
@@ -1288,59 +1252,10 @@ PS
 		return float4( srgb ? H3SrgbToLinear( c.rgb ) : c.rgb, c.a );
 	}
 
-	// One face of the bound cube atlas at a position on it, kept half a texel of the coarsest level read inside so filtering never reaches the next face in the atlas.
-	float4 H3EnvAtlasFace( float face, float2 st, float lod, float edge )
-	{
-		float2 uv = clamp( st * 0.5 + 0.5, edge, 1 - edge );
-		float2 atlas = float2( ( face + uv.x ) / 6.0, uv.y );
-		return H3EnvIsObject() ? g_tObjectEnvMap.SampleLevel( g_sEnv, atlas, lod ) : g_tEnvMap.SampleLevel( g_sEnv, atlas, lod );
-	}
-
-	// A direction's texel of the cube atlas (as halo2_opaque's SampleCubeAtlas): linear colour and alpha (the intensity the other env paths scale by; water reads it as its sunspot mask).
-	// Within half a texel of a face's edge it blends toward the neighbouring face's edge texels, as a cube sampler filters across faces, so the atlas shows no seams at the blurry levels.
+	// A direction's texel of the env cube at a level: linear colour and alpha (the intensity the other env paths scale by; water reads it as its sunspot mask).
 	float4 H3SampleEnvRaw( float3 dir, float lod = 0 )
 	{
-		if ( H3EnvIsCube() )
-			return H3EnvDecode( H3EnvIsObject() ? g_tObjectEnvMapCube.SampleLevel( g_sEnv, dir, lod ) : g_tEnvMapCube.SampleLevel( g_sEnv, dir, lod ) );
-
-		float width, height, levels;
-		if ( H3EnvIsObject() )
-			g_tObjectEnvMap.GetDimensions( 0, width, height, levels );
-		else
-			g_tEnvMap.GetDimensions( 0, width, height, levels );
-		float texels = max( height * exp2( -min( ceil( lod ), levels - 1 ) ), 1 );
-		float edge = 0.5 / texels;
-
-		float2 st;
-		float face = H3EnvFace( dir, st );
-		float4 c = H3EnvAtlasFace( face, st, lod, edge );
-		float2 w = saturate( 0.5 - ( 1 - abs( st ) ) * 0.5 * texels );
-		if ( w.x > 0 )
-		{
-			float2 across;
-			float other = H3EnvFace( H3EnvFaceDir( face, float2( sign( st.x ) * ( 1 + 1 / texels ), st.y ) ), across );
-			c = lerp( c, H3EnvAtlasFace( other, across, lod, edge ), w.x );
-		}
-		if ( w.y > 0 )
-		{
-			float2 across;
-			float other = H3EnvFace( H3EnvFaceDir( face, float2( st.x, sign( st.y ) * ( 1 + 1 / texels ) ) ), across );
-			c = lerp( c, H3EnvAtlasFace( other, across, lod, edge ), w.y );
-		}
-		return H3EnvDecode( c );
-	}
-
-	// The level a cube sampler picks for a direction (trilinear, no anisotropy): from how fast it turns across the pixel, in texels of the face it lands on.
-	float H3EnvImplicitLod( float3 dir )
-	{
-		float width, height, levels;
-		if ( H3EnvIsObject() )
-			g_tObjectEnvMap.GetDimensions( 0, width, height, levels );
-		else
-			g_tEnvMap.GetDimensions( 0, width, height, levels );
-		float3 a = abs( dir );
-		float footprint = max( length( ddx( dir ) ), length( ddy( dir ) ) ) / max( max( a.x, max( a.y, a.z ) ), 1e-6 );
-		return max( log2( footprint * height * 0.5 ), 0 );
+		return H3EnvDecode( H3EnvIsObject() ? g_tObjectEnvMapCube.SampleLevel( g_sEnv, dir, lod ) : g_tEnvMapCube.SampleLevel( g_sEnv, dir, lod ) );
 	}
 
 	// The cube's colour times its intensity, linear.
@@ -1350,12 +1265,10 @@ PS
 		return c.rgb * c.a;
 	}
 
-	// The cube at the level its sampler picks: the hardware's own for a real cube, H3EnvImplicitLod's for the atlas.
+	// The cube at the level its sampler picks.
 	float4 H3SampleEnvRawAuto( float3 dir )
 	{
-		if ( H3EnvIsCube() )
-			return H3EnvDecode( H3EnvIsObject() ? g_tObjectEnvMapCube.Sample( g_sEnv, dir ) : g_tEnvMapCube.Sample( g_sEnv, dir ) );
-		return H3SampleEnvRaw( dir, H3EnvImplicitLod( dir ) );
+		return H3EnvDecode( H3EnvIsObject() ? g_tObjectEnvMapCube.Sample( g_sEnv, dir ) : g_tEnvMapCube.Sample( g_sEnv, dir ) );
 	}
 
 	float3 H3SampleEnvAuto( float3 dir )
@@ -2112,15 +2025,6 @@ PS
 		// MCC's water reflects into the upper half only (|z|): steep waves seen at a grazing angle would otherwise reflect the cube's dark lower half.
 		r.z = abs( r.z );
 
-		// The cube's level as its sampler picks it (MCC's cube is a real cube map with mips): the hardware's for a real cube, else from how fast the reflection turns across the pixel, a face spanning about 2 in direction.
-		float envLod = 0;
-		if ( g_flEnvMapIsCube < 0.5 )
-		{
-			float envWidth, envHeight;
-			g_tEnvMap.GetDimensions( envWidth, envHeight );
-			envLod = max( log2( max( length( ddx( r ) ), length( ddy( r ) ) ) * envHeight * 0.5 ), 0 );
-		}
-
 		Halo3Light light = H3StaticLight( i );
 
 		// MCC's water lights itself by the lightmap's first SH pair (its constant term) clamped to 0..1, white without a lightmap.
@@ -2135,7 +2039,7 @@ PS
 		float3 reflection;
 		if ( g_flHasEnvMap > 0.5 )
 		{
-			float4 env = g_flEnvMapIsCube > 0.5 ? H3SampleEnvRawAuto( r ) : H3SampleEnvRaw( r, envLod );
+			float4 env = H3SampleEnvRawAuto( r );
 			float3 lit = saturate( lightmap - g_vWaterReflection.y );
 			reflection = env.rgb * ( min( g_vWaterReflection.x, env.a ) + saturate( env.a - g_vWaterReflection.x ) * dot( lit, lit ) ) * g_vWaterFresnel.y;
 		}

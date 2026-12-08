@@ -102,24 +102,6 @@ public static class BitmapDecoder
 		return rgba;
 	}
 
-	// Whether BC1 data has transparent texels (index 3 of a three colour block), which s&box's DXT1 drops.
-	public static bool Bc1HasTransparency( ReadOnlySpan<byte> source )
-	{
-		for ( var block = 0; block + 8 <= source.Length; block += 8 )
-		{
-			if ( BinaryPrimitives.ReadUInt16LittleEndian( source[block..] ) > BinaryPrimitives.ReadUInt16LittleEndian( source[(block + 2)..] ) )
-				continue;
-
-			var indices = BinaryPrimitives.ReadUInt32LittleEndian( source[(block + 4)..] );
-			for ( var i = 0; i < 16; i++ )
-			{
-				if ( (indices >> (i * 2) & 3) == 3 )
-					return true;
-			}
-		}
-		return false;
-	}
-
 	// BC4 block -> 16 values, 0..1 unsigned or -1..1 signed (endpoints clamped to -127), interpolated in floating point.
 	public static void Bc4Values( ReadOnlySpan<byte> block, bool signed, Span<double> values )
 	{

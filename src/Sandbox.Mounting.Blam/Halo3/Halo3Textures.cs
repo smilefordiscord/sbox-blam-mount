@@ -4,14 +4,13 @@ using Blam.Halo3.Tags;
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // Registers every bitmap of a map's bitmap tags as mount://halo3/<tag path>[_<index>].vtex (Halo3Mount.TextureName).
-// Cube maps are real cube textures under Borealis and a six face atlas in the old renderer, arrays texture arrays; BitmapTextureLoader.Create still makes a real cube or one array layer on request.
+// Cube maps are cube textures, arrays texture arrays; BitmapTextureLoader.Create still makes one array layer on request.
 static class Halo3Textures
 {
 	// Reads tag data only (bitm, zone and play tags), never a page: mounting runs this over every map.
 	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
 		var availability = BitmapAvailability.For( cache );
-		var options = BitmapTextureLoader.Options;
 		foreach ( var tag in cache.TagsOf( "bitm" ) )
 		{
 			if ( string.IsNullOrEmpty( tag.Path ) || tag.Address == 0 )
@@ -24,7 +23,7 @@ static class Halo3Textures
 
 				// Images whose pixels this map doesn't have are left for a later map that does.
 				var state = availability.Check( image, out var interop );
-				if ( state is not (BitmapState.Available or BitmapState.MissingHighRes) || !BitmapUpload.IsSupported( interop.Type, interop.Format, options ) )
+				if ( state is not (BitmapState.Available or BitmapState.MissingHighRes) || !BitmapUpload.IsSupported( interop.Type, interop.Format ) )
 					continue;
 
 				var name = Halo3Mount.TextureName( tag.Path, image.Index );
