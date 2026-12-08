@@ -121,6 +121,9 @@ static class Halo3FlareBuilder
 			var material = Material.Create( $"{name}/{Halo3Mount.ResourcePath( bitmapPath )}_{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 				continue;
+
+			// Halo 3 has no flare grab, so its flares add in gamma space over Borealis's frame copy.
+			FrameCopyReaders.Register( material );
 			material.Set( "g_tFlare", Texture.Load( Halo3Mount.TexturePath( bitmapPath, index ) ) is { IsError: false } map ? map : Texture.White );
 
 			var indices = new List<int>( vertices.Count / 4 * 6 );
