@@ -31,6 +31,7 @@ static class ActiveCamouflageMaterial
 		if ( material is null )
 			return null;
 
+		FrameCopyReaders.Register( material );
 		SetGlobals( host, material, cache );
 		return material;
 	}

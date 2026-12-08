@@ -164,6 +164,7 @@ static class TransparentMaterial
 
 		// Additive passes add in Halo's gamma space (the sky's layers turn it off, see ModelMaterials).
 		material.SetFeature( "F_GAMMA_ADD", TemplatePassParameters.BlendMode( pass ) is 1 or 3 ? 1 : 0 );
+		FrameCopyReaders.Register( material, "F_GAMMA_ADD" );
 
 		material.Set( "g_flProgram", (float)program );
 		material.Set( "g_flFixedAlpha", variant.HasFlag( Variant.FixedAlpha ) ? 1f : 0f );

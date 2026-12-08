@@ -43,6 +43,7 @@ static class ModelMaterial
 		if ( material is null )
 			return null;
 
+		FrameCopyReaders.Register( camouflaged && skin is null ? material : null );
 		if ( camouflaged )
 			ActiveCamouflageMaterial.SetGlobals( host, material, cache );
 

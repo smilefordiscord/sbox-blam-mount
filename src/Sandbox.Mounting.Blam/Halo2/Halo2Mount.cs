@@ -317,6 +317,7 @@ public sealed class Halo2Mount : MccMount
 	{
 		MccBrightness.Stop();
 		SceneUpkeep.StopWatching();
+		FrameCopyReaders.StopWatching();
 		Halo2ParticleWorld.StopWatching();
 		Halo2ParticleLibrary.Clear();
 		Textures?.Dispose();

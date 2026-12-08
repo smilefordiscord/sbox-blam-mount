@@ -407,6 +407,8 @@ static partial class Halo3Materials
 		var material = Material.Create( name, WaterShaderPath, anonymous: true );
 		if ( material is null )
 			return null;
+
+		FrameCopyReaders.Register( material );
 		material.SetFeature( "F_BLEND_MODE", 4 );
 		material.SetFeature( "F_TRANSLUCENT", 1 );
 		SetDefaults( material, StandardSlots );

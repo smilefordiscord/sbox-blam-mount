@@ -88,6 +88,8 @@ static class WaterMaterial
 		if ( material is null )
 			return null;
 
+		FrameCopyReaders.Register( material );
+
 		var program = Templates[shader.TemplateName];
 		material.SetFeature( "F_TWO_SIDED", pass.IsTwoSided ? 1 : 0 );
 		material.SetFeature( "F_DEPTH_WRITE", depthWrite ? 1 : 0 );
