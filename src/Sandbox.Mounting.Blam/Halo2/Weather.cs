@@ -175,7 +175,10 @@ sealed class Weather
 		_object?.Delete();
 		_object = null;
 		lock ( _lock )
+		{
 			_views.Clear();
+			_patchyFog?.Clear();
+		}
 	}
 
 	static Material _flakeMaterial;
