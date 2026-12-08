@@ -113,6 +113,8 @@ public sealed class ShaderTag
 
 	// Render method +0x34: 1 don't fog, 2 custom fog, 4 calc z camera.
 	public int Flags { get; }
+	// Render method +0x38: the skya setting custom fog uses.
+	public int CustomFog { get; }
 	public int SortLayer { get; }
 
 	// rmsh +0x40: the global material (e.g. hard_terrain_ice), or null.
@@ -127,6 +129,7 @@ public sealed class ShaderTag
 		Definition = RenderMethodDefinition.Get( data.Reference( 0 ) );
 		Options = data.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToArray();
 		Flags = data.U16( 0x34 );
+		CustomFog = data.I32( 0x38 );
 		SortLayer = data.U8( 0x36 );
 		if ( tag.Class == new TagClass( "rmsh" ) )
 			GlobalMaterial = data.StringId( 0x40 );

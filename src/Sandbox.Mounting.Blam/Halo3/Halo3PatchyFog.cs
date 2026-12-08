@@ -24,6 +24,8 @@ sealed class Halo3PatchyFog
 	readonly int _noise;
 	// The noise texture, held so its bindless index stays its own.
 	Texture NoiseTexture { get; init; }
+	// MCC reads the noise through an sRGB view (patchy_fog_generic), which our upload leaves to the shader.
+	bool NoiseSrgb { get; init; }
 	readonly float _repeat;
 	readonly float _spacing;
 	readonly float _depthFade;
@@ -80,7 +82,7 @@ sealed class Halo3PatchyFog
 		var texture = Texture.Load( Halo3Mount.TexturePath( bitmap.Path ) );
 		if ( texture is null || texture.IsError )
 			return null;
-		return new Halo3PatchyFog( world, texture.Index, d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ), d.F32( 0x2C ) > 0 ? d.F32( 0x2C ) : 100 ) { NoiseTexture = texture };
+		return new Halo3PatchyFog( world, texture.Index, d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ), d.F32( 0x2C ) > 0 ? d.F32( 0x2C ) : 100 ) { NoiseTexture = texture, NoiseSrgb = Halo3Textures.IsSrgb( bitmap ) };
 	}
 
 	// The camera cluster's setting (null or not patchy: none) and the scene camera, a fallback for where the fog sorts until a view has drawn it.
@@ -207,6 +209,7 @@ sealed class Halo3PatchyFog
 
 		var attributes = state.Attributes;
 		attributes.Set( "Halo3PatchyNoise", (float)_noise );
+		attributes.Set( "Halo3PatchyNoiseSrgb", NoiseSrgb ? 1f : 0f );
 		for ( var i = 0; i < 8; i++ )
 			attributes.Set( TransformAttributes[i], state.Transforms[i] );
 		attributes.Set( "Halo3PatchyDepths0", new Vector4( state.Offset, state.Offset + s, state.Offset + 2 * s, state.Offset + 3 * s ) );

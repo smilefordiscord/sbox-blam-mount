@@ -70,6 +70,8 @@ PS
 	SamplerState g_sWrap < Filter( Bilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
 
 	float g_flNoise < Attribute( "Halo3PatchyNoise" ); Default( -1.0 ); >;
+	// 1: the noise is sRGB, decoded here as MCC's sRGB view does before the square.
+	float g_flNoiseSrgb < Attribute( "Halo3PatchyNoiseSrgb" ); Default( 0.0 ); >;
 	float4 g_vTransform0 < Attribute( "Halo3PatchyTransform0" ); >;
 	float4 g_vTransform1 < Attribute( "Halo3PatchyTransform1" ); >;
 	float4 g_vTransform2 < Attribute( "Halo3PatchyTransform2" ); >;
@@ -127,6 +129,8 @@ PS
 			float4 t = transforms[k];
 			float2 uv = t.xy + ndc.x * t.z * g_vBasis.xy + ndc.y * t.w * g_vBasis.zw;
 			float n = noise.Sample( g_sWrap, uv ).r;
+			if ( g_flNoiseSrgb > 0.5 )
+				n = n <= 0.04045 ? n / 12.92 : pow( ( n + 0.055 ) / 1.055, 2.4 );
 			float into = max( 1 - exp( -( z - depths[k] ) * g_vAttenuation.z ), 0 ) * fades[k];
 			float height = min( exp( ( g_vAttenuation.x - ( eyeZ + dir.z * depths[k] ) ) * g_vAttenuation.y ), 1 );
 			sum += n * n * into * height;

@@ -176,15 +176,15 @@ static partial class Halo3Materials
 		if ( cubemap is not null && (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic" )
 			SetDynamicCubemap( material, cubemap );
 
-		// Render method flags: 1 don't fog, 2 the sky's atmosphere (MCC fogs sky shaders with the skya setting flagged for the sky).
+		// Render method flags: 1 don't fog, 2 custom fog with the skya setting the shader names, which wins over don't fog (MCC fogs Icebox's sky_turf1, flagged both, with setting 0).
 		var flags = tag?.Flags ?? 0;
-		if ( (flags & 1) != 0 )
-			material.SetParam( "g_flNoFog", 1f );
-		else if ( (flags & 2) != 0 && (Halo3Atmosphere.ForSky( shader.Cache ) ?? Atmosphere( shader.Cache )) is { } skyFog )
+		if ( (flags & 2) != 0 && (Halo3Atmosphere.ForSetting( shader.Cache, tag.CustomFog ) ?? Atmosphere( shader.Cache )) is { } customFog )
 		{
-			skyFog.Apply( material, skyScale );
+			customFog.Apply( material, skyScale );
 			material.SetParam( "g_flSkyFog", 1f );
 		}
+		else if ( (flags & 1) != 0 )
+			material.SetParam( "g_flNoFog", 1f );
 		else if ( Atmosphere( shader.Cache ) is { } fog )
 			fog.Apply( material, skyScale );
 
@@ -976,21 +976,6 @@ sealed class Halo3Atmosphere
 		var chosen = uses.OrderByDescending( u => u.Value ).ThenBy( u => u.Key ).First().Key;
 		var setting = skya.Data.Element( 0x34, 0xA4, palette[chosen].I16( 4 ) );
 		return setting.IsNull ? null : FromSetting( setting );
-	}
-
-	// The skya setting MCC fogs sky shaders with (render method flag 2): the first one flagged 4 (Valhalla's haze_skydome), or null.
-	public static Halo3Atmosphere ForSky( CacheFile cache )
-	{
-		var scenario = cache?.Scenario?.Data ?? default;
-		if ( scenario.IsNull || scenario.Reference( 0x680 ) is not { } skya || skya.Data.IsNull )
-			return null;
-		var settings = skya.Data.Block( 0x34, 0xA4 );
-		for ( var i = 0; i < settings.Count; i++ )
-		{
-			if ( (settings[i].U16( 0 ) & 4) != 0 )
-				return FromSetting( settings[i] );
-		}
-		return null;
 	}
 
 	static Halo3Atmosphere Setting( global::Blam.Halo3.TagEntry skya, int index )
