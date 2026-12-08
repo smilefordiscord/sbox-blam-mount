@@ -11,8 +11,6 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // AdvanceTo runs whole ticks up to a tick count, so every machine given the same seed and tick shows the same thing; a map whose scripts don't compile logs once and runs none.
 sealed class Halo3LevelScript : IDisposable
 {
-	const float TickSeconds = 1 / 30f;
-
 	// Frames to wait for the animated objects to be measured in their rest pose before the scripts start anyway.
 	const int MaxBindFrames = 120;
 
@@ -50,8 +48,6 @@ sealed class Halo3LevelScript : IDisposable
 	bool _failed;
 	bool _bound;
 	int _bindFrames;
-	float _tickTime;
-	int _clockTick;
 
 	Halo3LevelScript( CacheFile cache, Scene scene, int seed, ScenarioScripts scripts )
 	{
@@ -82,20 +78,6 @@ sealed class Halo3LevelScript : IDisposable
 		while ( _level.Tick < tick )
 			_level.Update();
 		_host.Present();
-	}
-
-	// Runs the scripts on a local clock from when they're ready.
-	public void Update( float dt )
-	{
-		if ( !Ready() )
-			return;
-		_tickTime += dt;
-		while ( _tickTime >= TickSeconds )
-		{
-			_tickTime -= TickSeconds;
-			_clockTick++;
-		}
-		AdvanceTo( _clockTick );
 	}
 
 	bool Ready()

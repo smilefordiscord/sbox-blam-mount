@@ -8,7 +8,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 // What a Halo 3 scene needs every frame on top of its saved objects: its post-processing (Halo3PostFx, from the camera fx) and its weather (Halo3Weather), both picked by the cluster the camera is in.
 // Mount component types can't be saved in a mounted scene, so the loader leaves a marker object (Mark) and Watch adds this to each live scene that has one, on a hidden object that isn't saved, as Halo2/SceneUpkeep does.
-sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber
+sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber, IUpdateSubscriber
 {
 	// The marker the scene loader leaves, named after the map.
 	public const string MarkerTag = "halo3_screen_effects";
@@ -46,6 +46,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	CameraFxTag _cameraFx;
 	Halo3Weather _weather;
 	Halo3LevelScript _script;
+	Halo3ScriptClock _scriptClock;
+	bool _scriptRead;
+	// Seconds on the clock the level scripts share with every machine (Halo3ScriptClock).
+	double _scriptSeconds;
+	GameObject _marker;
 	bool _looked;
 
 	AtmosphereCluster _cluster;
@@ -88,6 +93,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	{
 		_script?.Dispose();
 		_script = null;
+		_scriptClock?.Withdraw();
 		RemovePostFx();
 		_postFx.Delete();
 		_distortion?.Delete();
@@ -159,6 +165,29 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			Scene.RenderAttributes.Set( "Halo3ShadowDebug", (float)ShadowDebug );
 	}
 
+	// The level scripts at the tick the shared clock has reached, which a late joiner's first frame fast-forwards to.
+	void RunScripts()
+	{
+		if ( _scriptClock.Elapsed( Time.NowDouble ) is not { } seconds )
+			return;
+		_scriptSeconds = seconds;
+		try
+		{
+			if ( !_scriptRead )
+			{
+				_scriptRead = true;
+				_script = Halo3LevelScript.For( _cache, Scene, _scriptClock.Seed );
+			}
+			_script?.AdvanceTo( (int)Math.Min( Math.Floor( seconds * 30 ), int.MaxValue ) );
+		}
+		catch ( Exception e )
+		{
+			Halo3Mount.Current?.Logger.Warning( e, $"{_cache.Name}'s level scripts: {e.Message}" );
+			_script?.Dispose();
+			_script = null;
+		}
+	}
+
 	// The map's camera fx, clusters and weather, looked up once from the marker's name.
 	bool Look()
 	{
@@ -168,11 +197,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		_looked = true;
 		try
 		{
-			var marker = Scene.FindAllWithTag( MarkerTag ).FirstOrDefault( g => g.Name.StartsWith( MarkerPrefix, StringComparison.Ordinal ) );
-			if ( marker is null || Halo3Mount.Current is not { } mount || mount.GetMap( marker.Name[MarkerPrefix.Length..] ) is not { } cache )
+			if ( FindMap() is not (var marker, var cache) )
 				return false;
 
 			_cache = cache;
+			_marker = marker;
 			_cookTorranceCc = Table( cache, "rasterizer\\cc0236" );
 			_cookTorranceDd = Table( cache, "rasterizer\\dd0236" );
 			_exposureWeights = Table( cache, "shaders\\default_bitmaps\\bitmaps\\auto_exposure_weight" );
@@ -187,15 +216,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
 			_water = new WaterVolumes( cache );
 			ReadMotionBlur( cache );
-			try
-			{
-				// Until the scene shares a seed, every machine at least draws the same random numbers for a map.
-				_script = Halo3LevelScript.For( cache, Scene, cache.Name.Aggregate( 17, ( h, c ) => h * 31 + c ) );
-			}
-			catch ( Exception e )
-			{
-				Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read {cache.Name}'s scripts: {e.Message}" );
-			}
+			_scriptClock = new Halo3ScriptClock( cache.Name, Scene );
 		}
 		catch ( Exception e )
 		{
@@ -203,6 +224,34 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_atmospherics = null;
 		}
 		return _atmospherics is not null;
+	}
+
+	(GameObject Marker, CacheFile Cache)? FindMap()
+	{
+		var marker = Scene.FindAllWithTag( MarkerTag ).FirstOrDefault( g => g.Name.StartsWith( MarkerPrefix, StringComparison.Ordinal ) );
+		return marker is not null && Halo3Mount.Current is { } mount && mount.GetMap( marker.Name[MarkerPrefix.Length..] ) is { } cache ? (marker, cache) : null;
+	}
+
+	// A map changed under a MapInstance takes its marker with it: going too lets Watch add a fresh upkeep for the next map.
+	bool LeaveWithMarker()
+	{
+		if ( _marker is null || _marker.IsValid() )
+			return false;
+		GameObject.Destroy();
+		return true;
+	}
+
+	// A dedicated server draws nothing, so OnPreRender never runs there; it still keeps the script clock its clients go by.
+	protected override void OnUpdate()
+	{
+		if ( !Application.IsHeadless || LeaveWithMarker() )
+			return;
+		if ( _scriptClock is null && FindMap() is (var marker, var cache) )
+		{
+			(_marker, _cache) = (marker, cache);
+			_scriptClock = new Halo3ScriptClock( cache.Name, Scene );
+		}
+		_scriptClock?.Elapsed( Time.NowDouble );
 	}
 
 	static Texture Table( CacheFile cache, string path )
@@ -217,7 +266,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// IPreRenderSubscriber is what gets OnPreRender called; mount components declare it themselves.
 	protected override void OnPreRender()
 	{
-		if ( !Look() || _cache.File.IsDisposed )
+		if ( LeaveWithMarker() || !Look() || _cache.File.IsDisposed )
 			return;
 
 		if ( _cookTorranceCc is not null && _cookTorranceDd is not null )
@@ -232,16 +281,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var dt = Math.Clamp( frameTime, 0, 0.1f );
 		_lastTime = now;
 		Halo3Materials.Animate( Time.Now );
-
-		try
-		{
-			_script?.Update( dt );
-		}
-		catch ( Exception e )
-		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Halo 3 level script: {e.Message}" );
-			_script = null;
-		}
+		RunScripts();
 
 		// The view the weather last drew for (the editor's too), else the scene's camera; with neither, the weather object still goes in the world to learn the view.
 		var camera = Camera();
@@ -438,7 +478,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 	readonly Dictionary<SkinnedModelRenderer, float> _skyAnimationRates = new();
 
-	// The 3D skybox steps its scene more than once a frame (Standoff's dishes turned 2.4 times too fast), so a looping animation there is held still and set to the time this scene's clock says.
+	// The 3D skybox steps its scene more than once a frame (Standoff's dishes turned 2.4 times too fast), so a looping animation there is held still and set to the time the scripts' shared clock says.
 	void KeepSkyAnimation( ModelRenderer renderer )
 	{
 		if ( renderer is not SkinnedModelRenderer skinned || string.IsNullOrEmpty( skinned.Sequence.Name ) || !skinned.Sequence.Looping )
@@ -450,7 +490,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		var duration = skinned.Sequence.Duration;
 		if ( duration > 0 )
-			skinned.Sequence.Time = (float)(_clock.Elapsed.TotalSeconds * rate % duration);
+			skinned.Sequence.Time = (float)(_scriptSeconds * rate % duration);
 	}
 
 	LightProbe _skyProbe;
