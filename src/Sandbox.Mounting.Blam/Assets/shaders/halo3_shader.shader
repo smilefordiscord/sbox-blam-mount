@@ -118,9 +118,10 @@ COMMON
 			float a = cos( t * 3.14159265 / 2 ) * sin( 3.14159265 * t );
 			float b = cos( 8 * 3.14159265 * t ) * cos( 0.897598 * t );
 			float c = sin( t * 3.14159265 / 2 ) * cos( 14 * 3.14159265 * t );
-			if ( shape == 9 ) return ( a + b + c ) * 0.5 + 1;
+			// Halo's tables (halo2.dll's) hold these at half: 0-1 around 0.5.
+			if ( shape == 9 ) return ( a + b + c ) * 0.25 + 0.5;
 			float d = sin( 3.14159265 * t ) * cos( 2 * 3.14159265 * t );
-			return ( d + b * 0.5 + c * 0.5 ) * 0.5 + 1;
+			return ( d + b * 0.5 + c * 0.5 ) * 0.25 + 0.5;
 		}
 		return t;
 	}

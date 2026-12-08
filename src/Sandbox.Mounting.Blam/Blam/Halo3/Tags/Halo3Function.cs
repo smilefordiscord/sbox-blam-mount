@@ -241,10 +241,11 @@ public sealed class Halo3Function
 				var a = MathF.Cos( t * MathF.PI / 2 ) * MathF.Sin( MathF.PI * t );
 				var b = MathF.Cos( 8 * MathF.PI * t ) * MathF.Cos( 0.897598f * t );
 				var c = MathF.Sin( t * MathF.PI / 2 ) * MathF.Cos( 14 * MathF.PI * t );
+				// Halo's tables (halo2.dll's) hold these at half: 0-1 around 0.5.
 				if ( shape == 9 )
-					return (a + b + c) * 0.5f + 1;
+					return (a + b + c) * 0.25f + 0.5f;
 				var d = MathF.Sin( MathF.PI * t ) * MathF.Cos( 2 * MathF.PI * t );
-				return (d + b * 0.5f + c * 0.5f) * 0.5f + 1;
+				return (d + b * 0.5f + c * 0.5f) * 0.25f + 0.5f;
 			}
 			default:
 				return t;
