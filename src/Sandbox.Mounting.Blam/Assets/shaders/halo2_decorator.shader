@@ -89,6 +89,7 @@ PS
 {
 	#include "common/pixel.hlsl"
 
+	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 	RenderState( CullMode, NONE );
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
@@ -148,6 +149,11 @@ PS
 		float4 t = saturate( g_tMap.Sample( g_sWrap, i.vTextureCoords.xy ) );
 		clip( t.a > 0.50196 ? 1 : -1 );
 
+		// Depth passes (prepasses, shadows) only need the cut-out, so the fogged colour is worked out once per pixel, in forward.
+		#if S_MODE_DEPTH
+		return float4( 0, 0, 0, 1 );
+		#else
+
 		float3 color = min( 2 * t.rgb * saturate( i.vDecoratorColor ), 1 );
 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
@@ -172,5 +178,6 @@ PS
 		}
 
 		return result;
+		#endif
 	}
 }

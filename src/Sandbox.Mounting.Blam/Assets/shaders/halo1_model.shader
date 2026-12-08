@@ -109,8 +109,9 @@ COMMON
 	#define DEPTH_STATE_ALREADY_SET 1
 	#endif
 
+	// Alpha test is a pixel combo (F_ALPHA_TEST): only cut-outs clip or turn on alpha to coverage, so every other material keeps early depth.
 	#ifndef S_ALPHA_TEST
-	#define S_ALPHA_TEST 1
+	#define S_ALPHA_TEST 0
 	#endif
 	#ifndef S_TRANSLUCENT
 	#define S_TRANSLUCENT 0
@@ -185,6 +186,8 @@ PS
 	#endif
 
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
+	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
+	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 	RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
 
 	#if HALO1_MODEL_CAMOUFLAGED
@@ -912,9 +915,15 @@ PS
 		uv *= g_vMapScale;
 
 		float4 base = Tex2DS( g_tBaseMap, g_sWrap, uv );
+		#if S_ALPHA_TEST
 		if ( g_flAlphaTested > 0.5 )
 			clip( base.a - 0.5 );
+		#endif
 
+		// Depth passes (prepasses, shadows) decide coverage only, so the lit shader runs once per pixel, in forward.
+		#if S_MODE_DEPTH
+		return float4( 0, 0, 0, 1 );
+		#else
 
 		float4 multipurpose = Tex2DS( g_tMultipurposeMap, g_sWrap, uv );
 		float reflectionMask = dot( multipurpose, g_vReflectionMaskChannel );
@@ -1134,10 +1143,6 @@ PS
 		m.ScreenPosition = i.vPositionSs;
 		m.GeometricNormal = i.vNormalWs.xyz;
 
-		#if S_MODE_DEPTH
-			return ShadingModelStandard::Shade( m );
-		#endif
-
 		// Halo's object lighting, as its model vertex shaders do it (per pixel here): ambient, the
 		// main light and the bounce light from below, each on the side facing it, and the point
 		// lights, clamped to 1. The shader's translucency lets the main light through to the side
@@ -1214,5 +1219,6 @@ PS
 		#endif
 
 		return result;
+		#endif
 	}
 }

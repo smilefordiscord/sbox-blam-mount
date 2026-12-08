@@ -30,8 +30,9 @@ MODES
 
 COMMON
 {
+	// Alpha test is a pixel combo (F_ALPHA_TEST): only cut-outs clip or turn on alpha to coverage, so every other material keeps early depth.
 	#ifndef S_ALPHA_TEST
-	#define S_ALPHA_TEST 1
+	#define S_ALPHA_TEST 0
 	#endif
 	#ifndef S_TRANSLUCENT
 	#define S_TRANSLUCENT 0
@@ -72,6 +73,9 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+
+	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
+	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sSelfIllumPoint < Filter( POINT ); AddressU( WRAP ); AddressV( WRAP ); >;
@@ -650,11 +654,18 @@ PS
 		float2 uv = i.vTextureCoords.xy + float2( Animate( g_vAnimU ), Animate( g_vAnimV ) );
 
 		float4 bump = Tex2DS( g_tBumpMap, g_sWrap, uv * g_flBumpScale );
+		#if S_ALPHA_TEST
 		if ( g_flAlphaTested > 0.5 )
 		{
 			// Perforated environment shaders cut holes using the bump map's alpha.
 			clip( bump.a - 0.5 );
 		}
+		#endif
+
+		// Depth passes (prepasses, shadows) decide coverage only, so the lit shader runs once per pixel, in forward.
+		#if S_MODE_DEPTH
+		return float4( 0, 0, 0, 1 );
+		#else
 
 		float4 base = Tex2DS( g_tBaseMap, g_sWrap, uv );
 		float4 primary = Tex2DS( g_tPrimaryDetailMap, g_sWrap, uv * g_flPrimaryDetailScale );
@@ -812,5 +823,6 @@ PS
 		}
 
 		return result;
+		#endif
 	}
 }

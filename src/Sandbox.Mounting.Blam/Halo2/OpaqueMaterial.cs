@@ -281,6 +281,9 @@ static class OpaqueMaterial
 		material.Set( "g_vLod", new Vector4( thresholds[0], bias, 1, 0 ) );
 		material.Set( "g_vLod1ModesA", new Vector4( (float)lod1.Albedo, (float)lod1.Gloss, lod1.SpecularGloss is { } specularGloss ? (float)specularGloss : -1f, (float)lod1.Bump ) );
 		material.Set( "g_vLod1ModesB", new Vector4( (float)env, (float)illum, (float)lod1.AlphaTest, lod1.AlphaTestBump ? 1f : 0f ) );
+		// halo2_opaque.shader compiles the alpha test only into its F_ALPHA_TEST variants, so a cut-out at LOD1 alone needs it too.
+		if ( lod1.AlphaTest != 0 )
+			material.SetFeature( "F_ALPHA_TEST", 1 );
 		material.Set( "g_vLod1ModesC", new Vector4( lod1.GlossSquared ? 1f : 0f, lod1.GlossGated ? 1f : 0f, lod1.ClampU ? 1f : 0f, 0 ) );
 	}
 

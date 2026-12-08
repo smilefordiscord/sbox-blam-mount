@@ -65,8 +65,9 @@ COMMON
 	#define DEPTH_STATE_ALREADY_SET 1
 	#endif
 
+	// Alpha test is a pixel combo (F_ALPHA_TEST): only cut-outs clip or turn on alpha to coverage, so every other material keeps early depth.
 	#ifndef S_ALPHA_TEST
-	#define S_ALPHA_TEST 1
+	#define S_ALPHA_TEST 0
 	#endif
 	#ifndef S_TRANSLUCENT
 	#define S_TRANSLUCENT 0
@@ -177,6 +178,8 @@ PS
 	#if HALO2_OPAQUE_CAMO
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 	#endif
+	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
+	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 
@@ -1158,6 +1161,30 @@ PS
 		s_flClampU = lod1 ? g_vLod1ModesC.z : g_flClampU;
 	}
 
+	#if S_ALPHA_TEST
+	// The alpha test by the modes UseLod set, with the alpha mask (g_tAlphaMap) as ShadeColor samples it.
+	void H2CutOut( float2 uv, float4 base, float4 bump, float4 mask )
+	{
+		if ( s_flAlphaTest > 0.5 )
+		{
+			float alpha = base.a;
+			if ( s_flAlphaTest > 1.5 )
+				alpha = ( s_flAlphaTestBump > 0.5 ? bump.a : 1 ) * SampleMap( g_tAlphaMapA, uv, AnimatedTransform( 6, g_vAlphaATransform ) ).a * mask.a;
+			clip( round( alpha ) - 0.5 );
+		}
+	}
+
+	// Only the maps the alpha test reads, sampled as ShadeColor samples them.
+	void H2CutOutOnly( PixelInput i )
+	{
+		float2 uv = Transform( i.vTextureCoords.xy, AnimatedTransform( 1, g_vBaseTransform ) );
+		float4 base = SampleClampable( g_tBaseMap, uv );
+		float4 bump = SampleClampable( g_tBumpMap, Transform( uv, AnimatedTransform( 5, g_vBumpTransform ) ) );
+		float4 mask = s_flAlphaTest > 1.5 ? SampleMap( g_tAlphaMap, uv, AnimatedTransform( 7, g_vAlphaTransform ) ) : float4( 1, 1, 1, 1 );
+		H2CutOut( uv, base, bump, mask );
+	}
+	#endif
+
 	// What the editor's view modes show of the last shading: the albedo, the tangent space normal, the diffuse light.
 	static float3 s_vShadedAlbedo;
 	static float3 s_vShadedNormalTs;
@@ -1182,13 +1209,9 @@ PS
 
 		float4 mask = usesMask ? SampleMap( g_tAlphaMap, uv, AnimatedTransform( 7, g_vAlphaTransform ) ) : float4( 1, 1, 1, 1 );
 
-		if ( s_flAlphaTest > 0.5 )
-		{
-			float alpha = base.a;
-			if ( s_flAlphaTest > 1.5 )
-				alpha = ( s_flAlphaTestBump > 0.5 ? bump.a : 1 ) * SampleMap( g_tAlphaMapA, uv, AnimatedTransform( 6, g_vAlphaATransform ) ).a * mask.a;
-			clip( round( alpha ) - 0.5 );
-		}
+		#if S_ALPHA_TEST
+			H2CutOut( uv, base, bump, mask );
+		#endif
 
 		float4 detailA = albedoMode > 0.5 || usesGloss ? SampleMap( g_tDetailMap, uv, AnimatedTransform( 2, g_vDetailTransform ) ) : float4( 0.5, 0.5, 0.5, 1 );
 		float4 detailB = usesDetailB ? SampleMap( g_tDetailMapB, uv, AnimatedTransform( 3, g_vDetailBTransform ) ) : float4( 0.5, 0.5, 0.5, 1 );
@@ -1387,13 +1410,35 @@ PS
 		return color;
 	}
 
-	float4 MainPs( PixelInput i ) : SV_Target0
+	// Depth passes (prepasses, shadows) decide coverage only, so the lit shader runs once per pixel, in forward.
+	float4 H2DepthPs( PixelInput i )
 	{
 		// A camouflaged model stays out of the depth prepass: its depth there kept the level behind it out of the
 		// frame copy it refracts, which then read black inside its own silhouette.
-		#if HALO2_OPAQUE_CAMO && S_MODE_DEPTH
+		#if HALO2_OPAQUE_CAMO
 			discard;
+		#elif S_ALPHA_TEST
+			// Cut out by each LOD the pixel shades with, as the forward pass does.
+			float fade = i.vHaloLod;
+			[branch] if ( fade > 0 )
+			{
+				UseLod( true );
+				H2CutOutOnly( i );
+			}
+			[branch] if ( fade < 1 )
+			{
+				UseLod( false );
+				H2CutOutOnly( i );
+			}
 		#endif
+		return float4( 0, 0, 0, 1 );
+	}
+
+	float4 MainPs( PixelInput i ) : SV_Target0
+	{
+		#if S_MODE_DEPTH
+		return H2DepthPs( i );
+		#else
 
 		// Level geometry fading between its LODs shades with both (the fade is the same over a whole part).
 		float fade = i.vHaloLod;
@@ -1440,5 +1485,6 @@ PS
 		}
 
 		return result;
+		#endif
 	}
 }
