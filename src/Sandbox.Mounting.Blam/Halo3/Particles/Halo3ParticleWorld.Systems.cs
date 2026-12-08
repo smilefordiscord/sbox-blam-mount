@@ -452,7 +452,6 @@ sealed partial class Halo3ParticleWorld
 			if ( system.Count == 0 && system.Effect is null )
 			{
 				system.Alive = false;
-				system.Render?.Delete();
 				system.Render = null;
 				_systems.RemoveAt( i );
 			}

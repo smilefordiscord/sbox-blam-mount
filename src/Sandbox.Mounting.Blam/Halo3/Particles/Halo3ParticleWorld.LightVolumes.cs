@@ -56,7 +56,7 @@ sealed partial class Halo3ParticleWorld
 	}
 
 	// The profiles of every light volume shown in the last tick; the ones their effects stopped showing go.
-	void SnapshotLightVolumes()
+	void SnapshotLightVolumes( DrawFrame frame )
 	{
 		for ( var i = _volumes.Count - 1; i >= 0; i-- )
 		{
@@ -66,29 +66,23 @@ sealed partial class Halo3ParticleWorld
 			{
 				if ( instance.Effect.Done || _ticks - instance.LastTick > 30 )
 				{
-					instance.Render?.Delete();
 					_volumes.RemoveAt( i );
 					foreach ( var key in _volumesByKey.Where( kv => kv.Value == instance ).Select( kv => kv.Key ).ToList() )
 						_volumesByKey.Remove( key );
-				}
-				else if ( instance.Render?.Object is { } hidden && hidden.IsValid() )
-				{
-					hidden.RenderingEnabled = false;
 				}
 
 				continue;
 			}
 
-			SnapshotLightVolume( instance );
+			SnapshotLightVolume( instance, frame );
 		}
 	}
 
-	void SnapshotLightVolume( LightVolumeInstance instance )
+	void SnapshotLightVolume( LightVolumeInstance instance, DrawFrame frame )
 	{
 		var volume = instance.Definition.Volume;
 		var render = instance.Render ??= NewRender( instance.Definition.Look, null );
 		render.LightVolume = true;
-		render.Count = 0;
 
 		var v = _volumeInputs;
 		Array.Clear( v );
@@ -116,6 +110,9 @@ sealed partial class Halo3ParticleWorld
 		var mins = new Vector3( float.MaxValue );
 		var maxs = new Vector3( float.MinValue );
 		var reach = 0f;
+		EnsureItems( frame, frame.ItemCount + count );
+		var start = frame.ItemCount;
+		var n = start;
 		for ( var i = 0; i < count; i++ )
 		{
 			v[(int)LightVolumeInput.ProfilePosition] = count > 1 ? i / (float)(count - 1) : 0;
@@ -128,10 +125,7 @@ sealed partial class Halo3ParticleWorld
 				continue;
 
 			var position = (origin + axis * (offset + i * spacing)) * Units;
-			if ( render.Count == render.Items.Length )
-				Array.Resize( ref render.Items, render.Count * 2 );
-
-			render.Items[render.Count++] = new DrawItem
+			frame.Items[n++] = new DrawItem
 			{
 				Position = position,
 				Direction = axis,
@@ -147,18 +141,16 @@ sealed partial class Halo3ParticleWorld
 			reach = MathF.Max( reach, MathF.Max( thickness, profileLength ) * Units );
 		}
 
-		lock ( render.Lock )
+		frame.ItemCount = n;
+		BBox? now = null;
+		if ( n > start )
 		{
-			(render.Items, render.Drawing) = (render.Drawing, render.Items);
-			render.DrawingCount = render.Count;
+			render.Reach = reach;
+			now = new BBox( mins - reach, maxs + reach );
 		}
 
-		if ( render.Object is { } so && so.IsValid() )
-		{
-			so.RenderingEnabled = render.DrawingCount > 0;
-			if ( render.DrawingCount > 0 )
-				so.Bounds = new BBox( mins - reach, maxs + reach );
-		}
+		if ( Envelope( render, now ) is { } bounds )
+			AddDraw( frame, render, start, n - start, bounds );
 	}
 
 	// A light volume profile's quad: u along the axis as seen (between its thickness end-on and its profile length side-on), v across it.
