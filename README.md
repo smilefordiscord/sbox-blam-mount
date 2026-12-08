@@ -91,7 +91,6 @@ Start s&box (or the editor) and enable **Halo: Combat Evolved**, **Halo 2**, and
 ### Useful console commands
 
 - `halo_gamma` (`1`–`10`, default `6`): adjusts brightness to match MCC's gamma slider.
-- `mount_generatethumbs haloce`: generates local map thumbnails in s&box (thumbnails aren't shipped since they're rendered from game content). Restart s&box afterwards.
 
 ## Repository layout
 
