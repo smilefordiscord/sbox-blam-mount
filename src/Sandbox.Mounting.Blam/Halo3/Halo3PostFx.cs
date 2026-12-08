@@ -14,14 +14,14 @@ sealed class Halo3PostFx
 	public const string HdrAttribute = "Halo3Hdr";
 	public const string StateAttribute = "Halo3ExposureStateIndex";
 
-	enum Pass { Bright, Downsample, Measure, State, Copy, BlurHorizontal, BlurVertical, Add, AddAlpha, Composite, MotionBlur, Underwater }
+	enum Pass { Bright, Downsample, Measure, State, Copy, BlurHorizontal, BlurVertical, Add, AddAlpha, Composite, MotionBlur, Underwater, MotionTiles, MotionNeighbours }
 
 	static Material _material;
 
 	Texture _state;
 	Texture _previousState;
 
-	// What changes from frame to frame (halo3_postfx.shader's g_tParams): the hue/saturation matrix rows, ( contrast, exposure boost, 0, 0 ), then motion blur's ( time scale, on, crosshair ), ( max, scale ), ( taps, centre falloff ).
+	// What changes from frame to frame (halo3_postfx.shader's g_tParams): the hue/saturation matrix rows, ( contrast, exposure boost, 0, 0 ), then motion blur's ( time scale, on, crosshair ), ( max, scale ), ( taps, centre falloff, per pixel, strength ).
 	const int ParamTexels = 10;
 	readonly float[] _paramData = new float[ParamTexels * 4];
 	Texture _params;
@@ -85,6 +85,13 @@ sealed class Halo3PostFx
 		}
 		commands.Attributes.Set( "Halo3HasDistortion", distortionMaterial is not null ? 1f : 0f );
 
+		// The longest blur around each 16x16 tile, for the per pixel blur's gather.
+		var tiles = commands.GetRenderTarget( "halo3_post_tiles", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
+		var neighbours = commands.GetRenderTarget( "halo3_post_tiles_max", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
+		Draw( commands, Pass.MotionTiles, frame, tiles );
+		Draw( commands, Pass.MotionNeighbours, tiles, neighbours );
+		commands.Attributes.Set( "Halo3PostTiles", neighbours.ColorTexture );
+
 		// The LDR value, moved by the distortion and motion blurred (MCC does both in one pass on its LDR target after the transparent things, before bloom).
 		Draw( commands, Pass.MotionBlur, frame, ldr );
 		commands.Attributes.Set( "Halo3PostLdr", ldr.ColorTexture );
@@ -127,6 +134,8 @@ sealed class Halo3PostFx
 		commands.Blit( _material );
 
 		commands.ReleaseRenderTarget( ldr );
+		commands.ReleaseRenderTarget( tiles );
+		commands.ReleaseRenderTarget( neighbours );
 		if ( distortionMaterial is not null )
 			commands.ReleaseRenderTarget( offsets );
 		commands.ReleaseRenderTarget( bright );
@@ -197,7 +206,7 @@ sealed class Halo3PostFx
 		var blur = frame.Blur;
 		Row( 4, new Vector4( blur.TimeScale, blur.On ? 1 : 0, blur.Crosshair.x, blur.Crosshair.y ) );
 		Row( 5, new Vector4( blur.Maximum.x, blur.Maximum.y, blur.Scale.x, blur.Scale.y ) );
-		Row( 6, new Vector4( blur.Taps, blur.CentreFalloff, 0, 0 ) );
+		Row( 6, new Vector4( blur.Taps, blur.CentreFalloff, blur.PerPixel ? 1 : 0, blur.Strength ) );
 		Row( 7, new Vector4( frame.Underwater ? 1 : 0, frame.Murkiness, 1 / Halo3Mount.WorldScale, 0 ) );
 		Row( 8, new Vector4( frame.FogColor, 0 ) );
 		_params?.Update( new ReadOnlySpan<float>( _paramData ), 0, 0, ParamTexels, 1 );
@@ -220,5 +229,5 @@ readonly record struct PostFrame( Vector4 HueSaturation0, Vector4 HueSaturation1
 	public static readonly PostFrame Neutral = new( new Vector4( 1, 0, 0, 0 ), new Vector4( 0, 1, 0, 0 ), new Vector4( 0, 0, 1, 0 ), 1, 0 );
 }
 
-// MCC's camera motion blur for a frame: rasg's taps, max blur, blur scale and centre falloff, expected / last frame time, on unless the camera jumped, and the crosshair in NDC.
-readonly record struct MotionBlurFrame( bool On, float TimeScale, int Taps, Vector2 Maximum, Vector2 Scale, float CentreFalloff, Vector2 Crosshair );
+// MCC's camera motion blur for a frame: rasg's taps, max blur, blur scale and centre falloff, expected / last frame time, on unless the camera jumped, and the crosshair in NDC; or each pixel's own (objects' included) at Halo's vertical strength times Strength.
+readonly record struct MotionBlurFrame( bool On, float TimeScale, int Taps, Vector2 Maximum, Vector2 Scale, float CentreFalloff, Vector2 Crosshair, bool PerPixel = true, float Strength = 1 );

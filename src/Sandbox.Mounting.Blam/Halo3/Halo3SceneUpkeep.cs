@@ -26,6 +26,12 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	[ConVar( "halo3_motion_blur", Help = "Halo 3's camera motion blur (MCC's, always on there) on Halo 3 scenes." )]
 	public static bool MotionBlurEnabled { get; set; } = true;
 
+	[ConVar( "halo3_motion_blur_classic", Help = "MCC's own motion blur: the camera's motion only, each axis clamped alone, three times as strong vertically. Off, each pixel's own motion (objects' included) blurs it, the same both ways." )]
+	public static bool MotionBlurClassic { get; set; } = false;
+
+	[ConVar( "halo3_motion_blur_strength", Help = "The per pixel motion blur's length and limit, times Halo 3's vertical blur (1)." )]
+	public static float MotionBlurStrength { get; set; } = 1;
+
 	[ConVar( "halo3_shadow_volumes", Help = "Objects' shadows on a Halo 3 level only count near their caster (as MCC clips them to the object's bounds); off, they fall on everything below." )]
 	public static bool ShadowVolumes { get; set; } = true;
 
@@ -66,6 +72,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	readonly Halo3PostFx _postFx = new();
 	CommandList _post;
 	CameraComponent _postCamera;
+	Halo3MotionVectors _motionVectors;
 	CommandList _underwater;
 	CameraComponent _underwaterCamera;
 	(BloomSettings Bloom, float Stops, int Debug)? _postBuiltFor;
@@ -307,7 +314,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			on = false;
 		return frame with
 		{
-			Blur = _blur with { On = on, TimeScale = scale },
+			Blur = _blur with { On = on, TimeScale = scale, PerPixel = !MotionBlurClassic, Strength = Math.Max( MotionBlurStrength, 0 ) },
 			Underwater = water is not null,
 			Murkiness = water?.Murkiness ?? 0,
 			FogColor = water is null ? default : new Vector3( water.Color.X, water.Color.Y, water.Color.Z ),
@@ -345,6 +352,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			return;
 
 		camera.AddCommandList( _post, Stage.BeforePostProcess );
+		_motionVectors = Halo3MotionVectors.AddTo( camera );
 		SetHdr( true );
 	}
 
@@ -469,6 +477,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		RemoveUnderwater();
 		if ( _post is not null && _postCamera.IsValid() )
 			_postCamera.RemoveCommandList( _post, Stage.BeforePostProcess );
+		if ( _motionVectors.IsValid() )
+			_motionVectors.Destroy();
+		_motionVectors = null;
 		_post = null;
 		_postCamera = null;
 		_postBuiltFor = null;

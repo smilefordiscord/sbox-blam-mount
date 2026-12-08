@@ -12,7 +12,10 @@
 // 6 vertical blur: the same along y half a texel right, times Halo3PostScale.
 // 7 add: original * scale + the smaller level's blur.
 // 8 add (alpha): original * scale * add.a + add.
-// 10 motion blur, frame -> the LDR value (min( x, 1 )): MCC's displacement_motion_blur, moved first by the distortion particles' offsets (halo3_distortion.shader, half res), then 6 taps along the camera motion's screen velocity * 0.03 s / frame time (0.05 x, 0.15 y in NDC per unit, clamped to 0.03, 0.05 of the screen), fading out toward the crosshair; the HDR value isn't blurred.
+// 10 motion blur, frame -> the LDR value (min( x, 1 )): moved first by the distortion particles' offsets (halo3_distortion.shader, half res), then blurred; the HDR value isn't blurred.
+//    Classic (halo3_motion_blur_classic): MCC's displacement_motion_blur, 6 taps ahead along the camera motion's screen velocity * 0.03 s / frame time (0.05 x, 0.15 y in NDC per unit, each clamped alone to 0.03, 0.05 of the screen), fading out toward the crosshair.
+//    Otherwise each pixel's own motion, objects' included (s&box's object motion), at Halo's vertical strength both ways and the same frame time scale, its length (not each axis) clamped; the camera's share fades toward the crosshair as Halo's does. A tile max (12, 13) and a depth aware gather either side (McGuire et al. 2012) blur a moving object over what's behind it.
+// 12 motion tiles, frame -> 1/16: the longest blur in each 16x16 block. 13 the longest of a tile's 3x3 neighbours.
 // 11 underwater, frame -> frame, after the opaque world and the sky (Halo3PostFx.BuildUnderwater): MCC's underwater fog, before the water surfaces (which fog themselves) and the transparent things.
 // 9 composite: the LDR value + bloom, hue/saturation matrix, contrast, tone curve, MCC's identity colour grading LUT (* 15/16); written as linear light (MCC's composite goes to an sRGB target shown as is).
 //
@@ -85,10 +88,12 @@ PS
 	// The distortion particles' uv offsets (Halo3Distortion), when any are drawn.
 	Texture2D g_tDistortion < Attribute( "Halo3PostDistortion" ); SrgbRead( false ); >;
 	float g_flHasDistortion < Attribute( "Halo3HasDistortion" ); Default( 0.0 ); >;
+	// The longest blur around each 16x16 tile (pass 13), for the motion blur's gather.
+	Texture2D g_tTiles < Attribute( "Halo3PostTiles" ); SrgbRead( false ); >;
 	// The LDR value after motion blur (pass 10), for the bright pass and the composite.
 	Texture2D g_tLdr < Attribute( "Halo3PostLdr" ); SrgbRead( false ); >;
 	Texture2D g_tWeights < Attribute( "Halo3PostWeights" ); SrgbRead( false ); >;
-	// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows, 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 0, 0 ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ).
+	// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows, 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 1 for the per pixel blur, its strength ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ).
 	Texture2D g_tParams < Attribute( "Halo3PostParams" ); SrgbRead( false ); >;
 	SamplerState g_sLinear < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
@@ -299,6 +304,118 @@ PS
 		return max( fog + 0.5 * min( exp( -water.y * d ), 1 ) * ( c - fog ), 0 );
 	}
 
+	// Half a pixel's blur, in pixels: its motion this frame (the camera's share fading toward the crosshair), scaled to Halo's 30 fps frame and strength, no longer than Halo's vertical limit.
+	float2 BlurHalf( float2 pixel )
+	{
+		float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
+		float4 blur = g_tParams.Load( int3( 5, 0, 0 ) );
+		float4 taps = g_tParams.Load( int3( 6, 0, 0 ) );
+		float3 world = Depth::GetWorldPosition( pixel );
+		float2 camera = pixel - Motion::GetFromWorldPosition( world ).xy;
+		float2 object = 0;
+		if ( g_nObjectMotion != 0 )
+			object = pixel - Motion::GetFromWorldPosition( world + g_tObjectMotion.SampleLevel( g_sPoint, pixel * g_vInvViewportSize, 0 ).xyz ).xy - camera;
+		float2 ndc = float2( pixel.x * g_vInvViewportSize.x * 2 - 1, 1 - pixel.y * g_vInvViewportSize.y * 2 );
+		float2 fromCrosshair = ndc - motion.zw;
+		float fall = min( dot( fromCrosshair, fromCrosshair ) * taps.y, 1 );
+		float2 v = ( camera * fall + object ) * ( motion.x * blur.w * taps.w * 0.5 );
+		float most = blur.y * g_vViewportSize.y * 0.25 * taps.w;
+		float length2 = dot( v, v );
+		return length2 > most * most ? v * ( most * rsqrt( length2 ) ) : v;
+	}
+
+	bool PerPixelBlur()
+	{
+		return g_tParams.Load( int3( 4, 0, 0 ) ).y > 0.5 && g_tParams.Load( int3( 6, 0, 0 ) ).z > 0.5;
+	}
+
+	// The longest blur in a 16x16 tile, from every other pixel.
+	float4 MotionTile( float2 tilePixel )
+	{
+		if ( !PerPixelBlur() )
+			return 0;
+		int2 tile = (int2)tilePixel;
+		float2 best = 0;
+		float bestLength = 0;
+		for ( int y = 0; y < 8; y++ )
+		for ( int x = 0; x < 8; x++ )
+		{
+			float2 pixel = tile * 16 + float2( x, y ) * 2 + 1;
+			if ( pixel.x >= g_vViewportSize.x || pixel.y >= g_vViewportSize.y )
+				continue;
+			float2 v = BlurHalf( pixel );
+			float l = dot( v, v );
+			if ( l > bestLength )
+			{
+				bestLength = l;
+				best = v;
+			}
+		}
+		return float4( best, 0, 0 );
+	}
+
+	// The longest of a tile's neighbours' blurs.
+	float4 MotionNeighbours( float2 tilePixel )
+	{
+		int2 size;
+		g_tSource.GetDimensions( size.x, size.y );
+		int2 tile = (int2)tilePixel;
+		float2 best = 0;
+		float bestLength = 0;
+		for ( int y = -1; y <= 1; y++ )
+		for ( int x = -1; x <= 1; x++ )
+		{
+			float2 v = g_tSource.Load( int3( clamp( tile + int2( x, y ), 0, size - 1 ), 0 ) ).xy;
+			float l = dot( v, v );
+			if ( l > bestLength )
+			{
+				bestLength = l;
+				best = v;
+			}
+		}
+		return float4( best, 0, 0 );
+	}
+
+	// McGuire et al.'s reconstruction filter: samples along the neighbourhood's longest blur, each counted where its own blur reaches this pixel (in front) or this pixel's reaches it (behind).
+	float3 PerPixelMotionBlur( float2 uv, float2 pixel, float3 c )
+	{
+		int2 size;
+		g_tTiles.GetDimensions( size.x, size.y );
+		float2 longest = g_tTiles.Load( int3( min( (int2)( pixel / 16 ), size - 1 ), 0 ) ).xy;
+		float longestLength = length( longest );
+		if ( longestLength < 0.5 )
+			return c;
+
+		float centreLength = max( length( BlurHalf( pixel ) ), 0.5 );
+		float centreDepth = Depth::GetLinear( pixel );
+		int count = clamp( (int)g_tParams.Load( int3( 6, 0, 0 ) ).x * 2, 8, 24 );
+		float jitter = frac( 52.9829189 * frac( dot( pixel, float2( 0.06711056, 0.00583715 ) ) ) ) - 0.5;
+
+		float weightSum = 1 / centreLength;
+		float3 sum = c * weightSum;
+		for ( int k = 0; k < count; k++ )
+		{
+			float t = ( ( k + 0.5 + jitter ) / count ) * 2 - 1;
+			float2 at = pixel + longest * t;
+			float2 atUv = uv + longest * t * g_vInvViewportSize;
+			if ( any( at < 0 ) || any( at >= g_vViewportSize ) )
+				continue;
+			float depth = Depth::GetLinear( at );
+			float sampleLength = max( length( BlurHalf( at ) ), 0.5 );
+			float distance = abs( t ) * longestLength;
+			float front = saturate( 1 - ( depth - centreDepth ) / SoftDepth );
+			float back = saturate( 1 - ( centreDepth - depth ) / SoftDepth );
+			float weight = front * saturate( 1 - distance / sampleLength ) + back * saturate( 1 - distance / centreLength )
+				+ ( 1 - smoothstep( 0.95 * sampleLength, 1.05 * sampleLength, distance ) ) * ( 1 - smoothstep( 0.95 * centreLength, 1.05 * centreLength, distance ) ) * 2;
+			sum += saturate( g_tSource.SampleLevel( g_sPoint, atUv, 0 ).rgb ) * weight;
+			weightSum += weight;
+		}
+		return sum / weightSum;
+	}
+
+	// Depths within this (s&box units) of each other are side by side, for the gather.
+	static const float SoftDepth = 4.0;
+
 	float4 MotionBlur( float2 uv, float2 pixel )
 	{
 		if ( g_flHasDistortion > 0.5 )
@@ -307,6 +424,8 @@ PS
 		float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
 		if ( motion.y < 0.5 )
 			return float4( c, 1 );
+		if ( PerPixelBlur() )
+			return float4( PerPixelMotionBlur( uv, pixel, c ), 1 );
 
 		float4 blur = g_tParams.Load( int3( 5, 0, 0 ) );
 		float2 taps = g_tParams.Load( int3( 6, 0, 0 ) ).xy;
@@ -344,6 +463,8 @@ PS
 			case 6: return BlurVertical( uv, texel );
 			case 7: return float4( g_tSource.SampleLevel( g_sLinear, uv, 0 ).rgb * g_vScale.rgb + g_tAdd.SampleLevel( g_sLinear, uv, 0 ).rgb, 1 );
 			case 10: return MotionBlur( uv, i.vPositionSs.xy );
+			case 12: return MotionTile( i.vPositionSs.xy );
+			case 13: return MotionNeighbours( i.vPositionSs.xy );
 			case 11:
 			{
 				float4 frame = g_tSource.Load( int3( (int)i.vPositionSs.x, (int)i.vPositionSs.y, 0 ) );
