@@ -249,6 +249,13 @@ static partial class Halo3Materials
 		_ => 1,
 	};
 
+	// Puts a transparent material in its blend's shared pipeline (F_BLEND_MODE) with the blend in g_flBlendMode: multiply and double multiply in multiply's (halo3_shader drew them alike), the rest in the premultiplied one.
+	internal static void SetBlendMode( Material material, int blend )
+	{
+		material.SetFeature( "F_BLEND_MODE", blend is 2 or 3 ? 2 : 4 );
+		material.SetParam( "g_flBlendMode", (float)blend );
+	}
+
 	// shaders\shader and the definitions sharing its categories (foliage, halogram, custom, cortana, decal).
 	static Material Standard( string name, ShaderTag tag )
 	{
@@ -258,7 +265,7 @@ static partial class Halo3Materials
 			return null;
 		if ( blend >= 0 )
 		{
-			material.SetFeature( "F_BLEND_MODE", blend );
+			SetBlendMode( material, blend );
 			material.SetFeature( "F_TRANSLUCENT", 1 );
 		}
 
