@@ -73,9 +73,21 @@ static class ShieldMaterial
 
 		for ( var n = 0; n < 2; n++ )
 		{
-			var atlas = NoiseAtlas( shader, pass, n );
-			material.Set( $"g_tNoise{n}", atlas?.Texture ?? Halo1.MaterialTextures.Grey );
-			material.Set( $"g_vNoise{n}Size", atlas?.Size ?? Vector4.One );
+			var volume = Borealis.Active ? NoiseVolume( shader, pass, n ) : null;
+			if ( volume is not null )
+			{
+				material.Set( $"g_tNoise{n}", Halo1.MaterialTextures.Grey );
+				material.Set( $"g_vNoise{n}Size", Vector4.One );
+				material.SetBindless( $"g_flNoise{n}Volume", volume );
+			}
+			else
+			{
+				var atlas = NoiseAtlas( shader, pass, n );
+				material.Set( $"g_tNoise{n}", atlas?.Texture ?? Halo1.MaterialTextures.Grey );
+				material.Set( $"g_vNoise{n}Size", atlas?.Size ?? Vector4.One );
+				material.Set( $"g_flNoise{n}Volume", -1f );
+			}
+
 			for ( var axis = 0; axis < 3; axis++ )
 			{
 				var curve = curves.RestNoise.TranslationCurves[n, axis];
@@ -104,6 +116,18 @@ static class ShieldMaterial
 	/// Each 3D noise bitmap's atlas and size, per map.
 	/// </summary>
 	static readonly ConditionalWeakTable<CacheFile, Dictionary<uint, (Texture Texture, Vector4 Size)>> _noise = new();
+
+	// Loads the registered 3D noise volume for a pass stage under Borealis, or null if absent or not a volume.
+	static Texture NoiseVolume( ShaderTag shader, ShaderTemplatePass pass, int stage )
+	{
+		var slot = pass.TextureAtStage( stage )?.BitmapSlot ?? -1;
+		var bitmap = shader.GetBitmap( slot );
+		if ( bitmap?.Bitmap is null || bitmap.Bitmap.Class != BitmapTag.Class || string.IsNullOrEmpty( bitmap.Bitmap.Path ) )
+			return null;
+
+		var texture = Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( bitmap.Bitmap.Path, Math.Max( 0, bitmap.Image ) )}.vtex" );
+		return texture is { IsError: false, Depth: > 1 } && texture.IsValid() ? texture : null;
+	}
 
 	/// <summary>
 	/// The 3D noise map at a stage of the pass as a 2D atlas of its top level's slices (slice k at tile (k mod tiles

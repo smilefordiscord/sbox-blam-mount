@@ -164,6 +164,11 @@ PS
 	CreateInputTexture2D( Noise1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 0.50 ) );
 	Texture2D g_tNoise0 < Channel( RGBA, Box( Noise0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tNoise1 < Channel( RGBA, Box( Noise1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	SamplerState g_sVolumeWrap < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); AddressW( WRAP ); >;
+
+	// Bindless Texture3D indices for the noise volumes under Borealis; negative falls back to the 2D slice atlases.
+	float g_flNoise0Volume < Default( -1.0 ); >;
+	float g_flNoise1Volume < Default( -1.0 ); >;
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 	SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
@@ -300,6 +305,15 @@ PS
 		return lerp( lerp( c00, c10, f.y ), lerp( c01, c11, f.y ), f.z );
 	}
 
+	// Samples a 3D noise volume with hardware trilinear filtering under Borealis, or its 2D slice atlas on the old renderer.
+	float4 SampleNoiseVolume( float volumeIndex, Texture2D atlas, float4 size, float3 uvw )
+	{
+		if ( volumeIndex >= 0 )
+			return Bindless::GetTexture3D( (int)round( volumeIndex ) ).Sample( g_sVolumeWrap, uvw );
+
+		return SampleNoise( atlas, size, uvw );
+	}
+
 	float3 GammaToLinear( float3 c )
 	{
 		c = max( c, 0 );
@@ -350,8 +364,10 @@ PS
 		float3 p = i.vShieldPositionOs.xyz;
 		float3 t0 = ShieldCurve( ROW_NOISE0_TRANSLATE ).xyz + float3( AnimatedValue( g_vNoise0XA, g_vNoise0XB ), AnimatedValue( g_vNoise0YA, g_vNoise0YB ), AnimatedValue( g_vNoise0ZA, g_vNoise0ZB ) );
 		float3 t1 = ShieldCurve( ROW_NOISE1_TRANSLATE ).xyz + float3( AnimatedValue( g_vNoise1XA, g_vNoise1XB ), AnimatedValue( g_vNoise1YA, g_vNoise1YB ), AnimatedValue( g_vNoise1ZA, g_vNoise1ZB ) );
-		float a = saturate( SampleNoise( g_tNoise0, g_vNoise0Size, p * ShieldCurve( ROW_NOISE0_SCALE ).xyz + t0 ).a );
-		float b = saturate( SampleNoise( g_tNoise1, g_vNoise1Size, p * ShieldCurve( ROW_NOISE1_SCALE ).xyz + t1 ).a );
+		float3 uvw0 = p * ShieldCurve( ROW_NOISE0_SCALE ).xyz + t0;
+		float3 uvw1 = p * ShieldCurve( ROW_NOISE1_SCALE ).xyz + t1;
+		float a = saturate( SampleNoiseVolume( g_flNoise0Volume, g_tNoise0, g_vNoise0Size, uvw0 ).a );
+		float b = saturate( SampleNoiseVolume( g_flNoise1Volume, g_tNoise1, g_vNoise1Size, uvw1 ).a );
 
 		// The plasma kernel with saturated differences: the band x1 = sat( 4p ) and one sharpening step.
 		float d1 = a - b + 0.50196;
