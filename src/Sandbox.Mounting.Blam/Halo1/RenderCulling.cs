@@ -20,6 +20,9 @@ static class RenderCulling
 
 		// Another structure BSP than the one the camera is in (see OneBspShown).
 		OtherBsp = 4,
+
+		// Drawn by a per-scene custom object with a dynamic index buffer on Borealis.
+		CustomDrawn = 8,
 	}
 
 	sealed class State
@@ -37,6 +40,9 @@ static class RenderCulling
 	/// (none: it's drawn in the camera's view again). Main thread.
 	/// </summary>
 	public static event Action<ModelRenderer, Reason, Reason> Cleared;
+
+	// Fired on the main thread whenever a renderer's culling reasons change.
+	public static event Action<ModelRenderer, Reason> Changed;
 
 	public static void Set( ModelRenderer renderer, Reason reason, bool on ) => Set( renderer, reason, on ? reason : 0 );
 
@@ -60,6 +66,9 @@ static class RenderCulling
 
 		if ( (was & ~state.Reasons) != 0 )
 			Cleared?.Invoke( renderer, was & ~state.Reasons, state.Reasons );
+
+		if ( state.Reasons != was )
+			Changed?.Invoke( renderer, state.Reasons );
 	}
 
 	static void SetRendering( SceneObject so, bool enabled )

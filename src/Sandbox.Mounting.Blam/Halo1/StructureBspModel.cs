@@ -57,7 +57,7 @@ static class StructureBspModel
 	public static IEnumerable<Parts> Build( HaloCeMount host, string name, CacheFile cache, StructureBspTag bsp, BuildSlice slice )
 	{
 		var drawing = new BspDrawing( bsp.ReadVisibility(), bsp.Surfaces.Length / 3 );
-		var meshes = new List<(Mesh Mesh, BspMaterial Material, int[] Indices)>();
+		var meshes = new List<(Mesh Mesh, BspMaterial Material, Material RenderMaterial, HaloVertex[] Vertices, int[] Indices)>();
 		var clusterMeshes = new SortedDictionary<int, List<Mesh>>();
 		var surfaceClusters = SurfaceClusters( drawing.View.Data, bsp.Surfaces.Length / 3 );
 		var collisionVertices = new List<Vector3>();
@@ -78,7 +78,12 @@ static class StructureBspModel
 
 			if ( !HaloMaterials.IsSolid( material.Shader.Class ) )
 			{
-				meshes.Add( (CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, indices ), material, indices.ToArray()) );
+				var transparentMaterial = CreateMaterial( host, name, cache, lightmap, material, lightmapTexture );
+				var transparentMesh = new Mesh( transparentMaterial );
+				transparentMesh.CreateVertexBuffer( vertices.Count, vertices );
+				transparentMesh.CreateIndexBuffer( indices.Count, indices );
+				transparentMesh.Bounds = meshBounds;
+				meshes.Add( (transparentMesh, material, transparentMaterial, Borealis.Active ? vertices.ToArray() : null, indices.ToArray()) );
 				continue;
 			}
 
@@ -144,11 +149,13 @@ static class StructureBspModel
 		}
 
 		// Translucent materials stay whole, bounded by the whole BSP so they sort after the water (see above); their visible surfaces are picked here.
-		foreach ( var (mesh, material, indices) in meshes )
+		foreach ( var (mesh, material, renderMaterial, vertices, indices) in meshes )
 		{
 			mesh.Bounds = bounds.Value;
 			var model = Model.Builder.WithName( $"{baseName}_surfaces_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
-			ClusterVisibility.Register( model, new BspMaterialSurfaces( drawing, mesh, material.FirstSurface, indices ) );
+			var visible = new VisibleIndices( mesh, indices );
+			var geometry = Borealis.Active ? new VisibleGeometry<HaloVertex>( visible, vertices, renderMaterial, bounds.Value ) : null;
+			ClusterVisibility.Register( model, new BspMaterialSurfaces( drawing, visible, material.FirstSurface, geometry ) );
 			models.Add( model );
 		}
 

@@ -133,22 +133,22 @@ sealed class BspDrawing
 /// A material's surfaces in a structure BSP and the mesh drawing them, whose index buffer holds the
 /// visible ones.
 /// </summary>
-sealed class BspMaterialSurfaces( BspDrawing bsp, Mesh mesh, int firstSurface, int[] indices )
+sealed class BspMaterialSurfaces( BspDrawing bsp, VisibleIndices indices, int firstSurface, IVisibleGeometry geometry = null )
 {
-	readonly VisibleIndices _indices = new( mesh, indices );
-
 	public BspDrawing Bsp { get; } = bsp;
 	public int FirstSurface { get; } = firstSurface;
-	public int SurfaceCount => indices.Length / 3;
+	public int SurfaceCount => indices.All.Length / 3;
+	public IVisibleGeometry Geometry { get; } = geometry;
 
 	/// <summary>Index count drawn now; 0 hides the renderer.</summary>
-	public int Count => _indices.Count;
+	public int Count => indices.Count;
 
 	/// <summary>Draws the surfaces the BSP marks visible.</summary>
 	public void Update()
 	{
 		var visible = Bsp.SurfaceVisible;
-		var building = _indices.Building;
+		var all = indices.All;
+		var building = indices.Building;
 		var count = 0;
 		for ( var t = 0; t < SurfaceCount; t++ )
 		{
@@ -156,16 +156,16 @@ sealed class BspMaterialSurfaces( BspDrawing bsp, Mesh mesh, int firstSurface, i
 			if ( (uint)surface >= (uint)visible.Length || !visible[surface] )
 				continue;
 
-			building[count++] = indices[t * 3];
-			building[count++] = indices[t * 3 + 1];
-			building[count++] = indices[t * 3 + 2];
+			building[count++] = all[t * 3];
+			building[count++] = all[t * 3 + 1];
+			building[count++] = all[t * 3 + 2];
 		}
 
-		_indices.Draw( count );
+		indices.Draw( count );
 	}
 
 	/// <summary>Draws every surface.</summary>
-	public void DrawAll() => _indices.DrawAll();
+	public void DrawAll() => indices.DrawAll();
 }
 
 /// <summary>
@@ -220,6 +220,11 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 	readonly List<(ModelRenderer Renderer, DetailObjectCells Cells)> _detailObjects = new();
 	readonly List<(ModelRenderer Renderer, DecalClusters Decals)> _decals = new();
 
+	// Per-scene Borealis custom draws for models whose visible indices change in play mode.
+	readonly Dictionary<ModelRenderer, IVisibleDraw> _customDraws = new();
+	readonly HashSet<ModelRenderer> _seenCustom = new();
+	readonly List<ModelRenderer> _staleCustom = new();
+
 	// Refresh's working set, kept between refreshes.
 	readonly List<BspDrawing> _goneBsps = new();
 	int _framesUntilRefresh;
@@ -228,15 +233,33 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 	// Whether the renderers were just found again, so each one's culling is set whether or not it changed.
 	bool _refreshed;
 
+	protected override void OnEnabled()
+	{
+		if ( Borealis.Active )
+			RenderCulling.Changed += OnCullingChanged;
+	}
+
 	protected override void OnDisabled()
 	{
+		if ( Borealis.Active )
+			RenderCulling.Changed -= OnCullingChanged;
+
 		ShowAll();
+		ReleaseCustomDraws();
 		_bsps.Clear();
 		_detailObjects.Clear();
 		_decals.Clear();
 		_mirrors.Clear();
 		_mirrorMarkers.Clear();
 		_refreshesUntilMirrors = 0;
+	}
+
+	protected override void OnDestroy()
+	{
+		if ( Borealis.Active )
+			RenderCulling.Changed -= OnCullingChanged;
+
+		ReleaseCustomDraws();
 	}
 
 	// IPreRenderSubscriber is what gets OnPreRender called (see MirrorReflections).
@@ -263,7 +286,11 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 		foreach ( var (bsp, renderers) in _bsps )
 		{
 			if ( !AnyActive( renderers.Materials ) && !renderers.Clusters.Any( r => r.IsValid() && r.Active ) )
+			{
+				if ( Borealis.Active )
+					HideCustomDraws( renderers.Materials );
 				continue;
+			}
 
 			var cluster = bsp.View.FindCluster( position );
 			if ( cluster >= 0 )
@@ -300,12 +327,21 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 		var cell = DetailObjectCells.CellOf( camera );
 		foreach ( var (renderer, cells) in _detailObjects )
 		{
-			if ( !renderer.IsValid() || !renderer.Active )
+			if ( !renderer.IsValid() )
 				continue;
+
+			if ( !renderer.Active )
+			{
+				if ( Borealis.Active && _customDraws.TryGetValue( renderer, out var hidden ) )
+					hidden.SetVisible( false );
+				continue;
+			}
 
 			var was = cells.Count;
 			cells.ShowAround( cell );
-			if ( _refreshed || (was == 0) != (cells.Count == 0) )
+			if ( Borealis.Active && cells.Geometry is { } geometry )
+				SyncCustomDraw( renderer, geometry );
+			else if ( _refreshed || (was == 0) != (cells.Count == 0) )
 				RenderCulling.Set( renderer, RenderCulling.Reason.Visibility, cells.Count == 0 );
 		}
 	}
@@ -318,12 +354,22 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 			if ( !renderer.IsValid() )
 				continue;
 
+			if ( !renderer.Active )
+			{
+				if ( Borealis.Active && _customDraws.TryGetValue( renderer, out var hidden ) )
+					hidden.SetVisible( false );
+				continue;
+			}
+
 			var was = decals.Count;
 			if ( bsp is null || bsp.View.CameraCluster < 0 )
 				decals.DrawAll();
 			else
 				decals.Show( bsp );
-			if ( _refreshed || (was == 0) != (decals.Count == 0) )
+
+			if ( Borealis.Active && decals.Geometry is { } geometry )
+				SyncCustomDraw( renderer, geometry );
+			else if ( _refreshed || (was == 0) != (decals.Count == 0) )
 				RenderCulling.Set( renderer, RenderCulling.Reason.Visibility, decals.Count == 0 );
 		}
 	}
@@ -392,6 +438,25 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 				surfaces.Update();
 		}
 
+		if ( Borealis.Active )
+		{
+			foreach ( var (renderer, surfaces) in materials )
+			{
+				if ( surfaces.Geometry is { } geometry )
+					SyncCustomDraw( renderer, geometry );
+				else if ( changed || _refreshed )
+					RenderCulling.Set( renderer, RenderCulling.Reason.Visibility, surfaces.Count == 0 );
+			}
+
+			if ( changed || _refreshed )
+			{
+				foreach ( var (renderer, surfaces) in separate )
+					RenderCulling.Set( renderer, RenderCulling.Reason.Visibility, !surfaces.Visible );
+			}
+
+			return;
+		}
+
 		if ( !changed && !_refreshed )
 			return;
 
@@ -400,6 +465,83 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 
 		foreach ( var (renderer, surfaces) in separate )
 			RenderCulling.Set( renderer, RenderCulling.Reason.Visibility, !surfaces.Visible );
+	}
+
+	void OnCullingChanged( ModelRenderer renderer, RenderCulling.Reason reasons )
+	{
+		if ( _customDraws.TryGetValue( renderer, out var draw ) )
+			draw.SetVisible( renderer.IsValid() && renderer.Active && (reasons & ~RenderCulling.Reason.CustomDrawn) == 0 );
+	}
+
+	void SyncCustomDraw( ModelRenderer renderer, IVisibleGeometry geometry )
+	{
+		if ( !renderer.IsValid() )
+			return;
+
+		if ( !renderer.Active )
+		{
+			if ( _customDraws.TryGetValue( renderer, out var hidden ) )
+				hidden.SetVisible( false );
+			return;
+		}
+
+		var draw = GetOrCreateCustomDraw( renderer, geometry );
+		if ( draw is null )
+			return;
+
+		RenderCulling.Set( renderer, RenderCulling.Reason.CustomDrawn, true );
+		draw.SyncIndices();
+		SyncCustomVisibility( renderer, draw );
+	}
+
+	IVisibleDraw GetOrCreateCustomDraw( ModelRenderer renderer, IVisibleGeometry geometry )
+	{
+		if ( _customDraws.TryGetValue( renderer, out var draw ) )
+		{
+			if ( draw.Geometry == geometry && draw.SceneObject.IsValid() && draw.SceneObject.World == Scene.SceneWorld )
+				return draw;
+
+			_customDraws.Remove( renderer );
+			draw.Dispose();
+		}
+
+		draw = geometry.CreateDraw( Scene.SceneWorld );
+		if ( draw is null )
+			return null;
+
+		_customDraws[renderer] = draw;
+		draw.SyncPlacement( renderer );
+		return draw;
+	}
+
+	static void SyncCustomVisibility( ModelRenderer renderer, IVisibleDraw draw )
+	{
+		const RenderCulling.Reason blocking = RenderCulling.Reason.Visibility | RenderCulling.Reason.OtherBsp | RenderCulling.Reason.Size;
+		draw.SetVisible( renderer.IsValid() && renderer.Active && !RenderCulling.IsCulledBy( renderer, blocking ) );
+	}
+
+	void HideCustomDraws( List<(ModelRenderer Renderer, BspMaterialSurfaces Surfaces)> materials )
+	{
+		foreach ( var (renderer, _) in materials )
+		{
+			if ( _customDraws.TryGetValue( renderer, out var draw ) )
+				draw.SetVisible( false );
+		}
+	}
+
+	void ReleaseCustomDraws()
+	{
+		if ( _customDraws.Count == 0 )
+			return;
+
+		var entries = _customDraws.ToList();
+		_customDraws.Clear();
+		foreach ( var (renderer, draw) in entries )
+		{
+			draw.Dispose();
+			if ( renderer.IsValid() )
+				RenderCulling.Set( renderer, RenderCulling.Reason.CustomDrawn, false );
+		}
 	}
 
 	/// <summary>
@@ -416,6 +558,8 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 		}
 		_detailObjects.Clear();
 		_decals.Clear();
+		if ( Borealis.Active )
+			_seenCustom.Clear();
 
 		foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() )
 		{
@@ -423,15 +567,50 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 				continue;
 
 			if ( MaterialSurfaces.TryGetValue( model, out var surfaces ) )
+			{
 				Renderers( surfaces.Bsp ).Materials.Add( (renderer, surfaces) );
+				if ( Borealis.Active && surfaces.Geometry is not null )
+					_seenCustom.Add( renderer );
+			}
 			else if ( SeparateSurfaces.TryGetValue( model, out var separate ) )
 				Renderers( separate.Bsp ).Separate.Add( (renderer, separate) );
 			else if ( ClusterModels.TryGetValue( model, out var drawing ) )
 				Renderers( drawing ).Clusters.Add( renderer );
 			else if ( DetailObjectMeshes.TryGetValue( model, out var cells ) )
+			{
 				_detailObjects.Add( (renderer, cells) );
+				if ( Borealis.Active && cells.Geometry is not null )
+					_seenCustom.Add( renderer );
+			}
 			else if ( DecalMeshes.TryGetValue( model, out var decals ) )
+			{
 				_decals.Add( (renderer, decals) );
+				if ( Borealis.Active && decals.Geometry is not null )
+					_seenCustom.Add( renderer );
+			}
+		}
+
+		if ( Borealis.Active && _customDraws.Count > 0 )
+		{
+			_staleCustom.Clear();
+			foreach ( var (renderer, draw) in _customDraws )
+			{
+				if ( !renderer.IsValid() || !_seenCustom.Contains( renderer ) )
+					_staleCustom.Add( renderer );
+				else
+					draw.SyncPlacement( renderer );
+			}
+
+			foreach ( var renderer in _staleCustom )
+			{
+				if ( !_customDraws.Remove( renderer, out var draw ) )
+					continue;
+
+				draw.Dispose();
+				if ( renderer.IsValid() )
+					RenderCulling.Set( renderer, RenderCulling.Reason.CustomDrawn, false );
+			}
+			_staleCustom.Clear();
 		}
 
 		foreach ( var (bsp, renderers) in _bsps )
@@ -475,6 +654,7 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 			return;
 
 		_culling = false;
+		ReleaseCustomDraws();
 		foreach ( var (bsp, renderers) in _bsps )
 		{
 			foreach ( var (renderer, surfaces) in renderers.Materials )

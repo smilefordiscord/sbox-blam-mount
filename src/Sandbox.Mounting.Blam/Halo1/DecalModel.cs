@@ -25,7 +25,7 @@ static class DecalModel
 	/// <param name="bsps">The level's BSPs, whose clusters the decals are found in.</param>
 	public static List<Model> Build( HaloCeMount host, string name, CacheFile cache, IReadOnlyList<DecalPlacement> decals, SurfaceFinder surfaces, IReadOnlyList<BspDrawing> bsps )
 	{
-		var meshes = new List<(Mesh Mesh, int[] Indices, List<(BspDrawing, int[])> Clusters, BBox Bounds)>();
+		var meshes = new List<(Mesh Mesh, Material Material, HaloVertex[] Vertices, int[] Indices, List<(BspDrawing, int[])> Clusters, BBox Bounds)>();
 
 		foreach ( var group in decals.Select( ( placement, index ) => (Placement: placement, Index: index) ).GroupBy( d => d.Placement.Decal.Id ) )
 		{
@@ -61,10 +61,10 @@ static class DecalModel
 			{
 				var path = page.Key == 0 ? tag.Path : $"{tag.Path}_{page.Key}";
 				var material = TransparentMaterial.CreateDecal( host, $"{name}/{path.Replace( '\\', '/' )}.vmat", cache, decal, page.Key );
-				var (mesh, indices, centers, meshBounds) = BuildMesh( material, decal, page, surfaces );
+				var (mesh, vertices, indices, centers, meshBounds) = BuildMesh( material, decal, page, surfaces );
 
 				// The cluster of the point just off the surface, else of the decal's own position.
-				meshes.Add( (mesh, indices, bsps.Select( bsp => (bsp, centers.Select( c => ClusterOf( bsp, c ) ).ToArray()) ).ToList(), meshBounds) );
+				meshes.Add( (mesh, material, vertices, indices, bsps.Select( bsp => (bsp, centers.Select( c => ClusterOf( bsp, c ) ).ToArray()) ).ToList(), meshBounds) );
 			}
 		}
 
@@ -76,11 +76,13 @@ static class DecalModel
 
 		var bounds = meshes.Select( m => m.Bounds ).Aggregate( ( a, b ) => a.AddBBox( b ) );
 		var baseName = System.IO.Path.ChangeExtension( name, null );
-		foreach ( var (mesh, indices, clusters, _) in meshes )
+		foreach ( var (mesh, material, vertices, indices, clusters, _) in meshes )
 		{
 			mesh.Bounds = bounds;
 			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
-			ClusterVisibility.Register( model, new DecalClusters( mesh, indices, clusters ) );
+			var visible = new VisibleIndices( mesh, indices );
+			var geometry = Borealis.Active ? new VisibleGeometry<HaloVertex>( visible, vertices, material, bounds ) : null;
+			ClusterVisibility.Register( model, new DecalClusters( visible, clusters, geometry ) );
 			models.Add( model );
 		}
 
@@ -121,7 +123,7 @@ static class DecalModel
 	/// The quads of a decal type's placements that use one bitmap, with each quad's center (s&amp;box
 	/// units) and its decal's position (world units), and their bounds.
 	/// </summary>
-	static (Mesh Mesh, int[] Indices, List<(Vector3 Center, Vector3 Position)> Centers, BBox Bounds) BuildMesh( Material material, DecalTag decal, IEnumerable<(DecalPlacement Placement, BitmapSprite Sprite, DecalExtent Extent)> placements, SurfaceFinder surfaces )
+	static (Mesh Mesh, HaloVertex[] Vertices, int[] Indices, List<(Vector3 Center, Vector3 Position)> Centers, BBox Bounds) BuildMesh( Material material, DecalTag decal, IEnumerable<(DecalPlacement Placement, BitmapSprite Sprite, DecalExtent Extent)> placements, SurfaceFinder surfaces )
 	{
 		var vertices = new List<HaloVertex>();
 		var indices = new List<int>();
@@ -179,6 +181,6 @@ static class DecalModel
 		var mesh = new Mesh( material );
 		mesh.CreateVertexBuffer( vertices.Count, vertices );
 		mesh.CreateIndexBuffer( indices.Count, indices );
-		return (mesh, indices.ToArray(), centers, BBox.FromPoints( vertices.Select( x => x.Position ) ));
+		return (mesh, Borealis.Active ? vertices.ToArray() : null, indices.ToArray(), centers, BBox.FromPoints( vertices.Select( x => x.Position ) ));
 	}
 }

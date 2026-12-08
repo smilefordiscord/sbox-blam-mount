@@ -20,7 +20,7 @@ static class DetailObjectModel
 	/// <see cref="HaloVertex"/>, which the common shader code reads as a normal and tangent.
 	/// </summary>
 	[StructLayout( LayoutKind.Sequential )]
-	struct DetailObjectVertex
+	internal struct DetailObjectVertex
 	{
 		[VertexLayout.Position] public Vector3 Anchor;
 
@@ -111,13 +111,16 @@ static class DetailObjectModel
 			var reach = vertices.Max( v => MathF.Max( MathF.Abs( v.Corner.x ), v.Corner.y ) );
 			var bounds = BBox.FromPoints( vertices.Select( v => v.Anchor ) );
 
+			var meshBounds = new BBox( bounds.Mins - reach, bounds.Maxs + reach );
 			var mesh = new Mesh( material );
 			mesh.CreateVertexBuffer( vertices.Count, vertices );
 			mesh.CreateIndexBuffer( indices.Count, indices );
-			mesh.Bounds = new BBox( bounds.Mins - reach, bounds.Maxs + reach );
+			mesh.Bounds = meshBounds;
 
 			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
-			ClusterVisibility.Register( model, new DetailObjectCells( mesh, indices.ToArray(), cells.ToArray() ) );
+			var visible = new VisibleIndices( mesh, indices.ToArray() );
+			var geometry = Borealis.Active ? new VisibleGeometry<DetailObjectVertex>( visible, vertices.ToArray(), material, meshBounds ) : null;
+			ClusterVisibility.Register( model, new DetailObjectCells( visible, cells.ToArray(), geometry ) );
 			models.Add( model );
 		}
 
