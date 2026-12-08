@@ -481,6 +481,9 @@ static class Halo3ParticleLibrary
 				material.SetFeature( "F_BLEND_MODE", blend < 0 ? 1 : blend );
 				material.Set( "g_flAlbedoMode", 0f );
 				material.Set( "g_flExposureStops", Halo3Materials.CameraExposure( tag.Cache ) );
+
+				// MCC's light volume VS exposes the colour by g_alt_exposure.y (the self-illumination exposure) for every blend mode but multiply.
+				material.Set( "g_flAltExposure", 1f );
 				var texture = Texture.Load( Halo3Mount.TexturePath( volume.BaseMap.Path, Math.Max( 0, volume.BaseMapIndex ) ) );
 				if ( texture is null || texture.IsError )
 					continue;

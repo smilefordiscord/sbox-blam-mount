@@ -170,7 +170,7 @@ PS
 		return c;
 	}
 
-	// MCC's particles expose additive colours and self-illumination by the camera fx's self-illumination exposure (g_alt_exposure.y; Sandtrap's jump pad smoke 0.705 against the scene's 0.796); 1 for prt3 particles, 0 for light volumes.
+	// MCC's particles expose additive colours and self-illumination by the camera fx's self-illumination exposure (g_alt_exposure.y; Sandtrap's jump pad smoke 0.705 against the scene's 0.796); 1 for prt3 particles and light volumes.
 	float g_flAltExposure < Default( 0.0 ); >;
 
 	// 1 for render_targets ldr_only: MCC writes them only to its 8-bit LDR target, so each write holds at most 1 and adds nothing to the HDR value bloom reads.

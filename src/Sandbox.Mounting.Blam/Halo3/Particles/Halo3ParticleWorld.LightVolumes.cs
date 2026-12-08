@@ -133,7 +133,9 @@ sealed partial class Halo3ParticleWorld
 				Aspect = profileLength * Units,
 				Color = new Vector4( color.X * intensity, color.Y * intensity, color.Z * intensity, Math.Min( alpha, 1 ) ),
 				Sprite = new Vector4( 0, 0, 1, 1 ),
-				Next = new Vector4( 0, 0, 1, 1 ),
+
+				// Light volumes don't blend frames: Next carries what AddProfile's alpha needs (profile spacing in s&box units, profile count, brightness ratio).
+				Next = new Vector4( spacing * Units, count, volume.BrightnessRatio, 0 ),
 			};
 
 			mins = mins.ComponentMin( position );
@@ -168,7 +170,14 @@ sealed partial class Halo3ParticleWorld
 
 		across = across.Normal;
 		var along = across.Cross( view ).Normal;
-		var length = item.Size + (item.Aspect - item.Size) * Math.Clamp( side, 0, 1 );
+		side = Math.Clamp( side, 0, 1 );
+		var length = item.Size + (item.Aspect - item.Size) * side;
+
+		// As MCC's light volume VS: alpha shared out over the profiles that overlap along the view (its length over the spacing as seen, at most the profile count), times the brightness ratio seen end-on going to 1 side-on.
+		var seenSpacing = side * item.Next.x;
+		var overlapping = seenSpacing > 0 ? MathF.Min( length / seenSpacing, item.Next.y ) : item.Next.y;
+		if ( overlapping > 0 )
+			color.w *= (item.Next.z + (1 - item.Next.z) * side) / overlapping;
 
 		for ( var c = 0; c < 4; c++ )
 		{
