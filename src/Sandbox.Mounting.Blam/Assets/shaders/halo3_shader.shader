@@ -1876,6 +1876,15 @@ PS
 		return scatter * fogSunColor.rgb * ( 1 - extinction );
 	}
 
+	// Halo3ShadowDebug 14: the atmosphere's extinction; 15: the fogged point's height (world units / 64 + 0.5); 16: its distance from the camera (world units / 256).
+	float4 H3FogDebug( PixelInput i, float3 fogExtinction )
+	{
+		float3 fogP = ( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz ) * g_vFogScale.x;
+		float3 fogC = g_vCameraPositionWs * g_vFogScale.x;
+		float3 v = g_flShadowDebug < 14.5 ? fogExtinction : g_flShadowDebug < 15.5 ? saturate( fogP.z / 64 + 0.5 ).xxx : saturate( length( fogP - fogC ) / 256 ).xxx;
+		return float4( v, 1 );
+	}
+
 	#if HALO3_TERRAIN
 	// One terrain material's albedo and bump, weighted; as MCC's terrain, z is rebuilt from the summed bump and detail bump slopes, not added to a finished normal.
 	void H3TerrainLayer( inout float4 albedo, inout float3 nt, float w, float4 base, float4 detail, float4 bump, float4 detailBump, float2 unsignedXy )
@@ -2168,6 +2177,8 @@ PS
 			s.Normal = normalize( nt.x * tangentWs + nt.y * binormalWs + nt.z * vertexNormal );
 			s.Uv = uv;
 
+			if ( g_flShadowDebug > 13.5 )
+				return H3FogDebug( i, fogExtinction );
 			Halo3Light light = H3StaticLight( i );
 			s.SunVisibility = H3SunVisibility( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, vertexNormal, light, true );
 			float3 diffuse = H3DiffuseLight( light, s.Normal ) * dot( w, g_vTerrainDiffuse );
@@ -2272,6 +2283,8 @@ PS
 			Halo3Light light = H3StaticLight( i );
 			s.SunVisibility = H3SunVisibility( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, vertexNormal, light, (int)round( g_flLightingMode ) != 3 );
 			s.Prt = (int)round( g_flLightingMode ) == 3 ? 1 - i.vSh1.w : 1;
+			if ( g_flShadowDebug > 13.5 )
+				return H3FogDebug( i, fogExtinction );
 			if ( g_flShadowDebug > 0.5 )
 			{
 				float3 pWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;

@@ -284,11 +284,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			Scene.RenderAttributes.Set( "Halo3SelfIllumExposure", new Vector2( _cameraFx.SelfIllumPreferredExposure, _cameraFx.SelfIllumExposureChange ) );
 	}
 
-	// The camera cluster's sky atmosphere setting, read once per setting.
+	// The camera cluster's sky atmosphere setting, read once per setting; the map's own when the cluster names none, as the atmosphere fog does (all of Guardian's clusters).
 	Halo3Atmosphere SettingOf( AtmosphereCluster cluster )
 	{
-		if ( cluster is null || _atmospherics?.SettingOf( cluster ) is not { } setting )
-			return null;
+		if ( _atmospherics?.SettingOf( cluster ) is not { } setting )
+			return Halo3Materials.Atmosphere( _cache );
 		if ( !_settings.TryGetValue( setting.Index, out var atmosphere ) )
 			_settings[setting.Index] = atmosphere = Halo3Atmosphere.ForSetting( _cache, setting.Index );
 		return atmosphere;
