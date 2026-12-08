@@ -7,7 +7,7 @@ namespace Halo.UI;
 
 // Halo CE's own weapon HUD for the held Halo weapon, from halo1sbox's classic HUD (hud.json and the mounted bitmaps, Halo's layout and blend):
 // the crosshairs with their states (red over an enemy, flashing warnings), the scope (the weapon HUD's screen effect mask,
-// its centre-anchored scope elements such as the sniper's ladders and range readout), and the grenade panel when grenades are counted.
+// its centre-anchored scope elements such as the sniper's ladders and range readout), and the grenade panel when grenades are throwable.
 // Ammo and health stay on Sandbox's own HUD.
 [Title( "Halo Weapon HUD" ), Icon( "my_location" )]
 public sealed partial class HaloWeaponHud : Component {
@@ -91,7 +91,7 @@ public sealed partial class HaloWeaponHud : Component {
 		finally { _canvas = hudCanvas; }
 
 		DrawScopeElements( weapon, hierarchy, state, target );
-		if ( !HaloGrenades.Unlimited ) DrawGrenadeHud( weapon );
+		if ( HaloGrenades.Throwable ) DrawGrenadeHud( weapon );
 	}
 
 	readonly record struct CrosshairInput( bool Firing, bool ThrowingGrenade, bool NoGrenades );

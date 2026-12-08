@@ -7,7 +7,7 @@ namespace HaloWeapons;
 // A Halo 2 weapon in Sandbox: its weapon tag from the Halo 2 mount's game data, fired by Halo 2's own rules.
 // The owner runs halo2sbox's CombatSim at Halo's 30 Hz on the frame clock (triggers, barrels, spread, heat, batteries, magazines,
 // zoom, melee and grenades) and every shot is Halo 2 projectiles, simulated on every machine from the same seed; only the host's copy deals damage.
-// The first person weapon is halo2sbox's SpartanView. Keys: attack1 fire, attack2 zoom, reload, F melee, middle mouse grenade.
+// The first person weapon is halo2sbox's SpartanView. Keys: attack1 fire, attack2 zoom, reload, F melee, middle mouse grenade (when HaloGrenades.Throwable).
 [Title( "Halo 2 Weapon" ), Icon( "sports_esports" )]
 public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHalo2Hands {
 	// The weapon tag, e.g. "objects/weapons/rifle/battle_rifle/battle_rifle.weap".
@@ -288,6 +288,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		};
 
 		var buttons = (ushort)(_pressed | Buttons());
+		if ( !HaloGrenades.Throwable ) buttons &= unchecked((ushort)~(CombatButtons.Grenade | CombatButtons.SwitchGrenade));
 		_pressed = 0;
 		_frame = Frame;
 		_ticking = true;

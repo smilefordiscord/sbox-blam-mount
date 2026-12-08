@@ -9,7 +9,7 @@ namespace HaloWeapons;
 // The owner runs halo1sbox's CombatSim at Halo's 30 Hz (triggers, rate of fire ramps, spread, heat, batteries, magazines,
 // chambering, zoom, melee and grenade throws) and every shot is Halo projectiles (ProjectileSimulation), simulated on
 // every machine from the same seed; only the host's copy deals damage.
-// Keys: attack1 fire, attack2 zoom, reload, F melee, middle mouse grenade.
+// Keys: attack1 fire, attack2 zoom, reload, F melee, middle mouse grenade (when HaloGrenades.Throwable).
 [Title( "Halo Weapon" ), Icon( "sports_esports" )]
 public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	// The weapon tag, e.g. "weapons/pistol/pistol.weap".
@@ -305,6 +305,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		else if ( _state.SelectedGrenade == 1 && _state.Plasmas == 0 && _state.Frags > 0 ) _state.SelectedGrenade = 0;
 
 		var buttons = (ushort)(_pressed | Buttons());
+		if ( !HaloGrenades.Throwable ) buttons &= unchecked((ushort)~(CombatButtons.Grenade | CombatButtons.SwitchGrenade));
 		_pressed = 0;
 		_sim.Tick( ref _state, buttons, default, this );
 		_view?.Tick();
