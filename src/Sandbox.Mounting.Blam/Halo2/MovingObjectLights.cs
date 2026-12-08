@@ -19,6 +19,8 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// <para>A unit's held weapons and first person models are lit with the unit's own lighting. A game gives renderers the
 /// same HaloLightingGroup attribute (an id of 1 or more) to light them as one object: the group's unit, or else its
 /// first object.</para>
+///
+/// <para>Halo CE models a game puts on a Halo 2 map (Sandbox's CE weapons, their view models too) are lit here the same way, by their CE object's bounding sphere, through the CE shader's own attributes (<see cref="ApplyHalo1"/>).</para>
 /// </remarks>
 sealed class MovingObjectLights
 {
@@ -28,6 +30,13 @@ sealed class MovingObjectLights
 	const string ToDirectAttribute = "HaloObjectToDirect";
 	const string IndirectAttribute = "HaloObjectIndirect";
 	const string ToIndirectAttribute = "HaloObjectToIndirect";
+
+	// halo1_model's: its main and bounce lights and its reflection tint.
+	const string Light0Attribute = "HaloObjectLight0";
+	const string ToLight0Attribute = "HaloObjectToLight0";
+	const string Light1Attribute = "HaloObjectLight1";
+	const string ToLight1Attribute = "HaloObjectToLight1";
+	const string ReflectionAttribute = "HaloObjectReflection";
 
 	/// <summary>
 	/// Halo 2's tick, in which its sampling intervals are counted. It moves an object's light once per frame drawn,
@@ -61,6 +70,7 @@ sealed class MovingObjectLights
 	sealed class Lit
 	{
 		public ObjectTag Object;
+		public global::Blam.Halo1.ObjectLightingShape Halo1Shape;
 		public ModelRenderer Renderer;
 		public bool Drawn;
 		public int Frame;
@@ -106,7 +116,8 @@ sealed class MovingObjectLights
 
 			var group = renderer.Attributes.GetFloat( GroupAttribute, 0 );
 			var objectTag = level.ObjectOf( model );
-			if ( group < 1 && objectTag is null )
+			var halo1Shape = objectTag is null ? Halo1.MovingObjectLights.ShapeOf( model ) : null;
+			if ( group < 1 && objectTag is null && halo1Shape is null )
 				continue;
 
 			object key = group >= 1 ? group : renderer;
@@ -117,6 +128,7 @@ sealed class MovingObjectLights
 			{
 				lit.Frame = _frame;
 				lit.Object = null;
+				lit.Halo1Shape = null;
 				lit.Renderer = null;
 				lit.Drawn = false;
 			}
@@ -124,6 +136,12 @@ sealed class MovingObjectLights
 			if ( objectTag is not null && (lit.Object is null || (!IsUnit( lit.Object ) && IsUnit( objectTag ))) )
 			{
 				lit.Object = objectTag;
+				lit.Halo1Shape = null;
+				lit.Renderer = renderer;
+			}
+			else if ( halo1Shape is not null && lit.Object is null && lit.Halo1Shape is null )
+			{
+				lit.Halo1Shape = halo1Shape;
 				lit.Renderer = renderer;
 			}
 
@@ -135,7 +153,7 @@ sealed class MovingObjectLights
 		{
 			if ( lit.Frame != _frame )
 				_gone.Add( key );
-			else if ( lit.Object is not null && lit.Drawn )
+			else if ( (lit.Object is not null || lit.Halo1Shape is not null) && lit.Drawn )
 				Light( lit, level, camera, now );
 		}
 
@@ -146,12 +164,17 @@ sealed class MovingObjectLights
 		// A group without its object this frame keeps what its renderers have.
 		foreach ( var (renderer, lit) in _members )
 		{
-			if ( lit.Object is null )
+			if ( lit.Object is null && lit.Halo1Shape is null )
 				continue;
 
 			var applied = _applied.TryGetValue( renderer, out var a ) && a.Lit == lit && a.Version == lit.Version;
 			if ( !applied )
-				Apply( renderer, lit.Light );
+			{
+				if ( Halo1.MovingObjectLights.ShapeOf( renderer.Model ) is not null && level.ObjectOf( renderer.Model ) is null )
+					ApplyHalo1( renderer, lit.Light );
+				else
+					Apply( renderer, lit.Light );
+			}
 			_applied[renderer] = (lit, lit.Version, _frame);
 		}
 		_members.Clear();
@@ -176,7 +199,12 @@ sealed class MovingObjectLights
 
 	void Light( Lit lit, Level level, CameraComponent camera, double now )
 	{
-		var center = Center( lit.Renderer, lit.Object );
+		var center = lit.Object is not null
+			? Center( lit.Renderer, lit.Object )
+			: (System.Numerics.Vector3)(Halo1.MovingObjectLights.Center( lit.Renderer, lit.Halo1Shape ) / Halo2Mount.WorldScale);
+		var radius = lit.Object?.BoundingRadius ?? lit.Halo1Shape.Radius;
+		var type = lit.Object?.Type ?? TypeOf( lit.Halo1Shape );
+		var searchesCardinalDirections = lit.Object?.SearchesCardinalDirections ?? false;
 		var elapsed = (float)(now - lit.UpdatedTime);
 
 		// Halo moves the light only for an object it also drew the tick before; any other takes its sample as is.
@@ -188,11 +216,11 @@ sealed class MovingObjectLights
 			lit.SampledTime = double.MinValue;
 		}
 
-		var interval = SampleInterval( ProjectedSize( lit.Object, center, camera ) ) * Tick;
+		var interval = SampleInterval( ProjectedSize( radius, center, camera ) ) * Tick;
 		if ( !lit.HasSample || (now - lit.SampledTime > interval && System.Numerics.Vector3.Distance( center, lit.SampledAt ) >= ResampleDistance) )
 		{
 			lit.SampledTime = now;
-			if ( level.Sampler.Sample( center, lit.Object.SearchesCardinalDirections ) is { } sample )
+			if ( level.Sampler.Sample( center, searchesCardinalDirections ) is { } sample )
 			{
 				lit.HasSample = true;
 				lit.SampledAt = center;
@@ -220,7 +248,7 @@ sealed class MovingObjectLights
 				}
 			}
 
-			var light = ObjectLight.Evaluate( level.Lighting?.For( lit.Object.Type ), new ObjectLightSample( lit.Lightmap, lit.Direction ) );
+			var light = ObjectLight.Evaluate( level.Lighting?.For( type ), new ObjectLightSample( lit.Lightmap, lit.Direction ) );
 			if ( light != lit.Light )
 			{
 				lit.Light = light;
@@ -260,7 +288,7 @@ sealed class MovingObjectLights
 	/// <summary>
 	/// The bounding radius in pixels at the centre's depth in view, which Halo keeps at least 0.1 world units.
 	/// </summary>
-	static float ProjectedSize( ObjectTag objectTag, System.Numerics.Vector3 center, CameraComponent camera )
+	static float ProjectedSize( float radius, System.Numerics.Vector3 center, CameraComponent camera )
 	{
 		if ( camera is null )
 			return 0;
@@ -268,8 +296,23 @@ sealed class MovingObjectLights
 		var eye = camera.WorldPosition / Halo2Mount.WorldScale;
 		var depth = MathF.Max( MathF.Abs( Vector3.Dot( (Vector3)center - eye, camera.WorldRotation.Forward ) ), 0.1f );
 		var pixelsPerUnit = Screen.Width * 0.5f / MathF.Tan( camera.FieldOfView.DegreeToRadian() * 0.5f );
-		return objectTag.BoundingRadius / depth * pixelsPerUnit;
+		return radius / depth * pixelsPerUnit;
 	}
+
+	static readonly global::Blam.TagClass Biped = new( "bipd" );
+	static readonly global::Blam.TagClass Vehicle = new( "vehi" );
+	static readonly global::Blam.TagClass Weapon = new( "weap" );
+	static readonly global::Blam.TagClass Equipment = new( "eqip" );
+	static readonly global::Blam.TagClass Projectile = new( "proj" );
+
+	// The Halo 2 object type a Halo CE object is lit as, for the map's global lighting.
+	static ObjectType TypeOf( global::Blam.Halo1.ObjectLightingShape shape ) =>
+		shape.Object.Is( Biped ) ? ObjectType.Biped
+		: shape.Object.Is( Vehicle ) ? ObjectType.Vehicle
+		: shape.Object.Is( Weapon ) ? ObjectType.Weapon
+		: shape.Object.Is( Equipment ) ? ObjectType.Equipment
+		: shape.Object.Is( Projectile ) ? ObjectType.Projectile
+		: ObjectType.Scenery;
 
 	/// <summary>
 	/// Halo keeps a sample's colours as bytes, truncating each time it moves them.
@@ -315,6 +358,27 @@ sealed class MovingObjectLights
 		attributes.Set( IndirectAttribute, (Vector3)light.Indirect );
 		attributes.Set( ToIndirectAttribute, (Vector3)light.ToIndirect );
 	}
+
+	// A Halo CE model's lighting in halo1_model's terms: halo2_opaque doubles its light (min( 2 albedo light, 1 )) where halo1_model doesn't, and the reflection tint is Halo CE's for the ground light C that gives the same ambient and main light (0.4 C + 0.03 and C), the ground's colour taken as white.
+	static void ApplyHalo1( ModelRenderer renderer, ObjectLight light )
+	{
+		var ambient = Saturate( 2 * light.Ambient );
+		var direct = Saturate( 2 * light.Direct );
+		var indirect = Saturate( 2 * light.Indirect );
+		var ground = Saturate( (ambient + direct - new System.Numerics.Vector3( 0.03f )) / 1.4f );
+		var luminance = System.Numerics.Vector3.Dot( ground, new System.Numerics.Vector3( 0.299f, 0.587f, 0.114f ) );
+		var reflection = Saturate( 2 * ground + new System.Numerics.Vector3( 0.25f ) ) * Math.Clamp( 1.5f * luminance + 0.25f, 0, 1 );
+
+		var attributes = renderer.Attributes;
+		attributes.Set( AmbientAttribute, new Vector4( (Vector3)ambient, 1 ) );
+		attributes.Set( Light0Attribute, (Vector3)direct );
+		attributes.Set( ToLight0Attribute, (Vector3)light.ToDirect );
+		attributes.Set( Light1Attribute, (Vector3)indirect );
+		attributes.Set( ToLight1Attribute, (Vector3)light.ToIndirect );
+		attributes.Set( ReflectionAttribute, (Vector3)reflection );
+	}
+
+	static System.Numerics.Vector3 Saturate( System.Numerics.Vector3 v ) => System.Numerics.Vector3.Clamp( v, System.Numerics.Vector3.Zero, System.Numerics.Vector3.One );
 
 	/// <summary>
 	/// A map's lightmap sampler, global lighting and object tags by path, kept per map once built.

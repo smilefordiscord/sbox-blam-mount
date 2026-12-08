@@ -131,6 +131,14 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	// IPreRenderSubscriber is what gets OnPreRender called (see MirrorReflections).
 	protected override void OnPreRender()
 	{
+		// A Halo 2 map lights the CE models on it itself (Halo2.MovingObjectLights), so they're left to it, not released: that would take away its lighting.
+		if ( IsHalo2Map( Scene ) )
+		{
+			_tracked.Clear();
+			_level = null;
+			return;
+		}
+
 		var map = MapOf( Scene );
 		var level = _level = LevelOf( map );
 
@@ -560,6 +568,27 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		public string Map;
 		public GameObject Marker;
 		public double CheckedAt = double.MinValue;
+		public GameObject Halo2Marker;
+		public double Halo2CheckedAt = double.MinValue;
+	}
+
+	// Whether the scene shows a Halo 2 map (its marker, see Halo2.SceneUpkeep), looked for again every couple of seconds while it has none.
+	static bool IsHalo2Map( Scene scene )
+	{
+		if ( !scene.IsValid() )
+			return false;
+
+		var entry = SceneMaps.GetOrCreateValue( scene );
+		if ( entry.Halo2Marker.IsValid() && entry.Halo2Marker.Active )
+			return true;
+
+		var now = RealTime.Now;
+		if ( now - entry.Halo2CheckedAt < 2 )
+			return false;
+
+		entry.Halo2CheckedAt = now;
+		entry.Halo2Marker = scene.FindAllWithTag( Halo2.SceneUpkeep.MapTag ).FirstOrDefault( g => g.Active );
+		return entry.Halo2Marker is not null;
 	}
 
 	/// <summary>
