@@ -262,7 +262,10 @@ VS
 {
 	#include "common/vertex.hlsl"
 
+	// Only water's vertices differ in depth passes, so every other material's depth and forward positions come from one compile and match exactly (cut-outs test EQUAL in forward).
+	#if HALO3_WATER
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
+	#endif
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -320,6 +323,20 @@ VS
 
 PS
 {
+	// Opaque cut-outs shade in forward only where the depth prepass kept them (EQUAL, no write, no clip), so overlapping foliage keeps early depth instead of running the lit shader per layer; alpha to coverage is off as both passes output alpha 1.
+	#if !HALO3_TRANSPARENT
+		#define BLEND_MODE_ALREADY_SET 1
+		#if S_ALPHA_TEST && !S_MODE_DEPTH
+			#define DEPTH_STATE_ALREADY_SET 1
+			#define H3_FORWARD_EQUAL 1
+			RenderState( DepthEnable, true );
+			RenderState( DepthFunc, EQUAL );
+			RenderState( DepthWriteEnable, false );
+		#endif
+	#endif
+	#ifndef H3_FORWARD_EQUAL
+		#define H3_FORWARD_EQUAL 0
+	#endif
 	#include "common/pixel.hlsl"
 
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
@@ -2191,7 +2208,7 @@ PS
 				return H3Water( i, uv, tangentWs, binormalWs, vertexNormal, viewWs, fogExtinction, fogInscatter );
 			#endif
 
-			#if S_ALPHA_TEST
+			#if S_ALPHA_TEST && !H3_FORWARD_EQUAL
 				H3AlphaClip( i, uv );
 			#endif
 
