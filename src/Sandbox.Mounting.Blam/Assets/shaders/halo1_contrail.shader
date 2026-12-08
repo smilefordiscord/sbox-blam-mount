@@ -128,10 +128,6 @@ PS
 		RenderState( BlendOp, ADD );
 	#endif
 
-	#if S_BLEND_MODE == 0 || S_BLEND_MODE == 3 || S_BLEND_MODE == 7
-		BoolAttribute( bWantsFBCopyTexture, true );
-	#endif
-
 	// Along the trail the texture repeats; across it, it doesn't.
 	SamplerState g_sContrail < Filter( Bilinear ); AddressU( WRAP ); AddressV( CLAMP ); >;
 	SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;

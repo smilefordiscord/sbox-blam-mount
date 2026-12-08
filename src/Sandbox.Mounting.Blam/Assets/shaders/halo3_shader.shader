@@ -3,7 +3,7 @@
 //
 // MCC draws an opaque material in two passes: an albedo pass into a G-buffer, then a lighting entry point (static_per_pixel for lightmapped BSP surfaces, static_per_vertex, static_sh / static_prt_* for objects) reading it back. Here both happen in one pass: albedo, normal and lighting inline.
 //
-// Each render method category is a mode number the mount sets from the tag's chosen option (Halo3/Halo3Materials.cs), so one shader covers the option combinations: g_flAlbedoMode, g_flBumpMode, g_flSpecularMaskMode, g_flMaterialModel, g_flEnvMode, g_flSelfIllumMode, g_flParallaxMode. Only what changes pipeline state is a variant: halo3_shader_transparent.shader (HALO3_TRANSPARENT, the blend's pipeline as F_BLEND_MODE, the blend itself as g_flBlendMode, see H3_SHARED_BLEND) and halo3_terrain.shader (HALO3_TERRAIN, up to four materials by blend map), both made by tools/compile-shaders.ps1.
+// Each render method category is a mode number the mount sets from the tag's chosen option (Halo3/Halo3Materials.cs), so one shader covers the option combinations: g_flAlbedoMode, g_flBumpMode, g_flSpecularMaskMode, g_flMaterialModel, g_flEnvMode, g_flSelfIllumMode, g_flParallaxMode. Only what changes pipeline state is a variant: halo3_shader_transparent.shader (HALO3_TRANSPARENT, the blend's pipeline as F_BLEND_MODE, the blend itself as g_flBlendMode, see H3_SHARED_BLEND) and halo3_terrain.shader (HALO3_TERRAIN, up to four materials by blend map), both made by tools/write-shader-variants.ps1.
 //
 // Static lighting (g_flLightingMode): 1 the BSP's L1 SH lightmap (two DXT5 texture arrays, bindless, with the Lbsp's five decode scales), 2 L1 SH per vertex (Halo3Vertex.Sh0..Sh3), 3 an L2 SH probe per object (render attributes Halo3ProbeSh0..8; a neutral ambient until set), 0 a neutral ambient. Lighting is linear HDR radiance; the result goes through exposure and a tone curve to land near MCC's frame (see FinishColor).
 //
@@ -594,7 +594,6 @@ PS
 
 		// Water's refraction reads the frame behind from a copy (as MCC's water reads scene_ldr_texture).
 		#if HALO3_WATER
-		BoolAttribute( bWantsFBCopyTexture, true );
 		Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 		#endif
 

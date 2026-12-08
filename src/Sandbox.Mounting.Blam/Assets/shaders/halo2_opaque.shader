@@ -54,7 +54,7 @@ MODES
 
 COMMON
 {
-	// halo2_opaque_camo.shader (tools/compile-shaders.ps1) defines this: a camouflaged object's model, drawn with the
+	// halo2_opaque_camo.shader (tools/write-shader-variants.ps1) defines this: a camouflaged object's model, drawn with the
 	// translucent things after the frame buffer copy (see HaloCamouflage).
 	#ifndef HALO2_OPAQUE_CAMO
 	#define HALO2_OPAQUE_CAMO 0

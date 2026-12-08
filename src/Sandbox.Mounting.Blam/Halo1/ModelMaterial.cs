@@ -12,7 +12,7 @@ static class ModelMaterial
 	public const string ShaderPath = "shaders/halo1_model.shader";
 
 	/// <summary>
-	/// The camouflaged variant of the model shader, generated at build time (see tools/compile-shaders.ps1).
+	/// The camouflaged variant of the model shader, generated at build time (see tools/write-shader-variants.ps1).
 	/// </summary>
 	public const string CamouflagedShaderPath = "shaders/halo1_model_camo.shader";
 

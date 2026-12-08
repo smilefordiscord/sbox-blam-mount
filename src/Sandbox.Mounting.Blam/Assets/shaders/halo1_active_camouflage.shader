@@ -88,7 +88,6 @@ PS
 	RenderState( BlendOp, ADD );
 	RenderState( DepthWriteEnable, true );
 	RenderState( DepthFunc, GREATER_EQUAL );
-	BoolAttribute( bWantsFBCopyTexture, true );
 
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 

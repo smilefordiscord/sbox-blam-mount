@@ -454,9 +454,6 @@ PS
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	#if S_BLEND_MODE == 0 && S_WEATHER
-		BoolAttribute( bWantsFBCopyTexture, true );
-	#endif
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 
 	// The frame as drawn just before the weather (PlanarFogFrame grabs it), planar fog and water included: s&box's copy is from before every translucent thing, and rain blended against a frame without c10's mist came out far too faint over it.

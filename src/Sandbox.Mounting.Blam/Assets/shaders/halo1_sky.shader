@@ -67,7 +67,6 @@ PS
 	RenderState( DepthWriteEnable, false );
 	RenderState( DepthEnable, true );
 	RenderState( DepthFunc, GREATER_EQUAL );
-	BoolAttribute( sky, true );
 
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 

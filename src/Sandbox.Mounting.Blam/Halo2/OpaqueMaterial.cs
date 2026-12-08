@@ -33,7 +33,7 @@ static class OpaqueMaterial
 {
 	public const string ShaderPath = "shaders/halo2_opaque.shader";
 
-	/// <summary>The camouflaged variant (halo2_opaque.shader with HALO2_OPAQUE_CAMO, made by tools/compile-shaders.ps1).</summary>
+	/// <summary>The camouflaged variant (halo2_opaque.shader with HALO2_OPAQUE_CAMO, made by tools/write-shader-variants.ps1).</summary>
 	public const string CamoShaderPath = "shaders/halo2_opaque_camo.shader";
 
 	// halo2_opaque's per-material parameters (its camo variant's too: the same file), read from its H2Param and H2Texture defines and reached by g_flHalo2Params.

@@ -106,7 +106,6 @@ PS
 		RenderState( DstBlendAlpha, ONE );
 	#else
 		RenderState( BlendEnable, false );
-		BoolAttribute( bWantsFBCopyTexture, true );
 	#endif
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
