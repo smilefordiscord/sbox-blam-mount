@@ -473,6 +473,9 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 			draw.SetVisible( renderer.IsValid() && renderer.Active && (reasons & ~RenderCulling.Reason.CustomDrawn) == 0 );
 	}
 
+	// The custom draw standing in for a renderer hidden as CustomDrawn, or null while the renderer draws itself.
+	public IVisibleDraw CustomDrawOf( ModelRenderer renderer ) => _customDraws.GetValueOrDefault( renderer );
+
 	void SyncCustomDraw( ModelRenderer renderer, IVisibleGeometry geometry )
 	{
 		if ( !renderer.IsValid() )
