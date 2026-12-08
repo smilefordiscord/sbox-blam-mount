@@ -32,7 +32,7 @@ public enum PhysicsModelShapeKind
 // One convex piece of a rigid body or phantom, in its node's space (world units).
 // A sphere has Center and Radius, a pill Bottom, Top and Radius, a box Center, Rotation and HalfExtents, a hull or triangle Points.
 // ConvexRadius is the shell Havok keeps around a box, hull or triangle.
-// Material is the global material name; PhantomType indexes the phantom types, -1 for a solid shape.
+// Material is the global material name; PhantomType indexes the phantom types (its material's), -1 for a solid shape.
 public sealed record PhysicsModelShape( PhysicsModelShapeKind Kind, string Name, string Material, float Friction, float Restitution, int PhantomType,
 	Vector3 Center, Quaternion Rotation, Vector3 HalfExtents, float Radius, Vector3 Bottom, Vector3 Top, IReadOnlyList<Vector3> Points, float ConvexRadius );
 
@@ -104,6 +104,7 @@ public sealed class PhysicsModelTag
 	public IReadOnlyList<PhysicsModelBody> RigidBodies { get; }
 	public IReadOnlyList<PhysicsModelConstraint> Constraints { get; }
 	public IReadOnlyList<PhysicsModelPhantom> Phantoms { get; }
+	public IReadOnlyList<PhantomType> PhantomTypes { get; }
 
 	// Shapes Halo has but the reader doesn't (none in the multiplayer maps' crates).
 	public int Unsupported { get; private set; }
@@ -147,6 +148,9 @@ public sealed class PhysicsModelTag
 			Shape( (ShapeType)data.I16( p + 0x18 ), data.I16( p + 0x1A ) ) ) ).ToList();
 
 		Constraints = ReadConstraints();
+
+		PhantomTypes = data.Elements( a + 0x28, PhantomType.Size ).Select( t => PhantomType.FromTag( data.U32( t ), false, _cache.GetString( data.U32( t + 0x8 ) ),
+			_cache.GetString( data.U32( t + 0xC ) ), Enumerable.Range( 0, 10 ).Select( k => data.F32( t + 0x18 + (uint)(k * 4) ) ).ToArray() ) ).ToList();
 	}
 
 	public static bool IsPhysicsModel( TagEntry tag ) => tag is { Address: not 0 } && tag.Class == Class;
@@ -319,9 +323,10 @@ public sealed class PhysicsModelTag
 	{
 		var material = _data.I16( shape + 0x4 );
 		var (name, materialPhantom) = material >= 0 && material < _materials.Count ? _materials[material] : ("", -1);
+		// The material names the phantom type; the shape's own byte at 0x1E is the index of the phantom it is (Coagulation's powerhaus: its "power_out" phantom 0 is of type 1, direction_out).
 		var phantom = (sbyte)_data.U8( shape + 0x1E );
 		return new PhysicsModelShape( PhysicsModelShapeKind.Sphere, _cache.GetString( _data.U32( shape ) ) ?? "", name, _data.F32( shape + 0xC ), _data.F32( shape + 0x10 ),
-			phantom >= 0 ? phantom : materialPhantom, default, Quaternion.Identity, default, 0, default, default, [], 0 );
+			materialPhantom >= 0 ? materialPhantom : phantom, default, Quaternion.Identity, default, 0, default, default, [], 0 );
 	}
 
 	// The address of a block's element, 0 if out of range.

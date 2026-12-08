@@ -8,7 +8,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 // What a Halo 3 scene needs every frame on top of its saved objects: its post-processing (Halo3PostFx, from the camera fx) and its weather (Halo3Weather), both picked by the cluster the camera is in.
 // Mount component types can't be saved in a mounted scene, so the loader leaves a marker object (Mark) and Watch adds this to each live scene that has one, on a hidden object that isn't saved, as Halo2/SceneUpkeep does.
-sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber, IUpdateSubscriber
+sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber, IUpdateSubscriber, IFixedUpdateSubscriber
 {
 	// The marker the scene loader leaves, named after the map.
 	public const string MarkerTag = "halo3_screen_effects";
@@ -250,6 +250,25 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			return false;
 		GameObject.Destroy();
 		return true;
+	}
+
+	// The map's man cannons and gravity lifts (PhantomVolumes), in step with physics; the map is looked up again every PhantomMapInterval steps until found.
+	readonly PhantomVolumes _phantoms = new();
+	CacheFile _phantomCache;
+	int _phantomSteps;
+	const int PhantomMapInterval = 50;
+
+	// IFixedUpdateSubscriber is what gets OnFixedUpdate called.
+	protected override void OnFixedUpdate()
+	{
+		if ( Scene.IsEditor || LeaveWithMarker() )
+			return;
+		if ( (_phantomCache ??= _cache) is null && _phantomSteps++ % PhantomMapInterval == 0 )
+			_phantomCache = FindMap()?.Cache;
+		if ( _phantomCache is not { } cache || cache.File.IsDisposed )
+			return;
+		_phantoms.Keep( Scene, cache.Name, () => Halo3ObjectPhantoms.Build( cache ) );
+		_phantoms.Step( Scene, Halo3Mount.WorldScale );
 	}
 
 	// A dedicated server draws nothing, so OnPreRender never runs there; it still keeps the script clock its clients go by.

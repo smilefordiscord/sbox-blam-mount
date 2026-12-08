@@ -31,7 +31,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// <see cref="Watch"/> looks for live scenes with a map marker (<see cref="MapTag"/>), a sky layer or a probe marker (<see cref="ProbeTag"/>) and adds this
 /// to each on a hidden object that isn't saved.</para>
 /// </remarks>
-sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber
+sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber, IFixedUpdateSubscriber
 {
 	/// <summary>
 	/// The marker object the open water's reflection cube is rendered from.
@@ -123,6 +123,12 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	readonly FlareVisibility _flareVisibility = new();
 	readonly MovingObjectLights _objectLights = new();
 	readonly ObjectLightProbes _lightProbes = new();
+
+	// The map's lifts and jump pads (PhantomVolumes), for the map MapOf finds, looked up again every PhantomMapInterval physics steps as a game can swap maps: a dedicated server never renders, so FollowMap's _map isn't set there.
+	readonly PhantomVolumes _phantoms = new();
+	string _phantomMap;
+	int _phantomSteps;
+	const int PhantomMapInterval = 50;
 
 	// Leaves the map's marker in the scene being built.
 	public static void Mark( string mapPath )
@@ -250,6 +256,19 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		}
 
 		return _weather;
+	}
+
+	// IFixedUpdateSubscriber is what gets OnFixedUpdate called; the lifts push things in step with physics.
+	protected override void OnFixedUpdate()
+	{
+		if ( Scene.IsEditor )
+			return;
+		if ( _phantomMap is null || _phantomSteps++ % PhantomMapInterval == 0 )
+			_phantomMap = _map ?? MapOf( Scene );
+		if ( _phantomMap is null )
+			return;
+		_phantoms.Keep( Scene, _phantomMap, () => Halo2Mount.Current?.GetMap( _phantomMap ) is { } cache ? ObjectPhantoms.Build( cache ) : null );
+		_phantoms.Step( Scene, Halo2Mount.WorldScale );
 	}
 
 	// IPreRenderSubscriber is what gets OnPreRender called; mount components declare it themselves.

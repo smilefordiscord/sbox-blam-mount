@@ -3,6 +3,10 @@ using System.Linq;
 
 namespace Blam.Halo3.Tags;
 
+// Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
+using Quaternion = System.Numerics.Quaternion;
+using Vector3 = System.Numerics.Vector3;
+
 // How Havok moves a rigid body (phmo rigid body +0x1A): the first four simulate, keyframed bodies follow animation, fixed ones never move.
 public enum PhysicsMotion
 {
@@ -20,14 +24,45 @@ public sealed record PhysicsRigidBody( int Node, int Region, int Permutation, Ph
 	public bool Simulated => Motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed);
 }
 
-// A physics model (phmo): the object's mass (+0x4) and its rigid bodies (+0x58, 0xC0 each).
+public enum PhysicsPhantomShapeKind
+{
+	Sphere,
+	Pill,
+	Box,
+	Hull,
+}
+
+// A phantom's shape in its node's space (world units) and the phantom type it applies: a sphere has Center and Radius, a pill Bottom, Top and Radius,
+// a box Center, Rotation and HalfExtents, a hull Points; Radius is the shell Havok keeps around a box or hull.
+public sealed record PhysicsPhantom( int Index, int Node, PhysicsPhantomShapeKind Kind, int PhantomType, Vector3 Center, Quaternion Rotation, Vector3 HalfExtents,
+	float Radius, Vector3 Bottom, Vector3 Top, IReadOnlyList<Vector3> Points );
+
+// A physics model (phmo): the object's mass (+0x4), its rigid bodies (+0x58, 0xC0 each), and its phantoms (+0x18C, 0x58 each) with their types (+0x34).
+// A phantom holds one sphere, pill, box or polyhedron, whose material names its phantom type.
+// Polyhedra keep their vertices four at a time (x, y and z rows) in the four vectors block, one polyhedron after another; lists keep their children in the list shapes block the same way.
 public sealed class PhysicsModelTag
 {
 	public static readonly TagClass Class = new( "phmo" );
 
+	enum ShapeType
+	{
+		Sphere = 0,
+		Pill = 1,
+		Box = 2,
+		Polyhedron = 4,
+		Phantom = 6,
+		List = 14,
+		Mopp = 15,
+	}
+
 	public TagEntry Tag { get; }
 	public float Mass { get; }
 	public IReadOnlyList<PhysicsRigidBody> RigidBodies { get; }
+	public IReadOnlyList<PhantomType> PhantomTypes { get; }
+	public IReadOnlyList<PhysicsPhantom> Phantoms { get; }
+
+	// The physics model's node names (+0x138), which name render model nodes.
+	public IReadOnlyList<string> Nodes { get; }
 
 	// True when Halo simulates any of its bodies: a crate that falls and can be pushed around.
 	public bool Simulated => RigidBodies.Any( b => b.Simulated );
@@ -39,6 +74,101 @@ public sealed class PhysicsModelTag
 		Mass = data.F32( 4 );
 		RigidBodies = data.Block( 0x58, 0xC0 ).Select( b => new PhysicsRigidBody(
 			b.I16( 0 ), b.I16( 2 ), b.I16( 4 ), (PhysicsMotion)b.U16( 0x1A ), b.F32( 0x60 ), b.F32( 0x24 ), b.F32( 0x28 ) ) ).ToList();
+
+		PhantomTypes = data.Block( 0x34, PhantomType.Size ).Select( t => PhantomType.FromTag( t.U32( 0 ), true, t.StringId( 0x8 ), t.StringId( 0xC ),
+			Enumerable.Range( 0, 10 ).Select( k => t.F32( 0x18 + k * 4 ) ).ToArray() ) ).ToList();
+		Phantoms = PhantomTypes.Count == 0 ? [] : ReadPhantoms( data );
+		Nodes = data.Block( 0x138, 0xC ).Select( n => n.StringId( 0 ) ?? "" ).ToList();
+	}
+
+	List<PhysicsPhantom> ReadPhantoms( TagView data )
+	{
+		// The node of the rigid body whose shapes hold each phantom.
+		var listStarts = Starts( data.Block( 0xDC, 0x60 ), 0x38 );
+		var listShapes = data.Block( 0xE8, 0x20 );
+		var nodeOf = new Dictionary<int, int>();
+		void Walk( ShapeType type, int index, int node, int depth )
+		{
+			if ( index < 0 || depth > 8 )
+				return;
+			switch ( type )
+			{
+				case ShapeType.Phantom:
+					nodeOf.TryAdd( index, node );
+					return;
+				case ShapeType.List when data.Element( 0xDC, 0x60, index ) is { IsNull: false } list:
+					for ( var i = 0; i < list.I32( 0x38 ) && listStarts[index] + i < listShapes.Count; i++ )
+						Walk( (ShapeType)listShapes[listStarts[index] + i].I16( 0 ), listShapes[listStarts[index] + i].I16( 2 ), node, depth + 1 );
+					return;
+				case ShapeType.Mopp when data.Element( 0xF4, 0x40, index ) is { IsNull: false } mopp:
+					Walk( (ShapeType)mopp.I16( 0x28 ), mopp.I16( 0x2A ), node, depth + 1 );
+					return;
+			}
+		}
+		foreach ( var body in data.Block( 0x58, 0xC0 ) )
+			Walk( (ShapeType)body.I16( 0x58 ), body.I16( 0x5A ), System.Math.Max( (int)body.I16( 0 ), 0 ), 0 );
+
+		// The shape's material (+0x4) names its phantom type (+0x8 in the material); the shape's byte at 0x1E is the index of the phantom it is (Guardian's lift: phantom 0, the top, is of type 1, "out").
+		var materials = data.Block( 0x64, 0xC );
+		int PhantomTypeOf( TagView shape ) => shape.I16( 0x4 ) is var m && m >= 0 && m < materials.Count && materials[m].I16( 0x8 ) is var t && t >= 0 ? t : shape.I8( 0x1E );
+
+		var fourStarts = Starts( data.Block( 0xAC, 0xA0 ), 0x78 );
+		var fourVectors = data.Block( 0xB8, 0x30 );
+		var phantoms = new List<PhysicsPhantom>();
+		var p = 0;
+		foreach ( var phantom in data.Block( 0x18C, 0x58 ) )
+		{
+			var index = p++;
+			var shapeIndex = phantom.I16( 0x22 );
+			var node = nodeOf.GetValueOrDefault( index );
+			PhysicsPhantom Common( TagView shape, PhysicsPhantomShapeKind kind ) => new( index, node, kind, PhantomTypeOf( shape ), default, Quaternion.Identity, default,
+				shape.F32( 0x40 ), default, default, [] );
+
+			switch ( (ShapeType)phantom.I16( 0x20 ) )
+			{
+				case ShapeType.Sphere when data.Element( 0x70, 0xA0, shapeIndex ) is { IsNull: false } s:
+					phantoms.Add( Common( s, PhysicsPhantomShapeKind.Sphere ) with { Center = s.Vec3( 0x90 ) } );
+					break;
+				case ShapeType.Pill when data.Element( 0x88, 0x70, shapeIndex ) is { IsNull: false } s:
+					phantoms.Add( Common( s, PhysicsPhantomShapeKind.Pill ) with { Bottom = s.Vec3( 0x50 ), Top = s.Vec3( 0x60 ) } );
+					break;
+				case ShapeType.Box when data.Element( 0x94, 0xE0, shapeIndex ) is { IsNull: false } s:
+					// The rotation's rows are the box's axes, as Havok's transform keeps its columns.
+					var (i, j, k) = (s.Vec3( 0xA0 ), s.Vec3( 0xB0 ), s.Vec3( 0xC0 ));
+					var basis = new System.Numerics.Matrix4x4( i.X, i.Y, i.Z, 0, j.X, j.Y, j.Z, 0, k.X, k.Y, k.Z, 0, 0, 0, 0, 1 );
+					phantoms.Add( Common( s, PhysicsPhantomShapeKind.Box ) with
+					{
+						HalfExtents = s.Vec3( 0x50 ),
+						Rotation = Quaternion.Normalize( Quaternion.CreateFromRotationMatrix( basis ) ),
+						Center = s.Vec3( 0xD0 ),
+					} );
+					break;
+				case ShapeType.Polyhedron when data.Element( 0xAC, 0xA0, shapeIndex ) is { IsNull: false } s:
+					var points = new List<Vector3>();
+					var vertices = System.Math.Min( s.I32( 0x80 ), s.I32( 0x78 ) * 4 );
+					for ( var v = 0; v < vertices && fourStarts[shapeIndex] + v / 4 < fourVectors.Count; v++ )
+					{
+						var group = fourVectors[fourStarts[shapeIndex] + v / 4];
+						points.Add( new Vector3( group.F32( v % 4 * 4 ), group.F32( 0x10 + v % 4 * 4 ), group.F32( 0x20 + v % 4 * 4 ) ) );
+					}
+					phantoms.Add( Common( s, PhysicsPhantomShapeKind.Hull ) with { Points = points } );
+					break;
+			}
+		}
+		return phantoms;
+	}
+
+	// Where each element's run starts in a shared block, given the field holding its length.
+	static int[] Starts( IReadOnlyList<TagView> elements, int countField )
+	{
+		var starts = new int[elements.Count];
+		var next = 0;
+		for ( var i = 0; i < elements.Count; i++ )
+		{
+			starts[i] = next;
+			next += System.Math.Max( elements[i].I32( countField ), 0 );
+		}
+		return starts;
 	}
 
 	public static PhysicsModelTag For( TagEntry tag ) => tag is { Address: not 0 } && tag.Is( Class ) ? new PhysicsModelTag( tag ) : null;
