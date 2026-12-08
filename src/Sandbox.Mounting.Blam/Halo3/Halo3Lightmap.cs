@@ -101,7 +101,7 @@ sealed class Halo3Lightmap
 	// Back to the neutral ambient.
 	public static void ClearProbe( RenderAttributes attributes ) => attributes?.Set( "Halo3HasProbe", 0f );
 
-	// Gives a renderer's dynamic environment_mapping materials a baked cube map (halo3_shader's Halo3EnvMap, or Halo3EnvMapCube for a real cube under Borealis): what a placed object reflects.
+	// Gives a renderer's dynamic environment_mapping materials a baked cube map (halo3_shader reads it by its bindless index, Halo3EnvMapIndex; the texture attribute keeps it loaded): what a placed object reflects.
 	public static void SetCubemap( RenderAttributes attributes, Halo3Cubemap cubemap )
 	{
 		if ( attributes is null || cubemap is null )
@@ -111,6 +111,7 @@ sealed class Halo3Lightmap
 			return;
 		var cube = Halo3Materials.IsCube( cubemap.Bitmap, cubemap.Index );
 		attributes.Set( cube ? "Halo3EnvMapCube" : "Halo3EnvMap", loaded );
+		attributes.Set( "Halo3EnvMapIndex", (float)loaded.Index );
 		attributes.Set( "Halo3EnvMapIsCube", cube ? 1f : 0f );
 		attributes.Set( "Halo3EnvMapSrgb", ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
 		attributes.Set( "Halo3HasEnvMap", 1f );
@@ -272,23 +273,31 @@ sealed class Halo3ObjectLighting
 	// A placement's tag: its kind and index in the scenario.
 	public static string PlacementTag( ScenarioPlacement placement ) => $"{PlacementTagPrefix}{(int)placement.Kind}_{placement.Index}";
 
-	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, object> Lit = new();
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, Halo3ObjectRecords> Lit = new();
 
-	// Lights a live scene's placed objects (once per scene): each renderer under an object tagged by Light gets its placement's probe.
+	// Lights a live scene's placed objects (once per scene): each renderer under an object tagged by Light gets its placement's probe, in its record (Halo3ObjectRecords) or else its attributes.
 	public static void ApplyOnce( Scene scene, CacheFile cache )
 	{
 		if ( scene is null || cache is null || Lit.TryGetValue( scene, out _ ) )
 			return;
-		Lit.Add( scene, null );
+		var records = new Halo3ObjectRecords();
+		Lit.Add( scene, records );
 
-		// Every renderer takes the scene's exposure and fog (shared models' materials may carry another map's).
+		// Every renderer takes the scene's exposure and fog (shared models' materials may carry another map's): the values on the scene, the switch in its record.
+		Halo3Materials.SetSceneLook( scene.RenderAttributes, cache, on: false );
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
-			Halo3Materials.SetSceneLook( renderer.Attributes, cache );
+		{
+			if ( !records.Add( renderer ) )
+				Halo3Materials.SetSceneLook( renderer.Attributes, cache );
+		}
 
 		var scenario = new ScenarioTag( cache.Scenario );
 		var plan = new ScenarioPlan( scenario, ScenarioObjectsBuilder.ShownBspMask( scenario ) );
 		if ( For( plan ) is not { } lighting )
+		{
+			records.Commit( scene );
 			return;
+		}
 
 		var placements = new Dictionary<string, PlannedObject>();
 		foreach ( var planned in plan.Objects )
@@ -299,19 +308,28 @@ sealed class Halo3ObjectLighting
 			var tag = TagOf( renderer.GameObject ) ?? TagOf( renderer.GameObject?.Parent );
 			if ( tag is not null && placements.TryGetValue( tag, out var planned ) )
 			{
+				if ( records.Has( renderer ) )
+				{
+					records.Light( renderer, lighting.ProbeFor( planned.Placement ), lighting.CubemapFor( planned.Placement.Position ) );
+					continue;
+				}
 				Halo3Lightmap.SetProbe( renderer.Attributes, lighting.ProbeFor( planned.Placement ) );
 				Halo3Lightmap.SetCubemap( renderer.Attributes, lighting.CubemapFor( planned.Placement.Position ) );
 			}
 		}
 
 		// Change colours, from the objects that carry a placement's tag (their attached objects with them).
+		var tagged = new List<(GameObject Go, string Tag)>();
 		foreach ( var go in scene.GetAllObjects( true ) )
 		{
-			if ( TagOf( go ) is { } tag && placements.TryGetValue( tag, out var planned ) && planned.Object is not null )
+			if ( TagOf( go ) is not { } tag )
+				continue;
+			tagged.Add( (go, tag) );
+			if ( placements.TryGetValue( tag, out var planned ) && planned.Object is not null )
 			{
 				try
 				{
-					ScenarioObjectsBuilder.ApplyChangeColors( go, planned );
+					ScenarioObjectsBuilder.ApplyChangeColors( go, planned, records );
 				}
 				catch ( Exception e )
 				{
@@ -319,6 +337,12 @@ sealed class Halo3ObjectLighting
 				}
 			}
 		}
+
+		// The placement tags are read only here: Borealis groups resident meshes by their tag sets and keeps at most 32 groups, so an object's own tag left all but the first 31 objects off its resident list.
+		foreach ( var (go, tag) in tagged )
+			go.Tags.Remove( tag );
+
+		records.Commit( scene );
 
 		try
 		{
@@ -328,6 +352,13 @@ sealed class Halo3ObjectLighting
 		{
 			Halo3Mount.Current?.Logger.Warning( e, $"{cache.Name}: couldn't build the light probe volume: {e.Message}" );
 		}
+	}
+
+	// Keeps a live scene's recorded renderers without render attributes (one enabled again gets an empty set).
+	public static void Keep( Scene scene )
+	{
+		if ( scene is not null && Lit.TryGetValue( scene, out var records ) )
+			records.DropEmptyAttributes();
 	}
 
 	static string TagOf( GameObject go ) => go?.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( PlacementTagPrefix, StringComparison.Ordinal ) );

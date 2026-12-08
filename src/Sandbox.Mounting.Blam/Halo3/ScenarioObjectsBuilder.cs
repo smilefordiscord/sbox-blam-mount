@@ -170,11 +170,12 @@ static class ScenarioObjectsBuilder
 	static string VariantName( ObjectModel hlmt, string variant ) => hlmt?.FindVariant( variant )?.Name ?? variant;
 
 	// Change colours: the placement's where it sets them, else the object's for its variant (a Spartan's olive, a crate's paint, the flag's white), on the object and the objects attached to it. Renderer attributes aren't saved with a mounted scene, so Halo3ObjectLighting.ApplyOnce calls this on the live scene.
-	internal static void ApplyChangeColors( GameObject go, PlannedObject planned )
+	// records: where a renderer with a record (Halo3ObjectRecords) keeps them instead of its attributes.
+	internal static void ApplyChangeColors( GameObject go, PlannedObject planned, Halo3ObjectRecords records = null )
 	{
 		var placement = planned.Placement;
 		var variant = placement.Variant ?? planned.Object.DefaultVariant;
-		SetChangeColors( go, planned.Object.InitialChangeColors( VariantName( planned.Model, variant ), placement.Position, placement.ActiveChangeColors, placement.ChangeColors ) );
+		SetChangeColors( go, planned.Object.InitialChangeColors( VariantName( planned.Model, variant ), placement.Position, placement.ActiveChangeColors, placement.ChangeColors ), records );
 
 		var attachedChildren = go.Children.Where( c => c.Tags.Has( "attached" ) ).ToList();
 		var next = 0;
@@ -187,22 +188,27 @@ static class ScenarioObjectsBuilder
 				continue;
 			next = index + 1;
 			var childTag = new ObjectTag( attached.Object );
-			SetChangeColors( attachedChildren[index], childTag.InitialChangeColors( VariantName( childTag.Model is null ? null : new ObjectModel( childTag.Model ), attached.Variant ?? childTag.DefaultVariant ), attached.Frame.Position ) );
+			SetChangeColors( attachedChildren[index], childTag.InitialChangeColors( VariantName( childTag.Model is null ? null : new ObjectModel( childTag.Model ), attached.Variant ?? childTag.DefaultVariant ), attached.Frame.Position ), records );
 		}
 	}
 
 	// Colours neither the placement nor the object gives stay white, the shader's neutral. Halo's colours are gamma; halo3_shader works in linear.
-	static void SetChangeColors( GameObject go, System.Numerics.Vector3?[] colors )
+	static void SetChangeColors( GameObject go, System.Numerics.Vector3?[] colors, Halo3ObjectRecords records )
 	{
 		if ( colors.All( c => c is null ) )
 			return;
+		var linear = new Vector4[4];
+		for ( var k = 0; k < 4; k++ )
+		{
+			var c = k < colors.Length && colors[k] is { } given ? given : System.Numerics.Vector3.One;
+			linear[k] = new Vector4( SrgbToLinear( c.X ), SrgbToLinear( c.Y ), SrgbToLinear( c.Z ), 1 );
+		}
 		foreach ( var renderer in go.GetComponents<ModelRenderer>() )
 		{
+			if ( records?.SetChangeColors( renderer, linear ) == true )
+				continue;
 			for ( var k = 0; k < 4; k++ )
-			{
-				var c = k < colors.Length && colors[k] is { } given ? given : System.Numerics.Vector3.One;
-				renderer.Attributes.Set( $"Halo3ChangeColor{k}", new Vector4( SrgbToLinear( c.X ), SrgbToLinear( c.Y ), SrgbToLinear( c.Z ), 1 ) );
-			}
+				renderer.Attributes.Set( $"Halo3ChangeColor{k}", linear[k] );
 			renderer.Attributes.Set( "Halo3HasChangeColors", 1f );
 		}
 	}
