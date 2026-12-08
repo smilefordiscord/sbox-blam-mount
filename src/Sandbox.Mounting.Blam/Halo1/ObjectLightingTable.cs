@@ -188,10 +188,12 @@ static class ObjectLightingTable
 			return;
 		}
 
-		var textures = volume.Images.Select( image => Texture.Create( volume.AtlasWidth, volume.AtlasHeight, ImageFormat.RGBA8888 )
-			.WithData( image )
-			.WithStaticUsage()
-			.Finish() ).ToArray();
+		var textures = Borealis.Active
+			? volume.Images.Select( image => CreateVolumeTexture( volume, image ) ).ToArray()
+			: volume.Images.Select( image => Texture.Create( volume.AtlasWidth, volume.AtlasHeight, ImageFormat.RGBA8888 )
+				.WithData( image )
+				.WithStaticUsage()
+				.Finish() ).ToArray();
 
 		lock ( _lock )
 		{
@@ -315,6 +317,29 @@ static class ObjectLightingTable
 			Set( material );
 	}
 
+	// Unpacks a tiled 2D slice atlas into a slice-major 3D buffer for Texture3D upload under Borealis.
+	static Texture CreateVolumeTexture( ObjectLightVolume volume, byte[] atlas )
+	{
+		var rowBytes = volume.SizeX * 4;
+		var linear = new byte[volume.SizeX * volume.SizeY * volume.SizeZ * 4];
+		for ( var z = 0; z < volume.SizeZ; z++ )
+		{
+			var tileX = (z % volume.TilesX) * volume.SizeX;
+			var tileY = (z / volume.TilesX) * volume.SizeY;
+			for ( var y = 0; y < volume.SizeY; y++ )
+			{
+				var src = ((tileY + y) * volume.AtlasWidth + tileX) * 4;
+				var dst = (z * volume.SizeY + y) * rowBytes;
+				Buffer.BlockCopy( atlas, src, linear, dst, rowBytes );
+			}
+		}
+
+		return Texture.CreateVolume( volume.SizeX, volume.SizeY, volume.SizeZ, ImageFormat.RGBA8888 )
+			.WithData( linear )
+			.WithStaticUsage()
+			.Finish();
+	}
+
 	static void Set( Material material )
 	{
 		material.Set( "g_tObjectTable", _texture ?? MaterialTextures.Transparent );
@@ -327,8 +352,18 @@ static class ObjectLightingTable
 		material.Set( "g_vDefaultReflectionTint", (Vector3)_fallback.Reflection );
 
 		material.Set( "g_flHaloLightVolume", _volume is null ? 0f : 1f );
-		for ( var i = 0; i < 4; i++ )
-			material.Set( $"g_tHaloLightVolume{i}", _volume?[i] ?? MaterialTextures.Transparent );
+		if ( Borealis.Active && _volume is not null )
+		{
+			material.Set( "g_vHaloLightVolume3D", new Vector4( _volume[0].Index, _volume[1].Index, _volume[2].Index, _volume[3].Index ) );
+			for ( var i = 0; i < 4; i++ )
+				material.Set( $"g_tHaloLightVolume{i}", MaterialTextures.Transparent );
+		}
+		else
+		{
+			material.Set( "g_vHaloLightVolume3D", new Vector4( -1f, -1f, -1f, -1f ) );
+			for ( var i = 0; i < 4; i++ )
+				material.Set( $"g_tHaloLightVolume{i}", _volume?[i] ?? MaterialTextures.Transparent );
+		}
 		material.Set( "g_vHaloLightVolumeMin", _volumeMin );
 		material.Set( "g_vHaloLightVolumeCell", _volumeCell );
 		material.Set( "g_vHaloLightVolumeSize", _volumeSize );
