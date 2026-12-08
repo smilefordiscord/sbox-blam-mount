@@ -8,7 +8,8 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 	[Sync( SyncFlags.FromHost ), Change( nameof( OnIsDroppedChanged ) )]
 	public bool IsDropped { get; set; } = true;
 
-	void OnIsDroppedChanged( bool oldValue, bool newValue )
+	// Public: the type library only lists this assembly's public members, and [Change] finds its callback there.
+	public void OnIsDroppedChanged( bool oldValue, bool newValue )
 	{
 		if ( DroppedGameObject.IsValid() ) DroppedGameObject.Enabled = newValue;
 	}

@@ -133,20 +133,6 @@ COMMON
 	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
 	#define H1Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H1Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
 
-	// Every per-material parameter below is a slot of one float4 texture per material (ModelMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
-	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
-	float g_flHalo1Params < Default( -1.0 ); >;
-
-	float4 H1Param( int slot, float4 fallback )
-	{
-		int index = (int)round( g_flHalo1Params );
-		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
-		return index < 0 ? fallback : v;
-	}
-
-	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
-	#define H1Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H1Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
-
 	#define CUSTOM_MATERIAL_INPUTS
 }
 

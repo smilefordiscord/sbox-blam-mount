@@ -275,6 +275,8 @@ public sealed class HaloBodyPose {
 			Place( renderer, rig, rotations, pelvis );
 		}
 
+		// Overrides stay until cleared, so last frame's (the legs under a turned hip) would freeze bones this frame leaves to the animation.
+		renderer.ClearPhysicsBones();
 		var drawn = renderer.WorldTransform;
 		for ( var i = 0; i < bones.Length; i++ )
 			if ( _set[i] ) renderer.SetBoneTransform( bones[i], drawn.ToLocal( _world[i] ) );
