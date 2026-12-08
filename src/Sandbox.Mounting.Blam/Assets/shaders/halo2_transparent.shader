@@ -152,6 +152,7 @@ PS
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 	CreateInputTexture2D( Map0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
 	CreateInputTexture2D( Map1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
@@ -161,6 +162,9 @@ PS
 	Texture2D g_tMap1 < Channel( RGBA, Box( Map1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tMap2 < Channel( RGBA, Box( Map2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tMap3 < Channel( RGBA, Box( Map3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+
+	// Under Borealis the cube stage's real cube map, by its bindless index (negative: that stage's six face atlas instead).
+	float g_flCubeMap < Default( -1.0 ); >;
 
 	// 1 on a sky layer drawn while the frame is in Halo's gamma space (Halo2/SkyGamma.cs): it writes gamma space
 	// colours, which its blending then mixes as Halo's does.
@@ -545,6 +549,9 @@ PS
 	// position within it are picked with Direct3D's cube map rules. Same lookup as the Halo CE shaders.
 	float3 SampleCubeAtlas( Texture2D atlas, float3 dir )
 	{
+		if ( g_flCubeMap >= 0 )
+			return saturate( Bindless::GetTextureCube( (int)round( g_flCubeMap ) ).Sample( g_sCubeTrilinear, dir ).rgb );
+
 		float3 a = abs( dir );
 		float face;
 		float2 st;

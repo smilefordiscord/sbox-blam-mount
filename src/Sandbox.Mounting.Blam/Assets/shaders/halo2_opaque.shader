@@ -201,6 +201,7 @@ PS
 	SamplerState g_sClampU < Filter( Anisotropic ); AddressU( CLAMP ); AddressV( WRAP ); >;
 	SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 	#if HALO2_OPAQUE_CAMO
 		// MCC draws a camouflaged unit in a render job of its own among the transparent things: it copies the frame
@@ -784,8 +785,11 @@ PS
 	// prt_scarab. The irradiance is scaled by c21.x; g_vSpecularColor is the highlight's colour (prt_scarab's
 	// facing the camera, g_vSpecularColorGrazing at grazing angles); g_tEnvMap is the specular cube.
 	#define g_flPrtMode H2Param( 104, float4( 0.0, 0.0, 0.0, 0.0 ) ).w
-	#define g_flPrtScale H2Param( 124, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flPrtScale H2Param( 124, float4( 1.0, 0.0, -1.0, 0.0 ) ).x
 	#define g_vSpecularColorGrazing H2Param( 125, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+
+	// Under Borealis the environment map's real cube map, by its bindless index (negative: g_tEnvMap's six face atlas instead).
+	#define g_flEnvCube H2Param( 124, float4( 1.0, 0.0, -1.0, 0.0 ) ).z
 
 	// The light a vertex's radiance transfer (9 spherical harmonic coefficients a, b, c, in the model's frame)
 	// reflects from the object's PRT light (its row's texels 5-12, already turned into the object's frame), before
@@ -825,8 +829,12 @@ PS
 
 	// Cube maps arrive as a 2D atlas of six faces side by side (+X, -X, +Y, -Y, +Z, -Z), and the face and position
 	// within it are picked with Direct3D's cube map rules: the same lookup as halo1_environment.shader's.
+	// Under Borealis they're real mipmapped cube maps (g_flEnvCube), sampled with the same direction.
 	float3 SampleCubeAtlas( float3 dir )
 	{
+		if ( g_flEnvCube >= 0 )
+			return saturate( Bindless::GetTextureCube( (int)round( g_flEnvCube ) ).Sample( g_sCubeTrilinear, dir ).rgb );
+
 		float3 a = abs( dir );
 		float face;
 		float2 st;
@@ -1018,7 +1026,7 @@ PS
 	// distances, colour, the maximum density as its opacity). MCC fogs by view depth, from nothing at the start
 	// distance to the maximum density at the opaque distance along a smoothstep (the 16 samples of its gradient
 	// bitmap, read bilinearly), and blends in its gamma space frame buffer. It leaves the sky alone (g_flHaloSky).
-	#define g_flHaloSky H2Param( 124, float4( 1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_flHaloSky H2Param( 124, float4( 1.0, 0.0, -1.0, 0.0 ) ).y
 
 	float HaloFogAmount( float3 positionWs )
 	{

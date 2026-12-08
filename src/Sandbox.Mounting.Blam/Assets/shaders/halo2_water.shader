@@ -99,6 +99,8 @@ PS
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sAtlas < Filter( Trilinear ); AddressU( CLAMP ); AddressV( WRAP ); >;
+	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sBumpArray < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
 
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 
@@ -116,6 +118,10 @@ PS
 	Texture2D g_tReflection < Channel( RGBA, Box( Reflection ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tStatic < Channel( RGBA, Box( Static ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tFresnel < Channel( RGBA, Box( Fresnel ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+
+	// Under Borealis, by bindless index (negative: the 2D atlases above): the bump flipbook as a texture array (frame n in layer n) and a cube reflection bitmap as a real cube map.
+	float g_flBumpArray < Default( -1.0 ); >;
+	float g_flReflectionCube < Default( -1.0 ); >;
 
 	// The open water's reflection: the six faces of a cube (+X, -X, +Y, -Y, +Z, -Z, see SceneUpkeep.Faces),
 	// while HaloHasReflection is 1.
@@ -231,6 +237,9 @@ PS
 	// halo2_transparent.shader.
 	float3 SampleCubeAtlas( Texture2D atlas, float3 dir )
 	{
+		if ( g_flReflectionCube >= 0 )
+			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).SampleLevel( g_sCubeTrilinear, dir, 0 ).rgb;
+
 		float3 a = abs( dir );
 		float face;
 		float2 st;
@@ -268,8 +277,14 @@ PS
 		if ( g_vFlipbook.y > 0 )
 			frame = clamp( floor( lerp( g_vFlipbook.z, g_vFlipbook.w, frac( g_flTime / g_vFlipbook.y ) ) ), 0, frames - 1 );
 
-		float2 scale = float2( 1.0 / frames, 1 );
-		float4 t = g_tBump.SampleGrad( g_sAtlas, float2( ( frame + frac( uv.x ) ) / frames, uv.y ), ddx( uv ) * scale, ddy( uv ) * scale );
+		float4 t;
+		if ( g_flBumpArray >= 0 )
+			t = Bindless::GetTexture2DArray( (int)round( g_flBumpArray ) ).Sample( g_sBumpArray, float3( uv, frame ) );
+		else
+		{
+			float2 scale = float2( 1.0 / frames, 1 );
+			t = g_tBump.SampleGrad( g_sAtlas, float2( ( frame + frac( uv.x ) ) / frames, uv.y ), ddx( uv ) * scale, ddy( uv ) * scale );
+		}
 		float2 d = g_vBumpFormat.z > 0.5 ? t.gb : t.rg;
 
 		// Signed bytes arrive biased by 128 (see BitmapTextureLoader); D3D reads -128..127 as -1..1.
