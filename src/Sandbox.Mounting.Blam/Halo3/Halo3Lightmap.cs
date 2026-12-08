@@ -101,7 +101,7 @@ sealed class Halo3Lightmap
 	// Back to the neutral ambient.
 	public static void ClearProbe( RenderAttributes attributes ) => attributes?.Set( "Halo3HasProbe", 0f );
 
-	// Gives a renderer's dynamic environment_mapping materials a baked cube map (halo3_shader's Halo3EnvMap): what a placed object reflects.
+	// Gives a renderer's dynamic environment_mapping materials a baked cube map (halo3_shader's Halo3EnvMap, or Halo3EnvMapCube for a real cube under Borealis): what a placed object reflects.
 	public static void SetCubemap( RenderAttributes attributes, Halo3Cubemap cubemap )
 	{
 		if ( attributes is null || cubemap is null )
@@ -109,7 +109,9 @@ sealed class Halo3Lightmap
 		var loaded = Texture.Load( Halo3Mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
 		if ( loaded is null || loaded.IsError )
 			return;
-		attributes.Set( "Halo3EnvMap", loaded );
+		var cube = Halo3Materials.IsCube( cubemap.Bitmap, cubemap.Index );
+		attributes.Set( cube ? "Halo3EnvMapCube" : "Halo3EnvMap", loaded );
+		attributes.Set( "Halo3EnvMapIsCube", cube ? 1f : 0f );
 		attributes.Set( "Halo3EnvMapSrgb", ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
 		attributes.Set( "Halo3HasEnvMap", 1f );
 	}

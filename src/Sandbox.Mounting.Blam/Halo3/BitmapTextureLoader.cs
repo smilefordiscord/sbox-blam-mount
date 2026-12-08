@@ -5,7 +5,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 enum BitmapTextureKind
 {
-	// 2D and 3D textures as they are, arrays as texture arrays, cube maps as a six face atlas.
+	// 2D and 3D textures as they are, arrays as texture arrays, cube maps as real cube textures under Borealis and a six face atlas in the old renderer.
 	Default,
 
 	// A cube map as a real s&box cube texture.
@@ -37,16 +37,20 @@ sealed class BitmapTextureLoader( string mapPath, uint tagId, int index, BitmapT
 		}
 	}
 
+	// What the running renderer takes natively (BitmapUploadOptions).
+	public static BitmapUploadOptions Options => Borealis.Active ? BitmapUploadOptions.Borealis : BitmapUploadOptions.Legacy;
+
 	public static Texture Create( BitmapPixels pixels, BitmapTextureKind kind, int slice, string name )
 	{
+		var options = Options;
 		var upload = (pixels.Image.Type, kind) switch
 		{
-			(BitmapType.CubeMap, BitmapTextureKind.Cube) => BitmapUpload.Cube( pixels ),
-			(BitmapType.CubeMap, _) => BitmapUpload.CubeAtlas( pixels ),
-			(BitmapType.Array, BitmapTextureKind.Slice) => BitmapUpload.Texture2D( pixels, slice ),
-			(BitmapType.Array, _) => BitmapUpload.Array( pixels ),
-			(BitmapType.Texture3D, _) => BitmapUpload.Volume( pixels ),
-			_ => BitmapUpload.Texture2D( pixels ),
+			(BitmapType.CubeMap, BitmapTextureKind.Cube) => BitmapUpload.Cube( pixels, options ),
+			(BitmapType.CubeMap, _) => Borealis.Active ? BitmapUpload.Cube( pixels, options ) : BitmapUpload.CubeAtlas( pixels, options ),
+			(BitmapType.Array, BitmapTextureKind.Slice) => BitmapUpload.Texture2D( pixels, slice, options ),
+			(BitmapType.Array, _) => BitmapUpload.Array( pixels, options ),
+			(BitmapType.Texture3D, _) => BitmapUpload.Volume( pixels, options ),
+			_ => BitmapUpload.Texture2D( pixels, 0, options ),
 		};
 		return Create( upload, name );
 	}
@@ -56,10 +60,12 @@ sealed class BitmapTextureLoader( string mapPath, uint tagId, int index, BitmapT
 		var format = upload.Format switch
 		{
 			UploadFormat.Dxt1 => ImageFormat.DXT1,
+			UploadFormat.Dxt3 => ImageFormat.DXT3,
 			UploadFormat.Dxt5 => ImageFormat.DXT5,
 			UploadFormat.Ati1n => ImageFormat.ATI1N,
 			UploadFormat.Ati2n => ImageFormat.ATI2N,
 			UploadFormat.Rgba16F => ImageFormat.RGBA16161616F,
+			UploadFormat.Ia88 => ImageFormat.IA88,
 			_ => ImageFormat.RGBA8888,
 		};
 

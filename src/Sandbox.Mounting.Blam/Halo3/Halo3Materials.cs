@@ -194,7 +194,7 @@ static partial class Halo3Materials
 		return material;
 	}
 
-	// The baked cube map a dynamic environment_mapping surface reflects, in the EnvMap slot (a 6:1 face atlas, as the per_pixel option's cube): MCC reads it as rgb * a * 256 at a level set by the roughness.
+	// The baked cube map a dynamic environment_mapping surface reflects, in the EnvMap slot (a real cube under Borealis, else a 6:1 face atlas, as the per_pixel option's cube): MCC reads it as rgb * a * 256 at a level set by the roughness.
 	static void SetDynamicCubemap( Material material, Halo3Cubemap cubemap )
 	{
 		var loaded = Texture.Load( Halo3Mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
@@ -202,8 +202,12 @@ static partial class Halo3Materials
 			return;
 		material.SetParam( "g_tEnvMap", loaded );
 		material.SetParam( "g_flEnvMapSrgb", ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
+		material.SetParam( "g_flEnvMapIsCube", IsCube( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
 		material.SetParam( "g_flHasEnvMap", 1f );
 	}
+
+	// Under Borealis a cube map bitmap loads as a real cube texture (BitmapTextureLoader), which halo3_shader reads only through its env map slot.
+	internal static bool IsCube( TagEntry bitmap, int index ) => Borealis.Active && ShaderBitmaps.Type( bitmap, index ) == (int)BitmapType.CubeMap;
 
 	// A texture a material reaches by bindless index (-1 for none), held by the material's parameter block (Halo3MaterialParams).
 	static void SetBindless( Material material, string name, Texture texture ) => material.SetParam( name, texture );
@@ -670,13 +674,19 @@ static partial class Halo3Materials
 		var loaded = Texture.Load( Halo3Mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
 		if ( loaded is null || loaded.IsError )
 			return;
+		var cube = IsCube( texture.Bitmap, texture.BitmapIndex );
+		if ( cube && slot != "EnvMap" )
+			return;
 		material.SetParam( $"g_t{slot}", loaded );
 		material.SetParam( $"g_fl{slot}Srgb", ShaderBitmaps.IsSrgb( texture.Bitmap, texture.BitmapIndex ) ? 1f : 0f );
 		// A bump map in an unsigned format (the Wraith's DXT5 one) is read as it comes, as MCC's albedo pass samples it (halo3_shader's H3BumpNormal).
 		if ( slot.Contains( "Bump", StringComparison.Ordinal ) && !slot.EndsWith( "MaskMap", StringComparison.Ordinal ) )
 			material.SetParam( $"g_fl{slot}Unsigned", ShaderBitmaps.IsSignedBump( texture.Bitmap, texture.BitmapIndex ) ? 0f : 1f );
 		if ( slot == "EnvMap" )
+		{
+			material.SetParam( "g_flEnvMapIsCube", cube ? 1f : 0f );
 			material.SetParam( "g_flHasEnvMap", 1f );
+		}
 	}
 
 	// The self-illumination's time-driven pulses, which halo3_shader evaluates with g_flTime: a value overlay on self_illum_intensity, and a colour overlay on self_illum_color whose gradient goes as up to four stops (ShaderOverlay.TimeWave).
