@@ -145,8 +145,8 @@ public sealed partial class HaloWeaponHud : Component {
 	// A bitmap frame's mounted texture and its size in HUD pixels, halved for MCC's "half hud scale" art.
 	Texture FrameTexture( string bitmapTag, int sequence, int frame, out Vector2 hudSize ) {
 		hudSize = default;
-		var tag = HudTextures.Resolve( _data, bitmapTag );
-		if ( tag is null || sequence < 0 ) return null;
+		var tag = bitmapTag;
+		if ( string.IsNullOrEmpty( tag ) || sequence < 0 ) return null;
 
 		var info = _data.Bitmap( tag );
 		var count = info?.SpriteCount( sequence ) ?? 1;
@@ -166,8 +166,8 @@ public sealed partial class HaloWeaponHud : Component {
 	// A whole bitmap page, as "not a sprite" crosshairs use.
 	Texture PageTexture( string bitmapTag, int page, out Vector2 hudSize ) {
 		hudSize = default;
-		var tag = HudTextures.Resolve( _data, bitmapTag );
-		if ( tag is null || page < 0 ) return null;
+		var tag = bitmapTag;
+		if ( string.IsNullOrEmpty( tag ) || page < 0 ) return null;
 
 		var info = _data.Bitmap( tag );
 		var texture = HudTextures.Page( tag, page ) ?? HudTextures.Frame( tag, page, 0 );
@@ -324,7 +324,7 @@ public sealed partial class HaloWeaponHud : Component {
 			if ( (zoomed || !effect.HasMaskFlag( "only when zoomed" )) && !string.IsNullOrEmpty( effect.MaskFullscreen ) ) {
 				var maskSource = PageTexture( effect.MaskFullscreen, 0, out _ ) ?? FrameTexture( effect.MaskFullscreen, 0, 0, out _ );
 				if ( maskSource is not null ) {
-					var page = _data.Bitmap( HudTextures.Resolve( _data, effect.MaskFullscreen ) )?.Bitmaps?.FirstOrDefault();
+					var page = _data.Bitmap( effect.MaskFullscreen )?.Bitmaps?.FirstOrDefault();
 					parameters.Mask = HudTextures.RawCopy( maskSource ) ?? maskSource;
 					parameters.MaskSize = page is not null && page.Width > 0 && page.Height > 0
 						? new Vector2( page.Width, page.Height )

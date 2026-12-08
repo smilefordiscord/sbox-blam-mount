@@ -77,7 +77,7 @@ If s&box is in a custom location or you prefer running `dotnet` directly:
 dotnet build src/Sandbox.Mounting.Blam -c Release -p:DeployToSbox=true -p:SboxDir="D:\path\to\sbox"
 ```
 
-A Debug build (no `-c Release`) also registers the development console variables: debug views, profiling, test input and feature toggles.
+A Debug build (no `-c Release`) also registers the development console variables: `halo_perf`, `halo3_postfx_debug`, `halo3_shadow_debug` and `halo_hold`.
 
 This compiles the mount DLL, runs s&box's code generator over the gameplay/weapon code, compiles the mount's `.shader` files using s&box's `ShaderCompiler.exe`, and deploys everything to `<sbox>\mounts\blam\`:
 

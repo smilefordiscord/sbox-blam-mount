@@ -14,33 +14,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	public const string MarkerTag = "halo3_screen_effects";
 	const string MarkerPrefix = "halo3 screen effects: ";
 
-#if DEBUG
-	[ConVar( "halo3_postfx", Help = "Halo 3's post-processing (HDR, bloom, exposure, tone curve) on Halo 3 scenes; off, each material tone maps itself." )]
-#endif
-	public static bool PostFxEnabled { get; set; } = true;
-
-#if DEBUG
-	[ConVar( "halo3_underwater", Help = "Halo 3's underwater fog when the camera is inside a water volume." )]
-#endif
-	public static bool UnderwaterEnabled { get; set; } = true;
-
-#if DEBUG
-	[ConVar( "halo3_patchy_fog", Help = "Halo 3's patchy fog (noise sheets around the camera) on the maps whose sky atmosphere has it." )]
-#endif
-	public static bool PatchyFogEnabled { get; set; } = true;
-
 	[ConVar( "halo3_motion_blur", Help = "Halo 3's motion blur on Halo 3 scenes: each pixel's own motion, objects' included.", Saved = true )]
 	public static bool MotionBlurEnabled { get; set; } = true;
-
-#if DEBUG
-	[ConVar( "halo3_motion_blur_strength", Help = "The motion blur's length and limit, times Halo 3's vertical blur (1)." )]
-#endif
-	public static float MotionBlurStrength { get; set; } = 1;
-
-#if DEBUG
-	[ConVar( "halo3_shadow_volumes", Help = "Objects' shadows on a Halo 3 level only count near their caster (as MCC clips them to the object's bounds); off, they fall on everything below." )]
-#endif
-	public static bool ShadowVolumes { get; set; } = true;
 
 #if DEBUG
 	[ConVar( "halo3_shadow_debug", Help = "Draws halo3_shader's sun shadow terms instead of the scene: 1 the visibility used, 2 the raw shadow map visibility, 3 the caster volume reach, 4 the sun's share of the diffuse light." )]
@@ -175,7 +150,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 		Scene.RenderAttributes.Set( CastersAttribute, _casterBuffer );
 		Scene.RenderAttributes.Set( CasterExtentsAttribute, _extentBuffer );
-		Scene.RenderAttributes.Set( CasterCountAttribute, ShadowVolumes ? _casterUpload.Count : -1 );
+		Scene.RenderAttributes.Set( CasterCountAttribute, _casterUpload.Count );
 		// Only set from the convar when it's on, so a script can set the attribute itself (the mount's convars aren't known to the editor's console).
 		if ( ShadowDebug > 0 )
 			Scene.RenderAttributes.Set( "Halo3ShadowDebug", (float)ShadowDebug );
@@ -283,7 +258,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			var frame = Frame( camera, frameTime );
 			_postFx.Update( frame );
 			KeepUnderwater( camera, frame );
-			_patchyFog?.Update( camera, PatchyFogEnabled ? SettingOf( _cluster ) : null, dt );
+			_patchyFog?.Update( camera, SettingOf( _cluster ), dt );
 		}
 		ShareHdrWithSky();
 		// The map's fixed exposure for what draws without the post-processing (halo3_weather's fallback; halo3_shader takes it per renderer).
@@ -318,12 +293,12 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var scale = frameTime > 1e-4f ? _expectedFrameTime / frameTime : 1;
 
 		// Under water (inside one of the structure design's water volumes), MCC fogs the frame and its LDR alpha of 1 stops the motion blur.
-		var water = UnderwaterEnabled ? _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) ) : null;
+		var water = _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) );
 		if ( water is not null )
 			on = false;
 		return frame with
 		{
-			Blur = _blur with { On = on, TimeScale = scale, Strength = Math.Max( MotionBlurStrength, 0 ) },
+			Blur = _blur with { On = on, TimeScale = scale },
 			Underwater = water is not null,
 			Murkiness = water?.Murkiness ?? 0,
 			FogColor = water is null ? default : new Vector3( water.Color.X, water.Color.Y, water.Color.Z ),
@@ -343,12 +318,6 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// Keeps the post-processing for the current settings on the scene's camera (which the editor's view runs too), rebuilt when the camera fx changes.
 	void KeepPostFx( CameraComponent camera )
 	{
-		if ( !PostFxEnabled )
-		{
-			RemovePostFx();
-			return;
-		}
-
 		var key = (_bloomSettings, Halo3Materials.CameraExposure( _cache ), Halo3PostFx.Debug);
 		if ( camera == _postCamera && _postBuiltFor == key )
 			return;

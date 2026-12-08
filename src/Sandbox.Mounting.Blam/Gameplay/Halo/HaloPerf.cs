@@ -13,10 +13,8 @@ public static class HaloPerf {
 #endif
 	public static bool Enabled { get; set; }
 
-#if DEBUG
-	[ConVar( "halo_perf_lines", Help = "How many sections halo_perf lists each second." )]
-#endif
-	public static int Lines { get; set; } = 16;
+	// Sections listed each report.
+	public const int Lines = 16;
 
 	internal sealed class Section {
 		public string Name;
@@ -112,7 +110,7 @@ public static class HaloPerf {
 		var frameMs = _frameTotal / _frames * 1000;
 		Log.Info( $"halo_perf: {_frames / MathF.Max( _frameTotal, 0.0001f ):0} fps, frame {frameMs:0.00} ms avg, {_frameWorst * 1000:0.00} ms worst ({_frames} frames)" );
 
-		var lines = Math.Clamp( Lines, 1, 200 );
+		var lines = Lines;
 		for ( var i = 0; i < _sorted.Count && i < lines; i++ ) {
 			var s = _sorted[i];
 			Log.Info( $"halo_perf:   {s.Name,-34} {Milliseconds( s.Total ) / _frames,7:0.000} ms avg {Milliseconds( s.Worst ),7:0.000} ms worst {s.Calls / (float)_frames,6:0.0} calls/frame" );

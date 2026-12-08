@@ -225,11 +225,6 @@ public sealed class AnimationClip {
 // Runs as procedural bones on top of the renderer's own animation.
 // Null if the mount hasn't exported the overlays.
 public sealed class ViewPose {
-#if DEBUG
-	[ConVar( "halo_fp_pose", Help = "Halo's first person sway and pose interpolation on the view model (needs the mount's animation export).", Saved = true )]
-#endif
-	public static bool Enabled { get; set; } = true;
-
 	readonly SkinnedModelRenderer _renderer;
 	readonly List<(BoneCollection.Bone Bone, GameObject Object, int Parent)> _bones = new();
 	readonly AnimationClip _overlays;
@@ -257,7 +252,7 @@ public sealed class ViewPose {
 	}
 
 	public static ViewPose Create( SkinnedModelRenderer renderer, string graph ) {
-		if ( !Enabled || !renderer.IsValid() || renderer.Model is null ) return null;
+		if ( !renderer.IsValid() || renderer.Model is null ) return null;
 
 		var overlays = AnimationClip.Load( graph, "first-person overlays" );
 		if ( overlays is null || overlays.FrameCount < 9 ) return null;
@@ -341,12 +336,6 @@ public sealed class ViewPose {
 
 	// The bones have been posed at least once; until then they're in the bind pose.
 	public bool Primed => _primed;
-	float _nextDebug;
-
-#if DEBUG
-	[ConVar( "halo_fp_pose_debug", Help = "Log what the first person pose layer is doing, once a second." )]
-#endif
-	public static bool Debug { get; set; } = false;
 
 	// The renderer never gave its animated pose, so the layer is off.
 	public bool Failed { get; private set; }
@@ -422,16 +411,6 @@ public sealed class ViewPose {
 			go.LocalTransform = local;
 		}
 		_primed = true;
-
-		if ( Debug && Time.Now >= _nextDebug ) {
-			_nextDebug = Time.Now + 1;
-			var matched = _bones.Count( b => _overlays.Tracks.ContainsKey( b.Bone.Name ) );
-			var moved = 0f;
-			for ( var i = 0; i < _bones.Count; i++ )
-				moved = MathF.Max( moved, _renderer.TryGetBoneTransform( _bones[i].Bone, out var final ) ? final.Position.Distance( _finalWorld[i].Position ) : -1 );
-			Log.Info( $"fp pose: {_bones.Count} bones, overlay tracks {_overlays.Tracks.Count} ({matched} match bone names: {string.Join( ", ", _overlays.Tracks.Keys.Take( 4 ) )}), moving {(_moving is null ? "none" : _moving.Tracks.Count + " tracks")}, " +
-				$"sway pos {sway.Position} turn {sway.Turning} push {sway.PushBack:0.000}, interp {_interpolationIndex}/{_interpolationCount}, drawn-vs-ours max gap {moved:0.00}" );
-		}
 	}
 
 	Transform _drawnRenderer;

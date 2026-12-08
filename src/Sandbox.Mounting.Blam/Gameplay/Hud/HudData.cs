@@ -25,9 +25,6 @@ public sealed class HaloHudData {
 	public Dictionary<string, MeterTag> Meters { get; set; } = new();
 	public Dictionary<string, HudBitmapInfo> Bitmaps { get; set; } = new();
 
-	// English anniversary remaps: combined HUD bitmap -> its "_r" variant.
-	public Dictionary<string, string> Remaps { get; set; } = new();
-
 	public UnitHudInterfaceTag UnitHud( string path ) => Find( UnitHuds, path );
 	public WeaponHudInterfaceTag WeaponHud( string path ) => Find( WeaponHuds, path );
 	public GrenadeHudInterfaceTag GrenadeHud( string path ) => Find( GrenadeHudInterfaces, path );

@@ -12,11 +12,6 @@ public sealed class HaloScreenEffect : Component {
 	[ConVar( "halo_scope_blur", Help = "Scales the scope blur radius (1 is Halo's, 0 turns the blur off).", Saved = true )]
 	public static float BlurScale { get; set; } = 1f;
 
-#if DEBUG
-	[ConVar( "halo_scope_debug", Help = "Log the scope screen effect's parameters about once a second." )]
-#endif
-	public static bool Debug { get; set; } = false;
-
 	public const string ShaderPath = "shaders/halo_screen_effect.shader";
 
 	public struct Parameters {
@@ -80,7 +75,6 @@ public sealed class HaloScreenEffect : Component {
 	CameraComponent _camera;
 	bool _recorded;
 	float _submitted = -1;
-	float _lastLog;
 
 	// Call every frame the effect should show.
 	// False, drawing nothing, when the shader isn't loaded.
@@ -116,13 +110,6 @@ public sealed class HaloScreenEffect : Component {
 		_commands.Blit( EffectMaterial );
 		_recorded = true;
 		_submitted = Time.Now;
-
-		if ( Debug && RealTime.Now - _lastLog > 1 ) {
-			_lastLog = RealTime.Now;
-			Log.Info( $"Halo screen effect: mask {(hasMask ? $"{parameters.Mask.ResourcePath ?? "dynamic"} {maskSize.x}x{maskSize.y}" : "none")}, warp radius {radius:0.00} px (480-line), "
-				+ $"night vision {parameters.LightEnhancement:0.00}, desaturation {parameters.Desaturation:0.00}" );
-		}
-
 		return true;
 	}
 

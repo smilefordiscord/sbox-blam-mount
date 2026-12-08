@@ -9,20 +9,6 @@ public static class HudTextures {
 	// Keyed by texture, since a mount texture's ResourcePath isn't always unique or set.
 	static readonly Dictionary<Texture, HudPixels> _pixels = new();
 
-	// Off by default, using the tags' own hi-res combined bitmaps.
-#if DEBUG
-	[ConVar( "halo_hud_remap", Help = "Draw the Halo HUD with the hud globals' anniversary remap (\"_r\") bitmaps instead of the ones the HUD tags reference.", Saved = true )]
-#endif
-	public static bool UseRemaps { get; set; } = false;
-
-	// Applies the remap ConVar.
-	public static string Resolve( HaloHudData data, string bitmapTag ) {
-		if ( string.IsNullOrEmpty( bitmapTag ) ) return null;
-		if ( UseRemaps && data?.Remaps is not null && data.Remaps.TryGetValue( bitmapTag, out var remapped ) && data.Bitmap( remapped ) is not null )
-			return remapped;
-		return bitmapTag;
-	}
-
 	static string Stem( string tagPath ) {
 		var path = tagPath.Replace( '\\', '/' );
 		var dot = path.LastIndexOf( '.' );
