@@ -42,6 +42,8 @@ static class ShieldMaterial
 		if ( material is null )
 			return null;
 
+		FrameCopyReaders.Register( material );
+
 		var curves = new ShieldCurves( shader, ShaderInputs.ForObject( shader.Tag, null ) );
 		var pass = curves.Pass;
 		const int rows = (int)ShieldCurves.Row.Count, width = ShieldCurves.Width;

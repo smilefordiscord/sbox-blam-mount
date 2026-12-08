@@ -150,6 +150,7 @@ public sealed class Halo3Mount : MccMount
 		Interlocked.Exchange( ref _closed, 1 );
 		MccBrightness.Stop();
 		Halo3SceneUpkeep.StopWatching();
+		FrameCopyReaders.StopWatching();
 		Halo3Sounds.Shutdown();
 		Halo3Materials.Clear();
 		Halo3Effects.Shutdown(); // h3-effects

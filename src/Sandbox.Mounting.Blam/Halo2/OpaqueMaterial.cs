@@ -89,6 +89,8 @@ static class OpaqueMaterial
 		if ( material is null )
 			return null;
 
+		FrameCopyReaders.Register( camouflaged ? material : null );
+
 		// The camo bump slot is read before the animation (it isn't animated, and it's the stored shader's).
 		if ( camouflaged )
 			material.Set( "g_tCamoBump", Load( shader, shader.CamoBumpBitmap ) ?? MaterialTextures.FlatNormal );

@@ -102,6 +102,8 @@ static class LightVolumeModels
 				continue;
 			}
 
+			FrameCopyReaders.Register( material );
+
 			// The table: per sprite, per range input end (0 / 1): offset, radius, brightness, along scale; colour, away scale.
 			// Per sprite and range input end (0 / 1), at the sprite's input for that end (LightVolume.SpriteInput):
 			// offset, radius (mapped), brightness, along-axis scale; colour, away-from-axis scale (aspect functions at

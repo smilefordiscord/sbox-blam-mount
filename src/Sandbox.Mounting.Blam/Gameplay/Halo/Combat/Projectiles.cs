@@ -862,8 +862,6 @@ public sealed class Projectile {
 	public IHaloUnit SourceVehicle;
 
 	GameObject _visual;
-	LineRenderer _tracer;
-	Vector3 _tracerTail;
 	bool _behindViewModel;
 
 	// The prefab's root renderer, or ours.
@@ -878,16 +876,15 @@ public sealed class Projectile {
 	public void CreateVisual( Scene scene ) {
 		// "__projectile" is the whole projectile; "__attachments" is the same without the model.
 		var stem = HaloEffects.WithoutExtension( Launch.Projectile );
-		var whole = HaloEffects.PrefabsEnabled ? HaloEffects.Prefab( $"{stem}__projectile" ) : null;
-		var attachments = whole is null && HaloEffects.PrefabsEnabled ? HaloEffects.Prefab( $"{stem}__attachments" ) : null;
+		var whole = HaloEffects.Prefab( $"{stem}__projectile" );
+		var attachments = whole is null ? HaloEffects.Prefab( $"{stem}__attachments" ) : null;
 
 		var model = whole is null ? HaloResources.LoadModel( Tag.Model ) : null;
 		DrawFromBarrel( scene );
 		CreateContrails( scene, whole ?? attachments );
 
 		// Halo draws nothing for a projectile without a model or attachments, like pistol rounds.
-		// The stand-in streak is only for playing without the mount's effects.
-		if ( whole is null && model is null && attachments is null && (HaloEffects.PrefabsEnabled || !Launch.Tracer) ) return;
+		if ( whole is null && model is null && attachments is null ) return;
 
 		_visual = scene.CreateLocalObject( "projectile" );
 		_visual.Tags.Add( "projectile" );
@@ -926,16 +923,6 @@ public sealed class Projectile {
 			_visual.WorldScale = 1;
 			_model = renderer;
 		}
-		else {
-			_tracer = _visual.AddComponent<LineRenderer>();
-			_tracer.UseVectorPoints = true;
-			_tracer.VectorPoints = new List<Vector3> { Position, Position };
-			_tracer.Color = new Color( 1f, 0.85f, 0.5f, 0.6f );
-			_tracer.Width = 0.6f;
-			_tracer.Additive = true;
-			_tracer.CastShadows = false;
-			_tracerTail = Position;
-		}
 
 		ShowRenderers( !_behindViewModel );
 	}
@@ -963,7 +950,7 @@ public sealed class Projectile {
 	// Pass it on as ProjectileLaunch.HeldVisual, or destroy it.
 	// In first person it isn't drawn, since Halo doesn't draw the camera's unit or what's attached to it.
 	public static GameObject CreateHeld( string projectile, GameObject hand, Rotation rotation, bool firstPerson ) {
-		if ( !HaloEffects.PrefabsEnabled || !hand.IsValid() ) return null;
+		if ( !hand.IsValid() ) return null;
 		var prefab = HaloEffects.Prefab( $"{HaloEffects.WithoutExtension( projectile )}__projectile" );
 		if ( prefab is null ) return null;
 
@@ -1140,13 +1127,6 @@ public sealed class Projectile {
 		// Stuck to the first person local player, the model is hidden as Halo hides it; glow, light and sound go on.
 		if ( _model.IsValid() && !_behindViewModel )
 			_model.Enabled = !(!SawDeath && FirstPersonUnit( AttachedTo ));
-
-		if ( _tracer.IsValid() ) {
-			// A short streak behind the round.
-			var length = MathF.Min( Travelled, MathF.Min( 300, Velocity.Length * 0.025f ) );
-			_tracerTail = position - Velocity.Normal * length;
-			_tracer.VectorPoints = new List<Vector3> { _tracerTail, position };
-		}
 	}
 
 	// Model, lights, glows and sounds go at once. Contrails and trails are left to fade out over their lifetime.
@@ -1177,7 +1157,6 @@ public sealed class Projectile {
 		foreach ( var renderer in _visual.GetComponentsInChildren<ModelRenderer>() ) renderer.Enabled = false;
 		foreach ( var light in _visual.GetComponentsInChildren<Light>() ) light.Enabled = false;
 		foreach ( var sound in _visual.GetComponentsInChildren<BaseSoundComponent>() ) sound.StopSound();
-		if ( _tracer.IsValid() ) _tracer.Enabled = false;
 
 		_visual.AddComponent<TimedDestroy>().Seconds = fade;
 		_visual = null;

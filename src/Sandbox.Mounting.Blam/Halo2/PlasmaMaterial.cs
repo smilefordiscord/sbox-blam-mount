@@ -56,6 +56,8 @@ static class PlasmaMaterial
 		if ( material is null )
 			return null;
 
+		FrameCopyReaders.Register( material );
+
 		var (program, camoFade) = Passes[pass.Name];
 		TemplatePassParameters.Apply( material, shader, pass, onObject, cubeStage: -1, blendFeature: false, randomConstant: randomConstant, functions: functions );
 		material.Set( "g_flProgram", (float)program );

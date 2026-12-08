@@ -7,11 +7,6 @@ namespace Halo.Combat;
 // Without a prefab, sounds, decals and a short light flash are played here.
 // Damage parts are applied by the host in HaloCombat, never here.
 public static class HaloEffects {
-#if DEBUG
-	[ConVar( "halo_effect_prefabs", Help = "Use the mount's effect prefabs (particles, lights, sounds, decals).", Saved = true )]
-#endif
-	public static bool PrefabsEnabled { get; set; } = true;
-
 	[ConVar( "halo_decals", Help = "Bullet holes and scorch marks from Halo's decal tags.", Saved = true )]
 	public static bool DecalsEnabled { get; set; } = true;
 
@@ -124,7 +119,6 @@ public static class HaloEffects {
 
 	// Null when the mount has no prefab for the effect.
 	public static GameObject SpawnEffect( string effectPath, Vector3 position, Vector3 forward, string variant = null, GameObject parent = null, object source = null, bool own = false ) {
-		if ( !PrefabsEnabled ) return null;
 		var name = WithoutExtension( effectPath );
 		var prefab = variant is not null ? Prefab( $"{name}{variant}" ) ?? Prefab( name ) : Prefab( name );
 		return Spawn( prefab, position, forward, parent, source, effectPath, default, own );
@@ -162,7 +156,7 @@ public static class HaloEffects {
 	// Returns the spawned prefab so it can follow what it's attached to. Null when played without one.
 	public static GameObject PlayObject( string effectPath, Vector3 position, Vector3 normal = default, float volume = 1, Vector3 velocity = default, object source = null, bool own = false ) {
 		// The prefab brings particles, lights and sounds; decals are placed as Halo does.
-		if ( PrefabsEnabled && Spawn( Prefab( WithoutExtension( effectPath ) ), position, normal, null, source, effectPath, velocity, own ) is { } spawned ) {
+		if ( Spawn( Prefab( WithoutExtension( effectPath ) ), position, normal, null, source, effectPath, velocity, own ) is { } spawned ) {
 			AimLocations( spawned, normal, velocity );
 			return spawned;
 		}

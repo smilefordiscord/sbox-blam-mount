@@ -412,6 +412,7 @@ public sealed class HaloCeMount : MccMount
 		MccBrightness.Stop();
 		MirrorReflections.StopWatching();
 		PlanarFogFrame.StopWatching();
+		FrameCopyReaders.StopWatching();
 		MovingObjectLights.StopWatching();
 		ModelDetailLevels.StopWatching();
 		ObjectShadowVolumes.StopWatching();

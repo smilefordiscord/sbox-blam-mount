@@ -84,7 +84,7 @@ public sealed class ObjectAttachments {
 	// holder is the unit carrying the object, whose velocity new particles take.
 	// skipKind leaves off kinds the caller plays itself, and include picks which children to make.
 	public static ObjectAttachments Create( string objectTag, ModelRenderer renderer, bool firstPerson, Func<Transform, Transform> worldPlacement = null, GameObject holder = null, Func<string, bool> skipKind = null, Func<GameObject, string, bool> include = null ) {
-		if ( string.IsNullOrEmpty( objectTag ) || !renderer.IsValid() || !Combat.HaloEffects.PrefabsEnabled ) return null;
+		if ( string.IsNullOrEmpty( objectTag ) || !renderer.IsValid() ) return null;
 
 		var stem = Combat.HaloEffects.WithoutExtension( objectTag );
 		var prefab = (firstPerson ? Combat.HaloEffects.Prefab( $"{stem}__attachments_fp" ) : null) ?? Combat.HaloEffects.Prefab( $"{stem}__attachments" );
