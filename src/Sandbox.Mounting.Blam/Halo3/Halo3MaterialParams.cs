@@ -29,4 +29,17 @@ static class Halo3MaterialParams
 	public static void SetParam( this Material material, string name, Vector4 value ) => Table.Set( material, name, value );
 
 	public static void SetParam( this Material material, string name, Texture texture ) => Table.Set( material, name, texture );
+
+	// A texture slot (g_t<slot>, or a bindless index parameter) and its sRGB flag (g_fl<slot>Srgb): an sRGB texture reads through Borealis's sRGB view where its format has one, which decodes before filtering as MCC's sRGB textures do, else halo3_shader decodes it.
+	public static void SetSrgbTexture( this Material material, string name, string srgbFlag, Texture texture, bool srgb )
+	{
+		var view = srgb && Borealis.HasSrgbView( texture );
+		using ( Table.Batch( material ) )
+		{
+			Table.Set( material, name, texture, view );
+			Table.Set( material, srgbFlag, srgb && !view ? 1f : 0f );
+		}
+	}
+
+	public static void SetSlotTexture( this Material material, string slot, Texture texture, bool srgb ) => material.SetSrgbTexture( $"g_t{slot}", $"g_fl{slot}Srgb", texture, srgb );
 }

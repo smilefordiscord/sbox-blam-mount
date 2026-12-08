@@ -190,6 +190,7 @@ sealed class Halo3Weather
 		readonly WeatherEmitter _emitter;
 		readonly Texture _sprite;
 		readonly float _srgb;
+		readonly bool _srgbView;
 		readonly bool _additive;
 		readonly bool _occluded;
 		readonly float _box;
@@ -205,12 +206,14 @@ sealed class Halo3Weather
 		int _drawn;
 		public bool Started;
 
-		Particles( WeatherParticleSystem system, WeatherEmitter emitter, Texture sprite, float srgb, bool additive, int count )
+		Particles( WeatherParticleSystem system, WeatherEmitter emitter, Texture sprite, bool srgb, bool additive, int count )
 		{
 			_system = system;
 			_emitter = emitter;
 			_sprite = sprite;
-			_srgb = srgb;
+			// An sRGB sprite reads through its sRGB view where it has one, else the shader decodes it.
+			_srgbView = srgb && Borealis.HasSrgbView( sprite );
+			_srgb = srgb && !_srgbView ? 1f : 0f;
 			_additive = additive;
 			_occluded = (system.Flags & 0x2000) != 0;
 			_count = count;
@@ -245,7 +248,7 @@ sealed class Halo3Weather
 				return null;
 
 			var sprite = Texture.Load( Halo3Mount.TexturePath( bitmap.Path, map.BitmapIndex ) );
-			var srgb = ShaderBitmaps.IsSrgb( bitmap, map.BitmapIndex ) ? 1f : 0f;
+			var srgb = ShaderBitmaps.IsSrgb( bitmap, map.BitmapIndex );
 			var blend = shader.Option( "blend_mode" ) ?? "";
 			var additive = blend.StartsWith( "add", StringComparison.Ordinal );
 			return new Particles( system, emitter, sprite, srgb, additive, count );
@@ -375,7 +378,7 @@ sealed class Halo3Weather
 				if ( _drawn == 0 )
 					return;
 				_sprite.MarkUsed( 65535 );
-				Graphics.Attributes.Set( "Halo3WeatherSprite", _sprite );
+				Graphics.Attributes.Set( "Halo3WeatherSprite", (float)(_sprite.Index + (_srgbView ? 1 : 0)) );
 				Graphics.Attributes.Set( "Halo3WeatherSrgb", _srgb );
 				Graphics.Attributes.Set( "Halo3WeatherStreak", _system.IsStreak ? 1f : 0f );
 				Graphics.Draw( _vertices.AsSpan(), _drawn, _indices.AsSpan(), _drawn / 4 * 6, material );

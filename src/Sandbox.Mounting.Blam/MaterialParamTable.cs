@@ -281,7 +281,10 @@ sealed class MaterialParamTable
 	}
 
 	// A texture by its bindless index, into a texture slot (null: its empty texture) or a bindless index parameter (null: -1); the block holds it, since an index doesn't keep a texture alive and Borealis gives a freed slot to other textures.
-	public void Set( Material material, string name, Texture texture )
+	public void Set( Material material, string name, Texture texture ) => Set( material, name, texture, false );
+
+	// srgbView: the index of the texture's sRGB view (Borealis.HasSrgbView), one after its own.
+	public void Set( Material material, string name, Texture texture, bool srgbView )
 	{
 		if ( material is null )
 			return;
@@ -290,7 +293,7 @@ sealed class MaterialParamTable
 			material.Set( name, texture );
 			return;
 		}
-		var index = texture is not null ? texture.Index : entry.Empty is { } empty ? EmptyTexture( empty ).Index : -1;
+		var index = texture is not null ? texture.Index + (srgbView ? 1 : 0) : entry.Empty is { } empty ? EmptyTexture( empty ).Index : -1;
 		lock ( _lock )
 		{
 			var block = BlockOf( material );

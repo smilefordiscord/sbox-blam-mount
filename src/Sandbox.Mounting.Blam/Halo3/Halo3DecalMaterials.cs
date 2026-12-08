@@ -92,8 +92,7 @@ static partial class Halo3Materials
 				var (data, levels) = image.MipChain();
 				var texture = Texture.Create( image.Width, image.Height, ImageFormat.RGBA8888 )
 					.WithName( $"{name}_albedo" ).WithData( data ).WithMips( levels ).WithStaticUsage().Finish();
-				material.SetParam( "g_tBaseMap", texture );
-				material.SetParam( "g_flBaseMapSrgb", image.Srgb ? 1f : 0f );
+				material.SetSlotTexture( "BaseMap", texture, image.Srgb );
 				material.SetParam( "g_vBaseMapXform", new Vector4( 1, 1, 0, 0 ) );
 				material.SetParam( "g_vBaseMapScroll", Vector4.Zero );
 
