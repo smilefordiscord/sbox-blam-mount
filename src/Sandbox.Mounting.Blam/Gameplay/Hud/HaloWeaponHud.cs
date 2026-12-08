@@ -116,9 +116,7 @@ public sealed partial class HaloWeaponHud : Component {
 
 	// Halo's horizontal 4:3 field of view for the current (zoomed) camera, which the scope's warp blur reads.
 	static float HaloFieldOfView( HaloWeapon weapon ) {
-		var vertical = BaseVerticalFov( weapon );
-		var magnification = MathF.Max( 1, weapon.ViewMagnification );
-		var zoomed = 2 * MathF.Atan( MathF.Tan( vertical.DegreeToRadian() / 2 ) / magnification );
+		var zoomed = HaloWeapon.ZoomedVerticalFov( BaseVerticalFov( weapon ), weapon.ViewFovFraction ).DegreeToRadian();
 		return (2 * MathF.Atan( MathF.Tan( zoomed / 2 ) / (0.75f * 0.85f) )).RadianToDegree();
 	}
 
