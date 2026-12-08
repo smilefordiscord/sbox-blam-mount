@@ -36,6 +36,9 @@ static class OpaqueMaterial
 	/// <summary>The camouflaged variant (halo2_opaque.shader with HALO2_OPAQUE_CAMO, made by tools/compile-shaders.ps1).</summary>
 	public const string CamoShaderPath = "shaders/halo2_opaque_camo.shader";
 
+	// halo2_opaque's per-material parameters (its camo variant's too: the same file), read from its H2Param and H2Texture defines and reached by g_flHalo2Params.
+	static readonly MaterialParamTable Params = new( "halo2_opaque.shader", "H2Param", "H2Texture", "g_flHalo2Params" ) { Strict = true };
+
 	/// <summary>
 	/// Whether a shader is an opaque template that draws as opaque geometry (not an overlay, decal, additive glow or
 	/// active camouflage).
@@ -58,10 +61,11 @@ static class OpaqueMaterial
 	/// </summary>
 	public static void SetVariantChangeColors( Material material, System.Numerics.Vector3?[] colors, bool picked )
 	{
+		using var batch = material.BatchParams();
 		for ( var k = 0; k < 4; k++ )
 		{
 			var color = k < colors.Length && colors[k] is { } c ? c : System.Numerics.Vector3.Zero;
-			material.Set( $"g_vVariantChangeColor{k}", new Vector4( color.X, color.Y, color.Z, picked ? 2f : 1f ) );
+			material.SetParam( $"g_vVariantChangeColor{k}", new Vector4( color.X, color.Y, color.Z, picked ? 2f : 1f ) );
 		}
 	}
 
@@ -89,9 +93,12 @@ static class OpaqueMaterial
 		if ( material is null )
 			return null;
 
+		// Its block from the start, so every write below and the shared code's (driven parameters, object lighting) lands in its parameter texture.
+		Params.Attach( material );
+
 		// The camo bump slot is read before the animation (it isn't animated, and it's the stored shader's).
 		if ( camouflaged )
-			material.Set( "g_tCamoBump", Load( shader, shader.CamoBumpBitmap ) ?? MaterialTextures.FlatNormal );
+			material.SetParam( "g_tCamoBump", Load( shader, shader.CamoBumpBitmap ) ?? MaterialTextures.FlatNormal );
 
 		// The shader's slots as its animation leaves them: an object at rest (its own random_constant when given, else
 		// one from the shader's name for every object sharing the material), or level geometry.
@@ -103,8 +110,8 @@ static class OpaqueMaterial
 		var template = OpaqueTemplates.Get( shader.TemplateName ) ?? Guess( shader );
 		var setup = template.Setup ?? OpaqueTemplates.Describe( ["lightmap_tex"] );
 
-		material.Set( "g_tLightmap", lightmap ?? MaterialTextures.Grey );
-		material.Set( "g_flLightmapMode", perVertexLightmap ? 2f : lightmap is null ? 0f : 1f );
+		material.SetParam( "g_tLightmap", lightmap ?? MaterialTextures.Grey );
+		material.SetParam( "g_flLightmapMode", perVertexLightmap ? 2f : lightmap is null ? 0f : 1f );
 
 		// Maps and their transforms.
 		SetMap( material, shader, "g_tBaseMap", "g_vBaseTransform", template.Base, template.BaseUv, MaterialTextures.White );
@@ -128,43 +135,43 @@ static class OpaqueMaterial
 			SetMap( material, shader, "g_tSelfIllumDetailB", "g_vSelfIllumDetailBTransform", template.SelfIllumDetailB, template.SelfIllumDetailBUv, MaterialTextures.Grey );
 
 		var envMap = Load( shader, template.EnvMap );
-		material.Set( "g_tEnvMap", envMap ?? MaterialTextures.Transparent );
+		material.SetParam( "g_tEnvMap", envMap ?? MaterialTextures.Transparent );
 
-		material.Set( "g_flClampU", setup.ClampU ? 1f : 0f );
-		material.Set( "g_flAlbedoMode", (float)setup.Albedo );
-		material.Set( "g_vAlbedoMultiply", Color( shader, template.AlbedoMultiply, Vector3.One ) );
-		material.Set( "g_vAlbedoAdd", Color( shader, template.AlbedoAdd, Vector3.Zero ) );
+		material.SetParam( "g_flClampU", setup.ClampU ? 1f : 0f );
+		material.SetParam( "g_flAlbedoMode", (float)setup.Albedo );
+		material.SetParam( "g_vAlbedoMultiply", Color( shader, template.AlbedoMultiply, Vector3.One ) );
+		material.SetParam( "g_vAlbedoAdd", Color( shader, template.AlbedoAdd, Vector3.Zero ) );
 
-		material.Set( "g_flGlossMode", (float)setup.Gloss );
-		material.Set( "g_flSpecularGlossMode", setup.SpecularGloss is { } specularGloss ? (float)specularGloss : -1f );
-		material.Set( "g_flGlossSquared", setup.GlossSquared ? 1f : 0f );
-		material.Set( "g_flGlossGated", setup.GlossGated ? 1f : 0f );
-		material.Set( "g_flBumpMode", (float)setup.Bump );
+		material.SetParam( "g_flGlossMode", (float)setup.Gloss );
+		material.SetParam( "g_flSpecularGlossMode", setup.SpecularGloss is { } specularGloss ? (float)specularGloss : -1f );
+		material.SetParam( "g_flGlossSquared", setup.GlossSquared ? 1f : 0f );
+		material.SetParam( "g_flGlossGated", setup.GlossGated ? 1f : 0f );
+		material.SetParam( "g_flBumpMode", (float)setup.Bump );
 
 		// Objects have no lightmap to take a highlight from: theirs comes from their direct light, by the shader's
 		// specular type, between the specular colour facing the eye and the grazing one.
-		material.Set( "g_flLightmapType", objectLit ? 0f : (float)Math.Clamp( shader.LightmapType, 0, 3 ) );
-		material.Set( "g_flObjectSpecularType", objectLit && template.SpecularColor >= 0 ? (float)Math.Clamp( shader.SpecularType, 0, 3 ) : 0f );
-		material.Set( "g_flDynamicSpecularType", template.SpecularColor >= 0 ? (float)Math.Clamp( shader.SpecularType, 0, 3 ) : 0f );
-		material.Set( "g_flLightmapSpecularBrightness", shader.LightmapSpecularBrightness );
-		material.Set( "g_vSpecularColor", Color( shader, template.SpecularColor, Vector3.Zero ) );
-		material.Set( "g_vSpecularColorGrazing", Color( shader, template.SpecularColorGrazing, Vector3.Zero ) );
+		material.SetParam( "g_flLightmapType", objectLit ? 0f : (float)Math.Clamp( shader.LightmapType, 0, 3 ) );
+		material.SetParam( "g_flObjectSpecularType", objectLit && template.SpecularColor >= 0 ? (float)Math.Clamp( shader.SpecularType, 0, 3 ) : 0f );
+		material.SetParam( "g_flDynamicSpecularType", template.SpecularColor >= 0 ? (float)Math.Clamp( shader.SpecularType, 0, 3 ) : 0f );
+		material.SetParam( "g_flLightmapSpecularBrightness", shader.LightmapSpecularBrightness );
+		material.SetParam( "g_vSpecularColor", Color( shader, template.SpecularColor, Vector3.Zero ) );
+		material.SetParam( "g_vSpecularColorGrazing", Color( shader, template.SpecularColorGrazing, Vector3.Zero ) );
 
 		// Environment map. A layer of its own takes its colours from vertex constants, the combined one from pixel
 		// constants; without a cube map there's nothing to add.
 		var env = envMap is null ? OpaqueEnv.None : setup.Env;
-		material.Set( "g_flEnvMode", (float)env );
+		material.SetParam( "g_flEnvMode", (float)env );
 		if ( env == OpaqueEnv.Combined )
 		{
-			material.Set( "g_vEnvPerpendicular", new Vector4( Color( shader, template.EnvTintPerpendicular, Vector3.One ), Byte( shader, template.EnvBrightnessPerpendicular, 3, 1 ) ) );
-			material.Set( "g_vEnvParallel", new Vector4( Color( shader, template.EnvTintParallel, Vector3.One ), Byte( shader, template.EnvBrightnessParallel, 3, 1 ) ) );
+			material.SetParam( "g_vEnvPerpendicular", new Vector4( Color( shader, template.EnvTintPerpendicular, Vector3.One ), Byte( shader, template.EnvBrightnessPerpendicular, 3, 1 ) ) );
+			material.SetParam( "g_vEnvParallel", new Vector4( Color( shader, template.EnvTintParallel, Vector3.One ), Byte( shader, template.EnvBrightnessParallel, 3, 1 ) ) );
 		}
 		else if ( env != OpaqueEnv.None )
 		{
-			material.Set( "g_vEnvPerpendicular", new Vector4( VertexColor( shader, template.EnvLayerPerpendicularColor ), VertexScalar( shader, template.EnvLayerPerpendicularBrightness ) ) );
-			material.Set( "g_vEnvParallel", new Vector4( VertexColor( shader, template.EnvLayerParallelColor ), VertexScalar( shader, template.EnvLayerParallelBrightness ) ) );
-			material.Set( "g_vSheenColor", Color( shader, template.SheenColor, Vector3.Zero ) );
-			material.Set( "g_flSheenWidth", Byte( shader, template.SheenWidth, 3, 0 ) );
+			material.SetParam( "g_vEnvPerpendicular", new Vector4( VertexColor( shader, template.EnvLayerPerpendicularColor ), VertexScalar( shader, template.EnvLayerPerpendicularBrightness ) ) );
+			material.SetParam( "g_vEnvParallel", new Vector4( VertexColor( shader, template.EnvLayerParallelColor ), VertexScalar( shader, template.EnvLayerParallelBrightness ) ) );
+			material.SetParam( "g_vSheenColor", Color( shader, template.SheenColor, Vector3.Zero ) );
+			material.SetParam( "g_flSheenWidth", Byte( shader, template.SheenWidth, 3, 0 ) );
 		}
 
 		// PRT: the object's spherical harmonic light through the vertices' radiance transfer, scaled by c21.x, and a
@@ -172,33 +179,33 @@ static class OpaqueMaterial
 		// grazing colour c2). Only render models have radiance transfer in their vertices; level geometry (no PRT
 		// shader is used there) would keep the lightmap.
 		var prt = objectLit || (lightmap is null && !perVertexLightmap) ? setup.Prt : OpaquePrt.None;
-		material.Set( "g_flPrtMode", (float)prt );
+		material.SetParam( "g_flPrtMode", (float)prt );
 		if ( prt != OpaquePrt.None )
 		{
-			material.Set( "g_flPrtScale", shader.GetVertexConstant( template.PrtScale ) is { } prtScale ? prtScale.X : 1f );
+			material.SetParam( "g_flPrtScale", shader.GetVertexConstant( template.PrtScale ) is { } prtScale ? prtScale.X : 1f );
 		}
 
-		material.Set( "g_flAlphaTest", (float)setup.AlphaTest );
+		material.SetParam( "g_flAlphaTest", (float)setup.AlphaTest );
 		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
 		material.SetFeature( "F_ALPHA_TEST", setup.AlphaTest != 0 ? 1 : 0 );
-		material.Set( "g_flAlphaTestBump", setup.AlphaTestBump ? 1f : 0f );
+		material.SetParam( "g_flAlphaTestBump", setup.AlphaTestBump ? 1f : 0f );
 
 		// Self-illumination. Three channel glows keep each channel's intensity in one byte of its constant (red's
 		// in red, green's in green, blue's in alpha) and its colour in another constant.
-		material.Set( "g_flIllumMode", (float)setup.Illum );
-		material.Set( "g_vSelfIllumColor", Color( shader, template.SelfIllumColor, Vector3.One ) );
-		material.Set( "g_flSelfIllumDetailStrength", Byte( shader, template.SelfIllumDetailStrength, 3, 1 ) );
-		material.Set( "g_vChannelR", new Vector4( Color( shader, template.ChannelRColor, Vector3.Zero ), Byte( shader, template.ChannelRIntensity, 0, 1 ) ) );
-		material.Set( "g_vChannelG", new Vector4( Color( shader, template.ChannelGColor, Vector3.Zero ), Byte( shader, template.ChannelGIntensity, 1, 1 ) ) );
-		material.Set( "g_vChannelB", new Vector4( Color( shader, template.ChannelBColor, Vector3.Zero ), Byte( shader, template.ChannelBIntensity, 3, 1 ) ) );
-		material.Set( "g_vOcclusionTintR", Color( shader, template.OcclusionTintR, Vector3.One ) );
-		material.Set( "g_vOcclusionTintG", Color( shader, template.OcclusionTintG, Vector3.One ) );
-		material.Set( "g_vOcclusionTintB", Color( shader, template.OcclusionTintB, Vector3.One ) );
-		material.Set( "g_flMeterValue", Byte( shader, template.MeterValue, 3, 0 ) );
-		material.Set( "g_vMeterColorBelow", Color( shader, template.MeterColorBelow, Vector3.Zero ) );
-		material.Set( "g_vMeterColorAbove", Color( shader, template.MeterColorAbove, Vector3.Zero ) );
-		material.Set( "g_flPlasmaThreshold", Byte( shader, template.PlasmaThreshold, 3, 0 ) );
-		material.Set( "g_vPlasmaBandColor", Color( shader, template.PlasmaBandColor, Vector3.Zero ) );
+		material.SetParam( "g_flIllumMode", (float)setup.Illum );
+		material.SetParam( "g_vSelfIllumColor", Color( shader, template.SelfIllumColor, Vector3.One ) );
+		material.SetParam( "g_flSelfIllumDetailStrength", Byte( shader, template.SelfIllumDetailStrength, 3, 1 ) );
+		material.SetParam( "g_vChannelR", new Vector4( Color( shader, template.ChannelRColor, Vector3.Zero ), Byte( shader, template.ChannelRIntensity, 0, 1 ) ) );
+		material.SetParam( "g_vChannelG", new Vector4( Color( shader, template.ChannelGColor, Vector3.Zero ), Byte( shader, template.ChannelGIntensity, 1, 1 ) ) );
+		material.SetParam( "g_vChannelB", new Vector4( Color( shader, template.ChannelBColor, Vector3.Zero ), Byte( shader, template.ChannelBIntensity, 3, 1 ) ) );
+		material.SetParam( "g_vOcclusionTintR", Color( shader, template.OcclusionTintR, Vector3.One ) );
+		material.SetParam( "g_vOcclusionTintG", Color( shader, template.OcclusionTintG, Vector3.One ) );
+		material.SetParam( "g_vOcclusionTintB", Color( shader, template.OcclusionTintB, Vector3.One ) );
+		material.SetParam( "g_flMeterValue", Byte( shader, template.MeterValue, 3, 0 ) );
+		material.SetParam( "g_vMeterColorBelow", Color( shader, template.MeterColorBelow, Vector3.Zero ) );
+		material.SetParam( "g_vMeterColorAbove", Color( shader, template.MeterColorAbove, Vector3.Zero ) );
+		material.SetParam( "g_flPlasmaThreshold", Byte( shader, template.PlasmaThreshold, 3, 0 ) );
+		material.SetParam( "g_vPlasmaBandColor", Color( shader, template.PlasmaBandColor, Vector3.Zero ) );
 
 		SetAnimation( material, template, animation );
 
@@ -214,7 +221,7 @@ static class OpaqueMaterial
 			if ( function < 0 || map.Role == 0 || driven.Count >= DrivenParameters.MaxEntries || DrivenParameters.FrameAtlas( shader.GetBitmap( slot )?.Bitmap ) is not { } atlas )
 				continue;
 
-			material.Set( map.Texture, atlas );
+			material.SetParam( map.Texture, atlas );
 			driven.Add( (function, 5, map.Role, DrivenParameters.FrameTable( frame, inputs ), new System.Numerics.Vector4( count, Math.Max( 0, shader.GetBitmap( slot ).Image ), 0, 0 )) );
 		}
 
@@ -222,16 +229,17 @@ static class OpaqueMaterial
 
 		if ( levelLod )
 		{
-			material.Set( "g_flHaloLevel", 1f );
+			material.SetParam( "g_flHaloLevel", 1f );
 			SetLevelLod( material, shader, setup, env );
 		}
 
 		if ( objectLit )
 		{
-			material.Set( "g_flObjectLit", 1f );
+			material.SetParam( "g_flObjectLit", 1f );
 			ObjectLightingTable.Bind( material );
 		}
 
+		Params.Commit( material );
 		return material;
 	}
 
@@ -278,13 +286,13 @@ static class OpaqueMaterial
 
 		var env = lod1.Env == OpaqueEnv.None ? OpaqueEnv.None : env0;
 		var illum = lod1.Illum == OpaqueIllum.None ? OpaqueIllum.None : lod0.Illum;
-		material.Set( "g_vLod", new Vector4( thresholds[0], bias, 1, 0 ) );
-		material.Set( "g_vLod1ModesA", new Vector4( (float)lod1.Albedo, (float)lod1.Gloss, lod1.SpecularGloss is { } specularGloss ? (float)specularGloss : -1f, (float)lod1.Bump ) );
-		material.Set( "g_vLod1ModesB", new Vector4( (float)env, (float)illum, (float)lod1.AlphaTest, lod1.AlphaTestBump ? 1f : 0f ) );
+		material.SetParam( "g_vLod", new Vector4( thresholds[0], bias, 1, 0 ) );
+		material.SetParam( "g_vLod1ModesA", new Vector4( (float)lod1.Albedo, (float)lod1.Gloss, lod1.SpecularGloss is { } specularGloss ? (float)specularGloss : -1f, (float)lod1.Bump ) );
+		material.SetParam( "g_vLod1ModesB", new Vector4( (float)env, (float)illum, (float)lod1.AlphaTest, lod1.AlphaTestBump ? 1f : 0f ) );
 		// halo2_opaque.shader compiles the alpha test only into its F_ALPHA_TEST variants, so a cut-out at LOD1 alone needs it too.
 		if ( lod1.AlphaTest != 0 )
 			material.SetFeature( "F_ALPHA_TEST", 1 );
-		material.Set( "g_vLod1ModesC", new Vector4( lod1.GlossSquared ? 1f : 0f, lod1.GlossGated ? 1f : 0f, lod1.ClampU ? 1f : 0f, 0 ) );
+		material.SetParam( "g_vLod1ModesC", new Vector4( lod1.GlossSquared ? 1f : 0f, lod1.GlossGated ? 1f : 0f, lod1.ClampU ? 1f : 0f, 0 ) );
 	}
 
 	/// <summary>
@@ -334,11 +342,11 @@ static class OpaqueMaterial
 				if ( transform.Kind != UvKind.ScaleOffset || transform.Slot != curve.Slot || uv >= MaxUvCurves )
 					continue;
 
-				material.Set( $"g_vUvAnim{uv}UA", (Vector4)(curve.U?.A ?? default) );
-				material.Set( $"g_vUvAnim{uv}UB", (Vector4)(curve.U?.B ?? default) );
-				material.Set( $"g_vUvAnim{uv}VA", (Vector4)(curve.V?.A ?? default) );
-				material.Set( $"g_vUvAnim{uv}VB", (Vector4)(curve.V?.B ?? default) );
-				material.Set( $"g_flUvAnim{uv}Role", (float)role );
+				material.SetParam( $"g_vUvAnim{uv}UA", (Vector4)(curve.U?.A ?? default) );
+				material.SetParam( $"g_vUvAnim{uv}UB", (Vector4)(curve.U?.B ?? default) );
+				material.SetParam( $"g_vUvAnim{uv}VA", (Vector4)(curve.V?.A ?? default) );
+				material.SetParam( $"g_vUvAnim{uv}VB", (Vector4)(curve.V?.B ?? default) );
+				material.SetParam( $"g_flUvAnim{uv}Role", (float)role );
 				uv++;
 			}
 		}
@@ -363,11 +371,11 @@ static class OpaqueMaterial
 				else
 					continue;
 
-				material.Set( $"g_vAnimConst{n}A", (Vector4)curve.Curve.A );
-				material.Set( $"g_vAnimConst{n}B", (Vector4)curve.Curve.B );
-				material.Set( $"g_vAnimConst{n}Min", (Vector4)minimum );
-				material.Set( $"g_vAnimConst{n}Max", (Vector4)maximum );
-				material.Set( $"g_vAnimConst{n}Target", new Vector3( role, b < 0 ? curve.Component : component, 1 ) );
+				material.SetParam( $"g_vAnimConst{n}A", (Vector4)curve.Curve.A );
+				material.SetParam( $"g_vAnimConst{n}B", (Vector4)curve.Curve.B );
+				material.SetParam( $"g_vAnimConst{n}Min", (Vector4)minimum );
+				material.SetParam( $"g_vAnimConst{n}Max", (Vector4)maximum );
+				material.SetParam( $"g_vAnimConst{n}Target", new Vector3( role, b < 0 ? curve.Component : component, 1 ) );
 				n++;
 			}
 		}
@@ -434,9 +442,9 @@ static class OpaqueMaterial
 
 	static void SetMap( Material material, ShaderTag shader, string texture, string transform, int slot, UvTransform uv, Texture fallback )
 	{
-		material.Set( texture, Load( shader, slot ) ?? fallback );
+		material.SetParam( texture, Load( shader, slot ) ?? fallback );
 		var t = uv.Evaluate( shader.VertexConstants );
-		material.Set( transform, new Vector4( t.X, t.Y, t.Z, t.W ) );
+		material.SetParam( transform, new Vector4( t.X, t.Y, t.Z, t.W ) );
 	}
 
 	static Texture Load( ShaderTag shader, int slot )

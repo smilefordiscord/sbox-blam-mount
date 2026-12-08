@@ -75,15 +75,29 @@ COMMON
 
 	#include "common/shared.hlsl"
 
+	// Every per-material parameter below is a slot of one float4 texture per material (OpaqueMaterial.Params), which the material reaches by g_flHalo2Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+	// MaterialParamTable reads the layout and defaults from this file's H2Param and H2Texture defines: H2Param( slot, its value while the material has no parameter texture ) and a swizzle, H2Texture( slot, the colour of the 1x1 texture an empty slot holds ).
+	float g_flHalo2Params < Default( -1.0 ); >;
+
+	float4 H2Param( int slot, float4 fallback )
+	{
+		int index = (int)round( g_flHalo2Params );
+		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
+		return index < 0 ? fallback : v;
+	}
+
+	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
+	#define H2Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H2Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
+
 	#define S_UV2 1
 	#define CUSTOM_MATERIAL_INPUTS
 
 	// Level geometry's shader LOD (see LevelLod): the template's LOD0 threshold, the shader's LOD bias scale, 1 if
 	// the material switches LOD at all.
-	float4 g_vLod < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
+	#define g_vLod H2Param( 0, float4( 0.0, 1.0, 0.0, 0.0 ) )
 
 	// 1 on level geometry, whose vertices carry the LOD sphere and planar fog membership (Halo2/LevelVertex.cs).
-	float g_flHaloLevel < Default( 0.0 ); >;
+	#define g_flHaloLevel H2Param( 1, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 }
 
 struct VertexInput
@@ -211,11 +225,10 @@ PS
 		bool g_bHaloHasCamoFrame < Attribute( "HaloHasCamoFrame" ); Default( 0 ); >;
 
 		// The bump map the camouflage refracts through: the part's own shader's camo bump slot (extern 26), flat without.
-		CreateInputTexture2D( CamoBump, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 1.00 ) );
-		Texture2D g_tCamoBump < Channel( RGBA, Box( CamoBump ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+		#define g_tCamoBump H2Texture( 2, float4( 0.5, 0.5, 1.0, 1.0 ) )
 
 		// render_layer_disabled's constants: bump and normal offsets (c26.xy, 1/320 of the screen), facing exponents (c27.xy).
-		float4 g_vCamoOffsets < Default4( 64.0, 32.0, 1.0, 1.0 ); >;
+		#define g_vCamoOffsets H2Param( 3, float4( 64.0, 32.0, 1.0, 1.0 ) )
 
 		// The object's active camouflage (0-1), set by a game on the renderer.
 		float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
@@ -280,195 +293,178 @@ PS
 		}
 	#endif
 
-	CreateInputTexture2D( BaseMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( DetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-	CreateInputTexture2D( DetailMapB, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-	CreateInputTexture2D( DetailMapC, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-	CreateInputTexture2D( BumpMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 1.00 ) );
-	CreateInputTexture2D( AlphaMapA, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( AlphaMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( SpecularMask, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( ChangeColorMask, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	CreateInputTexture2D( EnvMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
-	CreateInputTexture2D( EnvMask, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( SelfIllumMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	CreateInputTexture2D( SelfIllumMapB, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	CreateInputTexture2D( SelfIllumDetail, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-	CreateInputTexture2D( SelfIllumDetailB, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-	CreateInputTexture2D( Lightmap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-
-	Texture2D g_tBaseMap < Channel( RGBA, Box( BaseMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tDetailMap < Channel( RGBA, Box( DetailMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tDetailMapB < Channel( RGBA, Box( DetailMapB ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tDetailMapC < Channel( RGBA, Box( DetailMapC ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tBumpMap < Channel( RGBA, Box( BumpMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tAlphaMapA < Channel( RGBA, Box( AlphaMapA ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tAlphaMap < Channel( RGBA, Box( AlphaMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tSpecularMask < Channel( RGBA, Box( SpecularMask ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tChangeColorMask < Channel( RGBA, Box( ChangeColorMask ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tEnvMap < Channel( RGBA, Box( EnvMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tEnvMask < Channel( RGBA, Box( EnvMask ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tSelfIllumMap < Channel( RGBA, Box( SelfIllumMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tSelfIllumMapB < Channel( RGBA, Box( SelfIllumMapB ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tSelfIllumDetail < Channel( RGBA, Box( SelfIllumDetail ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tSelfIllumDetailB < Channel( RGBA, Box( SelfIllumDetailB ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tLightmap < Channel( RGBA, Box( Lightmap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	#define g_tBaseMap H2Texture( 4, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tDetailMap H2Texture( 5, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_tDetailMapB H2Texture( 6, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_tDetailMapC H2Texture( 7, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_tBumpMap H2Texture( 8, float4( 0.5, 0.5, 1.0, 1.0 ) )
+	#define g_tAlphaMapA H2Texture( 9, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tAlphaMap H2Texture( 10, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tSpecularMask H2Texture( 11, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tChangeColorMask H2Texture( 12, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_tEnvMap H2Texture( 13, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_tEnvMask H2Texture( 14, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tSelfIllumMap H2Texture( 15, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_tSelfIllumMapB H2Texture( 16, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_tSelfIllumDetail H2Texture( 17, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_tSelfIllumDetailB H2Texture( 18, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_tLightmap H2Texture( 19, float4( 0.5, 0.5, 0.5, 1.0 ) )
 
 	// Halo's 2D texture transforms, uv * xy + zw. All but the base apply to the base-transformed uv.
-	float4 g_vBaseTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vDetailTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vDetailBTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vDetailCTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vBumpTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vAlphaATransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vAlphaTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vSpecularMaskTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vChangeColorMaskTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vEnvMaskTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumBTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumDetailTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumDetailBTransform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
+	#define g_vBaseTransform H2Param( 20, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vDetailTransform H2Param( 21, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vDetailBTransform H2Param( 22, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vDetailCTransform H2Param( 23, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vBumpTransform H2Param( 24, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vAlphaATransform H2Param( 25, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vAlphaTransform H2Param( 26, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vSpecularMaskTransform H2Param( 27, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vChangeColorMaskTransform H2Param( 28, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vEnvMaskTransform H2Param( 29, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumTransform H2Param( 30, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumBTransform H2Param( 31, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumDetailTransform H2Param( 32, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumDetailBTransform H2Param( 33, float4( 1.0, 1.0, 0.0, 0.0 ) )
 
 	// Shader animation (Halo2/OpaqueMaterial.cs SetAnimation): time curves added to a texture transform's offsets
 	// (scrolling), for the transform of role Role (1 base, 2 detail, 3 detail B, 4 detail C, 5 bump, 6 alpha test
 	// A, 7 alpha test, 8 specular mask, 9 environment mask, 10 self-illumination, 11 self-illumination B, 12 and 13
 	// its detail maps; 0 unused). Curves: A = (type + 16 shape, period in seconds, output min, output max), B = the
 	// curve's constants; a period of 0 is no curve. See AnimatedFraction.
-	float4 g_vUvAnim0UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim0UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim0VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim0VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float g_flUvAnim0Role < Default( 0.0 ); >;
-	float4 g_vUvAnim1UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim1UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim1VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim1VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float g_flUvAnim1Role < Default( 0.0 ); >;
-	float4 g_vUvAnim2UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim2UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim2VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim2VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float g_flUvAnim2Role < Default( 0.0 ); >;
-	float4 g_vUvAnim3UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim3UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim3VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUvAnim3VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float g_flUvAnim3Role < Default( 0.0 ); >;
+	#define g_vUvAnim0UA H2Param( 34, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim0UB H2Param( 35, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim0VA H2Param( 36, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim0VB H2Param( 37, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flUvAnim0Role H2Param( 1, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_vUvAnim1UA H2Param( 38, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim1UB H2Param( 39, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim1VA H2Param( 40, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim1VB H2Param( 41, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flUvAnim1Role H2Param( 1, float4( 0.0, 0.0, 0.0, 0.0 ) ).z
+	#define g_vUvAnim2UA H2Param( 42, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim2UB H2Param( 43, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim2VA H2Param( 44, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim2VB H2Param( 45, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flUvAnim2Role H2Param( 1, float4( 0.0, 0.0, 0.0, 0.0 ) ).w
+	#define g_vUvAnim3UA H2Param( 46, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim3UB H2Param( 47, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim3VA H2Param( 48, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vUvAnim3VB H2Param( 49, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flUvAnim3Role H2Param( 50, float4( 0.0, 0.0, 1.0, 1.0 ) ).x
 
 	// Six self-illumination parameters that follow a time curve (colour pulses, flicker): the curve (as above,
 	// output 0-1), the values at its ends, and the target (role, component 0-3 or 4 for rgb, 1 if used). Roles:
 	// 1 g_vSelfIllumColor, 2 g_flSelfIllumDetailStrength, 3-5 g_vChannelR/G/B, 6-8 g_vOcclusionTintR/G/B,
 	// 9 g_flMeterValue, 10 g_vMeterColorBelow, 11 g_vMeterColorAbove, 12 g_flPlasmaThreshold, 13 g_vPlasmaBandColor
 	// (scalars in x).
-	float4 g_vAnimConst0A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst0B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst0Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst0Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst0Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst1B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst1Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst2B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst2Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst3A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst3B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst3Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst3Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst3Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst4A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst4B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst4Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst4Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst4Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst5A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst5B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst5Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst5Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst5Target < Default3( 0.0, 0.0, 0.0 ); >;
+	#define g_vAnimConst0A H2Param( 51, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vAnimConst0B H2Param( 52, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst0Min H2Param( 53, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst0Max H2Param( 54, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst0Target H2Param( 55, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vAnimConst1A H2Param( 56, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vAnimConst1B H2Param( 57, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst1Min H2Param( 58, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst1Max H2Param( 59, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst1Target H2Param( 60, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vAnimConst2A H2Param( 61, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vAnimConst2B H2Param( 62, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst2Min H2Param( 63, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst2Max H2Param( 64, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst2Target H2Param( 65, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vAnimConst3A H2Param( 66, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vAnimConst3B H2Param( 67, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst3Min H2Param( 68, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst3Max H2Param( 69, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst3Target H2Param( 70, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vAnimConst4A H2Param( 71, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vAnimConst4B H2Param( 72, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst4Min H2Param( 73, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst4Max H2Param( 74, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst4Target H2Param( 75, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vAnimConst5A H2Param( 76, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vAnimConst5B H2Param( 77, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst5Min H2Param( 78, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst5Max H2Param( 79, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vAnimConst5Target H2Param( 80, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 
-	float g_flClampU < Default( 0.0 ); >;
+	#define g_flClampU H2Param( 50, float4( 0.0, 0.0, 1.0, 1.0 ) ).y
 	static float s_flClampU;
 
 	// Albedo (detail maps A, B, C; a = the base map's alpha): 0 base, 1 min( 2 base A, 1 ), 2 detail blend: the
 	// base's alpha blends A to B, 3 detail blend then times C, 4 three detail blend: the base's alpha picks A, B,
 	// C, 5 two detail: A then C, 6 detail overlay: A times C first, 7 black (self-illumination only). Then
 	// saturate( albedo * multiply + add ).
-	float g_flAlbedoMode < Default( 1.0 ); >;
+	#define g_flAlbedoMode H2Param( 50, float4( 0.0, 0.0, 1.0, 1.0 ) ).z
 	static float s_flAlbedoMode;
-	float3 g_vAlbedoMultiply < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vAlbedoAdd < Default3( 0.0, 0.0, 0.0 ); >;
+	#define g_vAlbedoMultiply H2Param( 81, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vAlbedoAdd H2Param( 82, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 
 	// Gloss, the mask the specular and the reflections are scaled by (see Gloss()). The specular uses its own
 	// source if g_flSpecularGlossMode isn't negative. The specular mask is saturate( gloss * brightness ), times
 	// max( 2 d - 1, 0 ) when gated by the light's directionality d (no lightmap specular where the light is
 	// diffuse), times the gloss again when squared.
-	float g_flGlossMode < Default( 1.0 ); >;
+	#define g_flGlossMode H2Param( 50, float4( 0.0, 0.0, 1.0, 1.0 ) ).w
 	static float s_flGlossMode;
-	float g_flSpecularGlossMode < Default( -1.0 ); >;
+	#define g_flSpecularGlossMode H2Param( 83, float4( -1.0, 1.0, 1.0, 0.0 ) ).x
 	static float s_flSpecularGlossMode;
-	float g_flGlossSquared < Default( 1.0 ); >;
+	#define g_flGlossSquared H2Param( 83, float4( -1.0, 1.0, 1.0, 0.0 ) ).y
 	static float s_flGlossSquared;
-	float g_flGlossGated < Default( 1.0 ); >;
+	#define g_flGlossGated H2Param( 83, float4( -1.0, 1.0, 1.0, 0.0 ) ).z
 	static float s_flGlossGated;
 
 	// Bump: 0 bumped, 1 flat (light = lightmap, no specular), 2 flat with Halo's doubled N.L (lightmap * (1 + d L.z)).
-	float g_flBumpMode < Default( 0.0 ); >;
+	#define g_flBumpMode H2Param( 83, float4( -1.0, 1.0, 1.0, 0.0 ) ).w
 	static float s_flBumpMode;
 
 	// The lightmap: 0 none (lit neutrally), 1 the lightmap page, 2 the vertex colour (instanced geometry lit per vertex).
-	float g_flLightmapMode < Default( 1.0 ); >;
+	#define g_flLightmapMode H2Param( 84, float4( 1.0, 0.0, 1.0, 0.0 ) ).x
 
 	// Lightmap specular: 0 none, 1 default (s^8), 2 dull (s^2), 3 shiny (2 s^8 - 1), s = saturate( R.E ).
-	float g_flLightmapType < Default( 0.0 ); >;
-	float g_flLightmapSpecularBrightness < Default( 1.0 ); >;
-	float3 g_vSpecularColor < Default3( 1.0, 1.0, 1.0 ); >;
+	#define g_flLightmapType H2Param( 84, float4( 1.0, 0.0, 1.0, 0.0 ) ).y
+	#define g_flLightmapSpecularBrightness H2Param( 84, float4( 1.0, 0.0, 1.0, 0.0 ) ).z
+	#define g_vSpecularColor H2Param( 85, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
 
 	// Environment map: 0 none, 1 combined into the lightmap pass, 2 bumped layer, 3 fast layer, 4 fast masked
 	// layer. Tint (rgb) and brightness (a) where the surface faces the eye (perpendicular) and at grazing angles
 	// (parallel).
-	float g_flEnvMode < Default( 0.0 ); >;
+	#define g_flEnvMode H2Param( 84, float4( 1.0, 0.0, 1.0, 0.0 ) ).w
 	static float s_flEnvMode;
-	float4 g_vEnvPerpendicular < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vEnvParallel < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float3 g_vSheenColor < Default3( 0.0, 0.0, 0.0 ); >;
-	float g_flSheenWidth < Default( 0.0 ); >;
+	#define g_vEnvPerpendicular H2Param( 86, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vEnvParallel H2Param( 87, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vSheenColor H2Param( 88, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_flSheenWidth H2Param( 89, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Alpha test: 0 none, 1 the base map's alpha, 2 the alpha test maps' alphas (A, B, and the bump map's if
 	// g_flAlphaTestBump). MCC tests in the pixel shader: discard where round( mask ) == 0.
-	float g_flAlphaTest < Default( 0.0 ); >;
+	#define g_flAlphaTest H2Param( 89, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
 	static float s_flAlphaTest;
-	float g_flAlphaTestBump < Default( 0.0 ); >;
+	#define g_flAlphaTestBump H2Param( 89, float4( 0.0, 0.0, 0.0, 0.0 ) ).z
 	static float s_flAlphaTestBump;
 
 	// The modes above at LOD1 (Halo2/OpaqueMaterial.cs), used where the vertex shader fades to it (vHaloLod): A =
 	// albedo, gloss, specular gloss, bump; B = environment map, self-illumination, alpha test, alpha test bump; C =
 	// gloss squared, gloss gated, clamp U. Copied into the s_fl statics by UseLod before each shading.
-	float4 g_vLod1ModesA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vLod1ModesB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vLod1ModesC < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	#define g_vLod1ModesA H2Param( 90, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vLod1ModesB H2Param( 91, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vLod1ModesC H2Param( 92, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	// Self-illumination, added after everything else (see SelfIllumination()).
-	float g_flIllumMode < Default( 0.0 ); >;
+	#define g_flIllumMode H2Param( 89, float4( 0.0, 0.0, 0.0, 0.0 ) ).w
 	static float s_flIllumMode;
-	float3 g_vSelfIllumColor < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flSelfIllumDetailStrength < Default( 1.0 ); >;
-	float4 g_vChannelR < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vChannelG < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vChannelB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vOcclusionTintR < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vOcclusionTintG < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vOcclusionTintB < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flMeterValue < Default( 0.0 ); >;
-	float3 g_vMeterColorBelow < Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vMeterColorAbove < Default3( 0.0, 0.0, 0.0 ); >;
-	float g_flPlasmaThreshold < Default( 0.0 ); >;
-	float3 g_vPlasmaBandColor < Default3( 0.0, 0.0, 0.0 ); >;
+	#define g_vSelfIllumColor H2Param( 93, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flSelfIllumDetailStrength H2Param( 94, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vChannelR H2Param( 95, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vChannelG H2Param( 96, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vChannelB H2Param( 97, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vOcclusionTintR H2Param( 98, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vOcclusionTintG H2Param( 99, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vOcclusionTintB H2Param( 100, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flMeterValue H2Param( 94, float4( 1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_vMeterColorBelow H2Param( 101, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vMeterColorAbove H2Param( 102, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_flPlasmaThreshold H2Param( 94, float4( 1.0, 0.0, 0.0, 0.0 ) ).z
+	#define g_vPlasmaBandColor H2Param( 103, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 
 	// Objects (render models placed in a level, Halo2/RenderModelBuilder.cs) are lit by Halo 2's object
 	// lighting instead of a lightmap: a direct light, an indirect light from the other side and an
@@ -476,25 +472,25 @@ PS
 	// renderer tint holds the object's row in g_tObjectTable (Halo2/ObjectLightingTable.cs: 0 ambient,
 	// 1 direct, 2 towards it, 3 indirect, 4 towards it, its alpha the row's own index; 5-12 the PRT
 	// light); objects without a row get the fallback.
-	float g_flObjectLit < Default( 0.0 ); >;
-	float g_flObjectCount < Default( 0.0 ); >;
+	#define g_flObjectLit H2Param( 94, float4( 1.0, 0.0, 0.0, 0.0 ) ).w
+	#define g_flObjectCount H2Param( 104, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Objects' specular (MCC's object pixel shaders by the shader's specular type: 0 none, 1 default s^8, 2 dull s^2,
 	// 3 shiny max( 4 ( s^8 - 0.753 ), 0 ), s = saturate( R.E ) with R the direct light reflected about the bump
 	// normal): in the specular colour facing the eye (g_vSpecularColor) to the grazing one (g_vSpecularColorGrazing),
 	// times the direct light, half the shader's lightmap specular brightness, the gloss; faded where N.L < 1/8.
-	float g_flObjectSpecularType < Default( 0.0 ); >;
+	#define g_flObjectSpecularType H2Param( 104, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
 
 	// The shader's specular type for dynamic lights' highlights (0 none), level and objects alike (see DynamicLights).
-	float g_flDynamicSpecularType < Default( 0.0 ); >;
+	#define g_flDynamicSpecularType H2Param( 104, float4( 0.0, 0.0, 0.0, 0.0 ) ).z
 
 	// A game turns on Halo 2's dynamic lights, s&box's point and spot lights, with this (a scene or renderer attribute).
 	float g_flHaloDynamicLights < Attribute( "HaloDynamicLights" ); Default( 0.0 ); >;
-	float3 g_vFallbackAmbient < Default3( 0.1, 0.1, 0.1 ); >;
-	float3 g_vFallbackDirect < Default3( 0.3, 0.3, 0.3 ); >;
-	float3 g_vFallbackToDirect < Default3( 0.0, 0.0, 1.0 ); >;
-	float3 g_vFallbackIndirect < Default3( 0.2, 0.2, 0.2 ); >;
-	float3 g_vFallbackToIndirect < Default3( 0.0, 0.0, -1.0 ); >;
+	#define g_vFallbackAmbient H2Param( 105, float4( 0.1, 0.1, 0.1, 0.0 ) ).xyz
+	#define g_vFallbackDirect H2Param( 106, float4( 0.3, 0.3, 0.3, 0.0 ) ).xyz
+	#define g_vFallbackToDirect H2Param( 107, float4( 0.0, 0.0, 1.0, 0.0 ) ).xyz
+	#define g_vFallbackIndirect H2Param( 108, float4( 0.2, 0.2, 0.2, 0.0 ) ).xyz
+	#define g_vFallbackToIndirect H2Param( 109, float4( 0.0, 0.0, -1.0, 0.0 ) ).xyz
 
 	// The lighting of an object without a row, worked out as it moves (Halo2/MovingObjectLights.cs): ambient, alpha 1 when set.
 	float4 g_vHaloObjectAmbient < Attribute( "HaloObjectAmbient" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -502,8 +498,7 @@ PS
 	float3 g_vHaloObjectToDirect < Attribute( "HaloObjectToDirect" ); Default3( 0.0, 0.0, 1.0 ); >;
 	float3 g_vHaloObjectIndirect < Attribute( "HaloObjectIndirect" ); Default3( 0.0, 0.0, 0.0 ); >;
 	float3 g_vHaloObjectToIndirect < Attribute( "HaloObjectToIndirect" ); Default3( 0.0, 0.0, -1.0 ); >;
-	CreateInputTexture2D( ObjectTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	Texture2D g_tObjectTable < Channel( RGBA, Box( ObjectTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	#define g_tObjectTable H2Texture( 110, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	float4 ObjectTexel( int index, int texel )
 	{
@@ -570,10 +565,10 @@ PS
 	float4 g_vHaloChangeColor1 < Attribute( "HaloChangeColor1" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 	float4 g_vHaloChangeColor2 < Attribute( "HaloChangeColor2" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 	float4 g_vHaloChangeColor3 < Attribute( "HaloChangeColor3" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vVariantChangeColor0 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vVariantChangeColor1 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vVariantChangeColor2 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vVariantChangeColor3 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	#define g_vVariantChangeColor0 H2Param( 111, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vVariantChangeColor1 H2Param( 112, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vVariantChangeColor2 H2Param( 113, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vVariantChangeColor3 H2Param( 114, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	float3 ChangeColor( int k, int index )
 	{
@@ -662,16 +657,15 @@ PS
 	float g_flHaloFunction5 < Attribute( "HaloFunction5" ); Default( -1.0 ); >;
 	float g_flHaloFunction6 < Attribute( "HaloFunction6" ); Default( -1.0 ); >;
 	float g_flHaloFunction7 < Attribute( "HaloFunction7" ); Default( -1.0 ); >;
-	float4 g_vDriven0 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDriven1 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDriven2 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDriven3 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame0 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame1 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame2 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame3 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	CreateInputTexture2D( DrivenTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	Texture2D g_tDrivenTable < Channel( RGBA, Box( DrivenTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	#define g_vDriven0 H2Param( 115, float4( -1.0, 0.0, 0.0, 0.0 ) )
+	#define g_vDriven1 H2Param( 116, float4( -1.0, 0.0, 0.0, 0.0 ) )
+	#define g_vDriven2 H2Param( 117, float4( -1.0, 0.0, 0.0, 0.0 ) )
+	#define g_vDriven3 H2Param( 118, float4( -1.0, 0.0, 0.0, 0.0 ) )
+	#define g_vDrivenFrame0 H2Param( 119, float4( 1.0, 0.0, 0.0, 0.0 ) )
+	#define g_vDrivenFrame1 H2Param( 120, float4( 1.0, 0.0, 0.0, 0.0 ) )
+	#define g_vDrivenFrame2 H2Param( 121, float4( 1.0, 0.0, 0.0, 0.0 ) )
+	#define g_vDrivenFrame3 H2Param( 122, float4( 1.0, 0.0, 0.0, 0.0 ) )
+	#define g_tDrivenTable H2Texture( 123, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	float ObjectFunction( float slot )
 	{
@@ -789,9 +783,9 @@ PS
 	// PRT (precomputed radiance transfer): 0 none, 1 prt_simple, 2 prt_lightmap (and prt_simple_lm_emissive), 3
 	// prt_scarab. The irradiance is scaled by c21.x; g_vSpecularColor is the highlight's colour (prt_scarab's
 	// facing the camera, g_vSpecularColorGrazing at grazing angles); g_tEnvMap is the specular cube.
-	float g_flPrtMode < Default( 0.0 ); >;
-	float g_flPrtScale < Default( 1.0 ); >;
-	float3 g_vSpecularColorGrazing < Default3( 0.0, 0.0, 0.0 ); >;
+	#define g_flPrtMode H2Param( 104, float4( 0.0, 0.0, 0.0, 0.0 ) ).w
+	#define g_flPrtScale H2Param( 124, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vSpecularColorGrazing H2Param( 125, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 
 	// The light a vertex's radiance transfer (9 spherical harmonic coefficients a, b, c, in the model's frame)
 	// reflects from the object's PRT light (its row's texels 5-12, already turned into the object's frame), before
@@ -1024,7 +1018,7 @@ PS
 	// distances, colour, the maximum density as its opacity). MCC fogs by view depth, from nothing at the start
 	// distance to the maximum density at the opaque distance along a smoothstep (the 16 samples of its gradient
 	// bitmap, read bilinearly), and blends in its gamma space frame buffer. It leaves the sky alone (g_flHaloSky).
-	float g_flHaloSky < Default( 0.0 ); >;
+	#define g_flHaloSky H2Param( 124, float4( 1.0, 0.0, 0.0, 0.0 ) ).y
 
 	float HaloFogAmount( float3 positionWs )
 	{
