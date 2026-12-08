@@ -47,13 +47,13 @@ public sealed class LightTag
 		LensFlare = d.Reference( 0x84 );
 	}
 
-	// The light's colour (linear 0-1) and intensity at function input x: a constant function gives its value whatever x is.
+	// The light's colour (linear 0-1) and intensity at function input x, a range function halfway between its curves as Halo's are with no range input.
 	public (System.Numerics.Vector3 Color, float Intensity) At( float x )
 	{
 		var color = System.Numerics.Vector3.One;
 		if ( !Color.IsEmpty )
-			color = Color.IsColor ? Halo3Function.ToVector( Color.ColorAt( Color.Evaluate( x ) ) ) : new System.Numerics.Vector3( Color.Evaluate( x ) );
-		var intensity = Intensity.IsEmpty ? 1 : Intensity.Evaluate( x );
+			color = Color.IsColor ? Halo3Function.ToVector( Color.ColorAt( Color.Evaluate( x, 0.5f ) ) ) : new System.Numerics.Vector3( Color.Evaluate( x, 0.5f ) );
+		var intensity = Intensity.IsEmpty ? 1 : Intensity.Evaluate( x, 0.5f );
 		return (color, MathF.Max( intensity, 0 ));
 	}
 }

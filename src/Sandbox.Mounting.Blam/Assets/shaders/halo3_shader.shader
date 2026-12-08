@@ -1776,7 +1776,25 @@ PS
 		return x * ( g_vToneCurve.y + x * ( g_vToneCurve.z + x * g_vToneCurve.w ) ) * ( 15.0 / 16.0 );
 	}
 
+	// A Halo 3 effect light's (Halo3ParticleWorld.Lights) share of its colour at a point: Halo's simple light falloff D (R^2 - d^2) / (R^2 (d^2 + D)), its diffusion D the inverse of the quadratic falloff, times a projective light's cone sat( pow( max( (cos - cos(fov/2)) k, 1e-4 ), smoothness ) + spherical ), k = (1 - spherical)^(1/smoothness) / (1 - cos(fov/2)); the light's negative linear falloff holds its smoothness and spherical.
+	float H3HaloLightMask( BinnedLight data, float distSq, float3 l )
+	{
+		float diffusion = 1 / max( data.QuadraticFalloff, 1e-30 );
+		float falloff = saturate( diffusion * ( data.RadiusSquared - distSq ) / ( data.RadiusSquared * ( distSq + diffusion ) ) );
+		if ( !data.IsSpotLight() )
+			return falloff;
+
+		uint code = (uint)round( -data.LinearFalloff * 1e13 ) - 1u;
+		float spherical = (float)( code % 101u ) / 100.0;
+		float smoothness = (float)max( code / 101u, 1u ) / 16.0;
+		float edge = data.SpotLightInnerOuterConeCosines.y;
+		float k = pow( 1 - spherical, 1 / smoothness ) / max( 1 - edge, 1e-4 );
+		float cone = saturate( pow( max( ( dot( l, -data.GetDirection() ) - edge ) * k, 1e-4 ), smoothness ) + spherical );
+		return falloff * cone;
+	}
+
 	// s&box's point and spot lights placed in a scene (a Halo 3 level bakes its own): lit as s&box's stock shaders light them (N.L diffuse times the albedo, a normalised Blinn-Phong highlight), in Halo's units so the exposure and tone curve after it give what a stock material shows. The sun stays Halo's (Halo3SunLight).
+	// Halo 3's effect lights (a negative linear falloff) are lit as Halo lights them instead: H3HaloLightMask, diffuse down to N.L 0.05, their colour's camera exposure taken back out so the scene's exposure applies.
 	float3 H3DynamicLights( H3Surface s, float3 positionWs, float4 positionSs, float diffuseScale, float specularScale, float roughness, float3 specularTint )
 	{
 		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
@@ -1785,6 +1803,7 @@ PS
 
 		float a = max( roughness * roughness, 0.002 );
 		float power = 2 / a - 2;
+		float haloExposure = exp2( H3Stops() - g_flSceneExposureStops );
 		float3 diffuse = 0;
 		float3 specular = 0;
 		[loop]
@@ -1798,27 +1817,41 @@ PS
 			if ( distSq > data.RadiusSquared )
 				continue;
 			float3 l = ray * rsqrt( max( distSq, 1e-8 ) );
+			bool halo = data.LinearFalloff < 0;
 			float nl = saturate( dot( s.Normal, l ) );
-			float cone = dot( l, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y;
-			if ( nl <= 0 || cone <= 0 )
+			float diffuseNl = nl;
+			float mask;
+			if ( halo )
+			{
+				diffuseNl = max( dot( s.Normal, l ), 0.05 );
+				mask = H3HaloLightMask( data, distSq, l );
+			}
+			else
+			{
+				mask = ( dot( l, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z;
+			}
+			if ( diffuseNl <= 0 || mask <= 0 )
 				continue;
 			float visibility = LightShadow::Visibility( data, positionWs, s.VertexNormal, positionSs.xy, 1, true );
 			if ( visibility <= 0 )
 				continue;
 
 			float3 color = data.Color;
-			float mask = cone * data.SpotLightInnerOuterConeCosines.z;
 			if ( data.HasLightCookie() )
 			{
 				float4 cookie = data.SampleLightCookie( data.GetCookieUV( positionWs ) );
 				color *= cookie.rgb * cookie.a;
-				mask = 1;
+				if ( !halo )
+					mask = 1;
 			}
-			color *= CalculateDistanceFalloff( distSq, data.LinearFalloff, data.QuadraticFalloff, data.FalloffBias, 1.0 ) * mask * visibility;
+			if ( halo )
+				color *= mask * haloExposure * visibility;
+			else
+				color *= CalculateDistanceFalloff( distSq, data.LinearFalloff, data.QuadraticFalloff, data.FalloffBias, 1.0 ) * mask * visibility;
 
 			if ( data.IsDiffuseEnabled() )
-				diffuse += color * nl;
-			if ( data.IsSpecularEnabled() )
+				diffuse += color * diffuseNl;
+			if ( data.IsSpecularEnabled() && nl > 0 )
 			{
 				float nh = saturate( dot( s.Normal, normalize( l + s.View ) ) );
 				specular += color * nl * ( power + 2 ) * 0.125 * pow( nh, power );

@@ -38,6 +38,9 @@ sealed partial class Halo3ParticleWorld
 		public bool Done;
 		public float Time;
 		public float End;
+
+		// Whether this run of its duration has made its timed lights yet.
+		public bool LightsMade;
 	}
 
 	sealed class EffectInstance
@@ -266,6 +269,7 @@ sealed partial class Halo3ParticleWorld
 		var ev = effect.Definition.Events[run.Event];
 		run.InDuration = true;
 		run.Time = 0;
+		run.LightsMade = false;
 
 		// A duration of 0 is one tick.
 		run.End = MathF.Max( Range( ev.Duration.X, ev.Duration.Y ), Tick );
@@ -316,7 +320,7 @@ sealed partial class Halo3ParticleWorld
 		if ( ev.LightVolumes.Length > 0 )
 			ShowLightVolumes( effect, run, run.End > 0 ? Math.Clamp( (time + step) / run.End, 0, 1 ) : 1 );
 		if ( ev.Lights.Length > 0 )
-			ShowLights( effect, run, run.End > 0 ? Math.Clamp( (time + step) / run.End, 0, 1 ) : 1 );
+			ShowLights( effect, run );
 
 		for ( var s = 0; s < ev.Systems.Length; s++ )
 		{
