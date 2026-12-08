@@ -759,16 +759,13 @@ sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnl
 		}
 
 		// Picks a random permutation each time by default, like Halo.
-		// s&box's simulated reverb (reflections) is on by default and turns Halo's dry sounds into
-		// echoes. Halo's own room sound is the cluster's sound environment (DspVolume in levels).
-		// Nor does Halo muffle sounds behind walls or dull them with distance: no occlusion (s&box
-		// derives transmission from it) or air absorption.
+		// s&box's acoustic simulation replaces Halo's per-cluster reverb presets: the room's reverb, occlusion behind walls (and transmission through them) and air absorption with distance, all traced against the level's collision (see AcousticCollision).
 		var soundEvent = new SoundEvent
 		{
 			Sounds = sounds,
-			ReverbEnabled = false,
-			OcclusionEnabled = false,
-			AirAbsorption = false,
+			ReverbEnabled = true,
+			OcclusionEnabled = true,
+			AirAbsorption = true,
 		};
 
 		// A random pitch for every play, as Halo picks one for every sound it starts.

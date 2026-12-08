@@ -175,6 +175,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			var collider = go.AddComponent<ModelCollider>();
 			collider.Model = parts.Collision;
 			collider.Static = true;
+			if ( parts.OpenCollision is not null )
+				_models.Add( parts.OpenCollision );
+			AcousticCollision.Add( go, parts.OpenCollision );
 
 			AddDecalsAndDecorators( System.IO.Path.GetFileName( name ), $"halo2/{name}.vmdl", bsp, scenario, decoratorSets );
 		}
@@ -195,7 +198,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 		if ( LensFlareModels.AddSuns( $"halo2/{cache.Name}/sun_flares.vmdl", scenario ) is { } suns )
 			_models.Add( suns );
 
-		// Sound scenery, objects' looping sounds, cluster background sounds and reverb (Halo2/LevelSounds.cs).
+		// Sound scenery, objects' looping sounds, cluster background sounds (Halo2/LevelSounds.cs).
 		LevelSounds.Build( Host, cache, scenario );
 
 		// The sky's and the open water's draw order, the water's reflection, the weather.

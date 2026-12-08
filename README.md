@@ -82,7 +82,7 @@ A Debug build (without `-c Release`) adds developer console variables: `halo_per
 
 ### Settings
 
-Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_camera_shake`, `halo_scope_blur` (scope blur radius scale, 0 turns it off), `halo_crosshair_scale`, and `halo_sound_reverb` (lets s&box add its own reverb to Halo sounds). Halo 3's motion blur follows s&box's own motion blur setting.
+Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_camera_shake`, `halo_scope_blur` (scope blur radius scale, 0 turns it off), and `halo_crosshair_scale`. Halo 3's motion blur follows s&box's own motion blur setting.
 
 ## Repository layout
 

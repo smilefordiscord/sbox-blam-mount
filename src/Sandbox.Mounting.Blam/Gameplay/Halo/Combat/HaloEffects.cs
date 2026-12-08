@@ -57,7 +57,6 @@ public static class HaloEffects {
 		if ( !go.IsValid() ) return null;
 
 		go.MakeLocal();
-		HaloSounds.Dry( go );
 		HaloSounds.LimitEffectSounds( go, source, own );
 		if ( effectPath is not null ) RemoveDecals( go );
 		go.Enabled = true;

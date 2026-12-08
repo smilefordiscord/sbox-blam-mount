@@ -451,27 +451,6 @@ public static class HaloSounds {
 		public string Loop { get; set; }
 	}
 
-	// s&box's default reverb makes Halo audio sound like a big hall with slapback.
-	// Halo's sound environments come from the mount's soundscapes, so sounds play dry unless this is on.
-	[ConVar( "halo_sound_reverb", Help = "Let s&box add its own reverb and reflections to Halo sounds.", Saved = true )]
-	public static bool EngineReverb { get; set; } = false;
-
-	// Applies EngineReverb to a playing sound.
-	public static void Dry( SoundHandle handle ) {
-		if ( handle is null || EngineReverb ) return;
-		handle.ReverbEnabled = false;
-		handle.Reverb = 0;
-	}
-
-	// Applies EngineReverb to the sound components of a spawned prefab.
-	public static void Dry( GameObject go ) {
-		if ( !go.IsValid() || EngineReverb ) return;
-		foreach ( var sound in go.GetComponentsInChildren<BaseSoundComponent>( true ) ) {
-			sound.ReverbOverride = true;
-			sound.ReverbEnabled = false;
-		}
-	}
-
 	static SoundHandle Start( SoundEvent e, string definition, Vector3 position, float volume, float pitch, bool local, object source, bool loopTrack, float fadeIn ) {
 		if ( Application.IsHeadless ) return null;
 		var limits = LimitsOf( definition );
@@ -485,7 +464,6 @@ public static class HaloSounds {
 		var mouth = limits?.Speech == true ? MouthData( definition, e.Sounds.IndexOf( file ) ) : null;
 		Channels.Assign( channel, definition, limits, source, RealTime.Now, new HandleSound( handle, local, mouth ) );
 		SoundClassGains.Route( handle, ClassOf( definition ) );
-		Dry( handle );
 
 		if ( local ) {
 			handle.ListenLocal = true;

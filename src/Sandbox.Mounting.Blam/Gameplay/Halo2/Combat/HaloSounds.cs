@@ -286,27 +286,6 @@ public static class HaloSounds {
 		return true;
 	}
 
-	// s&box's default reverb makes Halo audio sound like a big hall with slapback.
-	// Halo's sound environments come from the mount's soundscapes, so sounds play dry unless this is on.
-	// halo_sound_reverb covers both games.
-	public static bool EngineReverb => global::Halo.Combat.HaloSounds.EngineReverb;
-
-	// Applies EngineReverb to a playing sound.
-	public static void Dry( SoundHandle handle ) {
-		if ( handle is null || EngineReverb ) return;
-		handle.ReverbEnabled = false;
-		handle.Reverb = 0;
-	}
-
-	// Applies EngineReverb to the sound components of a spawned prefab.
-	public static void Dry( GameObject go ) {
-		if ( !go.IsValid() || EngineReverb ) return;
-		foreach ( var sound in go.GetComponentsInChildren<BaseSoundComponent>( true ) ) {
-			sound.ReverbOverride = true;
-			sound.ReverbEnabled = false;
-		}
-	}
-
 	static SoundHandle Start( SoundEvent e, string definition, Vector3 position, float volume, float pitch, bool local, object source, float fadeIn ) {
 		if ( Application.IsHeadless ) return null;
 		var limits = LimitsOf( definition );
@@ -318,7 +297,6 @@ public static class HaloSounds {
 		if ( handle is null ) return null;
 		if ( !local ) handle.Position = position;
 		Channels.Assign( channel, definition, limits, source, RealTime.Now, new HandleSound( handle ) );
-		Dry( handle );
 
 		// Halo 2 gives an unspatialized sound, mono or stereo, the level of one positioned in front of the listener.
 		// s&box still measures a listener-local sound's distance from the origin, so it gets none.

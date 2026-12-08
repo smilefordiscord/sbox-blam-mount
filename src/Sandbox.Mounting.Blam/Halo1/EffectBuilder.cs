@@ -323,7 +323,6 @@ static class EffectBuilder
 		var sound = go.AddComponent<SoundPointComponent>();
 		sound.SoundEvent = soundEvent;
 		sound.PlayOnStart = true;
-		Dry( sound );
 
 		if ( plan.Looping && plan.Cycle > 0.05f )
 		{
@@ -354,17 +353,6 @@ static class EffectBuilder
 		var modifier = Average( item.Part.RadiusModifier );
 		if ( go is not null && modifier > 0 && modifier != 1 )
 			go.LocalScale = modifier;
-	}
-
-	/// <summary>
-	/// No s&amp;box reverb (reflections) on a sound: Halo's sounds are dry, and its rooms come from
-	/// the level's sound environments. The sound events default to it too; this keeps it when a
-	/// prefab is used with another event.
-	/// </summary>
-	public static void Dry( BaseSoundComponent sound )
-	{
-		sound.ReverbOverride = true;
-		sound.ReverbEnabled = false;
 	}
 
 	static Curve.Frame LinearFrame( float time, float value ) => new( time, value ) { Mode = Curve.HandleMode.Linear };

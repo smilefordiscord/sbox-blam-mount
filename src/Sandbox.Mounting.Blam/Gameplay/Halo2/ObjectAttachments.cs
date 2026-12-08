@@ -30,7 +30,6 @@ public sealed class ObjectAttachments {
 		if ( root.IsValid() ) {
 			root.NetworkMode = NetworkMode.Never;
 			root.Tags.Add( LocalObjects.Tag );
-			Combat.HaloSounds.Dry( root );
 			Combat.ContrailAttachments.Strip( root );
 			root.SetParent( renderer.GameObject, true );
 			attachments._sites.Add( root );

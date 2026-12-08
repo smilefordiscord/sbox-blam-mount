@@ -179,8 +179,6 @@ sealed class AttachmentsPrefabLoader( string mapPath, uint objectTagId, bool wit
 			return;
 
 		AmbientSoundBuilder.AddLoopingSound( go, resources );
-		foreach ( var sound in go.Components.GetAll<SoundPointComponent>() )
-			EffectBuilder.Dry( sound );
 	}
 }
 

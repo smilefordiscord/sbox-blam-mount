@@ -59,7 +59,6 @@ public static class HaloEffects {
 
 		go.NetworkMode = NetworkMode.Never;
 		go.Tags.Add( LocalObjects.Tag );
-		HaloSounds.Dry( go );
 		HaloSounds.LimitLoopingSounds( go, source, own );
 		Halo2EffectSounds.Take( go, source, own );
 		go.Enabled = true;

@@ -1,14 +1,12 @@
 using Blam.Halo1;
 using Blam.Halo1.Tags;
 using Sandbox.Audio;
-using Sandbox.Volumes;
 
 namespace Sandbox.Mounting.Blam.Halo1;
 
 /// <summary>
 /// A level's ambient sound: the looping sounds attached to its sound scenery, played where the
-/// objects stand, and per BSP cluster the background sound and the sound environment (reverb)
-/// heard inside it.
+/// objects stand, and per BSP cluster the background sound heard inside it.
 /// </summary>
 /// <remarks>
 /// Everything is engine components and mounted resources (see <see cref="HaloSounds"/>), since
@@ -20,11 +18,10 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// <item>A cluster's background sound is a soundscape trigger over the cluster's bounds. Only one
 /// soundscape plays at a time (the nearest trigger around the listener), like Halo only plays
 /// the background sound of the cluster the camera is in.</item>
-/// <item>A cluster's sound environment is a DSP volume with the closest of s&amp;box's built-in DSP
-/// presets (there's no API for custom reverb settings).</item>
 /// </list>
-/// Clusters are approximated by the boxes around their subclusters, which can overlap; smaller
-/// boxes win.
+/// Clusters are approximated by the boxes around their subclusters, which can overlap.
+/// Halo's sound environments (reverb presets per cluster) aren't used: s&amp;box's acoustic simulation
+/// gives every sound the reverb of the room it's in from the level's collision (see AcousticCollision).
 /// </remarks>
 static class AmbientSoundBuilder
 {
@@ -44,7 +41,7 @@ static class AmbientSoundBuilder
 		// one would decode them one after another.
 		foreach ( var tag in scenery.SelectMany( s => s.LoopingSounds ).Distinct() )
 			sounds.GetLoopingSound( tag?.Path )?.Prefetch();
-		foreach ( var tag in clusters.SelectMany( b => b ).Select( c => c.BackgroundSound ).Distinct() )
+		foreach ( var tag in clusters.SelectMany( b => b ).Select( c => c.LoopingSound ).Distinct() )
 			sounds.GetLoopingSound( tag?.Path )?.Prefetch( background: true );
 
 		var root = new GameObject( true, "sounds" );
@@ -70,8 +67,6 @@ static class AmbientSoundBuilder
 			}
 		}
 
-		var environments = new Dictionary<TagEntry, SoundEnvironmentTag>();
-		var priorities = EnvironmentPriorities( cache, clusters, environments );
 		for ( var b = 0; b < clusters.Count; b++ )
 		{
 			foreach ( var cluster in clusters[b] )
@@ -79,123 +74,27 @@ static class AmbientSoundBuilder
 				if ( slice.Due )
 					yield return (float)done / count;
 				done++;
-				var min = (Vector3)cluster.BoundsMin * HaloCeMount.WorldScale;
-				var max = (Vector3)cluster.BoundsMax * HaloCeMount.WorldScale;
-				var background = sounds.GetLoopingSound( cluster.BackgroundSound?.Path );
-				var environment = cluster.Environment is null ? null : environments[cluster.Environment];
-				if ( background?.Soundscape is null && environment is null )
+				var background = sounds.GetLoopingSound( cluster.LoopingSound?.Path );
+				if ( background?.Soundscape is null )
 					continue;
 
-				var go = new GameObject( root, true, $"bsp {b} cluster {cluster.Index}" );
+				var min = (Vector3)cluster.BoundsMin * HaloCeMount.WorldScale;
+				var max = (Vector3)cluster.BoundsMax * HaloCeMount.WorldScale;
+				var go = new GameObject( root, true, $"bsp {b} cluster {cluster.Cluster}" );
 				go.WorldPosition = (min + max) * 0.5f;
 				go.Tags.Add( "sound_cluster" );
 
-				if ( background?.Soundscape is not null )
-				{
-					var trigger = go.AddComponent<SoundscapeTrigger>();
-					trigger.Type = SoundscapeTrigger.TriggerType.Box;
-					// Half extents, despite the name.
-					trigger.BoxSize = (max - min) * 0.5f;
-					trigger.Soundscape = GameResource.Load<Soundscape>( background.Soundscape.Path );
-				}
-
-				if ( environment is not null && DspPresetFor( environment ) is { } preset )
-				{
-					var dsp = go.AddComponent<DspVolume>();
-					dsp.Dsp = preset;
-					dsp.Priority = priorities[cluster];
-					dsp.SceneVolume = new SceneVolume { Type = SceneVolume.VolumeTypes.Box, Box = BBox.FromPositionAndSize( Vector3.Zero, max - min ) };
-				}
+				var trigger = go.AddComponent<SoundscapeTrigger>();
+				trigger.Type = SoundscapeTrigger.TriggerType.Box;
+				// Half extents, despite the name.
+				trigger.BoxSize = (max - min) * 0.5f;
+				trigger.Soundscape = GameResource.Load<Soundscape>( background.Soundscape.Path );
 			}
 		}
 	}
 
-	/// <summary>
-	/// A BSP cluster's background sound and sound environment, with its bounds in world units.
-	/// </summary>
-	sealed record Cluster( int Index, TagEntry BackgroundSound, TagEntry Environment, System.Numerics.Vector3 BoundsMin, System.Numerics.Vector3 BoundsMax );
-
-	static List<Cluster> ReadClusters( CacheFile cache, StructureBspReference bsp )
-	{
-		var backgrounds = SoundPlacements.ReadClusterBackgroundSounds( cache, bsp ).ToDictionary( c => c.Cluster );
-		var environments = SoundPlacements.ReadClusterSoundEnvironments( cache, bsp ).ToDictionary( c => c.Cluster );
-
-		var result = new List<Cluster>();
-		foreach ( var index in backgrounds.Keys.Union( environments.Keys ).Order() )
-		{
-			backgrounds.TryGetValue( index, out var background );
-			environments.TryGetValue( index, out var environment );
-			result.Add( new Cluster( index, background?.LoopingSound, environment?.SoundEnvironment,
-				background?.BoundsMin ?? environment.BoundsMin, background?.BoundsMax ?? environment.BoundsMax ) );
-		}
-
-		return result;
-	}
-
-	/// <summary>
-	/// DSP volume priorities: the sound environment's priority first, as in Halo, then smaller
-	/// clusters over bigger ones, so the cluster you're in wins where cluster boxes overlap.
-	/// </summary>
-	static Dictionary<Cluster, int> EnvironmentPriorities( CacheFile cache, List<List<Cluster>> clusters, Dictionary<TagEntry, SoundEnvironmentTag> environments )
-	{
-		var withEnvironment = clusters.SelectMany( b => b ).Where( c => c.Environment is not null ).ToList();
-		foreach ( var cluster in withEnvironment )
-		{
-			if ( !environments.ContainsKey( cluster.Environment ) )
-				environments[cluster.Environment] = new SoundEnvironmentTag( cache, cluster.Environment );
-		}
-
-		static float Volume( Cluster c )
-		{
-			var size = c.BoundsMax - c.BoundsMin;
-			return size.X * size.Y * size.Z;
-		}
-
-		var result = new Dictionary<Cluster, int>();
-		var rank = 0;
-		foreach ( var cluster in withEnvironment.OrderByDescending( Volume ) )
-			result[cluster] = environments[cluster.Environment].Priority * 100000 + rank++;
-
-		return result;
-	}
-
-	/// <summary>
-	/// s&amp;box only has its built-in DSP presets (Half-Life's). Halo's sound environments are EAX
-	/// presets under their own names, so those are matched by name; anything else by its decay time.
-	/// Outdoor environments get none (null): s&amp;box's "outside" presets put a loud late echo on
-	/// every sound, where MCC's outdoor maps sound essentially dry.
-	/// </summary>
-	static string DspPresetFor( SoundEnvironmentTag environment )
-	{
-		var name = System.IO.Path.GetFileName( environment.Tag.Path ).ToLowerInvariant();
-		switch ( name )
-		{
-			case "alley": return "concrete.small";
-			case "arena": return "room.diffuse.huge";
-			case "bathroom": return "room.empty.small";
-			case "cave": return "cavern.medium";
-			case "concert_hall": return "chamber.large";
-			case "forest" or "mountains" or "quarry": return null;
-			case "hallway": return "tunnel.small";
-			case "hangar": return "metallic.large";
-			case "stone_room": return "concrete.medium";
-			case "underwater": return "water.small";
-		}
-
-		// Outdoors (late, faint reflections): dry, as above.
-		if ( environment.ReflectionsDelay > 0.1f )
-			return null;
-
-		return environment.DecayTime switch
-		{
-			< 1.2f => "room.empty.small",
-			< 2f => "concrete.small",
-			< 3f => "concrete.medium",
-			< 5f => "chamber.large",
-			< 8f => "room.diffuse.huge",
-			_ => "metallic.large",
-		};
-	}
+	static List<ClusterBackgroundSound> ReadClusters( CacheFile cache, StructureBspReference bsp ) =>
+		SoundPlacements.ReadClusterBackgroundSounds( cache, bsp ).OrderBy( c => c.Cluster ).ToList();
 
 	/// <summary>
 	/// A sound point per track of a looping sound, and one per detail sound repeating at Halo's

@@ -1,7 +1,6 @@
 using Blam.Halo2;
 using Blam.Halo2.Tags;
 using Sandbox.Audio;
-using Sandbox.Volumes;
 using LoopingSoundResources = Sandbox.Mounting.Blam.Halo1.LoopingSoundResources;
 using SoundEventLoader = Sandbox.Mounting.Blam.Halo1.SoundEventLoader;
 
@@ -18,8 +17,10 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// in the model's default pose, at the sounds' own distances. Sounds an object function scales (vehicle engines, turret
 /// motors) depend on the game and are left out.</item>
 /// <item>Per structure BSP cluster: the background sound as a soundscape trigger over the cluster's box (its details
-/// play at the listener, as in Halo), and the sound environment as a DSP volume with the closest built-in preset.</item>
+/// play at the listener, as in Halo).</item>
 /// </list>
+/// Halo 2's sound environments (reverb presets per cluster) aren't used: s&amp;box's acoustic simulation gives every
+/// sound the reverb of the room it's in from the level's collision (see AcousticCollision).
 /// Details play at a fixed offset from their looping sound (Halo picks a new one each time; with distance bounds 0, most
 /// of them, Halo plays them at the looping sound itself, as here).
 /// </summary>
@@ -255,112 +256,37 @@ static class LevelSounds
 	}
 
 	/// <summary>
-	/// A cluster's background sound as a soundscape trigger over its box and its sound environment as a DSP volume.
+	/// A cluster's background sound as a soundscape trigger over its box.
 	/// </summary>
 	static int AddClusters( Halo2Sounds sounds, TagEntry bsp, int bspIndex, GameObject root )
 	{
-		var clusters = SoundPlacements.ReadClusterSounds( bsp );
-
-		// Smaller clusters win where boxes overlap: the sound environment's priority first, as in Halo, then size.
-		static float Volume( ClusterSound c )
-		{
-			var size = c.BoundsMax - c.BoundsMin;
-			return MathF.Max( size.X, 0 ) * MathF.Max( size.Y, 0 ) * MathF.Max( size.Z, 0 );
-		}
-
-		var ranks = clusters.OrderByDescending( Volume ).Select( ( c, i ) => (c, i) ).ToDictionary( x => x.c, x => x.i );
 		var count = 0;
-		foreach ( var cluster in clusters )
+		foreach ( var cluster in SoundPlacements.ReadClusterSounds( bsp ) )
 		{
 			var min = (Vector3)cluster.BoundsMin * Halo2Mount.WorldScale;
 			var max = (Vector3)cluster.BoundsMax * Halo2Mount.WorldScale;
 			if ( min.x > max.x || min.y > max.y || min.z > max.z )
 				continue;
 
+			var background = sounds.GetLoopingSound( cluster.BackgroundSound?.Path );
+			if ( background?.Soundscape is null )
+				continue;
+
 			// Flat clusters (a doorway) still need some height to stand in.
 			max = Vector3.Max( max, min + 1 );
-
-			var background = sounds.GetLoopingSound( cluster.BackgroundSound?.Path );
-			var environment = cluster.SoundEnvironment is null ? null : new SoundEnvironment( cluster.SoundEnvironment );
-			var preset = environment?.DspPreset;
-			if ( background?.Soundscape is null && preset is null )
-				continue;
 
 			var go = new GameObject( root, true, $"bsp {bspIndex} cluster {cluster.Cluster}" );
 			go.WorldPosition = (min + max) * 0.5f;
 			go.Tags.Add( "sound_cluster" );
 
-			if ( background?.Soundscape is not null )
-			{
-				var trigger = go.AddComponent<SoundscapeTrigger>();
-				trigger.Type = SoundscapeTrigger.TriggerType.Box;
-				// Half extents, despite the name.
-				trigger.BoxSize = (max - min) * 0.5f;
-				trigger.Soundscape = GameResource.Load<Soundscape>( background.Soundscape.Path );
-			}
-
-			if ( preset is not null )
-			{
-				var dsp = go.AddComponent<DspVolume>();
-				dsp.Dsp = preset;
-				dsp.Priority = environment.Priority * 100000 + ranks[cluster];
-				dsp.SceneVolume = new SceneVolume { Type = SceneVolume.VolumeTypes.Box, Box = BBox.FromPositionAndSize( Vector3.Zero, max - min ) };
-			}
-
+			var trigger = go.AddComponent<SoundscapeTrigger>();
+			trigger.Type = SoundscapeTrigger.TriggerType.Box;
+			// Half extents, despite the name.
+			trigger.BoxSize = (max - min) * 0.5f;
+			trigger.Soundscape = GameResource.Load<Soundscape>( background.Soundscape.Path );
 			count++;
 		}
 
 		return count;
-	}
-
-	/// <summary>
-	/// A Halo 2 sound environment (<c>snde</c>, laid out like Halo CE's: priority 0x4, room intensity 0x8, decay time
-	/// 0x14, reflections intensity 0x1C, reflections delay 0x20, reverb intensity 0x24), its intensities in dB.
-	/// </summary>
-	sealed class SoundEnvironment
-	{
-		public int Priority { get; }
-		public string DspPreset { get; }
-
-		public SoundEnvironment( TagEntry tag )
-		{
-			var data = tag.Cache.TagData;
-			Priority = data.I16( tag.Address + 0x4 );
-			var decay = data.F32( tag.Address + 0x14 );
-			var reflectionsDelay = data.F32( tag.Address + 0x20 );
-			var reverb = data.F32( tag.Address + 0x24 );
-			DspPreset = PresetFor( System.IO.Path.GetFileName( tag.Path ).ToLowerInvariant(), decay, reflectionsDelay, reverb );
-		}
-
-		/// <summary>
-		/// The closest of s&amp;box's built-in DSP presets, as the Halo CE mount picks them, or null for none: outdoor
-		/// environments (late reflections, or a reverb 15 dB or more down, like Zanzibar's "city") play dry.
-		/// </summary>
-		static string PresetFor( string name, float decay, float reflectionsDelay, float reverb )
-		{
-			if ( reflectionsDelay > 0.1f || reverb < -15 || name is "forest" or "mountains" )
-				return null;
-
-			if ( name.Contains( "sewer" ) || name.Contains( "pipe" ) )
-				return "tunnel.small";
-			if ( name.Contains( "hallway" ) )
-				return "tunnel.small";
-			if ( name.Contains( "cave" ) )
-				return "cavern.medium";
-			if ( name.Contains( "hangar" ) )
-				return "metallic.large";
-			if ( name.Contains( "bathroom" ) || name.Contains( "small" ) )
-				return "room.empty.small";
-
-			return decay switch
-			{
-				< 1.2f => "room.empty.small",
-				< 2f => "concrete.small",
-				< 3f => "concrete.medium",
-				< 5f => "chamber.large",
-				< 8f => "room.diffuse.huge",
-				_ => "metallic.large",
-			};
-		}
 	}
 }

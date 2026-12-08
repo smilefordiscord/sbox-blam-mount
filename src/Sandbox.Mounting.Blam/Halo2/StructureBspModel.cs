@@ -16,8 +16,8 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </remarks>
 static class StructureBspModel
 {
-	// The BSP as built: its collision, and the aggregates drawing it, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Halo3/StructureBspBuilder draws Halo 3's level).
-	public sealed record Parts( Model Collision, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
+	// The BSP as built: its collision (and the part sound passes through, see AcousticCollision; null if none), and the aggregates drawing it, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Halo3/StructureBspBuilder draws Halo 3's level).
+	public sealed record Parts( Model Collision, Model OpenCollision, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
 
 	/// <param name="globals">The map's globals, which name the collision surfaces' materials; null for none.</param>
 	public static Parts Build( string name, StructureBspTag bsp, LightmapTag lightmap, GlobalsTag globals )
@@ -148,11 +148,19 @@ static class StructureBspModel
 
 		// Collide with Halo's own collision geometry, which includes invisible walls and leaves out decorative
 		// detail, and say what each triangle is made of. Fall back to the drawn geometry if a BSP has none.
-		var (haloVertices, haloIndices, triangleMaterials) = ReadCollision( bsp, globals );
+		var (haloVertices, haloIndices, triangleMaterials, open) = ReadCollision( bsp, globals );
+		Model openCollision = null;
 		if ( haloIndices.Count > 0 )
 		{
 			collisionVertices = haloVertices;
 			collisionIndices = haloIndices;
+			var (openIndices, openMaterials) = AcousticCollision.Split( collisionIndices, triangleMaterials, open );
+			if ( openIndices.Count > 0 )
+			{
+				var openBuilder = Model.Builder.WithName( $"{System.IO.Path.ChangeExtension( name, null )}_open_collision.vmdl" );
+				openBuilder.AddCollisionMesh( collisionVertices, openIndices, Halo2Surfaces.AddSurfaces( openBuilder, openMaterials ) );
+				openCollision = openBuilder.Create();
+			}
 		}
 		else
 			triangleMaterials = Enumerable.Repeat<string>( null, collisionIndices.Count / 3 ).ToList();
@@ -165,7 +173,7 @@ static class StructureBspModel
 		foreach ( var (material, materialFragments) in fragments )
 			aggregates.AddRange( Aggregates( $"{baseName}_aggregate_{aggregates.Count}", material, materialFragments, int.MaxValue ) );
 
-		return new Parts( builder.Create(), aggregates, bounds.Value );
+		return new Parts( builder.Create(), openCollision, aggregates, bounds.Value );
 	}
 
 	/// <summary>
@@ -327,11 +335,13 @@ static class StructureBspModel
 	/// The BSP's collision BSP and every instance's own (placed by the instance) as triangles, with each triangle's
 	/// global material name (null for none).
 	/// </summary>
-	static (List<Vector3> Vertices, List<int> Indices, List<string> Materials) ReadCollision( StructureBspTag bsp, GlobalsTag globals )
+	// Open: whether sound passes through each triangle (AcousticCollision), the structure's surfaces without a material (the sky's) or flagged invisible; instances' are all solid.
+	static (List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open) ReadCollision( StructureBspTag bsp, GlobalsTag globals )
 	{
 		var vertices = new List<Vector3>();
 		var indices = new List<int>();
 		var materials = new List<string>();
+		var open = new List<bool>();
 
 		string MaterialName( int collisionMaterial )
 		{
@@ -357,7 +367,9 @@ static class StructureBspModel
 				indices.Add( first + triangles[i] );
 				indices.Add( first + triangles[mirrored ? i + 2 : i + 1] );
 				indices.Add( first + triangles[mirrored ? i + 1 : i + 2] );
-				materials.Add( MaterialName( surfaces[i / 3].Material ) );
+				var surface = surfaces[i / 3];
+				materials.Add( MaterialName( surface.Material ) );
+				open.Add( instance is null && (surface.Invisible || surface.Material < 0 || surface.Material >= bsp.CollisionMaterials.Count) );
 			}
 		}
 
@@ -370,7 +382,7 @@ static class StructureBspModel
 				Add( collision, instance );
 		}
 
-		return (vertices, indices, materials);
+		return (vertices, indices, materials, open);
 	}
 
 	/// <summary>

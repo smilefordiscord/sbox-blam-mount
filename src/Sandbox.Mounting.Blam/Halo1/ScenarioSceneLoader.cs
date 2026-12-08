@@ -245,6 +245,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			var collider = go.AddComponent<ModelCollider>();
 			collider.Model = parts.Collision;
 			collider.Static = true;
+			if ( parts.OpenCollision is not null )
+				_models.Add( parts.OpenCollision );
+			AcousticCollision.Add( go, parts.OpenCollision );
 
 			// The level's own shadows are baked into its lightmaps; only objects cast into the sun's
 			// shadow map, for halo1_environment.shader's object shadows.

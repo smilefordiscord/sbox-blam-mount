@@ -94,7 +94,6 @@ public sealed class ObjectAttachments {
 		var root = GameObject.Clone( prefab, renderer.WorldTransform );
 		if ( !root.IsValid() ) return null;
 		root.MakeLocal();
-		Combat.HaloSounds.Dry( root );
 		root.SetParent( renderer.GameObject, true );
 
 		var attachments = new ObjectAttachments { _placement = (firstPerson ? worldPlacement : null) ?? (t => t), _holder = holder ?? renderer.GameObject };

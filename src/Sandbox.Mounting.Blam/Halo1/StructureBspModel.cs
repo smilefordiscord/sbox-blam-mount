@@ -44,7 +44,8 @@ static class StructureBspModel
 	/// The BSP as built: its collision, a model per material drawing the material's visible
 	/// surfaces (see <see cref="ClusterVisibility"/>), and its visibility.
 	/// </summary>
-	public sealed record Parts( Model Collision, List<Model> Materials, BspDrawing Drawing );
+	/// <param name="OpenCollision">The collision sound passes through (see AcousticCollision), or null.</param>
+	public sealed record Parts( Model Collision, List<Model> Materials, BspDrawing Drawing, Model OpenCollision );
 
 	/// <summary>
 	/// Builds the BSP a few surfaces a slice: yields null each time the slice is due, then the
@@ -118,14 +119,26 @@ static class StructureBspModel
 		var triangleBreakables = new List<int>();
 		List<bool> climbable = null;
 		var (haloVertices, haloIndices) = bsp.ReadCollision( triangleMaterials, triangleFlags, triangleBreakables );
+		Model openCollision = null;
 		if ( haloIndices.Count > 0 )
 		{
 			// The breakable surfaces collide apart (see BuildBreakableCollision).
 			var kept = Enumerable.Range( 0, haloIndices.Count / 3 ).Where( t => triangleBreakables[t] < 0 ).ToList();
 			collisionVertices = haloVertices.Select( v => (Vector3)v * HaloCeMount.WorldScale ).ToList();
 			collisionIndices = kept.SelectMany( t => new[] { haloIndices[t * 3], haloIndices[t * 3 + 1], haloIndices[t * 3 + 2] } ).ToList();
-			collisionTypes = kept.Select( t => bsp.GetCollisionMaterialType( triangleMaterials[t] ) ).ToList();
-			climbable = kept.Select( t => (triangleFlags[t] & 4) != 0 ).ToList();
+
+			// Sound passes through the sky's surfaces (no material) and invisible walls (player clip), see AcousticCollision.
+			var surfaces = kept.Select( t => (Type: bsp.GetCollisionMaterialType( triangleMaterials[t] ), Climbable: (triangleFlags[t] & 4) != 0) ).ToList();
+			var open = kept.Select( t => triangleMaterials[t] < 0 || (triangleFlags[t] & AcousticCollision.InvisibleFlag) != 0 ).ToList();
+			var (openIndices, openSurfaces) = AcousticCollision.Split( collisionIndices, surfaces, open );
+			collisionTypes = surfaces.Select( s => s.Type ).ToList();
+			climbable = surfaces.Select( s => s.Climbable ).ToList();
+			if ( openIndices.Count > 0 )
+			{
+				var openBuilder = Model.Builder.WithName( $"{System.IO.Path.ChangeExtension( name, null )}_open_collision.vmdl" );
+				openBuilder.AddCollisionMesh( collisionVertices, openIndices, HaloSurfaces.AddSurfaces( openBuilder, openSurfaces.Select( s => s.Type ).ToList(), openSurfaces.Select( s => s.Climbable ).ToList() ) );
+				openCollision = openBuilder.Create();
+			}
 		}
 
 		// Each triangle gets the surface of its material type (see HaloSurfaces), so traces against
@@ -159,7 +172,7 @@ static class StructureBspModel
 			models.Add( model );
 		}
 
-		yield return new Parts( collision, models, drawing );
+		yield return new Parts( collision, models, drawing, openCollision );
 	}
 
 	// The cluster each surface is drawn with: the first whose subclusters list it, or -1.
