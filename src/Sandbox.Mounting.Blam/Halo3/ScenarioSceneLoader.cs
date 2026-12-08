@@ -73,7 +73,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : SceneLoad
 		LevelSounds.Build( Host, cache );
 
 		// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
-		LevelEffects.Build( Host, cache );
+		LevelEffects.Build( Host, cache, _models );
 
 		// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
 		Halo3SceneUpkeep.Mark( cache );

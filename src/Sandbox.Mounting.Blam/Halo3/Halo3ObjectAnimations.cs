@@ -7,8 +7,8 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Units (bipeds, vehicles, giants) with animations get a skinned renderer either way, in their rest pose for a game to pose.
 static class Halo3ObjectAnimations
 {
-	// devicePosition: where a placed device starts (ScenarioPlacement.DevicePosition), -1 for none.
-	public static ModelRenderer AddRenderer( GameObject go, Model model, ObjectTag objectTag, ObjectModel hlmt, float devicePosition = -1 )
+	// devicePosition: where a placed device starts (ScenarioPlacement.DevicePosition), -1 for none. scripted: the level's script starts its animations, so it gets a skinned renderer in its rest pose.
+	public static ModelRenderer AddRenderer( GameObject go, Model model, ObjectTag objectTag, ObjectModel hlmt, float devicePosition = -1, bool scripted = false )
 	{
 		ObjectAnimationChoice? choice = null;
 		if ( objectTag is not null && model.AnimationCount > 0 )
@@ -23,7 +23,7 @@ static class Halo3ObjectAnimations
 			}
 		}
 
-		var unit = objectTag is not null && model.AnimationCount > 0 && objectTag.Type is ObjectType.Biped or ObjectType.Vehicle or ObjectType.Giant;
+		var unit = objectTag is not null && model.AnimationCount > 0 && (scripted || objectTag.Type is ObjectType.Biped or ObjectType.Vehicle or ObjectType.Giant);
 		if ( choice is null && !unit )
 		{
 			var renderer = go.AddComponent<ModelRenderer>();

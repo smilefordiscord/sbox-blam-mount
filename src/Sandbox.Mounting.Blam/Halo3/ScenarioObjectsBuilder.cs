@@ -21,6 +21,7 @@ static class ScenarioObjectsBuilder
 		}
 
 		var lighting = Halo3ObjectLighting.For( plan );
+		var scripted = Halo3LevelScript.AnimatedObjects( cache );
 		var root = new GameObject( true, "objects" );
 		GameObject multiplayerRoot = null;
 		var placed = 0;
@@ -36,7 +37,7 @@ static class ScenarioObjectsBuilder
 			try
 			{
 				var parent = planned.Role is null ? root : multiplayerRoot ??= new GameObject( true, "multiplayer" );
-				var go = planned.Marker ? Marker( placement, parent ) : Place( planned, parent );
+				var go = planned.Marker ? Marker( placement, parent ) : Place( planned, parent, scripted: !string.IsNullOrEmpty( placement.Name ) && scripted.Contains( placement.Name ) );
 				if ( go is null )
 				{
 					missing++;
@@ -69,11 +70,12 @@ static class ScenarioObjectsBuilder
 	// TODO(geometry): keep this in step with the BSPs StructureBspBuilder shows (all of them, or one zone set's mask on campaign maps); every BSP for now.
 	internal static ushort ShownBspMask( ScenarioTag scenario ) => ScenarioPlan.AllBsps( scenario );
 
-	static GameObject Place( PlannedObject planned, GameObject parent, bool collide = true )
+	// scripted: the level's script plays animations on it (Halo3LevelScript).
+	static GameObject Place( PlannedObject planned, GameObject parent, bool collide = true, bool scripted = false )
 	{
 		var placement = planned.Placement;
 		var variant = placement.Variant ?? planned.Object.DefaultVariant;
-		var go = PlaceObject( planned.Model, variant, placement.Random, parent, Name( placement ), planned.Object, placement.DevicePosition );
+		var go = PlaceObject( planned.Model, variant, placement.Random, parent, Name( placement ), planned.Object, placement.DevicePosition, scripted );
 		if ( go is null )
 			return null;
 
@@ -106,7 +108,7 @@ static class ScenarioObjectsBuilder
 	}
 
 	// The model at the origin, showing a variant: each region's permutation through the model's body groups (Halo3Models: a body group per render model region, choice = permutation index). Null when there's no model.
-	static GameObject PlaceObject( ObjectModel hlmt, string variant, Func<int, float> random, GameObject parent, string name, ObjectTag objectTag = null, float devicePosition = -1 )
+	static GameObject PlaceObject( ObjectModel hlmt, string variant, Func<int, float> random, GameObject parent, string name, ObjectTag objectTag = null, float devicePosition = -1, bool scripted = false )
 	{
 		if ( hlmt is null )
 			return null;
@@ -118,7 +120,7 @@ static class ScenarioObjectsBuilder
 		var go = new GameObject( parent, true, name );
 
 		// Animations (h3-animation): what the object plays when the level starts (Halo3ObjectAnimations; a plain ModelRenderer when nothing).
-		var renderer = Halo3ObjectAnimations.AddRenderer( go, model, objectTag, hlmt, devicePosition );
+		var renderer = Halo3ObjectAnimations.AddRenderer( go, model, objectTag, hlmt, devicePosition, scripted );
 		ApplyVariant( renderer, hlmt, variant, random );
 		return go;
 	}

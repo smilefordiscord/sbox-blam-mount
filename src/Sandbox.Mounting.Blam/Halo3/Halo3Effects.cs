@@ -143,7 +143,7 @@ sealed class Halo3EffectPrefabLoader( string mapPath, uint effectTagId, bool loo
 // A level's effects at rest: effect scenery placements and the effects placed objects carry (object attachments with no scale function, which nothing would drive here), looping at each instance of their marker in the model's default pose.
 static class LevelEffects
 {
-	public static void Build( Halo3Mount mount, CacheFile cache )
+	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models )
 	{
 		ScenarioPlan plan;
 		try
@@ -159,6 +159,7 @@ static class LevelEffects
 
 		var root = new GameObject( true, "effects" );
 		var count = 0;
+		var scripted = Halo3LevelScript.AnimatedObjects( cache );
 		var placements = plan.Objects.Where( o => !o.Marker ).Select( o => o.Placement )
 			.Concat( plan.Scenario.PlacementsOf( PlacementKind.EffectScenery ).Where( p => p.Object is not null && !p.NotAutomatically && !p.NeverPlaced && plan.Shown( p ) ) );
 
@@ -166,7 +167,7 @@ static class LevelEffects
 		{
 			try
 			{
-				count += Place( placement, root );
+				count += Place( placement, root, !string.IsNullOrEmpty( placement.Name ) && scripted.Contains( placement.Name ) ? models : null );
 			}
 			catch ( Exception e )
 			{
@@ -191,7 +192,12 @@ static class LevelEffects
 	// Level objects' functions run by themselves (Shrine's beacons, Sandbox's tower), so they keep their function-scaled attachments; items (weapons, equipment, vehicles) have theirs off at rest.
 	static readonly HashSet<PlacementKind> LevelKinds = [PlacementKind.Scenery, PlacementKind.Machine, PlacementKind.Control, PlacementKind.Crate, PlacementKind.EffectScenery];
 
-	static int Place( ScenarioPlacement placement, GameObject root )
+	// Tags Halo3LevelScript reads on a scripted object's sites: the model node a site or location sits on, and the object function scaling a site.
+	public const string NodeTagPrefix = "h3node_";
+	public const string FunctionTagPrefix = "h3fn_";
+
+	// scriptedModels: for an object the level's script moves, where its sites' lens flares go (they move with it instead of the static flare model); null for others.
+	static int Place( ScenarioPlacement placement, GameObject root, List<Model> scriptedModels = null )
 	{
 		var levelObject = LevelKinds.Contains( placement.Kind );
 		var attachments = ObjectAttachment.Read( placement.Object )
@@ -207,13 +213,29 @@ static class LevelEffects
 		go.Tags.Add( placement.Kind == PlacementKind.EffectScenery ? "halo3_effect_scenery" : "halo3_object_effects" );
 
 		var model = RenderModel( placement.Object );
+		var scripted = scriptedModels is not null;
+		var functions = scripted ? new ObjectFunctionSet( placement.Object ) : null;
+		if ( scripted )
+			go.Tags.Add( ScriptedTag );
 		var count = 0;
 		foreach ( var attachment in attachments )
 		{
-			foreach ( var (rotation, translation) in Markers( model, attachment.Marker ) )
+			foreach ( var (rotation, translation, node) in Markers( model, attachment.Marker ) )
 			{
 				var site = new GameObject( go, true, System.IO.Path.GetFileName( attachment.Type.Path ) );
 				site.LocalTransform = MarkerTransform( rotation, translation );
+				if ( scripted )
+				{
+					// Without its marker, at the object's origin, which moves with the root node.
+					site.Tags.Add( NodeTagPrefix + Math.Max( node, 0 ) );
+					// Off until the script sets what scales it (its variables start at 0).
+					if ( !string.IsNullOrEmpty( attachment.PrimaryScale ) && (FunctionTagPrefix + attachment.PrimaryScale).IsValidTag() )
+					{
+						site.Tags.Add( FunctionTagPrefix + attachment.PrimaryScale );
+						site.Enabled = functions.Value( attachment.PrimaryScale, null ) > 0;
+					}
+					AddFlares( site, attachment.Type, scriptedModels );
+				}
 				if ( EffectTag.IsEffect( attachment.Type ) )
 				{
 					Halo3Effects.Build( new EffectTag( attachment.Type ), site, looping: true, mapName: attachment.Type.Cache.Name );
@@ -224,6 +246,8 @@ static class LevelEffects
 						if ( ModelMarkers( model, location.Name ) is [var marker, ..] )
 						{
 							location.WorldTransform = go.WorldTransform.ToWorld( MarkerTransform( marker.Rotation, marker.Translation ) );
+							if ( scripted && marker.Node >= 0 )
+								location.Tags.Add( NodeTagPrefix + marker.Node );
 							location.Tags.Remove( Halo3Effects.WorldUpTag );
 							location.Tags.Remove( Halo3Effects.WorldDownTag );
 						}
@@ -236,6 +260,26 @@ static class LevelEffects
 		}
 
 		return count;
+	}
+
+	// Marks the effects of an object the level's script moves.
+	public const string ScriptedTag = "halo3_scripted_effects";
+
+	// A scripted object's lens flares at a site, a model of their own that moves with it.
+	static void AddFlares( GameObject site, TagEntry type, List<Model> models )
+	{
+		var flares = StaticAttachments.AttachmentFlares( type );
+		if ( flares.Count == 0 )
+			return;
+		var name = $"halo3/{type.Cache.Name}/scripted_flares/{Halo3Mount.ResourcePath( type.Path )}.vmdl";
+		var model = models.FirstOrDefault( m => m.Name == name );
+		if ( model is null && (model = Halo3FlareBuilder.Build( name, flares )) is null )
+			return;
+		if ( !models.Contains( model ) )
+			models.Add( model );
+		var renderer = new GameObject( site, true, "lens flares" ).AddComponent<ModelRenderer>();
+		renderer.Model = model;
+		renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 	}
 
 	static RenderModelTag RenderModel( TagEntry objectTag )
@@ -261,18 +305,18 @@ static class LevelEffects
 		new( (Vector3)translation * Halo3Mount.WorldScale, Rotation.LookAt( (Vector3)System.Numerics.Vector3.Transform( System.Numerics.Vector3.UnitX, rotation ), (Vector3)System.Numerics.Vector3.Transform( System.Numerics.Vector3.UnitZ, rotation ) ) );
 
 	// Every instance of a marker in the model's default pose (model space, world units); the object's origin when the model has none of that name.
-	static List<(System.Numerics.Quaternion Rotation, System.Numerics.Vector3 Translation)> Markers( RenderModelTag model, string name )
+	static List<(System.Numerics.Quaternion Rotation, System.Numerics.Vector3 Translation, int Node)> Markers( RenderModelTag model, string name )
 	{
 		var found = ModelMarkers( model, name );
 		if ( found.Count == 0 )
-			found.Add( (System.Numerics.Quaternion.Identity, System.Numerics.Vector3.Zero) );
+			found.Add( (System.Numerics.Quaternion.Identity, System.Numerics.Vector3.Zero, -1) );
 		return found;
 	}
 
 	// Every instance of a marker in the model's default pose (model space, world units), none when the model has none of that name.
-	static List<(System.Numerics.Quaternion Rotation, System.Numerics.Vector3 Translation)> ModelMarkers( RenderModelTag model, string name )
+	static List<(System.Numerics.Quaternion Rotation, System.Numerics.Vector3 Translation, int Node)> ModelMarkers( RenderModelTag model, string name )
 	{
-		var found = new List<(System.Numerics.Quaternion, System.Numerics.Vector3)>();
+		var found = new List<(System.Numerics.Quaternion, System.Numerics.Vector3, int)>();
 		if ( model is not null && !string.IsNullOrEmpty( name ) )
 		{
 			var pose = model.DefaultPose();
@@ -286,11 +330,11 @@ static class LevelEffects
 				if ( marker.Node >= 0 && marker.Node < pose.Length )
 				{
 					var (translation, nodeRotation) = pose[marker.Node];
-					found.Add( (System.Numerics.Quaternion.Normalize( nodeRotation * rotation ), translation + System.Numerics.Vector3.Transform( marker.Translation, nodeRotation )) );
+					found.Add( (System.Numerics.Quaternion.Normalize( nodeRotation * rotation ), translation + System.Numerics.Vector3.Transform( marker.Translation, nodeRotation ), marker.Node) );
 				}
 				else
 				{
-					found.Add( (rotation, marker.Translation) );
+					found.Add( (rotation, marker.Translation, -1) );
 				}
 			}
 		}

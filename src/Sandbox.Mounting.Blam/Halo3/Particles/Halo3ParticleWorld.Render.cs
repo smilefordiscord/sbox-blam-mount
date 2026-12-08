@@ -154,6 +154,7 @@ sealed partial class Halo3ParticleWorld
 		}
 
 		SnapshotLightVolumes();
+		SnapshotLights();
 		ParticleCount = count;
 	}
 

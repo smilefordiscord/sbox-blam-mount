@@ -89,6 +89,15 @@ sealed class Halo3LightVolumePart
 	public Rotation Orientation = Rotation.Identity;
 }
 
+// A dynamic light (ligh) an event keeps on at a location through its duration (Halo3ParticleWorld.Lights).
+sealed class Halo3EffectLight
+{
+	public int Location;
+	public LightTag Light;
+	public Vector3 Offset;
+	public Rotation Orientation = Rotation.Identity;
+}
+
 // A light volume (ltvl) ready to draw: its row of profiles' functions and its material in halo3_particle.shader.
 sealed class Halo3LightVolumeDefinition
 {
@@ -107,6 +116,7 @@ sealed class Halo3EventDefinition
 	public Halo3EffectSound[] Sounds;
 	public Halo3EffectScreenEffect[] ScreenEffects;
 	public Halo3LightVolumePart[] LightVolumes;
+	public Halo3EffectLight[] Lights = [];
 }
 
 sealed class Halo3EffectDefinition
@@ -300,6 +310,19 @@ static class Halo3ParticleLibrary
 					} );
 			}
 
+			var lights = new List<Halo3EffectLight>();
+			foreach ( var part in ev.Parts )
+			{
+				if ( !ev.Disabled && part.CameraMode != 1 && LightTag.IsLight( part.Type ) )
+					lights.Add( new Halo3EffectLight
+					{
+						Location = part.Location,
+						Light = new LightTag( part.Type ),
+						Offset = new Vector3( part.RelativeOffset.X, part.RelativeOffset.Y, part.RelativeOffset.Z ),
+						Orientation = Rotation.From( -part.RelativeOrientation.Y.RadianToDegree(), part.RelativeOrientation.X.RadianToDegree(), 0 ),
+					} );
+			}
+
 			events.Add( new Halo3EventDefinition
 			{
 				Event = ev,
@@ -311,6 +334,7 @@ static class Halo3ParticleLibrary
 				Sounds = sounds.ToArray(),
 				ScreenEffects = screenEffects.ToArray(),
 				LightVolumes = volumes.ToArray(),
+				Lights = lights.ToArray(),
 			} );
 		}
 

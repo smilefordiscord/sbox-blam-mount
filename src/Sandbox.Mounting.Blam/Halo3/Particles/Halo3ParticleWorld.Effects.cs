@@ -315,6 +315,8 @@ sealed partial class Halo3ParticleWorld
 		var ev = effect.Definition.Events[run.Event];
 		if ( ev.LightVolumes.Length > 0 )
 			ShowLightVolumes( effect, run, run.End > 0 ? Math.Clamp( (time + step) / run.End, 0, 1 ) : 1 );
+		if ( ev.Lights.Length > 0 )
+			ShowLights( effect, run, run.End > 0 ? Math.Clamp( (time + step) / run.End, 0, 1 ) : 1 );
 
 		for ( var s = 0; s < ev.Systems.Length; s++ )
 		{

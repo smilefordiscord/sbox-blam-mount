@@ -1,0 +1,94 @@
+namespace Blam.Halo3.Tags;
+
+// A scenario's compiled HaloScript (Assembly's Halo3MCC scnr.xml as documentation): +0x3D8 string data, +0x3EC scripts (0x34), +0x3F8 globals (0x28), +0x49C expressions (0x18).
+public sealed class ScenarioScripts
+{
+	public enum ScriptType { Startup, Dormant, Continuous, Static, CommandScript, Stub }
+
+	public sealed record Script( string Name, ScriptType Type, int ReturnType, uint Root, List<string> Parameters );
+
+	public sealed record Global( string Name, int Type, uint Initial );
+
+	// An expression: a call (its value the datum of its function name node, the arguments following that by Next) or a primitive (flags 1).
+	public readonly record struct Node( int Opcode, int Type, int Flags, uint Next, string Text, uint Value )
+	{
+		public bool IsPrimitive => (Flags & 0x1) != 0;
+		public bool IsVariable => (Flags & 0x4) != 0;
+		public bool IsParameter => (Flags & 0x10) != 0;
+	}
+
+	public const uint None = uint.MaxValue;
+
+	// Value types of primitives (hs types).
+	public const int Boolean = 5, Real = 6, Short = 7, Long = 8;
+
+	public IReadOnlyList<Script> Scripts { get; }
+	public IReadOnlyList<Global> Globals { get; }
+	readonly Node[] _nodes;
+
+	ScenarioScripts( IReadOnlyList<Script> scripts, IReadOnlyList<Global> globals, Node[] nodes )
+	{
+		Scripts = scripts;
+		Globals = globals;
+		_nodes = nodes;
+	}
+
+	public bool IsEmpty => Scripts.Count == 0;
+
+	// The node a datum names (its low 16 bits), or null for none.
+	public Node? Get( uint datum )
+	{
+		if ( datum == None )
+			return null;
+		var index = (int)(datum & 0xFFFF);
+		return index < _nodes.Length ? _nodes[index] : null;
+	}
+
+	// A call's arguments, after its function name node.
+	public List<uint> Arguments( Node call )
+	{
+		var list = new List<uint>();
+		if ( call.IsPrimitive || Get( call.Value ) is not { } name )
+			return list;
+		for ( var next = name.Next; next != None && list.Count < 64; next = Get( next )?.Next ?? None )
+			list.Add( next );
+		return list;
+	}
+
+	// The function a call names, or null for a primitive.
+	public string FunctionName( Node call ) => call.IsPrimitive ? null : Get( call.Value )?.Text;
+
+	// The names of the objects the scripts start scenery animations on (they need an animatable renderer from the start).
+	public HashSet<string> AnimatedObjects()
+	{
+		var names = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var node in _nodes )
+		{
+			if ( FunctionName( node ) is { } function && function.StartsWith( "scenery_animation_start", StringComparison.Ordinal ) && Arguments( node ) is [var first, ..] && Get( first ) is { Text.Length: > 0 } target )
+				names.Add( target.Text );
+		}
+		return names;
+	}
+
+	public static ScenarioScripts Read( TagEntry scenario )
+	{
+		var d = scenario?.Data ?? default;
+		if ( d.IsNull )
+			return new ScenarioScripts( [], [], [] );
+
+		var strings = d.Data( 0x3D8 ).ToArray();
+		string Text( uint offset )
+		{
+			if ( offset >= strings.Length )
+				return "";
+			var end = Array.IndexOf( strings, (byte)0, (int)offset );
+			return System.Text.Encoding.Latin1.GetString( strings, (int)offset, (end < 0 ? strings.Length : end) - (int)offset );
+		}
+		static string Name( TagView v ) => System.Text.Encoding.Latin1.GetString( v.Bytes( 0, 0x20 ) ).Split( '\0' )[0];
+
+		var nodes = d.Block( 0x49C, 0x18 ).Select( e => new Node( e.U16( 0x2 ), e.U16( 0x4 ), e.U16( 0x6 ), e.U32( 0x8 ), Text( e.U32( 0xC ) ), e.U32( 0x10 ) ) ).ToArray();
+		var scripts = d.Block( 0x3EC, 0x34 ).Select( s => new Script( Name( s ), (ScriptType)s.U16( 0x20 ), s.U16( 0x22 ), s.U32( 0x24 ), s.Block( 0x28, 0x24 ).Select( Name ).ToList() ) ).ToList();
+		var globals = d.Block( 0x3F8, 0x28 ).Select( g => new Global( Name( g ), g.U16( 0x20 ), g.U32( 0x24 ) ) ).ToList();
+		return new ScenarioScripts( scripts, globals, nodes );
+	}
+}

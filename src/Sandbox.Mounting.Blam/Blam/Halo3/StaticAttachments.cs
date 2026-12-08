@@ -33,14 +33,15 @@ public sealed class StaticAttachments
 	// Attachments an object function scales on items (a weapon's flashlight, a plasma pistol's charge, a vehicle's tail lights), left out: an item at rest has them off. Level objects (scenery, machines, controls, crates, effect scenery, the sky) keep theirs: their functions run by themselves (shrine's beacons, Sandbox's tower).
 	public int FunctionScaled { get; private set; }
 
-	public static StaticAttachments Gather( ScenarioPlan plan )
+	// skip: names of placed objects left out (ones a script moves, whose flares go with them).
+	public static StaticAttachments Gather( ScenarioPlan plan, ISet<string> skip = null )
 	{
 		var result = new StaticAttachments();
 		var markers = new Dictionary<TagEntry, Dictionary<string, (Vector3 Position, Quaternion Rotation)>>();
 
 		foreach ( var planned in plan.Objects )
 		{
-			if ( planned.Marker )
+			if ( planned.Marker || skip is not null && !string.IsNullOrEmpty( planned.Placement.Name ) && skip.Contains( planned.Placement.Name ) )
 				continue;
 			result.AddObject( planned.Placement.Object, planned.Model, Frame( planned.Placement ), planned.Placement.Scale, markers, planned.Object.Type is ObjectType.Scenery or ObjectType.Machine or ObjectType.Control or ObjectType.Crate );
 		}
@@ -86,44 +87,55 @@ public sealed class StaticAttachments
 			}
 
 			var marker = a.StringId( 0x10 );
-			var source = $"{objectTag.Path}@{marker}";
+			AddAttachment( type, marker, At, scale, $"{objectTag.Path}@{marker}" );
+		}
+	}
 
-			if ( type.Class == Effect )
+	// The flares one attachment carries, in the frame of the marker it's attached at (its effect's parts there whatever location they name).
+	public static List<StaticFlare> AttachmentFlares( TagEntry type )
+	{
+		var result = new StaticAttachments();
+		result.AddAttachment( type, null, _ => (Vector3.Zero, Quaternion.Identity), 1, type.Path );
+		return result.Flares;
+	}
+
+	void AddAttachment( TagEntry type, string marker, Func<string, (Vector3 Position, Quaternion Rotation)> At, float scale, string source )
+	{
+		if ( type.Class == Effect )
+		{
+			var effect = type.Data;
+			if ( effect.I16( 0x18 ) < 0 )
 			{
-				var effect = type.Data;
-				if ( effect.I16( 0x18 ) < 0 )
-				{
-					OneShotEffects++;
-					continue;
-				}
-
-				// The looping events (from the loop start on), each part at its location turned by its relative orientation (yaw, then pitch raising the forward); "up" and "gravity" point the part along the world's +z / -z.
-				var locations = effect.Block( 0x20, 0xC ).Select( l => l.StringId( 0 ) ).ToList();
-				var events = effect.Block( 0x2C, 0x44 );
-				for ( var ev = effect.I16( 0x18 ); ev < events.Count; ev++ )
-				{
-					foreach ( var part in events[ev].Block( 0x20, 0x60 ) )
-					{
-						var partType = part.Reference( 0x10 );
-						if ( partType is null || partType.Address == 0 )
-							continue;
-						var location = part.I16( 4 );
-						var locationMarker = location >= 0 && location < locations.Count ? locations[location] : null;
-						var (position, rotation) = At( locationMarker is null or "" or "root" or "up" or "gravity" ? marker : locationMarker );
-						if ( locationMarker is "up" or "gravity" )
-							rotation = Quaternion.CreateFromAxisAngle( Vector3.UnitY, locationMarker == "up" ? -MathF.PI / 2 : MathF.PI / 2 );
-						position += Vector3.Transform( part.Vec3( 0x44 ) * scale, rotation );
-						var (yaw, pitch) = (part.F32( 0x50 ), part.F32( 0x54 ));
-						rotation = Quaternion.Normalize( rotation * Quaternion.CreateFromAxisAngle( Vector3.UnitZ, yaw ) * Quaternion.CreateFromAxisAngle( Vector3.UnitY, -pitch ) );
-						Add( partType, position, rotation, scale, $"{source} {type.Path}" );
-					}
-				}
-				continue;
+				OneShotEffects++;
+				return;
 			}
 
-			var (p, r) = At( marker );
-			Add( type, p, r, scale, source );
+			// The looping events (from the loop start on), each part at its location turned by its relative orientation (yaw, then pitch raising the forward); "up" and "gravity" point the part along the world's +z / -z.
+			var locations = effect.Block( 0x20, 0xC ).Select( l => l.StringId( 0 ) ).ToList();
+			var events = effect.Block( 0x2C, 0x44 );
+			for ( var ev = effect.I16( 0x18 ); ev < events.Count; ev++ )
+			{
+				foreach ( var part in events[ev].Block( 0x20, 0x60 ) )
+				{
+					var partType = part.Reference( 0x10 );
+					if ( partType is null || partType.Address == 0 )
+						continue;
+					var location = part.I16( 4 );
+					var locationMarker = location >= 0 && location < locations.Count ? locations[location] : null;
+					var (position, rotation) = At( locationMarker is null or "" or "root" or "up" or "gravity" ? marker : locationMarker );
+					if ( locationMarker is "up" or "gravity" )
+						rotation = Quaternion.CreateFromAxisAngle( Vector3.UnitY, locationMarker == "up" ? -MathF.PI / 2 : MathF.PI / 2 );
+					position += Vector3.Transform( part.Vec3( 0x44 ) * scale, rotation );
+					var (yaw, pitch) = (part.F32( 0x50 ), part.F32( 0x54 ));
+					rotation = Quaternion.Normalize( rotation * Quaternion.CreateFromAxisAngle( Vector3.UnitZ, yaw ) * Quaternion.CreateFromAxisAngle( Vector3.UnitY, -pitch ) );
+					Add( partType, position, rotation, scale, $"{source} {type.Path}" );
+				}
+			}
+			return;
 		}
+
+		var (p, r) = At( marker );
+		Add( type, p, r, scale, source );
 	}
 
 	void Add( TagEntry type, Vector3 position, Quaternion rotation, float scale, string source )

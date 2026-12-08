@@ -65,6 +65,7 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		_particleCount = 0;
 		_volumes.Clear();
 		_volumesByKey.Clear();
+		ClearLights();
 	}
 
 	// After the components' updates, so an effect spawned this frame starts this frame.

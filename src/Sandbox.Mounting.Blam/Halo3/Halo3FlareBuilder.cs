@@ -31,7 +31,7 @@ static class Halo3FlareBuilder
 		try
 		{
 			var scenario = new ScenarioTag( cache.Scenario );
-			found = StaticAttachments.Gather( new ScenarioPlan( scenario, ScenarioObjectsBuilder.ShownBspMask( scenario ) ) );
+			found = StaticAttachments.Gather( new ScenarioPlan( scenario, ScenarioObjectsBuilder.ShownBspMask( scenario ) ), Halo3LevelScript.AnimatedObjects( cache ) );
 		}
 		catch ( Exception e )
 		{

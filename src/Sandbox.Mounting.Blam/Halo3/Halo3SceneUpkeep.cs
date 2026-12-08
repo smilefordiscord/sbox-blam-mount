@@ -45,6 +45,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	Transform? _lastView;
 	CameraFxTag _cameraFx;
 	Halo3Weather _weather;
+	Halo3LevelScript _script;
 	bool _looked;
 
 	AtmosphereCluster _cluster;
@@ -184,6 +185,14 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
 			_water = new WaterVolumes( cache );
 			ReadMotionBlur( cache );
+			try
+			{
+				_script = Halo3LevelScript.For( cache, Scene );
+			}
+			catch ( Exception e )
+			{
+				Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read {cache.Name}'s scripts: {e.Message}" );
+			}
 		}
 		catch ( Exception e )
 		{
@@ -220,6 +229,16 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var dt = Math.Clamp( frameTime, 0, 0.1f );
 		_lastTime = now;
 		Halo3Materials.Animate( Time.Now );
+
+		try
+		{
+			_script?.Update( dt );
+		}
+		catch ( Exception e )
+		{
+			Halo3Mount.Current?.Logger.Warning( e, $"Halo 3 level script: {e.Message}" );
+			_script = null;
+		}
 
 		// The view the weather last drew for (the editor's too), else the scene's camera; with neither, the weather object still goes in the world to learn the view.
 		var camera = Camera();
