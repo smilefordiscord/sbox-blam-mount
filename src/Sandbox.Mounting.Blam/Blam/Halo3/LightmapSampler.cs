@@ -59,6 +59,9 @@ public readonly record struct LightmapSample( Vector3 C0, Vector3 C1, Vector3 C2
 		return new LightProbe( d, i, c );
 	}
 
+	// Irradiance over pi toward n from L2 coefficients in Halo's convention, as halo3_shader's diffuse takes it.
+	public static Vector3 IrradianceToward( Vector3[] c, Vector3 n ) => Irradiance( c, n );
+
 	// Irradiance over pi in direction n from L2 coefficients in Halo's convention (Halo 3's SH evaluation: bands weighted 1, 2/3, 1/4).
 	static Vector3 Irradiance( Vector3[] c, Vector3 n )
 	{
@@ -121,6 +124,9 @@ public sealed class LightmapSampler
 	readonly List<Bsp> _bsps = new();
 
 	public int BspCount => _bsps.Count;
+
+	// Each sampled BSP's box, world units.
+	public IEnumerable<(Vector3 Min, Vector3 Max)> Extents => _bsps.Select( b => (b.Min, b.Max) );
 	public int TriangleCount => _bsps.Sum( b => b.Indices.Count / 3 );
 
 	LightmapSampler( CacheFile cache )

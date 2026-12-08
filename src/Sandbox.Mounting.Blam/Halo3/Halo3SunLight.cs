@@ -24,8 +24,8 @@ static class Halo3SunLight
 		go.WorldRotation = Rotation.LookAt( travel );
 
 		var directional = go.AddComponent<DirectionalLight>();
-		// The colour only lights what isn't drawn by halo3_shader (which lights from the lightmaps and probes): a game's own objects placed in the level.
-		var color = sun.Intensity / MathF.Max( 1, MathF.Max( sun.Intensity.x, MathF.Max( sun.Intensity.y, sun.Intensity.z ) ) );
+		// Next to black: the level's shadows are baked and not in the map, so a game's objects take the sun from Halo3ProbeVolume's probes, as Halo lights its objects (Borealis lights stock materials with the primary sun whatever its Contribution, and casts no cascades for a black one).
+		var color = sun.Intensity / MathF.Max( 1, MathF.Max( sun.Intensity.x, MathF.Max( sun.Intensity.y, sun.Intensity.z ) ) ) * 1e-4f;
 		directional.LightColor = new Color( color.x, color.y, color.z );
 		directional.Shadows = true;
 		// As the CE mount: the default split (0.91) gives the last cascade everything from about 20 world units out, where a vehicle's shadow lost half its darkness.

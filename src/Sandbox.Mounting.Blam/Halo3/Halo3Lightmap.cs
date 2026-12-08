@@ -317,6 +317,15 @@ sealed class Halo3ObjectLighting
 				}
 			}
 		}
+
+		try
+		{
+			Halo3ProbeVolume.Build( scene, cache, lighting._sampler );
+		}
+		catch ( Exception e )
+		{
+			Halo3Mount.Current?.Logger.Warning( e, $"{cache.Name}: couldn't build the light probe volume: {e.Message}" );
+		}
 	}
 
 	static string TagOf( GameObject go ) => go?.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( PlacementTagPrefix, StringComparison.Ordinal ) );
