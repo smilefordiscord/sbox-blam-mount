@@ -16,16 +16,13 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </remarks>
 static class StructureBspModel
 {
-	// The BSP as built: its collision, and the models drawing it, one per cluster (with the instances whose centre is in it) and one per instance in no cluster, so each is culled on its own.
-	// Under Borealis there are no pieces but aggregates instead, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Halo3/StructureBspBuilder draws Halo 3's level).
-	public sealed record Parts( Model Collision, List<Model> Pieces, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
+	// The BSP as built: its collision, and the aggregates drawing it, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Halo3/StructureBspBuilder draws Halo 3's level).
+	public sealed record Parts( Model Collision, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
 
 	/// <param name="globals">The map's globals, which name the collision surfaces' materials; null for none.</param>
 	public static Parts Build( string name, StructureBspTag bsp, LightmapTag lightmap, GlobalsTag globals )
 	{
 		var builder = Model.Builder.WithName( name );
-		var pieces = new SortedDictionary<int, List<Mesh>>();
-		var aggregated = Borealis.Active;
 		var fragments = new Dictionary<Material, List<AggregateFragment<LevelVertex>>>();
 		BBox? bounds = null;
 		var collisionVertices = new List<Vector3>();
@@ -36,7 +33,7 @@ static class StructureBspModel
 
 		// page: the lightmap page, or PerVertexLit, or -1 for none. lodSphere: what MCC sizes the section by for shader
 		// LODs (world units). inFog: the section is in the BSP's planar fog.
-		void Add( int piece, GeometrySection section, InstancedGeometryInstance instance, int page, List<LevelVertex> vertices, (System.Numerics.Vector3 Center, float Radius) lodSphere, bool inFog )
+		void Add( GeometrySection section, InstancedGeometryInstance instance, int page, List<LevelVertex> vertices, (System.Numerics.Vector3 Center, float Radius) lodSphere, bool inFog )
 		{
 			foreach ( var group in section.Parts.Where( p => p.IsDrawn ).GroupBy( p => p.Material ) )
 			{
@@ -89,35 +86,22 @@ static class StructureBspModel
 				}
 
 				var meshBounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
-				if ( aggregated )
+				// A fragment holds only the vertices its triangles use.
+				var used = new Dictionary<int, int>();
+				var fragmentVertices = new List<LevelVertex>();
+				var fragmentIndices = new int[indices.Count];
+				for ( var i = 0; i < indices.Count; i++ )
 				{
-					// A fragment holds only the vertices its triangles use.
-					var used = new Dictionary<int, int>();
-					var fragmentVertices = new List<LevelVertex>();
-					var fragmentIndices = new int[indices.Count];
-					for ( var i = 0; i < indices.Count; i++ )
+					if ( !used.TryGetValue( indices[i], out var index ) )
 					{
-						if ( !used.TryGetValue( indices[i], out var index ) )
-						{
-							used[indices[i]] = index = fragmentVertices.Count;
-							fragmentVertices.Add( lodVertices[indices[i]] );
-						}
-						fragmentIndices[i] = index;
+						used[indices[i]] = index = fragmentVertices.Count;
+						fragmentVertices.Add( lodVertices[indices[i]] );
 					}
-					if ( !fragments.TryGetValue( material, out var materialFragments ) )
-						fragments[material] = materialFragments = new();
-					materialFragments.Add( new AggregateFragment<LevelVertex>( fragmentVertices.ToArray(), fragmentIndices, meshBounds ) );
+					fragmentIndices[i] = index;
 				}
-				else
-				{
-					var mesh = new Mesh( material );
-					mesh.CreateVertexBuffer( lodVertices.Count, lodVertices );
-					mesh.CreateIndexBuffer( indices.Count, indices );
-					mesh.Bounds = meshBounds;
-					if ( !pieces.TryGetValue( piece, out var list ) )
-						pieces[piece] = list = new();
-					list.Add( mesh );
-				}
+				if ( !fragments.TryGetValue( material, out var materialFragments ) )
+					fragments[material] = materialFragments = new();
+				materialFragments.Add( new AggregateFragment<LevelVertex>( fragmentVertices.ToArray(), fragmentIndices, meshBounds ) );
 				bounds = bounds?.AddBBox( meshBounds ) ?? meshBounds;
 				meshCount++;
 
@@ -134,7 +118,7 @@ static class StructureBspModel
 				continue;
 
 			var page = Page( lightmap?.ClusterPages, i );
-			Add( i, cluster, null, page, ReadVertices( cluster, null, page >= 0, default, default ), bsp.ClusterBounds[i], bsp.ClusterPlanarFog[i] >= 0 );
+			Add( cluster, null, page, ReadVertices( cluster, null, page >= 0, default, default ), bsp.ClusterBounds[i], bsp.ClusterPlanarFog[i] >= 0 );
 		}
 
 		// An instance's cluster isn't stored with it: taken as in the fog when its centre is inside a fog cluster's bounds.
@@ -155,9 +139,7 @@ static class StructureBspModel
 
 			// MCC sizes small instances up (radius under 0.13 world units: 1.75 times the projected size).
 			var radius = instance.BoundingRadius * (instance.BoundingRadius < 0.13f ? 1.75f : 1f);
-			// An instance draws with the cluster its centre is in, or alone.
-			var instanceCluster = global::Blam.Halo2.WorldVisibility.ClusterAt( bsp, instance.BoundingCenter );
-			Add( instanceCluster >= 0 ? instanceCluster : -1 - instance.Index, definition, instance, page, ReadVertices( definition, instance, page >= 0 || page == PerVertexLit, incident, colors ), (instance.BoundingCenter, radius),
+			Add( definition, instance, page, ReadVertices( definition, instance, page >= 0 || page == PerVertexLit, incident, colors ), (instance.BoundingCenter, radius),
 				InPlanarFog( instance ) );
 		}
 
@@ -179,20 +161,11 @@ static class StructureBspModel
 		builder.AddTraceMesh( collisionVertices, collisionIndices );
 
 		var baseName = System.IO.Path.ChangeExtension( name, null );
-		var models = new List<Model>();
-		foreach ( var (piece, meshes) in pieces )
-		{
-			var pieceBuilder = Model.Builder.WithName( piece >= 0 ? $"{baseName}_cluster_{piece}.vmdl" : $"{baseName}_instance_{-1 - piece}.vmdl" );
-			foreach ( var mesh in meshes )
-				pieceBuilder.AddMesh( mesh );
-			models.Add( pieceBuilder.Create() );
-		}
-
 		var aggregates = new List<(Model, List<AggregateFragmentInfo>)>();
 		foreach ( var (material, materialFragments) in fragments )
 			aggregates.AddRange( Aggregates( $"{baseName}_aggregate_{aggregates.Count}", material, materialFragments, int.MaxValue ) );
 
-		return new Parts( builder.Create(), models, aggregates, bounds.Value );
+		return new Parts( builder.Create(), aggregates, bounds.Value );
 	}
 
 	/// <summary>
@@ -278,13 +251,11 @@ static class StructureBspModel
 	/// if more) from the origin in x and y, where Halo projected a grid around the camera out to its far distance.
 	/// </summary>
 	/// <remarks>
-	/// Halo draws water after the level and the sky and before anything transparent. s&amp;box sorts translucent
-	/// objects by the distance from the camera to their bounds (farthest first), and a plane under the camera would
-	/// be the nearest of all: drawn last, over the waves breaking on it. So the mesh's bounds are a slab sunk
-	/// <see cref="OpenWaterSortDepth"/> below the plane, as wide: farther than anything, so it draws first. Seen at a
-	/// shallow angle the slab is out of view while the plane isn't, so in live scenes
-	/// <see cref="SceneUpkeep"/> moves the bounds in front of the camera every frame, as far away, and puts the
-	/// sky's layers farther still (Halo draws the sky first). The water writes depth (halo2_water.shader's
+	/// Halo draws water after the level and the sky and before anything transparent. With a live scene camera
+	/// <see cref="SceneUpkeep"/> draws it in that order from its list. Otherwise s&amp;box sorts it by the distance from
+	/// the camera to its bounds (farthest first), and a plane under the camera would be the nearest of all: drawn last,
+	/// over the waves breaking on it. So the mesh's bounds are a slab sunk <see cref="OpenWaterSortDepth"/> below the
+	/// plane, as wide: farther than anything, so it draws first. The water writes depth (halo2_water.shader's
 	/// F_DEPTH_WRITE), so what is transparent under it stays hidden.
 	/// </remarks>
 	/// <param name="name">The BSP model's name (the water is named after it).</param>
@@ -348,7 +319,7 @@ static class StructureBspModel
 
 	/// <summary>
 	/// How far below the open water its bounds are (world units), so it sorts before every other translucent
-	/// object (see <see cref="BuildOpenWater"/>): more than any map is across.
+	/// object (see <see cref="BuildOpenWater"/>): more than any map is across. The weather sorts just nearer than this.
 	/// </summary>
 	public const float OpenWaterSortDepth = 300;
 

@@ -7,8 +7,8 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// Turns one bitmap of a Halo 2 bitmap tag into a texture, from its pixels in textures.dat.
 /// </summary>
 /// <remarks>
-/// Works like the Halo CE loader: DXT1/5 (and DXT3 under Borealis) go to the GPU as they are, everything else becomes
-/// RGBA8888, mips go smallest first, and cube maps become real cube maps under Borealis and a six face atlas before it.
+/// Works like the Halo CE loader: DXT1/3/5 go to the GPU as they are, everything else becomes RGBA8888, mips go
+/// smallest first, and cube maps become real cube maps.
 /// </remarks>
 sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 {
@@ -37,11 +37,10 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 		};
 	}
 
-	// Borealis uploads DXT3 natively; the old renderer shows it empty, so there it's decoded to RGBA8888.
 	static ImageFormat UploadFormat( BitmapFormat format ) => format switch
 	{
 		BitmapFormat.Dxt1 => ImageFormat.DXT1,
-		BitmapFormat.Dxt3 when Borealis.Active => ImageFormat.DXT3,
+		BitmapFormat.Dxt3 => ImageFormat.DXT3,
 		BitmapFormat.Dxt5 => ImageFormat.DXT5,
 		_ => ImageFormat.RGBA8888,
 	};
@@ -57,18 +56,10 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 
 	Texture Load2D( byte[] pixels, ImageFormat format )
 	{
-		// Block compressed mips smaller than one 4x4 block come out black on the old renderer, so there those chains stop at 4x4; Borealis uploads them down to 1x1.
-		var levelCount = bitmap.LevelCount;
-		if ( !Borealis.Active && format != ImageFormat.RGBA8888 )
-		{
-			while ( levelCount > 1 && Math.Min( bitmap.Width >> (levelCount - 1), bitmap.Height >> (levelCount - 1) ) < 4 )
-				levelCount--;
-		}
-
 		return Texture.Create( bitmap.Width, bitmap.Height, format )
 			.WithName( Path )
-			.WithData( SmallestFirst( pixels, levelCount, format ) )
-			.WithMips( levelCount )
+			.WithData( SmallestFirst( pixels, bitmap.LevelCount, format ) )
+			.WithMips( bitmap.LevelCount )
 			.WithStaticUsage()
 			.Finish();
 	}
@@ -84,7 +75,7 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 	}
 
 	/// <summary>
-	/// A sequence of same sized 2D bitmaps (the water bump flipbooks: 17 frames played by time) as one RGBA8888
+	/// A sequence of same sized 2D bitmaps (the emblems' images, <see cref="Emblems"/>) as one RGBA8888
 	/// texture with the frames side by side, every level too (frame n's level in the n-th slot of that level), or
 	/// null if they can't be. Frames are power of two sized, so each level of the atlas is exactly its frames'.
 	/// </summary>
@@ -141,8 +132,8 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 			.Finish();
 	}
 
-	// A water bump flipbook's frames as one texture array (frame n in layer n) for Borealis, or null if they can't be.
-	// V8U8 frames go up as two channel IA88 (red u, green v, biased by 128 as LoadFlipbook's), frames sharing one block compressed format as that format, the rest as RGBA8888.
+	// A water bump flipbook's frames (17 played by time, or one) as one texture array (frame n in layer n), or null if they can't be.
+	// V8U8 frames go up as two channel IA88 (red u, green v, biased by 128 as Convert's RGBA8888), frames sharing one block compressed format as that format, the rest as RGBA8888.
 	public static Texture LoadFlipbookArray( string name, IReadOnlyList<BitmapData> frames )
 	{
 		var first = frames.FirstOrDefault();
@@ -220,61 +211,38 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 		return output;
 	}
 
-	// Cube maps become a real mipmapped cube map under Borealis, or a 2D atlas of the six faces side by side (+X, -X, +Y, -Y, +Z, -Z), full size only, on the old renderer.
+	// Cube maps become a real mipmapped cube map.
 	// Halo 2 stores every face of a level before the next level (mip-major), faces in the order +X, +Y, -X, -Y, +Z, -Z, as Halo CE.
 	Texture LoadCubeMap( byte[] pixels, ImageFormat format )
 	{
 		// Where each D3D face (+X, -X, +Y, -Y, +Z, -Z) is stored.
 		ReadOnlySpan<int> storedFace = [0, 2, 1, 3, 4, 5];
 
-		if ( Borealis.Active )
+		// Only levels whose six faces are all present in the pixel data.
+		var maxCount = Math.Min( bitmap.LevelCount, MaxLevels( bitmap.Width, bitmap.Height ) );
+		var levelOffsets = new int[maxCount];
+		var levelCount = 0;
+		for ( var offset = 0; levelCount < maxCount; levelCount++ )
 		{
-			// Only levels whose six faces are all present in the pixel data.
-			var maxCount = Math.Min( bitmap.LevelCount, MaxLevels( bitmap.Width, bitmap.Height ) );
-			var levelOffsets = new int[maxCount];
-			var levelCount = 0;
-			for ( var offset = 0; levelCount < maxCount; levelCount++ )
-			{
-				var levelBytes = bitmap.GetLevelSize( levelCount ) * 6;
-				if ( offset + levelBytes > pixels.Length )
-					break;
-				levelOffsets[levelCount] = offset;
-				offset += levelBytes;
-			}
-
-			var parts = new List<byte[]>( levelCount * 6 );
-			for ( var level = levelCount - 1; level >= 0; level-- )
-			{
-				var size = bitmap.GetLevelSize( level );
-				for ( var face = 0; face < 6; face++ )
-					parts.Add( Convert( pixels.AsSpan( levelOffsets[level] + storedFace[face] * size, size ), level, format ) );
-			}
-
-			return Texture.CreateCube( bitmap.Width, bitmap.Height, format )
-				.WithName( Path )
-				.WithData( Concat( parts ) )
-				.WithMips( Math.Max( levelCount, 1 ) )
-				.WithStaticUsage()
-				.Finish();
+			var levelBytes = bitmap.GetLevelSize( levelCount ) * 6;
+			if ( offset + levelBytes > pixels.Length )
+				break;
+			levelOffsets[levelCount] = offset;
+			offset += levelBytes;
 		}
 
-		var faceSize = bitmap.GetLevelSize( 0 );
-		var faces = new byte[6][];
-		for ( var face = 0; face < 6; face++ )
-			faces[face] = Convert( pixels.AsSpan( storedFace[face] * faceSize, faceSize ), 0, format );
+		var parts = new List<byte[]>( levelCount * 6 );
+		for ( var level = levelCount - 1; level >= 0; level-- )
+		{
+			var size = bitmap.GetLevelSize( level );
+			for ( var face = 0; face < 6; face++ )
+				parts.Add( Convert( pixels.AsSpan( levelOffsets[level] + storedFace[face] * size, size ), level, format ) );
+		}
 
-		// Interleave the faces row by row; for block compressed data a row is a row of 4x4 blocks.
-		var rows = format != ImageFormat.RGBA8888 ? (bitmap.Height + 3) / 4 : bitmap.Height;
-		var rowSize = faces[0].Length / rows;
-
-		var atlas = new byte[faces[0].Length * 6];
-		for ( var row = 0; row < rows; row++ )
-		for ( var face = 0; face < 6; face++ )
-			Array.Copy( faces[face], row * rowSize, atlas, (row * 6 + face) * rowSize, rowSize );
-
-		return Texture.Create( bitmap.Width * 6, bitmap.Height, format )
+		return Texture.CreateCube( bitmap.Width, bitmap.Height, format )
 			.WithName( Path )
-			.WithData( atlas )
+			.WithData( Concat( parts ) )
+			.WithMips( Math.Max( levelCount, 1 ) )
 			.WithStaticUsage()
 			.Finish();
 	}

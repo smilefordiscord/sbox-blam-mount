@@ -13,12 +13,10 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// edges darkened by their coverage^2.2 (a dark band where the mountains fade out over the floor below them). The
 /// layers also add to one another, which a gamma space add against s&amp;box's frame copy (taken once, before them)
 /// couldn't do.</para>
-/// <para>On Borealis the conversions are steps of <see cref="SceneUpkeep"/>'s list before the transparent things
-/// (<see cref="AddSteps"/>), with the layers drawn between them. On the old renderer they are two objects that
-/// <see cref="SceneUpkeep"/> sorts around the layers, tagged as sky layers so the open water's reflection cube, which
-/// renders the sky's layers alone, converts its faces the same way.</para>
+/// <para>The conversions are steps of <see cref="SceneUpkeep"/>'s list before the transparent things
+/// (<see cref="AddSteps"/>), with the layers drawn between them.</para>
 /// </remarks>
-sealed class SkyGamma
+static class SkyGamma
 {
 	public const string ShaderPath = "shaders/halo2_sky_gamma.shader";
 
@@ -31,14 +29,6 @@ sealed class SkyGamma
 
 	// One material per direction, so a list's blit reads the list's own attributes (its grab).
 	static Material _toGammaMaterial, _toLinearMaterial;
-
-	SceneCustomObject _toGamma, _toLinear;
-	bool _failed;
-
-	/// <summary>
-	/// Whether the conversion runs: false once a frame copy failed, when the layers must write linear colours again.
-	/// </summary>
-	public bool Works => !_failed;
 
 	// On the main thread (rendering isn't).
 	static Material MaterialFor( bool toLinear )
@@ -63,58 +53,5 @@ sealed class SkyGamma
 
 		steps.Add( HaloStageDraws.Step.Grab( FrameAttribute ) );
 		steps.Add( HaloStageDraws.Step.Blit( material ) );
-	}
-
-	/// <summary>
-	/// The objects in a scene's world (made on first use): the one taking the frame to gamma space, and back.
-	/// </summary>
-	public (SceneCustomObject ToGamma, SceneCustomObject ToLinear) ObjectsIn( SceneWorld world )
-	{
-		if ( _toGamma is { } a && a.IsValid() && a.World == world && _toLinear is { } b && b.IsValid() && b.World == world )
-			return (a, b);
-
-		MaterialFor( false );
-		MaterialFor( true );
-
-		Delete();
-		_toGamma = Make( world, toLinear: false );
-		_toLinear = Make( world, toLinear: true );
-		return (_toGamma, _toLinear);
-	}
-
-	SceneCustomObject Make( SceneWorld world, bool toLinear )
-	{
-		var sceneObject = new SceneCustomObject( world ) { RenderOverride = _ => Convert( toLinear ) };
-		sceneObject.Flags.IsOpaque = false;
-		sceneObject.Flags.IsTranslucent = true;
-		sceneObject.Flags.CastShadows = false;
-		sceneObject.Tags.Add( SceneUpkeep.SkyLayerTag );
-		return sceneObject;
-	}
-
-	public void Delete()
-	{
-		_toGamma?.Delete();
-		_toLinear?.Delete();
-		_toGamma = _toLinear = null;
-	}
-
-	void Convert( bool toLinear )
-	{
-		var material = toLinear ? _toLinearMaterial : _toGammaMaterial;
-		if ( _failed || material is null )
-			return;
-
-		try
-		{
-			Graphics.GrabFrameTexture( FrameAttribute );
-			Graphics.Blit( material, Graphics.Attributes );
-		}
-		catch ( Exception e )
-		{
-			// The layers go back to linear colours (see Works); a frame already half converted is lost.
-			_failed = true;
-			Halo2Mount.Current?.Logger.Warning( $"Couldn't draw the Halo 2 sky in gamma space: {e.Message}" );
-		}
 	}
 }

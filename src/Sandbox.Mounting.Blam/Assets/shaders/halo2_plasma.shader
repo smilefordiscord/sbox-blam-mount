@@ -85,7 +85,6 @@ PS
 	RenderState( BlendOp, ADD );
 	RenderState( SrcBlendAlpha, ZERO );
 	RenderState( DstBlendAlpha, ONE );
-	BoolAttribute( bWantsFBCopyTexture, true );
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;

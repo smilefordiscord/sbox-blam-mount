@@ -496,7 +496,7 @@ static class ScenarioObjectsBuilder
 		}
 	}
 
-	// Borealis sorts translucent meshes by their own bounds (the camera is inside all of the sky's), not the ones SceneUpkeep sets, so as world translucents the layers swap order from frame to frame; in its opaque pass they at least hold still.
+	// Borealis sorts translucent meshes by their own bounds (the camera is inside all of the sky's), so as world translucents the layers swap order from frame to frame; in its opaque pass they at least hold still.
 	// SceneUpkeep makes them translucent again while it draws them itself, in order (SortSkyAsTranslucent).
 	static void KeepOutOfTranslucentSort( Model model )
 	{
