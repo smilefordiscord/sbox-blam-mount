@@ -1,5 +1,6 @@
 using System.Reflection;
 using Sandbox.Internal;
+using Sandbox.Rendering;
 
 namespace Sandbox.Mounting.Blam.Halo1;
 
@@ -19,6 +20,8 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// (HaloFogPlaneBehind) and just before the screen layers draw (HaloFogBehind), and they read the copies.
 ///
 /// Weather (rain, snow) sorts just behind the detail objects, after the fog and the water as Halo drew it, with a grab of its own right before it (HaloWeatherBehind) that it blends over in gamma space (halo1_particles.shader).
+///
+/// On Borealis, with a live scene camera, all of this is done by command lists on that camera instead (see <see cref="DrawInLists"/>): every view draws the groups in Halo's order with grabs of its own.
 ///
 /// Added to live scenes with fogs, detail objects or weather the way <see cref="MirrorReflections"/> is.
 /// </remarks>
@@ -75,6 +78,21 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 	readonly Grabber _weatherGrab = new( "halo weather behind", WeatherFrameAttribute );
 	int _framesUntilRefresh;
 
+	// Halo's ordered groups as command lists on the scene camera: the fog and the water before every transparent, then weather and detail objects, then the screen layers after them all.
+	HaloStageDraws _planeList, _weatherList, _detailList, _screenList;
+	readonly List<HaloStageDraws.Step> _planeSteps = new();
+	readonly List<HaloStageDraws.Step> _weatherSteps = new();
+	readonly List<HaloStageDraws.Step> _screenSteps = new();
+
+	// The detail objects' custom draws (see ClusterVisibility) inserted in the detail list, as last recorded and as found now.
+	readonly List<IVisibleDraw> _listedDraws = new();
+	readonly List<IVisibleDraw> _drawsNow = new();
+	ClusterVisibility _visibility;
+
+	// Renderers whose own grab attributes were set for the lists, which they'd otherwise override.
+	readonly HashSet<ModelRenderer> _prepared = new();
+	bool _inLists;
+
 	protected override void OnEnabled()
 	{
 		Refresh();
@@ -82,6 +100,7 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 
 	protected override void OnDisabled()
 	{
+		LeaveLists();
 		foreach ( var fog in _fogs.Concat( _screens ).Concat( _details ).Concat( _weather ).Concat( _water ) )
 			Restore( fog );
 
@@ -92,6 +111,7 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 
 	protected override void OnDestroy()
 	{
+		LeaveLists();
 		_planeGrab.Dispose();
 		_screenGrab.Dispose();
 		_weatherGrab.Dispose();
@@ -105,7 +125,9 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 		Find( WaterTag, _water );
 		Find( WeatherTag, _weather );
 
-		_framesUntilRefresh = 120;
+		// Looked for again soon while playing without it: it comes with the level a little later.
+		_visibility = Scene.GetAllComponents<ClusterVisibility>().FirstOrDefault( v => v.IsValid() );
+		_framesUntilRefresh = _visibility is null && Game.IsPlaying ? 15 : 120;
 	}
 
 	void Find( string tag, List<ModelRenderer> renderers )
@@ -123,6 +145,11 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 	{
 		if ( --_framesUntilRefresh <= 0 )
 			Refresh();
+
+		if ( DrawInLists() )
+			return;
+
+		LeaveLists();
 
 		var camera = Scene.Camera is { } main && main.IsValid() && main.Enabled
 			? main
@@ -205,6 +232,145 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 		}
 
 		_weatherGrab.Place( Scene.SceneWorld, raining ? Ahead( camera.ZNear * WeatherGrabSortNear ) : null );
+	}
+
+	// Draws the groups from command lists on the scene camera; false (nothing done) on the old renderer or without a live scene camera.
+	bool DrawInLists()
+	{
+		if ( HaloStageDraws.LiveCamera( Scene ) is null )
+			return false;
+
+		if ( !_inLists )
+		{
+			_inLists = true;
+			_planeGrab.Disable();
+			_screenGrab.Disable();
+			_weatherGrab.Disable();
+			_planeGrab.Dispose();
+			_screenGrab.Dispose();
+			_weatherGrab.Dispose();
+			foreach ( var renderer in _fogs.Concat( _screens ).Concat( _details ).Concat( _weather ).Concat( _water ) )
+				Restore( renderer );
+		}
+
+		_planeList ??= HaloStageDraws.For( Scene, "halo1 planar fog", Stage.AfterSkybox );
+		_weatherList ??= HaloStageDraws.For( Scene, "halo1 weather", Stage.AfterTransparent, 0 );
+		_detailList ??= HaloStageDraws.For( Scene, "halo1 detail objects", Stage.AfterTransparent, 1 );
+		_screenList ??= HaloStageDraws.For( Scene, "halo1 fog screens", Stage.AfterTransparent, 2 );
+
+		// Right after the opaque level: the frame before the fog, every fog (each draws only in a view inside it), then the water, which reads that frame as what's behind it.
+		_planeSteps.Clear();
+		AddDraws( _planeSteps, _fogs, plane: true );
+		AddDraws( _planeSteps, _water, plane: true );
+		if ( _planeSteps.Count > 0 )
+			_planeSteps.Insert( 0, HaloStageDraws.Step.Grab( PlaneFrameAttribute, HasPlaneFrameAttribute ) );
+
+		// After every transparent: weather over the frame grabbed just before it (it falls only where its volume is around the view), then the detail objects.
+		_weatherSteps.Clear();
+		AddDraws( _weatherSteps, _weather, weather: true );
+		if ( _weatherSteps.Count > 0 )
+			_weatherSteps.Insert( 0, HaloStageDraws.Step.Grab( WeatherFrameAttribute, HasWeatherFrameAttribute ) );
+
+		_drawsNow.Clear();
+		foreach ( var details in _details )
+		{
+			if ( !details.IsValid() || !details.Active )
+				continue;
+
+			// Drawn by ClusterVisibility's custom draw (the cells around the camera) while playing; the renderer itself is hidden then.
+			if ( _visibility.IsValid() && _visibility.CustomDrawOf( details ) is { } draw )
+				_drawsNow.Add( draw );
+			else
+				_weatherSteps.Add( HaloStageDraws.Step.Draw( details ) );
+		}
+
+		// Last, the screen layers over the frame grabbed after everything else (each draws only in a view inside its fog).
+		_screenSteps.Clear();
+		AddDraws( _screenSteps, _screens, screen: true );
+		if ( _screenSteps.Count > 0 )
+			_screenSteps.Insert( 0, HaloStageDraws.Step.Grab( FrameAttribute, HasFrameAttribute ) );
+
+		if ( !_planeList.Update( _planeSteps ) | !_weatherList.Update( _weatherSteps ) | !_screenList.Update( _screenSteps ) | !_detailList.Keep() )
+		{
+			LeaveLists();
+			return false;
+		}
+
+		ListDetailDraws();
+		return true;
+	}
+
+	void AddDraws( List<HaloStageDraws.Step> steps, List<ModelRenderer> renderers, bool plane = false, bool screen = false, bool weather = false )
+	{
+		foreach ( var renderer in renderers )
+		{
+			if ( !renderer.IsValid() || !renderer.Active )
+				continue;
+
+			Prepare( renderer, plane, screen, weather );
+			steps.Add( HaloStageDraws.Step.Draw( renderer ) );
+		}
+	}
+
+	// A renderer's own attributes win over its list's, so the grab flags it was given before say what its list grabs, and its old copies go.
+	void Prepare( ModelRenderer renderer, bool plane, bool screen, bool weather )
+	{
+		if ( renderer.SceneObject is not { } sceneObject || !_prepared.Add( renderer ) )
+			return;
+
+		var attributes = sceneObject.Attributes;
+		attributes.Set( PlaneFrameAttribute, (Texture)null );
+		attributes.Set( FrameAttribute, (Texture)null );
+		attributes.Set( WeatherFrameAttribute, (Texture)null );
+		attributes.Set( HasPlaneFrameAttribute, plane );
+		attributes.Set( HasFrameAttribute, screen );
+		attributes.Set( HasWeatherFrameAttribute, weather );
+	}
+
+	// Records the detail list again when the custom draws in it change; each draw keeps its own inserted list up to date.
+	void ListDetailDraws()
+	{
+		var same = _drawsNow.Count == _listedDraws.Count;
+		for ( var i = 0; same && i < _drawsNow.Count; i++ )
+			same = _drawsNow[i] == _listedDraws[i];
+		if ( same )
+			return;
+
+		foreach ( var draw in _listedDraws )
+		{
+			if ( !_drawsNow.Contains( draw ) )
+				draw.Listed = false;
+		}
+
+		var commands = _detailList.Commands;
+		commands.Reset();
+		foreach ( var draw in _drawsNow )
+		{
+			draw.Listed = true;
+			commands.InsertList( draw.Commands );
+		}
+
+		_listedDraws.Clear();
+		_listedDraws.AddRange( _drawsNow );
+	}
+
+	// Takes the lists off the camera and gives everything back to the world's own drawing.
+	void LeaveLists()
+	{
+		if ( !_inLists )
+			return;
+
+		_inLists = false;
+		foreach ( var draw in _listedDraws )
+			draw.Listed = false;
+		_listedDraws.Clear();
+		_prepared.Clear();
+
+		_planeList?.Delete();
+		_weatherList?.Delete();
+		_detailList?.Delete();
+		_screenList?.Delete();
+		_planeList = _weatherList = _detailList = _screenList = null;
 	}
 
 	static void Restore( ModelRenderer fog )

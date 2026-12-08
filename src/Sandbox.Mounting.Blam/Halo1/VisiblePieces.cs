@@ -69,6 +69,12 @@ internal interface IVisibleDraw : IDisposable
 	void SyncPlacement( ModelRenderer renderer );
 	void SetVisible( bool visible );
 	void Draw( CommandList commands );
+
+	// The draw as a command list of its own, re-recorded whenever the visible subset changes, for a list to insert where Halo draws it.
+	CommandList Commands { get; }
+
+	// While listed the custom object stays out of the world and only Commands draws it.
+	bool Listed { get; set; }
 }
 
 // Typed vertex source for Borealis GpuBuffer-backed partial index rendering of translucent BSP surfaces, detail objects, and decals.
@@ -97,6 +103,8 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 		int _uploadedVersion = -1;
 		int _drawCount;
 		bool _visible;
+		bool _listed;
+		CommandList _commands;
 
 		// The hidden renderer's scene object, whose per-object attributes (mirror reflections, lighting) the draw passes on.
 		SceneObject _source;
@@ -137,6 +145,7 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 				_indices.SetData( _indicesSource.Drawn );
 
 			UpdateRenderingEnabled();
+			RecordCommands();
 		}
 
 		public void SyncPlacement( ModelRenderer renderer )
@@ -144,7 +153,12 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 			if ( _object is null || !_object.IsValid() || !renderer.IsValid() )
 				return;
 
-			_source = renderer.SceneObject;
+			if ( _source != renderer.SceneObject )
+			{
+				_source = renderer.SceneObject;
+				RecordCommands();
+			}
+
 			var transform = renderer.WorldTransform;
 			if ( _syncedTransform != transform )
 			{
@@ -158,8 +172,47 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 
 		public void SetVisible( bool visible )
 		{
+			var changed = _visible != visible;
 			_visible = visible;
 			UpdateRenderingEnabled();
+			if ( changed )
+				RecordCommands();
+		}
+
+		public CommandList Commands
+		{
+			get
+			{
+				if ( _commands is null )
+				{
+					_commands = new CommandList( "halo1 visible draw" );
+					RecordCommands();
+				}
+				return _commands;
+			}
+		}
+
+		public bool Listed
+		{
+			get => _listed;
+			set
+			{
+				if ( _listed == value )
+					return;
+
+				_listed = value;
+				UpdateRenderingEnabled();
+			}
+		}
+
+		void RecordCommands()
+		{
+			if ( _commands is null )
+				return;
+
+			_commands.Reset();
+			if ( _visible )
+				Draw( _commands );
 		}
 
 		public void Draw( CommandList commands )
@@ -175,7 +228,7 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 			if ( _object is null || !_object.IsValid() )
 				return;
 
-			var enabled = _visible && _drawCount > 0;
+			var enabled = _visible && _drawCount > 0 && !_listed;
 			if ( _object.RenderingEnabled != enabled )
 				_object.RenderingEnabled = enabled;
 		}
@@ -192,6 +245,7 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 		{
 			_object?.Delete();
 			_object = null;
+			_commands?.Reset();
 			_vertices?.Dispose();
 			_vertices = null;
 			_indices?.Dispose();
