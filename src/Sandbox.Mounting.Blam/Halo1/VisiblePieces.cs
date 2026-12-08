@@ -3,11 +3,8 @@ using Sandbox.Rendering;
 
 namespace Sandbox.Mounting.Blam.Halo1;
 
-/// <summary>
-/// A mesh's index buffer rewritten with the pieces drawn: the caller fills <see cref="Building"/>
-/// from the whole set and hands over how much of it to draw. Nothing is uploaded unless it changed.
-/// </summary>
-sealed class VisibleIndices( Mesh mesh, int[] indices )
+// The indices of the pieces drawn: the caller fills Building from the whole set and hands over how much of it to draw; Version changes only when they do.
+sealed class VisibleIndices( int[] indices )
 {
 	readonly int[] _drawn = (int[])indices.Clone();
 	int _count = indices.Length;
@@ -19,7 +16,7 @@ sealed class VisibleIndices( Mesh mesh, int[] indices )
 	/// <summary>Where the indices to draw are put together.</summary>
 	public int[] Building { get; } = new int[indices.Length];
 
-	/// <summary>Index count drawn now; 0 hides the renderer.</summary>
+	// Index count drawn now; 0 draws nothing.
 	public int Count => _count;
 
 	// Incremented whenever Count or Drawn changes so Borealis index buffers upload only on change.
@@ -44,11 +41,6 @@ sealed class VisibleIndices( Mesh mesh, int[] indices )
 			return;
 
 		Array.Copy( source, _drawn, count );
-		if ( !Borealis.Active )
-		{
-			mesh.SetIndexBufferData( _drawn.AsSpan( 0, count ), 0 );
-			mesh.SetIndexRange( 0, count );
-		}
 	}
 }
 
@@ -261,14 +253,11 @@ internal sealed class VisibleGeometry<TVertex>( VisibleIndices indices, TVertex[
 /// unit cells around the camera's, the camera's own included (three by three by three).
 /// </summary>
 /// <param name="cells">Each cell's coordinates and its run of the mesh's indices, which hold the cells one after another.</param>
-sealed class DetailObjectCells( VisibleIndices indices, (int X, int Y, int Z, int First, int Count)[] cells, IVisibleGeometry geometry = null )
+sealed class DetailObjectCells( VisibleIndices indices, (int X, int Y, int Z, int First, int Count)[] cells, IVisibleGeometry geometry )
 {
 	(int X, int Y, int Z)? _around;
 
 	public IVisibleGeometry Geometry { get; } = geometry;
-
-	/// <summary>Index count drawn now; 0 hides the renderer.</summary>
-	public int Count => indices.Count;
 
 	/// <summary>The cell a point (world units) is in, as Halo rounds it.</summary>
 	public static (int X, int Y, int Z) CellOf( System.Numerics.Vector3 point ) => (Cell( point.X ), Cell( point.Y ), Cell( point.Z ));
@@ -306,7 +295,7 @@ sealed class DetailObjectCells( VisibleIndices indices, (int X, int Y, int Z, in
 /// One mesh of a level's decals, drawn as Halo draws them: those in the clusters the view draws.
 /// </summary>
 /// <param name="clusters">For each BSP, the cluster each of the mesh's quads is in (-1 for none).</param>
-sealed class DecalClusters( VisibleIndices indices, IReadOnlyList<(BspDrawing Bsp, int[] Clusters)> clusters, IVisibleGeometry geometry = null )
+sealed class DecalClusters( VisibleIndices indices, IReadOnlyList<(BspDrawing Bsp, int[] Clusters)> clusters, IVisibleGeometry geometry )
 {
 	const int IndicesPerQuad = 6;
 
@@ -314,9 +303,6 @@ sealed class DecalClusters( VisibleIndices indices, IReadOnlyList<(BspDrawing Bs
 	int _shownVersion = -1;
 
 	public IVisibleGeometry Geometry { get; } = geometry;
-
-	/// <summary>Index count drawn now; 0 hides the renderer.</summary>
-	public int Count => indices.Count;
 
 	/// <summary>Draws the quads in the clusters a BSP's view draws (see <see cref="BspDrawing.ClustersDrawn"/>).</summary>
 	public void Show( BspDrawing bsp )

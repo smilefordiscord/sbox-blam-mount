@@ -92,17 +92,11 @@ static class EnvironmentMaterial
 
 	static void SetReflection( HaloCeMount host, Material material, ShaderEnvironmentTag shader )
 	{
+		// A bitmap that isn't a cube map reflects nothing.
 		var cubeMap = shader.HasReflection ? MaterialTextures.Load( host, material, shader.ReflectionCubeMap, 0 ) : null;
-		if ( Borealis.Active && cubeMap is { Depth: 6 } )
-		{
-			material.SetParam( "g_tReflectionMap", MaterialTextures.Transparent );
-			material.SetParam( "g_flReflectionCube", cubeMap );
-		}
-		else
-		{
-			material.SetParam( "g_tReflectionMap", cubeMap ?? MaterialTextures.Transparent );
-			material.SetParam( "g_flReflectionCube", -1f );
-		}
+		if ( cubeMap is not { Depth: 6 } )
+			cubeMap = null;
+		material.SetBindlessParam( "g_flReflectionCube", cubeMap );
 		material.SetParam( "g_flHasReflection", cubeMap is null ? 0f : 1f );
 		material.SetParam( "g_flReflectionBumped", shader.ReflectionType == EnvironmentReflectionType.BumpedCubeMap ? 1f : 0f );
 		material.SetParam( "g_vPerpendicularColor", (Vector3)shader.PerpendicularColor );

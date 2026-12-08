@@ -7,16 +7,17 @@ namespace Sandbox.Mounting.Blam.Halo1;
 
 /// <summary>
 /// A Halo cube map blurred for rough surfaces, for the skin materials' reflections (see
-/// <see cref="ModelMaterial.SkinShaderPath"/>): <see cref="Levels"/> rows of six faces (+X, -X, +Y,
-/// -Y, +Z, -Z, as the cube map atlases), row k blurred for roughness (k + 1) / Levels by the GGX
-/// distribution, as a physically based renderer prefilters its environment. Roughness 0 reads the
-/// cube map itself. With it, the cube map's average color, which the skin shader divides by to
-/// use the cube map only for its shape (where it's lighter or darker), under Halo's light.
+/// <see cref="ModelMaterial.SkinShaderPath"/>): a cube map whose mip 0 is the sharp cube map and
+/// mip k (1 to <see cref="Levels"/>) is blurred for roughness k / Levels by the GGX distribution,
+/// as a physically based renderer prefilters its environment. With it, the cube map's average
+/// color, which the skin shader divides by to use the cube map only for its shape (where it's
+/// lighter or darker), under Halo's light.
 /// </summary>
 /// <remarks>
-/// Faces are <see cref="FaceSize"/> square: Halo's cube maps are 16 to 128 texels a face, and
-/// blurred they hold no detail a bigger face would keep. Colors are blurred in linear light, from
-/// and back to Halo's display values with the sRGB curve, as halo1_model.shader converts them.
+/// The blurred mips are prefiltered from faces <see cref="FaceSize"/> square: Halo's cube maps are
+/// 16 to 128 texels a face, and blurred they hold no detail a bigger face would keep. Colors are
+/// blurred in linear light, from and back to Halo's display values with the sRGB curve, as
+/// halo1_model.shader converts them.
 /// </remarks>
 static class SkinReflection
 {
@@ -28,7 +29,7 @@ static class SkinReflection
 	static readonly ConditionalWeakTable<CacheFile, Dictionary<uint, (Texture Texture, Vector3 Mean)>> _cache = new();
 
 	/// <summary>
-	/// The blurred atlas of a cube map bitmap tag and the cube map's average color (display
+	/// The blurred cube map of a cube map bitmap tag and the cube map's average color (display
 	/// values), made once per map. Null if it isn't a cube map this can decode.
 	/// </summary>
 	public static Texture Get( HaloCeMount host, CacheFile cache, TagEntry cubeMap, out Vector3 mean )
@@ -48,7 +49,7 @@ static class SkinReflection
 		}
 
 		var faces = ReadFaces( host, cache, cubeMap, out var size );
-		var built = faces is null ? null : Build( faces, size, $"{HaloCeMount.ResourcePath( cubeMap.Path )}/skin_reflection" );
+		var built = faces is null ? null : BuildCube( faces, size, $"{HaloCeMount.ResourcePath( cubeMap.Path )}/skin_reflection" );
 		if ( faces is not null )
 		{
 			var sum = faces.Aggregate( Vec3.Zero, ( total, face ) => face.Aggregate( total, ( t, c ) => t + c ) );
@@ -63,7 +64,7 @@ static class SkinReflection
 	}
 
 	/// <summary>
-	/// The cube map's six faces in linear RGB, atlas order, at their full size.
+	/// The cube map's six faces in linear RGB (+X, -X, +Y, -Y, +Z, -Z), at their full size.
 	/// </summary>
 	static Vec3[][] ReadFaces( HaloCeMount host, CacheFile cache, TagEntry cubeMap, out int size )
 	{
@@ -89,47 +90,6 @@ static class SkinReflection
 		}
 
 		return faces;
-	}
-
-	static Texture Build( Vec3[][] source, int sourceSize, string name )
-	{
-		if ( Borealis.Active )
-			return BuildCube( source, sourceSize, name );
-
-		// Box filtered down to the output size first, so the samples don't alias.
-		var faces = source;
-		var size = sourceSize;
-		while ( size > FaceSize )
-		{
-			faces = faces.Select( f => Halve( f, size ) ).ToArray();
-			size /= 2;
-		}
-
-		var outSize = FaceSize;
-		var atlas = new byte[outSize * 6 * outSize * Levels * 4];
-		for ( var level = 0; level < Levels; level++ )
-		{
-			var roughness = (level + 1) / (float)Levels;
-			var lobe = Lobe( roughness * roughness );
-			for ( var face = 0; face < 6; face++ )
-			for ( var y = 0; y < outSize; y++ )
-			for ( var x = 0; x < outSize; x++ )
-			{
-				var n = Direction( face, (x + 0.5f) / outSize, (y + 0.5f) / outSize );
-				var color = Prefilter( faces, size, n, lobe );
-				var o = (((level * outSize + y) * outSize * 6) + face * outSize + x) * 4;
-				atlas[o] = ToDisplay( color.X );
-				atlas[o + 1] = ToDisplay( color.Y );
-				atlas[o + 2] = ToDisplay( color.Z );
-				atlas[o + 3] = 255;
-			}
-		}
-
-		return Texture.Create( outSize * 6, outSize * Levels, ImageFormat.RGBA8888 )
-			.WithName( name )
-			.WithData( atlas )
-			.WithStaticUsage()
-			.Finish();
 	}
 
 	// Builds a 6-mip 64x64 cube map: mip 0 is the sharp source and mips 1..5 are GGX-prefiltered for roughness 1/5..1.
@@ -257,8 +217,7 @@ static class SkinReflection
 	}
 
 	/// <summary>
-	/// The texel a direction lands on, by Direct3D's cube map rules, as SampleCubeAtlas in
-	/// halo1_model.shader picks it.
+	/// The texel a direction lands on, by Direct3D's cube map rules.
 	/// </summary>
 	static Vec3 Sample( Vec3[][] faces, int size, Vec3 d )
 	{

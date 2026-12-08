@@ -83,7 +83,7 @@ static class StructureBspModel
 				transparentMesh.CreateVertexBuffer( vertices.Count, vertices );
 				transparentMesh.CreateIndexBuffer( indices.Count, indices );
 				transparentMesh.Bounds = meshBounds;
-				meshes.Add( (transparentMesh, material, transparentMaterial, Borealis.Active ? vertices.ToArray() : null, indices.ToArray()) );
+				meshes.Add( (transparentMesh, material, transparentMaterial, vertices.ToArray(), indices.ToArray()) );
 				continue;
 			}
 
@@ -96,7 +96,7 @@ static class StructureBspModel
 			var type = MaterialTypes.OfShader( cache, material.Shader );
 			collisionTypes.AddRange( Enumerable.Repeat( type, indices.Count / 3 ) );
 
-			// Opaque surfaces go in their cluster's model, which the engine's visibility culls with the cluster.
+			// Opaque surfaces go in their cluster's model, which OneBspShown uses to tell the BSPs apart.
 			var renderMaterial = CreateMaterial( host, name, cache, lightmap, material, lightmapTexture );
 			foreach ( var group in Enumerable.Range( 0, indices.Count / 3 ).GroupBy( t => surfaceClusters[material.FirstSurface + t] ) )
 			{
@@ -153,8 +153,8 @@ static class StructureBspModel
 		{
 			mesh.Bounds = bounds.Value;
 			var model = Model.Builder.WithName( $"{baseName}_surfaces_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
-			var visible = new VisibleIndices( mesh, indices );
-			var geometry = Borealis.Active ? new VisibleGeometry<HaloVertex>( visible, vertices, renderMaterial, bounds.Value ) : null;
+			var visible = new VisibleIndices( indices );
+			var geometry = new VisibleGeometry<HaloVertex>( visible, vertices, renderMaterial, bounds.Value );
 			ClusterVisibility.Register( model, new BspMaterialSurfaces( drawing, visible, material.FirstSurface, geometry ) );
 			models.Add( model );
 		}

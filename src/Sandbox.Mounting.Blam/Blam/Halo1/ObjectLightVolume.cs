@@ -19,9 +19,8 @@ using Vector3 = System.Numerics.Vector3;
 /// whose ray reaches no lit surface (inside rock, over the void) are empty, and the shader leaves
 /// them out of the interpolation.</para>
 ///
-/// <para>Stored as four RGBA8 images, each laid out as an atlas of the grid's horizontal slices
-/// (slice k at tile (k mod <see cref="TilesX"/>, k / <see cref="TilesX"/>), x across, y down),
-/// premultiplied by whether the cell is lit so filtering between cells weighs only lit ones:
+/// <para>Stored as four RGBA8 volumes, laid out linearly (x fastest, then y, then z slices) for a
+/// 3D texture, premultiplied by whether the cell is lit so filtering between cells weighs only lit ones:
 /// <list type="number">
 /// <item>main light color (the lightmap color C), lit (alpha);</item>
 /// <item>direction toward the main light, as 0.5 + 0.5 v; lit;</item>
@@ -43,14 +42,7 @@ public sealed class ObjectLightVolume
 	public int SizeY { get; private init; }
 	public int SizeZ { get; private init; }
 
-	/// <summary>Slices per atlas row.</summary>
-	public int TilesX { get; private init; }
-	public int TilesY => (SizeZ + TilesX - 1) / TilesX;
-
-	public int AtlasWidth => SizeX * TilesX;
-	public int AtlasHeight => SizeY * TilesY;
-
-	/// <summary>The four images (see the remarks), RGBA8, <see cref="AtlasWidth"/> by <see cref="AtlasHeight"/>.</summary>
+	// The four volumes (see the remarks), RGBA8, SizeX by SizeY by SizeZ.
 	public byte[][] Images { get; private set; }
 
 	/// <summary>How many cells are lit.</summary>
@@ -61,7 +53,9 @@ public sealed class ObjectLightVolume
 	// fraction of a second on a few cores.
 	const int MaxCells = 1_500_000;
 	const int MaxSlices = 48;
-	const int MaxAtlasSize = 16384;
+
+	// The largest 3D texture side GPUs are sure to take.
+	const int MaxVolumeSize = 2048;
 	const float MinCellSize = 1f;
 
 	// How far past the outermost placed object, spawn point or flag the grid reaches (world units):
@@ -100,9 +94,7 @@ public sealed class ObjectLightVolume
 			sx = Math.Max( 1, (int)MathF.Ceiling( extent.X / cell ) );
 			sy = Math.Max( 1, (int)MathF.Ceiling( extent.Y / cell ) );
 			sz = Math.Clamp( (int)MathF.Ceiling( extent.Z / cell ), 1, MaxSlices );
-			var tilesX = Math.Max( 1, Math.Min( sz, MaxAtlasSize / sx ) );
-			var tilesY = (sz + tilesX - 1) / tilesX;
-			if ( (long)sx * sy * sz <= MaxCells && sx <= MaxAtlasSize && sy * tilesY <= MaxAtlasSize )
+			if ( (long)sx * sy * sz <= MaxCells && sx <= MaxVolumeSize && sy <= MaxVolumeSize )
 				break;
 			cell *= 1.25f;
 		}
@@ -114,12 +106,11 @@ public sealed class ObjectLightVolume
 			SizeX = sx,
 			SizeY = sy,
 			SizeZ = sz,
-			TilesX = Math.Max( 1, Math.Min( sz, MaxAtlasSize / sx ) ),
 		};
 
 		var images = new byte[4][];
 		for ( var i = 0; i < images.Length; i++ )
-			images[i] = new byte[volume.AtlasWidth * volume.AtlasHeight * 4];
+			images[i] = new byte[sx * sy * sz * 4];
 
 		var lit = 0;
 		Parallel.For( 0, sz * sy, row =>
@@ -207,7 +198,7 @@ public sealed class ObjectLightVolume
 		return lit > 0.02f;
 	}
 
-	int Texel( int x, int y, int z ) => (((z / TilesX) * SizeY + y) * AtlasWidth + (z % TilesX) * SizeX + x) * 4;
+	int Texel( int x, int y, int z ) => ((z * SizeY + y) * SizeX + x) * 4;
 
 	static void Write( byte[] image, int offset, Vector3 rgb, float a )
 	{

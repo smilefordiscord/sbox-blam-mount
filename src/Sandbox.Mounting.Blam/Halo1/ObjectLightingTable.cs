@@ -51,19 +51,18 @@ static class ObjectLightingTable
 
 	static int _version;
 
-	// The last built map's light volume: four atlas images, the grid's corner and cell size
-	// (s&box units), and (cells across, cells deep, slices, slices per atlas row).
+	// The last built map's light volume: four 3D textures, the grid's corner and cell size (s&box units), and (cells across, cells deep, slices).
 	static Texture[] _volume;
 	static Vector3 _volumeMin;
 	static Vector3 _volumeCell;
-	static Vector4 _volumeSize;
+	static Vector3 _volumeSize;
 
 	// The average light of the active map: what objects get when their row can't be found.
 	static ObjectLight _fallback = new( new System.Numerics.Vector3( 0.5f ), System.Numerics.Vector3.Zero, System.Numerics.Vector3.UnitZ, System.Numerics.Vector3.Zero, -System.Numerics.Vector3.UnitZ, new System.Numerics.Vector3( 0.5f ) );
 
 	// Each built map's light volume and average light, by map name, and the map whose are bound to
 	// the materials (see Activate): a game can go back to a map whose scene was built before.
-	static readonly Dictionary<string, (Texture[] Volume, Vector3 Min, Vector3 Cell, Vector4 Size)> _volumes = new( StringComparer.OrdinalIgnoreCase );
+	static readonly Dictionary<string, (Texture[] Volume, Vector3 Min, Vector3 Cell, Vector3 Size)> _volumes = new( StringComparer.OrdinalIgnoreCase );
 	static readonly Dictionary<string, ObjectLight> _fallbacks = new( StringComparer.OrdinalIgnoreCase );
 	static string _active;
 
@@ -178,7 +177,7 @@ static class ObjectLightingTable
 			// Not another map's: those objects get the average light instead.
 			lock ( _lock )
 			{
-				_volumes[map] = (null, Vector3.Zero, Vector3.One, Vector4.Zero);
+				_volumes[map] = (null, Vector3.Zero, Vector3.One, Vector3.Zero);
 				_fallbacks[map] = _fallback;
 				_volume = null;
 				_active = map;
@@ -188,19 +187,17 @@ static class ObjectLightingTable
 			return;
 		}
 
-		var textures = Borealis.Active
-			? volume.Images.Select( image => CreateVolumeTexture( volume, image ) ).ToArray()
-			: volume.Images.Select( image => Texture.Create( volume.AtlasWidth, volume.AtlasHeight, ImageFormat.RGBA8888 )
-				.WithData( image )
-				.WithStaticUsage()
-				.Finish() ).ToArray();
+		var textures = volume.Images.Select( image => Texture.CreateVolume( volume.SizeX, volume.SizeY, volume.SizeZ, ImageFormat.RGBA8888 )
+			.WithData( image )
+			.WithStaticUsage()
+			.Finish() ).ToArray();
 
 		lock ( _lock )
 		{
 			_volume = textures;
 			_volumeMin = (Vector3)volume.Min * HaloCeMount.WorldScale;
 			_volumeCell = (Vector3)volume.CellSize * HaloCeMount.WorldScale;
-			_volumeSize = new Vector4( volume.SizeX, volume.SizeY, volume.SizeZ, volume.TilesX );
+			_volumeSize = new Vector3( volume.SizeX, volume.SizeY, volume.SizeZ );
 			_volumes[map] = (_volume, _volumeMin, _volumeCell, _volumeSize);
 			_fallbacks[map] = _fallback;
 			_active = map;
@@ -317,29 +314,6 @@ static class ObjectLightingTable
 			Set( material );
 	}
 
-	// Unpacks a tiled 2D slice atlas into a slice-major 3D buffer for Texture3D upload under Borealis.
-	static Texture CreateVolumeTexture( ObjectLightVolume volume, byte[] atlas )
-	{
-		var rowBytes = volume.SizeX * 4;
-		var linear = new byte[volume.SizeX * volume.SizeY * volume.SizeZ * 4];
-		for ( var z = 0; z < volume.SizeZ; z++ )
-		{
-			var tileX = (z % volume.TilesX) * volume.SizeX;
-			var tileY = (z / volume.TilesX) * volume.SizeY;
-			for ( var y = 0; y < volume.SizeY; y++ )
-			{
-				var src = ((tileY + y) * volume.AtlasWidth + tileX) * 4;
-				var dst = (z * volume.SizeY + y) * rowBytes;
-				Buffer.BlockCopy( atlas, src, linear, dst, rowBytes );
-			}
-		}
-
-		return Texture.CreateVolume( volume.SizeX, volume.SizeY, volume.SizeZ, ImageFormat.RGBA8888 )
-			.WithData( linear )
-			.WithStaticUsage()
-			.Finish();
-	}
-
 	// SetParam: into the model and environment materials' parameter textures, one upload per material (map builds and switches only). The values are the same for every material, but as material constants Borealis would load all of them for every pixel; in the parameter texture a pixel loads only what its branch reads.
 	static void Set( Material material )
 	{
@@ -359,18 +333,7 @@ static class ObjectLightingTable
 
 		// The Texture3D volumes are only reached by index: _volumes holds them.
 		material.SetParam( "g_flHaloLightVolume", _volume is null ? 0f : 1f );
-		if ( Borealis.Active && _volume is not null )
-		{
-			material.SetParam( "g_vHaloLightVolume3D", new Vector4( _volume[0].Index, _volume[1].Index, _volume[2].Index, _volume[3].Index ) );
-			for ( var i = 0; i < 4; i++ )
-				material.SetParam( $"g_tHaloLightVolume{i}", MaterialTextures.Transparent );
-		}
-		else
-		{
-			material.SetParam( "g_vHaloLightVolume3D", new Vector4( -1f, -1f, -1f, -1f ) );
-			for ( var i = 0; i < 4; i++ )
-				material.SetParam( $"g_tHaloLightVolume{i}", _volume?[i] ?? MaterialTextures.Transparent );
-		}
+		material.SetParam( "g_vHaloLightVolume3D", _volume is null ? new Vector4( -1f, -1f, -1f, -1f ) : new Vector4( _volume[0].Index, _volume[1].Index, _volume[2].Index, _volume[3].Index ) );
 		material.SetParam( "g_vHaloLightVolumeMin", _volumeMin );
 		material.SetParam( "g_vHaloLightVolumeCell", _volumeCell );
 		material.SetParam( "g_vHaloLightVolumeSize", _volumeSize );

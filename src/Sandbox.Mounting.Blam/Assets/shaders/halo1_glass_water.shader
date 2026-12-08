@@ -133,8 +133,6 @@ PS
 	Texture2D g_tBumpMap < Channel( RGBA, Box( BumpMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tDiffuseMap < Channel( RGBA, Box( DiffuseMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tLightmap < Channel( RGBA, Box( Lightmap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	CreateInputTexture2D( ReflectionMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
-	Texture2D g_tReflectionMap < Channel( RGBA, Box( ReflectionMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
 	// Background tint: color, and whether the tint map's color and alpha are used.
 	float3 g_vBackgroundTint < Default3( 1.0, 1.0, 1.0 ); >;
@@ -233,15 +231,9 @@ PS
 	// s&box's fog at a point: rgb what it adds over black, a what it lets through (no fog: 0 and 1).
 	float4 HaloSceneFog( float3 positionWs, float2 positionSs )
 	{
-	#ifdef SBOX_PASS_SLANGH
 		if ( !g_bFogEnabled )
 			return float4( 0, 0, 0, 1 );
 		return float4( Fog::Apply( positionWs, positionSs, float3( 0, 0, 0 ) ), Fog::ModulationTransmittance( positionWs, positionSs ) );
-	#else
-		float3 fogged0 = DoAtmospherics( positionWs, positionSs, float4( 0, 0, 0, 1 ) ).rgb;
-		float transmittance = dot( saturate( DoAtmospherics( positionWs, positionSs, float4( 1, 1, 1, 1 ) ).rgb - fogged0 ), 1.0 / 3.0 );
-		return float4( fogged0, transmittance );
-	#endif
 	}
 
 	// The same as halo1_fog_plane.shader's.
@@ -332,44 +324,12 @@ PS
 		return GammaToLinear( gamma );
 	}
 
-	// Cube maps arrive as a 2D atlas of six faces side by side (+X, -X, +Y, -Y, +Z, -Z), and the
-	// face and position within it are picked with Direct3D's cube map rules.
-	float3 SampleCubeAtlas( float3 dir )
-	{
-		float3 a = abs( dir );
-		float face;
-		float2 st;
-		float ma;
-
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			ma = a.x;
-			face = dir.x > 0 ? 0 : 1;
-			st = dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y );
-		}
-		else if ( a.y >= a.z )
-		{
-			ma = a.y;
-			face = dir.y > 0 ? 2 : 3;
-			st = dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z );
-		}
-		else
-		{
-			ma = a.z;
-			face = dir.z > 0 ? 4 : 5;
-			st = dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y );
-		}
-
-		// Keep away from the face edges so filtering doesn't pick up the neighbouring face.
-		float2 uv = clamp( st / ma * 0.5 + 0.5, 0.01, 0.99 );
-		return g_tReflectionMap.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 ).rgb;
-	}
-
+	// The reflection cube map, or nothing without one.
 	float3 SampleReflection( float3 dir )
 	{
 		if ( g_flReflectionCube >= 0 )
 			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
-		return SampleCubeAtlas( dir );
+		return 0;
 	}
 
 	// The mirror glass's reflection at a screen position (pixels), gamma space: its mirror, else
@@ -615,10 +575,6 @@ PS
 			return float4( color, 1 );
 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-	#ifdef SBOX_PASS_SLANGH
 		return float4( g_bFogEnabled ? Fog::Apply( positionWs, i.vPositionSs.xy, color ) : color, 1 );
-	#else
-		return DoAtmospherics( positionWs, i.vPositionSs.xy, float4( color, 1 ) );
-	#endif
 	}
 }

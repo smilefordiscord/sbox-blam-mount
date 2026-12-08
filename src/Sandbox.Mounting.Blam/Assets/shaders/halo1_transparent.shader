@@ -335,15 +335,9 @@ PS
 	// s&box's fog at a point: rgb what it adds over black, a what it lets through (no fog: 0 and 1).
 	float4 HaloSceneFog( float3 positionWs, float2 positionSs )
 	{
-	#ifdef SBOX_PASS_SLANGH
 		if ( !g_bFogEnabled )
 			return float4( 0, 0, 0, 1 );
 		return float4( Fog::Apply( positionWs, positionSs, float3( 0, 0, 0 ) ), Fog::ModulationTransmittance( positionWs, positionSs ) );
-	#else
-		float3 fogged0 = DoAtmospherics( positionWs, positionSs, float4( 0, 0, 0, 1 ) ).rgb;
-		float transmittance = dot( saturate( DoAtmospherics( positionWs, positionSs, float4( 1, 1, 1, 1 ) ).rgb - fogged0 ), 1.0 / 3.0 );
-		return float4( fogged0, transmittance );
-	#endif
 	}
 
 	// Halo's atmospheric fog density and gamma color at a point, taken back out of s&box's fog, which holds the density raised to 2.2 (ScenarioSceneLoader.BuildFog).

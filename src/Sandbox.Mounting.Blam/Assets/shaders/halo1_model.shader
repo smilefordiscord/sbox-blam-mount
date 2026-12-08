@@ -221,9 +221,8 @@ PS
 		Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 
 		// Halo's camouflage settings from the globals (see ActiveCamouflageMaterial.SetGlobals):
-		// the distortion cube map as a 2D atlas of its six faces, refraction amount (320x240
-		// pixels), distance falloff (s&box units) and tint, normal and hyper stealth.
-		#define g_tDistortion H1Texture( 1, float4( 0.5, 0.5, 1.0, 0.0 ) )
+		// the distortion cube map's bindless index, refraction amount (320x240 pixels), distance
+		// falloff (s&box units) and tint, normal and hyper stealth.
 		#define g_flDistortionCube H1Param( 2, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
 		#define g_vCamoRefraction H1Param( 3, float4( 11.0, 9.0, 0.0, 0.0 ) ).xy
 		#define g_vCamoDistanceFalloff H1Param( 4, float4( 2270.0, 929.0, 0.0, 0.0 ) ).xy
@@ -245,7 +244,6 @@ PS
 	#define g_tBaseMap H1Texture( 7, float4( 1.0, 1.0, 1.0, 1.0 ) )
 	#define g_tDetailMap H1Texture( 8, float4( 0.5, 0.5, 0.5, 1.0 ) )
 	#define g_tMultipurposeMap H1Texture( 9, float4( 1.0, 1.0, 1.0, 1.0 ) )
-	#define g_tReflectionMap H1Texture( 10, float4( 0.0, 0.0, 0.0, 1.0 ) )
 	#define g_tObjectTable H1Texture( 11, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	#if HALO1_MODEL_SKIN
@@ -254,8 +252,7 @@ PS
 		#define g_tSkinRoughness H1Texture( 14, float4( 0.5, 0.5, 0.5, 1.0 ) )
 		#define g_tSkinEmissive H1Texture( 15, float4( 0.0, 0.0, 0.0, 1.0 ) )
 
-		// The cube map blurred for roughness 1/n to 1, n rows of six faces (SkinReflection).
-		#define g_tSkinReflection H1Texture( 16, float4( 0.0, 0.0, 0.0, 1.0 ) )
+		// The cube map blurred for roughness 1/n to 1 in mips 1 to n, mip 0 sharp (SkinReflection), by bindless index.
 		#define g_flSkinReflectionLevels H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).x
 		#define g_flSkinReflectionCube H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).y
 
@@ -293,19 +290,14 @@ PS
 	#define g_vFallbackToLight1 H1Param( 26, float4( 0.0, 0.0, -1.0, 0.0 ) ).xyz
 	#define g_vDefaultReflectionTint H1Param( 27, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
 
-	// The last built map's light volume (ObjectLightVolume): four atlases of the grid's slices,
-	// premultiplied by whether a cell is lit (image 0's alpha). Size is (cells across, cells deep,
-	// slices, slices per atlas row); min and cell in s&box units.
+	// The last built map's light volume (ObjectLightVolume): the bindless indices of its four 3D
+	// textures (negative without one), premultiplied by whether a cell is lit (image 0's alpha).
+	// Size is (cells across, cells deep, slices); min and cell in s&box units.
 	#define g_flHaloLightVolume H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).y
-	#define g_tHaloLightVolume0 H1Texture( 28, float4( 0.0, 0.0, 0.0, 0.0 ) )
-	#define g_tHaloLightVolume1 H1Texture( 29, float4( 0.0, 0.0, 0.0, 0.0 ) )
-	#define g_tHaloLightVolume2 H1Texture( 30, float4( 0.0, 0.0, 0.0, 0.0 ) )
-	#define g_tHaloLightVolume3 H1Texture( 31, float4( 0.0, 0.0, 0.0, 0.0 ) )
-	// Bindless Texture3D indices for the four light volume channels under Borealis; negative falls back to the 2D slice atlases.
 	#define g_vHaloLightVolume3D H1Param( 32, float4( -1.0, -1.0, -1.0, -1.0 ) )
 	#define g_vHaloLightVolumeMin H1Param( 33, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 	#define g_vHaloLightVolumeCell H1Param( 34, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
-	#define g_vHaloLightVolumeSize H1Param( 35, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vHaloLightVolumeSize H1Param( 35, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
 
 	// Per-object values a game sets (see the top of the file). Change colors below 0 aren't set.
 	float3 g_vHaloChangeColorA < Attribute( "HaloChangeColorA" ); Default3( -1.0, -1.0, -1.0 ); >;
@@ -470,48 +462,19 @@ PS
 		return IsObjectIndex( index );
 	}
 
-	// One slice of the light volume, bilinear between the cells around cell coordinates xy.
-	float4 LightVolumeSlice( Texture2D atlas, float2 xy, float slice )
-	{
-		float2 size = g_vHaloLightVolumeSize.xy;
-		float tilesX = g_vHaloLightVolumeSize.w;
-		float2 tile = float2( fmod( slice, tilesX ), floor( slice / tilesX ) );
-		float2 atlasSize = size * float2( tilesX, ceil( g_vHaloLightVolumeSize.z / tilesX ) );
-		float2 texel = tile * size + clamp( xy, 0, size - 1 ) + 0.5;
-		return atlas.SampleLevel( g_sClamp, texel / atlasSize, 0 );
-	}
-
-	float4 LightVolume( Texture2D atlas, float3 cell, float z0, float z1, float fz )
-	{
-		return lerp( LightVolumeSlice( atlas, cell.xy, z0 ), LightVolumeSlice( atlas, cell.xy, z1 ), fz );
-	}
-
 	// Halo's lighting for a moving object centered at a point, from the light volume: trilinear
 	// between the lit cells around it. False where none of them is lit.
 	bool SampleLightVolume( float3 positionWs, out float3 ambient, out float3 light0, out float3 toLight0, out float3 light1, out float3 toLight1, out float3 reflectionTint )
 	{
-		float4 main, direction, bounce, reflection;
+		float4 main = 0, direction = 0, bounce = 0, reflection = 0;
 		if ( g_vHaloLightVolume3D.x >= 0 )
 		{
 			// Hardware trilinear clamp matches cell centers at (x + 0.5, y + 0.5, z + 0.5) and half-texel edges.
-			float3 uvw = ( positionWs - g_vHaloLightVolumeMin ) / ( g_vHaloLightVolumeCell * g_vHaloLightVolumeSize.xyz );
+			float3 uvw = ( positionWs - g_vHaloLightVolumeMin ) / ( g_vHaloLightVolumeCell * g_vHaloLightVolumeSize );
 			main = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.x ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
 			direction = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.y ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
 			bounce = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.z ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
 			reflection = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.w ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
-		}
-		else
-		{
-			float3 cell = ( positionWs - g_vHaloLightVolumeMin ) / g_vHaloLightVolumeCell - 0.5;
-			float z = clamp( cell.z, 0, g_vHaloLightVolumeSize.z - 1 );
-			float z0 = floor( z );
-			float z1 = min( z0 + 1, g_vHaloLightVolumeSize.z - 1 );
-			float fz = z - z0;
-
-			main = LightVolume( g_tHaloLightVolume0, cell, z0, z1, fz );
-			direction = LightVolume( g_tHaloLightVolume1, cell, z0, z1, fz );
-			bounce = LightVolume( g_tHaloLightVolume2, cell, z0, z1, fz );
-			reflection = LightVolume( g_tHaloLightVolume3, cell, z0, z1, fz );
 		}
 
 		// Everything is premultiplied by how lit the cells are, so dividing by it leaves the
@@ -535,57 +498,12 @@ PS
 		return saturate( color + 2.0 * detail - 1.0 );
 	}
 
-	// Cube maps arrive as a 2D atlas of six faces side by side (+X, -X, +Y, -Y, +Z, -Z), and the
-	// face and position within it are picked with Direct3D's cube map rules. Same as in
-	// halo1_glass_water.shader.
-	// Which face of the atlas a direction lands on (x) and where in it (y, z, 0-1).
-	float4 SampleCubeAtlasFace( float3 dir )
-	{
-		float3 a = abs( dir );
-		float face;
-		float2 st;
-		float ma;
-
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			ma = a.x;
-			face = dir.x > 0 ? 0 : 1;
-			st = dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y );
-		}
-		else if ( a.y >= a.z )
-		{
-			ma = a.y;
-			face = dir.y > 0 ? 2 : 3;
-			st = dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z );
-		}
-		else
-		{
-			ma = a.z;
-			face = dir.z > 0 ? 4 : 5;
-			st = dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y );
-		}
-
-		// Keep away from the face edges so filtering doesn't pick up the neighbouring face.
-		float2 uv = clamp( st / ma * 0.5 + 0.5, 0.01, 0.99 );
-		return float4( face, uv, 0 );
-	}
-
-	float4 SampleCubeAtlas( Texture2D atlas, float3 dir )
-	{
-		float4 face = SampleCubeAtlasFace( dir );
-		return atlas.SampleLevel( g_sClamp, float2( ( face.x + face.y ) / 6.0, face.z ), 0 );
-	}
-
-	float3 SampleCubeAtlas( float3 dir )
-	{
-		return SampleCubeAtlas( g_tReflectionMap, dir ).rgb;
-	}
-
+	// The reflection cube map, or nothing without one.
 	float3 SampleReflection( float3 dir )
 	{
 		if ( g_flReflectionCube >= 0 )
 			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
-		return SampleCubeAtlas( dir );
+		return 0;
 	}
 
 	// ShadingModelStandard::Shade, except that the reflection and self-illumination are added to
@@ -777,26 +695,12 @@ PS
 	}
 
 	#if HALO1_MODEL_SKIN
-	float3 SampleSkinReflectionRow( float3 dir, float row )
-	{
-		float4 face = SampleCubeAtlasFace( dir );
-		float2 uv = float2( ( face.x + face.y ) / 6.0, ( row + face.z ) / g_flSkinReflectionLevels );
-		return g_tSkinReflection.SampleLevel( g_sClamp, uv, 0 ).rgb;
-	}
-
-	// The cube map seen by a surface of some roughness: the sharp cube map at 0, the blurred rows
-	// above it, blended between levels.
+	// The cube map seen by a surface of some roughness: the sharp mip at 0, the blurred mips above it, blended between levels; nothing without one.
 	float3 SampleSkinReflection( float3 dir, float roughness )
 	{
 		if ( g_flSkinReflectionCube >= 0 )
 			return Bindless::GetTextureCube( (int)round( g_flSkinReflectionCube ) ).SampleLevel( g_sCubeTrilinear, dir, saturate( roughness ) * g_flSkinReflectionLevels ).rgb;
-
-		float levels = g_flSkinReflectionLevels;
-		float level = saturate( roughness ) * levels;
-		float lower = floor( level );
-		float3 a = lower < 0.5 ? SampleCubeAtlas( dir ) : SampleSkinReflectionRow( dir, lower - 1 );
-		float3 b = lower >= levels ? a : SampleSkinReflectionRow( dir, lower );
-		return lerp( a, b, level - lower );
+		return 0;
 	}
 
 	// GGX highlight of one light: D, the height correlated Smith visibility and Schlick's fresnel,
@@ -897,7 +801,7 @@ PS
 	{
 		if ( g_flDistortionCube >= 0 )
 			return Bindless::GetTextureCube( (int)round( g_flDistortionCube ) ).SampleLevel( g_sClamp, dir, 0 );
-		return SampleCubeAtlas( g_tDistortion, dir );
+		return float4( 0.5, 0.5, 1.0, 0.0 );
 	}
 
 	// The level behind a camouflaged unit, as Halo's camouflage pass drew it: the frame copy read
