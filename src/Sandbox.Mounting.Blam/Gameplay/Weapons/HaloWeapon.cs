@@ -34,8 +34,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	ushort _pressed;
 	TimeSince _sinceFired = 100;
 	int _soundedZoom = -1;
-	float _zoomFrom = 1, _zoomTo = 1;
-	TimeSince _zoomChanged = 100;
+	float _fov, _fovVelocity, _fovAcceleration, _fovTarget, _fovTimer;
 
 	// The weapon's A-D function outputs, for its gauges, glows and attachments.
 	public float?[] FunctionOutputs => WeaponFunctions.Outputs( WeaponTag, Tag, new WeaponFunctions.Inputs {
@@ -84,30 +83,62 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		return level >= 1 ? target : null;
 	}
 
-	// The zoom's magnification, 1 unzoomed.
+	// The zoom's magnification, 1 unzoomed: min x (max/min)^(level/(levels-1)), as Halo CE's weapon_get_zoom_magnification.
 	public float Magnification {
 		get {
 			var tag = Tag;
-			if ( _state.ZoomLevel < 0 || tag is not { ZoomLevels: > 0 } || tag.ZoomMagnificationRange is not { Length: > 1 } range ) return 1;
+			if ( _state.ZoomLevel < 0 || tag is not { ZoomLevels: > 0 } || _state.ZoomLevel >= tag.ZoomLevels ) return 1;
+			var range = tag.ZoomMagnificationRange;
+			var min = range is { Length: > 0 } && range[0] > 0 ? range[0] : 1;
+			var max = range is { Length: > 1 } && range[1] > 0 ? range[1] : 1;
 			var t = tag.ZoomLevels > 1 ? (float)_state.ZoomLevel / (tag.ZoomLevels - 1) : 0;
-			return MathF.Max( 1, range[0].LerpTo( range[1], t ) );
+			return MathF.Pow( max / min, t ) * min;
 		}
 	}
 
-	// The magnification the camera shows, eased to a new zoom over a short time instead of snapping.
-	public float ViewMagnification { get; private set; } = 1;
-	const float ZoomSeconds = 0.08f;
+	// Halo CE's camera field of view in radians: the biped's divided by the magnification as an angle, not as a tangent.
+	static float HaloFov( float magnification ) {
+		var fov = (HaloDataStore.Spartan.Biped?.CameraFieldOfView ?? 70).DegreeToRadian();
+		var zoomed = fov / magnification;
+		return magnification != 1 && zoomed > MathF.PI / 100 && zoomed < MathF.PI - MathF.PI / 100 ? zoomed : fov;
+	}
 
-	// Eased in log steps so 2x to 8x takes as long to feel as 1x to 2x.
+	// The eased view's magnification as Halo CE counts it (unzoomed angle over zoomed angle), which the scope's blur reads.
+	public float ViewMagnification => _fov > 0 ? HaloFov( 1 ) / _fov : 1;
+
+	// How much the eased zoom narrows the view's tangent, which carries Halo's zoom onto any field of view.
+	float ViewTangentScale => _fov > 0 ? MathF.Tan( _fov / 2 ) / MathF.Tan( HaloFov( 1 ) / 2 ) : 1;
+
+	// Halo CE's first person camera gives every field of view change 0.18 s, and its observer moves there on a
+	// minimum jerk curve from its current speed and acceleration; a change mid-way starts a fresh 0.18 s.
+	const float ZoomSeconds = 0.18f;
+
 	void EaseZoom() {
-		var target = Magnification;
-		if ( target != _zoomTo ) {
-			_zoomFrom = ViewMagnification;
-			_zoomTo = target;
-			_zoomChanged = 0;
+		var target = HaloFov( Magnification );
+		if ( _fov <= 0 ) _fov = _fovTarget = target;
+		if ( target != _fovTarget ) {
+			_fovTarget = target;
+			_fovTimer = ZoomSeconds;
 		}
-		var t = Math.Clamp( _zoomChanged / ZoomSeconds, 0, 1 );
-		ViewMagnification = MathF.Exp( MathF.Log( _zoomFrom ).LerpTo( MathF.Log( _zoomTo ), t ) );
+
+		var dt = Time.Delta;
+		if ( _fovTimer <= dt ) {
+			_fov = target;
+			_fovVelocity = _fovAcceleration = _fovTimer = 0;
+			return;
+		}
+
+		var T = _fovTimer;
+		var d = target - _fov;
+		var v = _fovVelocity;
+		var a = _fovAcceleration;
+		var c3 = (20 * d - 12 * v * T - 3 * a * T * T) / (2 * T * T * T);
+		var c4 = (-30 * d + 16 * v * T + 3 * a * T * T) / (2 * T * T * T * T);
+		var c5 = (12 * d - 6 * v * T - a * T * T) / (2 * T * T * T * T * T);
+		_fov += ((((c5 * dt + c4) * dt + c3) * dt + a / 2) * dt + v) * dt;
+		_fovVelocity = (((5 * c5 * dt + 4 * c4) * dt + 3 * c3) * dt + a) * dt + v;
+		_fovAcceleration = ((20 * c5 * dt + 12 * c4) * dt + 6 * c3) * dt + a;
+		_fovTimer -= dt;
 	}
 
 	// Every zoom change plays the weapon's zoom in sound, scaled by depth, or its zoom out sound.
@@ -206,7 +237,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	protected override void OnEquipped() {
 		_state = CombatState.Empty;
 		_soundedZoom = -1;
-		ViewMagnification = _zoomFrom = _zoomTo = 1;
+		_fov = _fovVelocity = _fovAcceleration = _fovTimer = 0;
 		SetUpAmmo();
 		base.OnEquipped();
 	}
@@ -244,7 +275,6 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		_view?.Place( view, !thirdPerson );
 	}
 
-	// Zoom narrows the view by the magnification, as Halo's does.
 	// The unzoomed vertical field of view: Sandbox's own, which Halo weapons keep.
 	public static float VerticalFieldOfView => Screen.CreateVerticalFieldOfView( Preferences.FieldOfView, 9.0f / 16.0f );
 
@@ -259,13 +289,14 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		view.Rotation *= shakeRotation;
 
 
-		var magnification = ViewMagnification;
-		if ( magnification > 1 )
-			view.FieldOfView = 2 * MathF.Atan( MathF.Tan( view.FieldOfView.DegreeToRadian() / 2 ) / magnification ).RadianToDegree();
+		var scale = ViewTangentScale;
+		if ( scale != 1 )
+			view.FieldOfView = 2 * MathF.Atan( MathF.Tan( view.FieldOfView.DegreeToRadian() / 2 ) * scale ).RadianToDegree();
 	}
 
+	// Halo CE slows the look by the zoom level's magnification at once, not by the eased view.
 	public override void OnCameraMove( PlayerController player, ref Angles angles ) {
-		var magnification = ViewMagnification;
+		var magnification = Magnification;
 		if ( magnification > 1 ) angles /= magnification;
 	}
 
