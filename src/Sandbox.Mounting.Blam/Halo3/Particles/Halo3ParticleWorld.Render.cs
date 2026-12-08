@@ -2,7 +2,7 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Drawing: particle systems and light volumes in batches of ones that lie together, each batch one transparent object that draws its systems far to near, one draw per run of a material; sprites are built on the CPU (the prt3's runtime sprite rectangle times the particle's size, stretched by its aspect ratio, turned by its rotation, on its billboard's axes) and drawn by halo3_particle.shader.
+// Drawing: particle systems and light volumes in batches, one per effect (with its particles' collision and death effects) joined by effects that lie together, each batch one transparent object that draws its systems far to near, one draw per run of a material; sprites are built on the CPU (the prt3's runtime sprite rectangle times the particle's size, stretched by its aspect ratio, turned by its rotation, on its billboard's axes) and drawn by halo3_particle.shader.
 sealed partial class Halo3ParticleWorld
 {
 	// A sprite to draw, as of the last frame (view independent).
@@ -47,6 +47,9 @@ sealed partial class Halo3ParticleWorld
 		// Its system's LOD distances, applied per view when drawing; null for light volumes.
 		public EffectParticleSystem System;
 
+		// The effect group it's batched with.
+		public object Group;
+
 		// When it was made: systems at the same distance draw the older first, as s&box orders objects.
 		public int Order;
 
@@ -71,13 +74,12 @@ sealed partial class Halo3ParticleWorld
 		public BBox Bounds;
 	}
 
-	// A batch: a run of the frame's members (indices into its systems), the union of their bounds, and whether any has sprites.
+	// A batch: a run of the frame's members (indices into its systems with sprites) and the union of their bounds.
 	struct BatchDraw
 	{
 		public int First;
 		public int Count;
 		public BBox Bounds;
-		public bool Draws;
 	}
 
 	// A frame's drawing: every system's sprites in one list, and the batches the batch objects draw.
@@ -292,7 +294,7 @@ sealed partial class Halo3ParticleWorld
 	{
 		var definition = system.Definition;
 		var particle = definition.Particle;
-		var render = system.Render ??= NewRender( particle, definition.System );
+		var render = system.Render ??= NewRender( particle, definition.System, system.Group );
 
 		// A local system's particles go where their places are this frame, not as of the last tick.
 		if ( definition.Local )
@@ -511,47 +513,97 @@ sealed partial class Halo3ParticleWorld
 		frame.Systems[frame.SystemCount++] = new SystemDraw { Render = render, Start = start, Count = count, Bounds = bounds };
 	}
 
-	RenderSystem NewRender( Halo3ParticleDefinition particle, EffectParticleSystem system ) => new()
+	RenderSystem NewRender( Halo3ParticleDefinition particle, EffectParticleSystem system, object group ) => new()
 	{
 		Particle = particle,
 		System = system,
+		Group = group,
 		NearFadeRange = (system?.NearFadeRange ?? 0) * Units,
 		NearFadeCutoff = (system?.NearFadeCutoff ?? 0) * Units,
 		Order = _renderOrder++,
 		WindowStart = _now,
 	};
 
-	// Systems share a batch while each one's bounds stay within this (s&box units) of their union on every side, so each sorts at most about this much nearer than on its own.
-	const float BatchSlack = Units * 0.5f;
+	// Effect groups share a batch when one lies within the other's bounds give or take this (s&box units) on every side, so the smaller sorts as the larger does.
+	const float BatchSlack = Units * 2;
 
+	// Switches for measuring: batches by each system's own bounds as before effect groups, or every system in one batch.
+#if DEBUG
+	[ConVar( "halo3_particles_by_system", Help = "Batches Halo 3 particle systems by their own bounds (half a world unit of slack) rather than by effect, as before effect batching." )]
+#endif
+	public static bool BatchBySystem { get; set; }
+
+#if DEBUG
+	[ConVar( "halo3_particles_single_pass", Help = "Draws every Halo 3 particle system from one transparent object, far to near, after the rest of the transparents." )]
+#endif
+	public static bool SinglePass { get; set; }
+
+	// Bounds that hold any view, so the single batch sorts last.
+	static readonly BBox Everywhere = new( new Vector3( -1e7f ), new Vector3( 1e7f ) );
+
+	readonly Dictionary<object, int> _groupIndex = new();
+	BBox[] _groupUnion = new BBox[16];
+	int[] _groupCluster = new int[16];
 	BBox[] _clusterUnion = new BBox[16];
 	Vector3[] _clusterInnerMins = new Vector3[16];
 	Vector3[] _clusterInnerMaxs = new Vector3[16];
 	int[] _clusterSize = new int[16];
-	int[] _clusterOf = new int[64];
+	int[] _groupOf = new int[64];
 
-	// Groups the frame's drawn systems into batches, each joining the first (in the order they were made) whose bounds it fits with.
+	// Groups the frame's systems with sprites into batches: by effect group, each group joining the first cluster (in the order they were made) whose bounds it fits with.
 	void Batch( DrawFrame frame )
 	{
-		if ( _clusterOf.Length < frame.SystemCount )
-			Array.Resize( ref _clusterOf, Math.Max( frame.SystemCount, _clusterOf.Length * 2 ) );
+		if ( _groupOf.Length < frame.SystemCount )
+			Array.Resize( ref _groupOf, Math.Max( frame.SystemCount, _groupOf.Length * 2 ) );
 
-		var clusters = 0;
+		var bySystem = BatchBySystem;
+		var single = SinglePass;
+		var slack = bySystem ? Units * 0.5f : BatchSlack;
+		_groupIndex.Clear();
+		var groups = 0;
 		for ( var i = 0; i < frame.SystemCount; i++ )
 		{
-			_clusterOf[i] = -1;
+			_groupOf[i] = -1;
 			ref var system = ref frame.Systems[i];
-			if ( system.Render.Particle.Material is null )
+			if ( system.Count == 0 || system.Render.Particle.Material is null )
 				continue;
 
-			var bounds = system.Bounds;
+			var key = single ? this : bySystem ? system.Render : system.Render.Group ?? system.Render;
+			if ( !_groupIndex.TryGetValue( key, out var g ) )
+			{
+				if ( groups == _groupUnion.Length )
+				{
+					Array.Resize( ref _groupUnion, groups * 2 );
+					Array.Resize( ref _groupCluster, groups * 2 );
+				}
+
+				g = groups++;
+				_groupIndex[key] = g;
+				_groupUnion[g] = system.Bounds;
+			}
+			else
+			{
+				_groupUnion[g] = _groupUnion[g].AddBBox( system.Bounds );
+			}
+
+			_groupOf[i] = g;
+		}
+
+		var clusters = 0;
+		for ( var g = 0; g < groups; g++ )
+		{
+			var bounds = _groupUnion[g];
 			var chosen = -1;
 			for ( var c = 0; c < clusters; c++ )
 			{
-				var union = _clusterUnion[c].AddBBox( bounds );
+				var cluster = _clusterUnion[c];
+				var union = cluster.AddBBox( bounds );
 				var innerMins = _clusterInnerMins[c].ComponentMax( bounds.Mins );
 				var innerMaxs = _clusterInnerMaxs[c].ComponentMin( bounds.Maxs );
-				if ( !Within( innerMins - union.Mins ) || !Within( union.Maxs - innerMaxs ) )
+				var fits = bySystem
+					? Within( innerMins - union.Mins, slack ) && Within( union.Maxs - innerMaxs, slack )
+					: Within( cluster.Mins - union.Mins, slack ) && Within( union.Maxs - cluster.Maxs, slack ) || Within( bounds.Mins - union.Mins, slack ) && Within( union.Maxs - bounds.Maxs, slack );
+				if ( !fits )
 					continue;
 
 				_clusterUnion[c] = union;
@@ -578,8 +630,7 @@ sealed partial class Halo3ParticleWorld
 				_clusterSize[chosen] = 0;
 			}
 
-			_clusterOf[i] = chosen;
-			_clusterSize[chosen]++;
+			_groupCluster[g] = chosen;
 		}
 
 		if ( frame.Batches.Length < clusters )
@@ -587,28 +638,32 @@ sealed partial class Halo3ParticleWorld
 		if ( frame.Members.Length < frame.SystemCount )
 			Array.Resize( ref frame.Members, Math.Max( frame.SystemCount, frame.Members.Length * 2 ) );
 
+		for ( var i = 0; i < frame.SystemCount; i++ )
+		{
+			if ( _groupOf[i] >= 0 )
+				_clusterSize[_groupCluster[_groupOf[i]]]++;
+		}
+
 		var first = 0;
 		for ( var c = 0; c < clusters; c++ )
 		{
-			frame.Batches[c] = new BatchDraw { First = first, Bounds = _clusterUnion[c] };
+			frame.Batches[c] = new BatchDraw { First = first, Bounds = single ? Everywhere : _clusterUnion[c] };
 			first += _clusterSize[c];
 		}
 
 		for ( var i = 0; i < frame.SystemCount; i++ )
 		{
-			var c = _clusterOf[i];
-			if ( c < 0 )
+			if ( _groupOf[i] < 0 )
 				continue;
 
-			ref var batch = ref frame.Batches[c];
+			ref var batch = ref frame.Batches[_groupCluster[_groupOf[i]]];
 			frame.Members[batch.First + batch.Count++] = i;
-			batch.Draws |= frame.Systems[i].Count > 0;
 		}
 
 		frame.BatchCount = clusters;
 	}
 
-	static bool Within( Vector3 gap ) => gap.x <= BatchSlack && gap.y <= BatchSlack && gap.z <= BatchSlack;
+	static bool Within( Vector3 gap, float slack ) => gap.x <= slack && gap.y <= slack && gap.z <= slack;
 
 	// Puts the batch objects where this frame's batches are; the rest are off.
 	void PlaceBatches( DrawFrame frame )
@@ -626,16 +681,16 @@ sealed partial class Halo3ParticleWorld
 			}
 
 			ref var draw = ref frame.Batches[i];
-			if ( draw.Draws && (!batch.On || batch.Bounds.Mins != draw.Bounds.Mins || batch.Bounds.Maxs != draw.Bounds.Maxs) )
+			if ( !batch.On || batch.Bounds.Mins != draw.Bounds.Mins || batch.Bounds.Maxs != draw.Bounds.Maxs )
 			{
 				batch.Bounds = draw.Bounds;
 				batch.Object.Bounds = draw.Bounds;
 			}
 
-			if ( batch.On != draw.Draws )
+			if ( !batch.On )
 			{
-				batch.On = draw.Draws;
-				batch.Object.RenderingEnabled = draw.Draws;
+				batch.On = true;
+				batch.Object.RenderingEnabled = true;
 			}
 		}
 
@@ -691,7 +746,7 @@ sealed partial class Halo3ParticleWorld
 			lock ( _drawLock )
 			{
 				var frame = _drawing;
-				if ( index < frame.BatchCount && frame.Batches[index].Draws )
+				if ( index < frame.BatchCount )
 					DrawBatch( frame, frame.Batches[index] );
 			}
 		}
