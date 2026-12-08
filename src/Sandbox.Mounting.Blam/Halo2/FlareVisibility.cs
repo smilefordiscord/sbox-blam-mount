@@ -48,6 +48,10 @@ sealed class FlareVisibility
 	readonly float[] _data = new float[Slots * 3 * 4];
 	readonly Dictionary<ModelRenderer, int> _slots = new();
 	readonly List<(ModelRenderer Renderer, IReadOnlyList<LensFlareModels.Flare> Flares, bool FirstPerson)> _renderers = new();
+	readonly List<HaloStageDraws.Step> _steps = new();
+	readonly HashSet<ModelRenderer> _hadFallbackFrame = new();
+	Scene _drawsScene;
+	HaloStageDraws _draws;
 	int _nextSlot;
 
 	/// <summary>
@@ -98,7 +102,14 @@ sealed class FlareVisibility
 		if ( _frame++ % ScanInterval == 0 )
 			Scan( scene );
 
+		// On Borealis with a live scene camera, draw flares after every transparent right after a per-view grab; otherwise keep the bounds-sorted custom-object grab.
+		var draws = DrawsFor( scene );
+		var list = draws is not null && draws.Keep();
+		if ( list )
+			_behind.Delete();
+
 		Array.Clear( _data );
+		_steps.Clear();
 		var scale = Halo2Mount.WorldScale;
 		foreach ( var (renderer, flares, firstPerson) in _renderers )
 		{
@@ -107,9 +118,26 @@ sealed class FlareVisibility
 
 			renderer.Attributes.Set( SlotAttribute, (float)slot );
 			renderer.Attributes.Set( TextureAttribute, _current );
-			_behind.Apply( renderer );
+			if ( list )
+			{
+				if ( _hadFallbackFrame.Remove( renderer ) )
+					ClearFallbackFrame( renderer );
+			}
+			else
+			{
+				_behind.Apply( renderer );
+				_hadFallbackFrame.Add( renderer );
+			}
+
 			if ( !renderer.Enabled || !renderer.GameObject.Active )
 				continue;
+
+			if ( list && !renderer.RenderOptions.Overlay )
+			{
+				if ( _steps.Count == 0 )
+					_steps.Add( HaloStageDraws.Step.Grab( FrameAttribute, HasFrameAttribute ) );
+				_steps.Add( HaloStageDraws.Step.Draw( renderer ) );
+			}
 
 			var transform = renderer.WorldTransform;
 			for ( var j = 0; j < flares.Count && slot + j < Slots; j++ )
@@ -126,7 +154,29 @@ sealed class FlareVisibility
 			}
 		}
 
+		if ( list )
+			draws.Update( _steps );
+
 		_params.Update( new ReadOnlySpan<float>( _data ), 0, 0, Slots, 3 );
+	}
+
+	HaloStageDraws DrawsFor( Scene scene )
+	{
+		if ( _drawsScene != scene )
+		{
+			_draws?.Delete();
+			_drawsScene = scene;
+			_draws = scene.IsValid() ? HaloStageDraws.For( scene, "halo2 flares", Stage.AfterTransparent ) : null;
+		}
+
+		return _draws;
+	}
+
+	// Object attributes override the command list's, so drop fallback frame attributes before drawing in the list.
+	static void ClearFallbackFrame( ModelRenderer renderer )
+	{
+		renderer.Attributes.Set( FrameAttribute, (Texture)null );
+		renderer.Attributes.Set( HasFrameAttribute, (Texture)null );
 	}
 
 	/// <summary>
@@ -143,7 +193,7 @@ sealed class FlareVisibility
 	/// </remarks>
 	public void KeepLast( SceneWorld world, Vector3 eye, Vector3 forward, float zNear, Frustum frustum )
 	{
-		if ( Commands is null )
+		if ( Commands is null || (_draws is not null && _draws.Attached) )
 			return;
 
 		SourceVisibility.Kept( _behind.ObjectIn( world ) ).Bounds = InFront( eye, forward, zNear * GrabSortDistance );
@@ -227,6 +277,7 @@ sealed class FlareVisibility
 
 		foreach ( var gone in _slots.Keys.Where( r => !seen.Contains( r ) && !r.IsValid() ).ToList() )
 			_slots.Remove( gone );
+		_hadFallbackFrame.RemoveWhere( r => !r.IsValid() );
 	}
 
 	// Whether a flare rides a renderer drawn in the overlay layer: a first person view model, whose own flares Halo 2
@@ -257,6 +308,11 @@ sealed class FlareVisibility
 
 	public void Delete()
 	{
+		_draws?.Delete();
+		_draws = null;
+		_drawsScene = null;
+		_steps.Clear();
+		_hadFallbackFrame.Clear();
 		_behind.Delete();
 		_params?.Dispose();
 		_current?.Dispose();
