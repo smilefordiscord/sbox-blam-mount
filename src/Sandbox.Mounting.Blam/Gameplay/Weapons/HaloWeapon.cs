@@ -41,7 +41,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		Heat = _state.Slot0.Heat,
 		Age = _state.Slot0.Age,
 		SinceFired = _sinceFired,
-		Charge = _state.Slot0.Trigger0.Charge,
+		Charge = Tag?.Triggers.FirstOrDefault()?.ChargingTime is > 0 and var charging ? _state.Slot0.Trigger0.Charge / charging : 0,
 		Loaded = _state.Slot0.Loaded,
 		PrimaryFiring = _sinceFired < 0.07f,
 		Compass = WeaponFunctions.Compass( this, EyeAngles.Forward ),

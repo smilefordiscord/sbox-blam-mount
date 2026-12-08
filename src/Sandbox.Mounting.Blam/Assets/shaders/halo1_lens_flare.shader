@@ -36,13 +36,13 @@
 // light is black at that scale (a charge glow at no charge) isn't drawn.
 //
 // A first person weapon's flares: Halo draws the view model in a depth range of its own in front
-// of everything, writing the stencil. So the view model hides a flare whose test point is anywhere
-// behind it on screen (the plasma pistol's muzzle glows and the plasma rifle's heat flares at
-// idle, BlamInspect fpmarkers), and a reflection flagged "occluded by solid objects" (the plasma
-// pistol's charge glow) is never drawn over it. Here the view model is whatever is nearer than a
-// little behind the light (FirstPersonViewModelDepth): it counts as hidden in the occlusion test,
-// and flagged sprites skip those pixels. Unflagged sprites of a visible flare draw across the gun,
-// as in Halo. A light counts as on a first person weapon when the renderer attribute
+// of everything, writing the stencil. A first person light's occlusion test meets the gun at the
+// gun's own depth, so the gun hides a test point behind it (the plasma pistol's muzzle glows and the
+// plasma rifle's heat flares at idle, BlamInspect fpmarkers) but not one in front of it (the plasma
+// pistol's charge glow, whose test point sits on the gun on screen). A reflection flagged "occluded
+// by solid objects" (the charge glow) is never drawn over the gun. Here the view model is whatever
+// is nearer than a little behind the light (FirstPersonViewModelDepth), and flagged sprites skip
+// those pixels. Unflagged sprites of a visible flare draw across the gun, as in Halo. A light counts as on a first person weapon when the renderer attribute
 // HaloFirstPerson is 1, or, while that's unset, when it's within one world unit of the camera
 // (Halo's view models are within about 0.3).
 //
@@ -416,9 +416,8 @@ PS
 
 	// Halo's occlusion test: the fraction of a square around the test point (half size in pixels)
 	// where nothing is nearer than the point (reversed depth: larger is nearer), sampled 4 x 4. Off
-	// screen counts as hidden, as the part of Halo's test square off screen draws no pixels. On a
-	// first person weapon the view model hides it wherever it is, being in front of everything in
-	// Halo.
+	// screen counts as hidden, as the part of Halo's test square off screen draws no pixels. A first
+	// person weapon is in the depth buffer at its real depth, so it hides only what's behind it.
 	float Occlusion( PixelInput i, float2 testPixels )
 	{
 		float visible = 0;
@@ -428,7 +427,7 @@ PS
 			{
 				float2 pixel = testPixels + ( float2( x, y ) * 0.5 - 0.75 ) * i.vOcclusion.y;
 				bool onScreen = all( pixel >= g_vViewportOffset ) && all( pixel < g_vViewportOffset + g_vViewportSize );
-				if ( onScreen && SceneDepth( pixel ) <= i.vOcclusion.x && !ViewModel( i, pixel ) )
+				if ( onScreen && SceneDepth( pixel ) <= i.vOcclusion.x )
 					visible += 1;
 			}
 		}
