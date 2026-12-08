@@ -78,11 +78,12 @@ static class Halo3DecalBuilder
 				return material;
 			// A copy: Halo3Materials.Create shares the level's own material.
 			var name = StructureBspBuilder.MaterialName( $"halo3/{path}", shader, lighting, cubemap );
-			material = Halo3Materials.Create( name, shader, lighting, lighting == Halo3Lighting.PerPixel ? lightmap : null, cubemap: cubemap )?.CreateCopy( name.Replace( ".vmat", $"_decal{surfaceMaterials.Count}.vmat" ) );
+			material = Halo3MaterialParams.CreateCopy( Halo3Materials.Create( name, shader, lighting, lighting == Halo3Lighting.PerPixel ? lightmap : null, cubemap: cubemap ), name.Replace( ".vmat", $"_decal{surfaceMaterials.Count}.vmat" ) );
 			if ( material is not null )
 			{
 				for ( var k = 0; k < layers.Count; k++ )
 					Halo3Materials.AddDecalAlbedo( material, k, layers[k] );
+				Halo3MaterialParams.Commit( material );
 			}
 			return surfaceMaterials[key] = material;
 		}

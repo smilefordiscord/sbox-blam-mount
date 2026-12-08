@@ -19,17 +19,17 @@ static partial class Halo3Materials
 	public static void AddDecalAlbedo( Material surface, int layer, ShaderTag tag )
 	{
 		SetTexture( surface, $"DecalAlbedoMap{layer}", tag.Texture( "base_map" ), tag );
-		surface.Set( $"g_flDecalAlbedo{layer}", tag.Option( "blend_mode" ) == "double_multiply" ? 2f : 1f );
+		surface.SetParam( $"g_flDecalAlbedo{layer}", tag.Option( "blend_mode" ) == "double_multiply" ? 2f : 1f );
 		// Half the pull of the decals drawn over the frame (the alpha blended cracks over Zanzibar's streak), which MCC draws after these and which z-fought them at the same pull.
-		surface.Set( "g_flDecalPull", DecalProjector.DepthPull / 2 );
+		surface.SetParam( "g_flDecalPull", DecalProjector.DepthPull / 2 );
 	}
 
 	// A render model's multiply decal in a copy of the surface material under it: its uv in the second uv set (objects light by probe, so it's free), the surface's in the first.
 	public static void AddModelDecalAlbedo( Material surface, ShaderTag decal )
 	{
 		AddDecalAlbedo( surface, 0, decal );
-		surface.Set( "g_flDecalAlbedoUv1", 1f );
-		surface.Set( "g_flDecalKill", 1f );
+		surface.SetParam( "g_flDecalAlbedoUv1", 1f );
+		surface.SetParam( "g_flDecalKill", 1f );
 	}
 
 	// Pre-lighting decals only change the albedo MCC lights the surface with, so the surface's material model, specular and diffuse coefficient stay; drawn over the lit frame here, such a decal takes them from the surface under it.
@@ -49,10 +49,10 @@ static partial class Halo3Materials
 			return;
 		if ( surface.Kind == "terrain" )
 		{
-			material.Set( "g_flDiffuseCoefficient", surface.Scalar( "diffuse_coefficient_m_0", 1 ) );
+			material.SetParam( "g_flDiffuseCoefficient", surface.Scalar( "diffuse_coefficient_m_0", 1 ) );
 			return;
 		}
-		material.Set( "g_flMaterialModel", (float)MaterialModel( surface ) );
+		material.SetParam( "g_flMaterialModel", (float)MaterialModel( surface ) );
 		foreach ( var (real, parameter, components) in Reals )
 		{
 			if ( SurfaceLightingReals.Contains( real ) && surface.Real( real ) is { } v )
@@ -83,16 +83,16 @@ static partial class Halo3Materials
 				var (data, levels) = image.MipChain();
 				var texture = Texture.Create( image.Width, image.Height, ImageFormat.RGBA8888 )
 					.WithName( $"{name}_albedo" ).WithData( data ).WithMips( levels ).WithStaticUsage().Finish();
-				material.Set( "g_tBaseMap", texture );
-				material.Set( "g_flBaseMapSrgb", image.Srgb ? 1f : 0f );
-				material.Set( "g_vBaseMapXform", new Vector4( 1, 1, 0, 0 ) );
-				material.Set( "g_vBaseMapScroll", Vector4.Zero );
+				material.SetParam( "g_tBaseMap", texture );
+				material.SetParam( "g_flBaseMapSrgb", image.Srgb ? 1f : 0f );
+				material.SetParam( "g_vBaseMapXform", new Vector4( 1, 1, 0, 0 ) );
+				material.SetParam( "g_vBaseMapScroll", Vector4.Zero );
 
 				// alpha_mask decals tile their base (baked above) and their bump map.
 				if ( tag.Option( "albedo" ) == "diffuse_plus_alpha_mask" && tag.Texture( "bump_map" ) is { } bump )
 				{
 					var t = bump.Transform;
-					material.Set( "g_vBumpMapXform", new Vector4( t.X * tag.Scalar( "u_tiles", 1 ), t.Y * tag.Scalar( "v_tiles", 1 ), t.Z, t.W ) );
+					material.SetParam( "g_vBumpMapXform", new Vector4( t.X * tag.Scalar( "u_tiles", 1 ), t.Y * tag.Scalar( "v_tiles", 1 ), t.Z, t.W ) );
 				}
 			}
 
@@ -107,10 +107,11 @@ static partial class Halo3Materials
 		}
 
 		SetLighting( material, lighting, lightmap );
-		material.Set( "g_flDecalPull", DecalProjector.DepthPull );
-		material.Set( "g_flExposureStops", CameraExposure( tag.Tag.Cache ) );
+		material.SetParam( "g_flDecalPull", DecalProjector.DepthPull );
+		material.SetParam( "g_flExposureStops", CameraExposure( tag.Tag.Cache ) );
 		if ( (tag.Flags & 3) == 0 && Atmosphere( tag.Tag.Cache ) is { } fog )
 			fog.Apply( material );
+		Halo3MaterialParams.Commit( material );
 		return material;
 	}
 }

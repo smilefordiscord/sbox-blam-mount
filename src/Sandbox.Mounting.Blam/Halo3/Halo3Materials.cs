@@ -64,11 +64,13 @@ static partial class Halo3Materials
 	// Moves every animated transform to time t (Halo3SceneUpkeep, once per frame): Halo's function of frac( t / period ) per overlay, over the tag's transform; drops entries of maps no longer cached.
 	public static void Animate( float t )
 	{
+		Halo3MaterialParams.CommitPending();
 		lock ( Created )
 		{
 			if ( t == _animatedAt )
 				return;
 			_animatedAt = t;
+			var moved = new HashSet<Material>();
 			for ( var i = Animated.Count - 1; i >= 0; i-- )
 			{
 				var a = Animated[i];
@@ -92,8 +94,13 @@ static partial class Halo3Materials
 						default: xform.w = v; break;
 					}
 				}
-				a.Material.Set( a.Parameter, xform );
+				if ( Halo3MaterialParams.Write( a.Material, a.Parameter, xform ) )
+					moved.Add( a.Material );
+				else
+					a.Material.Set( a.Parameter, xform );
 			}
+			foreach ( var material in moved )
+				Halo3MaterialParams.Upload( material );
 		}
 	}
 
@@ -105,6 +112,7 @@ static partial class Halo3Materials
 			Created.Clear();
 			Animated.Clear();
 		}
+		Halo3MaterialParams.Clear();
 		lock ( Exposures )
 			Exposures.Clear();
 		lock ( Atmospheres )
@@ -157,29 +165,30 @@ static partial class Halo3Materials
 			LightLike( material, tag, ShaderTag.Get( surface ) );
 		if ( tag?.Kind == "decal" )
 		{
-			material.Set( "g_flDecalKill", 1f );
+			material.SetParam( "g_flDecalKill", 1f );
 			// The kill is a clip, which halo3_shader compiles only into its alpha test variants.
 			material.SetFeature( "F_ALPHA_TEST", 1 );
 		}
 		if ( albedoDecal is not null && ShaderTag.Get( albedoDecal ) is { } decalTag )
 			AddModelDecalAlbedo( material, decalTag );
 		SetLighting( material, lighting, lightmap );
-		material.Set( "g_flExposureStops", CameraExposure( shader.Cache ) );
+		material.SetParam( "g_flExposureStops", CameraExposure( shader.Cache ) );
 		if ( cubemap is not null && (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic" )
 			SetDynamicCubemap( material, cubemap );
 
 		// Render method flags: 1 don't fog, 2 the sky's atmosphere (MCC fogs sky shaders with the skya setting flagged for the sky).
 		var flags = tag?.Flags ?? 0;
 		if ( (flags & 1) != 0 )
-			material.Set( "g_flNoFog", 1f );
+			material.SetParam( "g_flNoFog", 1f );
 		else if ( (flags & 2) != 0 && (Halo3Atmosphere.ForSky( shader.Cache ) ?? Atmosphere( shader.Cache )) is { } skyFog )
 		{
 			skyFog.Apply( material, skyScale );
-			material.Set( "g_flSkyFog", 1f );
+			material.SetParam( "g_flSkyFog", 1f );
 		}
 		else if ( Atmosphere( shader.Cache ) is { } fog )
 			fog.Apply( material, skyScale );
 
+		Halo3MaterialParams.Commit( material );
 		lock ( Created )
 			CreatedFor( shader.Cache )[key] = material;
 		return material;
@@ -191,21 +200,13 @@ static partial class Halo3Materials
 		var loaded = Texture.Load( Halo3Mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
 		if ( loaded is null || loaded.IsError )
 			return;
-		material.Set( "g_tEnvMap", loaded );
-		material.Set( "g_flEnvMapSrgb", ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
-		material.Set( "g_flHasEnvMap", 1f );
+		material.SetParam( "g_tEnvMap", loaded );
+		material.SetParam( "g_flEnvMapSrgb", ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) ? 1f : 0f );
+		material.SetParam( "g_flHasEnvMap", 1f );
 	}
 
-	// Textures materials reach by bindless index: the material holds them, since an index alone doesn't keep a texture alive and Borealis gives a collected texture's slot to its error texture.
-	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Material, List<Texture>> BindlessTextures = new();
-
-	static void SetBindless( Material material, string name, Texture texture )
-	{
-		if ( texture is not null )
-			lock ( BindlessTextures )
-				BindlessTextures.GetOrCreateValue( material ).Add( texture );
-		material.Set( name, texture is null ? -1f : texture.Index );
-	}
+	// A texture a material reaches by bindless index (-1 for none), held by the material's parameter block (Halo3MaterialParams).
+	static void SetBindless( Material material, string name, Texture texture ) => material.SetParam( name, texture );
 
 	// Lighting path and, per pixel, the BSP's lightmap arrays as bindless indices with their scales.
 	static void SetLighting( Material material, Halo3Lighting lighting, Halo3Lightmap lightmap )
@@ -219,7 +220,7 @@ static partial class Halo3Materials
 			Halo3Lighting.VertexColor => 4,
 			_ => 0,
 		};
-		material.Set( "g_flLightingMode", (float)mode );
+		material.SetParam( "g_flLightingMode", (float)mode );
 		if ( mode != 1 )
 			return;
 
@@ -227,8 +228,8 @@ static partial class Halo3Materials
 		var s = lightmap.Scales;
 		SetBindless( material, "g_flLightprobeArray", lightprobe );
 		SetBindless( material, "g_flIntensityArray", intensity );
-		material.Set( "g_vLightmapScales", new Vector4( s[0], s[1], s[2], s[3] ) );
-		material.Set( "g_flLightmapScale4", s[4] );
+		material.SetParam( "g_vLightmapScales", new Vector4( s[0], s[1], s[2], s[3] ) );
+		material.SetParam( "g_flLightmapScale4", s[4] );
 	}
 
 	// halo3_shader_transparent's F_BLEND_MODE for a blend_mode option, -1 for opaque.
@@ -264,21 +265,21 @@ static partial class Halo3Materials
 				SetTexture( material, slot, texture, tag );
 		}
 
-		material.Set( "g_flAlbedoMode", (float)AlbedoMode( tag.Option( "albedo" ) ) );
-		material.Set( "g_flBumpMode", (float)BumpMode( tag.Option( "bump_mapping" ) ) );
-		material.Set( "g_flAlphaTest", tag.Option( "alpha_test" ) is null or "none" ? 0f : 1f );
+		material.SetParam( "g_flAlbedoMode", (float)AlbedoMode( tag.Option( "albedo" ) ) );
+		material.SetParam( "g_flBumpMode", (float)BumpMode( tag.Option( "bump_mapping" ) ) );
+		material.SetParam( "g_flAlphaTest", tag.Option( "alpha_test" ) is null or "none" ? 0f : 1f );
 		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
 		material.SetFeature( "F_ALPHA_TEST", tag.Option( "alpha_test" ) is null or "none" ? 0 : 1 );
-		material.Set( "g_flSpecularMaskMode", (float)SpecularMaskMode( tag.Option( "specular_mask" ) ) );
-		material.Set( "g_flMaterialModel", (float)MaterialModel( tag ) );
-		material.Set( "g_flEnvMode", (float)EnvMode( tag.Option( "environment_mapping" ) ) );
-		material.Set( "g_flSelfIllumMode", (float)SelfIllumMode( tag.Option( "self_illumination" ) ) );
+		material.SetParam( "g_flSpecularMaskMode", (float)SpecularMaskMode( tag.Option( "specular_mask" ) ) );
+		material.SetParam( "g_flMaterialModel", (float)MaterialModel( tag ) );
+		material.SetParam( "g_flEnvMode", (float)EnvMode( tag.Option( "environment_mapping" ) ) );
+		material.SetParam( "g_flSelfIllumMode", (float)SelfIllumMode( tag.Option( "self_illumination" ) ) );
 		SetSelfIllumWaves( material, tag );
-		material.Set( "g_flParallaxMode", tag.Option( "parallax" ) is null or "off" ? 0f : 1f );
-		material.Set( "g_flOverlayMode", (float)OverlayMode( tag.Option( "overlay" ) ) );
-		material.Set( "g_flEdgeFade", tag.Option( "edge_fade" ) is "simple" ? 1f : 0f );
+		material.SetParam( "g_flParallaxMode", tag.Option( "parallax" ) is null or "off" ? 0f : 1f );
+		material.SetParam( "g_flOverlayMode", (float)OverlayMode( tag.Option( "overlay" ) ) );
+		material.SetParam( "g_flEdgeFade", tag.Option( "edge_fade" ) is "simple" ? 1f : 0f );
 		if ( tag.Bool( "use_material_texture" ) == true )
-			material.Set( "g_flUseMaterialTexture", 1f );
+			material.SetParam( "g_flUseMaterialTexture", 1f );
 
 		foreach ( var (real, parameter, components) in Reals )
 		{
@@ -294,7 +295,7 @@ static partial class Halo3Materials
 			if ( tag.Option( "tinting" ) is { } tinting && tinting != "none" )
 			{
 				var t = tag.Vector( "tint_color", System.Numerics.Vector4.One );
-				material.Set( "g_vTint", new Vector4( t.X, t.Y, t.Z, tag.Scalar( "intensity", 1 ) ) );
+				material.SetParam( "g_vTint", new Vector4( t.X, t.Y, t.Z, tag.Scalar( "intensity", 1 ) ) );
 			}
 		}
 
@@ -303,12 +304,12 @@ static partial class Halo3Materials
 		{
 			SetReal( material, "g_vAlbedoColor", 4, tag.Vector( "chameleon_color0", System.Numerics.Vector4.One ) );
 			SetReal( material, "g_vAlbedoColor2", 4, tag.Vector( "chameleon_color1", System.Numerics.Vector4.One ) );
-			material.Set( "g_vAlbedoColor3", new Vector4( 1, 1, 1, tag.Scalar( "chameleon_fresnel_power", 1 ) ) );
+			material.SetParam( "g_vAlbedoColor3", new Vector4( 1, 1, 1, tag.Scalar( "chameleon_fresnel_power", 1 ) ) );
 		}
 
 		// Plasma: the three band thinnesses in one vector.
 		if ( tag.Real( "thinness_medium" ) is not null )
-			material.Set( "g_vPlasmaThinness", new Vector3( tag.Scalar( "thinness_medium", 1 ), tag.Scalar( "thinness_wide", 1 ), tag.Scalar( "thinness_sharp", 1 ) ) );
+			material.SetParam( "g_vPlasmaThinness", new Vector3( tag.Scalar( "thinness_medium", 1 ), tag.Scalar( "thinness_wide", 1 ), tag.Scalar( "thinness_sharp", 1 ) ) );
 
 		return material;
 	}
@@ -339,37 +340,37 @@ static partial class Halo3Materials
 				_ => 2,
 			};
 		}
-		material.Set( "g_vTerrainMaterials", new Vector4( modes[0], modes[1], modes[2], modes[3] ) );
+		material.SetParam( "g_vTerrainMaterials", new Vector4( modes[0], modes[1], modes[2], modes[3] ) );
 
 		Vector4 PerMaterial( string prefix, float fallback ) => new(
 			tag.Scalar( $"{prefix}_m_0", fallback ), tag.Scalar( $"{prefix}_m_1", fallback ), tag.Scalar( $"{prefix}_m_2", fallback ), tag.Scalar( $"{prefix}_m_3", fallback ) );
 
-		material.Set( "g_vTerrainDiffuse", PerMaterial( "diffuse_coefficient", 1 ) );
-		material.Set( "g_vTerrainSpecular", PerMaterial( "specular_coefficient", 0 ) );
-		material.Set( "g_vTerrainPower", PerMaterial( "specular_power", 10 ) );
-		material.Set( "g_vTerrainAnalytical", PerMaterial( "analytical_specular_contribution", 0.5f ) );
-		material.Set( "g_vTerrainArea", PerMaterial( "area_specular_contribution", 0.5f ) );
-		material.Set( "g_vTerrainTintBlend", PerMaterial( "albedo_specular_tint_blend", 0 ) );
-		material.Set( "g_vTerrainFresnel", PerMaterial( "fresnel_curve_steepness", 5 ) );
-		material.Set( "g_vTerrainEnv", PerMaterial( "environment_specular_contribution", 0 ) );
-		material.Set( "g_flEnvMode", (float)EnvMode( tag.Option( "environment_map" ) ) );
+		material.SetParam( "g_vTerrainDiffuse", PerMaterial( "diffuse_coefficient", 1 ) );
+		material.SetParam( "g_vTerrainSpecular", PerMaterial( "specular_coefficient", 0 ) );
+		material.SetParam( "g_vTerrainPower", PerMaterial( "specular_power", 10 ) );
+		material.SetParam( "g_vTerrainAnalytical", PerMaterial( "analytical_specular_contribution", 0.5f ) );
+		material.SetParam( "g_vTerrainArea", PerMaterial( "area_specular_contribution", 0.5f ) );
+		material.SetParam( "g_vTerrainTintBlend", PerMaterial( "albedo_specular_tint_blend", 0 ) );
+		material.SetParam( "g_vTerrainFresnel", PerMaterial( "fresnel_curve_steepness", 5 ) );
+		material.SetParam( "g_vTerrainEnv", PerMaterial( "environment_specular_contribution", 0 ) );
+		material.SetParam( "g_flEnvMode", (float)EnvMode( tag.Option( "environment_map" ) ) );
 		var envTint = tag.Vector( "env_tint_color", System.Numerics.Vector4.One );
-		material.Set( "g_vEnvTint", new Vector3( envTint.X, envTint.Y, envTint.Z ) );
-		material.Set( "g_flEnvRoughnessScale", tag.Scalar( "env_roughness_scale", 1 ) );
+		material.SetParam( "g_vEnvTint", new Vector3( envTint.X, envTint.Y, envTint.Z ) );
+		material.SetParam( "g_flEnvRoughnessScale", tag.Scalar( "env_roughness_scale", 1 ) );
 		for ( var m = 0; m < 4; m++ )
 		{
 			var t = tag.Vector( $"specular_tint_m_{m}", System.Numerics.Vector4.One );
-			material.Set( $"g_vTerrainTint{m}", new Vector3( t.X, t.Y, t.Z ) );
+			material.SetParam( $"g_vTerrainTint{m}", new Vector3( t.X, t.Y, t.Z ) );
 		}
 		var tint = tag.Vector( "global_albedo_tint", System.Numerics.Vector4.One );
-		material.Set( "g_vGlobalAlbedoTint", new Vector3( tint.X, tint.Y, tint.Z ) );
+		material.SetParam( "g_vGlobalAlbedoTint", new Vector3( tint.X, tint.Y, tint.Z ) );
 
 		if ( modes[1] > 2.5f )
 		{
-			material.Set( "g_flSelfIllumMode", 1f );
+			material.SetParam( "g_flSelfIllumMode", 1f );
 			if ( tag.Real( "self_illum_color_m_1" ) is { } c )
-				material.Set( "g_vSelfIllumColor", new Vector3( c.X, c.Y, c.Z ) );
-			material.Set( "g_flSelfIllumIntensity", tag.Scalar( "self_illum_intensity_m_1", 1 ) );
+				material.SetParam( "g_vSelfIllumColor", new Vector3( c.X, c.Y, c.Z ) );
+			material.SetParam( "g_flSelfIllumIntensity", tag.Scalar( "self_illum_intensity_m_1", 1 ) );
 		}
 		return material;
 	}
@@ -392,11 +393,11 @@ static partial class Halo3Materials
 			SetTexture( material, "BaseMap", texture, null );
 			SetTexture( material, "AlphaTestMap", texture, null );
 			// 2: a decorator's alpha test, against 0.3 as MCC's (halo3_shader).
-			material.Set( "g_flAlphaTest", 2f );
+			material.SetParam( "g_flAlphaTest", 2f );
 			material.SetFeature( "F_ALPHA_TEST", 1 );
 		}
 		var shading = dctr.Data.U8( 0x31 );
-		material.Set( "g_flMaterialModel", shading is 2 or 5 ? 0f : 4f );
+		material.SetParam( "g_flMaterialModel", shading is 2 or 5 ? 0f : 4f );
 		return material;
 	}
 
@@ -409,21 +410,21 @@ static partial class Halo3Materials
 		material.SetFeature( "F_BLEND_MODE", 4 );
 		material.SetFeature( "F_TRANSLUCENT", 1 );
 		SetDefaults( material, StandardSlots );
-		material.Set( "g_flWorldScale", Halo3Mount.WorldScale );
+		material.SetParam( "g_flWorldScale", Halo3Mount.WorldScale );
 
 		if ( tag.Texture( "environment_map" ) is { } env )
 			SetTexture( material, "EnvMap", env, tag );
 		if ( tag.Option( "watercolor" ) == "texture" && tag.Texture( "watercolor_texture" ) is { } watercolor )
 		{
 			SetTexture( material, "BaseMap", watercolor, tag );
-			material.Set( "g_flWaterColorTexture", 1f );
+			material.SetParam( "g_flWaterColorTexture", 1f );
 		}
 		// bankalpha paint: MCC's water PS fades the banks by watercolor_texture's alpha, whatever the water colour (Zanzibar's pure water over the beach).
 		if ( tag.Option( "bankalpha" ) == "paint" && tag.Texture( "watercolor_texture" ) is { } bankPaint )
 		{
 			if ( tag.Option( "watercolor" ) != "texture" )
 				SetTexture( material, "BaseMap", bankPaint, tag );
-			material.Set( "g_flWaterBankPaint", 1f );
+			material.SetParam( "g_flWaterBankPaint", 1f );
 		}
 		if ( tag.Texture( "bump_map" ) is { } bump )
 			SetTexture( material, "BumpMap", bump, tag );
@@ -436,9 +437,9 @@ static partial class Halo3Materials
 			{
 				SetBindless( material, "g_flWaveSlopeArray", waves );
 				SetTransform( material, "g_vWaveSlope", slopes, tag );
-				material.Set( "g_vWaterWave", new Vector4( tag.Scalar( "slope_range_x", 0.5f ), tag.Scalar( "slope_range_y", 0.5f ), waves.Depth, WarpPeriod( tag, "time_warp", 1 ) ) );
-				material.Set( "g_vWaterDetail", new Vector4( tag.Scalar( "detail_slope_scale_x", 4 ), tag.Scalar( "detail_slope_scale_y", 4 ), tag.Scalar( "detail_slope_steepness", 0.5f ), WarpPeriod( tag, "time_warp_aux", 1.3f ) ) );
-				material.Set( "g_flWaterDamping", tag.Scalar( "wave_visual_damping_distance", 8 ) );
+				material.SetParam( "g_vWaterWave", new Vector4( tag.Scalar( "slope_range_x", 0.5f ), tag.Scalar( "slope_range_y", 0.5f ), waves.Depth, WarpPeriod( tag, "time_warp", 1 ) ) );
+				material.SetParam( "g_vWaterDetail", new Vector4( tag.Scalar( "detail_slope_scale_x", 4 ), tag.Scalar( "detail_slope_scale_y", 4 ), tag.Scalar( "detail_slope_steepness", 0.5f ), WarpPeriod( tag, "time_warp_aux", 1.3f ) ) );
+				material.SetParam( "g_flWaterDamping", tag.Scalar( "wave_visual_damping_distance", 8 ) );
 				var displacementTexture = tag.Texture( "wave_displacement_array" );
 				var displacement = displacementTexture?.Transform ?? new System.Numerics.Vector4( 1, 1, 0, 0 );
 
@@ -447,41 +448,41 @@ static partial class Halo3Materials
 				if ( displacementArray is { IsError: false } && displacementArray.Depth > 1 )
 				{
 					SetBindless( material, "g_flWaveDisplacementArray", displacementArray );
-					material.Set( "g_vDisplacementRange", new Vector4( tag.Scalar( "displacement_range_x", 0 ), tag.Scalar( "displacement_range_y", 0 ), tag.Scalar( "displacement_range_z", 0 ), 0 ) );
-					material.Set( "g_vChoppiness", new Vector4( tag.Scalar( "choppiness_forward", 1 ), tag.Scalar( "choppiness_backward", 1 ), tag.Scalar( "choppiness_side", 1 ), 0 ) );
+					material.SetParam( "g_vDisplacementRange", new Vector4( tag.Scalar( "displacement_range_x", 0 ), tag.Scalar( "displacement_range_y", 0 ), tag.Scalar( "displacement_range_z", 0 ), 0 ) );
+					material.SetParam( "g_vChoppiness", new Vector4( tag.Scalar( "choppiness_forward", 1 ), tag.Scalar( "choppiness_backward", 1 ), tag.Scalar( "choppiness_side", 1 ), 0 ) );
 				}
-				material.Set( "g_vWaveDisplacementXform", new Vector4( displacement.X, displacement.Y, displacement.Z, displacement.W ) );
-				material.Set( "g_vWaterHeights", new Vector4( tag.Scalar( "wave_height", 0.5f ), tag.Scalar( "wave_height_aux", 0.5f ), tag.Scalar( "detail_slope_scale_z", 1 ), tag.Option( "waveshape" ) == "default" ? 1 : 0 ) );
+				material.SetParam( "g_vWaveDisplacementXform", new Vector4( displacement.X, displacement.Y, displacement.Z, displacement.W ) );
+				material.SetParam( "g_vWaterHeights", new Vector4( tag.Scalar( "wave_height", 0.5f ), tag.Scalar( "wave_height_aux", 0.5f ), tag.Scalar( "detail_slope_scale_z", 1 ), tag.Option( "waveshape" ) == "default" ? 1 : 0 ) );
 			}
 		}
 
 		var color = tag.Vector( "water_color_pure", new System.Numerics.Vector4( 0.03f, 0.06f, 0.07f, 1 ) );
-		material.Set( "g_vWaterColor", new Vector4( color.X, color.Y, color.Z, Math.Max( tag.Scalar( "water_murkiness", 3 ), 0.05f ) ) );
+		material.SetParam( "g_vWaterColor", new Vector4( color.X, color.Y, color.Z, Math.Max( tag.Scalar( "water_murkiness", 3 ), 0.05f ) ) );
 		var waterDiffuse = tag.Vector( "water_diffuse", System.Numerics.Vector4.Zero );
-		material.Set( "g_vWaterDiffuse", new Vector4( waterDiffuse.X, waterDiffuse.Y, waterDiffuse.Z, tag.Scalar( "watercolor_coefficient", 1 ) ) );
-		material.Set( "g_vWaterRefraction", new Vector2( tag.Scalar( "refraction_depth_dominant_ratio", 0.95f ), tag.Scalar( "refraction_extinct_distance", 1000 ) ) );
+		material.SetParam( "g_vWaterDiffuse", new Vector4( waterDiffuse.X, waterDiffuse.Y, waterDiffuse.Z, tag.Scalar( "watercolor_coefficient", 1 ) ) );
+		material.SetParam( "g_vWaterRefraction", new Vector2( tag.Scalar( "refraction_depth_dominant_ratio", 0.95f ), tag.Scalar( "refraction_extinct_distance", 1000 ) ) );
 		var bank = tag.Option( "bankalpha" ) == "depth" ? tag.Scalar( "bankalpha_infuence_depth", 0.2f ) : 0;
 
 		// The global shape (how strong the waves are where): painted in global_shape_texture's red at the water's per-vertex global texture coordinate, or the depth over globalshape_infuence_depth.
 		var globalShape = tag.Option( "global_shape" ) switch { "paint" => 1f, "depth" => 2f, _ => 0f };
-		material.Set( "g_vGlobalShape", new Vector2( globalShape, tag.Scalar( "globalshape_infuence_depth", 1 ) ) );
+		material.SetParam( "g_vGlobalShape", new Vector2( globalShape, tag.Scalar( "globalshape_infuence_depth", 1 ) ) );
 		// Foam (foam_texture in DetailMap, foam_texture_detail in DetailMap2): from the wave height (auto), painted in the global shape texture's blue (paint), or both.
 		var foam = tag.Option( "foam" ) switch { "auto" => 1f, "paint" => 2f, "both" => 3f, _ => 0f };
 		if ( foam > 0 && tag.Texture( "foam_texture" ) is { } foamTexture )
 			SetTexture( material, "DetailMap", foamTexture, tag );
 		if ( foam > 0 && tag.Texture( "foam_texture_detail" ) is { } foamDetail )
 			SetTexture( material, "DetailMap2", foamDetail, tag );
-		material.Set( "g_vWaterFoam", new Vector4( tag.Scalar( "foam_height", 0.5f ), tag.Scalar( "foam_pow", 1 ), foam, 0 ) );
+		material.SetParam( "g_vWaterFoam", new Vector4( tag.Scalar( "foam_height", 0.5f ), tag.Scalar( "foam_pow", 1 ), foam, 0 ) );
 
 		// Dynamic refraction reads the scene behind from a copy of the frame, bent by the waves.
-		material.Set( "g_vWaterRefract", new Vector4( tag.Scalar( "refraction_texcoord_shift", 0 ), tag.Scalar( "minimal_wave_disturbance", 1 ), tag.Option( "refraction" ) == "dynamic" ? 1 : 0, 0 ) );
+		material.SetParam( "g_vWaterRefract", new Vector4( tag.Scalar( "refraction_texcoord_shift", 0 ), tag.Scalar( "minimal_wave_disturbance", 1 ), tag.Option( "refraction" ) == "dynamic" ? 1 : 0, 0 ) );
 
 		var shapeTexture = (globalShape == 1 || foam >= 2) && tag.Texture( "global_shape_texture" ) is { Bitmap: not null } shape ? Texture.Load( Halo3Mount.TexturePath( shape.Bitmap.Path, Math.Max( 0, shape.BitmapIndex ) ) ) : null;
 		SetBindless( material, "g_flGlobalShapeTexture", shapeTexture is { IsError: false } ? shapeTexture : null );
-		material.Set( "g_flGlobalShapeSrgb", tag.Texture( "global_shape_texture" ) is { Bitmap: not null } s && ShaderBitmaps.IsSrgb( s.Bitmap, s.BitmapIndex ) ? 1f : 0f );
+		material.SetParam( "g_flGlobalShapeSrgb", tag.Texture( "global_shape_texture" ) is { Bitmap: not null } s && ShaderBitmaps.IsSrgb( s.Bitmap, s.BitmapIndex ) ? 1f : 0f );
 		// The reflection as MCC's water PS scales it (reflection_coefficient, Valhalla's 600, against a sunspot_cut of 0.01); the sun's glint comes from the cube's alpha, not an analytic term.
-		material.Set( "g_vWaterFresnel", new Vector4( Math.Clamp( tag.Scalar( "fresnel_coefficient", 0.1f ), 0, 1 ), tag.Scalar( "reflection_coefficient", 1 ), bank, 0 ) );
-		material.Set( "g_vWaterReflection", new Vector2( tag.Scalar( "sunspot_cut", 1 ), tag.Scalar( "shadow_intensity_mark", 0 ) ) );
+		material.SetParam( "g_vWaterFresnel", new Vector4( Math.Clamp( tag.Scalar( "fresnel_coefficient", 0.1f ), 0, 1 ), tag.Scalar( "reflection_coefficient", 1 ), bank, 0 ) );
+		material.SetParam( "g_vWaterReflection", new Vector2( tag.Scalar( "sunspot_cut", 1 ), tag.Scalar( "shadow_intensity_mark", 0 ) ) );
 		return material;
 	}
 
@@ -527,7 +528,7 @@ static partial class Halo3Materials
 	{
 		foreach ( var (slot, kind) in slots )
 		{
-			material.Set( $"g_t{slot}", kind switch
+			material.SetParam( $"g_t{slot}", kind switch
 			{
 				0 => NeutralGrey.Value,
 				1 => MaterialTextures.FlatNormal,
@@ -536,7 +537,7 @@ static partial class Halo3Materials
 				4 => MaterialTextures.Grey,
 				_ => RedOnly.Value,
 			} );
-			material.Set( $"g_fl{slot}Srgb", 0f );
+			material.SetParam( $"g_fl{slot}Srgb", 0f );
 		}
 	}
 
@@ -651,9 +652,9 @@ static partial class Halo3Materials
 	{
 		switch ( components )
 		{
-			case 1: material.Set( parameter, v.X ); break;
-			case 3: material.Set( parameter, new Vector3( v.X, v.Y, v.Z ) ); break;
-			default: material.Set( parameter, new Vector4( v.X, v.Y, v.Z, v.W ) ); break;
+			case 1: material.SetParam( parameter, v.X ); break;
+			case 3: material.SetParam( parameter, new Vector3( v.X, v.Y, v.Z ) ); break;
+			default: material.SetParam( parameter, new Vector4( v.X, v.Y, v.Z, v.W ) ); break;
 		}
 	}
 
@@ -667,13 +668,13 @@ static partial class Halo3Materials
 		var loaded = Texture.Load( Halo3Mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
 		if ( loaded is null || loaded.IsError )
 			return;
-		material.Set( $"g_t{slot}", loaded );
-		material.Set( $"g_fl{slot}Srgb", ShaderBitmaps.IsSrgb( texture.Bitmap, texture.BitmapIndex ) ? 1f : 0f );
+		material.SetParam( $"g_t{slot}", loaded );
+		material.SetParam( $"g_fl{slot}Srgb", ShaderBitmaps.IsSrgb( texture.Bitmap, texture.BitmapIndex ) ? 1f : 0f );
 		// A bump map in an unsigned format (the Wraith's DXT5 one) is read as it comes, as MCC's albedo pass samples it (halo3_shader's H3BumpNormal).
 		if ( slot.Contains( "Bump", StringComparison.Ordinal ) && !slot.EndsWith( "MaskMap", StringComparison.Ordinal ) )
-			material.Set( $"g_fl{slot}Unsigned", ShaderBitmaps.IsSignedBump( texture.Bitmap, texture.BitmapIndex ) ? 0f : 1f );
+			material.SetParam( $"g_fl{slot}Unsigned", ShaderBitmaps.IsSignedBump( texture.Bitmap, texture.BitmapIndex ) ? 0f : 1f );
 		if ( slot == "EnvMap" )
-			material.Set( "g_flHasEnvMap", 1f );
+			material.SetParam( "g_flHasEnvMap", 1f );
 	}
 
 	// The self-illumination's time-driven pulses, which halo3_shader evaluates with g_flTime: a value overlay on self_illum_intensity, and a colour overlay on self_illum_color whose gradient goes as up to four stops (ShaderOverlay.TimeWave).
@@ -688,8 +689,8 @@ static partial class Halo3Materials
 				// A clamping function holds its curve to 0-1, so the value stays within its output range (Zanzibar's gate blink curve runs -2 to 10).
 				var f = new Halo3Function( overlay.Function );
 				var (low, high) = f.Clamps ? (MathF.Min( f.Minimum, f.Maximum ), MathF.Max( f.Minimum, f.Maximum )) : (float.MinValue, float.MaxValue);
-				material.Set( "g_vSelfIllumPulse", new Vector4( wave.Offset, wave.Scale, low, high ) );
-				material.Set( "g_vSelfIllumPulseWave", new Vector4( wave.Period, wave.Frequency, wave.Phase, wave.Kind ) );
+				material.SetParam( "g_vSelfIllumPulse", new Vector4( wave.Offset, wave.Scale, low, high ) );
+				material.SetParam( "g_vSelfIllumPulseWave", new Vector4( wave.Period, wave.Frequency, wave.Phase, wave.Kind ) );
 			}
 			else if ( overlay.Type == 1 && overlay.Target == "self_illum_color" )
 			{
@@ -699,10 +700,10 @@ static partial class Halo3Materials
 				for ( var i = 0; i < 4; i++ )
 				{
 					var c = Halo3Function.ToVector( stops[Math.Min( i, stops.Length - 1 )] );
-					material.Set( $"g_vSelfIllumColorStop{i}", new Vector4( c.X, c.Y, c.Z, 1 ) );
+					material.SetParam( $"g_vSelfIllumColorStop{i}", new Vector4( c.X, c.Y, c.Z, 1 ) );
 				}
-				material.Set( "g_vSelfIllumColorCurve", new Vector4( wave.Offset, wave.Scale, stops.Length, 0 ) );
-				material.Set( "g_vSelfIllumColorWave", new Vector4( wave.Period, wave.Frequency, wave.Phase, wave.Kind ) );
+				material.SetParam( "g_vSelfIllumColorCurve", new Vector4( wave.Offset, wave.Scale, stops.Length, 0 ) );
+				material.SetParam( "g_vSelfIllumColorWave", new Vector4( wave.Period, wave.Frequency, wave.Phase, wave.Kind ) );
 			}
 		}
 	}
@@ -730,8 +731,8 @@ static partial class Halo3Materials
 				scroll.w = range;
 			}
 		}
-		material.Set( $"{prefix}Xform", new Vector4( t.X, t.Y, t.Z, t.W ) );
-		material.Set( $"{prefix}Scroll", scroll );
+		material.SetParam( $"{prefix}Xform", new Vector4( t.X, t.Y, t.Z, t.W ) );
+		material.SetParam( $"{prefix}Scroll", scroll );
 
 		// The other time-driven transform overlays (waves that aren't ramps, curves, scales) run on the CPU (Animate).
 		var animated = new List<(int, float, Halo3Function)>();
@@ -913,13 +914,13 @@ sealed class Halo3Atmosphere
 	// positionScale > 0: positions are drawn that many times smaller than they are (a 3D skybox's).
 	public void Apply( Material material, float positionScale = 0 )
 	{
-		material.Set( "g_vFogSun", Sun );
-		material.Set( "g_vFogSunColor", SunColor );
-		material.Set( "g_vFogMie", Mie );
-		material.Set( "g_vFogRayleigh", Rayleigh );
-		material.Set( "g_vFogRayleighTheta", RayleighTheta );
-		material.Set( "g_vFogMieTheta", MieTheta );
-		material.Set( "g_vFogScale", new Vector2( (positionScale > 0 ? positionScale : 1) / Halo3Mount.WorldScale, 1 ) );
+		material.SetParam( "g_vFogSun", Sun );
+		material.SetParam( "g_vFogSunColor", SunColor );
+		material.SetParam( "g_vFogMie", Mie );
+		material.SetParam( "g_vFogRayleigh", Rayleigh );
+		material.SetParam( "g_vFogRayleighTheta", RayleighTheta );
+		material.SetParam( "g_vFogMieTheta", MieTheta );
+		material.SetParam( "g_vFogScale", new Vector2( (positionScale > 0 ? positionScale : 1) / Halo3Mount.WorldScale, 1 ) );
 	}
 
 	// The same as scene attributes (Halo3Materials.SetSceneLook).

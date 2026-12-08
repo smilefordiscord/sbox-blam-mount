@@ -74,14 +74,27 @@ COMMON
 	#endif
 
 	#include "common/shared.hlsl"
+	// Every per-material parameter below is a slot of one float4 texture per material (Halo3MaterialParams), which the material reaches by g_flHalo3Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+	// Halo3MaterialParams reads its layout and defaults from this file's H3Param and H3Texture defines: H3Param( slot, its value while the material has no parameter texture ) and a swizzle, H3Texture( slot, the colour of the 1x1 texture an empty slot holds ).
+	float g_flHalo3Params < Default( -1.0 ); >;
+
+	float4 H3Param( int slot, float4 fallback )
+	{
+		int index = (int)round( g_flHalo3Params );
+		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
+		return index < 0 ? fallback : v;
+	}
+
+	// A texture slot's texture: its bindless index is the slot's x (Srgb y, Unsigned z).
+	#define H3Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H3Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
 	// Decals: the fraction of the way to the camera their vertices move along the view (0 off), for their depth only.
-	float g_flDecalPull < Default( 0.0 ); >;
+	#define g_flDecalPull H3Param( 0, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	#define S_UV2 1
 	#define CUSTOM_MATERIAL_INPUTS
 
 	// Decorators (StructureBspBuilder.AddDecorators, set on the set's material): the distances the set fades over, as MCC's DecoratorsVS: fade = saturate( (end - d) / (end - start) ) by the instance's distance (its position in TEXCOORD1) from the camera, horizontally; its alpha is multiplied by the fade and the instance isn't drawn once the fade is at or below 0.3. 0: off.
-	float2 g_vDecoratorFade < Default2( 0.0, 0.0 ); >;
+	#define g_vDecoratorFade H3Param( 1, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
 
 	// Scroll: time-driven translation overlays (Halo3Materials), per second (xy) over the offset range they repeat in (zw; 0 = none).
 	float2 H3Scrolled( float4 xform, float4 scroll )
@@ -144,40 +157,40 @@ COMMON
 
 	#if HALO3_WATER
 	// Water (rmw, Halo3Materials.Water), as MCC's water shaders: the wave slope array (bindless index, -1 none) with its transform and scroll; slope ranges x/y, layer count, time warp period; detail slope scale x/y, strength (steepness), aux time warp period; colour (pure, or the texture in BaseMap) and murkiness; fresnel coefficient, reflection scale, bank alpha depth (water units, 0 none).
-	float g_flWaveSlopeArray < Default( -1.0 ); >;
-	float4 g_vWaveSlopeXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vWaveSlopeScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vWaterWave < Default4( 0.5, 0.5, 1.0, 1.0 ); >;
-	float4 g_vWaterDetail < Default4( 4.0, 4.0, 0.5, 1.0 ); >;
+	#define g_flWaveSlopeArray H3Param( 2, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vWaveSlopeXform H3Param( 3, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vWaveSlopeScroll H3Param( 4, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vWaterWave H3Param( 5, float4( 0.5, 0.5, 1.0, 1.0 ) )
+	#define g_vWaterDetail H3Param( 6, float4( 4.0, 4.0, 0.5, 1.0 ) )
 	// wave_displacement_array's transform (MCC's main wave layer reads the slope array at it) and wave_height, wave_height_aux, detail_slope_scale_z (how much faster the detail layer runs), 1 if waveshape is default (else MCC's main and aux slopes weigh nothing).
-	float4 g_vWaveDisplacementXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vWaterHeights < Default4( 0.5, 0.5, 1.0, 0.0 ); >;
+	#define g_vWaveDisplacementXform H3Param( 7, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vWaterHeights H3Param( 8, float4( 0.5, 0.5, 1.0, 0.0 ) )
 	// The global shape: x 0 none (1), 1 painted in global_shape_texture (a bindless index, -1 none), 2 the water depth over y (globalshape_infuence_depth).
-	float2 g_vGlobalShape < Default2( 0.0, 1.0 ); >;
-	float g_flGlobalShapeTexture < Default( -1.0 ); >;
-	float g_flGlobalShapeSrgb < Default( 0.0 ); >;
+	#define g_vGlobalShape H3Param( 9, float4( 0.0, 1.0, 0.0, 0.0 ) ).xy
+	#define g_flGlobalShapeTexture H3Param( 10, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flGlobalShapeSrgb H3Param( 11, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 	// wave_visual_damping_distance (world units): past it MCC's water divides its wave slopes by distance / damping, so far water lies flat.
-	float g_flWaterDamping < Default( 8.0 ); >;
+	#define g_flWaterDamping H3Param( 12, float4( 8.0, 0.0, 0.0, 0.0 ) ).x
 	// refraction_depth_dominant_ratio (how much the depth seen through is the vertical depth rather than the distance) and refraction_extinct_distance (world units: the bed fades out by then).
-	float2 g_vWaterRefraction < Default2( 0.95, 1000.0 ); >;
+	#define g_vWaterRefraction H3Param( 13, float4( 0.95, 1000.0, 0.0, 0.0 ) ).xy
 	// water_diffuse (rgb, added on top, lit and by the normal's facing up) and watercolor_coefficient (w).
-	float4 g_vWaterDiffuse < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vWaterColor < Default4( 0.03, 0.06, 0.07, 3.0 ); >;
-	float4 g_vWaterFresnel < Default4( 0.1, 1.0, 0.0, 1.0 ); >;
+	#define g_vWaterDiffuse H3Param( 14, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vWaterColor H3Param( 15, float4( 0.03, 0.06, 0.07, 3.0 ) )
+	#define g_vWaterFresnel H3Param( 16, float4( 0.1, 1.0, 0.0, 1.0 ) )
 	// Water reflection (MCC's water PS): x sunspot_cut, y shadow_intensity_mark.
-	float2 g_vWaterReflection < Default2( 1.0, 0.0 ); >;
-	float g_flWaterColorTexture < Default( 0.0 ); >;
+	#define g_vWaterReflection H3Param( 17, float4( 1.0, 0.0, 0.0, 0.0 ) ).xy
+	#define g_flWaterColorTexture H3Param( 18, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 	// 1 for bankalpha paint: the banks are painted in watercolor_texture's alpha (in BaseMap).
-	float g_flWaterBankPaint < Default( 0.0 ); >;
-	float g_flWorldScale < Default( 103.2258 ); >;
+	#define g_flWaterBankPaint H3Param( 19, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flWorldScale H3Param( 20, float4( 103.2258, 0.0, 0.0, 0.0 ) ).x
 	// MCC's water displacement (its vertex shader, waveshape default): the displacement array (bindless, -1 none), displacement_range x y z, choppiness forward, backward, side.
-	float g_flWaveDisplacementArray < Default( -1.0 ); >;
-	float4 g_vDisplacementRange < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vChoppiness < Default4( 1.0, 1.0, 1.0, 0.0 ); >;
+	#define g_flWaveDisplacementArray H3Param( 21, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vDisplacementRange H3Param( 22, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vChoppiness H3Param( 23, float4( 1.0, 1.0, 1.0, 0.0 ) )
 	// Foam (foam_texture in DetailMap, foam_texture_detail in DetailMap2): foam_height, foam_pow, and where it comes from: 1 the wave height (auto), 2 painted in the global shape texture's blue (paint), 3 both, 0 none.
-	float4 g_vWaterFoam < Default4( 0.5, 1.0, 0.0, 0.0 ); >;
+	#define g_vWaterFoam H3Param( 24, float4( 0.5, 1.0, 0.0, 0.0 ) )
 	// Refraction: refraction_texcoord_shift, minimal_wave_disturbance, 1 if dynamic (the waves bend the frame behind, read from a copy of the frame).
-	float4 g_vWaterRefract < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
+	#define g_vWaterRefract H3Param( 25, float4( 0.0, 1.0, 0.0, 0.0 ) )
 	// The camera under water (Halo3SceneUpkeep.KeepUnderwater): x 1 when it's inside a water volume (the surfaces are seen from below), y 1 to fog them, z the murkiness; the fog colour (exposed, as the frame).
 	float4 g_vCameraUnderwater < Attribute( "Halo3CameraUnderwater" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 	float3 g_vUnderwaterFogColor < Attribute( "Halo3UnderwaterFog" ); Default3( 0.0, 0.0, 0.0 ); >;
@@ -370,220 +383,183 @@ PS
 	// The render method's textures (Halo3Materials.cs maps each Halo parameter to one), each with its scale/offset transform (the real named like it) and whether MCC reads it through an sRGB view.
 	// Unset slots keep neutral defaults: base and detail maps MCC's 50% grey in linear (0.2176, which the detail multiplier takes to 1), flat bump maps, no self-illumination.
 	#if HALO3_TERRAIN
-		CreateInputTexture2D( BlendMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 0.0, 0.0, 0.0 ) );
-		Texture2D g_tBlendMap < Channel( RGBA, Box( BlendMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBlendMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBlendMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBlendMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( BaseMap0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tBaseMap0 < Channel( RGBA, Box( BaseMap0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBaseMap0Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBaseMap0Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBaseMap0Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMap0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMap0 < Channel( RGBA, Box( DetailMap0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMap0Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMap0Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMap0Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( BumpMap0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tBumpMap0 < Channel( RGBA, Box( BumpMap0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBumpMap0Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBumpMap0Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBumpMap0Srgb < Default( 0.0 ); >;
-		float g_flBumpMap0Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailBump0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tDetailBump0 < Channel( RGBA, Box( DetailBump0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailBump0Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailBump0Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailBump0Srgb < Default( 0.0 ); >;
-		float g_flDetailBump0Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( BaseMap1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tBaseMap1 < Channel( RGBA, Box( BaseMap1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBaseMap1Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBaseMap1Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBaseMap1Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMap1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMap1 < Channel( RGBA, Box( DetailMap1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMap1Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMap1Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMap1Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( BumpMap1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tBumpMap1 < Channel( RGBA, Box( BumpMap1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBumpMap1Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBumpMap1Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBumpMap1Srgb < Default( 0.0 ); >;
-		float g_flBumpMap1Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailBump1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tDetailBump1 < Channel( RGBA, Box( DetailBump1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailBump1Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailBump1Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailBump1Srgb < Default( 0.0 ); >;
-		float g_flDetailBump1Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( BaseMap2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tBaseMap2 < Channel( RGBA, Box( BaseMap2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBaseMap2Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBaseMap2Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBaseMap2Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMap2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMap2 < Channel( RGBA, Box( DetailMap2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMap2Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMap2Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMap2Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( BumpMap2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tBumpMap2 < Channel( RGBA, Box( BumpMap2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBumpMap2Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBumpMap2Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBumpMap2Srgb < Default( 0.0 ); >;
-		float g_flBumpMap2Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailBump2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tDetailBump2 < Channel( RGBA, Box( DetailBump2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailBump2Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailBump2Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailBump2Srgb < Default( 0.0 ); >;
-		float g_flDetailBump2Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( BaseMap3, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tBaseMap3 < Channel( RGBA, Box( BaseMap3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBaseMap3Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBaseMap3Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBaseMap3Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMap3, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMap3 < Channel( RGBA, Box( DetailMap3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMap3Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMap3Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMap3Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( BumpMap3, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tBumpMap3 < Channel( RGBA, Box( BumpMap3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBumpMap3Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBumpMap3Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBumpMap3Srgb < Default( 0.0 ); >;
-		float g_flBumpMap3Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailBump3, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tDetailBump3 < Channel( RGBA, Box( DetailBump3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailBump3Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailBump3Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailBump3Srgb < Default( 0.0 ); >;
-		float g_flDetailBump3Unsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( SelfIllumMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.0, 0.0, 0.0, 0.0 ) );
-		Texture2D g_tSelfIllumMap < Channel( RGBA, Box( SelfIllumMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vSelfIllumMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vSelfIllumMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flSelfIllumMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( SelfIllumDetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tSelfIllumDetailMap < Channel( RGBA, Box( SelfIllumDetailMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vSelfIllumDetailMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vSelfIllumDetailMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flSelfIllumDetailMapSrgb < Default( 0.0 ); >;
+		#define g_tBlendMap H3Texture( 26, float4( 1.0, 0.0, 0.0, 0.0 ) )
+		#define g_vBlendMapXform H3Param( 27, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBlendMapScroll H3Param( 28, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBlendMapSrgb H3Param( 26, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tBaseMap0 H3Texture( 29, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vBaseMap0Xform H3Param( 30, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBaseMap0Scroll H3Param( 31, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBaseMap0Srgb H3Param( 29, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMap0 H3Texture( 32, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMap0Xform H3Param( 33, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMap0Scroll H3Param( 34, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMap0Srgb H3Param( 32, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tBumpMap0 H3Texture( 35, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vBumpMap0Xform H3Param( 36, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBumpMap0Scroll H3Param( 37, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBumpMap0Srgb H3Param( 35, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flBumpMap0Unsigned H3Param( 35, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tDetailBump0 H3Texture( 38, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vDetailBump0Xform H3Param( 39, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailBump0Scroll H3Param( 40, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailBump0Srgb H3Param( 38, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flDetailBump0Unsigned H3Param( 38, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tBaseMap1 H3Texture( 41, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vBaseMap1Xform H3Param( 42, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBaseMap1Scroll H3Param( 43, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBaseMap1Srgb H3Param( 41, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMap1 H3Texture( 44, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMap1Xform H3Param( 45, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMap1Scroll H3Param( 46, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMap1Srgb H3Param( 44, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tBumpMap1 H3Texture( 47, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vBumpMap1Xform H3Param( 48, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBumpMap1Scroll H3Param( 49, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBumpMap1Srgb H3Param( 47, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flBumpMap1Unsigned H3Param( 47, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tDetailBump1 H3Texture( 50, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vDetailBump1Xform H3Param( 51, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailBump1Scroll H3Param( 52, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailBump1Srgb H3Param( 50, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flDetailBump1Unsigned H3Param( 50, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tBaseMap2 H3Texture( 53, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vBaseMap2Xform H3Param( 54, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBaseMap2Scroll H3Param( 55, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBaseMap2Srgb H3Param( 53, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMap2 H3Texture( 56, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMap2Xform H3Param( 57, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMap2Scroll H3Param( 58, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMap2Srgb H3Param( 56, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tBumpMap2 H3Texture( 59, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vBumpMap2Xform H3Param( 60, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBumpMap2Scroll H3Param( 61, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBumpMap2Srgb H3Param( 59, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flBumpMap2Unsigned H3Param( 59, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tDetailBump2 H3Texture( 62, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vDetailBump2Xform H3Param( 63, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailBump2Scroll H3Param( 64, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailBump2Srgb H3Param( 62, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flDetailBump2Unsigned H3Param( 62, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tBaseMap3 H3Texture( 65, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vBaseMap3Xform H3Param( 66, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBaseMap3Scroll H3Param( 67, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBaseMap3Srgb H3Param( 65, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMap3 H3Texture( 68, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMap3Xform H3Param( 69, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMap3Scroll H3Param( 70, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMap3Srgb H3Param( 68, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tBumpMap3 H3Texture( 71, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vBumpMap3Xform H3Param( 72, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBumpMap3Scroll H3Param( 73, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBumpMap3Srgb H3Param( 71, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flBumpMap3Unsigned H3Param( 71, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tDetailBump3 H3Texture( 74, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vDetailBump3Xform H3Param( 75, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailBump3Scroll H3Param( 76, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailBump3Srgb H3Param( 74, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flDetailBump3Unsigned H3Param( 74, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tSelfIllumMap H3Texture( 77, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_vSelfIllumMapXform H3Param( 78, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vSelfIllumMapScroll H3Param( 79, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flSelfIllumMapSrgb H3Param( 77, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tSelfIllumDetailMap H3Texture( 80, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vSelfIllumDetailMapXform H3Param( 81, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vSelfIllumDetailMapScroll H3Param( 82, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flSelfIllumDetailMapSrgb H3Param( 80, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
 
 		// Per material: 0 off, 1 diffuse only, 2 diffuse plus specular, 3 diffuse plus specular plus self-illumination (material 1 only in MCC's maps).
-		float4 g_vTerrainMaterials < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+		#define g_vTerrainMaterials H3Param( 83, float4( 1.0, 0.0, 0.0, 0.0 ) )
 
 		// Per material (x..w): diffuse coefficient, specular coefficient, specular power, analytical specular contribution, area specular contribution, albedo specular tint blend, fresnel curve steepness.
-		float4 g_vTerrainDiffuse < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-		float4 g_vTerrainSpecular < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float4 g_vTerrainPower < Default4( 10.0, 10.0, 10.0, 10.0 ); >;
-		float4 g_vTerrainAnalytical < Default4( 0.5, 0.5, 0.5, 0.5 ); >;
-		float4 g_vTerrainArea < Default4( 0.5, 0.5, 0.5, 0.5 ); >;
-		float4 g_vTerrainTintBlend < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float4 g_vTerrainFresnel < Default4( 5.0, 5.0, 5.0, 5.0 ); >;
-		float4 g_vTerrainEnv < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float3 g_vTerrainTint0 < Default3( 1.0, 1.0, 1.0 ); >;
-		float3 g_vTerrainTint1 < Default3( 1.0, 1.0, 1.0 ); >;
-		float3 g_vTerrainTint2 < Default3( 1.0, 1.0, 1.0 ); >;
-		float3 g_vTerrainTint3 < Default3( 1.0, 1.0, 1.0 ); >;
-		float3 g_vGlobalAlbedoTint < Default3( 1.0, 1.0, 1.0 ); >;
+		#define g_vTerrainDiffuse H3Param( 84, float4( 1.0, 1.0, 1.0, 1.0 ) )
+		#define g_vTerrainSpecular H3Param( 85, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_vTerrainPower H3Param( 86, float4( 10.0, 10.0, 10.0, 10.0 ) )
+		#define g_vTerrainAnalytical H3Param( 87, float4( 0.5, 0.5, 0.5, 0.5 ) )
+		#define g_vTerrainArea H3Param( 88, float4( 0.5, 0.5, 0.5, 0.5 ) )
+		#define g_vTerrainTintBlend H3Param( 89, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_vTerrainFresnel H3Param( 90, float4( 5.0, 5.0, 5.0, 5.0 ) )
+		#define g_vTerrainEnv H3Param( 91, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_vTerrainTint0 H3Param( 92, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+		#define g_vTerrainTint1 H3Param( 93, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+		#define g_vTerrainTint2 H3Param( 94, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+		#define g_vTerrainTint3 H3Param( 95, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+		#define g_vGlobalAlbedoTint H3Param( 96, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
 	#else
-		CreateInputTexture2D( BaseMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tBaseMap < Channel( RGBA, Box( BaseMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBaseMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBaseMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBaseMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMap < Channel( RGBA, Box( DetailMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMap2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMap2 < Channel( RGBA, Box( DetailMap2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMap2Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMap2Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMap2Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMap3, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMap3 < Channel( RGBA, Box( DetailMap3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMap3Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMap3Scroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMap3Srgb < Default( 0.0 ); >;
-		CreateInputTexture2D( DetailMapOverlay, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tDetailMapOverlay < Channel( RGBA, Box( DetailMapOverlay ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vDetailMapOverlayXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vDetailMapOverlayScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flDetailMapOverlaySrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( ChangeColorMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.0, 0.0, 0.0, 0.0 ) );
-		Texture2D g_tChangeColorMap < Channel( RGBA, Box( ChangeColorMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vChangeColorMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vChangeColorMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flChangeColorMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( BumpMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tBumpMap < Channel( RGBA, Box( BumpMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBumpMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBumpMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBumpMapSrgb < Default( 0.0 ); >;
-		float g_flBumpMapUnsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( BumpDetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 1.0, 1.0 ) );
-		Texture2D g_tBumpDetailMap < Channel( RGBA, Box( BumpDetailMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBumpDetailMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBumpDetailMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBumpDetailMapSrgb < Default( 0.0 ); >;
-		float g_flBumpDetailMapUnsigned < Default( 0.0 ); >;
-		CreateInputTexture2D( BumpDetailMaskMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-		Texture2D g_tBumpDetailMaskMap < Channel( RGBA, Box( BumpDetailMaskMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vBumpDetailMaskMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vBumpDetailMaskMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flBumpDetailMaskMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( AlphaTestMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-		Texture2D g_tAlphaTestMap < Channel( RGBA, Box( AlphaTestMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vAlphaTestMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vAlphaTestMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flAlphaTestMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( SpecularMaskTexture, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-		Texture2D g_tSpecularMaskTexture < Channel( RGBA, Box( SpecularMaskTexture ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vSpecularMaskTextureXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vSpecularMaskTextureScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flSpecularMaskTextureSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( MaterialTexture, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-		Texture2D g_tMaterialTexture < Channel( RGBA, Box( MaterialTexture ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vMaterialTextureXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vMaterialTextureScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flMaterialTextureSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( SelfIllumMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.0, 0.0, 0.0, 0.0 ) );
-		Texture2D g_tSelfIllumMap < Channel( RGBA, Box( SelfIllumMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vSelfIllumMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vSelfIllumMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flSelfIllumMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( SelfIllumDetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tSelfIllumDetailMap < Channel( RGBA, Box( SelfIllumDetailMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vSelfIllumDetailMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vSelfIllumDetailMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flSelfIllumDetailMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( AlphaMaskMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-		Texture2D g_tAlphaMaskMap < Channel( RGBA, Box( AlphaMaskMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vAlphaMaskMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vAlphaMaskMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flAlphaMaskMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( HeightMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.5, 0.5, 0.5, 0.5 ) );
-		Texture2D g_tHeightMap < Channel( RGBA, Box( HeightMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vHeightMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vHeightMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flHeightMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( OverlayMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.0, 0.0, 0.0, 0.0 ) );
-		Texture2D g_tOverlayMap < Channel( RGBA, Box( OverlayMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vOverlayMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vOverlayMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flOverlayMapSrgb < Default( 0.0 ); >;
-		CreateInputTexture2D( OverlayDetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.2176, 0.2176, 0.2176, 1.0 ) );
-		Texture2D g_tOverlayDetailMap < Channel( RGBA, Box( OverlayDetailMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float4 g_vOverlayDetailMapXform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-		float4 g_vOverlayDetailMapScroll < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-		float g_flOverlayDetailMapSrgb < Default( 0.0 ); >;
+		#define g_tBaseMap H3Texture( 97, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vBaseMapXform H3Param( 98, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBaseMapScroll H3Param( 99, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBaseMapSrgb H3Param( 97, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMap H3Texture( 100, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMapXform H3Param( 101, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMapScroll H3Param( 102, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMapSrgb H3Param( 100, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMap2 H3Texture( 56, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMap2Xform H3Param( 57, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMap2Scroll H3Param( 58, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMap2Srgb H3Param( 56, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMap3 H3Texture( 68, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMap3Xform H3Param( 69, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMap3Scroll H3Param( 70, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMap3Srgb H3Param( 68, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tDetailMapOverlay H3Texture( 103, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vDetailMapOverlayXform H3Param( 104, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vDetailMapOverlayScroll H3Param( 105, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flDetailMapOverlaySrgb H3Param( 103, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tChangeColorMap H3Texture( 106, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_vChangeColorMapXform H3Param( 107, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vChangeColorMapScroll H3Param( 108, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flChangeColorMapSrgb H3Param( 106, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tBumpMap H3Texture( 109, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vBumpMapXform H3Param( 110, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBumpMapScroll H3Param( 111, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBumpMapSrgb H3Param( 109, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flBumpMapUnsigned H3Param( 109, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tBumpDetailMap H3Texture( 112, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_vBumpDetailMapXform H3Param( 113, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBumpDetailMapScroll H3Param( 114, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBumpDetailMapSrgb H3Param( 112, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flBumpDetailMapUnsigned H3Param( 112, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+		#define g_tBumpDetailMaskMap H3Texture( 115, float4( 1.0, 1.0, 1.0, 1.0 ) )
+		#define g_vBumpDetailMaskMapXform H3Param( 116, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vBumpDetailMaskMapScroll H3Param( 117, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flBumpDetailMaskMapSrgb H3Param( 115, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tAlphaTestMap H3Texture( 118, float4( 1.0, 1.0, 1.0, 1.0 ) )
+		#define g_vAlphaTestMapXform H3Param( 119, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vAlphaTestMapScroll H3Param( 120, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flAlphaTestMapSrgb H3Param( 118, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tSpecularMaskTexture H3Texture( 121, float4( 1.0, 1.0, 1.0, 1.0 ) )
+		#define g_vSpecularMaskTextureXform H3Param( 122, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vSpecularMaskTextureScroll H3Param( 123, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flSpecularMaskTextureSrgb H3Param( 121, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tMaterialTexture H3Texture( 124, float4( 1.0, 1.0, 1.0, 1.0 ) )
+		#define g_vMaterialTextureXform H3Param( 125, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vMaterialTextureScroll H3Param( 126, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flMaterialTextureSrgb H3Param( 124, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tSelfIllumMap H3Texture( 77, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_vSelfIllumMapXform H3Param( 78, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vSelfIllumMapScroll H3Param( 79, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flSelfIllumMapSrgb H3Param( 77, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tSelfIllumDetailMap H3Texture( 80, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vSelfIllumDetailMapXform H3Param( 81, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vSelfIllumDetailMapScroll H3Param( 82, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flSelfIllumDetailMapSrgb H3Param( 80, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tAlphaMaskMap H3Texture( 127, float4( 1.0, 1.0, 1.0, 1.0 ) )
+		#define g_vAlphaMaskMapXform H3Param( 128, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vAlphaMaskMapScroll H3Param( 129, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flAlphaMaskMapSrgb H3Param( 127, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tHeightMap H3Texture( 130, float4( 0.5, 0.5, 0.5, 0.5 ) )
+		#define g_vHeightMapXform H3Param( 131, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vHeightMapScroll H3Param( 132, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flHeightMapSrgb H3Param( 130, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tOverlayMap H3Texture( 133, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_vOverlayMapXform H3Param( 134, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vOverlayMapScroll H3Param( 135, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flOverlayMapSrgb H3Param( 133, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_tOverlayDetailMap H3Texture( 136, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
+		#define g_vOverlayDetailMapXform H3Param( 137, float4( 1.0, 1.0, 0.0, 0.0 ) )
+		#define g_vOverlayDetailMapScroll H3Param( 138, float4( 0.0, 0.0, 0.0, 0.0 ) )
+		#define g_flOverlayDetailMapSrgb H3Param( 136, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
 
 		// Water's refraction reads the frame behind from a copy (as MCC's water reads scene_ldr_texture).
 		#if HALO3_WATER
@@ -594,10 +570,9 @@ PS
 	#endif
 
 	// A cube map as Halo3Textures registers it at its plain path: a 6:1 atlas of the faces (+X -X +Y -Y +Z -Z, D3D face rules on Halo's Z-up directions).
-	CreateInputTexture2D( EnvMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.0, 0.0, 0.0, 1.0 ) );
-	Texture2D g_tEnvMap < Channel( RGBA, Box( EnvMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	float g_flEnvMapSrgb < Default( 0.0 ); >;
-	float g_flHasEnvMap < Default( 0.0 ); >;
+	#define g_tEnvMap H3Texture( 139, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_flEnvMapSrgb H3Param( 139, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_flHasEnvMap H3Param( 140, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// A placed object's cube map (Halo3ObjectLighting.SetCubemap: the BSP's baked cube at the scenario cube map point nearest the object, as MCC's dynamic_environment_map_0), read when the material has none of its own.
 	Texture2D g_tObjectEnvMap < Attribute( "Halo3EnvMap" ); SrgbRead( false ); >;
@@ -605,102 +580,102 @@ PS
 	float g_flHasObjectEnvMap < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >;
 
 	// Category modes, from the render method's options (Halo3Materials.cs has the numbering).
-	float g_flAlbedoMode < Default( 0.0 ); >;
-	float g_flBumpMode < Default( 0.0 ); >;
-	float g_flAlphaTest < Default( 0.0 ); >;
-	float g_flSpecularMaskMode < Default( 0.0 ); >;
-	float g_flMaterialModel < Default( 0.0 ); >;
-	float g_flEnvMode < Default( 0.0 ); >;
-	float g_flSelfIllumMode < Default( 0.0 ); >;
-	float g_flParallaxMode < Default( 0.0 ); >;
-	float g_flOverlayMode < Default( 0.0 ); >;
-	float g_flEdgeFade < Default( 0.0 ); >;
+	#define g_flAlbedoMode H3Param( 141, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flBumpMode H3Param( 142, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flAlphaTest H3Param( 143, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flSpecularMaskMode H3Param( 144, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flMaterialModel H3Param( 145, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flEnvMode H3Param( 146, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flSelfIllumMode H3Param( 147, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flParallaxMode H3Param( 148, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flOverlayMode H3Param( 149, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flEdgeFade H3Param( 150, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Albedo parameters.
-	float4 g_vAlbedoColor < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vAlbedoColor2 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vAlbedoColor3 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vNeutralGray < Default4( 0.5, 0.5, 0.5, 1.0 ); >;
-	float g_flBumpDetailCoefficient < Default( 1.0 ); >;
-	float g_flHeightScale < Default( 0.0 ); >;
+	#define g_vAlbedoColor H3Param( 151, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vAlbedoColor2 H3Param( 152, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vAlbedoColor3 H3Param( 153, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vNeutralGray H3Param( 154, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_flBumpDetailCoefficient H3Param( 155, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flHeightScale H3Param( 156, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Material model parameters (cook_torrance and the phong lobes share these where the names match).
-	float g_flDiffuseCoefficient < Default( 1.0 ); >;
-	float g_flSpecularCoefficient < Default( 0.0 ); >;
-	float g_flRoughness < Default( 0.4 ); >;
-	float g_flAlbedoBlend < Default( 0.0 ); >;
-	float3 g_vFresnelColor < Default3( 0.04, 0.04, 0.04 ); >;
-	float3 g_vSpecularTint < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flAnalyticalSpecular < Default( 0.5 ); >;
-	float g_flAreaSpecular < Default( 0.5 ); >;
-	float g_flAntiShadowControl < Default( 0.0 ); >;
-	float g_flUseMaterialTexture < Default( 0.0 ); >;
-	float g_flNormalSpecularPower < Default( 10.0 ); >;
-	float3 g_vNormalSpecularTint < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flGlancingSpecularPower < Default( 10.0 ); >;
-	float3 g_vGlancingSpecularTint < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flFresnelCurveSteepness < Default( 5.0 ); >;
-	float g_flAlbedoSpecularTintBlend < Default( 0.0 ); >;
-	float g_flRimFresnelCoefficient < Default( 0.0 ); >;
-	float3 g_vRimFresnelColor < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flRimFresnelPower < Default( 2.0 ); >;
+	#define g_flDiffuseCoefficient H3Param( 157, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flSpecularCoefficient H3Param( 158, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flRoughness H3Param( 159, float4( 0.4, 0.0, 0.0, 0.0 ) ).x
+	#define g_flAlbedoBlend H3Param( 160, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vFresnelColor H3Param( 161, float4( 0.04, 0.04, 0.04, 0.0 ) ).xyz
+	#define g_vSpecularTint H3Param( 162, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flAnalyticalSpecular H3Param( 163, float4( 0.5, 0.0, 0.0, 0.0 ) ).x
+	#define g_flAreaSpecular H3Param( 164, float4( 0.5, 0.0, 0.0, 0.0 ) ).x
+	#define g_flAntiShadowControl H3Param( 165, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flUseMaterialTexture H3Param( 166, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flNormalSpecularPower H3Param( 167, float4( 10.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vNormalSpecularTint H3Param( 168, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flGlancingSpecularPower H3Param( 169, float4( 10.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vGlancingSpecularTint H3Param( 170, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flFresnelCurveSteepness H3Param( 171, float4( 5.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flAlbedoSpecularTintBlend H3Param( 172, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flRimFresnelCoefficient H3Param( 173, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vRimFresnelColor H3Param( 174, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flRimFresnelPower H3Param( 175, float4( 2.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Environment map: tint, contribution (environment_map_specular_contribution).
-	float3 g_vEnvTint < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flEnvContribution < Default( 0.0 ); >;
+	#define g_vEnvTint H3Param( 176, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flEnvContribution H3Param( 177, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 	// Dynamic environment maps pick their cube level by the roughness times this (env_roughness_scale).
-	float g_flEnvRoughnessScale < Default( 0.0 ); >;
+	#define g_flEnvRoughnessScale H3Param( 178, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Glass (material_model glass): the fresnel curve weighting the environment and joining the opacity: fresnel_coefficient, fresnel_curve_steepness (shared above), fresnel_curve_bias.
-	float g_flFresnelCoefficient < Default( 0.1 ); >;
-	float g_flFresnelCurveBias < Default( 0.0 ); >;
+	#define g_flFresnelCoefficient H3Param( 179, float4( 0.1, 0.0, 0.0, 0.0 ) ).x
+	#define g_flFresnelCurveBias H3Param( 180, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Self-illumination: colour, intensity, the 3 channel colours (channel_a..c), meter colours and value, plasma colours (alpha scales each band).
-	float3 g_vSelfIllumColor < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flSelfIllumIntensity < Default( 1.0 ); >;
+	#define g_vSelfIllumColor H3Param( 181, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flSelfIllumIntensity H3Param( 182, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
 	// Time-driven pulses (Halo3Materials.SetSelfIllumWaves; H3Wave's waves, period 0 = none): intensity = pulse.x + pulse.y * wave held within pulse.zw; colour = the gradient of (curve.z) stops at curve.x + curve.y * wave.
-	float4 g_vSelfIllumPulse < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumPulseWave < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumColorCurve < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumColorWave < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIllumColorStop0 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vSelfIllumColorStop1 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vSelfIllumColorStop2 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vSelfIllumColorStop3 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vChannelA < Default4( 1.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vChannelB < Default4( 0.0, 1.0, 0.0, 1.0 ); >;
-	float4 g_vChannelC < Default4( 0.0, 0.0, 1.0, 1.0 ); >;
-	float3 g_vMeterColorOn < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vMeterColorOff < Default3( 0.0, 0.0, 0.0 ); >;
-	float g_flMeterValue < Default( 0.5 ); >;
-	float4 g_vPlasmaColorMedium < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vPlasmaColorWide < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vPlasmaColorSharp < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float3 g_vPlasmaThinness < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flLayerDepth < Default( 0.0 ); >;
-	float g_flLayerContrast < Default( 1.0 ); >;
-	float g_flTexcoordAspectRatio < Default( 1.0 ); >;
-	float g_flDepthDarken < Default( 1.0 ); >;
-	float g_flLayersOf4 < Default( 1.0 ); >;
+	#define g_vSelfIllumPulse H3Param( 183, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumPulseWave H3Param( 184, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumColorCurve H3Param( 185, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumColorWave H3Param( 186, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vSelfIllumColorStop0 H3Param( 187, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vSelfIllumColorStop1 H3Param( 188, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vSelfIllumColorStop2 H3Param( 189, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vSelfIllumColorStop3 H3Param( 190, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vChannelA H3Param( 191, float4( 1.0, 0.0, 0.0, 1.0 ) )
+	#define g_vChannelB H3Param( 192, float4( 0.0, 1.0, 0.0, 1.0 ) )
+	#define g_vChannelC H3Param( 193, float4( 0.0, 0.0, 1.0, 1.0 ) )
+	#define g_vMeterColorOn H3Param( 194, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vMeterColorOff H3Param( 195, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_flMeterValue H3Param( 196, float4( 0.5, 0.0, 0.0, 0.0 ) ).x
+	#define g_vPlasmaColorMedium H3Param( 197, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vPlasmaColorWide H3Param( 198, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vPlasmaColorSharp H3Param( 199, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vPlasmaThinness H3Param( 200, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flLayerDepth H3Param( 201, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flLayerContrast H3Param( 202, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flTexcoordAspectRatio H3Param( 203, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flDepthDarken H3Param( 204, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flLayersOf4 H3Param( 205, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Halogram: overlay tint and intensity, edge fade tints and power.
-	float3 g_vOverlayTint < Default3( 1.0, 1.0, 1.0 ); >;
-	float g_flOverlayIntensity < Default( 1.0 ); >;
-	float3 g_vEdgeFadeCenterTint < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vEdgeFadeEdgeTint < Default3( 0.0, 0.0, 0.0 ); >;
-	float g_flEdgeFadePower < Default( 1.0 ); >;
+	#define g_vOverlayTint H3Param( 206, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_flOverlayIntensity H3Param( 207, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vEdgeFadeCenterTint H3Param( 208, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vEdgeFadeEdgeTint H3Param( 209, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_flEdgeFadePower H3Param( 210, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Decals' tint (tint_color, intensity) and the level's static lighting.
-	float4 g_vTint < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+	#define g_vTint H3Param( 211, float4( 1.0, 1.0, 1.0, 1.0 ) )
 
 	// Static lighting (Halo3Lighting): 0 neutral, 1 per pixel, 2 per vertex, 3 probe, 4 vertex colour (Sh0.rgb, diffuse only: the sky's static_per_vertex_color).
-	float g_flLightingMode < Default( 0.0 ); >;
+	#define g_flLightingMode H3Param( 212, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// The BSP's lightmap arrays as bindless indices (Texture.Index; -1 for none) and their five decode scales (Lbsp +0x08, +0x20, +0x38, +0x50, +0x68).
-	float g_flLightprobeArray < Default( -1.0 ); >;
-	float g_flIntensityArray < Default( -1.0 ); >;
-	float4 g_vLightmapScales < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float g_flLightmapScale4 < Default( 1.0 ); >;
+	#define g_flLightprobeArray H3Param( 213, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flIntensityArray H3Param( 214, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vLightmapScales H3Param( 215, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_flLightmapScale4 H3Param( 216, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
 
 	// An object's L2 SH probe (Halo3Lightmap.SetProbe): RGB per coefficient, D3DX order; Halo3HasProbe 1 once set.
 	float4 g_vProbeSh0 < Attribute( "Halo3ProbeSh0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -734,8 +709,8 @@ PS
 	float g_flHasCookTorranceTables < Attribute( "Halo3HasCookTorranceTables" ); Default( 0.0 ); >;
 
 	// The ambient radiance standing in for missing lighting (unlit geometry, objects before their probe is set): sky-ish above, darker below.
-	float3 g_vNeutralAbove < Default3( 0.22, 0.23, 0.25 ); >;
-	float3 g_vNeutralBelow < Default3( 0.08, 0.08, 0.08 ); >;
+	#define g_vNeutralAbove H3Param( 217, float4( 0.22, 0.23, 0.25, 0.0 ) ).xyz
+	#define g_vNeutralBelow H3Param( 218, float4( 0.08, 0.08, 0.08, 0.0 ) ).xyz
 
 	// An object's change colours (primary..quaternary, linear); white until a game sets them.
 	float4 g_vChangeColor0 < Attribute( "Halo3ChangeColor0" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
@@ -754,7 +729,7 @@ PS
 	}
 
 	// Exposure (stops) and tone curve (H3FinishColor). The material's value (from the map's camera fx) unless a scene sets Halo3ExposureOverride (x = stops, y = 1 to use it).
-	float g_flExposureStops < Default( 1.0 ); >;
+	#define g_flExposureStops H3Param( 219, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
 	float2 g_vExposureOverride < Attribute( "Halo3ExposureOverride" ); Default2( 0.0, 0.0 ); >;
 
 	// Tone curve on x = sqrt( exposed colour ) (final_composite's tone_curve_constants, as MCC sets them): min( x, a ) * ( b + c x + d x^2 ).
@@ -768,19 +743,19 @@ PS
 	float2 g_vSelfIllumExposure < Attribute( "Halo3SelfIllumExposure" ); Default2( 0.0, 1.0 ); >;
 
 	// Atmosphere fog (skya setting, H3Atmosphere), in Halo world units: sun direction and distance bias, sun colour x intensity and max fog thickness, Mie beta and phase g, Rayleigh beta and sea level, Rayleigh theta prefix and height scale, Mie theta prefix and height scale. g_vFogScale: x = 1 / s&box units per world unit, y = 1 to fog.
-	float4 g_vFogSun < Default4( 0.0, 0.0, 1.0, 0.0 ); >;
-	float4 g_vFogSunColor < Default4( 1.0, 1.0, 1.0, 65536.0 ); >;
-	float4 g_vFogMie < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vFogRayleigh < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vFogRayleighTheta < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vFogMieTheta < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float2 g_vFogScale < Default2( 1.0, 0.0 ); >;
+	#define g_vFogSun H3Param( 220, float4( 0.0, 0.0, 1.0, 0.0 ) )
+	#define g_vFogSunColor H3Param( 221, float4( 1.0, 1.0, 1.0, 65536.0 ) )
+	#define g_vFogMie H3Param( 222, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vFogRayleigh H3Param( 223, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vFogRayleighTheta H3Param( 224, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vFogMieTheta H3Param( 225, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vFogScale H3Param( 226, float4( 1.0, 0.0, 0.0, 0.0 ) ).xy
 
 	// 1 on render methods that don't fog (render method flag 1).
-	float g_flNoFog < Default( 0.0 ); >;
+	#define g_flNoFog H3Param( 227, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// 1 on render methods fogged with the sky's atmosphere setting (render method flag 2, the sky's shaders): the material's own fog, never the scene's.
-	float g_flSkyFog < Default( 0.0 ); >;
+	#define g_flSkyFog H3Param( 228, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// The scene's fog and exposure, set on its live renderers (Halo3Materials.SetSceneLook) when Halo3SceneLook is 1: shared models' materials were made from whichever map first had the tag, so their own fog and exposure can be another map's.
 	float g_flSceneLook < Attribute( "Halo3SceneLook" ); Default( 0.0 ); >;
@@ -800,24 +775,21 @@ PS
 	// Pre-lighting multiply decals on this surface (Halo3DecalBuilder draws the surface again with up to three, where they overlap): each base map multiplies the albedo before lighting in turn, as MCC's albedo buffer pass (the raw texel, its trilinear clamped sampler), so the surface's specular stays. g_flDecalAlbedoN: 0 none, 1 multiply, 2 double multiply.
 	SamplerState g_sDecalClamp < Filter( TRILINEAR ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	// 1: the decal layers' uv is the second uv set (multiply decals on render models: their own uv there, the surface's in the first, as objects light by probe and have no lightmap uv).
-	float g_flDecalAlbedoUv1 < Default( 0.0 ); >;
+	#define g_flDecalAlbedoUv1 H3Param( 229, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 	// 1: a render model's decal, whose pixels outside its 0..1 uv are killed, as MCC's decal pixel shaders do with pixel_kill_enabled (Sandtrap's Behemoth stains reach past it, and a clamped sample smeared their dark edge over the hull).
-	float g_flDecalKill < Default( 0.0 ); >;
-	float g_flDecalAlbedo0 < Default( 0.0 ); >;
-	float g_flDecalAlbedo1 < Default( 0.0 ); >;
-	float g_flDecalAlbedo2 < Default( 0.0 ); >;
-	CreateInputTexture2D( DecalAlbedoMap0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-	CreateInputTexture2D( DecalAlbedoMap1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-	CreateInputTexture2D( DecalAlbedoMap2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.0, 1.0, 1.0, 1.0 ) );
-	Texture2D g_tDecalAlbedoMap0 < Channel( RGBA, Box( DecalAlbedoMap0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tDecalAlbedoMap1 < Channel( RGBA, Box( DecalAlbedoMap1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tDecalAlbedoMap2 < Channel( RGBA, Box( DecalAlbedoMap2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	float4 g_vDecalAlbedoMap0Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vDecalAlbedoMap1Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vDecalAlbedoMap2Xform < Default4( 1.0, 1.0, 0.0, 0.0 ); >;
-	float g_flDecalAlbedoMap0Srgb < Default( 0.0 ); >;
-	float g_flDecalAlbedoMap1Srgb < Default( 0.0 ); >;
-	float g_flDecalAlbedoMap2Srgb < Default( 0.0 ); >;
+	#define g_flDecalKill H3Param( 230, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flDecalAlbedo0 H3Param( 231, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flDecalAlbedo1 H3Param( 232, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_flDecalAlbedo2 H3Param( 233, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_tDecalAlbedoMap0 H3Texture( 234, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tDecalAlbedoMap1 H3Texture( 235, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tDecalAlbedoMap2 H3Texture( 236, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vDecalAlbedoMap0Xform H3Param( 237, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vDecalAlbedoMap1Xform H3Param( 238, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vDecalAlbedoMap2Xform H3Param( 239, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_flDecalAlbedoMap0Srgb H3Param( 234, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_flDecalAlbedoMap1Srgb H3Param( 235, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_flDecalAlbedoMap2Srgb H3Param( 236, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
 
 	float3 H3DecalLayer( Texture2D map, float4 xform, float srgb, float scale, float2 uv )
 	{
