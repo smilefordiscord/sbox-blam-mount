@@ -332,12 +332,26 @@ PS
 		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
 	}
 
+	// s&box's fog at a point: rgb what it adds over black, a what it lets through (no fog: 0 and 1).
+	float4 HaloSceneFog( float3 positionWs, float2 positionSs )
+	{
+	#ifdef SBOX_PASS_SLANGH
+		if ( !g_bFogEnabled )
+			return float4( 0, 0, 0, 1 );
+		return float4( Fog::Apply( positionWs, positionSs, float3( 0, 0, 0 ) ), Fog::ModulationTransmittance( positionWs, positionSs ) );
+	#else
+		float3 fogged0 = DoAtmospherics( positionWs, positionSs, float4( 0, 0, 0, 1 ) ).rgb;
+		float transmittance = dot( saturate( DoAtmospherics( positionWs, positionSs, float4( 1, 1, 1, 1 ) ).rgb - fogged0 ), 1.0 / 3.0 );
+		return float4( fogged0, transmittance );
+	#endif
+	}
+
 	// Halo's atmospheric fog density and gamma color at a point, taken back out of s&box's fog, which holds the density raised to 2.2 (ScenarioSceneLoader.BuildFog).
 	float HaloAtmosphere( float3 positionWs, float2 screen, out float3 colorGamma )
 	{
-		float3 fogged0 = DoAtmospherics( positionWs, screen, float4( 0, 0, 0, 1 ) ).rgb;
-		float linearDensity = saturate( 1 - dot( saturate( DoAtmospherics( positionWs, screen, float4( 1, 1, 1, 1 ) ).rgb - fogged0 ), 1.0 / 3.0 ) );
-		colorGamma = ToGamma( fogged0 / max( linearDensity, 1e-4 ) );
+		float4 fog = HaloSceneFog( positionWs, screen );
+		float linearDensity = saturate( 1 - fog.a );
+		colorGamma = ToGamma( fog.rgb / max( linearDensity, 1e-4 ) );
 		return pow( linearDensity, 1.0 / 2.2 );
 	}
 
