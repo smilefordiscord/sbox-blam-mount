@@ -13,8 +13,9 @@
 // definition's planar coordinates.
 //
 // What Halo rendered for the water, here:
-//  - water_refraction (the frame before the water): the frame buffer copy, every program draws over it, so
-//    pools come out opaque like Halo's (no blending) and everything is one alpha blend;
+//  - water_refraction (the frame before the water): the open water's own grab (HaloWaterBehind) where
+//    Halo2/SceneUpkeep.cs draws it in its list before the transparent things, else the frame buffer copy; every
+//    program draws over it, so pools come out opaque like Halo's (no blending) and everything is one alpha blend;
 //  - water_reflection (the scene mirrored in the water's plane, every frame): a cube rendered once from just
 //    above the water (Halo2/SceneUpkeep.cs), by the reflection of the view off the bumped surface;
 //  - the edge blend (water_edge_blend strips on the shore writing frame buffer alpha, which water_static and
@@ -35,8 +36,8 @@ FEATURES
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
 	Feature( F_TWO_SIDED, 0..1, "Rendering" );
-	// The open water plane writes depth: it draws before the sky's translucent layers (see
-	// StructureBspModel.BuildOpenWater), which have to stay behind it.
+	// The open water plane writes depth: it draws before the transparent things under and behind it, which have to
+	// stay hidden.
 	Feature( F_DEPTH_WRITE, 0..1, "Rendering" );
 }
 
@@ -100,6 +101,10 @@ PS
 	SamplerState g_sAtlas < Filter( Trilinear ); AddressU( CLAMP ); AddressV( WRAP ); >;
 
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
+
+	// The frame grabbed just before the open water in SceneUpkeep's list (the sky, the level and its decals), while HaloHasWaterBehind is set.
+	Texture2D g_tHaloWaterBehind < Attribute( "HaloWaterBehind" ); SrgbRead( false ); >;
+	bool g_bHaloHasWaterBehind < Attribute( "HaloHasWaterBehind" ); Default( 0 ); >;
 
 	// t0: the bump flipbook, frames side by side; t1: the reflection bitmap (2D, or a cube map as a six face
 	// atlas); t2: the static texture (static pools, the oceans' plane texture); t3: the fresnel bitmap.
@@ -323,6 +328,9 @@ PS
 	// What's behind the water at a screen position (0-1), gamma space.
 	float3 SampleRefraction( float2 screenUv )
 	{
+		if ( g_bHaloHasWaterBehind )
+			return LinearToGamma( g_tHaloWaterBehind.SampleLevel( g_sClamp, saturate( screenUv - g_vViewportOffset * g_vInvViewportSize ), 0 ).rgb );
+
 		return LinearToGamma( g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, saturate( screenUv ) * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb );
 	}
 

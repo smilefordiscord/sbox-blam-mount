@@ -496,11 +496,44 @@ static class ScenarioObjectsBuilder
 		}
 	}
 
-	// Borealis sorts translucent meshes by their own bounds (the camera is inside all of the sky's), not the ones SceneUpkeep sets, so as translucents the layers swap order from frame to frame; in its opaque pass they at least hold still.
+	// Borealis sorts translucent meshes by their own bounds (the camera is inside all of the sky's), not the ones SceneUpkeep sets, so as world translucents the layers swap order from frame to frame; in its opaque pass they at least hold still.
+	// SceneUpkeep makes them translucent again while it draws them itself, in order (SortSkyAsTranslucent).
 	static void KeepOutOfTranslucentSort( Model model )
 	{
 		foreach ( var material in model.Materials )
-			material?.SetFeature( "F_TRANSLUCENT", 0 );
+		{
+			if ( material is null )
+				continue;
+
+			if ( material.GetFeature( "F_TRANSLUCENT" ) != 0 )
+				BlendingSkyMaterials.AddOrUpdate( material, BlendingSkyMaterials );
+			material.SetFeature( "F_TRANSLUCENT", 0 );
+		}
+	}
+
+	// The sky materials that blend (made opaque by KeepOutOfTranslucentSort), and the clear colour's.
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Material, object> BlendingSkyMaterials = new();
+
+	// Whether a sky layer's model has a material that blends in Halo's gamma space, which SceneUpkeep draws in order between the sky's gamma conversions.
+	public static bool BlendsInGammaSpace( Model model )
+	{
+		foreach ( var material in model.Materials )
+		{
+			if ( material is not null && BlendingSkyMaterials.TryGetValue( material, out _ ) )
+				return true;
+		}
+
+		return false;
+	}
+
+	// Makes a sky layer's blending materials translucent (drawn in order by SceneUpkeep) or opaque again (the world's opaque pass).
+	public static void SortSkyAsTranslucent( Model model, bool translucent )
+	{
+		foreach ( var material in model.Materials )
+		{
+			if ( material is not null && BlendingSkyMaterials.TryGetValue( material, out _ ) )
+				material.SetFeature( "F_TRANSLUCENT", translucent ? 1 : 0 );
+		}
 	}
 
 	/// <summary>
@@ -528,6 +561,9 @@ static class ScenarioObjectsBuilder
 		material.Set( "g_vC1", Vector4.Zero );
 		material.Set( "g_vC2", new Vector4( color.X, color.Y, color.Z, 1 ) );
 		material.Set( "g_flHaloSky", 1f );
+
+		// The first layer SceneUpkeep draws in Halo's gamma space.
+		BlendingSkyMaterials.AddOrUpdate( material, BlendingSkyMaterials );
 
 		// Any size does: the shader puts it at the far plane.
 		var r = SkyClearSize * Halo2Mount.WorldScale;
