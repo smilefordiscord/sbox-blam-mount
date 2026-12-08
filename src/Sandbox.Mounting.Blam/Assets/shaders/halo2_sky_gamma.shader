@@ -2,8 +2,9 @@
 // Halo 2's sky in Halo's gamma space (Halo2/SkyGamma.cs): Halo draws the sky's layers one over another into its gamma
 // space frame buffer, blending and adding there. Just before the first layer this takes the frame to gamma space, the
 // layers then write gamma space colours and blend as Halo's do, and just after the last it takes the frame back.
-// Drawn as a blit over the frame grabbed just before it; s&box's sRGB curve both ways, extended past 1 so the round
-// trip leaves bright pixels as they were.
+// Drawn as a blit over the frame grabbed just before it (on Borealis both are steps of the list SceneUpkeep draws
+// before the transparent things); s&box's sRGB curve both ways, extended past 1 so the round trip leaves bright
+// pixels as they were.
 //
 
 HEADER
@@ -68,8 +69,8 @@ PS
 	Texture2D g_tFrame < Attribute( "HaloSkyGammaFrame" ); SrgbRead( false ); >;
 	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	// 1 to take the frame back to linear, 0 to take it to gamma space.
-	float g_flToLinear < Attribute( "HaloSkyGammaToLinear" ); Default( 0.0 ); >;
+	// 1 to take the frame back to linear, 0 to take it to gamma space: a material of each (a command list's blit reads the list's attributes).
+	float g_flToLinear < Default( 0.0 ); >;
 
 	float3 GammaToLinear( float3 c )
 	{
