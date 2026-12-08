@@ -146,10 +146,6 @@ PS
 		RenderState( DstBlend, ONE );
 	#endif
 
-	#if GAMMA_ADD
-		BoolAttribute( bWantsFBCopyTexture, true );
-	#endif
-
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
@@ -163,7 +159,7 @@ PS
 	Texture2D g_tMap2 < Channel( RGBA, Box( Map2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tMap3 < Channel( RGBA, Box( Map3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	// Under Borealis the cube stage's real cube map, by its bindless index (negative: that stage's six face atlas instead).
+	// The cube stage's cube map, by its bindless index (negative: none, no reflection).
 	float g_flCubeMap < Default( -1.0 ); >;
 
 	// 1 on a sky layer drawn while the frame is in Halo's gamma space (Halo2/SkyGamma.cs): it writes gamma space
@@ -545,40 +541,12 @@ PS
 		return saturate( clampAddress > 0.5 ? map.Sample( g_sClamp, uv ) : map.Sample( g_sWrap, uv ) );
 	}
 
-	// Cube maps arrive as a 2D atlas of six faces side by side (+X, -X, +Y, -Y, +Z, -Z), and the face and
-	// position within it are picked with Direct3D's cube map rules. Same lookup as the Halo CE shaders.
-	float3 SampleCubeAtlas( Texture2D atlas, float3 dir )
+	// The cube stage's cube map (g_flCubeMap) in a direction; black without one.
+	float3 SampleCube( float3 dir )
 	{
-		if ( g_flCubeMap >= 0 )
-			return saturate( Bindless::GetTextureCube( (int)round( g_flCubeMap ) ).Sample( g_sCubeTrilinear, dir ).rgb );
-
-		float3 a = abs( dir );
-		float face;
-		float2 st;
-		float ma;
-
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			ma = a.x;
-			face = dir.x > 0 ? 0 : 1;
-			st = dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y );
-		}
-		else if ( a.y >= a.z )
-		{
-			ma = a.y;
-			face = dir.y > 0 ? 2 : 3;
-			st = dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z );
-		}
-		else
-		{
-			ma = a.z;
-			face = dir.z > 0 ? 4 : 5;
-			st = dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y );
-		}
-
-		// Keep away from the face edges so filtering doesn't pick up the neighbouring face.
-		float2 uv = clamp( st / max( ma, 1e-6 ) * 0.5 + 0.5, 0.01, 0.99 );
-		return saturate( atlas.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 ).rgb );
+		if ( g_flCubeMap < 0 )
+			return 0;
+		return saturate( Bindless::GetTextureCube( (int)round( g_flCubeMap ) ).Sample( g_sCubeTrilinear, dir ).rgb );
 	}
 
 	// Halo 2's atmospheric fog, as in halo2_opaque.shader (amount by view depth; none on the sky).
@@ -643,7 +611,7 @@ PS
 				illum = SampleMap( g_tMap2, g_vMapClamp.z, uv2 ).rgb * c[3].rgb;
 			}
 
-			float3 env = saturate( SampleCubeAtlas( g_tMap0, reflection ) * c[1].rgb );
+			float3 env = saturate( SampleCube( reflection ) * c[1].rgb );
 			float3 added = saturate( env * SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).rgb + illum );
 			float4 base = saturate( SampleMap( g_tMap3, g_vMapClamp.w, uv3 ) * c[2] );
 			float a = base.a * fog;
@@ -660,7 +628,7 @@ PS
 		else if ( program == 2 )
 		{
 			// Detail (two_alpha_env_detail): the reflection weighted by the opacity this time.
-			float3 env = min( 1, 2 * saturate( SampleCubeAtlas( g_tMap0, reflection ) * c[1].rgb ) * SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).rgb ) * fog;
+			float3 env = min( 1, 2 * saturate( SampleCube( reflection ) * c[1].rgb ) * SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).rgb ) * fog;
 			float4 b = saturate( SampleMap( g_tMap3, g_vMapClamp.w, uv3 ) * c[2] );
 			float a = fog * b.a;
 			float3 diffuse = min( 1, 2 * SampleMap( g_tMap2, g_vMapClamp.z, uv2 ).rgb * b.rgb ) * fog * a;
@@ -677,7 +645,7 @@ PS
 			float3 detail = min( 1, lerp( 0.5, d.rgb, m.g ) );
 			float3 diffuse = min( 1, 2 * detail * saturate( 2 * m.r * c[5].rgb ) ) * fog;
 			float a = fog * saturate( m.b * c[4].w );
-			float3 env = min( 1, 2 * envMask * saturate( SampleCubeAtlas( g_tMap0, reflection ) * c[3].rgb ) ) * fog;
+			float3 env = min( 1, 2 * envMask * saturate( SampleCube( reflection ) * c[3].rgb ) ) * fog;
 			float3 rgb = min( 1, env * a + diffuse * a ) * fr.rgb;
 			o = float4( rgb * detail.b * fr.a, a * detail.b * fr.a );
 		}
@@ -775,7 +743,7 @@ PS
 			// layer's colour goes to linear before its coverage multiplies it: converting the premultiplied value (as
 			// below for the rest) darkened soft edges by coverage^2.2 while the frame behind still dimmed by
 			// 1 - coverage, a dark seam where a layer fades out over a like-coloured one.
-			float3 env = saturate( SampleCubeAtlas( g_tMap0, reflection ) * c[1].rgb );
+			float3 env = saturate( SampleCube( reflection ) * c[1].rgb );
 			float3 added = saturate( env * SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).rgb + SampleMap( g_tMap2, g_vMapClamp.z, uv2 ).rgb * c[3].rgb ) * fog;
 			float4 b = saturate( SampleMap( g_tMap3, g_vMapClamp.w, uv3 ) * c[2] );
 			o = float4( b.rgb * b.a + added, b.a );
@@ -817,7 +785,7 @@ PS
 			float f = saturate( dot( -normalize( bumped ), g_vCameraDirWs.xyz ) );
 			float band = saturate( 2 * c[2].w * min( f, 1 - f ) );
 			float4 tint = min( 1, f * saturate( g_vV10 ) + ( 1 - f ) * saturate( g_vV11 ) );
-			o = float4( SampleCubeAtlas( g_tMap3, bumpedReflection ) * tint.a * saturate( ( 1 - band ) * tint.rgb + band * c[3].rgb ), saturate( nb.a ) );
+			o = float4( SampleCube( bumpedReflection ) * tint.a * saturate( ( 1 - band ) * tint.rgb + band * c[3].rgb ), saturate( nb.a ) );
 		}
 		else if ( program == 20 )
 		{

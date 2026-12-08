@@ -2,7 +2,7 @@
 // Halo 2's sky in Halo's gamma space (Halo2/SkyGamma.cs): Halo draws the sky's layers one over another into its gamma
 // space frame buffer, blending and adding there. Just before the first layer this takes the frame to gamma space, the
 // layers then write gamma space colours and blend as Halo's do, and just after the last it takes the frame back.
-// Drawn as a blit over the frame grabbed just before it (on Borealis both are steps of the list SceneUpkeep draws
+// Drawn as a blit over the frame grabbed just before it (both are steps of the list SceneUpkeep draws
 // before the transparent things); s&box's sRGB curve both ways, extended past 1 so the round trip leaves bright
 // pixels as they were.
 //

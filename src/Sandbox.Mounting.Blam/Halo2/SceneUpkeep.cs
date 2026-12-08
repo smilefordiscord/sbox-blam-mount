@@ -7,17 +7,14 @@ namespace Sandbox.Mounting.Blam.Halo2;
 
 /// <summary>
 /// What a Halo 2 scene needs done every frame: the order its sky's layers and open water draw in, what the open water
-/// reflects, its weather (<see cref="Weather"/>, drawn right after the water), the frame its camouflaged objects refract
-/// (<see cref="CamoFrame"/>, grabbed after the weather; Borealis's own copy there), the lighting of the objects a game moves in it
+/// reflects, its weather (<see cref="Weather"/>, drawn right after the water), the lighting of the objects a game moves in it
 /// (<see cref="MovingObjectLights"/>) and its bloom (<see cref="Bloom"/>, on the scene's camera).
 /// </summary>
 /// <remarks>
 /// <para>Draw order: Halo draws the sky's layers one after another right after the opaque geometry, in its gamma space
-/// frame, then the placed decals, then the water, then everything else transparent. On Borealis these are a command
-/// list on the scene's camera before every transparent thing (<see cref="KeepBeforeTransparents"/>), which every view
-/// of the scene camera runs from its own eye. Elsewhere (the old renderer, or no live scene camera) each sky layer is
-/// an object of its own (<see cref="SkyLayerTag"/>, in order under one parent) and <see cref="KeepInOrder"/> moves
-/// the bounds to boxes straight ahead of the camera, which only the old renderer's sort follows.</para>
+/// frame, then the placed decals, then the water, then everything else transparent. These are a command list on the
+/// scene's camera before every transparent thing (<see cref="KeepBeforeTransparents"/>), which every view of the scene
+/// camera runs from its own eye. With no live scene camera they stay in the game layer, the sky's layers opaque.</para>
 ///
 /// <para>Open water reflects the scene seen from a point above the water, rendered once into the six faces of a cube
 /// (six square textures) shortly after the scene appears and again a moment later, once its textures have streamed
@@ -106,7 +103,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	GameObject _mapMarker;
 	string _map;
 
-	// Halo's order before the transparent things on Borealis: to gamma space, the sky's layers, to linear, the placed decals, a grab, the open water.
+	// Halo's order before the transparent things: to gamma space, the sky's layers, to linear, the placed decals, a grab, the open water.
 	const string BeforeTransparentsName = "halo2 before transparents";
 	HaloStageDraws _beforeTransparents;
 	readonly List<HaloStageDraws.Step> _steps = new();
@@ -124,9 +121,6 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	public const string HasWaterBehindAttribute = "HaloHasWaterBehind";
 
 	readonly FlareVisibility _flareVisibility = new();
-	readonly CamoFrame _camoFrame = new();
-	readonly List<ModelRenderer> _camoRenderers = new();
-	readonly SkyGamma _skyGamma = new();
 	readonly MovingObjectLights _objectLights = new();
 
 	// Leaves the map's marker in the scene being built.
@@ -146,8 +140,6 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		DetachCamera();
 		_flareVisibility.Delete();
 		_weather?.Delete();
-		_camoFrame.Delete();
-		_skyGamma.Delete();
 		_beforeTransparents?.Delete();
 		_beforeTransparents = null;
 	}
@@ -274,14 +266,12 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		ApplyPlanarFog();
 
 		AnimatedPrt.Update( Scene );
-		ApplyCamoFrame();
 		_flareVisibility.Update( Scene );
 		_objectLights.Update( Scene, _map, Camera() );
 
 		if ( Camera() is { } camera )
 		{
-			KeepInOrder( camera.WorldPosition, camera.WorldRotation.Forward, camera.ZFar, listed );
-			_flareVisibility.KeepLast( Scene.SceneWorld, camera.WorldPosition, camera.WorldRotation.Forward, camera.ZNear, camera.GetFrustum() );
+			KeepInOrder( camera.WorldPosition, camera.WorldRotation.Forward, camera.ZFar );
 			KeepBloom( camera );
 		}
 	}
@@ -312,7 +302,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_bloomCamera = camera;
 	}
 
-	// Keeps Halo's order before the transparent things as a list on the scene's live camera (Borealis): to gamma space, the sky's blending layers in order, back to linear, the placed decals, a grab of the frame, the open water. False when there's no such camera: then the old way (KeepInOrder) holds.
+	// Keeps Halo's order before the transparent things as a list on the scene's live camera: to gamma space, the sky's blending layers in order, back to linear, the placed decals, a grab of the frame, the open water. False when there's no such camera: then they stay in the game layer.
 	// Every view running the camera's lists (the game's, the editor's viewport, its RenderToTexture views) draws these from its own eye, never culled, and the sea refracts its own view's grab.
 	bool KeepBeforeTransparents()
 	{
@@ -322,6 +312,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		if ( !_beforeTransparents.Keep() )
 		{
 			SortSkyAsTranslucent( false );
+			KeepSkyInWorld();
 			return false;
 		}
 
@@ -392,7 +383,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	// The sky's blending materials are translucent while the list draws them and opaque in the world's opaque pass otherwise (ScenarioObjectsBuilder.KeepOutOfTranslucentSort); checked again every ReapplyInterval frames.
 	void SortSkyAsTranslucent( bool translucent )
 	{
-		if ( !Borealis.Active || (_skyTranslucent == translucent && _frame % ReapplyInterval != 0) )
+		if ( _skyTranslucent == translucent && _frame % ReapplyInterval != 0 )
 			return;
 
 		_skyTranslucent = translucent;
@@ -403,88 +394,30 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		}
 	}
 
-	/// <summary>
-	/// Moves bounds to boxes straight ahead of a view so they sort in Halo's order: the weather, the decals effects
-	/// leave and, on the old renderer, the camouflage's frame; and where the list before the transparent things isn't
-	/// drawing them (<see cref="KeepBeforeTransparents"/>), the sky layers' and the water's (first layer farthest, then
-	/// the water), with the sky's gamma conversions around the layers.
-	/// </summary>
-	/// <remarks>
-	/// The water's box is as far away as the slab its model's bounds are (<see cref="StructureBspModel.BuildOpenWater"/>).
-	/// That slab is only as wide as the water, so looking a little above the horizon took it out of the view and the
-	/// whole sea vanished (Dune's reaches 512 world units, 305 below the camera: anything less than about 30 degrees
-	/// down missed it). No fixed box is both in every view of the plane and farther than everything else. Borealis
-	/// ignores bounds set on a model's object, which is why it draws these from the list.
-	/// </remarks>
-	void KeepInOrder( Vector3 eye, Vector3 forward, float zFar, bool listed )
+	// Without the list the sky's layers draw in the world's opaque pass, which converts nothing, so they write linear colours.
+	void KeepSkyInWorld()
+	{
+		foreach ( var layer in _skyLayers )
+		{
+			if ( layer.SceneObject is not { } sceneObject )
+				continue;
+
+			sceneObject.Attributes.Set( SkyGamma.LayerAttribute, 0f );
+			KeepFromOcclusionCulling( sceneObject );
+		}
+	}
+
+	// Moves the bounds of the weather and of the decals effects leave to boxes straight ahead of the view, which Borealis sorts custom objects by: the decals' layers in Halo's order, then the weather, before every other transparent thing.
+	void KeepInOrder( Vector3 eye, Vector3 forward, float zFar )
 	{
 		BBox Ahead( float distance ) => BBox.FromPositionAndSize( eye + forward * distance, distance * BoundsSize );
 
 		var water = MathF.Min( StructureBspModel.OpenWaterSortDepth * Halo2Mount.WorldScale, zFar * 0.9f );
-		if ( !listed )
-		{
-			foreach ( var go in Scene.FindAllWithTag( WaterTag ) )
-			{
-				if ( go.GetComponent<ModelRenderer>()?.SceneObject is { } sceneObject )
-					sceneObject.Bounds = Ahead( water );
-			}
-		}
+		var decals = MathF.Min( DecalSortDepth * Halo2Mount.WorldScale, zFar * 0.95f );
 
-		// The weather right after the water, before every other transparent thing.
 		if ( SceneWeather() is { } weather )
 			weather.ObjectIn( Scene.SceneWorld ).Bounds = Ahead( water * WeatherSortFraction );
 
-		// Then the frame camouflaged objects refract, which so holds the sky, the water and the weather. Borealis gives them its own copy, taken just before the first of them.
-		if ( !Borealis.Active )
-			_camoFrame.ObjectIn( Scene.SceneWorld ).Bounds = Ahead( water * CamoFrameSortFraction );
-
-		// The layers write gamma space colours between the old renderer's conversions (the list's set their own, AddSkySteps); in Borealis's opaque pass nothing converts them, so they write linear ones.
-		var skyGamma = !Borealis.Active && _skyGamma.Works ? 1f : 0f;
-		var sky = MathF.Min( SkySortDepth * Halo2Mount.WorldScale, zFar * 0.97f );
-		var lastSkyLayer = sky;
-		var anySkyLayer = false;
-		foreach ( var layers in Scene.FindAllWithTag( SkyLayerTag ).GroupBy( l => l.Parent ) )
-		{
-			var ordered = layers.OrderBy( l => l.Parent?.Children.IndexOf( l ) ?? 0 ).ToList();
-			for ( var i = 0; i < ordered.Count; i++ )
-			{
-				var distance = sky - (sky - water) * i / ordered.Count;
-				lastSkyLayer = MathF.Min( lastSkyLayer, distance );
-				if ( ordered[i].GetComponent<ModelRenderer>()?.SceneObject is not { } sceneObject )
-					continue;
-
-				anySkyLayer = true;
-				if ( !listed )
-				{
-					sceneObject.Attributes.Set( SkyGamma.LayerAttribute, skyGamma );
-					sceneObject.Bounds = Ahead( distance );
-					KeepFromOcclusionCulling( sceneObject );
-				}
-			}
-		}
-
-		// The sky's layers in Halo's gamma space: the frame goes to it just before the first and back just after the last.
-		if ( anySkyLayer && !Borealis.Active )
-		{
-			var (toGamma, toLinear) = _skyGamma.ObjectsIn( Scene.SceneWorld );
-			toGamma.Bounds = Ahead( sky * 1.01f );
-			toLinear.Bounds = Ahead( lastSkyLayer - (lastSkyLayer - water) * 0.1f );
-		}
-
-		// Decals between the sky's last layer and the water: Halo draws them over the opaque level, before the sky, the
-		// water and everything transparent (the sky only draws where nothing else is, so the order of the two doesn't
-		// matter).
-		var decals = water + (lastSkyLayer - water) * 0.5f;
-		if ( !listed )
-		{
-			foreach ( var go in Scene.FindAllWithTag( DecalTag ) )
-			{
-				if ( go.GetComponent<ModelRenderer>()?.SceneObject is { } sceneObject )
-					sceneObject.Bounds = Ahead( decals );
-			}
-		}
-
-		// The decals effects leave come after the placed ones, a layer at a time in Halo's order.
 		foreach ( var particles in Scene.GetAllComponents<Halo2ParticleWorld>() )
 		{
 			for ( var layer = 0; layer < Halo2ParticleWorld.DecalLayers; layer++ )
@@ -498,7 +431,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	// Borealis's occlusion culling must never drop a sky layer drawn by the world (its bounds hold the camera, so it likely never would): the internal NoOcclusionCulling flag, set once per object.
 	static void KeepFromOcclusionCulling( SceneObject sceneObject )
 	{
-		if ( !Borealis.Active || SetFlagMethod is null || NoOcclusionCulling is null || !sceneObject.IsValid() || OcclusionKept.TryGetValue( sceneObject, out _ ) )
+		if ( SetFlagMethod is null || NoOcclusionCulling is null || !sceneObject.IsValid() || OcclusionKept.TryGetValue( sceneObject, out _ ) )
 			return;
 
 		SetFlagMethod.Invoke( sceneObject.Flags, [NoOcclusionCulling, true] );
@@ -509,52 +442,13 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	static readonly object NoOcclusionCulling = SetFlagMethod?.GetParameters()[0].ParameterType is { } flagType ? Enum.ToObject( flagType, 0x0000040000000000UL ) : null;
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SceneObject, object> OcclusionKept = new();
 
-	/// <summary>
-	/// How far ahead the sky's first layer sorts (world units, at most nearly the far plane): farther than the open
-	/// water (<see cref="StructureBspModel.OpenWaterSortDepth"/>), which Halo draws after the sky.
-	/// </summary>
-	const float SkySortDepth = 400;
+	// How far ahead the decals effects leave start sorting (world units, at most nearly the far plane): their layers sort between this and the water's distance, so before the weather.
+	const float DecalSortDepth = 350;
 
 	/// <summary>
 	/// How far ahead the weather sorts, as a fraction of the water's distance: just nearer, so it draws after it.
 	/// </summary>
 	const float WeatherSortFraction = 0.95f;
-
-	/// <summary>
-	/// How far ahead the camouflage's frame grab sorts, as a fraction of the water's distance: nearer than the weather.
-	/// </summary>
-	const float CamoFrameSortFraction = 0.9f;
-
-	/// <summary>
-	/// Hands the camouflage's frame (<see cref="CamoFrame"/>) to the camouflaged objects' renderers, found anew every
-	/// <see cref="CamoScanInterval"/> frames (a game may add or swap them at any time).
-	/// </summary>
-	void ApplyCamoFrame()
-	{
-		if ( _frame % CamoScanInterval == 1 )
-		{
-			_camoRenderers.Clear();
-			_camoRenderers.AddRange( Scene.GetAllComponents<ModelRenderer>().Where( r => CamoFrame.IsCamo( r ) || CamoFrame.IsShield( r ) ) );
-
-			// Borealis copies the frame for each view just before the first of them (FrameCopyReaders), after the sky and the water, as MCC copies it just before the camouflage: the shaders read that copy.
-			if ( Borealis.Active )
-			{
-				foreach ( var renderer in _camoRenderers )
-					renderer.Attributes.Set( CamoFrame.HasFrameAttribute, false );
-			}
-		}
-
-		if ( Borealis.Active )
-			return;
-
-		foreach ( var renderer in _camoRenderers )
-		{
-			if ( renderer.IsValid() )
-				_camoFrame.Apply( renderer );
-		}
-	}
-
-	const int CamoScanInterval = 10;
 
 	/// <summary>
 	/// The size of the box <see cref="KeepInOrder"/> puts the bounds in, for its distance: big enough on screen not to be
@@ -587,7 +481,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 			if ( listed && _beforeTransparents.Camera == camera )
 				RenderSkyFaces( probe, camera );
 			else
-				RenderFaces( probe, camera, inOrder: true );
+				RenderFaces( probe, camera );
 		}
 		finally
 		{
@@ -610,18 +504,14 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		var others = _bloomCamera == camera && _flareVisibility.Commands is { } flares
 			? new[] { (flares, Stage.AfterOpaque, 0) }
 			: null;
-		HaloStageDraws.Without( camera, () => RenderFaces( probe, camera, inOrder: false ), [_reflectionSky], others );
+		HaloStageDraws.Without( camera, () => RenderFaces( probe, camera ), [_reflectionSky], others );
 	}
 
-	void RenderFaces( GameObject probe, CameraComponent camera, bool inOrder )
+	void RenderFaces( GameObject probe, CameraComponent camera )
 	{
 		var projection = Matrix.CreateProjection( camera.ZNear, camera.ZFar, 90, 1 );
 		for ( var i = 0; i < Faces.Length; i++ )
 		{
-			// The sky's layers in order for this face's view (it renders here and now).
-			if ( inOrder )
-				KeepInOrder( probe.WorldPosition, Faces[i].Forward, camera.ZFar, listed: false );
-
 			_faces[i] ??= Texture.CreateRenderTarget( $"halo2 water reflection {i}", ImageFormat.RGBA16161616F, new Vector2( FaceSize, FaceSize ) );
 			camera.RenderToTexture( _faces[i], new ViewSetup
 			{

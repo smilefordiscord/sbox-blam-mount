@@ -163,13 +163,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 
 			var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
 			go.Tags.Add( LevelTag );
-			foreach ( var piece in parts.Pieces )
-			{
-				_models.Add( piece );
-				new GameObject( go, true, System.IO.Path.GetFileNameWithoutExtension( piece.Name ) ).AddComponent<ModelRenderer>().Model = piece;
-			}
-
-			// Under Borealis the opaque level draws as aggregates, resident and culled per fragment on the GPU; they cast shadows as the pieces' ModelRenderers do.
+			// The opaque level draws as aggregates, resident and culled per fragment on the GPU.
 			foreach ( var (model, fragments) in parts.Aggregates )
 			{
 				_models.Add( model );

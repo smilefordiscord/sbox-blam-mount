@@ -231,7 +231,6 @@ PS
 	RenderState( BlendOp, ADD );
 	RenderState( SrcBlendAlpha, ZERO );
 	RenderState( DstBlendAlpha, ONE );
-	BoolAttribute( bWantsFBCopyTexture, true );
 
 	SamplerState g_sLightVolume < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;

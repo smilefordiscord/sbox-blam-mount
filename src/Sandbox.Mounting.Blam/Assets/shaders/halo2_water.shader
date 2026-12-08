@@ -20,7 +20,7 @@
 //    above the water (Halo2/SceneUpkeep.cs), by the reflection of the view off the bumped surface;
 //  - the edge blend (water_edge_blend strips on the shore writing frame buffer alpha, which water_static and
 //    ocean_static_opaque_blend blend by): faded by the depth of water under the surface instead.
-// The bump flipbook (17 frames played by time) arrives as an atlas of its frames side by side.
+// The bump flipbook (17 frames played by time) arrives as a texture array, frame n in layer n.
 //
 
 HEADER
@@ -94,11 +94,9 @@ PS
 	RenderState( DstBlend, INV_SRC_ALPHA );
 	RenderState( SrcBlendAlpha, ZERO );
 	RenderState( DstBlendAlpha, ONE );
-	BoolAttribute( bWantsFBCopyTexture, true );
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-	SamplerState g_sAtlas < Filter( Trilinear ); AddressU( CLAMP ); AddressV( WRAP ); >;
 	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sBumpArray < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
 
@@ -108,18 +106,16 @@ PS
 	Texture2D g_tHaloWaterBehind < Attribute( "HaloWaterBehind" ); SrgbRead( false ); >;
 	bool g_bHaloHasWaterBehind < Attribute( "HaloHasWaterBehind" ); Default( 0 ); >;
 
-	// t0: the bump flipbook, frames side by side; t1: the reflection bitmap (2D, or a cube map as a six face
-	// atlas); t2: the static texture (static pools, the oceans' plane texture); t3: the fresnel bitmap.
-	CreateInputTexture2D( Bump, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
+	// t0: the bump flipbook (g_flBumpArray); t1: the 2D reflection bitmap (a cube one is g_flReflectionCube); t2: the
+	// static texture (static pools, the oceans' plane texture); t3: the fresnel bitmap.
 	CreateInputTexture2D( Reflection, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
 	CreateInputTexture2D( Static, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	CreateInputTexture2D( Fresnel, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 0.50 ) );
-	Texture2D g_tBump < Channel( RGBA, Box( Bump ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tReflection < Channel( RGBA, Box( Reflection ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tStatic < Channel( RGBA, Box( Static ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tFresnel < Channel( RGBA, Box( Fresnel ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	// Under Borealis, by bindless index (negative: the 2D atlases above): the bump flipbook as a texture array (frame n in layer n) and a cube reflection bitmap as a real cube map.
+	// By bindless index (negative: none): the bump flipbook as a texture array (frame n in layer n) and a cube reflection bitmap as a cube map.
 	float g_flBumpArray < Default( -1.0 ); >;
 	float g_flReflectionCube < Default( -1.0 ); >;
 
@@ -233,58 +229,26 @@ PS
 		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
 	}
 
-	// Cube maps arrive as a 2D atlas of six faces side by side (+X, -X, +Y, -Y, +Z, -Z), as in
-	// halo2_transparent.shader.
-	float3 SampleCubeAtlas( Texture2D atlas, float3 dir )
+	// The cube reflection bitmap (g_flReflectionCube) in a direction; black without one.
+	float3 SampleReflectionCube( float3 dir )
 	{
-		if ( g_flReflectionCube >= 0 )
-			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).SampleLevel( g_sCubeTrilinear, dir, 0 ).rgb;
-
-		float3 a = abs( dir );
-		float face;
-		float2 st;
-		float ma;
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			ma = a.x;
-			face = dir.x > 0 ? 0 : 1;
-			st = dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y );
-		}
-		else if ( a.y >= a.z )
-		{
-			ma = a.y;
-			face = dir.y > 0 ? 2 : 3;
-			st = dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z );
-		}
-		else
-		{
-			ma = a.z;
-			face = dir.z > 0 ? 4 : 5;
-			st = dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y );
-		}
-
-		// Keep away from the face edges so filtering doesn't pick up the neighbouring face.
-		float2 uv = clamp( st / max( ma, 0.0001 ) * 0.5 + 0.5, 0.01, 0.99 );
-		return atlas.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 ).rgb;
+		if ( g_flReflectionCube < 0 )
+			return 0;
+		return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).SampleLevel( g_sCubeTrilinear, dir, 0 ).rgb;
 	}
 
-	// The signed bump offset (du, dv) at bump coordinates: the flipbook frame for the current time, wrapped
-	// inside its slot of the atlas (gradients from the unwrapped coordinates, so the wrap has no mip seam).
+	// The signed bump offset (du, dv) at bump coordinates: the flipbook frame for the current time; none without a flipbook.
 	float2 SampleBump( float2 uv )
 	{
+		if ( g_flBumpArray < 0 )
+			return 0;
+
 		float frames = max( g_vFlipbook.x, 1 );
 		float frame = 0;
 		if ( g_vFlipbook.y > 0 )
 			frame = clamp( floor( lerp( g_vFlipbook.z, g_vFlipbook.w, frac( g_flTime / g_vFlipbook.y ) ) ), 0, frames - 1 );
 
-		float4 t;
-		if ( g_flBumpArray >= 0 )
-			t = Bindless::GetTexture2DArray( (int)round( g_flBumpArray ) ).Sample( g_sBumpArray, float3( uv, frame ) );
-		else
-		{
-			float2 scale = float2( 1.0 / frames, 1 );
-			t = g_tBump.SampleGrad( g_sAtlas, float2( ( frame + frac( uv.x ) ) / frames, uv.y ), ddx( uv ) * scale, ddy( uv ) * scale );
-		}
+		float4 t = Bindless::GetTexture2DArray( (int)round( g_flBumpArray ) ).Sample( g_sBumpArray, float3( uv, frame ) );
 		float2 d = g_vBumpFormat.z > 0.5 ? t.gb : t.rg;
 
 		// Signed bytes arrive biased by 128 (see BitmapTextureLoader); D3D reads -128..127 as -1..1.
@@ -381,9 +345,9 @@ PS
 			float2 reflectionUv = Bumped( screenUv, m1, d );
 			float3 reflection;
 			if ( program == 1 )
-				reflection = SampleCubeAtlas( g_tReflection, float3( reflectionUv, 0 ) );
+				reflection = SampleReflectionCube( float3( reflectionUv, 0 ) );
 			else if ( program == 3 )
-				reflection = SampleCubeAtlas( g_tReflection, float3( reflectionUv, i.vPositionSs.z ) );
+				reflection = SampleReflectionCube( float3( reflectionUv, i.vPositionSs.z ) );
 			else
 				reflection = g_tReflection.Sample( g_sClamp, reflectionUv ).rgb;
 

@@ -200,7 +200,6 @@ PS
 	// The "clamped" templates clamp U (only) on the base and bump maps.
 	SamplerState g_sClampU < Filter( Anisotropic ); AddressU( CLAMP ); AddressV( WRAP ); >;
 	SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 	#if HALO2_OPAQUE_CAMO
@@ -211,7 +210,6 @@ PS
 		// camouflage pass, opaque (implementation 1). s&box copies the frame after the opaque things, so this variant
 		// is translucent and writes its colour as is, both steps in one (docs/halo2:
 		// overnight/shields_camo/re_notes.md).
-		BoolAttribute( bWantsFBCopyTexture, true );
 		RenderState( BlendEnable, false );
 		RenderState( DepthEnable, true );
 		RenderState( DepthFunc, GREATER_EQUAL );
@@ -219,11 +217,6 @@ PS
 
 		Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 		SamplerState g_sCamoBehind < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-		// The frame grabbed after the sky, the water and the weather (Halo2/CamoFrame.cs, set by the scene upkeep):
-		// s&box's copy above is taken before them, so cloaked units in front of the sea refracted the sky's clear colour.
-		Texture2D g_tHaloCamoFrame < Attribute( "HaloCamoFrame" ); SrgbRead( false ); >;
-		bool g_bHaloHasCamoFrame < Attribute( "HaloHasCamoFrame" ); Default( 0 ); >;
 
 		// The bump map the camouflage refracts through: the part's own shader's camo bump slot (extern 26), flat without.
 		#define g_tCamoBump H2Texture( 2, float4( 0.5, 0.5, 1.0, 1.0 ) )
@@ -274,9 +267,7 @@ PS
 			// bends up to a fifth of the screen, mostly past the silhouette near the unit's edges, so a black read is
 			// tried again bent half as far, a quarter, then not at all.
 			float3 behind = 0;
-			if ( g_bHaloHasCamoFrame )
-				behind = max( g_tHaloCamoFrame.SampleLevel( g_sCamoBehind, uv, 0 ).rgb, 0 );
-			else for ( int step = 0; step < 4; step++ )
+			for ( int step = 0; step < 4; step++ )
 			{
 				float2 at = lerp( screen, uv, step < 3 ? exp2( -step ) : 0 );
 				behind = max( g_tFrameBufferCopyTexture.SampleLevel( g_sCamoBehind, at * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb, 0 );
@@ -303,7 +294,6 @@ PS
 	#define g_tAlphaMap H2Texture( 10, float4( 1.0, 1.0, 1.0, 1.0 ) )
 	#define g_tSpecularMask H2Texture( 11, float4( 1.0, 1.0, 1.0, 1.0 ) )
 	#define g_tChangeColorMask H2Texture( 12, float4( 0.0, 0.0, 0.0, 0.0 ) )
-	#define g_tEnvMap H2Texture( 13, float4( 0.0, 0.0, 0.0, 1.0 ) )
 	#define g_tEnvMask H2Texture( 14, float4( 1.0, 1.0, 1.0, 1.0 ) )
 	#define g_tSelfIllumMap H2Texture( 15, float4( 0.0, 0.0, 0.0, 0.0 ) )
 	#define g_tSelfIllumMapB H2Texture( 16, float4( 0.0, 0.0, 0.0, 0.0 ) )
@@ -783,12 +773,12 @@ PS
 
 	// PRT (precomputed radiance transfer): 0 none, 1 prt_simple, 2 prt_lightmap (and prt_simple_lm_emissive), 3
 	// prt_scarab. The irradiance is scaled by c21.x; g_vSpecularColor is the highlight's colour (prt_scarab's
-	// facing the camera, g_vSpecularColorGrazing at grazing angles); g_tEnvMap is the specular cube.
+	// facing the camera, g_vSpecularColorGrazing at grazing angles); the environment cube is the specular cube.
 	#define g_flPrtMode H2Param( 104, float4( 0.0, 0.0, 0.0, 0.0 ) ).w
 	#define g_flPrtScale H2Param( 124, float4( 1.0, 0.0, -1.0, 0.0 ) ).x
 	#define g_vSpecularColorGrazing H2Param( 125, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 
-	// Under Borealis the environment map's real cube map, by its bindless index (negative: g_tEnvMap's six face atlas instead).
+	// The environment map's cube map, by its bindless index (negative: none, no reflection).
 	#define g_flEnvCube H2Param( 124, float4( 1.0, 0.0, -1.0, 0.0 ) ).z
 
 	// The light a vertex's radiance transfer (9 spherical harmonic coefficients a, b, c, in the model's frame)
@@ -827,41 +817,12 @@ PS
 		return saturate( s_flClampU > 0.5 ? Tex2DS( t, g_sClampU, uv ) : Tex2DS( t, g_sWrap, uv ) );
 	}
 
-	// Cube maps arrive as a 2D atlas of six faces side by side (+X, -X, +Y, -Y, +Z, -Z), and the face and position
-	// within it are picked with Direct3D's cube map rules: the same lookup as halo1_environment.shader's.
-	// Under Borealis they're real mipmapped cube maps (g_flEnvCube), sampled with the same direction.
-	float3 SampleCubeAtlas( float3 dir )
+	// The environment cube map (g_flEnvCube) in a direction; black without one.
+	float3 SampleEnvCube( float3 dir )
 	{
-		if ( g_flEnvCube >= 0 )
-			return saturate( Bindless::GetTextureCube( (int)round( g_flEnvCube ) ).Sample( g_sCubeTrilinear, dir ).rgb );
-
-		float3 a = abs( dir );
-		float face;
-		float2 st;
-		float ma;
-
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			ma = a.x;
-			face = dir.x > 0 ? 0 : 1;
-			st = dir.x > 0 ? float2( -dir.z, -dir.y ) : float2( dir.z, -dir.y );
-		}
-		else if ( a.y >= a.z )
-		{
-			ma = a.y;
-			face = dir.y > 0 ? 2 : 3;
-			st = dir.y > 0 ? float2( dir.x, dir.z ) : float2( dir.x, -dir.z );
-		}
-		else
-		{
-			ma = a.z;
-			face = dir.z > 0 ? 4 : 5;
-			st = dir.z > 0 ? float2( dir.x, -dir.y ) : float2( -dir.x, -dir.y );
-		}
-
-		// Keep away from the face edges so filtering doesn't pick up the neighbouring face.
-		float2 uv = clamp( st / max( ma, 1e-6 ) * 0.5 + 0.5, 0.01, 0.99 );
-		return saturate( g_tEnvMap.SampleLevel( g_sClamp, float2( ( face + uv.x ) / 6.0, uv.y ), 0 ).rgb );
+		if ( g_flEnvCube < 0 )
+			return 0;
+		return saturate( Bindless::GetTextureCube( (int)round( g_flEnvCube ) ).Sample( g_sCubeTrilinear, dir ).rgb );
 	}
 
 	// A gloss source: 0 none, 1 base alpha, 2 base alpha times detail alpha, 3 that doubled (clamped), 4 the bump
@@ -997,7 +958,7 @@ PS
 			l = normalize( float3( dot( tangentWs, toLightWs ), dot( binormalWs, toLightWs ), dot( normalWs, toLightWs ) ) );
 		float3 halfWs = normalize( toCamera + toLightWs );
 		float3 h = float3( dot( tangentWs, halfWs ), dot( binormalWs, halfWs ), dot( normalWs, halfWs ) );
-		float3 cube = SampleCubeAtlas( reflect( -toCamera, normalWs ) );
+		float3 cube = SampleEnvCube( reflect( -toCamera, normalWs ) );
 
 		if ( g_flPrtMode < 1.5 )
 		{
@@ -1355,7 +1316,7 @@ PS
 			float f = saturate( dot( n, e ) );
 			float3 tint = saturate( lerp( g_vEnvParallel.rgb, g_vEnvPerpendicular.rgb, f ) );
 			float brightness = saturate( lerp( g_vEnvParallel.a, g_vEnvPerpendicular.a, f ) );
-			color += SampleCubeAtlas( reflect( -toCamera, normalWs ) ) * tint * brightness * glossMask;
+			color += SampleEnvCube( reflect( -toCamera, normalWs ) ) * tint * brightness * glossMask;
 		}
 
 		color = saturate( color );
@@ -1373,7 +1334,7 @@ PS
 				float f = saturate( dot( normalize( bumpedWs ), eyeWs ) );
 				float x = saturate( 2 * g_flSheenWidth * min( f, 1 - f ) );
 				float4 t = min( f * saturate( g_vEnvPerpendicular ) + ( 1 - f ) * saturate( g_vEnvParallel ), 1 );
-				env = SampleCubeAtlas( r ) * t.a * saturate( ( 1 - x ) * t.rgb + x * g_vSheenColor );
+				env = SampleEnvCube( r ) * t.a * saturate( ( 1 - x ) * t.rgb + x * g_vSheenColor );
 			}
 			else
 			{
@@ -1381,7 +1342,7 @@ PS
 				float3 v = float3( dot( tangentWs, toCamera ), dot( binormalWs, toCamera ), dot( normalWs, toCamera ) );
 				float f = saturate( dot( v, bump.xyz * 2 - 1 ) );
 				float4 t = lerp( saturate( g_vEnvParallel ), saturate( g_vEnvPerpendicular ), f );
-				float3 reflection = SampleCubeAtlas( reflect( -toCamera, normalWs ) );
+				float3 reflection = SampleEnvCube( reflect( -toCamera, normalWs ) );
 				if ( s_flEnvMode < 3.5 )
 					env = reflection * min( t.a, 1 ) * min( t.rgb, 1 );
 				else

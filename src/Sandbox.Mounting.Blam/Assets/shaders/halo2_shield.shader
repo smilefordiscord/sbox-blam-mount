@@ -21,8 +21,7 @@
 // HaloCamo (0-1) fades the overshield, HaloChangeColor0 (rgb, alpha 1 when set, gamma space) is the primary
 // change colour plasma_shield_change_color tints with (white when unset).
 //
-// The noise volumes arrive as 2D atlases of their slices (3D textures may not bind to materials made at runtime,
-// as in halo1_plasma.shader), sampled with wrapping and trilinear filtering by hand. Added in Halo's gamma space
+// The noise volumes are 3D textures by bindless index, sampled wrapping and trilinear. Added in Halo's gamma space
 // against the frame buffer copy, as halo2_plasma.shader does.
 //
 
@@ -158,23 +157,14 @@ PS
 	RenderState( BlendOp, ADD );
 	RenderState( SrcBlendAlpha, ZERO );
 	RenderState( DstBlendAlpha, ONE );
-	BoolAttribute( bWantsFBCopyTexture, true );
 
-	CreateInputTexture2D( Noise0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 0.50 ) );
-	CreateInputTexture2D( Noise1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 0.50 ) );
-	Texture2D g_tNoise0 < Channel( RGBA, Box( Noise0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tNoise1 < Channel( RGBA, Box( Noise1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	SamplerState g_sVolumeWrap < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); AddressW( WRAP ); >;
 
-	// Bindless Texture3D indices for the noise volumes under Borealis; negative falls back to the 2D slice atlases.
+	// Bindless Texture3D indices for the noise volumes; negative for none (mid grey).
 	float g_flNoise0Volume < Default( -1.0 ); >;
 	float g_flNoise1Volume < Default( -1.0 ); >;
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 	SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	// Each noise volume's size (width, height, depth, slices per atlas row).
-	float4 g_vNoise0Size < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vNoise1Size < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
 
 	// Time curves added to each noise translation axis (A = (type + 16 shape, period, output min, max), B = the
 	// curve's constants, as halo2_plasma.shader's; a period of 0 is no curve).
@@ -280,38 +270,12 @@ PS
 		else c[r].w = value.x;
 	}
 
-	// One texel of a noise volume from its slice atlas, wrapping in all three directions.
-	float4 NoiseTexel( Texture2D atlas, float4 size, int3 p )
+	// A 3D noise volume, trilinear and wrapping, at uvw in volume lengths; mid grey without one.
+	float4 SampleNoiseVolume( float volumeIndex, float3 uvw )
 	{
-		int3 s = int3( size.xyz );
-		p = ( p % s + s ) % s;
-		int tilesX = (int)size.w;
-		int2 texel = int2( ( p.z % tilesX ) * s.x + p.x, ( p.z / tilesX ) * s.y + p.y );
-		return atlas.Load( int3( texel, 0 ) );
-	}
-
-	// Trilinear, wrapping, at uvw in volume lengths.
-	float4 SampleNoise( Texture2D atlas, float4 size, float3 uvw )
-	{
-		float3 p = uvw * size.xyz - 0.5;
-		float3 base = floor( p );
-		float3 f = p - base;
-		int3 b = int3( base );
-
-		float4 c00 = lerp( NoiseTexel( atlas, size, b ), NoiseTexel( atlas, size, b + int3( 1, 0, 0 ) ), f.x );
-		float4 c10 = lerp( NoiseTexel( atlas, size, b + int3( 0, 1, 0 ) ), NoiseTexel( atlas, size, b + int3( 1, 1, 0 ) ), f.x );
-		float4 c01 = lerp( NoiseTexel( atlas, size, b + int3( 0, 0, 1 ) ), NoiseTexel( atlas, size, b + int3( 1, 0, 1 ) ), f.x );
-		float4 c11 = lerp( NoiseTexel( atlas, size, b + int3( 0, 1, 1 ) ), NoiseTexel( atlas, size, b + int3( 1, 1, 1 ) ), f.x );
-		return lerp( lerp( c00, c10, f.y ), lerp( c01, c11, f.y ), f.z );
-	}
-
-	// Samples a 3D noise volume with hardware trilinear filtering under Borealis, or its 2D slice atlas on the old renderer.
-	float4 SampleNoiseVolume( float volumeIndex, Texture2D atlas, float4 size, float3 uvw )
-	{
-		if ( volumeIndex >= 0 )
-			return Bindless::GetTexture3D( (int)round( volumeIndex ) ).Sample( g_sVolumeWrap, uvw );
-
-		return SampleNoise( atlas, size, uvw );
+		if ( volumeIndex < 0 )
+			return 0.5;
+		return Bindless::GetTexture3D( (int)round( volumeIndex ) ).Sample( g_sVolumeWrap, uvw );
 	}
 
 	float3 GammaToLinear( float3 c )
@@ -326,19 +290,11 @@ PS
 		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
 	}
 
-	// The frame behind the shell (Halo2/CamoFrame.cs grabs it after the sky, the water and the weather), where it's set:
-	// s&box's copy for translucent readers is masked by the reader's depth, and the shell writes none, so it reads
-	// black, and each vein added to black came out thin and faint at its edges (MCC's lit about 1.5x the area).
-	Texture2D g_tHaloCamoFrame < Attribute( "HaloCamoFrame" ); SrgbRead( false ); >;
-	bool g_bHaloHasCamoFrame < Attribute( "HaloHasCamoFrame" ); Default( 0 ); >;
-
 	// What the colour adds to the frame where Halo adds it in gamma space.
 	float3 AddedInGammaSpace( float2 pixel, float3 added )
 	{
 		float2 screen = pixel * g_vInvViewportSize;
-		float3 behind = g_bHaloHasCamoFrame
-			? saturate( g_tHaloCamoFrame.SampleLevel( g_sBehind, screen, 0 ).rgb )
-			: saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sBehind, screen * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb );
+		float3 behind = saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sBehind, screen * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb );
 		return max( GammaToLinear( saturate( LinearToGamma( behind ) + added ) ) - behind, 0 );
 	}
 
@@ -366,8 +322,8 @@ PS
 		float3 t1 = ShieldCurve( ROW_NOISE1_TRANSLATE ).xyz + float3( AnimatedValue( g_vNoise1XA, g_vNoise1XB ), AnimatedValue( g_vNoise1YA, g_vNoise1YB ), AnimatedValue( g_vNoise1ZA, g_vNoise1ZB ) );
 		float3 uvw0 = p * ShieldCurve( ROW_NOISE0_SCALE ).xyz + t0;
 		float3 uvw1 = p * ShieldCurve( ROW_NOISE1_SCALE ).xyz + t1;
-		float a = saturate( SampleNoiseVolume( g_flNoise0Volume, g_tNoise0, g_vNoise0Size, uvw0 ).a );
-		float b = saturate( SampleNoiseVolume( g_flNoise1Volume, g_tNoise1, g_vNoise1Size, uvw1 ).a );
+		float a = saturate( SampleNoiseVolume( g_flNoise0Volume, uvw0 ).a );
+		float b = saturate( SampleNoiseVolume( g_flNoise1Volume, uvw1 ).a );
 
 		// The plasma kernel with saturated differences: the band x1 = sat( 4p ) and one sharpening step.
 		float d1 = a - b + 0.50196;

@@ -136,11 +136,9 @@ static class OpaqueMaterial
 		else
 			SetMap( material, shader, "g_tSelfIllumDetailB", "g_vSelfIllumDetailBTransform", template.SelfIllumDetailB, template.SelfIllumDetailBUv, MaterialTextures.Grey );
 
-		// Under Borealis a cube map goes to g_flEnvCube by its bindless index (the table holds it) and the atlas slot keeps a 2D texture.
+		// The cube map goes to g_flEnvCube by its bindless index (the table holds it); a 2D environment map reflects nothing.
 		var envMap = Load( shader, template.EnvMap );
-		var envCube = Borealis.Active && envMap is { Depth: 6 };
-		material.SetParam( "g_tEnvMap", envCube ? MaterialTextures.Transparent : envMap ?? MaterialTextures.Transparent );
-		material.SetParam( "g_flEnvCube", envCube ? envMap : null );
+		material.SetParam( "g_flEnvCube", envMap is { Depth: 6 } ? envMap : null );
 
 		material.SetParam( "g_flClampU", setup.ClampU ? 1f : 0f );
 		material.SetParam( "g_flAlbedoMode", (float)setup.Albedo );
@@ -447,9 +445,9 @@ static class OpaqueMaterial
 
 	static void SetMap( Material material, ShaderTag shader, string texture, string transform, int slot, UvTransform uv, Texture fallback )
 	{
-		// A cube map is a real cube under Borealis, which a 2D slot can't take.
+		// A cube map can't go in a 2D slot.
 		var loaded = Load( shader, slot );
-		material.SetParam( texture, Borealis.Active && loaded is { Depth: 6 } ? fallback : loaded ?? fallback );
+		material.SetParam( texture, loaded is { Depth: 6 } ? fallback : loaded ?? fallback );
 		var t = uv.Evaluate( shader.VertexConstants );
 		material.SetParam( transform, new Vector4( t.X, t.Y, t.Z, t.W ) );
 	}

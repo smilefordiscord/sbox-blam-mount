@@ -1,7 +1,5 @@
-using System.Runtime.CompilerServices;
 using Blam.Halo2;
 using Blam.Halo2.Tags;
-using Halo1Format = Blam.Halo1.Tags.BitmapFormat;
 using NVector4 = System.Numerics.Vector4;
 
 namespace Sandbox.Mounting.Blam.Halo2;
@@ -73,20 +71,10 @@ static class ShieldMaterial
 
 		for ( var n = 0; n < 2; n++ )
 		{
-			var volume = Borealis.Active ? NoiseVolume( shader, pass, n ) : null;
-			if ( volume is not null )
-			{
-				material.Set( $"g_tNoise{n}", Halo1.MaterialTextures.Grey );
-				material.Set( $"g_vNoise{n}Size", Vector4.One );
+			if ( NoiseVolume( shader, pass, n ) is { } volume )
 				material.SetBindless( $"g_flNoise{n}Volume", volume );
-			}
 			else
-			{
-				var atlas = NoiseAtlas( shader, pass, n );
-				material.Set( $"g_tNoise{n}", atlas?.Texture ?? Halo1.MaterialTextures.Grey );
-				material.Set( $"g_vNoise{n}Size", atlas?.Size ?? Vector4.One );
 				material.Set( $"g_flNoise{n}Volume", -1f );
-			}
 
 			for ( var axis = 0; axis < 3; axis++ )
 			{
@@ -112,12 +100,7 @@ static class ShieldMaterial
 		return material;
 	}
 
-	/// <summary>
-	/// Each 3D noise bitmap's atlas and size, per map.
-	/// </summary>
-	static readonly ConditionalWeakTable<CacheFile, Dictionary<uint, (Texture Texture, Vector4 Size)>> _noise = new();
-
-	// Loads the registered 3D noise volume for a pass stage under Borealis, or null if absent or not a volume.
+	// Loads the registered 3D noise volume for a pass stage, or null if absent or not a volume.
 	static Texture NoiseVolume( ShaderTag shader, ShaderTemplatePass pass, int stage )
 	{
 		var slot = pass.TextureAtStage( stage )?.BitmapSlot ?? -1;
@@ -127,56 +110,5 @@ static class ShieldMaterial
 
 		var texture = Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( bitmap.Bitmap.Path, Math.Max( 0, bitmap.Image ) )}.vtex" );
 		return texture is { IsError: false, Depth: > 1 } && texture.IsValid() ? texture : null;
-	}
-
-	/// <summary>
-	/// The 3D noise map at a stage of the pass as a 2D atlas of its top level's slices (slice k at tile (k mod tiles
-	/// across, k / tiles across)), and (width, height, depth, tiles across); null without one. Volume textures made at
-	/// runtime may not bind to runtime materials (as for halo1_plasma.shader), so the shader samples it by hand.
-	/// </summary>
-	static (Texture Texture, Vector4 Size)? NoiseAtlas( ShaderTag shader, ShaderTemplatePass pass, int stage )
-	{
-		var slot = pass.TextureAtStage( stage )?.BitmapSlot ?? -1;
-		var tag = shader.GetBitmap( slot )?.Bitmap;
-		if ( tag is null || tag.Class != BitmapTag.Class )
-			return null;
-
-		var byBitmap = _noise.GetOrCreateValue( tag.Cache );
-		lock ( byBitmap )
-		{
-			if ( byBitmap.TryGetValue( tag.Id, out var cached ) )
-				return cached;
-
-			var bitmap = new BitmapTag( tag ).Bitmaps.FirstOrDefault();
-			if ( bitmap is null || bitmap.Type != BitmapType.Texture3D || bitmap.Depth < 1 || (ushort)bitmap.Format > (ushort)Halo1Format.A8R8G8B8
-				|| !global::Blam.Halo1.BitmapDecoder.CanDecode( (Halo1Format)bitmap.Format ) )
-				return null;
-
-			var pixels = Halo2Mount.Current.Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
-			var (width, height, depth) = (bitmap.Width, bitmap.Height, bitmap.Depth);
-			var rgba = new byte[width * height * depth * 4];
-			global::Blam.Halo1.BitmapDecoder.ToRgba8888( (Halo1Format)bitmap.Format, pixels.AsSpan( 0, bitmap.GetLevelSize( 0 ) ), rgba, width * height * depth );
-
-			var tilesX = (int)Math.Ceiling( Math.Sqrt( depth ) );
-			var tilesY = (depth + tilesX - 1) / tilesX;
-			var atlasWidth = width * tilesX;
-			var atlas = new byte[atlasWidth * height * tilesY * 4];
-			for ( var z = 0; z < depth; z++ )
-			for ( var y = 0; y < height; y++ )
-			{
-				var row = ((z / tilesX) * height + y) * atlasWidth + (z % tilesX) * width;
-				Array.Copy( rgba, (z * height + y) * width * 4, atlas, row * 4, width * 4 );
-			}
-
-			var texture = Texture.Create( atlasWidth, height * tilesY, ImageFormat.RGBA8888 )
-				.WithName( $"{tag.Path}_slices" )
-				.WithData( atlas )
-				.WithStaticUsage()
-				.Finish();
-
-			var result = (texture, new Vector4( width, height, depth, tilesX ));
-			byBitmap[tag.Id] = result;
-			return result;
-		}
 	}
 }

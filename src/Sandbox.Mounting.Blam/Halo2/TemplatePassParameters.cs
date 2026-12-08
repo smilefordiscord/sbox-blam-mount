@@ -36,8 +36,8 @@ static class TemplatePassParameters
 	/// <param name="onObject">Drawn on an object (a model placed in a level): object functions driving the shader's
 	/// animation take their values for the object at rest. Level geometry and the sky have no object: every such
 	/// input is 0, as in MCC (<see cref="AnimatedShader"/>).</param>
-	/// <param name="cubeStage">The stage holding a cube map (the reflection), -1 for none: unbound it's black. Under Borealis its real
-	/// cube map goes to halo2_transparent.shader's g_flCubeMap by bindless index instead of the stage's atlas.</param>
+	/// <param name="cubeStage">The stage holding a cube map (the reflection), -1 for none: unbound it's black. Its cube map goes to
+	/// halo2_transparent.shader's g_flCubeMap by bindless index; a 2D bitmap there reflects nothing.</param>
 	/// <param name="blendFeature">Whether the shader picks its blending with F_BLEND_MODE (halo2_plasma.shader only adds).</param>
 	/// <param name="randomConstant">On an object: its <c>random_constant</c>, if known (else one per shader).</param>
 	public static void Apply( Material material, ShaderTag shader, ShaderTemplatePass pass, bool onObject, int cubeStage, bool blendFeature = true, float? randomConstant = null,
@@ -60,10 +60,10 @@ static class TemplatePassParameters
 		{
 			var texture = Load( shader, parameters.Stages[stage].BitmapSlot );
 
-			// Under Borealis cube maps are real cubes, which the 2D stage slots can't take: the cube stage's goes by bindless index, any other stage's is dropped.
-			if ( Borealis.Active && texture is { Depth: 6 } )
+			// The 2D stage slots can't take a cube map: the cube stage's goes by bindless index, any other stage's is dropped, and the cube stage's slot never holds a 2D bitmap.
+			if ( stage == cubeStage || texture is { Depth: 6 } )
 			{
-				if ( stage == cubeStage )
+				if ( stage == cubeStage && texture is { Depth: 6 } )
 					cube = texture;
 				texture = null;
 			}
@@ -137,7 +137,7 @@ static class TemplatePassParameters
 	}
 
 	/// <summary>
-	/// A bitmap slot's texture (cube maps arrive as a six-face atlas), or null.
+	/// A bitmap slot's texture (a cube map for a cube bitmap), or null.
 	/// </summary>
 	public static Texture Load( ShaderTag shader, int slot )
 	{
