@@ -71,6 +71,9 @@ sealed partial class Halo3ParticleWorld
 		public float A = 1, B = 1;
 		public Carrier Carrier;
 
+		// What its particles are drawn with: itself, or the group of the system whose particle started it.
+		public object Group;
+
 		// A velocity it was given (world units per second), added to its carrier's.
 		public Vector3 Velocity;
 
@@ -92,7 +95,7 @@ sealed partial class Halo3ParticleWorld
 	// Most event phases one run goes through in a tick.
 	const int MaxPhaseChanges = 8;
 
-	EffectInstance StartEffect( Halo3EffectDefinition definition, GameObject root, Place? place, Vector3 velocity = default )
+	EffectInstance StartEffect( Halo3EffectDefinition definition, GameObject root, Place? place, Vector3 velocity = default, object group = null )
 	{
 		if ( _effects.Count >= MaxEffects )
 			return null;
@@ -107,6 +110,7 @@ sealed partial class Halo3ParticleWorld
 			Carrier = root is null ? null : new Carrier { Object = root },
 			Velocity = velocity,
 		};
+		effect.Group = group ?? effect;
 
 		effect.Locations = new List<Place>[Math.Max( definition.Locations.Count, 1 )];
 		for ( var i = 0; i < effect.Locations.Length; i++ )

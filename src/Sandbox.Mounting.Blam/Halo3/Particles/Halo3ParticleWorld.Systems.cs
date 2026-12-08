@@ -65,6 +65,9 @@ sealed partial class Halo3ParticleWorld
 		// The effect running it, or null once that's over: it then lives until its last particle dies.
 		public EffectInstance Effect;
 		public bool Alive = true;
+
+		// Its effect's drawing group, kept once the effect is over.
+		public object Group;
 		public bool KillAll;
 
 		public float Age;
@@ -102,6 +105,7 @@ sealed partial class Halo3ParticleWorld
 		{
 			Definition = definition,
 			Effect = effect,
+			Group = effect?.Group,
 			Random = Rand(),
 			Correlation1 = Rand(),
 			Correlation2 = Rand(),
@@ -642,6 +646,6 @@ sealed partial class Halo3ParticleWorld
 
 		forward = forward.LengthSquared > 1e-8f ? forward.Normal : Vector3.Up;
 		var up = MathF.Abs( forward.z ) > 0.99f ? Vector3.Forward : Vector3.Up;
-		StartEffect( effect, null, new Place { Position = position, Rotation = Rotation.LookAt( forward, up ) }, velocity );
+		StartEffect( effect, null, new Place { Position = position, Rotation = Rotation.LookAt( forward, up ) }, velocity, system.Group );
 	}
 }
