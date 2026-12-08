@@ -30,17 +30,19 @@ sealed class Weather
 
 	public const string PatchyFogShaderPath = "shaders/halo2_patchy_fog.shader";
 
-	readonly List<WeatherSystem> _systems;
+	readonly List<SystemDefinition> _definitions;
 	readonly IReadOnlyList<WeatherPolyhedron> _polyhedra;
 	readonly PatchyFog _patchyFog;
+	readonly PerView<ViewState> _views;
+	readonly object _lock = new();
 	readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-	double _lastTime = -1;
 
-	Weather( List<WeatherSystem> systems, IReadOnlyList<WeatherPolyhedron> polyhedra, PatchyFog patchyFog )
+	Weather( List<SystemDefinition> definitions, IReadOnlyList<WeatherPolyhedron> polyhedra, PatchyFog patchyFog )
 	{
-		_systems = systems;
+		_definitions = definitions;
 		_polyhedra = polyhedra;
 		_patchyFog = patchyFog;
+		_views = new PerView<ViewState>( () => new ViewState( _definitions ), CellDistance( definitions ) );
 	}
 
 	/// <summary>
@@ -49,14 +51,14 @@ sealed class Weather
 	/// </summary>
 	public static Weather Build( CacheFile cache )
 	{
-		var weather = BuildSystems( cache, out var polyhedra );
+		var definitions = BuildDefinitions( cache, out var polyhedra );
 		var patchyFog = PatchyFog.Build( cache );
-		return weather.Count == 0 && patchyFog is null ? null : new Weather( weather, polyhedra, patchyFog );
+		return definitions.Count == 0 && patchyFog is null ? null : new Weather( definitions, polyhedra, patchyFog );
 	}
 
-	static List<WeatherSystem> BuildSystems( CacheFile cache, out List<WeatherPolyhedron> polyhedra )
+	static List<SystemDefinition> BuildDefinitions( CacheFile cache, out List<WeatherPolyhedron> polyhedra )
 	{
-		var systems = new List<WeatherSystem>();
+		var definitions = new List<SystemDefinition>();
 		polyhedra = new List<WeatherPolyhedron>();
 		var scenario = new ScenarioTag( cache.Scenario );
 		var seen = new HashSet<uint>();
@@ -73,11 +75,74 @@ sealed class Weather
 				if ( tag is null || !tag.Is( WeatherTag.Class ) || tag.Address == 0 || !seen.Add( tag.Id ) )
 					continue;
 
-				systems.Add( new WeatherSystem( new WeatherTag( tag ) ) );
+				definitions.Add( new SystemDefinition( new WeatherTag( tag ) ) );
 			}
 		}
 
-		return systems;
+		return definitions;
+	}
+
+	// Largest weather box across the map's systems, used as the per-view matching threshold.
+	static float CellDistance( List<SystemDefinition> definitions )
+	{
+		var max = 0f;
+		for ( var i = 0; i < definitions.Count; i++ )
+		{
+			var systems = definitions[i].Tag.ParticleSystems;
+			for ( var j = 0; j < systems.Count; j++ )
+			{
+				var box = systems[j].BoxSize;
+				max = MathF.Max( max, MathF.Max( box.X, MathF.Max( box.Y, box.Z ) ) );
+			}
+		}
+
+		return MathF.Max( max * 2, 10f );
+	}
+
+	// Immutable tag data and preloaded textures shared by every view's simulation state.
+	sealed class SystemDefinition
+	{
+		public readonly WeatherTag Tag;
+		public readonly Texture[] ParticleSprites;
+		public readonly Texture[][] PlateTextures;
+
+		public SystemDefinition( WeatherTag tag )
+		{
+			Tag = tag;
+			ParticleSprites = new Texture[tag.ParticleSystems.Count];
+			for ( var i = 0; i < tag.ParticleSystems.Count; i++ )
+			{
+				if ( tag.ParticleSystems[i].Sprite is { } bitmap )
+					ParticleSprites[i] = Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( bitmap.Path, 0 )}.vtex" );
+			}
+
+			PlateTextures = new Texture[tag.Plates.Count][];
+			for ( var i = 0; i < tag.Plates.Count; i++ )
+			{
+				var textures = new Texture[3];
+				for ( var j = 0; j < 3; j++ )
+				{
+					if ( tag.Plates[i].Textures[j] is { } bitmap )
+						textures[j] = Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( bitmap.Path, 0 )}.vtex" );
+				}
+
+				PlateTextures[i] = textures;
+			}
+		}
+	}
+
+	// One view's weather simulation state and its last step timestamp.
+	sealed class ViewState
+	{
+		public readonly WeatherSystem[] Systems;
+		public double LastTime = -1;
+
+		public ViewState( List<SystemDefinition> definitions )
+		{
+			Systems = new WeatherSystem[definitions.Count];
+			for ( var i = 0; i < definitions.Count; i++ )
+				Systems[i] = new WeatherSystem( definitions[i] );
+		}
 	}
 
 	// Per scene: the drawn object.
@@ -109,6 +174,8 @@ sealed class Weather
 	{
 		_object?.Delete();
 		_object = null;
+		lock ( _lock )
+			_views.Clear();
 	}
 
 	static Material _flakeMaterial;
@@ -119,28 +186,37 @@ sealed class Weather
 	{
 		try
 		{
-			// One step per drawn view (the editor draws one a frame); the time since the last, at most a tenth of a second.
 			var now = _clock.Elapsed.TotalSeconds;
-			var dt = _lastTime < 0 ? 0 : (float)Math.Clamp( now - _lastTime, 0, 0.1 );
-			_lastTime = now;
-
 			var camera = new View( Graphics.CameraPosition / Halo2Mount.WorldScale, Graphics.CameraRotation );
-			if ( _patchyFog is not null && _patchyFogMaterial is not null )
-				_patchyFog.Draw( camera, (float)now, _patchyFogMaterial, behindTransparents: true );
 
-			foreach ( var system in _systems )
-				system.Update( camera, dt, _polyhedra );
-
-			foreach ( var system in _systems )
+			lock ( _lock )
 			{
-				if ( _plateMaterial is not null )
-					system.DrawPlates( _plateMaterial );
-				if ( _flakeMaterial is not null )
-					system.DrawParticles( _flakeMaterial, camera );
-			}
+				if ( _patchyFog is not null && _patchyFogMaterial is not null )
+					_patchyFog.Draw( camera, (float)now, _patchyFogMaterial, behindTransparents: true );
 
-			if ( _patchyFog is not null && _patchyFogMaterial is not null )
-				_patchyFog.Draw( camera, (float)now, _patchyFogMaterial, behindTransparents: false );
+				if ( _definitions.Count > 0 )
+				{
+					var state = _views.Get( camera.Position, camera.Forward, Graphics.Viewport.Size, out var stepNow );
+					if ( stepNow )
+					{
+						var dt = state.LastTime < 0 ? 0 : (float)Math.Clamp( now - state.LastTime, 0, 0.1 );
+						state.LastTime = now;
+						for ( var i = 0; i < state.Systems.Length; i++ )
+							state.Systems[i].Update( camera, dt, _polyhedra );
+					}
+
+					for ( var i = 0; i < state.Systems.Length; i++ )
+					{
+						if ( _plateMaterial is not null )
+							state.Systems[i].DrawPlates( _plateMaterial );
+						if ( _flakeMaterial is not null )
+							state.Systems[i].DrawParticles( _flakeMaterial, camera );
+					}
+				}
+
+				if ( _patchyFog is not null && _patchyFogMaterial is not null )
+					_patchyFog.Draw( camera, (float)now, _patchyFogMaterial, behindTransparents: false );
+			}
 		}
 		catch ( Exception e )
 		{
@@ -171,10 +247,12 @@ sealed class Weather
 	/// </summary>
 	sealed class WeatherSystem
 	{
+		static readonly string[] UvAttributes = ["HaloWeatherUv0", "HaloWeatherUv1", "HaloWeatherUv2"];
+
 		readonly WeatherTag _tag;
 		readonly Random _random = new();
-		readonly List<Particles> _particles;
-		readonly List<PlateState> _plates;
+		readonly Particles[] _particles;
+		readonly PlateState[] _plates;
 
 		// The wind: the primary strength's random walk (0-1) and the gusts' (direction a, b in -1..1, strength c 0-1).
 		float _strength;
@@ -182,12 +260,16 @@ sealed class Weather
 		Vector3 _wind;
 		float _turbulenceStep;
 
-		public WeatherSystem( WeatherTag tag )
+		public WeatherSystem( SystemDefinition definition )
 		{
-			_tag = tag;
+			_tag = definition.Tag;
 			_strength = (float)_random.NextDouble();
-			_particles = tag.ParticleSystems.Select( p => new Particles( p ) ).ToList();
-			_plates = tag.Plates.Select( p => new PlateState( p, _random ) ).ToList();
+			_particles = new Particles[_tag.ParticleSystems.Count];
+			for ( var i = 0; i < _particles.Length; i++ )
+				_particles[i] = new Particles( _tag.ParticleSystems[i], definition.ParticleSprites[i] );
+			_plates = new PlateState[_tag.Plates.Count];
+			for ( var i = 0; i < _plates.Length; i++ )
+				_plates[i] = new PlateState( _tag.Plates[i], definition.PlateTextures[i], _random );
 		}
 
 		float Rand() => (float)_random.NextDouble();
@@ -247,7 +329,7 @@ sealed class Weather
 		sealed class PlateState
 		{
 			public readonly WeatherTag.Plate Plate;
-			public readonly Texture[] Textures = new Texture[3];
+			public readonly Texture[] Textures;
 			public readonly float[] Depths = new float[3];
 			public readonly Vector2[] Offsets = new Vector2[3];
 			readonly Vector3[] _velocity = new Vector3[3];
@@ -256,16 +338,15 @@ sealed class Weather
 			readonly Vector3[] _centre = new Vector3[3];
 			bool _started;
 
-			public PlateState( WeatherTag.Plate plate, Random random )
+			public PlateState( WeatherTag.Plate plate, Texture[] textures, Random random )
 			{
 				Plate = plate;
+				Textures = textures;
 				for ( var i = 0; i < 3; i++ )
 				{
 					_velocity[i] = plate.MoveSpeeds[i];
 					_maximumSpeed[i] = _velocity[i].Length;
 					_turbulence[i] = new Vector3( 2 * random.NextSingle() - 1, 2 * random.NextSingle() - 1, 2 * random.NextSingle() - 1 );
-					if ( plate.Textures[i] is { } bitmap )
-						Textures[i] = Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( bitmap.Path, 0 )}.vtex" );
 				}
 			}
 
@@ -306,12 +387,14 @@ sealed class Weather
 			readonly Texture _sprite;
 			readonly Vector3[] _position, _velocity, _turbulence;
 			readonly float[] _mass, _size, _age, _alpha;
+			readonly List<WeatherPolyhedron> _near = new();
 			readonly int _count;
 			bool _started;
 
-			public Particles( WeatherTag.ParticleSystem system )
+			public Particles( WeatherTag.ParticleSystem system, Texture sprite )
 			{
 				_system = system;
+				_sprite = sprite;
 				_count = Math.Clamp( system.Count, 0, MaxParticles );
 				_position = new Vector3[_count];
 				_velocity = new Vector3[_count];
@@ -320,8 +403,6 @@ sealed class Weather
 				_size = new float[_count];
 				_age = new float[_count];
 				_alpha = new float[_count];
-				if ( system.Sprite is { } bitmap )
-					_sprite = Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( bitmap.Path, 0 )}.vtex" );
 			}
 
 			Vector3 Box => new( Positive( _system.BoxSize.X ), Positive( _system.BoxSize.Y ), Positive( _system.BoxSize.Z ) );
@@ -362,7 +443,14 @@ sealed class Weather
 
 				// Polyhedra near enough to matter this frame.
 				var reach = MathF.Max( box.x, MathF.Max( box.y, box.z ) );
-				var near = polyhedra.Where( p => ((Vector3)p.Center - camera.Position).Length < p.Radius + reach ).ToList();
+				_near.Clear();
+				for ( var i = 0; i < polyhedra.Count; i++ )
+				{
+					var polyhedron = polyhedra[i];
+					var limit = polyhedron.Radius + reach;
+					if ( ((Vector3)polyhedron.Center - camera.Position).LengthSquared < limit * limit )
+						_near.Add( polyhedron );
+				}
 
 				var live = 0;
 				var gravity = new Vector3( 0, 0, s._tag.Gravity );
@@ -403,7 +491,7 @@ sealed class Weather
 					var r2 = w * w + h * h + d * d;
 					_alpha[i] = r2 < 0.04f ? r2 / 0.04f : 1;
 
-					if ( Killed( _position[i], camera.Position, near ) )
+					if ( Killed( _position[i], camera.Position, _near ) )
 						_age[i] = -1;
 					else
 						live++;
@@ -424,14 +512,17 @@ sealed class Weather
 				if ( _system.ExclusionRadius > 0 && (position - camera).Length < _system.ExclusionRadius )
 					return true;
 
-				foreach ( var polyhedron in near )
+				for ( var i = 0; i < near.Count; i++ )
 				{
+					var polyhedron = near[i];
 					if ( (position - (Vector3)polyhedron.Center).LengthSquared >= polyhedron.Radius * polyhedron.Radius )
 						continue;
 
 					var inside = true;
-					foreach ( var (normal, distance) in polyhedron.Planes )
+					var planes = polyhedron.Planes;
+					for ( var j = 0; j < planes.Count; j++ )
 					{
+						var (normal, distance) = planes[j];
 						if ( Vector3.Dot( (Vector3)normal, position ) - distance > 1e-4f )
 						{
 							inside = false;
@@ -499,7 +590,7 @@ sealed class Weather
 					// when the plate scales automatically (the shader multiplies by 2 tan(vfov/2)).
 					var scale = p.TextureScales[i];
 					var auto = (p.Flags & 4) != 0;
-					a.Set( $"HaloWeatherUv{i}", new Vector4( scale, auto ? plate.Depths[i] : 0, plate.Offsets[i].x * scale, plate.Offsets[i].y * scale ) );
+					a.Set( UvAttributes[i], new Vector4( scale, auto ? plate.Depths[i] : 0, plate.Offsets[i].x * scale, plate.Offsets[i].y * scale ) );
 				}
 
 				var tint = (Vector3)p.Tints[0];
