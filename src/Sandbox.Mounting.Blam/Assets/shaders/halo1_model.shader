@@ -227,6 +227,7 @@ PS
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sVolumeClamp < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); AddressW( CLAMP ); >;
 
 	CreateInputTexture2D( BaseMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	CreateInputTexture2D( DetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
@@ -301,6 +302,8 @@ PS
 	Texture2D g_tHaloLightVolume1 < Channel( RGBA, Box( HaloLightVolume1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tHaloLightVolume2 < Channel( RGBA, Box( HaloLightVolume2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tHaloLightVolume3 < Channel( RGBA, Box( HaloLightVolume3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	// Bindless Texture3D indices for the four light volume channels under Borealis; negative falls back to the 2D slice atlases.
+	float4 g_vHaloLightVolume3D < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
 	float3 g_vHaloLightVolumeMin < Default3( 0.0, 0.0, 0.0 ); >;
 	float3 g_vHaloLightVolumeCell < Default3( 1.0, 1.0, 1.0 ); >;
 	float4 g_vHaloLightVolumeSize < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
@@ -487,16 +490,29 @@ PS
 	// between the lit cells around it. False where none of them is lit.
 	bool SampleLightVolume( float3 positionWs, out float3 ambient, out float3 light0, out float3 toLight0, out float3 light1, out float3 toLight1, out float3 reflectionTint )
 	{
-		float3 cell = ( positionWs - g_vHaloLightVolumeMin ) / g_vHaloLightVolumeCell - 0.5;
-		float z = clamp( cell.z, 0, g_vHaloLightVolumeSize.z - 1 );
-		float z0 = floor( z );
-		float z1 = min( z0 + 1, g_vHaloLightVolumeSize.z - 1 );
-		float fz = z - z0;
+		float4 main, direction, bounce, reflection;
+		if ( g_vHaloLightVolume3D.x >= 0 )
+		{
+			// Hardware trilinear clamp matches cell centers at (x + 0.5, y + 0.5, z + 0.5) and half-texel edges.
+			float3 uvw = ( positionWs - g_vHaloLightVolumeMin ) / ( g_vHaloLightVolumeCell * g_vHaloLightVolumeSize.xyz );
+			main = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.x ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+			direction = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.y ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+			bounce = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.z ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+			reflection = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.w ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+		}
+		else
+		{
+			float3 cell = ( positionWs - g_vHaloLightVolumeMin ) / g_vHaloLightVolumeCell - 0.5;
+			float z = clamp( cell.z, 0, g_vHaloLightVolumeSize.z - 1 );
+			float z0 = floor( z );
+			float z1 = min( z0 + 1, g_vHaloLightVolumeSize.z - 1 );
+			float fz = z - z0;
 
-		float4 main = LightVolume( g_tHaloLightVolume0, cell, z0, z1, fz );
-		float4 direction = LightVolume( g_tHaloLightVolume1, cell, z0, z1, fz );
-		float4 bounce = LightVolume( g_tHaloLightVolume2, cell, z0, z1, fz );
-		float4 reflection = LightVolume( g_tHaloLightVolume3, cell, z0, z1, fz );
+			main = LightVolume( g_tHaloLightVolume0, cell, z0, z1, fz );
+			direction = LightVolume( g_tHaloLightVolume1, cell, z0, z1, fz );
+			bounce = LightVolume( g_tHaloLightVolume2, cell, z0, z1, fz );
+			reflection = LightVolume( g_tHaloLightVolume3, cell, z0, z1, fz );
+		}
 
 		// Everything is premultiplied by how lit the cells are, so dividing by it leaves the
 		// average of the lit ones.
