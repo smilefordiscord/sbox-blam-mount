@@ -214,15 +214,17 @@ static class ObjectLightingTable
 			Set( material );
 	}
 
+	// SetParam: halo2_opaque's go into its parameter texture, one upload per material.
 	static void Set( Material material )
 	{
 		var fallback = ObjectLight.Default;
-		material.Set( "g_tObjectTable", _texture ?? MaterialTextures.Transparent );
-		material.Set( "g_flObjectCount", _texture is null ? 0f : _count );
-		material.Set( "g_vFallbackAmbient", (Vector3)fallback.Ambient );
-		material.Set( "g_vFallbackDirect", (Vector3)fallback.Direct );
-		material.Set( "g_vFallbackToDirect", (Vector3)fallback.ToDirect );
-		material.Set( "g_vFallbackIndirect", (Vector3)fallback.Indirect );
-		material.Set( "g_vFallbackToIndirect", (Vector3)fallback.ToIndirect );
+		using var batch = material.BatchParams();
+		material.SetParam( "g_tObjectTable", _texture ?? MaterialTextures.Transparent );
+		material.SetParam( "g_flObjectCount", _texture is null ? 0f : _count );
+		material.SetParam( "g_vFallbackAmbient", (Vector3)fallback.Ambient );
+		material.SetParam( "g_vFallbackDirect", (Vector3)fallback.Direct );
+		material.SetParam( "g_vFallbackToDirect", (Vector3)fallback.ToDirect );
+		material.SetParam( "g_vFallbackIndirect", (Vector3)fallback.Indirect );
+		material.SetParam( "g_vFallbackToIndirect", (Vector3)fallback.ToIndirect );
 	}
 }

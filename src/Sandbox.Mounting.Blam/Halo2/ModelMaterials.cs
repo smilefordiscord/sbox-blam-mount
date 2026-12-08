@@ -49,13 +49,13 @@ static class ModelMaterials
 
 		// MCC draws the camouflage over the surface's overlay (the chief's emblem) by the camouflage: it fades with it.
 		if ( camouflaged && TransparentMaterial.IsOverlay( shader ) )
-			material?.Set( "g_flCamoFade", 2f );
+			material?.SetParam( "g_flCamoFade", 2f );
 
 		// MCC's atmospheric fog leaves the sky alone. Its layers add to each other, which the frame buffer copy a
 		// gamma space add reads doesn't hold, and they render into the water's reflection cube.
 		if ( lighting == ModelLighting.Unlit )
 		{
-			material?.Set( "g_flHaloSky", 1f );
+			material?.SetParam( "g_flHaloSky", 1f );
 			material?.SetFeature( "F_GAMMA_ADD", 0 );
 		}
 

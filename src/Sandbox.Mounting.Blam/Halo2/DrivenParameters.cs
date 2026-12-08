@@ -63,12 +63,14 @@ static class DrivenParameters
 	}
 
 	// Hands a material its entries: g_vDriven<i> = (slot, kind, target, 0), -1 for none, g_vDrivenFrame<i> a frame entry's image count and image at rest, and their tables as the rows of g_tDrivenTable.
+	// SetParam: into the parameter texture of a material that has one (halo2_opaque), else material.Set (halo2_transparent, halo2_plasma).
 	public static void Apply( Material material, IReadOnlyList<(int Slot, int Kind, int Target, Num.Vector4[] Table, Num.Vector4 Frame)> entries )
 	{
+		using var batch = material.BatchParams();
 		for ( var i = 0; i < MaxEntries; i++ )
 		{
-			material.Set( $"g_vDriven{i}", i < entries.Count ? new Vector4( entries[i].Slot, entries[i].Kind, entries[i].Target, 0 ) : new Vector4( -1, 0, 0, 0 ) );
-			material.Set( $"g_vDrivenFrame{i}", i < entries.Count ? (Vector4)entries[i].Frame : new Vector4( 1, 0, 0, 0 ) );
+			material.SetParam( $"g_vDriven{i}", i < entries.Count ? new Vector4( entries[i].Slot, entries[i].Kind, entries[i].Target, 0 ) : new Vector4( -1, 0, 0, 0 ) );
+			material.SetParam( $"g_vDrivenFrame{i}", i < entries.Count ? (Vector4)entries[i].Frame : new Vector4( 1, 0, 0, 0 ) );
 		}
 
 		if ( entries.Count == 0 )
@@ -85,7 +87,7 @@ static class DrivenParameters
 			}
 		}
 
-		material.Set( "g_tDrivenTable", Texture.Create( Samples, MaxEntries, ImageFormat.RGBA32323232F )
+		material.SetParam( "g_tDrivenTable", Texture.Create( Samples, MaxEntries, ImageFormat.RGBA32323232F )
 			.WithData( new ReadOnlySpan<float>( data ) )
 			.Finish() );
 	}

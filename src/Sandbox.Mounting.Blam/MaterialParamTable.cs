@@ -41,6 +41,9 @@ sealed class MaterialParamTable
 
 	public string IndexParameter { get; }
 
+	// Debug builds log a name the shared SetParam sends past a block of this table to material.Set (a typo, or a constant missing from the layout), for tables whose materials should have no other constants.
+	public bool Strict { get; init; }
+
 	public MaterialParamTable( string shaderResource, string paramMacro, string textureMacro, string indexParameter )
 	{
 		_shaderResource = shaderResource;
@@ -336,7 +339,22 @@ sealed class MaterialParamTable
 // Halo3MaterialParams has its own SetParam that wins inside Sandbox.Mounting.Blam.Halo3 and makes Halo 3's blocks on first write.
 static class MaterialParams
 {
-	static MaterialParamTable TableFor( Material material, string name ) => MaterialParamTable.Of( material ) is { } table && table.Holds( name ) ? table : null;
+	static MaterialParamTable TableFor( Material material, string name )
+	{
+		if ( MaterialParamTable.Of( material ) is not { } table )
+			return null;
+		if ( table.Holds( name ) )
+			return table;
+#if DEBUG
+		if ( table.Strict && Missing.TryAdd( name, 0 ) )
+			Log.Warning( $"{name} isn't in {material.Name}'s parameter texture layout: it goes to material.Set, which its shader doesn't read" );
+#endif
+		return null;
+	}
+
+#if DEBUG
+	static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Missing = new( StringComparer.Ordinal );
+#endif
 
 	public static void SetParam( this Material material, string name, float value )
 	{
