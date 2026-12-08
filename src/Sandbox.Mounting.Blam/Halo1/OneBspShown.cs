@@ -1,5 +1,4 @@
 using Sandbox.Internal;
-using System.Runtime.CompilerServices;
 
 namespace Sandbox.Mounting.Blam.Halo1;
 
@@ -30,7 +29,6 @@ sealed class OneBspShown : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_probe.Flags.IsTranslucent = true;
 		_probe.Flags.CastShadows = false;
 		_probe.Bounds = new BBox( new Vector3( -1e7f ), new Vector3( 1e7f ) );
-		SourceVisibility.KeepDrawn( _probe );
 	}
 
 	protected override void OnDisabled()
@@ -38,7 +36,6 @@ sealed class OneBspShown : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_probe?.Delete();
 		_probe = null;
 		Show( -1, again: true );
-		Shown.Remove( Scene );
 	}
 
 	// IPreRenderSubscriber is what gets OnPreRender called for a mount component (see MirrorReflections).
@@ -86,7 +83,6 @@ sealed class OneBspShown : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		if ( bsp == _shown && !again )
 			return;
 		_shown = bsp;
-		Shown.AddOrUpdate( Scene, bsp );
 
 		foreach ( var renderer in _hidden )
 		{
@@ -157,9 +153,4 @@ sealed class OneBspShown : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		}
 		return null;
 	}
-
-	// The BSP each scene draws alone, -1 for all; the world visibility loader follows it.
-	public static readonly ConditionalWeakTable<Scene, object> Shown = new();
-
-	public static int ShownIn( Scene scene ) => Shown.TryGetValue( scene, out var bsp ) && bsp is int index ? index : -1;
 }

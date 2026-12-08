@@ -4,18 +4,16 @@ using Sandbox.Internal;
 
 namespace Sandbox.Mounting.Blam;
 
-// Gives mounted levels Source 2's own visibility: a map holding only a world_visibility.vvis built from Halo's clusters is loaded into the scene's world, and the engine culls everything by it as it does in a compiled Hammer map.
+// Gives mounted levels Source 2's network visibility: a map holding only a world_visibility.vvis built from Halo's clusters goes on a MapInstance, so a host sends each client only the networked objects its view can reach, as in a compiled Hammer map.
 // The maps are written once per level under mounts/blam/Assets/maps/halo/, which the engine searches like any assets folder.
 static class SourceVisibility
 {
 	// Bumped whenever what the maps hold changes, so old ones are built again.
-	const int Version = 4;
+	const int Version = 5;
 
-	// The object a scene's maps are listed under; its children are named after the maps, tagged with what each is for.
+	// The object a scene's map is named under (as its child's name).
 	public const string MarkerName = "halo world visibility";
 	public const string MarkerTag = "halo_world_visibility";
-	public const string AllTag = "halo_pvs_all";
-	public static string BspTag( int bsp ) => $"halo_pvs_bsp_{bsp}";
 
 	static string Folder
 	{
@@ -26,15 +24,9 @@ static class SourceVisibility
 		}
 	}
 
-	// Borealis (s&box's renderer since December 2026) reads a map's visibility only for network culling, not to draw, so there it isn't built.
-	static bool Wanted => !Borealis.Active;
-
-	// The map path (maps/halo/<name>.vpk) of a level's visibility, building it first if this version of it isn't on disk yet; null if it can't be built or isn't wanted.
+	// The map path (maps/halo/<name>.vpk) of a level's visibility, building it first if this version of it isn't on disk yet; null if it can't be built.
 	public static string Package( string name, string identity, Func<(byte[] Visibility, string Stats)> build, Sandbox.Diagnostics.Logger logger )
 	{
-		if ( !Wanted )
-			return null;
-
 		var hash = Convert.ToHexString( System.Security.Cryptography.SHA1.HashData( System.Text.Encoding.UTF8.GetBytes( $"{Version}|{identity}" ) ) )[..8].ToLowerInvariant();
 		var file = $"{name}_{hash}";
 		var mapPath = $"maps/halo/{file}.vpk";
@@ -55,10 +47,12 @@ static class SourceVisibility
 			File.Move( temporary, path, true );
 			logger.Info( $"{name}: built Source visibility in {watch.ElapsedMilliseconds} ms ({stats})" );
 
-			// Older versions of this level's map; one still open in a running scene stays until next time.
+			// Older versions of this level's map, and the per-BSP maps CE levels had before; one still open in a running scene stays until next time.
 			foreach ( var old in System.IO.Directory.GetFiles( Folder, $"{name}_*.vpk" ) )
 			{
-				if ( !string.Equals( old, path, StringComparison.OrdinalIgnoreCase ) && Path.GetFileNameWithoutExtension( old ).Length == file.Length )
+				var oldName = Path.GetFileNameWithoutExtension( old );
+				var sameLevel = oldName.Length == file.Length || oldName.StartsWith( $"{name}_bsp", StringComparison.OrdinalIgnoreCase );
+				if ( sameLevel && !string.Equals( old, path, StringComparison.OrdinalIgnoreCase ) )
 				{
 					try { File.Delete( old ); } catch ( IOException ) { } catch ( UnauthorizedAccessException ) { }
 				}
@@ -72,46 +66,17 @@ static class SourceVisibility
 		}
 	}
 
-	// Lists a scene's visibility maps for the component that loads them: one for the whole level, and one per BSP for when a game shows only that one.
-	public static void AddMarker( string all, IReadOnlyList<(int Bsp, string MapPath)> bsps )
+	// Names a scene's visibility map for the component that hands it to the engine; the whole level's, since every client sees from somewhere else.
+	public static void AddMarker( string mapPath )
 	{
-		if ( all is null )
+		if ( mapPath is null )
 			return;
 
 		var marker = new GameObject( true, MarkerName );
 		marker.Tags.Add( MarkerTag );
-		new GameObject( marker, true, all ).Tags.Add( AllTag );
-		foreach ( var (bsp, mapPath) in bsps )
-		{
-			if ( mapPath is not null )
-				new GameObject( marker, true, mapPath ).Tags.Add( BspTag( bsp ) );
-		}
+		new GameObject( marker, true, mapPath );
 		Watch();
 	}
-
-	static readonly MethodInfo SetFlagMethod = typeof( SceneObject.SceneObjectFlagAccessor ).GetMethod( "SetFlag", BindingFlags.NonPublic | BindingFlags.Instance );
-	static readonly object NoPvsCulling = SetFlagMethod?.GetParameters()[0].ParameterType is { } flagType ? Enum.ToObject( flagType, 0x0000080000000000UL ) : null;
-
-	// Keeps a scene object drawn wherever the camera is: what's placed relative to the camera for sorting (fog, weather, frame grabs) would otherwise be culled with whatever cluster it ends up in.
-	public static void KeepDrawn( SceneObject sceneObject )
-	{
-		if ( sceneObject is null || !sceneObject.IsValid() || SetFlagMethod is null || NoPvsCulling is null )
-			return;
-		if ( KeptObjects.TryGetValue( sceneObject, out _ ) )
-			return;
-
-		SetFlagMethod.Invoke( sceneObject.Flags, [NoPvsCulling, true] );
-		KeptObjects.AddOrUpdate( sceneObject, KeptObjects );
-	}
-
-	// KeepDrawn, handing the object back (for bounds set relative to the camera).
-	public static T Kept<T>( T sceneObject ) where T : SceneObject
-	{
-		KeepDrawn( sceneObject );
-		return sceneObject;
-	}
-
-	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SceneObject, object> KeptObjects = new();
 
 	// Watching for scenes with a marker and no loader yet (see ClusterVisibility).
 
@@ -121,19 +86,10 @@ static class SourceVisibility
 	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
 	const string LoaderName = "halo world visibility map";
 
-	public static void Watch()
+	static void Watch()
 	{
 		lock ( WatchLock )
 			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
 	}
 
 	static void QueueScan()
@@ -151,7 +107,8 @@ static class SourceVisibility
 			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
 			foreach ( var scene in scenes )
 			{
-				if ( !scene.IsValid() || scene.Children.Any( g => g.Name == LoaderName ) || !scene.FindAllWithTag( MarkerTag ).Any() )
+				// Editor scenes never network.
+				if ( !scene.IsValid() || scene.IsEditor || scene.Children.Any( g => g.Name == LoaderName ) || !scene.FindAllWithTag( MarkerTag ).Any() )
 					continue;
 
 				using ( scene.Push() )
@@ -170,15 +127,19 @@ static class SourceVisibility
 		}
 		catch ( Exception e )
 		{
-			Sandbox.Internal.GlobalGameNamespace.Log.Warning( e, $"Couldn't add Halo world visibility: {e.Message}" );
+			GlobalGameNamespace.Log.Warning( e, $"Couldn't add Halo world visibility: {e.Message}" );
 		}
 	}
 }
 
-// Loads the visibility map a scene's marker lists into its world: the shown BSP's when a game shows just one, else the whole level's. Deleting it with the scene, while the world still stands.
-sealed class VisibilityMapLoader : Component, Component.ExecuteInEditor, IPreRenderSubscriber
+// Puts the visibility map a scene's marker names on a MapInstance, the only place s&box's network culling (Scene.IsBBoxVisibleToConnection) reads map visibility from; gone with the marker.
+sealed class VisibilityMapLoader : Component, IPreRenderSubscriber, IUpdateSubscriber
 {
-	SceneMap _map;
+	// MapInstance only loads a map itself together with its physics and map scene, which these maps don't have (a warning each), so the map is handed to it as the engine's own MapVisibilityTests do.
+	static readonly FieldInfo LoadedMapField = typeof( MapInstance ).GetField( "loadedMap", BindingFlags.NonPublic | BindingFlags.Instance );
+	static readonly PropertyInfo VisibilityProperty = typeof( SceneMap ).GetProperty( "Visibility", BindingFlags.NonPublic | BindingFlags.Instance );
+
+	MapInstance _instance;
 	string _loaded;
 	RealTimeSince _checked;
 
@@ -187,80 +148,78 @@ sealed class VisibilityMapLoader : Component, Component.ExecuteInEditor, IPreRen
 		_checked = 1;
 	}
 
-	// IPreRenderSubscriber is what gets OnPreRender called for a mount component (see MirrorReflections).
-	protected override void OnPreRender()
+	// IUpdateSubscriber and IPreRenderSubscriber are what get these called for a mount component; a dedicated server never renders.
+	protected override void OnUpdate() => Refresh();
+
+	protected override void OnPreRender() => Refresh();
+
+	protected override void OnDisabled()
+	{
+		Attach( null );
+		_loaded = null;
+	}
+
+	void Refresh()
 	{
 		if ( _checked < 0.5f )
 			return;
 		_checked = 0;
 
-		var wanted = Wanted();
+		var wanted = Scene.FindAllWithTag( SourceVisibility.MarkerTag ).FirstOrDefault( go => go.Name == SourceVisibility.MarkerName )?.Children.FirstOrDefault()?.Name;
 		if ( wanted == _loaded )
 			return;
 
-		var previous = _map;
-		_map = null;
 		_loaded = wanted;
-		if ( wanted is not null )
-		{
-			// Added before the old one goes, so the world never draws a frame without visibility.
-			var map = new SceneMap( Scene.SceneWorld, wanted );
-			if ( map.IsValid )
-				_map = map;
-			else
-				Sandbox.Internal.GlobalGameNamespace.Log.Warning( $"Couldn't load the level's visibility {wanted}" );
-		}
-		previous?.Delete();
+		Attach( wanted );
 	}
 
-	protected override void OnDisabled()
+	void Attach( string mapPath )
 	{
-		_map?.Delete();
-		_map = null;
-		_loaded = null;
-	}
+		// Unloading the old instance deletes its map.
+		if ( _instance.IsValid() )
+			_instance.Destroy();
+		_instance = null;
+		if ( mapPath is null )
+			return;
 
-	string Wanted()
-	{
-		var marker = Scene.FindAllWithTag( SourceVisibility.MarkerTag ).FirstOrDefault( go => go.Name == SourceVisibility.MarkerName );
-		if ( marker is null )
-			return null;
-
-		string all = null;
-		string only = null;
-		var shown = 0;
-		foreach ( var child in marker.Children )
+		var log = GlobalGameNamespace.Log;
+		SceneMap map = null;
+		if ( LoadedMapField is not null )
 		{
-			if ( child.Tags.Has( SourceVisibility.AllTag ) )
+			map = new SceneMap( Scene.SceneWorld, mapPath );
+			if ( !map.IsValid )
 			{
-				all = child.Name;
-				continue;
-			}
-
-			var bspTag = child.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( "halo_pvs_bsp_" ) );
-			if ( bspTag is null )
-				continue;
-
-			// A BSP is shown while any object tagged with it is.
-			var levelTag = "bsp_" + bspTag["halo_pvs_bsp_".Length..];
-			if ( Scene.FindAllWithTag( levelTag ).Any( go => go.Active ) )
-			{
-				shown++;
-				only = child.Name;
+				log.Warning( $"Couldn't load the level's visibility {mapPath}" );
+				return;
 			}
 		}
 
-		if ( shown == 1 )
-			return only;
-
-		// A mount drawing one of the shown BSPs itself (Halo1.OneBspShown) gets that BSP's map.
-		var drawn = Halo1.OneBspShown.ShownIn( Scene );
-		if ( drawn >= 0 )
+		_instance = GameObject.Components.Create<MapInstance>( false );
+		_instance.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
+		if ( map is null )
 		{
-			var tag = SourceVisibility.BspTag( drawn );
-			if ( marker.Children.FirstOrDefault( c => c.Tags.Has( tag ) ) is { } child )
-				return child.Name;
+			// The engine changed: let MapInstance load it the long way.
+			_instance.MapName = mapPath;
+			_instance.Enabled = true;
+			log.Info( $"Halo network visibility: {mapPath} (loading through MapInstance)" );
+			return;
 		}
-		return all;
+
+		LoadedMapField.SetValue( _instance, map );
+		_instance.Enabled = true;
+
+		// What the engine read, so the log shows it took the map; four of its clusters are its own (everywhere, outside, sky, sun).
+		var clusters = "?";
+		try
+		{
+			if ( VisibilityProperty?.GetValue( map ) is { } visibility && visibility.GetType().GetProperty( "ClusterCount" )?.GetValue( visibility ) is int count )
+				clusters = (count - 4).ToString();
+			else if ( VisibilityProperty is not null )
+				clusters = "no";
+		}
+		catch ( TargetInvocationException )
+		{
+		}
+		log.Info( $"Halo network visibility: {mapPath}, {clusters} clusters" );
 	}
 }

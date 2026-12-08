@@ -187,7 +187,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 
 		try
 		{
-			SourceVisibility.AddMarker( visibility.GetAwaiter().GetResult(), [] );
+			SourceVisibility.AddMarker( visibility.GetAwaiter().GetResult() );
 		}
 		catch ( Exception e )
 		{

@@ -102,7 +102,7 @@ sealed class Halo3Weather
 	// Keeps the object's bounds around the camera, so it is never culled and sorts nearest (drawn last); everywhere until a view has drawn it.
 	public void KeepAround( SceneWorld world, Vector3? camera )
 	{
-		var o = SourceVisibility.Kept( ObjectIn( world ) );
+		var o = ObjectIn( world );
 		o.Bounds = (LastCamera ?? camera) is { } eye
 			? BBox.FromPositionAndSize( eye, 4 * MaximumBox * Halo3Mount.WorldScale )
 			: BBox.FromPositionAndSize( Vector3.Zero, 1e7f );

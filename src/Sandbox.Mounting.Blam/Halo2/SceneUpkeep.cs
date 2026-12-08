@@ -426,17 +426,17 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 			foreach ( var go in Scene.FindAllWithTag( WaterTag ) )
 			{
 				if ( go.GetComponent<ModelRenderer>()?.SceneObject is { } sceneObject )
-					SourceVisibility.Kept( sceneObject ).Bounds = Ahead( water );
+					sceneObject.Bounds = Ahead( water );
 			}
 		}
 
 		// The weather right after the water, before every other transparent thing.
 		if ( SceneWeather() is { } weather )
-			SourceVisibility.Kept( weather.ObjectIn( Scene.SceneWorld ) ).Bounds = Ahead( water * WeatherSortFraction );
+			weather.ObjectIn( Scene.SceneWorld ).Bounds = Ahead( water * WeatherSortFraction );
 
 		// Then the frame camouflaged objects refract, which so holds the sky, the water and the weather. Borealis gives them its own copy, taken just before the first of them.
 		if ( !Borealis.Active )
-			SourceVisibility.Kept( _camoFrame.ObjectIn( Scene.SceneWorld ) ).Bounds = Ahead( water * CamoFrameSortFraction );
+			_camoFrame.ObjectIn( Scene.SceneWorld ).Bounds = Ahead( water * CamoFrameSortFraction );
 
 		// The layers write gamma space colours between the old renderer's conversions (the list's set their own, AddSkySteps); in Borealis's opaque pass nothing converts them, so they write linear ones.
 		var skyGamma = !Borealis.Active && _skyGamma.Works ? 1f : 0f;
@@ -457,7 +457,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 				if ( !listed )
 				{
 					sceneObject.Attributes.Set( SkyGamma.LayerAttribute, skyGamma );
-					SourceVisibility.Kept( sceneObject ).Bounds = Ahead( distance );
+					sceneObject.Bounds = Ahead( distance );
 					KeepFromOcclusionCulling( sceneObject );
 				}
 			}
@@ -467,8 +467,8 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		if ( anySkyLayer && !Borealis.Active )
 		{
 			var (toGamma, toLinear) = _skyGamma.ObjectsIn( Scene.SceneWorld );
-			SourceVisibility.Kept( toGamma ).Bounds = Ahead( sky * 1.01f );
-			SourceVisibility.Kept( toLinear ).Bounds = Ahead( lastSkyLayer - (lastSkyLayer - water) * 0.1f );
+			toGamma.Bounds = Ahead( sky * 1.01f );
+			toLinear.Bounds = Ahead( lastSkyLayer - (lastSkyLayer - water) * 0.1f );
 		}
 
 		// Decals between the sky's last layer and the water: Halo draws them over the opaque level, before the sky, the
@@ -480,7 +480,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 			foreach ( var go in Scene.FindAllWithTag( DecalTag ) )
 			{
 				if ( go.GetComponent<ModelRenderer>()?.SceneObject is { } sceneObject )
-					SourceVisibility.Kept( sceneObject ).Bounds = Ahead( decals );
+					sceneObject.Bounds = Ahead( decals );
 			}
 		}
 
@@ -490,7 +490,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 			for ( var layer = 0; layer < Halo2ParticleWorld.DecalLayers; layer++ )
 			{
 				if ( particles.DecalLayerObject( layer ) is { } sceneObject )
-					SourceVisibility.Kept( sceneObject ).Bounds = Ahead( decals - (decals - water) * (layer + 1) / (Halo2ParticleWorld.DecalLayers + 1) );
+					sceneObject.Bounds = Ahead( decals - (decals - water) * (layer + 1) / (Halo2ParticleWorld.DecalLayers + 1) );
 			}
 		}
 	}

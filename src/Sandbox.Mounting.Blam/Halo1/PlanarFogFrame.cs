@@ -172,7 +172,6 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 
 			fogged = true;
 			sceneObject.Bounds = Ahead( camera.ZFar * FogSortFraction );
-			SourceVisibility.KeepDrawn( sceneObject );
 			_planeGrab.Apply( sceneObject, HasPlaneFrameAttribute );
 		}
 
@@ -193,10 +192,7 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 			if ( camera is null || !details.IsValid() || details.SceneObject is not { } sceneObject )
 				Restore( details );
 			else
-			{
 				sceneObject.Bounds = Ahead( camera.ZNear * DetailSortNear );
-				SourceVisibility.KeepDrawn( sceneObject );
-			}
 		}
 
 		var screened = false;
@@ -210,7 +206,6 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 
 			screened = true;
 			sceneObject.Bounds = Ahead( camera.ZNear * ScreenSortNear );
-			SourceVisibility.KeepDrawn( sceneObject );
 			_screenGrab.Apply( sceneObject, HasFrameAttribute );
 		}
 
@@ -227,7 +222,6 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 
 			raining = true;
 			sceneObject.Bounds = Ahead( camera.ZNear * WeatherSortNear );
-			SourceVisibility.KeepDrawn( sceneObject );
 			_weatherGrab.Apply( sceneObject, HasWeatherFrameAttribute );
 		}
 
@@ -417,7 +411,6 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 				_object.Flags.IsOpaque = false;
 				_object.Flags.IsTranslucent = true;
 				_object.Flags.CastShadows = false;
-				SourceVisibility.KeepDrawn( _object );
 			}
 
 			_object.RenderingEnabled = true;

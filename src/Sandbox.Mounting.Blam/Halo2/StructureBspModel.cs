@@ -16,7 +16,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </remarks>
 static class StructureBspModel
 {
-	// The BSP as built: its collision, and the models drawing it, one per cluster (with the instances whose centre is in it) and one per instance in no cluster, so the engine's visibility culls them by cluster (see SourceVisibility).
+	// The BSP as built: its collision, and the models drawing it, one per cluster (with the instances whose centre is in it) and one per instance in no cluster, so each is culled on its own.
 	// Under Borealis there are no pieces but aggregates instead, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Halo3/StructureBspBuilder draws Halo 3's level).
 	public sealed record Parts( Model Collision, List<Model> Pieces, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
 

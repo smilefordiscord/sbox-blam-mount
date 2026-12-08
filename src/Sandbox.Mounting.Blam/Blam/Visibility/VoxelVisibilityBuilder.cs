@@ -68,13 +68,16 @@ public sealed class VoxelVisibilityBuilder
 	public int Regions => _regions.Count;
 	public int Masks => _masks.Count;
 
+	// The id a level cluster (1 up) is stored under, past the engine's two reserved ones; 0 stays the catch-all.
+	static int Stored( int id ) => id == 0 ? 0 : id + 1;
+
 	VoxelVisibilityBuilder( IClusterSpace space, float grid )
 	{
 		_space = new Nearest( space );
 		_grid = grid;
 	}
 
-	// Space in no cluster (solid, or outside the level) takes the clusters nearest it, found by growing the box until it reaches some, and isn't split further: geometry there (a backdrop beyond the walkable hull) then draws with its neighbours instead of never, and a camera inside a wall sees what they see.
+	// Space in no cluster (solid, or outside the level) takes the clusters nearest it, found by growing the box until it reaches some, and isn't split further: an object there (past the walkable hull) is then seen with its neighbours instead of never, and a viewer inside a wall sees what they see.
 	sealed class Nearest( IClusterSpace space ) : IClusterSpace
 	{
 		public bool Reach( Vector3 min, Vector3 max, ClusterSet clusters )
@@ -115,25 +118,28 @@ public sealed class VoxelVisibilityBuilder
 		builder._nodes.Add( default );
 		builder.Node( 0, lo, size );
 
-		var total = clusterCount + 1;
-		// The sky and sun clusters come last and count toward the base cluster count; s&box rejects a map whose rows can't hold them.
+		// Clusters 0 (seen from everywhere) and 1 (outside the world) are the engine's own, so the level's are stored from 2 up; the sky and sun clusters come last and count toward the base cluster count, and s&box rejects a map whose rows can't hold them.
+		var total = clusterCount + 2;
 		var rowBytes = (total + 2 + 31) / 32 * 4;
 		var rows = new byte[(total + 2) * rowBytes];
 		void Set( int row, int cluster ) => rows[row * rowBytes + (cluster >> 3)] |= (byte)(1 << (cluster & 7));
 		for ( var c = 0; c < total; c++ )
 		{
 			Set( 0, c );
+			Set( 1, c );
 			Set( total, c ); // sky
 			Set( total + 1, c ); // sun
 		}
-		for ( var c = 1; c < total; c++ )
+		for ( var id = 1; id <= clusterCount; id++ )
 		{
+			var c = Stored( id );
 			Set( c, 0 );
+			Set( c, 1 ); // what leaves the level stays visible
 			Set( c, c );
-			foreach ( var seen in sees( c ) )
+			foreach ( var seen in sees( id ) )
 			{
-				if ( seen > 0 && seen < total )
-					Set( c, seen );
+				if ( seen > 0 && seen <= clusterCount )
+					Set( c, Stored( seen ) );
 			}
 		}
 
@@ -251,7 +257,7 @@ public sealed class VoxelVisibilityBuilder
 		var leaf = ++_leaves;
 		var first = _regions.Count;
 		foreach ( var (cluster, mask) in cells )
-			_regions.Add( (ulong)(uint)(cluster & 0x7FFF) | ((ulong)(uint)(leaf & 0xFFFFFF) << 16) | ((ulong)(uint)Mask( mask ) << 40) );
+			_regions.Add( (ulong)(uint)(Stored( cluster ) & 0x7FFF) | ((ulong)(uint)(leaf & 0xFFFFFF) << 16) | ((ulong)(uint)Mask( mask ) << 40) );
 
 		var clusters = cells.Keys.ToList();
 		var listed = clusters.Count > 0 ? (uint)List( clusters ) : 0xFFFFFFu;
@@ -278,7 +284,7 @@ public sealed class VoxelVisibilityBuilder
 			id = _lists.Count;
 			_lists.Add( (_listed.Count, clusters.Count) );
 			foreach ( var c in clusters )
-				_listed.Add( (ushort)c );
+				_listed.Add( (ushort)Stored( c ) );
 			_listIds[key] = id;
 		}
 		return id;
