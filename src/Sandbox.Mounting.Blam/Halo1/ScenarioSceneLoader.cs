@@ -155,15 +155,14 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			yield return BspModelShare * (i + 1) / bsps.Count;
 		}
 
-		// Source 2 visibility for the level and each BSP, built off the main thread the first time.
+		// Source 2 visibility for the level, built off the main thread the first time.
 		slice.Part = "visibility";
 		var visibility = Task.Run( () => BuildVisibility( cache, bsps, drawings ) );
 		while ( slice.Stepped && !visibility.IsCompleted )
 			yield return BspModelShare;
 		try
 		{
-			var (all, perBsp) = visibility.GetAwaiter().GetResult();
-			SourceVisibility.AddMarker( all, perBsp );
+			SourceVisibility.AddMarker( visibility.GetAwaiter().GetResult() );
 		}
 		catch ( Exception e )
 		{
@@ -488,25 +487,15 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 		}
 	}
 
-	// The level's visibility map and each BSP's (only when there are several), built once per version of the map file.
-	(string All, List<(int Bsp, string MapPath)> PerBsp) BuildVisibility( CacheFile cache, List<(string Name, StructureBspReference Reference, StructureBspTag Bsp)> bsps, List<BspDrawing> drawings )
+	// The level's visibility map, all BSPs in one, built once per version of the map file.
+	string BuildVisibility( CacheFile cache, List<(string Name, StructureBspReference Reference, StructureBspTag Bsp)> bsps, List<BspDrawing> drawings )
 	{
 		var file = new FileInfo( cache.FilePath );
 		var identity = $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{string.Join( ',', bsps.Select( b => b.Reference.Index ) )}";
 		var name = $"{Host.Ident}_{cache.Name.ToLowerInvariant()}";
 		var data = drawings.Select( d => d.View.Data ).ToList();
 
-		var all = SourceVisibility.Package( name, identity, () => (global::Blam.Halo1.WorldVisibility.Build( data, HaloCeMount.WorldScale, out var stats ), stats), Host.Logger );
-		var perBsp = new List<(int, string)>();
-		if ( bsps.Count > 1 )
-		{
-			for ( var i = 0; i < bsps.Count; i++ )
-			{
-				var one = data[i];
-				perBsp.Add( (bsps[i].Reference.Index, SourceVisibility.Package( $"{name}_bsp{bsps[i].Reference.Index}", identity, () => (global::Blam.Halo1.WorldVisibility.Build( [one], HaloCeMount.WorldScale, out var stats ), stats), Host.Logger )) );
-			}
-		}
-		return (all, perBsp);
+		return SourceVisibility.Package( name, identity, () => (global::Blam.Halo1.WorldVisibility.Build( data, HaloCeMount.WorldScale, out var stats ), stats), Host.Logger );
 	}
 
 	static bool IsLit( StructureBspTag bsp ) => bsp.Lightmaps.Any( l => l.BitmapIndex >= 0 );

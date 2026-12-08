@@ -196,14 +196,14 @@ sealed class FlareVisibility
 		if ( Commands is null || (_draws is not null && _draws.Attached) )
 			return;
 
-		SourceVisibility.Kept( _behind.ObjectIn( world ) ).Bounds = InFront( eye, forward, zNear * GrabSortDistance );
+		_behind.ObjectIn( world ).Bounds = InFront( eye, forward, zNear * GrabSortDistance );
 		foreach ( var (renderer, _, _) in _renderers )
 		{
 			if ( !renderer.IsValid() || renderer.SceneObject is not { } sceneObject || renderer.Model is not { } model )
 				continue;
 
 			var bounds = model.Bounds.Transform( renderer.WorldTransform );
-			SourceVisibility.Kept( sceneObject ).Bounds = frustum.IsInside( bounds, true ) ? InFront( eye, forward, zNear * FlareSortDistance ) : bounds;
+			sceneObject.Bounds = frustum.IsInside( bounds, true ) ? InFront( eye, forward, zNear * FlareSortDistance ) : bounds;
 		}
 	}
 

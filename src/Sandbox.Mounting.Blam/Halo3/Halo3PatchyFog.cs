@@ -122,7 +122,7 @@ sealed class Halo3PatchyFog
 			}
 		}
 		var reach = _sortDistance * scale;
-		SourceVisibility.Kept( _object ).Bounds = BBox.FromPositionAndSize( eye + forward * reach, reach * 2 + scale );
+		_object.Bounds = BBox.FromPositionAndSize( eye + forward * reach, reach * 2 + scale );
 		_object.RenderingEnabled = true;
 	}
 

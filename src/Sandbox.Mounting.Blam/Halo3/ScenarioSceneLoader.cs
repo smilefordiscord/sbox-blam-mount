@@ -81,7 +81,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : SceneLoad
 		// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
 		try
 		{
-			SourceVisibility.AddMarker( BuildVisibility( cache ), [] );
+			SourceVisibility.AddMarker( BuildVisibility( cache ) );
 		}
 		catch ( Exception e )
 		{

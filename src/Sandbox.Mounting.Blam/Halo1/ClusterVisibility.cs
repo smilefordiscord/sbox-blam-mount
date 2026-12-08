@@ -184,8 +184,7 @@ sealed class BspSeparateSurfaces( BspDrawing bsp, int firstSurface, int surfaceC
 }
 
 /// <summary>
-/// Draws what Halo's visibility draws of what the engine's own visibility can't cull (see
-/// <see cref="SourceVisibility"/>, which culls the BSP's opaque cluster models and every object):
+/// Draws what Halo's visibility draws of the BSP's translucent surfaces, which are whole-BSP models the engine can't cull by cluster:
 /// the translucent surfaces of the clusters the camera's cluster can see (see <see cref="PortalVisibility"/>).
 /// Which way the camera faces is left to s&amp;box's frustum culling.
 /// </summary>
