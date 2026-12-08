@@ -340,34 +340,41 @@ static class ObjectLightingTable
 			.Finish();
 	}
 
+	// SetParam: into the model and environment materials' parameter textures, one upload per material (map builds and switches only). The values are the same for every material, but as material constants Borealis would load all of them for every pixel; in the parameter texture a pixel loads only what its branch reads.
 	static void Set( Material material )
 	{
-		material.Set( "g_tObjectTable", _texture ?? MaterialTextures.Transparent );
-		material.Set( "g_flObjectCount", _texture is null ? 0f : _count );
-		material.Set( "g_vFallbackAmbient", (Vector3)_fallback.Ambient );
-		material.Set( "g_vFallbackLight0", (Vector3)_fallback.Light0 );
-		material.Set( "g_vFallbackToLight0", (Vector3)_fallback.ToLight0 );
-		material.Set( "g_vFallbackLight1", (Vector3)_fallback.Light1 );
-		material.Set( "g_vFallbackToLight1", (Vector3)_fallback.ToLight1 );
-		material.Set( "g_vDefaultReflectionTint", (Vector3)_fallback.Reflection );
+		using var batch = material.BatchParams();
+		material.SetParam( "g_tObjectTable", _texture ?? MaterialTextures.Transparent );
+		material.SetParam( "g_flObjectCount", _texture is null ? 0f : _count );
+		material.SetParam( "g_vFallbackAmbient", (Vector3)_fallback.Ambient );
+		material.SetParam( "g_vFallbackLight0", (Vector3)_fallback.Light0 );
+		material.SetParam( "g_vFallbackToLight0", (Vector3)_fallback.ToLight0 );
+		material.SetParam( "g_vFallbackLight1", (Vector3)_fallback.Light1 );
+		material.SetParam( "g_vFallbackToLight1", (Vector3)_fallback.ToLight1 );
+		material.SetParam( "g_vDefaultReflectionTint", (Vector3)_fallback.Reflection );
 
-		material.Set( "g_flHaloLightVolume", _volume is null ? 0f : 1f );
+		// Environment materials on objects don't read the light volume.
+		if ( MaterialParamTable.Of( material ) is { } table && !table.Holds( "g_flHaloLightVolume" ) )
+			return;
+
+		// The Texture3D volumes are only reached by index: _volumes holds them.
+		material.SetParam( "g_flHaloLightVolume", _volume is null ? 0f : 1f );
 		if ( Borealis.Active && _volume is not null )
 		{
-			material.Set( "g_vHaloLightVolume3D", new Vector4( _volume[0].Index, _volume[1].Index, _volume[2].Index, _volume[3].Index ) );
+			material.SetParam( "g_vHaloLightVolume3D", new Vector4( _volume[0].Index, _volume[1].Index, _volume[2].Index, _volume[3].Index ) );
 			for ( var i = 0; i < 4; i++ )
-				material.Set( $"g_tHaloLightVolume{i}", MaterialTextures.Transparent );
+				material.SetParam( $"g_tHaloLightVolume{i}", MaterialTextures.Transparent );
 		}
 		else
 		{
-			material.Set( "g_vHaloLightVolume3D", new Vector4( -1f, -1f, -1f, -1f ) );
+			material.SetParam( "g_vHaloLightVolume3D", new Vector4( -1f, -1f, -1f, -1f ) );
 			for ( var i = 0; i < 4; i++ )
-				material.Set( $"g_tHaloLightVolume{i}", _volume?[i] ?? MaterialTextures.Transparent );
+				material.SetParam( $"g_tHaloLightVolume{i}", _volume?[i] ?? MaterialTextures.Transparent );
 		}
-		material.Set( "g_vHaloLightVolumeMin", _volumeMin );
-		material.Set( "g_vHaloLightVolumeCell", _volumeCell );
-		material.Set( "g_vHaloLightVolumeSize", _volumeSize );
-		material.Set( "g_flHaloLightProbeHeight", ProbeHeight );
+		material.SetParam( "g_vHaloLightVolumeMin", _volumeMin );
+		material.SetParam( "g_vHaloLightVolumeCell", _volumeCell );
+		material.SetParam( "g_vHaloLightVolumeSize", _volumeSize );
+		material.SetParam( "g_flHaloLightProbeHeight", ProbeHeight );
 	}
 
 	/// <summary>
