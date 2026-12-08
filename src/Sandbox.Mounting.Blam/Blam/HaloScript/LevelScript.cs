@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace Blam.HaloScript;
 
 public enum ThreadKind { Startup, Dormant, Continuous }
