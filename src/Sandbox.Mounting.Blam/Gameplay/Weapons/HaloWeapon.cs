@@ -33,6 +33,9 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	HaloViewModel _view;
 	ushort _pressed;
 	TimeSince _sinceFired = 100;
+	int _soundedZoom = -1;
+	float _zoomFrom = 1, _zoomTo = 1;
+	TimeSince _zoomChanged = 100;
 
 	// The weapon's A-D function outputs, for its gauges, glows and attachments.
 	public float?[] FunctionOutputs => WeaponFunctions.Outputs( WeaponTag, Tag, new WeaponFunctions.Inputs {
@@ -91,6 +94,33 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		}
 	}
 
+	// The magnification the camera shows: Halo CE eases the view to a new zoom over 0.18 s.
+	public float ViewMagnification { get; private set; } = 1;
+	const float ZoomSeconds = 0.18f;
+
+	// Eased in log steps so 2x to 8x takes as long to feel as 1x to 2x.
+	void EaseZoom() {
+		var target = Magnification;
+		if ( target != _zoomTo ) {
+			_zoomFrom = ViewMagnification;
+			_zoomTo = target;
+			_zoomChanged = 0;
+		}
+		var t = Math.Clamp( _zoomChanged / ZoomSeconds, 0, 1 );
+		ViewMagnification = MathF.Exp( MathF.Log( _zoomFrom ).LerpTo( MathF.Log( _zoomTo ), t ) );
+	}
+
+	// Every zoom change plays the weapon's zoom in sound, scaled by depth, or its zoom out sound.
+	void ZoomSounds() {
+		var level = _state.ZoomLevel;
+		if ( level == _soundedZoom ) return;
+		_soundedZoom = level;
+		var tag = Tag;
+		var sound = level >= 0 ? tag?.ZoomInSound : tag?.ZoomOutSound;
+		var scale = level >= 0 && tag?.ZoomLevels > 1 ? (float)level / (tag.ZoomLevels - 1) : 1;
+		if ( sound is not null ) HaloSounds.PlayLocal( sound, scale: scale );
+	}
+
 	protected override void OnAwake() {
 		base.OnAwake();
 		HoldType = HoldTypeOf( Tag );
@@ -147,7 +177,11 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	protected override void OnUpdate() {
 		base.OnUpdate();
 		TickCombat();
-		if ( !IsProxy && IsActive && Owner is not null ) Halo.UI.HaloWeaponHud.Ensure( Scene );
+		if ( !IsProxy && IsActive && Owner is not null ) {
+			Halo.UI.HaloWeaponHud.Ensure( Scene );
+			ZoomSounds();
+			EaseZoom();
+		}
 		if ( GetComponent<BoxCollider>( true ) is { } box ) box.Enabled = IsDropped;
 		// The dropped model can be made after the weapon was already picked up, which Sandbox's dropped state change never hides.
 		if ( DroppedGameObject.IsValid() ) DroppedGameObject.Enabled = IsDropped;
@@ -171,6 +205,8 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	// Equipping readies it again, as Halo readies a weapon switched to.
 	protected override void OnEquipped() {
 		_state = CombatState.Empty;
+		_soundedZoom = -1;
+		ViewMagnification = _zoomFrom = _zoomTo = 1;
 		SetUpAmmo();
 		base.OnEquipped();
 	}
@@ -223,13 +259,13 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		view.Rotation *= shakeRotation;
 
 
-		var magnification = Magnification;
+		var magnification = ViewMagnification;
 		if ( magnification > 1 )
 			view.FieldOfView = 2 * MathF.Atan( MathF.Tan( view.FieldOfView.DegreeToRadian() / 2 ) / magnification ).RadianToDegree();
 	}
 
 	public override void OnCameraMove( PlayerController player, ref Angles angles ) {
-		var magnification = Magnification;
+		var magnification = ViewMagnification;
 		if ( magnification > 1 ) angles /= magnification;
 	}
 
