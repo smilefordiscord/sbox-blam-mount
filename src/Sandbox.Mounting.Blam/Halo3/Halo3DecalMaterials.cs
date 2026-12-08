@@ -45,18 +45,27 @@ static partial class Halo3Materials
 	// The surface's lighting terms on a pre-lighting decal's material (a terrain gives its first material's diffuse coefficient).
 	public static void LightLike( Material material, ShaderTag decal, ShaderTag surface )
 	{
+		foreach ( var (parameter, components, v) in SurfaceTerms( decal, surface ) )
+			SetReal( material, parameter, components, v );
+	}
+
+	// What LightLike sets, as a key: decals on surfaces with the same terms share a material.
+	public static string SurfaceTermsKey( ShaderTag decal, ShaderTag surface ) => string.Join( ";", SurfaceTerms( decal, surface ).Select( t => $"{t.Parameter}={t.Value}" ) );
+
+	static IEnumerable<(string Parameter, int Components, System.Numerics.Vector4 Value)> SurfaceTerms( ShaderTag decal, ShaderTag surface )
+	{
 		if ( !LitAsSurface( decal ) || surface?.Definition is null )
-			return;
+			yield break;
 		if ( surface.Kind == "terrain" )
 		{
-			material.SetParam( "g_flDiffuseCoefficient", surface.Scalar( "diffuse_coefficient_m_0", 1 ) );
-			return;
+			yield return ("g_flDiffuseCoefficient", 1, new System.Numerics.Vector4( surface.Scalar( "diffuse_coefficient_m_0", 1 ), 0, 0, 0 ));
+			yield break;
 		}
-		material.SetParam( "g_flMaterialModel", (float)MaterialModel( surface ) );
+		yield return ("g_flMaterialModel", 1, new System.Numerics.Vector4( MaterialModel( surface ), 0, 0, 0 ));
 		foreach ( var (real, parameter, components) in Reals )
 		{
 			if ( SurfaceLightingReals.Contains( real ) && surface.Real( real ) is { } v )
-				SetReal( material, parameter, components, v );
+				yield return (parameter, components, v);
 		}
 	}
 
