@@ -2,7 +2,7 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Drawing: each particle system is one transparent object, its sprites built on the CPU (the prt3's runtime sprite rectangle times the particle's size, stretched by its aspect ratio, turned by its rotation, on its billboard's axes) and drawn by halo3_particle.shader.
+// Drawing: particle systems and light volumes in batches of ones that lie together, each batch one transparent object that draws its systems far to near, one draw per run of a material; sprites are built on the CPU (the prt3's runtime sprite rectangle times the particle's size, stretched by its aspect ratio, turned by its rotation, on its billboard's axes) and drawn by halo3_particle.shader.
 sealed partial class Halo3ParticleWorld
 {
 	// A sprite to draw, as of the last frame (view independent).
@@ -36,47 +36,107 @@ sealed partial class Halo3ParticleWorld
 	const byte MirrorU = 0x1;
 	const byte MirrorV = 0x2;
 
+	// A particle system's or light volume's look, LOD and near fade, and the bounds it's sorted and culled by.
 	sealed class RenderSystem
 	{
-		public SceneCustomObject Object;
 		public Halo3ParticleDefinition Particle;
 		public bool LightVolume;
 		public float NearFadeRange;
 		public float NearFadeCutoff;
 
 		// Its system's LOD distances, applied per view when drawing; null for light volumes.
-		public global::Blam.Halo3.Tags.EffectParticleSystem System;
+		public EffectParticleSystem System;
 
-		public DrawItem[] Items = new DrawItem[16];
+		// When it was made: systems at the same distance draw the older first, as s&box orders objects.
+		public int Order;
+
+		// Its sprites' bounds over this window and the last (s&box units): bounds following the live particles swapped places with Valhalla's waterfall sheet frame to frame, and keeping every place ever reached left a spread system never culled.
+		public BBox? Window;
+		public BBox? LastWindow;
+		public float WindowStart;
+
+		// How far its sprites last reached past their centres (s&box units), for culling before working them out; -1 until known.
+		public float Reach = -1;
+	}
+
+	// Seconds of bounds one window gathers.
+	const float BoundsWindow = 2;
+
+	// One system's sprites in a frame: a run of the frame's items, and its bounds.
+	struct SystemDraw
+	{
+		public RenderSystem Render;
+		public int Start;
 		public int Count;
+		public BBox Bounds;
+	}
 
-		// Every place its particles have been (s&box units), its object's bounds: s&box sorts translucent objects by the camera's distance to their bounds, and bounds following the live particles swapped places with Valhalla's waterfall sheet frame to frame.
-		public BBox? Reached;
+	// A batch: a run of the frame's members (indices into its systems), the union of their bounds, and whether any has sprites.
+	struct BatchDraw
+	{
+		public int First;
+		public int Count;
+		public BBox Bounds;
+		public bool Draws;
+	}
 
-		// What the render thread draws, swapped in at the end of each frame's snapshot.
-		public readonly object Lock = new();
-		public DrawItem[] Drawing = new DrawItem[16];
-		public int DrawingCount;
+	// A frame's drawing: every system's sprites in one list, and the batches the batch objects draw.
+	sealed class DrawFrame
+	{
+		public DrawItem[] Items = new DrawItem[256];
+		public int ItemCount;
+		public SystemDraw[] Systems = new SystemDraw[64];
+		public int SystemCount;
+		public int[] Members = new int[64];
+		public BatchDraw[] Batches = new BatchDraw[16];
+		public int BatchCount;
 
-		public void Delete()
+		public void Clear()
 		{
-			Object?.Delete();
-			Object = null;
+			Array.Clear( Systems, 0, SystemCount );
+			ItemCount = 0;
+			SystemCount = 0;
+			BatchCount = 0;
 		}
 	}
+
+	// What the snapshot builds and what the batch objects draw, swapped at the end of each snapshot.
+	DrawFrame _building = new();
+	DrawFrame _drawing = new();
+	readonly object _drawLock = new();
+
+	// A batch object: batch i of the frame is drawn by object i.
+	sealed class BatchObject
+	{
+		public SceneCustomObject Object;
+		public bool On;
+		public BBox Bounds;
+	}
+
+	readonly List<BatchObject> _batches = new();
+
+	// When the batch objects were last all in use: ones past what's needed go after a while unused (a new object's first frame draws on the main thread).
+	float _batchesFull;
+	const float BatchObjectLife = 10;
+
+	int _renderOrder;
 
 	void ClearRender()
 	{
 		foreach ( var system in _systems )
-		{
-			system.Render?.Delete();
 			system.Render = null;
-		}
 
 		foreach ( var volume in _volumes )
-		{
-			volume.Render?.Delete();
 			volume.Render = null;
+
+		foreach ( var batch in _batches )
+			batch.Object?.Delete();
+		_batches.Clear();
+
+		lock ( _drawLock )
+		{
+			_building.Clear();
+			_drawing.Clear();
 		}
 
 		_probe?.Delete();
@@ -86,12 +146,32 @@ sealed partial class Halo3ParticleWorld
 	// The views that drew the scene lately (world units): a system's LOD is the nearest view's.
 	readonly List<Vector3> _cameras = new();
 
+	// A view the probe was drawn in (s&box units), with its frustum when the engine gave one.
+	struct SeenView
+	{
+		public Vector3 Position;
+		public Vector3 Forward;
+		public Frustum Frustum;
+		public bool HasFrustum;
+		public long Time;
+		public int Frame;
+	}
+
 	SceneCustomObject _probe;
 	readonly object _viewLock = new();
-	readonly List<(Vector3 Position, long Time)> _views = new();
+	readonly List<SeenView> _views = new();
+
+	// The views a snapshot culls against; empty when it can't tell, and then nothing is culled.
+	readonly List<SeenView> _cullViews = new();
 
 	// Views seen within this long (seconds) count.
 	const float ViewLife = 0.5f;
+	const int MaxViews = 16;
+
+	static bool _noFrustum;
+
+	// Counts snapshots, so views drawn in one frame are told from the same view a frame on.
+	int _viewFrame;
 
 	// An object every view draws, so the runtime knows where the views are (the editor's included).
 	void MakeCameraProbe()
@@ -105,75 +185,114 @@ sealed partial class Halo3ParticleWorld
 
 	void SeeView()
 	{
-		var position = Graphics.CameraPosition / Units;
-		var now = System.Diagnostics.Stopwatch.GetTimestamp();
+		var seen = new SeenView
+		{
+			Position = Graphics.CameraPosition,
+			Forward = Graphics.CameraRotation.Forward,
+			Time = System.Diagnostics.Stopwatch.GetTimestamp(),
+			Frame = _viewFrame,
+		};
+
+		if ( !_noFrustum )
+		{
+			try
+			{
+				seen.Frustum = Graphics.Frustum;
+				var f = seen.Frustum;
+				seen.HasFrustum = f.LeftPlane.Normal.LengthSquared > 0.25f && f.RightPlane.Normal.LengthSquared > 0.25f && f.TopPlane.Normal.LengthSquared > 0.25f
+					&& f.BottomPlane.Normal.LengthSquared > 0.25f && f.FarPlane.Normal.LengthSquared > 0.25f;
+
+				// Only a frustum the view's own line of sight is inside is trusted.
+				var ahead = seen.Position + seen.Forward * 16;
+				seen.HasFrustum &= f.LeftPlane.GetDistance( ahead ) > 0 && f.RightPlane.GetDistance( ahead ) > 0 && f.TopPlane.GetDistance( ahead ) > 0 && f.BottomPlane.GetDistance( ahead ) > 0;
+			}
+			catch
+			{
+				_noFrustum = true;
+			}
+		}
+
 		lock ( _viewLock )
 		{
+			// The same view a frame on (near where it was, facing about the same way) replaces itself; views drawn in one frame (cube faces, reflections, two cameras) stay apart.
+			var oldest = -1;
 			for ( var i = 0; i < _views.Count; i++ )
 			{
-				if ( _views[i].Position.DistanceSquared( position ) < 1e-6f )
+				var view = _views[i];
+				if ( view.Frame != seen.Frame && view.Position.DistanceSquared( seen.Position ) < Units * Units && view.Forward.Dot( seen.Forward ) > 0.7f )
 				{
-					_views[i] = (position, now);
+					_views[i] = seen;
 					return;
 				}
+
+				if ( oldest < 0 || view.Time < _views[oldest].Time )
+					oldest = i;
 			}
 
-			if ( _views.Count < 16 )
-				_views.Add( (position, now) );
+			if ( _views.Count < MaxViews )
+				_views.Add( seen );
+			else
+				_views[oldest] = seen;
 		}
 	}
 
 	void UpdateCameras()
 	{
 		_cameras.Clear();
+		_cullViews.Clear();
 		lock ( _viewLock )
 		{
+			_viewFrame++;
 			// Views seen within ViewLife of the newest (an editor that only redraws now and then keeps its last view, rather than falling back to the scene's camera somewhere else).
-			var newest = _views.Count > 0 ? _views.Max( v => v.Time ) : 0;
-			var oldest = newest - (long)(ViewLife * System.Diagnostics.Stopwatch.Frequency);
-			_views.RemoveAll( v => v.Time < oldest );
+			long newest = 0;
 			foreach ( var view in _views )
-				_cameras.Add( view.Position );
+				newest = Math.Max( newest, view.Time );
+			var oldest = newest - (long)(ViewLife * System.Diagnostics.Stopwatch.Frequency);
+			for ( var i = _views.Count - 1; i >= 0; i-- )
+			{
+				if ( _views[i].Time < oldest )
+					_views.RemoveAt( i );
+			}
+
+			foreach ( var view in _views )
+			{
+				_cameras.Add( view.Position / Units );
+				_cullViews.Add( view );
+			}
 		}
 
 		if ( _cameras.Count == 0 && Scene.Camera is { } camera )
 			_cameras.Add( camera.WorldPosition / Units );
 	}
 
-	static int _drawFrame;
-
 	// What every system draws this frame, between its particles' last two ticks.
 	void Snapshot( float fraction )
 	{
-		_drawFrame++;
+		var frame = _building;
+		frame.Clear();
 		var count = 0;
 		foreach ( var system in _systems )
 		{
-			SnapshotSystem( system, fraction );
+			SnapshotSystem( system, fraction, frame );
 			count += system.Count;
 		}
 
-		SnapshotLightVolumes();
+		SnapshotLightVolumes( frame );
 		SnapshotLights();
+		Batch( frame );
+
+		lock ( _drawLock )
+			(_building, _drawing) = (_drawing, _building);
+
+		PlaceBatches( frame );
 		ParticleCount = count;
 	}
 
-	void SnapshotSystem( SystemInstance system, float fraction )
+	void SnapshotSystem( SystemInstance system, float fraction, DrawFrame frame )
 	{
 		var definition = system.Definition;
 		var particle = definition.Particle;
 		var render = system.Render ??= NewRender( particle, definition.System );
-		render.Count = 0;
-
-		var tag = particle.Tag;
-		var frames = particle.Frames;
-
-		// The farthest the sprite rectangle reaches from the particle, in sizes.
-		var r = particle.SpriteRect;
-		var extent = MathF.Max( MathF.Max( MathF.Abs( r.x ), MathF.Abs( r.x + r.z ) ), MathF.Max( MathF.Abs( r.y ), MathF.Abs( r.y + r.w ) ) ) * 1.5f;
-		var mins = new Vector3( float.MaxValue );
-		var maxs = new Vector3( float.MinValue );
-		var reach = 0f;
 
 		// A local system's particles go where their places are this frame, not as of the last tick.
 		if ( definition.Local )
@@ -185,16 +304,52 @@ sealed partial class Halo3ParticleWorld
 			}
 		}
 
+		// Distortion goes to the scene camera's post-processing, which the views don't cover.
+		var start = frame.ItemCount;
+		BBox? now = null;
+		if ( system.Count > 0 && (particle.Distortion is not null || Seen( system, render, fraction )) )
+			now = SnapshotParticles( system, render, fraction, frame );
+
+		if ( Envelope( render, now ) is { } bounds )
+			AddDraw( frame, render, start, frame.ItemCount - start, bounds );
+	}
+
+	// The system's sprites into the frame; the bounds of what it drew, or null if nothing.
+	BBox? SnapshotParticles( SystemInstance system, RenderSystem render, float fraction, DrawFrame frame )
+	{
+		var definition = system.Definition;
+		var particle = definition.Particle;
+		var tag = particle.Tag;
+		var frames = particle.Frames;
+
+		// The farthest the sprite rectangle reaches from the particle, in sizes.
+		var r = particle.SpriteRect;
+		var extent = MathF.Max( MathF.Max( MathF.Abs( r.x ), MathF.Abs( r.x + r.z ) ), MathF.Max( MathF.Abs( r.y ), MathF.Abs( r.y + r.w ) ) ) * 1.5f;
+		var mins = new Vector3( float.MaxValue );
+		var maxs = new Vector3( float.MinValue );
+		var reach = 0f;
+
+		EnsureItems( frame, frame.ItemCount + system.Count );
+		var items = frame.Items;
+		var start = frame.ItemCount;
+		var n = start;
+
+		// The system's inputs change only with the location.
+		SystemLocation inputsFor = null;
 		for ( var i = 0; i < system.Count; i++ )
 		{
 			ref var p = ref system.Particles[i];
 			var location = system.Locations[p.Location];
+			if ( location != inputsFor )
+			{
+				SystemInputs( system, location );
+				inputsFor = location;
+			}
 
 			var emitter = definition.Emitters[p.Emitter].Emitter;
 			// As of between the last two ticks, like its position.
 			var age = Math.Clamp( p.Age - (1 - fraction) * Tick * p.InvLifespan, 0, 1 );
 			var turns = p.PreviousRotation + (p.Rotation - p.PreviousRotation) * fraction;
-			SystemInputs( system, location );
 			ParticleInputs( p, age, turns );
 
 			var size = MathF.Max( Evaluate( emitter.ParticleSize, 0.1f ), 0 ) * MathF.Max( Evaluate( emitter.Scale, 1 ), 0 );
@@ -213,9 +368,9 @@ sealed partial class Halo3ParticleWorld
 
 			// The frame from the frame index (0-1 over the frames), blended into the next.
 			var frameCount = frames.Length;
-			var frame = Math.Clamp( Evaluate( tag.FrameIndex, 0 ), 0, 1 ) * (tag.OneShotAnimation ? frameCount - 1 : frameCount);
-			var whole = Math.Clamp( (int)MathF.Floor( frame ), 0, frameCount - 1 );
-			var blend = particle.FrameBlend ? frame - MathF.Floor( frame ) : 0;
+			var frameIndex = Math.Clamp( Evaluate( tag.FrameIndex, 0 ), 0, 1 ) * (tag.OneShotAnimation ? frameCount - 1 : frameCount);
+			var whole = Math.Clamp( (int)MathF.Floor( frameIndex ), 0, frameCount - 1 );
+			var blend = particle.FrameBlend ? frameIndex - MathF.Floor( frameIndex ) : 0;
 
 			var position = p.Previous + (p.Position - p.Previous) * fraction;
 			var direction = p.Velocity;
@@ -225,17 +380,15 @@ sealed partial class Halo3ParticleWorld
 				direction = location.Rotation * direction;
 			}
 
-			if ( render.Count == render.Items.Length )
-				Array.Resize( ref render.Items, render.Count * 2 );
-
-			render.Items[render.Count++] = new DrawItem
+			var aspect = MathF.Max( Evaluate( tag.AspectRatio, 1 ), 0.01f );
+			items[n++] = new DrawItem
 			{
 				Position = position * Units,
 				Direction = direction,
 				Frame = location.Rotation,
 				Rotation = rotation,
 				Size = size * Units,
-				Aspect = MathF.Max( Evaluate( tag.AspectRatio, 1 ), 0.01f ),
+				Aspect = aspect,
 				Color = new Vector4( color.x, color.y, color.z, alpha ),
 				BlackPoint = Math.Clamp( Evaluate( emitter.AlphaBlackPoint, 0 ), 0, 1 ),
 				PaletteRow = Math.Clamp( Evaluate( tag.PaletteAnimation, 0 ), 0, 1 ),
@@ -247,53 +400,300 @@ sealed partial class Halo3ParticleWorld
 
 			mins = mins.ComponentMin( position * Units );
 			maxs = maxs.ComponentMax( position * Units );
-			reach = MathF.Max( reach, size * Units * extent * MathF.Max( Evaluate( tag.AspectRatio, 1 ), 1 ) );
+			reach = MathF.Max( reach, size * Units * extent * MathF.Max( aspect, 1 ) );
 		}
 
-		lock ( render.Lock )
-		{
-			(render.Items, render.Drawing) = (render.Drawing, render.Items);
-			render.DrawingCount = render.Count;
-		}
+		frame.ItemCount = n;
+		if ( n == start )
+			return null;
 
-		if ( render.Object is { } so && so.IsValid() )
+		render.Reach = reach;
+		return new BBox( mins - reach, maxs + reach );
+	}
+
+	// Room for a view to have moved since the views were seen: a share of the distance to it (about 14 degrees of turn) and a world unit; LOD distances get half a world unit; reach may grow by half.
+	const float ViewSlack = 0.25f;
+	const float ViewPadding = Units;
+	const float LodSlack = 0.5f;
+	const float ReachGrowth = 1.5f;
+
+	// Whether a view may see the system's particles this frame: by the LOD at their centres, and by the frustum with the reach they had last frame. Last frame's views, so with room for them to have moved.
+	bool Seen( SystemInstance system, RenderSystem render, float fraction )
+	{
+		if ( _cullViews.Count == 0 )
+			return true;
+
+		var local = system.Definition.Local;
+		var mins = new Vector3( float.MaxValue );
+		var maxs = new Vector3( float.MinValue );
+		for ( var i = 0; i < system.Count; i++ )
 		{
-			so.RenderingEnabled = render.DrawingCount > 0;
-			if ( render.DrawingCount > 0 )
+			ref var p = ref system.Particles[i];
+			var position = p.Previous + (p.Position - p.Previous) * fraction;
+			if ( local )
 			{
-				var now = new BBox( mins - reach, maxs + reach );
-				render.Reached = render.Reached is { } reached ? reached.AddBBox( now ) : now;
-				so.Bounds = render.Reached.Value;
+				var location = system.Locations[p.Location];
+				position = location.Position + location.Rotation * position;
+			}
+
+			mins = mins.ComponentMin( position );
+			maxs = maxs.ComponentMax( position );
+		}
+
+		var centres = new BBox( mins * Units, maxs * Units );
+		var lod = render.System;
+		var lodCulls = lod is { LodAlwaysOne: false, LodOut: > 0 };
+		var centre = centres.Center;
+		var radius = (centres.Maxs - centres.Mins).Length * 0.5f + render.Reach * ReachGrowth;
+		foreach ( var view in _cullViews )
+		{
+			// Halo draws nothing nearer than the in distance or past the out distance.
+			if ( lodCulls )
+			{
+				var near = DistanceTo( centres, view.Position ) / Units;
+				var far = FarthestTo( centres, view.Position ) / Units;
+				if ( near >= lod.LodOut + LodSlack || far <= lod.LodIn - LodSlack )
+					continue;
+			}
+
+			if ( render.Reach < 0 || !view.HasFrustum || InView( view, centre, radius ) )
+				return true;
+		}
+
+		return false;
+	}
+
+	// Whether a sphere is inside a view's frustum, the sides and far plane pushed out by the slack.
+	static bool InView( in SeenView view, Vector3 centre, float radius )
+	{
+		var margin = -(radius + ViewSlack * centre.Distance( view.Position ) + ViewPadding);
+		var f = view.Frustum;
+		return f.LeftPlane.GetDistance( centre ) >= margin && f.RightPlane.GetDistance( centre ) >= margin && f.TopPlane.GetDistance( centre ) >= margin
+			&& f.BottomPlane.GetDistance( centre ) >= margin && f.FarPlane.GetDistance( centre ) >= margin;
+	}
+
+	// The distance from a point to a box, 0 inside: what s&box sorts translucent objects by.
+	static float DistanceTo( in BBox box, Vector3 point ) => (point.ComponentMax( box.Mins ).ComponentMin( box.Maxs ) - point).Length;
+
+	static float FarthestTo( in BBox box, Vector3 point )
+	{
+		var a = point - box.Mins;
+		var b = point - box.Maxs;
+		return new Vector3( MathF.Max( MathF.Abs( a.x ), MathF.Abs( b.x ) ), MathF.Max( MathF.Abs( a.y ), MathF.Abs( b.y ) ), MathF.Max( MathF.Abs( a.z ), MathF.Abs( b.z ) ) ).Length;
+	}
+
+	// Ages a system's windows and adds this frame's bounds; its bounds over the last window or two, or null if it drew nothing in them.
+	BBox? Envelope( RenderSystem render, BBox? now )
+	{
+		if ( _now - render.WindowStart >= BoundsWindow )
+		{
+			render.LastWindow = render.Window;
+			render.Window = null;
+			render.WindowStart = _now;
+		}
+
+		if ( now is { } box )
+			render.Window = render.Window is { } window ? window.AddBBox( box ) : box;
+
+		return render.Window is { } current ? (render.LastWindow is { } last ? current.AddBBox( last ) : current) : render.LastWindow;
+	}
+
+	static void EnsureItems( DrawFrame frame, int count )
+	{
+		if ( frame.Items.Length < count )
+			Array.Resize( ref frame.Items, Math.Max( count, frame.Items.Length * 2 ) );
+	}
+
+	static void AddDraw( DrawFrame frame, RenderSystem render, int start, int count, BBox bounds )
+	{
+		if ( frame.SystemCount == frame.Systems.Length )
+			Array.Resize( ref frame.Systems, frame.SystemCount * 2 );
+		frame.Systems[frame.SystemCount++] = new SystemDraw { Render = render, Start = start, Count = count, Bounds = bounds };
+	}
+
+	RenderSystem NewRender( Halo3ParticleDefinition particle, EffectParticleSystem system ) => new()
+	{
+		Particle = particle,
+		System = system,
+		NearFadeRange = (system?.NearFadeRange ?? 0) * Units,
+		NearFadeCutoff = (system?.NearFadeCutoff ?? 0) * Units,
+		Order = _renderOrder++,
+		WindowStart = _now,
+	};
+
+	// Systems share a batch while each one's bounds stay within this (s&box units) of their union on every side, so each sorts at most about this much nearer than on its own.
+	const float BatchSlack = Units * 0.5f;
+
+	BBox[] _clusterUnion = new BBox[16];
+	Vector3[] _clusterInnerMins = new Vector3[16];
+	Vector3[] _clusterInnerMaxs = new Vector3[16];
+	int[] _clusterSize = new int[16];
+	int[] _clusterOf = new int[64];
+
+	// Groups the frame's drawn systems into batches, each joining the first (in the order they were made) whose bounds it fits with.
+	void Batch( DrawFrame frame )
+	{
+		if ( _clusterOf.Length < frame.SystemCount )
+			Array.Resize( ref _clusterOf, Math.Max( frame.SystemCount, _clusterOf.Length * 2 ) );
+
+		var clusters = 0;
+		for ( var i = 0; i < frame.SystemCount; i++ )
+		{
+			_clusterOf[i] = -1;
+			ref var system = ref frame.Systems[i];
+			if ( system.Render.Particle.Material is null )
+				continue;
+
+			var bounds = system.Bounds;
+			var chosen = -1;
+			for ( var c = 0; c < clusters; c++ )
+			{
+				var union = _clusterUnion[c].AddBBox( bounds );
+				var innerMins = _clusterInnerMins[c].ComponentMax( bounds.Mins );
+				var innerMaxs = _clusterInnerMaxs[c].ComponentMin( bounds.Maxs );
+				if ( !Within( innerMins - union.Mins ) || !Within( union.Maxs - innerMaxs ) )
+					continue;
+
+				_clusterUnion[c] = union;
+				_clusterInnerMins[c] = innerMins;
+				_clusterInnerMaxs[c] = innerMaxs;
+				chosen = c;
+				break;
+			}
+
+			if ( chosen < 0 )
+			{
+				if ( clusters == _clusterUnion.Length )
+				{
+					Array.Resize( ref _clusterUnion, clusters * 2 );
+					Array.Resize( ref _clusterInnerMins, clusters * 2 );
+					Array.Resize( ref _clusterInnerMaxs, clusters * 2 );
+					Array.Resize( ref _clusterSize, clusters * 2 );
+				}
+
+				chosen = clusters++;
+				_clusterUnion[chosen] = bounds;
+				_clusterInnerMins[chosen] = bounds.Mins;
+				_clusterInnerMaxs[chosen] = bounds.Maxs;
+				_clusterSize[chosen] = 0;
+			}
+
+			_clusterOf[i] = chosen;
+			_clusterSize[chosen]++;
+		}
+
+		if ( frame.Batches.Length < clusters )
+			Array.Resize( ref frame.Batches, Math.Max( clusters, frame.Batches.Length * 2 ) );
+		if ( frame.Members.Length < frame.SystemCount )
+			Array.Resize( ref frame.Members, Math.Max( frame.SystemCount, frame.Members.Length * 2 ) );
+
+		var first = 0;
+		for ( var c = 0; c < clusters; c++ )
+		{
+			frame.Batches[c] = new BatchDraw { First = first, Bounds = _clusterUnion[c] };
+			first += _clusterSize[c];
+		}
+
+		for ( var i = 0; i < frame.SystemCount; i++ )
+		{
+			var c = _clusterOf[i];
+			if ( c < 0 )
+				continue;
+
+			ref var batch = ref frame.Batches[c];
+			frame.Members[batch.First + batch.Count++] = i;
+			batch.Draws |= frame.Systems[i].Count > 0;
+		}
+
+		frame.BatchCount = clusters;
+	}
+
+	static bool Within( Vector3 gap ) => gap.x <= BatchSlack && gap.y <= BatchSlack && gap.z <= BatchSlack;
+
+	// Puts the batch objects where this frame's batches are; the rest are off.
+	void PlaceBatches( DrawFrame frame )
+	{
+		for ( var i = 0; i < frame.BatchCount; i++ )
+		{
+			if ( i == _batches.Count )
+				_batches.Add( new BatchObject() );
+
+			var batch = _batches[i];
+			if ( batch.Object is null || !batch.Object.IsValid() )
+			{
+				batch.Object = NewBatchObject( i );
+				batch.On = false;
+			}
+
+			ref var draw = ref frame.Batches[i];
+			if ( draw.Draws && (!batch.On || batch.Bounds.Mins != draw.Bounds.Mins || batch.Bounds.Maxs != draw.Bounds.Maxs) )
+			{
+				batch.Bounds = draw.Bounds;
+				batch.Object.Bounds = draw.Bounds;
+			}
+
+			if ( batch.On != draw.Draws )
+			{
+				batch.On = draw.Draws;
+				batch.Object.RenderingEnabled = draw.Draws;
 			}
 		}
+
+		for ( var i = frame.BatchCount; i < _batches.Count; i++ )
+		{
+			var batch = _batches[i];
+			if ( batch.On && batch.Object.IsValid() )
+				batch.Object.RenderingEnabled = false;
+			batch.On = false;
+		}
+
+		if ( frame.BatchCount >= _batches.Count )
+		{
+			_batchesFull = _now;
+		}
+		else if ( _now - _batchesFull > BatchObjectLife )
+		{
+			for ( var i = _batches.Count - 1; i >= frame.BatchCount; i-- )
+			{
+				_batches[i].Object?.Delete();
+				_batches.RemoveAt( i );
+			}
+
+			_batchesFull = _now;
+		}
 	}
 
-	RenderSystem NewRender( Halo3ParticleDefinition particle, EffectParticleSystem system )
+	SceneCustomObject NewBatchObject( int index )
 	{
-		var render = new RenderSystem { Particle = particle, System = system, NearFadeRange = (system?.NearFadeRange ?? 0) * Units, NearFadeCutoff = (system?.NearFadeCutoff ?? 0) * Units };
-		render.Object = new SceneCustomObject( Scene.SceneWorld ) { RenderOverride = _ => Render( render ) };
-		render.Object.Flags.IsOpaque = false;
-		render.Object.Flags.IsTranslucent = true;
-		render.Object.Flags.CastShadows = false;
-		render.Object.RenderingEnabled = false;
-		return render;
+		var so = new SceneCustomObject( Scene.SceneWorld ) { RenderOverride = _ => RenderBatch( index ) };
+		so.Flags.IsOpaque = false;
+		so.Flags.IsTranslucent = true;
+		so.Flags.CastShadows = false;
+		so.RenderingEnabled = false;
+		return so;
 	}
 
-	// The render thread's side.
+	// Drawing a batch, in the extract (main thread) for each view.
 
 	[ThreadStatic] static Vertex[] _vertices;
 	[ThreadStatic] static ushort[] _indices;
+	[ThreadStatic] static int[] _order;
+	[ThreadStatic] static float[] _orderDistance;
 
 	const int MaxQuadsPerDraw = 16384;
 
 	static bool _warnedInvalidMaterial;
 
-	void Render( RenderSystem render )
+	void RenderBatch( int index )
 	{
 		try
 		{
-			lock ( render.Lock )
-				Draw( render );
+			lock ( _drawLock )
+			{
+				var frame = _drawing;
+				if ( index < frame.BatchCount && frame.Batches[index].Draws )
+					DrawBatch( frame, frame.Batches[index] );
+			}
 		}
 		catch ( Exception e )
 		{
@@ -301,35 +701,96 @@ sealed partial class Halo3ParticleWorld
 		}
 	}
 
-	void Draw( RenderSystem render )
+	static void DrawBatch( DrawFrame frame, in BatchDraw batch )
 	{
-		if ( render.DrawingCount == 0 || render.Particle.Material is not { } material )
-			return;
-
-		// A material the engine let go of draws nothing: say so once.
-		if ( !material.IsValid() )
-		{
-			if ( !_warnedInvalidMaterial )
-			{
-				_warnedInvalidMaterial = true;
-				Halo3Mount.Current?.Logger.Warning( $"Halo 3 particles: material {material.Name} is no longer valid" );
-			}
-			return;
-		}
-
 		var camera = Graphics.CameraPosition;
 		var rotation = Graphics.CameraRotation;
+
+		// Its systems far to near by the view's distance to their bounds (0 inside), as s&box sorts objects; the older first at the same distance.
+		if ( _order is null || _order.Length < batch.Count )
+		{
+			_order = new int[Math.Max( batch.Count, 64 )];
+			_orderDistance = new float[_order.Length];
+		}
+
+		var order = _order;
+		var distances = _orderDistance;
+		var count = 0;
+		for ( var m = 0; m < batch.Count; m++ )
+		{
+			var s = frame.Members[batch.First + m];
+			ref var system = ref frame.Systems[s];
+			if ( system.Count == 0 )
+				continue;
+
+			var distance = DistanceTo( system.Bounds, camera );
+			var j = count++;
+			while ( j > 0 && (distances[j - 1] < distance || (distances[j - 1] == distance && frame.Systems[order[j - 1]].Render.Order > system.Render.Order)) )
+			{
+				order[j] = order[j - 1];
+				distances[j] = distances[j - 1];
+				j--;
+			}
+
+			order[j] = s;
+			distances[j] = distance;
+		}
+
 		var vertices = _vertices ??= new Vertex[MaxQuadsPerDraw * 4];
 		var indices = _indices ??= MakeIndices();
+		Material material = null;
+		var quads = 0;
+		for ( var k = 0; k < count; k++ )
+		{
+			ref var system = ref frame.Systems[order[k]];
+			if ( system.Render.Particle.Material is not { } next )
+				continue;
+
+			// A material the engine let go of draws nothing: say so once.
+			if ( !next.IsValid() )
+			{
+				if ( !_warnedInvalidMaterial )
+				{
+					_warnedInvalidMaterial = true;
+					Halo3Mount.Current?.Logger.Warning( $"Halo 3 particles: material {next.Name} is no longer valid" );
+				}
+				continue;
+			}
+
+			// Neighbours with one material go in one draw.
+			if ( !ReferenceEquals( next, material ) )
+			{
+				Flush( vertices, indices, ref quads, material );
+				material = next;
+			}
+
+			AddSprites( frame, system, vertices, indices, ref quads, material, camera, rotation );
+		}
+
+		Flush( vertices, indices, ref quads, material );
+	}
+
+	static void Flush( Vertex[] vertices, ushort[] indices, ref int quads, Material material )
+	{
+		if ( quads > 0 && material is not null )
+			Graphics.Draw( vertices.AsSpan(), quads * 4, indices.AsSpan(), quads * 6, material );
+		quads = 0;
+	}
+
+	// A system's sprites as this view sees them, after the quads already built.
+	static void AddSprites( DrawFrame frame, in SystemDraw system, Vertex[] vertices, ushort[] indices, ref int quads, Material material, Vector3 camera, Rotation rotation )
+	{
+		var render = system.Render;
 		var billboard = render.Particle.Tag?.BillboardStyle ?? 0;
 		var rect = render.Particle.SpriteRect;
-		var quads = 0;
-
-		for ( var i = 0; i < render.DrawingCount && quads < MaxQuadsPerDraw; i++ )
+		var forward = rotation.Forward;
+		var fades = render.NearFadeRange > 0 || render.NearFadeCutoff > 0;
+		var end = system.Start + system.Count;
+		for ( var i = system.Start; i < end; i++ )
 		{
-			ref var item = ref render.Drawing[i];
+			ref var item = ref frame.Items[i];
 			var toItem = item.Position - camera;
-			var depth = toItem.Dot( rotation.Forward );
+			var depth = toItem.Dot( forward );
 			if ( depth < 1 )
 				continue;
 
@@ -339,12 +800,15 @@ sealed partial class Halo3ParticleWorld
 
 			// Near fade: nothing nearer than the cutoff, faded in over the range past it.
 			var color = item.Color;
-			if ( render.NearFadeRange > 0 || render.NearFadeCutoff > 0 )
+			if ( fades )
 			{
 				color.w *= Math.Clamp( (depth - render.NearFadeCutoff) / MathF.Max( render.NearFadeRange, 1e-3f ), 0, 1 );
 				if ( color.w <= 0 )
 					continue;
 			}
+
+			if ( quads == MaxQuadsPerDraw )
+				Flush( vertices, indices, ref quads, material );
 
 			if ( render.LightVolume )
 			{
@@ -360,9 +824,6 @@ sealed partial class Halo3ParticleWorld
 			AddQuad( vertices, quads * 4, item, rect, color, x, y, roll );
 			quads++;
 		}
-
-		if ( quads > 0 )
-			Graphics.Draw( vertices.AsSpan(), quads * 4, indices.AsSpan(), quads * 6, material );
 	}
 
 	// A billboard's axes (right, up) and whether the particle's rotation turns it in that plane.
@@ -466,7 +927,7 @@ sealed partial class Halo3ParticleWorld
 		}
 	}
 
-	// The distortion systems' quads for the scene camera's post-processing (Halo3Distortion), as Draw builds sprites.
+	// The distortion systems' quads for the scene camera's post-processing (Halo3Distortion), as AddSprites builds sprites.
 	void WriteDistortion()
 	{
 		if ( Halo3Distortion.For( Scene ) is not { } target )
@@ -478,36 +939,42 @@ sealed partial class Halo3ParticleWorld
 			var camera = view.WorldPosition;
 			var rotation = view.WorldRotation;
 			var vertices = target.Begin();
-			foreach ( var system in _systems )
+			lock ( _drawLock )
 			{
-				if ( system.Render is not { Particle.Distortion: { } look } render )
-					continue;
-
-				var billboard = render.Particle.Tag?.BillboardStyle ?? 0;
-				var rect = render.Particle.SpriteRect;
-				lock ( render.Lock )
-				for ( var i = 0; i < render.DrawingCount && quads < Halo3Distortion.MaximumQuads; i++ )
+				var frame = _drawing;
+				for ( var s = 0; s < frame.SystemCount; s++ )
 				{
-					ref var item = ref render.Drawing[i];
-					var toItem = item.Position - camera;
-					var depth = toItem.Dot( rotation.Forward );
-					if ( depth < 1 )
-						continue;
-					if ( render.System is { } lodSystem && lodSystem.LodAt( toItem.Length / Units ) <= 0 )
+					ref var system = ref frame.Systems[s];
+					var render = system.Render;
+					if ( render.Particle.Distortion is not { } look )
 						continue;
 
-					var alpha = item.Color.w;
-					if ( render.NearFadeRange > 0 || render.NearFadeCutoff > 0 )
-						alpha *= Math.Clamp( (depth - render.NearFadeCutoff) / MathF.Max( render.NearFadeRange, 1e-3f ), 0, 1 );
-					if ( alpha <= 0 )
-						continue;
+					var billboard = render.Particle.Tag?.BillboardStyle ?? 0;
+					var rect = render.Particle.SpriteRect;
+					var end = system.Start + system.Count;
+					for ( var i = system.Start; i < end && quads < Halo3Distortion.MaximumQuads; i++ )
+					{
+						ref var item = ref frame.Items[i];
+						var toItem = item.Position - camera;
+						var depth = toItem.Dot( rotation.Forward );
+						if ( depth < 1 )
+							continue;
+						if ( render.System is { } lodSystem && lodSystem.LodAt( toItem.Length / Units ) <= 0 )
+							continue;
 
-					var (x, y, roll) = Axes( billboard, item, toItem, rotation );
-					if ( x == Vector3.Zero )
-						continue;
+						var alpha = item.Color.w;
+						if ( render.NearFadeRange > 0 || render.NearFadeCutoff > 0 )
+							alpha *= Math.Clamp( (depth - render.NearFadeCutoff) / MathF.Max( render.NearFadeRange, 1e-3f ), 0, 1 );
+						if ( alpha <= 0 )
+							continue;
 
-					AddDistortionQuad( vertices, quads * 6, item, rect, alpha, x, y, roll, look );
-					quads++;
+						var (x, y, roll) = Axes( billboard, item, toItem, rotation );
+						if ( x == Vector3.Zero )
+							continue;
+
+						AddDistortionQuad( vertices, quads * 6, item, rect, alpha, x, y, roll, look );
+						quads++;
+					}
 				}
 			}
 		}

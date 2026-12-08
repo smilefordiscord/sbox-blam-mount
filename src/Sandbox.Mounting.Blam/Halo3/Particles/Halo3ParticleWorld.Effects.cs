@@ -260,7 +260,7 @@ sealed partial class Halo3ParticleWorld
 			}
 		}
 
-		if ( effect.Runs.All( r => r.Done ) )
+		if ( AllDone( effect.Runs ) )
 		{
 			var loopStart = Math.Clamp( effect.Definition.LoopStartEvent, 0, events.Length - 1 );
 			if ( effect.Looping )
@@ -268,6 +268,17 @@ sealed partial class Halo3ParticleWorld
 			else
 				effect.Done = true;
 		}
+	}
+
+	static bool AllDone( List<EventRun> runs )
+	{
+		foreach ( var run in runs )
+		{
+			if ( !run.Done )
+				return false;
+		}
+
+		return true;
 	}
 
 	void StartDuration( EffectInstance effect, EventRun run )
