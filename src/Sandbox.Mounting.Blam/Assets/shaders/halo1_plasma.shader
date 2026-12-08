@@ -137,6 +137,11 @@ PS
 	CreateInputTexture2D( SecondaryNoise, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 0.50 ) );
 	Texture2D g_tPrimaryNoise < Channel( RGBA, Box( PrimaryNoise ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tSecondaryNoise < Channel( RGBA, Box( SecondaryNoise ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	SamplerState g_sVolumeWrap < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); AddressW( WRAP ); >;
+
+	// Bindless Texture3D indices for the noise volumes under Borealis; negative falls back to the 2D slice atlases.
+	float g_flPrimaryNoiseVolume < Default( -1.0 ); >;
+	float g_flSecondaryNoiseVolume < Default( -1.0 ); >;
 
 	// Each noise volume's size (width, height, depth, slices per atlas row).
 	float4 g_vPrimaryNoiseSize < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
@@ -180,6 +185,15 @@ PS
 		return lerp( lerp( c00, c10, f.y ), lerp( c01, c11, f.y ), f.z );
 	}
 
+	// Samples a 3D noise volume with hardware trilinear filtering under Borealis, or its 2D slice atlas on the old renderer.
+	float4 SampleNoiseVolume( float volumeIndex, Texture2D atlas, float4 size, float3 uvw )
+	{
+		if ( volumeIndex >= 0 )
+			return Bindless::GetTexture3D( (int)round( volumeIndex ) ).Sample( g_sVolumeWrap, uvw );
+
+		return SampleNoise( atlas, size, uvw );
+	}
+
 	float3 ToLinear( float3 c )
 	{
 		c = max( c, 0 );
@@ -201,8 +215,8 @@ PS
 		float3 primaryUvw = positionOs * g_vNoiseScale.x + g_flTime / g_vPrimaryAnimation.w * g_vPrimaryAnimation.xyz;
 		primaryUvw.x += PlasmaOffset() / g_flPlasmaWorldScale * positionOs.z;
 		float3 secondaryUvw = positionOs * g_vNoiseScale.y + g_flTime / g_vSecondaryAnimation.w * g_vSecondaryAnimation.xyz;
-		float4 primary = SampleNoise( g_tPrimaryNoise, g_vPrimaryNoiseSize, primaryUvw );
-		float4 secondary = SampleNoise( g_tSecondaryNoise, g_vSecondaryNoiseSize, secondaryUvw );
+		float4 primary = SampleNoiseVolume( g_flPrimaryNoiseVolume, g_tPrimaryNoise, g_vPrimaryNoiseSize, primaryUvw );
+		float4 secondary = SampleNoiseVolume( g_flSecondaryNoiseVolume, g_tSecondaryNoise, g_vSecondaryNoiseSize, secondaryUvw );
 
 		// Halo's combiners: the two fields' gray and alpha differences (biased to 0.5), the square of
 		// one or the other (picked by the gray difference's top bit) boosted 4x, and a hot core
