@@ -1747,6 +1747,58 @@ PS
 		return x * ( g_vToneCurve.y + x * ( g_vToneCurve.z + x * g_vToneCurve.w ) ) * ( 15.0 / 16.0 );
 	}
 
+	// s&box's point and spot lights placed in a scene (a Halo 3 level bakes its own): lit as s&box's stock shaders light them (N.L diffuse times the albedo, a normalised Blinn-Phong highlight), in Halo's units so the exposure and tone curve after it give what a stock material shows. The sun stays Halo's (Halo3SunLight).
+	float3 H3DynamicLights( H3Surface s, float3 positionWs, float4 positionSs, float diffuseScale, float specularScale, float roughness, float3 specularTint )
+	{
+		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
+		if ( range.Count == 0 )
+			return 0;
+
+		float a = max( roughness * roughness, 0.002 );
+		float power = 2 / a - 2;
+		float3 diffuse = 0;
+		float3 specular = 0;
+		[loop]
+		for ( uint n = 0; n < range.Count; n++ )
+		{
+			BinnedLight data = DynamicLightConstantByIndex( Cluster::LoadItem( range, n ) );
+			if ( data.Type == LightType::LightTypeDirectional )
+				continue;
+			float3 ray = data.GetPosition() - positionWs;
+			float distSq = dot( ray, ray );
+			if ( distSq > data.RadiusSquared )
+				continue;
+			float3 l = ray * rsqrt( max( distSq, 1e-8 ) );
+			float nl = saturate( dot( s.Normal, l ) );
+			float cone = dot( l, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y;
+			if ( nl <= 0 || cone <= 0 )
+				continue;
+			float visibility = LightShadow::Visibility( data, positionWs, s.VertexNormal, positionSs.xy, 1, true );
+			if ( visibility <= 0 )
+				continue;
+
+			float3 color = data.Color;
+			float mask = cone * data.SpotLightInnerOuterConeCosines.z;
+			if ( data.HasLightCookie() )
+			{
+				float4 cookie = data.SampleLightCookie( data.GetCookieUV( positionWs ) );
+				color *= cookie.rgb * cookie.a;
+				mask = 1;
+			}
+			color *= CalculateDistanceFalloff( distSq, data.LinearFalloff, data.QuadraticFalloff, data.FalloffBias, 1.0 ) * mask * visibility;
+
+			if ( data.IsDiffuseEnabled() )
+				diffuse += color * nl;
+			if ( data.IsSpecularEnabled() )
+			{
+				float nh = saturate( dot( s.Normal, normalize( l + s.View ) ) );
+				specular += color * nl * ( power + 2 ) * 0.125 * pow( nh, power );
+			}
+		}
+		float3 lit = s.Albedo * diffuse * diffuseScale + specular * specularTint * ( s.SpecularMask * specularScale );
+		return lit * H3WhitePoint * exp2( -H3Stops() );
+	}
+
 	// The editor's view modes (ToolsVis) and wireframe: the surface as s&box's material, Halo's static lighting (exposed and tone mapped, as the lit colour is) standing in for s&box's direct diffuse and specular; the UV views over the base map.
 	float4 H3ToolsVis( PixelInput i, H3Surface s, float3 tangentNormal, float3 diffuse, float3 specular, float roughness, float opacity, Texture2D uvMap )
 	{
@@ -2160,6 +2212,7 @@ PS
 			g_vDebugSpecular = specular;
 			g_vDebugEnv = env * tint * s.SpecularMask;
 			float3 color = ( diffuse * s.Albedo + specular ) * shadow;
+			color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, dot( w, g_vTerrainDiffuse ), wsum > 0 ? dot( sw, g_vTerrainAnalytical ) : 0, saturate( dot( w, max( 1.01 - 0.005 * g_vTerrainPower, 0.01 ) ) ), tint );
 			if ( g_vTerrainMaterials.y > 2.5 )
 				color += w.y * H3SelfIllumination( uv, s.Albedo );
 
@@ -2247,6 +2300,8 @@ PS
 				return float4( v, v, v, 1 );
 			}
 			float3 color = g_flLightingMode > 3.5 ? s.Albedo * max( i.vSh0.rgb, 0 ) : H3Shade( s, light );
+			if ( (int)round( g_flMaterialModel ) != 5 )
+				color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, g_flSpecularCoefficient, g_flRoughness, g_vSpecularTint );
 			color += H3SelfIllumination( uv, s.Albedo, float2( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ) ) );
 
 			// Halogram overlay: 1 additive, 2 additive detail, 3 multiply, 4 multiply and additive detail.
