@@ -192,7 +192,7 @@ static class LevelEffects
 	// Level objects' functions run by themselves (Shrine's beacons, Sandbox's tower), so they keep their function-scaled attachments; items (weapons, equipment, vehicles) have theirs off at rest.
 	static readonly HashSet<PlacementKind> LevelKinds = [PlacementKind.Scenery, PlacementKind.Machine, PlacementKind.Control, PlacementKind.Crate, PlacementKind.EffectScenery];
 
-	// Tags Halo3LevelScript reads on a scripted object's sites: the model node a site or location sits on, and the object function scaling a site.
+	// Tags Halo3ScriptHost reads on a scripted object's sites: the model node a site or location sits on, and the object function scaling a site.
 	public const string NodeTagPrefix = "h3node_";
 	public const string FunctionTagPrefix = "h3fn_";
 

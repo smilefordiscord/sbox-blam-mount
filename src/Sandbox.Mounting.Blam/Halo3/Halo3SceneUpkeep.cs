@@ -86,6 +86,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 	protected override void OnDestroy()
 	{
+		_script?.Dispose();
+		_script = null;
 		RemovePostFx();
 		_postFx.Delete();
 		_distortion?.Delete();
@@ -187,7 +189,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			ReadMotionBlur( cache );
 			try
 			{
-				_script = Halo3LevelScript.For( cache, Scene );
+				// Until the scene shares a seed, every machine at least draws the same random numbers for a map.
+				_script = Halo3LevelScript.For( cache, Scene, cache.Name.Aggregate( 17, ( h, c ) => h * 31 + c ) );
 			}
 			catch ( Exception e )
 			{

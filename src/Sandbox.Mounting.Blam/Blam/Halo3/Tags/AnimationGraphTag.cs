@@ -283,6 +283,32 @@ public sealed class AnimationGraphTag
 
 	public static bool IsGraph( TagEntry tag ) => tag is { Address: not 0 } && tag.Class == Class;
 
+	// The frame count of a named animation in a graph or the graphs it inherits, 0 when it has none.
+	public static int FrameCount( CacheFile cache, string graphPath, string animation )
+	{
+		// Scripts name the graph as its tag is named (Icebox's train with a leading backslash, Waterfall's with forward slashes), else as the plain path.
+		var tag = cache.FindTag( graphPath, "jmad" ) ?? cache.FindTag( graphPath.Replace( '/', '\\' ).TrimStart( '\\' ), "jmad" );
+		if ( !IsGraph( tag ) )
+			return 0;
+		var seen = new HashSet<uint>();
+		var queue = new Queue<TagEntry>( [tag] );
+		while ( queue.TryDequeue( out var t ) )
+		{
+			if ( !seen.Add( t.Id ) )
+				continue;
+			var graph = new AnimationGraphTag( t );
+			var frames = graph.Animations.FirstOrDefault( x => string.Equals( x.Name, animation, StringComparison.OrdinalIgnoreCase ) )?.FrameCount ?? 0;
+			if ( frames > 0 )
+				return frames;
+			foreach ( var inherited in graph.Inheritance )
+			{
+				if ( IsGraph( inherited.Graph ) )
+					queue.Enqueue( inherited.Graph );
+			}
+		}
+		return 0;
+	}
+
 	public AnimationGraphTag( TagEntry tag )
 	{
 		if ( tag.Class != Class )

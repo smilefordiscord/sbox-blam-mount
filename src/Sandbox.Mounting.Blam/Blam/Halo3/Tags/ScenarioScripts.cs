@@ -5,7 +5,8 @@ public sealed class ScenarioScripts
 {
 	public enum ScriptType { Startup, Dormant, Continuous, Static, CommandScript, Stub }
 
-	public sealed record Script( string Name, ScriptType Type, int ReturnType, uint Root, List<string> Parameters );
+	// ParameterTypes are the parameters' hs types (parameter block element +0x20), in Parameters' order.
+	public sealed record Script( string Name, ScriptType Type, int ReturnType, uint Root, List<string> Parameters, List<int> ParameterTypes );
 
 	public sealed record Global( string Name, int Type, uint Initial );
 
@@ -24,6 +25,7 @@ public sealed class ScenarioScripts
 
 	public IReadOnlyList<Script> Scripts { get; }
 	public IReadOnlyList<Global> Globals { get; }
+	public IReadOnlyList<Node> Nodes => _nodes;
 	readonly Node[] _nodes;
 
 	ScenarioScripts( IReadOnlyList<Script> scripts, IReadOnlyList<Global> globals, Node[] nodes )
@@ -70,6 +72,21 @@ public sealed class ScenarioScripts
 		return names;
 	}
 
+	// A hash of everything the scripts are made of, so a translation can be reused while it holds.
+	public string Fingerprint()
+	{
+		using var hash = System.Security.Cryptography.IncrementalHash.CreateHash( System.Security.Cryptography.HashAlgorithmName.SHA256 );
+		var text = new System.Text.StringBuilder();
+		foreach ( var n in _nodes )
+			text.Append( n.Opcode ).Append( ',' ).Append( n.Type ).Append( ',' ).Append( n.Flags ).Append( ',' ).Append( n.Next ).Append( ',' ).Append( n.Value ).Append( ',' ).Append( n.Text ).Append( '\0' );
+		foreach ( var s in Scripts )
+			text.Append( s.Name ).Append( ',' ).Append( (int)s.Type ).Append( ',' ).Append( s.ReturnType ).Append( ',' ).Append( s.Root ).Append( ',' ).AppendJoin( ';', s.Parameters ).Append( ',' ).AppendJoin( ';', s.ParameterTypes ).Append( '\0' );
+		foreach ( var g in Globals )
+			text.Append( g.Name ).Append( ',' ).Append( g.Type ).Append( ',' ).Append( g.Initial ).Append( '\0' );
+		hash.AppendData( System.Text.Encoding.UTF8.GetBytes( text.ToString() ) );
+		return Convert.ToHexString( hash.GetHashAndReset() );
+	}
+
 	public static ScenarioScripts Read( TagEntry scenario )
 	{
 		var d = scenario?.Data ?? default;
@@ -87,7 +104,7 @@ public sealed class ScenarioScripts
 		static string Name( TagView v ) => System.Text.Encoding.Latin1.GetString( v.Bytes( 0, 0x20 ) ).Split( '\0' )[0];
 
 		var nodes = d.Block( 0x49C, 0x18 ).Select( e => new Node( e.U16( 0x2 ), e.U16( 0x4 ), e.U16( 0x6 ), e.U32( 0x8 ), Text( e.U32( 0xC ) ), e.U32( 0x10 ) ) ).ToArray();
-		var scripts = d.Block( 0x3EC, 0x34 ).Select( s => new Script( Name( s ), (ScriptType)s.U16( 0x20 ), s.U16( 0x22 ), s.U32( 0x24 ), s.Block( 0x28, 0x24 ).Select( Name ).ToList() ) ).ToList();
+		var scripts = d.Block( 0x3EC, 0x34 ).Select( s => new Script( Name( s ), (ScriptType)s.U16( 0x20 ), s.U16( 0x22 ), s.U32( 0x24 ), s.Block( 0x28, 0x24 ).Select( Name ).ToList(), s.Block( 0x28, 0x24 ).Select( p => (int)p.U16( 0x20 ) ).ToList() ) ).ToList();
 		var globals = d.Block( 0x3F8, 0x28 ).Select( g => new Global( Name( g ), g.U16( 0x20 ), g.U32( 0x24 ) ) ).ToList();
 		return new ScenarioScripts( scripts, globals, nodes );
 	}

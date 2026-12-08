@@ -16,6 +16,9 @@
     <Reference Include="Sandbox.System" HintPath="$(SboxManagedDir)\Sandbox.System.dll" Private="false" />
     <Reference Include="Sandbox.Filesystem" HintPath="$(SboxManagedDir)\Sandbox.Filesystem.dll" Private="false" />
     <Reference Include="Zio" HintPath="$(SboxManagedDir)\Zio.dll" Private="false" />
+    <!-- Roslyn, which s&box ships for its own compiler: LevelScriptCompiler compiles the C# translated from a level's HaloScript at map load. -->
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(SboxManagedDir)\Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(SboxManagedDir)\Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
   </ItemGroup>
 
   <!--
