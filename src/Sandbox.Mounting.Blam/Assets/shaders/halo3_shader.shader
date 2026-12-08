@@ -608,11 +608,17 @@ PS
 	#define g_flHasEnvMap H3Param( 140, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// A placed object's cube map (Halo3ObjectLighting.SetCubemap: the BSP's baked cube at the scenario cube map point nearest the object, as MCC's dynamic_environment_map_0), read when the material has none of its own.
-	Texture2D g_tObjectEnvMap < Attribute( "Halo3EnvMap" ); SrgbRead( false ); >;
-	TextureCube g_tObjectEnvMapCube < Attribute( "Halo3EnvMapCube" ); SrgbRead( false ); >;
-	float g_flObjectEnvMapIsCube < Attribute( "Halo3EnvMapIsCube" ); Default( 0.0 ); >;
-	float g_flObjectEnvMapSrgb < Attribute( "Halo3EnvMapSrgb" ); Default( 0.0 ); >;
-	float g_flHasObjectEnvMap < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >;
+	// Read by its bindless index (Halo3EnvMapIndex), from the object's record or its attributes (H3LoadObject).
+	float g_flObjectEnvMapIndexAttr < Attribute( "Halo3EnvMapIndex" ); Default( -1.0 ); >;
+	float g_flObjectEnvMapIsCubeAttr < Attribute( "Halo3EnvMapIsCube" ); Default( 0.0 ); >;
+	float g_flObjectEnvMapSrgbAttr < Attribute( "Halo3EnvMapSrgb" ); Default( 0.0 ); >;
+	float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >;
+	#define g_nObjectEnvMap max( (int)round( H3ObjectValue( 12, g_flObjectEnvMapIndexAttr ).x ), 0 )
+	#define g_flObjectEnvMapIsCube H3ObjectValue( 12, g_flObjectEnvMapIsCubeAttr ).z
+	#define g_flObjectEnvMapSrgb H3ObjectValue( 12, g_flObjectEnvMapSrgbAttr ).w
+	#define g_flHasObjectEnvMap H3ObjectHasEnvMap()
+	#define g_tObjectEnvMap Bindless::GetTexture2D( g_nObjectEnvMap )
+	#define g_tObjectEnvMapCube Bindless::GetTextureCube( g_nObjectEnvMap )
 
 	// Category modes, from the render method's options (Halo3Materials.cs has the numbering).
 	#define g_flAlbedoMode H3Param( 141, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
@@ -713,20 +719,34 @@ PS
 	#define g_flLightmapScale4 H3Param( 216, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
 
 	// An object's L2 SH probe (Halo3Lightmap.SetProbe): RGB per coefficient, D3DX order; Halo3HasProbe 1 once set.
-	float4 g_vProbeSh0 < Attribute( "Halo3ProbeSh0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh1 < Attribute( "Halo3ProbeSh1" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh2 < Attribute( "Halo3ProbeSh2" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh3 < Attribute( "Halo3ProbeSh3" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh4 < Attribute( "Halo3ProbeSh4" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh5 < Attribute( "Halo3ProbeSh5" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh6 < Attribute( "Halo3ProbeSh6" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh7 < Attribute( "Halo3ProbeSh7" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vProbeSh8 < Attribute( "Halo3ProbeSh8" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float g_flHasProbe < Attribute( "Halo3HasProbe" ); Default( 0.0 ); >;
+	float4 g_vProbeSh0Attr < Attribute( "Halo3ProbeSh0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh1Attr < Attribute( "Halo3ProbeSh1" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh2Attr < Attribute( "Halo3ProbeSh2" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh3Attr < Attribute( "Halo3ProbeSh3" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh4Attr < Attribute( "Halo3ProbeSh4" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh5Attr < Attribute( "Halo3ProbeSh5" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh6Attr < Attribute( "Halo3ProbeSh6" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh7Attr < Attribute( "Halo3ProbeSh7" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSh8Attr < Attribute( "Halo3ProbeSh8" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float g_flHasProbeAttr < Attribute( "Halo3HasProbe" ); Default( 0.0 ); >;
 
 	// The object's dominant light (Halo3Lightmap.SetProbe): its probe's or lightmap sample's direction toward the light (xyz, w = 1 once set) and intensity. The analytic light of the material models' specular (MCC's k_ps_dominant_light_direction/intensity), and what the sun's shadow takes away.
-	float4 g_vProbeSun < Attribute( "Halo3ProbeSun" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
-	float4 g_vProbeSunColor < Attribute( "Halo3ProbeSunColor" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vProbeSunAttr < Attribute( "Halo3ProbeSun" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
+	float4 g_vProbeSunColorAttr < Attribute( "Halo3ProbeSunColor" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+	// The probe the pixel shader lights with, from the object's record or its attributes (H3LoadObject).
+	#define g_vProbeSh0 H3ObjectValue( 0, g_vProbeSh0Attr )
+	#define g_vProbeSh1 H3ObjectValue( 1, g_vProbeSh1Attr )
+	#define g_vProbeSh2 H3ObjectValue( 2, g_vProbeSh2Attr )
+	#define g_vProbeSh3 H3ObjectValue( 3, g_vProbeSh3Attr )
+	#define g_vProbeSh4 H3ObjectValue( 4, g_vProbeSh4Attr )
+	#define g_vProbeSh5 H3ObjectValue( 5, g_vProbeSh5Attr )
+	#define g_vProbeSh6 H3ObjectValue( 6, g_vProbeSh6Attr )
+	#define g_vProbeSh7 H3ObjectValue( 7, g_vProbeSh7Attr )
+	#define g_vProbeSh8 H3ObjectValue( 8, g_vProbeSh8Attr )
+	#define g_flHasProbe H3ObjectValue( 11, g_flHasProbeAttr ).x
+	#define g_vProbeSun H3ObjectValue( 9, g_vProbeSunAttr )
+	#define g_vProbeSunColor H3ObjectValue( 10, g_vProbeSunColorAttr )
 
 	// Objects' shadows from the sun's shadow map (Halo3SunLight; only objects cast into it, the level's shadows are baked): 0 turns them off for a renderer.
 	float g_flHaloSunShadows < Attribute( "HaloSunShadows" ); Default( 1.0 ); >;
@@ -748,13 +768,65 @@ PS
 	#define g_vNeutralBelow H3Param( 218, float4( 0.08, 0.08, 0.08, 0.0 ) ).xyz
 
 	// An object's change colours (primary..quaternary, linear); white until a game sets them.
-	float4 g_vChangeColor0 < Attribute( "Halo3ChangeColor0" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vChangeColor1 < Attribute( "Halo3ChangeColor1" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vChangeColor2 < Attribute( "Halo3ChangeColor2" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vChangeColor3 < Attribute( "Halo3ChangeColor3" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+	float4 g_vChangeColor0Attr < Attribute( "Halo3ChangeColor0" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+	float4 g_vChangeColor1Attr < Attribute( "Halo3ChangeColor1" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+	float4 g_vChangeColor2Attr < Attribute( "Halo3ChangeColor2" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+	float4 g_vChangeColor3Attr < Attribute( "Halo3ChangeColor3" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
 
 	// 1 once a game set the change colours (Halo3Lightmap.SetChangeColors): an unset attribute reads 0, not its default, so without this they're white.
-	float g_flHasChangeColors < Attribute( "Halo3HasChangeColors" ); Default( 0.0 ); >;
+	float g_flHasChangeColorsAttr < Attribute( "Halo3HasChangeColors" ); Default( 0.0 ); >;
+
+	#define g_vChangeColor0 H3ObjectValue( 13, g_vChangeColor0Attr )
+	#define g_vChangeColor1 H3ObjectValue( 14, g_vChangeColor1Attr )
+	#define g_vChangeColor2 H3ObjectValue( 15, g_vChangeColor2Attr )
+	#define g_vChangeColor3 H3ObjectValue( 16, g_vChangeColor3Attr )
+	#define g_flHasChangeColors H3ObjectValue( 11, g_flHasChangeColorsAttr ).y
+
+	// Placed objects' records (Halo3ObjectRecords): a float4 texture with a row per object, reached by its bindless index. GPU-resident draws carry no render attributes, so an object names its row by its tint: red and green the row, blue H3RecordMarker (white for none).
+	float g_flObjectRecords < Attribute( "Halo3ObjectRecords" ); Default( -1.0 ); >;
+	static const int H3RecordMarker = 0x5A;
+
+	// 1 to take the scene's fog and exposure (Halo3SceneLook, below) over the material's.
+	float g_flSceneLookAttr < Attribute( "Halo3SceneLook" ); Default( 0.0 ); >;
+	#define g_flSceneLook H3ObjectValue( 11, g_flSceneLookAttr ).z
+
+	// The pixel's record row (H3LoadObject), -1 for none: only the row stays live, each value loads where it's read.
+	static int g_nObjectRow = -1;
+
+	// The row's tint: red and green the row, blue H3RecordMarker. Call before anything reads the probe, object env map, change colours or scene look.
+	void H3LoadObject( float4 tint )
+	{
+		int3 c = (int3)round( saturate( tint.rgb ) * 255 );
+		g_nObjectRow = g_flObjectRecords >= 0 && c.b == H3RecordMarker ? c.r * 256 + c.g : -1;
+	}
+
+	// The records texture; its index is the same for every pixel of a scene.
+	Texture2D H3ObjectRecords() { return Bindless::GetTexture2D( asDynamicUniform( UniformIndex( (int)round( g_flObjectRecords ) ) ) ); }
+
+	// One texel of the pixel's record (H3ObjectRecords has the layout), or the attribute it replaces when there's no row; the flags texel takes the attribute in x, y or z.
+	float4 H3ObjectValue( int texel, float4 attribute )
+	{
+		[branch] if ( g_nObjectRow >= 0 )
+			return H3ObjectRecords().Load( int3( texel, g_nObjectRow, 0 ) );
+		return attribute;
+	}
+
+	float4 H3ObjectValue( int texel, float attribute )
+	{
+		[branch] if ( g_nObjectRow >= 0 )
+			return H3ObjectRecords().Load( int3( texel, g_nObjectRow, 0 ) );
+		return attribute;
+	}
+
+	float H3ObjectHasEnvMap()
+	{
+		[branch] if ( g_nObjectRow >= 0 )
+		{
+			float4 env = H3ObjectRecords().Load( int3( 12, g_nObjectRow, 0 ) );
+			return env.x >= 0 ? env.y : 0;
+		}
+		return g_flObjectEnvMapIndexAttr >= 0 ? g_flHasObjectEnvMapAttr : 0;
+	}
 
 	float3 H3ChangeColor( int k )
 	{
@@ -793,7 +865,7 @@ PS
 	#define g_flSkyFog H3Param( 228, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// The scene's fog and exposure, set on its live renderers (Halo3Materials.SetSceneLook) when Halo3SceneLook is 1: shared models' materials were made from whichever map first had the tag, so their own fog and exposure can be another map's.
-	float g_flSceneLook < Attribute( "Halo3SceneLook" ); Default( 0.0 ); >;
+	// g_flSceneLook (H3LoadObject: the object's record or its Halo3SceneLook attribute) picks these over the material's.
 	float g_flSceneExposureStops < Attribute( "Halo3SceneExposureStops" ); Default( 0.0 ); >;
 	float4 g_vSceneFogSun < Attribute( "Halo3FogSun" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
 	float4 g_vSceneFogSunColor < Attribute( "Halo3FogSunColor" ); Default4( 1.0, 1.0, 1.0, 65536.0 ); >;
@@ -2222,6 +2294,8 @@ PS
 		#if S_MODE_DEPTH
 		return H3DepthPs( i );
 		#else
+
+		H3LoadObject( i.vVertexColor );
 
 		// MCC culls the water's back faces, and its front faces with the camera under water.
 		#if HALO3_WATER

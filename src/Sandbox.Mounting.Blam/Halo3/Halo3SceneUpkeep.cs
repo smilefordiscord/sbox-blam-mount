@@ -303,6 +303,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 
 		Halo3ObjectLighting.ApplyOnce( Scene, _cache );
+		Halo3ObjectLighting.Keep( Scene );
 		UploadShadowCasters( eye );
 
 		if ( now >= _nextLocate )
