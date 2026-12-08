@@ -396,6 +396,15 @@ static class MaterialParams
 			material?.Set( name, texture );
 	}
 
+	// A bindless index parameter: into the material's parameter texture, whose block then holds the texture, else Borealis.SetBindless.
+	public static void SetBindlessParam( this Material material, string name, Texture texture )
+	{
+		if ( TableFor( material, name ) is { } table )
+			table.Set( material, name, texture );
+		else
+			material.SetBindless( name, texture );
+	}
+
 	// One upload for a run of SetParam writes on the material (e.g. object lighting's dozen), as `using ( material.BatchParams() ) { ... }`.
 	public static MaterialParamTable.BatchScope BatchParams( this Material material ) => MaterialParamTable.Of( material )?.Batch( material ) ?? default;
 }
