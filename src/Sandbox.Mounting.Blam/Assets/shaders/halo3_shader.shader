@@ -1877,13 +1877,12 @@ PS
 	}
 
 	#if HALO3_TERRAIN
-	// One terrain material's albedo (base x detail) and bump (plus its detail bump), weighted.
+	// One terrain material's albedo and bump, weighted; as MCC's terrain, z is rebuilt from the summed bump and detail bump slopes, not added to a finished normal.
 	void H3TerrainLayer( inout float4 albedo, inout float3 nt, float w, float4 base, float4 detail, float4 bump, float4 detailBump, float2 unsignedXy )
 	{
-		float3 n = H3BumpNormal( bump, unsignedXy.x );
-		n.xy += H3BumpNormal( detailBump, unsignedXy.y ).xy;
+		float2 xy = H3BumpNormal( bump, unsignedXy.x ).xy + H3BumpNormal( detailBump, unsignedXy.y ).xy;
 		albedo += w * float4( base.rgb * detail.rgb * DetailMultiplier, base.a * detail.a );
-		nt += w * normalize( n );
+		nt += w * float3( xy, sqrt( saturate( 1 - dot( xy, xy ) ) ) );
 	}
 	#endif
 
