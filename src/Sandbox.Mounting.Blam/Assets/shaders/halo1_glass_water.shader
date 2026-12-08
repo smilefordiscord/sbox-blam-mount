@@ -230,6 +230,20 @@ PS
 		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
 	}
 
+	// s&box's fog at a point: rgb what it adds over black, a what it lets through (no fog: 0 and 1).
+	float4 HaloSceneFog( float3 positionWs, float2 positionSs )
+	{
+	#ifdef SBOX_PASS_SLANGH
+		if ( !g_bFogEnabled )
+			return float4( 0, 0, 0, 1 );
+		return float4( Fog::Apply( positionWs, positionSs, float3( 0, 0, 0 ) ), Fog::ModulationTransmittance( positionWs, positionSs ) );
+	#else
+		float3 fogged0 = DoAtmospherics( positionWs, positionSs, float4( 0, 0, 0, 1 ) ).rgb;
+		float transmittance = dot( saturate( DoAtmospherics( positionWs, positionSs, float4( 1, 1, 1, 1 ) ).rgb - fogged0 ), 1.0 / 3.0 );
+		return float4( fogged0, transmittance );
+	#endif
+	}
+
 	// The same as halo1_fog_plane.shader's.
 	static const int TreeNodesPerRow = 1024;
 	static const int MaximumTreeDepth = 128;
@@ -280,10 +294,10 @@ PS
 			: 0;
 
 		// Exactly as halo1_fog_plane.shader fogs the level around it: toward (1 - A above) planar color + A atmospheric color in gamma space, with Halo's atmospheric density and color taken back out of s&box's fog (raised to 2.2, ScenarioSceneLoader.BuildFog).
-		float3 fogged0 = DoAtmospherics( position, screen, float4( 0, 0, 0, 1 ) ).rgb;
-		float atmosphericLinear = saturate( 1 - dot( saturate( DoAtmospherics( position, screen, float4( 1, 1, 1, 1 ) ).rgb - fogged0 ), 1.0 / 3.0 ) );
+		float4 sceneFog = HaloSceneFog( position, screen );
+		float atmosphericLinear = saturate( 1 - sceneFog.a );
 		float atmosphere = pow( atmosphericLinear, 1.0 / 2.2 );
-		float3 atmosphericGamma = LinearToGamma( fogged0 / max( atmosphericLinear, 1e-4 ) );
+		float3 atmosphericGamma = LinearToGamma( sceneFog.rgb / max( atmosphericLinear, 1e-4 ) );
 		float3 fogGamma = saturate( ( 1 - atmosphere * above ) * LinearToGamma( fogColor ) + atmosphere * atmosphericGamma );
 		return GammaToLinear( lerp( LinearToGamma( color ), fogGamma, gammaDensity ) );
 	}
@@ -435,8 +449,7 @@ PS
 
 			// Halo's tint pass fades toward white by the fog in front of the glass (final combiner v0.a x tint + (1 - v0.a) x 1, the fog's transmittance in v0.a): blue floor glass far off in c10's fog stayed fully blue.
 			float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-			float3 fogged0 = DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 0, 0, 0, 1 ) ).rgb;
-			float atmosphericLinear = saturate( 1 - dot( saturate( DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 1, 1, 1, 1 ) ).rgb - fogged0 ), 1.0 / 3.0 ) );
+			float atmosphericLinear = saturate( 1 - HaloSceneFog( positionWs, i.vPositionSs.xy ).a );
 			float transmittance = 1 - pow( atmosphericLinear, 1.0 / 2.2 );
 			if ( g_flPlanarFogVolumeCount > 0.5 )
 			{
@@ -477,10 +490,9 @@ PS
 
 			// What's behind was fogged when it was drawn; fog what's added here like it.
 			float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-			float3 fogged0 = DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 0, 0, 0, 1 ) ).rgb;
-			float3 fogged1 = DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 1, 1, 1, 1 ) ).rgb;
-			float3 transmittance = saturate( fogged1 - fogged0 );
-			diffuse = DoAtmospherics( positionWs, i.vPositionSs.xy, float4( diffuse, 1 ) ).rgb;
+			float4 sceneFog = HaloSceneFog( positionWs, i.vPositionSs.xy );
+			float3 transmittance = saturate( sceneFog.aaa );
+			diffuse = diffuse * sceneFog.a + sceneFog.rgb;
 
 			// The planar fog draws before the glass (as Halo's fog pass did), so the glass fogs what it adds itself, as Halo's transparent shaders did.
 			if ( g_flPlanarFogVolumeCount > 0.5 )
@@ -508,8 +520,9 @@ PS
 		float3 sceneTransmittance = 1;
 		if ( beforeFog )
 		{
-			sceneFogged0 = DoAtmospherics( scene, i.vPositionSs.xy, float4( 0, 0, 0, 1 ) ).rgb;
-			sceneTransmittance = saturate( DoAtmospherics( scene, i.vPositionSs.xy, float4( 1, 1, 1, 1 ) ).rgb - sceneFogged0 );
+			float4 sceneFog = HaloSceneFog( scene, i.vPositionSs.xy );
+			sceneFogged0 = sceneFog.rgb;
+			sceneTransmittance = saturate( sceneFog.aaa );
 			background = saturate( ( background - sceneFogged0 ) / max( sceneTransmittance, 0.02 ) );
 		}
 
@@ -540,8 +553,7 @@ PS
 		if ( g_flWaterReflection > 0.5 && g_flWaterAtmosphericFog > 0.5 && g_flTintMapColorTintsBackground > 0.5 )
 		{
 			float3 surface = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-			float3 surfaceFogged0 = DoAtmospherics( surface, i.vPositionSs.xy, float4( 0, 0, 0, 1 ) ).rgb;
-			float surfaceFog = saturate( 1 - dot( saturate( DoAtmospherics( surface, i.vPositionSs.xy, float4( 1, 1, 1, 1 ) ).rgb - surfaceFogged0 ), 1.0 / 3.0 ) );
+			float surfaceFog = saturate( 1 - HaloSceneFog( surface, i.vPositionSs.xy ).a );
 			backgroundTint = lerp( backgroundTint, 1, pow( surfaceFog, 1.0 / 2.2 ) );
 		}
 
@@ -573,9 +585,7 @@ PS
 			{
 				// Halo's reflection pass (MCC fx.bin shader 111) scales by 1 - its atmospheric density, which s&box's fog holds raised to 2.2 (ScenarioSceneLoader.BuildFog); its own transmittance faded far too little and lit the shoreline (the base map alpha's mask) up.
 				float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-				float3 fogged0 = DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 0, 0, 0, 1 ) ).rgb;
-				float3 fogged1 = DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 1, 1, 1, 1 ) ).rgb;
-				float atmosphericLinear = saturate( 1 - dot( saturate( fogged1 - fogged0 ), 1.0 / 3.0 ) );
+				float atmosphericLinear = saturate( 1 - HaloSceneFog( positionWs, i.vPositionSs.xy ).a );
 				reflection *= 1 - pow( atmosphericLinear, 1.0 / 2.2 );
 			}
 
@@ -605,6 +615,10 @@ PS
 			return float4( color, 1 );
 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+	#ifdef SBOX_PASS_SLANGH
+		return float4( g_bFogEnabled ? Fog::Apply( positionWs, i.vPositionSs.xy, color ) : color, 1 );
+	#else
 		return DoAtmospherics( positionWs, i.vPositionSs.xy, float4( color, 1 ) );
+	#endif
 	}
 }
