@@ -94,9 +94,9 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		}
 	}
 
-	// The magnification the camera shows: Halo CE eases the view to a new zoom over 0.18 s.
+	// The magnification the camera shows, eased to a new zoom over a short time instead of snapping.
 	public float ViewMagnification { get; private set; } = 1;
-	const float ZoomSeconds = 0.18f;
+	const float ZoomSeconds = 0.08f;
 
 	// Eased in log steps so 2x to 8x takes as long to feel as 1x to 2x.
 	void EaseZoom() {
