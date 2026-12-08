@@ -13,8 +13,7 @@
 // 7 add: original * scale + the smaller level's blur.
 // 8 add (alpha): original * scale * add.a + add.
 // 10 motion blur, frame -> the LDR value (min( x, 1 )): moved first by the distortion particles' offsets (halo3_distortion.shader, half res), then blurred; the HDR value isn't blurred.
-//    Classic (halo3_motion_blur_classic): MCC's displacement_motion_blur, 6 taps ahead along the camera motion's screen velocity * 0.03 s / frame time (0.05 x, 0.15 y in NDC per unit, each clamped alone to 0.03, 0.05 of the screen), fading out toward the crosshair.
-//    Otherwise each pixel's own motion, objects' included (s&box's object motion), at Halo's vertical strength both ways and the same frame time scale, its length (not each axis) clamped; the camera's share fades toward the crosshair as Halo's does. A tile max (12, 13) and a depth aware gather either side (McGuire et al. 2012) blur a moving object over what's behind it.
+//    Each pixel's own motion, objects' included (s&box's object motion), at Halo's vertical strength both ways and the same frame time scale, its length (not each axis) clamped; the camera's share fades toward the crosshair as Halo's does. A tile max (12, 13) and a depth aware gather either side (McGuire et al. 2012) blur a moving object over what's behind it.
 // 12 motion tiles, frame -> 1/16: the longest blur in each 16x16 block. 13 the longest of a tile's 3x3 neighbours.
 // 11 underwater, frame -> frame, after the opaque world and the sky (Halo3PostFx.BuildUnderwater): MCC's underwater fog, before the water surfaces (which fog themselves) and the transparent things.
 // 9 composite: the LDR value + bloom, hue/saturation matrix, contrast, tone curve, MCC's identity colour grading LUT (* 15/16); written as linear light (MCC's composite goes to an sRGB target shown as is).
@@ -93,7 +92,7 @@ PS
 	// The LDR value after motion blur (pass 10), for the bright pass and the composite.
 	Texture2D g_tLdr < Attribute( "Halo3PostLdr" ); SrgbRead( false ); >;
 	Texture2D g_tWeights < Attribute( "Halo3PostWeights" ); SrgbRead( false ); >;
-	// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows, 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 1 for the per pixel blur, its strength ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ).
+	// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows, 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 0, blur strength ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ).
 	Texture2D g_tParams < Attribute( "Halo3PostParams" ); SrgbRead( false ); >;
 	SamplerState g_sLinear < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
@@ -324,15 +323,15 @@ PS
 		return length2 > most * most ? v * ( most * rsqrt( length2 ) ) : v;
 	}
 
-	bool PerPixelBlur()
+	bool BlurOn()
 	{
-		return g_tParams.Load( int3( 4, 0, 0 ) ).y > 0.5 && g_tParams.Load( int3( 6, 0, 0 ) ).z > 0.5;
+		return g_tParams.Load( int3( 4, 0, 0 ) ).y > 0.5;
 	}
 
 	// The longest blur in a 16x16 tile, from every other pixel.
 	float4 MotionTile( float2 tilePixel )
 	{
-		if ( !PerPixelBlur() )
+		if ( !BlurOn() )
 			return 0;
 		int2 tile = (int2)tilePixel;
 		float2 best = 0;
@@ -421,30 +420,9 @@ PS
 		if ( g_flHasDistortion > 0.5 )
 			uv += g_tDistortion.SampleLevel( g_sLinear, uv, 0 ).xy;
 		float3 c = saturate( g_tSource.SampleLevel( g_sLinear, uv, 0 ).rgb );
-		float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
-		if ( motion.y < 0.5 )
+		if ( !BlurOn() )
 			return float4( c, 1 );
-		if ( PerPixelBlur() )
-			return float4( PerPixelMotionBlur( uv, pixel, c ), 1 );
-
-		float4 blur = g_tParams.Load( int3( 5, 0, 0 ) );
-		float2 taps = g_tParams.Load( int3( 6, 0, 0 ) ).xy;
-		float2 ndc = float2( uv.x * 2 - 1, 1 - uv.y * 2 );
-		float2 fromCrosshair = ndc - motion.zw;
-		float fall = min( dot( fromCrosshair, fromCrosshair ) * taps.y, 1 );
-		if ( fall <= 0.01 )
-			return float4( c, 1 );
-
-		// Where this pixel was last frame (s&box's reprojection of the camera's motion), as an NDC move; MCC's y scale is negative, NDC y up to uv y down.
-		float2 previous = Motion::Get( pixel ).xy;
-		float2 moved = ( pixel - previous ) * g_vInvViewportSize * float2( 2, -2 );
-		float2 velocity = clamp( moved * blur.zw * float2( motion.x, -motion.x ), -blur.xy, blur.xy );
-
-		int count = (int)taps.x;
-		float3 sum = 0;
-		for ( int k = 1; k <= count; k++ )
-			sum += saturate( g_tSource.SampleLevel( g_sLinear, uv + velocity * ( (float)k / count ), 0 ).rgb );
-		return float4( c + ( sum / count - c ) * fall, 1 );
+		return float4( PerPixelMotionBlur( uv, pixel, c ), 1 );
 	}
 
 	float4 MainPs( PixelInput i ) : SV_Target0
