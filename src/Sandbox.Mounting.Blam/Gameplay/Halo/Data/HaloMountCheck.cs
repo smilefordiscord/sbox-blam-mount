@@ -77,7 +77,7 @@ public static class HaloMountCheck {
 	};
 
 	public static string Detail( HaloMountStatus status ) => status switch {
-		HaloMountStatus.MountMissing => "This game plays Halo CE from your own copy of Halo: The Master Chief Collection, through the Blam mount. Install the mount into s&box (mount/blam/blam.dll in the s&box folder) and restart s&box.",
+		HaloMountStatus.MountMissing => "This game plays Halo CE from your own copy of Halo: The Master Chief Collection, through the Blam mount. Install the mount into s&box (mounts/blam/blam.dll in the s&box folder) and restart s&box.",
 		HaloMountStatus.GameMissing => "Install Halo: The Master Chief Collection on Steam, with Halo: Combat Evolved (the halo1 folder), then restart s&box.",
 		HaloMountStatus.NotMounted => "Enable Halo: Combat Evolved in s&box's mount settings.",
 		HaloMountStatus.DataMissing => "The mount is enabled but couldn't read the Halo CE multiplayer maps from your MCC install (halo1/maps). Check the install in Steam (Verify integrity of game files).",

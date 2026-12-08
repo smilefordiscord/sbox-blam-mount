@@ -72,10 +72,10 @@ sealed class HaloStageDraws
 
 	public bool Attached => _camera.IsValid();
 
-	// The camera Halo's lists live on: the scene's own camera while it's enabled, on Borealis only; the editor's viewport runs only that camera's lists.
+	// The camera Halo's lists live on: the scene's own camera while it's enabled; the editor's viewport runs only that camera's lists.
 	public static CameraComponent LiveCamera( Scene scene )
 	{
-		if ( !Borealis.Active || !scene.IsValid() )
+		if ( !scene.IsValid() )
 			return null;
 
 		var camera = scene.Camera;

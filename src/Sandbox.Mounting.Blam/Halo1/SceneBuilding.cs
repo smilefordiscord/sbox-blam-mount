@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Sandbox.Mounting.Blam.Halo1;
 
 /// <summary>
@@ -25,8 +23,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// 	await Task.Frame();
 /// }
 /// </code>
-/// <para>The mount isn't in s&amp;box's type library, so the commands and the variables are added to
-/// its console system by reflection.</para>
+/// <para>s&amp;box adds the commands and the variables while a mount from this assembly is mounted.</para>
 /// </remarks>
 static class SceneBuilding
 {
@@ -108,60 +105,5 @@ static class SceneBuilding
 		_steps?.Dispose();
 		_steps = null;
 		_target = null;
-	}
-
-	/// <summary>
-	/// Process-wide slot naming the copy of this assembly whose commands and variables are registered:
-	/// the console system keeps the first of a name.
-	/// </summary>
-	const string OwnerSlot = "Sandbox.Mounting.Blam.SceneBuilding.Owner";
-
-	/// <summary>
-	/// Adds the commands and the variables to s&amp;box's console system, once per process.
-	/// </summary>
-	public static void Register()
-	{
-		lock ( Log )
-		{
-			if ( AppDomain.CurrentDomain.GetData( OwnerSlot ) is Assembly )
-				return;
-			AppDomain.CurrentDomain.SetData( OwnerSlot, typeof( SceneBuilding ).Assembly );
-		}
-
-		// s&box registered them with the rest of the assembly's (a release mount, or the development loaders).
-		if ( ConsoleSystem.GetValue( "blam_scene_state" ) is not null )
-			return;
-
-		try
-		{
-			const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-			var engine = typeof( ConsoleSystem ).Assembly;
-			var cookies = engine.GetType( "Sandbox.Internal.GlobalGameNamespace" )?.GetProperty( "Cookie", any )?.GetValue( null );
-			var constructor = engine.GetType( "Sandbox.ManagedCommand" )?.GetConstructors( any ).FirstOrDefault( c => c.GetParameters().Length == 4 );
-			var system = engine.GetType( "Sandbox.ConVarSystem" );
-			var addVariable = system?.GetMethod( "AddConVar", any );
-			var addCommand = system?.GetMethod( "AddCommand", any );
-			if ( constructor is null || addVariable is null || addCommand is null )
-			{
-				Log.Warning( "Couldn't register blam_scene_build: s&box's console internals changed" );
-				return;
-			}
-
-			var assembly = typeof( SceneBuilding ).Assembly;
-			foreach ( var name in new[] { nameof( Progress ), nameof( State ) } )
-			{
-				var property = typeof( SceneBuilding ).GetProperty( name, any );
-				addVariable.Invoke( null, [constructor.Invoke( [assembly, property, property.GetCustomAttribute<ConVarAttribute>(), cookies] )] );
-			}
-			foreach ( var name in new[] { nameof( Build ), nameof( Step ) } )
-			{
-				var method = typeof( SceneBuilding ).GetMethod( name, any );
-				addCommand.Invoke( null, [constructor.Invoke( [assembly, method, method.GetCustomAttribute<ConCmdAttribute>(), cookies] )] );
-			}
-		}
-		catch ( Exception e )
-		{
-			Log.Warning( $"Couldn't register blam_scene_build: {e.InnerException?.Message ?? e.Message}" );
-		}
 	}
 }

@@ -44,15 +44,9 @@
     </ItemGroup>
   </Target>
 
-  <!--
-    Shaders and other files s&box loads from mounts/blam/Assets. The build output's Assets folder
-    is what gets deployed: these, plus the compiled shaders.
-  -->
+  <!-- Shader sources and other files s&box loads from mounts/blam/Assets; the build output's Assets folder is what gets deployed: these, plus the shader variants. -->
   <ItemGroup>
-    <MountAsset Include="Assets\**\*" Exclude="Assets\**\*.shader_c;Assets\**\*.meta" />
-    <MountShader Include="Assets\shaders\*.shader" />
-    <MountShaderInput Include="@(MountShader);$(MSBuildThisFileDirectory)..\..\tools\compile-shaders.ps1" />
-    <MountShaderInput Include="$(SboxDir)\.version" Condition="Exists('$(SboxDir)\.version')" />
+    <MountAsset Include="Assets\**\*" Exclude="Assets\**\*.meta" />
   </ItemGroup>
 
   <!-- MaterialParamTable reads each shader's parameter layout from its own copy of the shader. -->
@@ -62,13 +56,6 @@
     <EmbeddedResource Include="Assets\shaders\halo1_model.shader" LogicalName="halo1_model.shader" />
     <EmbeddedResource Include="Assets\shaders\halo1_environment.shader" LogicalName="halo1_environment.shader" />
   </ItemGroup>
-
-  <!-- Borealis s&box compiles the shader sources itself (see tools/compile-shaders.ps1), so the build ships no .shader_c there. -->
-  <PropertyGroup>
-    <SboxBorealis Condition="Exists('$(SboxDir)\core\shaders\sbox\surface.slang')">true</SboxBorealis>
-    <MountShaderOutputExtension Condition="'$(SboxBorealis)' == 'true'">.shader</MountShaderOutputExtension>
-    <MountShaderOutputExtension Condition="'$(SboxBorealis)' != 'true'">.shader_c</MountShaderOutputExtension>
-  </PropertyGroup>
 
   <!-- Where the built mount's Assets folder goes. OutDir only exists once the SDK's targets are in. -->
   <Target Name="GetMountAssetsDir">
@@ -81,37 +68,23 @@
     <Copy SourceFiles="@(MountAsset)" DestinationFiles="@(MountAsset->'$(MountAssetsDir)\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
-  <!--
-    s&box only renders with compiled shaders and can't compile them outside the editor, so the
-    build compiles them with s&box's own command line compiler (see tools/compile-shaders.ps1). They
-    belong to the s&box build that compiled them: a newer s&box recompiles them on the next build.
-    Skip with -p:CompileShaders=false.
-  -->
-  <Target Name="CompileShaders" AfterTargets="Build" DependsOnTargets="GetMountAssetsDir" Condition="'$(CompileShaders)' != 'false'"
-          Inputs="@(MountShaderInput)" Outputs="@(MountShader->'$(MountAssetsDir)\shaders\%(Filename)$(MountShaderOutputExtension)')">
-    <Error Condition="!Exists('$(SboxManagedDir)\ShaderCompiler.exe')" Text="s&amp;box's shader compiler isn't at $(SboxManagedDir)\ShaderCompiler.exe. Build with -p:CompileShaders=false to skip compiling shaders." />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\compile-shaders.ps1&quot; -Engine &quot;$(SboxDir.TrimEnd('\'))&quot; -OutDir &quot;$(MountAssetsDir)\shaders&quot;" CustomErrorRegularExpression="^ShaderCompiler: " />
-    <!-- Unchanged outputs keep their old time; mark them current so the next build skips this. -->
-    <Touch Files="@(MountShader->'$(MountAssetsDir)\shaders\%(Filename)$(MountShaderOutputExtension)')" />
+  <!-- s&box compiles the shipped shader sources itself on first use; the build adds the variants made from them with a define of their own (see tools/write-shader-variants.ps1), which only rewrites the ones that changed. -->
+  <Target Name="WriteShaderVariants" AfterTargets="Build" DependsOnTargets="GetMountAssetsDir">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\write-shader-variants.ps1&quot; -OutDir &quot;$(MountAssetsDir)\shaders&quot;" />
   </Target>
 
   <!--
     s&box loads every mounts/<name>/<name>.dll at startup. Build with -p:DeployToSbox=true to copy
     the mount into the s&box install.
   -->
-  <Target Name="DeployToSbox" AfterTargets="Build" DependsOnTargets="CopyMountAssets;CompileShaders" Condition="'$(DeployToSbox)' == 'true'">
+  <Target Name="DeployToSbox" AfterTargets="Build" DependsOnTargets="CopyMountAssets;WriteShaderVariants" Condition="'$(DeployToSbox)' == 'true'">
     <ItemGroup>
       <BuiltMountAsset Include="$(MountAssetsDir)\**\*" />
     </ItemGroup>
-    <!-- Compiles left from a pre-Borealis build would only be compiled again from source. -->
-    <ItemGroup Condition="'$(SboxBorealis)' == 'true'">
-      <StaleMountShader Include="$(SboxDir)\mounts\blam\Assets\shaders\*.shader_c" />
-    </ItemGroup>
-    <Delete Files="@(StaleMountShader)" />
     <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(SboxDir)\mounts\blam\Assets\%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFiles="$(SboxDir)\mounts\blam\blam.dll" />
     <Copy SourceFiles="ThirdPartyNotices.txt" DestinationFolder="$(SboxDir)\mounts\blam" SkipUnchangedFiles="true" />
-    <!-- s&box only searches the Assets subfolders that exist when it starts, and the generated map visibility files go here. -->
+    <!-- s&box only searches the Assets subfolders that exist when it starts, and SourceVisibility writes each level's network visibility map here at run time. -->
     <MakeDir Directories="$(SboxDir)\mounts\blam\Assets\maps\halo" />
     <Message Importance="high" Text="Deployed mount to $(SboxDir)\mounts\blam\blam.dll" />
   </Target>

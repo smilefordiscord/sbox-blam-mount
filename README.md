@@ -78,7 +78,7 @@ dotnet build src/Sandbox.Mounting.Blam -c Release -p:DeployToSbox=true -p:SboxDi
 
 Start s&box and enable Halo: Combat Evolved, Halo 2 or Halo 3 in the mount list. The first map load after a build or an s&box update takes longer while s&box compiles the shaders.
 
-A Debug build (without `-c Release`) adds developer console variables: `halo_perf`, `halo3_postfx_debug`, `halo3_shadow_debug`, `halo3_particles_by_system`, `halo3_particles_single_pass` and `halo_hold`. `-p:CompileShaders=false` skips the shader step.
+A Debug build (without `-c Release`) adds developer console variables: `halo_perf`, `halo3_postfx_debug`, `halo3_shadow_debug`, `halo3_particles_by_system`, `halo3_particles_single_pass` and `halo_hold`.
 
 ### Settings
 
@@ -86,13 +86,13 @@ Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_ca
 
 ## Repository layout
 
-- `src/Sandbox.Mounting.Blam/Blam/` — standalone Blam format readers (`Halo1/`, `Halo2/`, `Halo3/`, `Audio/` decoders, `Unreal/` pak reader for MCC weapon skins, `HaloScript/` translator and script runtime, `Visibility/` level visibility builder) with no s&box dependency.
+- `src/Sandbox.Mounting.Blam/Blam/` — standalone Blam format readers (`Halo1/`, `Halo2/`, `Halo3/`, `Audio/` decoders, `Unreal/` pak reader for MCC weapon skins, `HaloScript/` translator and script runtime, `Visibility/` builder of the levels' network visibility maps) with no s&box dependency.
 - `src/Sandbox.Mounting.Blam/Halo1/`, `Halo2/`, `Halo3/` — the s&box mounts that convert tags into scenes, models, materials, textures, effects, and sounds.
-- `src/Sandbox.Mounting.Blam/*.cs` — shared mount code: MCC install and map discovery, Borealis helpers, per-material parameter textures, ordered stage draws, and generated level visibility.
+- `src/Sandbox.Mounting.Blam/*.cs` — shared mount code: MCC install and map discovery, Borealis helpers, per-material parameter textures, ordered stage draws, and the levels' generated network visibility.
 - `src/Sandbox.Mounting.Blam/Gameplay/` — Sandbox weapons, Halo CE/Halo 2 combat simulation, HUD, and player pose components.
 - `src/Sandbox.Mounting.Blam/Assets/shaders/` — custom shaders for Halo CE, Halo 2, and Halo 3 rendering.
 - `tools/GameplayCodeGen/` — build-time wrapper around s&box's code generator so `[Sync]` and `[Rpc]` work in `Gameplay/`.
-- `tools/compile-shaders.ps1` — invokes s&box's `ShaderCompiler.exe` during the build.
+- `tools/write-shader-variants.ps1` — writes the shader variants (a shader with a define of its own) during the build; s&box compiles the shader sources itself.
 
 ## Credits
 

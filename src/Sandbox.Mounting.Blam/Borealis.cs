@@ -17,7 +17,7 @@ static class Borealis
 	}
 
 	// Whether Borealis gives the texture an sRGB view, at its bindless index + 1: formats with an sRGB pair (RGBA8, BGRA8, BC1-3, BC7) do, the rest hold the linear view there too.
-	public static bool HasSrgbView( Texture texture ) => Active && texture is not null && texture.ImageFormat is ImageFormat.RGBA8888 or ImageFormat.RGBX8888
+	public static bool HasSrgbView( Texture texture ) => texture is not null && texture.ImageFormat is ImageFormat.RGBA8888 or ImageFormat.RGBX8888
 		or ImageFormat.RGBA8888_LINEAR or ImageFormat.LINEAR_RGBA8888 or ImageFormat.BGRA8888 or ImageFormat.BGRX8888 or ImageFormat.BGRA8888_LINEAR
 		or ImageFormat.BGRX8888_LINEAR or ImageFormat.LINEAR_BGRA8888 or ImageFormat.LINEAR_BGRX8888
 		or ImageFormat.DXT1 or ImageFormat.DXT1_ONEBITALPHA or ImageFormat.DXT3 or ImageFormat.DXT5 or ImageFormat.BC7;

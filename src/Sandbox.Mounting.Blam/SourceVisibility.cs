@@ -15,14 +15,7 @@ static class SourceVisibility
 	public const string MarkerName = "halo world visibility";
 	public const string MarkerTag = "halo_world_visibility";
 
-	static string Folder
-	{
-		get
-		{
-			var root = System.IO.Directory.Exists( "mounts/blam" ) ? "mounts/blam" : "mount/blam";
-			return Path.Combine( Environment.CurrentDirectory, root, "Assets", "maps", "halo" );
-		}
-	}
+	static string Folder => Path.Combine( Environment.CurrentDirectory, "mounts", "blam", "Assets", "maps", "halo" );
 
 	// The map path (maps/halo/<name>.vpk) of a level's visibility, building it first if this version of it isn't on disk yet; null if it can't be built.
 	public static string Package( string name, string identity, Func<(byte[] Visibility, string Stats)> build, Sandbox.Diagnostics.Logger logger )

@@ -49,7 +49,6 @@ public sealed class HaloCeMount : MccMount
 	protected override Task Mount( MountContext context )
 	{
 		Current = this;
-		SceneBuilding.Register();
 
 		var mapsDirectory = System.IO.Path.Combine( GameDirectory, "maps" );
 		var bitmapsPath = System.IO.Path.Combine( mapsDirectory, "bitmaps.map" );

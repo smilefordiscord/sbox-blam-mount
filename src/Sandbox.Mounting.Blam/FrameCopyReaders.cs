@@ -116,9 +116,6 @@ sealed class FrameCopyReaders : Component, Component.ExecuteInEditor, IPreRender
 	// Started by the first registered material; safe to call more than once.
 	public static void Watch()
 	{
-		if ( !Borealis.Active )
-			return;
-
 		lock ( WatchLock )
 		{
 			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
