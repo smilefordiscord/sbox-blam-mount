@@ -821,9 +821,30 @@ sealed partial class Halo3ParticleWorld
 			if ( x == Vector3.Zero )
 				continue;
 
+			color.w *= EdgeFade( render.Particle.Tag, x, y, toItem );
+			if ( color.w <= 0 )
+				continue;
+
 			AddQuad( vertices, quads * 4, item, rect, color, x, y, roll );
 			quads++;
 		}
+	}
+
+	// "Fade when viewed edge-on" (appearance 0x80), as MCC's particle VS: gone within the cutoff (degrees) of edge-on, faded in over the range (degrees) past it.
+	static float EdgeFade( ParticleTag tag, Vector3 x, Vector3 y, Vector3 toItem )
+	{
+		if ( tag is null || !tag.FadesEdgeOn )
+			return 1;
+
+		var normal = x.Cross( y );
+		var length = normal.Length * toItem.Length;
+		if ( length < 1e-12f )
+			return 1;
+
+		var fromEdge = MathF.Asin( Math.Clamp( MathF.Abs( normal.Dot( toItem ) ) / length, 0, 1 ) ) * (180f / MathF.PI);
+		if ( tag.AngleFadeRange <= 0 )
+			return fromEdge > tag.AngleFadeCutoff ? 1 : 0;
+		return Math.Clamp( (fromEdge - tag.AngleFadeCutoff) / tag.AngleFadeRange, 0, 1 );
 	}
 
 	// A billboard's axes (right, up) and whether the particle's rotation turns it in that plane.
@@ -970,6 +991,10 @@ sealed partial class Halo3ParticleWorld
 
 						var (x, y, roll) = Axes( billboard, item, toItem, rotation );
 						if ( x == Vector3.Zero )
+							continue;
+
+						alpha *= EdgeFade( render.Particle.Tag, x, y, toItem );
+						if ( alpha <= 0 )
 							continue;
 
 						AddDistortionQuad( vertices, quads * 6, item, rect, alpha, x, y, roll, look );

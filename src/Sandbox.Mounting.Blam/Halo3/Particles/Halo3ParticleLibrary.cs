@@ -559,6 +559,9 @@ static class Halo3ParticleLibrary
 		material.Set( "g_flExposureStops", Halo3Materials.CameraExposure( tag.Cache ) );
 		material.Set( "g_flAltExposure", 1f );
 
+		// render_targets ldr_only: MCC writes these only to its 8-bit LDR target, never the HDR one bloom is built from.
+		material.Set( "g_flLdrOnly", shader.Option( "render_targets" ) == "ldr_only" ? 1f : 0f );
+
 		var hasBase = false;
 		foreach ( var (name, slot) in new[] { ("base_map", "BaseMap"), ("palette", "Palette"), ("alpha_map", "AlphaMap") } )
 		{

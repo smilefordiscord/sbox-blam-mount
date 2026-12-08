@@ -172,6 +172,9 @@ PS
 
 	// MCC's particles expose additive colours and self-illumination by the camera fx's self-illumination exposure (g_alt_exposure.y; Sandtrap's jump pad smoke 0.705 against the scene's 0.796); 1 for prt3 particles, 0 for light volumes.
 	float g_flAltExposure < Default( 0.0 ); >;
+
+	// 1 for render_targets ldr_only: MCC writes them only to its 8-bit LDR target, so each write holds at most 1 and adds nothing to the HDR value bloom reads.
+	float g_flLdrOnly < Default( 0.0 ); >;
 	float2 g_vSelfIllumExposure < Attribute( "Halo3SelfIllumExposure" ); Default2( 0.0, 1.0 ); >;
 
 	float H3Stops()
@@ -194,7 +197,7 @@ PS
 		// g_exposure.x = 2^stops / 1.4938, the tone curve's white point.
 		float3 x = max( c * exp2( stops ) / 1.4938016, 0 );
 		if ( g_flHdr > 0.5 )
-			return min( x, 128 );
+			return min( x, g_flLdrOnly > 0.5 ? 1 : 128 );
 		x = min( saturate( x ), g_vToneCurve.x );
 		return x * ( g_vToneCurve.y + x * ( g_vToneCurve.z + x * g_vToneCurve.w ) ) * ( 15.0 / 16.0 );
 	}
