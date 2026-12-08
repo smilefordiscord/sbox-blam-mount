@@ -22,6 +22,9 @@ static class ModelMaterial
 	/// </summary>
 	public const string SkinShaderPath = "shaders/halo1_model_skin.shader";
 
+	// halo1_model's per-material parameters (its camo and skin variants' too: the same file), read from its H1Param and H1Texture defines and reached by g_flHalo1Params.
+	static readonly MaterialParamTable Params = new( "halo1_model.shader", "H1Param", "H1Texture", "g_flHalo1Params" ) { Strict = true };
+
 	/// <summary>
 	/// Change colors B-D for each model shader of a map, worked out once per map (see
 	/// <see cref="ObjectChangeColors.TypicalColorsByShader"/>).
@@ -43,6 +46,9 @@ static class ModelMaterial
 		if ( material is null )
 			return null;
 
+		// Its block from the start, so every write below and the shared code's (camouflage globals, object lighting) lands in its parameter texture.
+		Params.Attach( material );
+
 		FrameCopyReaders.Register( camouflaged && skin is null ? material : null );
 		if ( camouflaged )
 			ActiveCamouflageMaterial.SetGlobals( host, material, cache );
@@ -51,27 +57,27 @@ static class ModelMaterial
 
 		// Without a multipurpose map every mask is fully on: shaders without one still glow
 		// (a10's siren and lock lights) and reflect (b40's metal scenery).
-		material.Set( "g_tBaseMap", SkinTexture( host, skin?.Diffuse ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.BaseMap, permutation ) ?? MaterialTextures.White );
-		material.Set( "g_tDetailMap", MaterialTextures.LoadPermutation( host, material, cache, shader.DetailMap, permutation ) ?? detailDefault );
-		material.Set( "g_tMultipurposeMap", SkinTexture( host, skin?.Multipurpose ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.MultipurposeMap, permutation ) ?? MaterialTextures.White );
+		material.SetParam( "g_tBaseMap", SkinTexture( host, skin?.Diffuse ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.BaseMap, permutation ) ?? MaterialTextures.White );
+		material.SetParam( "g_tDetailMap", MaterialTextures.LoadPermutation( host, material, cache, shader.DetailMap, permutation ) ?? detailDefault );
+		material.SetParam( "g_tMultipurposeMap", SkinTexture( host, skin?.Multipurpose ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.MultipurposeMap, permutation ) ?? MaterialTextures.White );
 
-		material.Set( "g_vMapScale", (Vector2)shader.MapScale );
-		material.Set( "g_vDetailScale", new Vector2( shader.DetailMapScale, shader.DetailMapScale * shader.DetailMapVScale ) );
-		material.Set( "g_flDetailFunction", (float)shader.DetailFunction );
-		material.Set( "g_flAlphaTested", shader.IsAlphaTested ? 1f : 0f );
+		material.SetParam( "g_vMapScale", (Vector2)shader.MapScale );
+		material.SetParam( "g_vDetailScale", new Vector2( shader.DetailMapScale, shader.DetailMapScale * shader.DetailMapVScale ) );
+		material.SetParam( "g_flDetailFunction", (float)shader.DetailFunction );
+		material.SetParam( "g_flAlphaTested", shader.IsAlphaTested ? 1f : 0f );
 		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
 		material.SetFeature( "F_ALPHA_TEST", shader.IsAlphaTested ? 1 : 0 );
 		material.SetFeature( "F_TWO_SIDED", shader.Flags.HasFlag( ModelShaderFlags.TwoSided ) ? 1 : 0 );
-		material.Set( "g_flTwoSidedNearDistance", shader.Flags.HasFlag( ModelShaderFlags.DisableTwoSidedCulling ) ? 8 * HaloCeMount.WorldScale : 0f );
-		material.Set( "g_flTranslucency", shader.Translucency );
+		material.SetParam( "g_flTwoSidedNearDistance", shader.Flags.HasFlag( ModelShaderFlags.DisableTwoSidedCulling ) ? 8 * HaloCeMount.WorldScale : 0f );
+		material.SetParam( "g_flTranslucency", shader.Translucency );
 
 		var channels = shader.MultipurposeChannels;
-		material.Set( "g_vReflectionMaskChannel", Channel( channels.Reflection ) );
-		material.Set( "g_vSelfIlluminationMaskChannel", Channel( channels.SelfIllumination ) );
-		material.Set( "g_vChangeColorMaskChannel", Channel( channels.ChangeColor ) );
-		material.Set( "g_vAuxiliaryMaskChannel", Channel( channels.Auxiliary ) );
+		material.SetParam( "g_vReflectionMaskChannel", Channel( channels.Reflection ) );
+		material.SetParam( "g_vSelfIlluminationMaskChannel", Channel( channels.SelfIllumination ) );
+		material.SetParam( "g_vChangeColorMaskChannel", Channel( channels.ChangeColor ) );
+		material.SetParam( "g_vAuxiliaryMaskChannel", Channel( channels.Auxiliary ) );
 
-		material.Set( "g_vDetailMask", DetailMask( shader ) );
+		material.SetParam( "g_vDetailMask", DetailMask( shader ) );
 
 		SetChangeColors( material, cache, shaderTag, shader );
 		SetSelfIllumination( material, shader );
@@ -85,6 +91,7 @@ static class ModelMaterial
 		// a game spawns (see ObjectLightingTable).
 		ObjectLightingTable.Bind( material );
 
+		Params.Commit( material );
 		return material;
 	}
 
@@ -97,18 +104,18 @@ static class ModelMaterial
 	/// </summary>
 	static void SetSkin( HaloCeMount host, Material material, CacheFile cache, ShaderModelTag shader, WeaponSkinMaps skin, TagEntry fallbackCubeMap )
 	{
-		material.Set( "g_tSkinNormal", SkinTexture( host, skin.Normal ) ?? MaterialTextures.FlatNormal );
-		material.Set( "g_tSkinMetallic", SkinTexture( host, skin.Metallic ) ?? MaterialTextures.Transparent );
-		material.Set( "g_tSkinRoughness", SkinTexture( host, skin.Roughness ) ?? MaterialTextures.Grey );
-		material.Set( "g_tSkinEmissive", SkinTexture( host, skin.Emissive ) ?? MaterialTextures.Transparent );
+		material.SetParam( "g_tSkinNormal", SkinTexture( host, skin.Normal ) ?? MaterialTextures.FlatNormal );
+		material.SetParam( "g_tSkinMetallic", SkinTexture( host, skin.Metallic ) ?? MaterialTextures.Transparent );
+		material.SetParam( "g_tSkinRoughness", SkinTexture( host, skin.Roughness ) ?? MaterialTextures.Grey );
+		material.SetParam( "g_tSkinEmissive", SkinTexture( host, skin.Emissive ) ?? MaterialTextures.Transparent );
 
 		var cubeMap = shader.ReflectionCubeMap ?? fallbackCubeMap;
 		SetCube( material, "g_tReflectionMap", "g_flReflectionCube", MaterialTextures.Load( host, material, cubeMap, 0 ) );
 		SetCube( material, "g_tSkinReflection", "g_flSkinReflectionCube", SkinReflection.Get( host, cache, cubeMap, out var cubeMean ) );
-		material.Set( "g_vSkinCubeMean", cubeMean );
-		material.Set( "g_flSkinReflectionLevels", (float)SkinReflection.Levels );
-		material.Set( "g_flHasReflection", 0f );
-		material.Set( "g_flSkinAlbedoScale", host.WeaponSkins?.AlbedoScale( host, cache, shader.BaseMap, skin ) ?? 1f );
+		material.SetParam( "g_vSkinCubeMean", cubeMean );
+		material.SetParam( "g_flSkinReflectionLevels", (float)SkinReflection.Levels );
+		material.SetParam( "g_flHasReflection", 0f );
+		material.SetParam( "g_flSkinAlbedoScale", host.WeaponSkins?.AlbedoScale( host, cache, shader.BaseMap, skin ) ?? 1f );
 	}
 
 	static Vector4 Channel( int index ) => new( index == 0 ? 1 : 0, index == 1 ? 1 : 0, index == 2 ? 1 : 0, index == 3 ? 1 : 0 );
@@ -133,22 +140,22 @@ static class ModelMaterial
 	/// </summary>
 	static void SetChangeColors( Material material, CacheFile cache, TagEntry shaderTag, ShaderModelTag shader )
 	{
-		material.Set( "g_flChangeColorSource", (float)shader.ChangeColorSource );
+		material.SetParam( "g_flChangeColorSource", (float)shader.ChangeColorSource );
 
 		var colors = _changeColors.GetValue( cache, ObjectChangeColors.TypicalColorsByShader );
 		colors.TryGetValue( shaderTag.Id, out var typical );
 
-		material.Set( "g_vChangeColorB", typical is null ? Vector3.One : (Vector3)typical[1] );
-		material.Set( "g_vChangeColorC", typical is null ? Vector3.One : (Vector3)typical[2] );
-		material.Set( "g_vChangeColorD", typical is null ? Vector3.One : (Vector3)typical[3] );
+		material.SetParam( "g_vChangeColorB", typical is null ? Vector3.One : (Vector3)typical[1] );
+		material.SetParam( "g_vChangeColorC", typical is null ? Vector3.One : (Vector3)typical[2] );
+		material.SetParam( "g_vChangeColorD", typical is null ? Vector3.One : (Vector3)typical[3] );
 	}
 
 	static void SetSelfIllumination( Material material, ShaderModelTag shader )
 	{
-		material.Set( "g_vSelfIlluminationLower", (Vector3)shader.SelfIlluminationLower );
-		material.Set( "g_vSelfIlluminationUpper", (Vector3)shader.SelfIlluminationUpper );
-		material.Set( "g_vSelfIlluminationAnimation", new Vector4( (float)shader.SelfIlluminationFunction, shader.SelfIlluminationPeriod, shader.SelfIlluminationNoRandomPhase ? 0 : 1, 0 ) );
-		material.Set( "g_flSelfIlluminationSource", (float)shader.SelfIlluminationSource );
+		material.SetParam( "g_vSelfIlluminationLower", (Vector3)shader.SelfIlluminationLower );
+		material.SetParam( "g_vSelfIlluminationUpper", (Vector3)shader.SelfIlluminationUpper );
+		material.SetParam( "g_vSelfIlluminationAnimation", new Vector4( (float)shader.SelfIlluminationFunction, shader.SelfIlluminationPeriod, shader.SelfIlluminationNoRandomPhase ? 0 : 1, 0 ) );
+		material.SetParam( "g_flSelfIlluminationSource", (float)shader.SelfIlluminationSource );
 	}
 
 	/// <summary>
@@ -158,11 +165,11 @@ static class ModelMaterial
 	/// </summary>
 	static void SetAnimation( Material material, ShaderModelTag shader )
 	{
-		material.Set( "g_vUAnimation", Animation( shader.UAnimation ) );
-		material.Set( "g_vVAnimation", Animation( shader.VAnimation ) );
-		material.Set( "g_vRotationAnimation", Animation( shader.RotationAnimation ) );
-		material.Set( "g_vRotationCenter", (Vector2)shader.RotationCenter );
-		material.Set( "g_vAnimationSources", new Vector3( (float)shader.UAnimation.Source, (float)shader.VAnimation.Source, (float)shader.RotationAnimation.Source ) );
+		material.SetParam( "g_vUAnimation", Animation( shader.UAnimation ) );
+		material.SetParam( "g_vVAnimation", Animation( shader.VAnimation ) );
+		material.SetParam( "g_vRotationAnimation", Animation( shader.RotationAnimation ) );
+		material.SetParam( "g_vRotationCenter", (Vector2)shader.RotationCenter );
+		material.SetParam( "g_vAnimationSources", new Vector3( (float)shader.UAnimation.Source, (float)shader.VAnimation.Source, (float)shader.RotationAnimation.Source ) );
 	}
 
 	static Vector4 Animation( ModelMapAnimation animation ) =>
@@ -181,25 +188,25 @@ static class ModelMaterial
 		var reflection = perpendicular.Length > 0 || parallel.Length > 0 ? MaterialTextures.LoadPermutation( host, material, cache, shader.ReflectionCubeMap, permutation ) : null;
 
 		SetCube( material, "g_tReflectionMap", "g_flReflectionCube", reflection );
-		material.Set( "g_flHasReflection", reflection is null ? 0f : 1f );
-		material.Set( "g_vPerpendicularReflection", (Vector3)shader.PerpendicularTint );
-		material.Set( "g_vParallelReflection", (Vector3)shader.ParallelTint );
-		material.Set( "g_vReflectionBrightness", new Vector2( shader.PerpendicularBrightness, shader.ParallelBrightness ) );
-		material.Set( "g_vReflectionFade", new Vector2( shader.ReflectionFalloffDistance, shader.ReflectionCutoffDistance ) * HaloCeMount.WorldScale );
+		material.SetParam( "g_flHasReflection", reflection is null ? 0f : 1f );
+		material.SetParam( "g_vPerpendicularReflection", (Vector3)shader.PerpendicularTint );
+		material.SetParam( "g_vParallelReflection", (Vector3)shader.ParallelTint );
+		material.SetParam( "g_vReflectionBrightness", new Vector2( shader.PerpendicularBrightness, shader.ParallelBrightness ) );
+		material.SetParam( "g_vReflectionFade", new Vector2( shader.ReflectionFalloffDistance, shader.ReflectionCutoffDistance ) * HaloCeMount.WorldScale );
 	}
 
-	// Binds a cube map by bindless index under Borealis while keeping the legacy 2D slot on a valid 2D texture.
+	// Binds a cube map by bindless index under Borealis (the parameter texture holds it) while keeping the legacy 2D slot on a valid 2D texture.
 	static void SetCube( Material material, string atlasInput, string cubeInput, Texture texture )
 	{
 		if ( Borealis.Active && texture is { Depth: 6 } )
 		{
-			material.Set( atlasInput, MaterialTextures.Transparent );
-			material.SetBindless( cubeInput, texture );
+			material.SetParam( atlasInput, MaterialTextures.Transparent );
+			material.SetParam( cubeInput, texture );
 		}
 		else
 		{
-			material.Set( atlasInput, texture ?? MaterialTextures.Transparent );
-			material.Set( cubeInput, -1f );
+			material.SetParam( atlasInput, texture ?? MaterialTextures.Transparent );
+			material.SetParam( cubeInput, -1f );
 		}
 	}
 }

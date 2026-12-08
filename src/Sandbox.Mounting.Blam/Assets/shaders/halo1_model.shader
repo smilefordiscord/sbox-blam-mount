@@ -119,6 +119,34 @@ COMMON
 
 	#include "common/shared.hlsl"
 
+	// Every per-material parameter below is a slot of one float4 texture per material (ModelMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
+	float g_flHalo1Params < Default( -1.0 ); >;
+
+	float4 H1Param( int slot, float4 fallback )
+	{
+		int index = (int)round( g_flHalo1Params );
+		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
+		return index < 0 ? fallback : v;
+	}
+
+	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
+	#define H1Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H1Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
+
+	// Every per-material parameter below is a slot of one float4 texture per material (ModelMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
+	float g_flHalo1Params < Default( -1.0 ); >;
+
+	float4 H1Param( int slot, float4 fallback )
+	{
+		int index = (int)round( g_flHalo1Params );
+		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
+		return index < 0 ? fallback : v;
+	}
+
+	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
+	#define H1Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H1Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
+
 	#define CUSTOM_MATERIAL_INPUTS
 }
 
@@ -145,7 +173,7 @@ VS
 	#include "common/vertex.hlsl"
 
 	float4 g_vHaloLightProbe < Attribute( "HaloLightProbe" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float g_flHaloLightProbeHeight < Default( 25.8 ); >;
+	#define g_flHaloLightProbeHeight H1Param( 0, float4( 25.8, 0.0, 0.0, 0.0 ) ).x
 	float g_flHaloCamoVs < Attribute( "HaloCamo" ); Default( 0.0 ); >;
 
 	PixelInput MainVs( VertexInput v )
@@ -209,13 +237,12 @@ PS
 		// Halo's camouflage settings from the globals (see ActiveCamouflageMaterial.SetGlobals):
 		// the distortion cube map as a 2D atlas of its six faces, refraction amount (320x240
 		// pixels), distance falloff (s&box units) and tint, normal and hyper stealth.
-		CreateInputTexture2D( Distortion, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 0.00 ) );
-		Texture2D g_tDistortion < Channel( RGBA, Box( Distortion ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float g_flDistortionCube < Default( -1.0 ); >;
-		float2 g_vCamoRefraction < Default2( 11.0, 9.0 ); >;
-		float2 g_vCamoDistanceFalloff < Default2( 2270.0, 929.0 ); >;
-		float3 g_vCamoTint < Default3( 0.84, 0.84, 0.91 ); >;
-		float3 g_vCamoHyperStealthTint < Default3( 1.0, 1.0, 1.0 ); >;
+		#define g_tDistortion H1Texture( 1, float4( 0.5, 0.5, 1.0, 0.0 ) )
+		#define g_flDistortionCube H1Param( 2, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+		#define g_vCamoRefraction H1Param( 3, float4( 11.0, 9.0, 0.0, 0.0 ) ).xy
+		#define g_vCamoDistanceFalloff H1Param( 4, float4( 2270.0, 929.0, 0.0, 0.0 ) ).xy
+		#define g_vCamoTint H1Param( 5, float4( 0.84, 0.84, 0.91, 0.0 ) ).xyz
+		#define g_vCamoHyperStealthTint H1Param( 6, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
 
 		float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
 		float g_flHaloCamoHyperStealth < Attribute( "HaloCamoHyperStealth" ); Default( 0.0 ); >;
@@ -229,84 +256,70 @@ PS
 	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sVolumeClamp < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); AddressW( CLAMP ); >;
 
-	CreateInputTexture2D( BaseMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( DetailMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-	CreateInputTexture2D( MultipurposeMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( ReflectionMap, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
-	Texture2D g_tBaseMap < Channel( RGBA, Box( BaseMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tDetailMap < Channel( RGBA, Box( DetailMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tMultipurposeMap < Channel( RGBA, Box( MultipurposeMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tReflectionMap < Channel( RGBA, Box( ReflectionMap ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	CreateInputTexture2D( ObjectTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	Texture2D g_tObjectTable < Channel( RGBA, Box( ObjectTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	#define g_tBaseMap H1Texture( 7, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tDetailMap H1Texture( 8, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_tMultipurposeMap H1Texture( 9, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_tReflectionMap H1Texture( 10, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_tObjectTable H1Texture( 11, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	#if HALO1_MODEL_SKIN
-		CreateInputTexture2D( SkinNormal, Linear, 8, "None", "_normal", ",0/,0/0", Default4( 0.50, 0.50, 1.00, 1.00 ) );
-		CreateInputTexture2D( SkinMetallic, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
-		CreateInputTexture2D( SkinRoughness, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.50, 0.50, 0.50, 1.00 ) );
-		CreateInputTexture2D( SkinEmissive, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
-		CreateInputTexture2D( SkinReflection, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
-		Texture2D g_tSkinNormal < Channel( RGBA, Box( SkinNormal ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		Texture2D g_tSkinMetallic < Channel( RGBA, Box( SkinMetallic ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		Texture2D g_tSkinRoughness < Channel( RGBA, Box( SkinRoughness ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		Texture2D g_tSkinEmissive < Channel( RGBA, Box( SkinEmissive ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+		#define g_tSkinNormal H1Texture( 12, float4( 0.5, 0.5, 1.0, 1.0 ) )
+		#define g_tSkinMetallic H1Texture( 13, float4( 0.0, 0.0, 0.0, 1.0 ) )
+		#define g_tSkinRoughness H1Texture( 14, float4( 0.5, 0.5, 0.5, 1.0 ) )
+		#define g_tSkinEmissive H1Texture( 15, float4( 0.0, 0.0, 0.0, 1.0 ) )
 
 		// The cube map blurred for roughness 1/n to 1, n rows of six faces (SkinReflection).
-		Texture2D g_tSkinReflection < Channel( RGBA, Box( SkinReflection ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-		float g_flSkinReflectionLevels < Default( 5.0 ); >;
-		float g_flSkinReflectionCube < Default( -1.0 ); >;
+		#define g_tSkinReflection H1Texture( 16, float4( 0.0, 0.0, 0.0, 1.0 ) )
+		#define g_flSkinReflectionLevels H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).x
+		#define g_flSkinReflectionCube H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).y
 
 		// The cube map's average color (display values), what it's divided by to shape Halo's light
 		// in reflections, and how much it shapes them (0 not at all, 1 fully).
-		float3 g_vSkinCubeMean < Default3( 0.5, 0.5, 0.5 ); >;
-		float g_flSkinCubeDetail < Default( 0.5 ); >;
+		#define g_vSkinCubeMean H1Param( 18, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
+		#define g_flSkinCubeDetail H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).z
 
 		// Reflection and highlight brightness, how broad Halo's main and bounce lights are (as a
 		// roughness their highlights never go below), and the emissive map's brightness.
-		float g_flSkinReflectionScale < Default( 1.0 ); >;
-		float g_flSkinHighlight < Default( 1.0 ); >;
-		float g_flSkinLightSize < Default( 0.4 ); >;
+		#define g_flSkinReflectionScale H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).w
+		#define g_flSkinHighlight H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).x
+		#define g_flSkinLightSize H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).y
 
-		float g_flSkinEmissiveScale < Default( 1.0 ); >;
+		#define g_flSkinEmissiveScale H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).z
 
 		// The diffuse color's brightness against Halo's (linear light; WeaponSkins.AlbedoScale): the
 		// skins' physically based colors are lighter than Halo's textures, which had shading painted in.
-		float g_flSkinAlbedoScale < Default( 1.0 ); >;
+		#define g_flSkinAlbedoScale H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).w
 
 		// Debugging aid (see the end of MainPs), set on the renderer.
 		float g_flSkinDebug < Attribute( "HaloSkinDebug" ); Default( 0.0 ); >;
 
 		// 1 flips the normal map's y, for checking its convention.
-		float g_flSkinNormalFlipY < Default( 0.0 ); >;
+		#define g_flSkinNormalFlipY H1Param( 20, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 	#endif
 
 	// Rows in g_tObjectTable (0 when no map has been built), and the light and reflection tint of
 	// objects whose row isn't found: the last built map's average.
-	float g_flObjectCount < Default( 0.0 ); >;
-	float3 g_vFallbackAmbient < Default3( 0.5, 0.5, 0.5 ); >;
-	float3 g_vFallbackLight0 < Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vFallbackToLight0 < Default3( 0.0, 0.0, 1.0 ); >;
-	float3 g_vFallbackLight1 < Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vFallbackToLight1 < Default3( 0.0, 0.0, -1.0 ); >;
-	float3 g_vDefaultReflectionTint < Default3( 0.5, 0.5, 0.5 ); >;
+	#define g_flObjectCount H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).x
+	#define g_vFallbackAmbient H1Param( 22, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
+	#define g_vFallbackLight0 H1Param( 23, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vFallbackToLight0 H1Param( 24, float4( 0.0, 0.0, 1.0, 0.0 ) ).xyz
+	#define g_vFallbackLight1 H1Param( 25, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vFallbackToLight1 H1Param( 26, float4( 0.0, 0.0, -1.0, 0.0 ) ).xyz
+	#define g_vDefaultReflectionTint H1Param( 27, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
 
 	// The last built map's light volume (ObjectLightVolume): four atlases of the grid's slices,
 	// premultiplied by whether a cell is lit (image 0's alpha). Size is (cells across, cells deep,
 	// slices, slices per atlas row); min and cell in s&box units.
-	float g_flHaloLightVolume < Default( 0.0 ); >;
-	CreateInputTexture2D( HaloLightVolume0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	CreateInputTexture2D( HaloLightVolume1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	CreateInputTexture2D( HaloLightVolume2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	CreateInputTexture2D( HaloLightVolume3, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	Texture2D g_tHaloLightVolume0 < Channel( RGBA, Box( HaloLightVolume0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tHaloLightVolume1 < Channel( RGBA, Box( HaloLightVolume1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tHaloLightVolume2 < Channel( RGBA, Box( HaloLightVolume2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tHaloLightVolume3 < Channel( RGBA, Box( HaloLightVolume3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	#define g_flHaloLightVolume H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).y
+	#define g_tHaloLightVolume0 H1Texture( 28, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_tHaloLightVolume1 H1Texture( 29, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_tHaloLightVolume2 H1Texture( 30, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_tHaloLightVolume3 H1Texture( 31, float4( 0.0, 0.0, 0.0, 0.0 ) )
 	// Bindless Texture3D indices for the four light volume channels under Borealis; negative falls back to the 2D slice atlases.
-	float4 g_vHaloLightVolume3D < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
-	float3 g_vHaloLightVolumeMin < Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vHaloLightVolumeCell < Default3( 1.0, 1.0, 1.0 ); >;
-	float4 g_vHaloLightVolumeSize < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+	#define g_vHaloLightVolume3D H1Param( 32, float4( -1.0, -1.0, -1.0, -1.0 ) )
+	#define g_vHaloLightVolumeMin H1Param( 33, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vHaloLightVolumeCell H1Param( 34, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vHaloLightVolumeSize H1Param( 35, float4( 1.0, 1.0, 1.0, 1.0 ) )
 
 	// Per-object values a game sets (see the top of the file). Change colors below 0 aren't set.
 	float3 g_vHaloChangeColorA < Attribute( "HaloChangeColorA" ); Default3( -1.0, -1.0, -1.0 ); >;
@@ -330,61 +343,62 @@ PS
 	// renderer's lighting (HaloObjectAmbient), red neither (light volume or average).
 	// 2 compares the tint the shader receives with g_vDebugTintBytes (0-255 per channel): red if
 	// it arrives as is, green if as sRGB converted to linear, blue if as a 2.2 gamma conversion.
+	// These two stay material constants, outside the parameter texture, so a script can set them with material.Set.
 	float g_flDebugObjectLookup < Default( 0.0 ); >;
 	float3 g_vDebugTintBytes < Default3( 0.0, 0.0, 0.0 ); >;
 
-	float2 g_vMapScale < Default2( 1.0, 1.0 ); >;
-	float2 g_vDetailScale < Default2( 1.0, 1.0 ); >;
-	float g_flDetailFunction < Default( 0.0 ); >;
-	float g_flAlphaTested < Default( 1.0 ); >;
+	#define g_vMapScale H1Param( 36, float4( 1.0, 1.0, 0.0, 0.0 ) ).xy
+	#define g_vDetailScale H1Param( 37, float4( 1.0, 1.0, 0.0, 0.0 ) ).xy
+	#define g_flDetailFunction H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).z
+	#define g_flAlphaTested H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).w
 
 	// Which multipurpose map channel holds each mask, as a one-hot RGBA selector.
-	float4 g_vReflectionMaskChannel < Default4( 0.0, 0.0, 1.0, 0.0 ); >;
-	float4 g_vSelfIlluminationMaskChannel < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vChangeColorMaskChannel < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAuxiliaryMaskChannel < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+	#define g_vReflectionMaskChannel H1Param( 38, float4( 0.0, 0.0, 1.0, 0.0 ) )
+	#define g_vSelfIlluminationMaskChannel H1Param( 39, float4( 0.0, 1.0, 0.0, 0.0 ) )
+	#define g_vChangeColorMaskChannel H1Param( 40, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vAuxiliaryMaskChannel H1Param( 41, float4( 1.0, 0.0, 0.0, 0.0 ) )
 
 	// Detail mask: x = mask (0 none, 1 reflection, 2 self-illumination, 3 change color, 4 auxiliary),
 	// y = 1 to invert it, z = 1 to apply the detail map over the reflection too.
-	float3 g_vDetailMask < Default3( 0.0, 0.0, 0.0 ); >;
+	#define g_vDetailMask H1Param( 42, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 
 	// Change colors: x = which one tints the base map (0 none, 1-4 A-D). A is the renderer's tint.
-	float g_flChangeColorSource < Default( 0.0 ); >;
-	float3 g_vChangeColorB < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vChangeColorC < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vChangeColorD < Default3( 1.0, 1.0, 1.0 ); >;
+	#define g_flChangeColorSource H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).x
+	#define g_vChangeColorB H1Param( 44, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vChangeColorC H1Param( 45, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vChangeColorD H1Param( 46, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
 
 	// Self-illumination: the color animates between the bounds, times a change color (x: 0-4).
 	// Animation is (function, period in seconds, random phase 0/1, unused).
-	float3 g_vSelfIlluminationLower < Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vSelfIlluminationUpper < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vSelfIlluminationAnimation < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
-	float g_flSelfIlluminationSource < Default( 0.0 ); >;
+	#define g_vSelfIlluminationLower H1Param( 47, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vSelfIlluminationUpper H1Param( 48, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vSelfIlluminationAnimation H1Param( 49, float4( 0.0, 1.0, 0.0, 0.0 ) )
+	#define g_flSelfIlluminationSource H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).y
 
 	// Texture animation, applied to every map: (function, period, phase, scale) each, function
 	// -1 for none. The rotation's scale is in degrees, about g_vRotationCenter. The sources are the
 	// object function (0 none, 1-4 A-D out) each of U, V and rotation is scaled by.
-	float4 g_vUAnimation < Default4( -1.0, 1.0, 0.0, 1.0 ); >;
-	float4 g_vVAnimation < Default4( -1.0, 1.0, 0.0, 1.0 ); >;
-	float4 g_vRotationAnimation < Default4( -1.0, 1.0, 0.0, 360.0 ); >;
-	float2 g_vRotationCenter < Default2( 0.0, 0.0 ); >;
-	float3 g_vAnimationSources < Default3( 0.0, 0.0, 0.0 ); >;
+	#define g_vUAnimation H1Param( 50, float4( -1.0, 1.0, 0.0, 1.0 ) )
+	#define g_vVAnimation H1Param( 51, float4( -1.0, 1.0, 0.0, 1.0 ) )
+	#define g_vRotationAnimation H1Param( 52, float4( -1.0, 1.0, 0.0, 360.0 ) )
+	#define g_vRotationCenter H1Param( 53, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
+	#define g_vAnimationSources H1Param( 54, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
 
 	// Reflection tint head on and at glancing angles, their brightness (x head on, y glancing), and
 	// the distance (s&box units) it starts fading out at and is gone by (x, y; y 0 for never).
-	float3 g_vPerpendicularReflection < Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vParallelReflection < Default3( 0.0, 0.0, 0.0 ); >;
-	float2 g_vReflectionBrightness < Default2( 0.0, 0.0 ); >;
-	float2 g_vReflectionFade < Default2( 0.0, 0.0 ); >;
-	float g_flHasReflection < Default( 0.0 ); >;
-	float g_flReflectionCube < Default( -1.0 ); >;
+	#define g_vPerpendicularReflection H1Param( 55, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vParallelReflection H1Param( 56, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_vReflectionBrightness H1Param( 57, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
+	#define g_vReflectionFade H1Param( 58, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
+	#define g_flHasReflection H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).z
+	#define g_flReflectionCube H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).w
 
 	// How much of the main light reaches faces turned away from it (the shader's translucency).
-	float g_flTranslucency < Default( 0.0 ); >;
+	#define g_flTranslucency H1Param( 59, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 	// Two-sided shaders flagged "disable two-sided culling": the distance (s&box units) within which
 	// back faces are flipped (see MainPs), or 0 for always.
-	float g_flTwoSidedNearDistance < Default( 0.0 ); >;
+	#define g_flTwoSidedNearDistance H1Param( 59, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
 
 	float HaloHash( float x )
 	{

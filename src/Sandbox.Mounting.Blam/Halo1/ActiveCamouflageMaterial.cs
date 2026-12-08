@@ -45,22 +45,23 @@ static class ActiveCamouflageMaterial
 	{
 		var camo = ActiveCamouflageGlobals.Read( cache );
 		var distortion = MaterialTextures.Load( host, material, camo?.Distortion, 0 );
+		// SetParam: into a camouflaged model material's parameter texture, else material.Set (this material).
 		if ( Borealis.Active && distortion is { Depth: 6 } )
 		{
-			material.Set( "g_tDistortion", MaterialTextures.FlatNormal );
-			material.SetBindless( "g_flDistortionCube", distortion );
+			material.SetParam( "g_tDistortion", MaterialTextures.FlatNormal );
+			material.SetBindlessParam( "g_flDistortionCube", distortion );
 		}
 		else
 		{
-			material.Set( "g_tDistortion", distortion ?? MaterialTextures.FlatNormal );
-			material.Set( "g_flDistortionCube", -1f );
+			material.SetParam( "g_tDistortion", distortion ?? MaterialTextures.FlatNormal );
+			material.SetParam( "g_flDistortionCube", -1f );
 		}
 		if ( camo is not null )
 		{
-			material.Set( "g_vCamoRefraction", new Vector2( camo.RefractionAmount, camo.HyperStealthRefractionAmount ) );
-			material.Set( "g_vCamoDistanceFalloff", new Vector2( camo.DistanceFalloff, camo.HyperStealthDistanceFalloff ) * HaloCeMount.WorldScale );
-			material.Set( "g_vCamoTint", (Vector3)camo.Tint );
-			material.Set( "g_vCamoHyperStealthTint", (Vector3)camo.HyperStealthTint );
+			material.SetParam( "g_vCamoRefraction", new Vector2( camo.RefractionAmount, camo.HyperStealthRefractionAmount ) );
+			material.SetParam( "g_vCamoDistanceFalloff", new Vector2( camo.DistanceFalloff, camo.HyperStealthDistanceFalloff ) * HaloCeMount.WorldScale );
+			material.SetParam( "g_vCamoTint", (Vector3)camo.Tint );
+			material.SetParam( "g_vCamoHyperStealthTint", (Vector3)camo.HyperStealthTint );
 		}
 	}
 }

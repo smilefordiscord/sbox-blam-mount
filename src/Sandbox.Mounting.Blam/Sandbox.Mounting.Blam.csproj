@@ -56,6 +56,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\shaders\halo3_shader.shader" LogicalName="halo3_shader.shader" />
     <EmbeddedResource Include="Assets\shaders\halo2_opaque.shader" LogicalName="halo2_opaque.shader" />
+    <EmbeddedResource Include="Assets\shaders\halo1_model.shader" LogicalName="halo1_model.shader" />
     <EmbeddedResource Include="Assets\shaders\halo1_environment.shader" LogicalName="halo1_environment.shader" />
   </ItemGroup>
 
