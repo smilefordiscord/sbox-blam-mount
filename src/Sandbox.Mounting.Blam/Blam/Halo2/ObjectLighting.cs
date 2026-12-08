@@ -128,6 +128,10 @@ public sealed class ObjectLightingSampler
 	readonly Dictionary<(StructureBspTag Bsp, int Instance, TagEntry Shader), List<int>> _rendered = new();
 	readonly List<(Vector3 A, Vector3 B, Vector3 C, Vector3 Normal, StructureBspTag Bsp, int Instance, TagEntry Shader)> _collision = new();
 	readonly Dictionary<(int X, int Y), List<int>> _grid = new();
+
+	// Render triangles in the same grid, with the shader list each belongs to, so a ray straight down tests only those under it.
+	readonly Dictionary<(int X, int Y), List<int>> _renderedGrid = new();
+	readonly List<List<int>> _triangleGroups = new();
 	readonly Dictionary<(TagEntry, int), (int Width, int Height, byte[] Bgra)?> _pages = new();
 	readonly PageReader _readPage;
 
@@ -257,8 +261,22 @@ public sealed class ObjectLightingSampler
 
 			foreach ( var (a, b, c) in section.Triangles( part ) )
 			{
-				list.Add( _triangles.Count );
+				var index = _triangles.Count;
+				list.Add( index );
 				_triangles.Add( (first + a, first + b, first + c, page, bitmaps) );
+				_triangleGroups.Add( list );
+				var (pa, pb, pc) = (_positions[first + a], _positions[first + b], _positions[first + c]);
+				var min = Vector3.Min( pa, Vector3.Min( pb, pc ) );
+				var max = Vector3.Max( pa, Vector3.Max( pb, pc ) );
+				for ( var x = Cell( min.X ); x <= Cell( max.X ); x++ )
+				{
+					for ( var y = Cell( min.Y ); y <= Cell( max.Y ); y++ )
+					{
+						if ( !_renderedGrid.TryGetValue( (x, y), out var cell ) )
+							_renderedGrid[(x, y)] = cell = new List<int>();
+						cell.Add( index );
+					}
+				}
 			}
 		}
 	}
@@ -277,12 +295,12 @@ public sealed class ObjectLightingSampler
 	/// </summary>
 	public ObjectLightSample? Sample( Vector3 centre, bool searchCardinalDirections = false )
 	{
-		var sample = Cast( centre, new Vector3( 0, 0, -10 ) );
+		var sample = Cast( centre, new Vector3( 0, 0, -10 ), out _ );
 		if ( sample is null && searchCardinalDirections )
 		{
 			foreach ( var ray in CardinalRays )
 			{
-				sample = Cast( centre, ray );
+				sample = Cast( centre, ray, out _ );
 				if ( sample is not null )
 					break;
 			}
@@ -291,8 +309,39 @@ public sealed class ObjectLightingSampler
 		return sample;
 	}
 
-	ObjectLightSample? Cast( Vector3 centre, Vector3 ray )
+	/// <summary>
+	/// The sample straight down from <paramref name="centre"/>, and the height of the surface it came from. Safe to call from several threads.
+	/// </summary>
+	public ObjectLightSample? SampleBelow( Vector3 centre, out float floor )
 	{
+		var sample = Cast( centre, new Vector3( 0, 0, -10 ), out var hit );
+		floor = hit.Z;
+		return sample;
+	}
+
+	/// <summary>
+	/// The level's collision bounds (world units), or null without any.
+	/// </summary>
+	public (Vector3 Min, Vector3 Max)? Bounds
+	{
+		get
+		{
+			if ( _collision.Count == 0 )
+				return null;
+			var min = new Vector3( float.MaxValue );
+			var max = new Vector3( float.MinValue );
+			foreach ( var (a, b, c, _, _, _, _) in _collision )
+			{
+				min = Vector3.Min( min, Vector3.Min( a, Vector3.Min( b, c ) ) );
+				max = Vector3.Max( max, Vector3.Max( a, Vector3.Max( b, c ) ) );
+			}
+			return (min, max);
+		}
+	}
+
+	ObjectLightSample? Cast( Vector3 centre, Vector3 ray, out Vector3 hitPoint )
+	{
+		hitPoint = default;
 		// Halo starts the ray a thousandth of its length back.
 		var origin = centre - ray * 0.001f;
 		IEnumerable<int> candidates = ray.X == 0 && ray.Y == 0
@@ -318,6 +367,12 @@ public sealed class ObjectLightingSampler
 		var (_, _, _, _, bsp, instance, shader) = _collision[surface];
 		if ( !_rendered.TryGetValue( (bsp, instance, shader), out var rendered ) )
 			return null;
+		hitPoint = origin + ray * surfaceDistance;
+
+		var group = rendered;
+		var vertical = ray.X == 0 && ray.Y == 0;
+		if ( vertical )
+			rendered = _renderedGrid.TryGetValue( (Cell( origin.X ), Cell( origin.Y )), out var under ) ? under : [];
 
 		var best = float.MaxValue;
 		var hit = -1;
@@ -325,6 +380,8 @@ public sealed class ObjectLightingSampler
 		var hitV = 0f;
 		foreach ( var t in rendered )
 		{
+			if ( vertical && !ReferenceEquals( _triangleGroups[t], group ) )
+				continue;
 			var (a, b, c, _, _) = _triangles[t];
 			if ( Intersect( origin, ray, _positions[a], _positions[b], _positions[c], out var distance, out var u, out var v ) && MathF.Abs( distance - surfaceDistance ) < best )
 			{
@@ -345,8 +402,12 @@ public sealed class ObjectLightingSampler
 		if ( tri.Page < 0 )
 			return new ObjectLightSample( Vector3.Clamp( _colors[tri.A] * w0 + _colors[tri.B] * hitU + _colors[tri.C] * hitV, Vector3.Zero, Vector3.One ), direction );
 
-		if ( !_pages.TryGetValue( (tri.Bitmaps, tri.Page), out var page ) )
-			_pages[(tri.Bitmaps, tri.Page)] = page = _readPage( tri.Bitmaps, tri.Page );
+		(int Width, int Height, byte[] Bgra)? page;
+		lock ( _pages )
+		{
+			if ( !_pages.TryGetValue( (tri.Bitmaps, tri.Page), out page ) )
+				_pages[(tri.Bitmaps, tri.Page)] = page = _readPage( tri.Bitmaps, tri.Page );
+		}
 		if ( page is not { } texels || texels.Width <= 0 || texels.Height <= 0 )
 			return null;
 

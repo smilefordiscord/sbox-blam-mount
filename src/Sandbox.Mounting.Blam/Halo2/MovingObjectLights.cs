@@ -302,6 +302,10 @@ sealed class MovingObjectLights
 		return turned * (length + Math.Clamp( targetLength - length, -fraction, fraction ));
 	}
 
+	// A map's lightmap sampler and global lighting (built once per map), for the light probes; null if the map can't be lit.
+	public static (ObjectLightingSampler Sampler, GlobalLightingTag Lighting)? LevelOf( string map ) =>
+		Level.Of( map ) is { } level ? (level.Sampler, level.Lighting) : null;
+
 	static void Apply( ModelRenderer renderer, ObjectLight light )
 	{
 		var attributes = renderer.Attributes;
