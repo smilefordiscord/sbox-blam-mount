@@ -4,8 +4,7 @@ using System.Threading.Tasks;
 namespace HaloShared;
 
 // One game's mount sound events, which the mount builds on demand: loaded and cached by path, Halo's choice of permutation, and a permutation played with the event's own settings.
-// forgetsFinishedLoads drops a load that finished at once instead of keeping its task (Halo 2's); Halo CE keeps it, so an event the resource library reset is never reloaded.
-public sealed class SoundEvents( bool forgetsFinishedLoads ) {
+public sealed class SoundEvents {
 	readonly Dictionary<string, SoundEvent> _loaded = new();
 	readonly Dictionary<string, Task<SoundEvent>> _loading = new();
 	readonly HashSet<string> _missing = new();
@@ -30,7 +29,7 @@ public sealed class SoundEvents( bool forgetsFinishedLoads ) {
 
 		task = LoadAsync( path );
 		// An event already in the library loads at once, and a finished task left here would never reload.
-		if ( !forgetsFinishedLoads || !task.IsCompleted ) _loading[path] = task;
+		if ( !task.IsCompleted ) _loading[path] = task;
 		return task;
 	}
 

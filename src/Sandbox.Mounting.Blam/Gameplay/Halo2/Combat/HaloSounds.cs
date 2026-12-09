@@ -11,7 +11,7 @@ namespace Halo2.Combat;
 // A sound asked for while loading still plays if it's ready within a moment.
 public static class HaloSounds {
 	// The mount's sound events, loaded on demand.
-	static readonly SoundEvents Events = new( forgetsFinishedLoads: true );
+	static readonly SoundEvents Events = new();
 
 	// A looping sound tag plays its first track.
 	static string PathOf( string soundTag ) {

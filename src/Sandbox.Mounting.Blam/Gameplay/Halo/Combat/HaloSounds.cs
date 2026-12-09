@@ -21,7 +21,7 @@ public static class HaloSounds {
 	};
 
 	// The mount's sound events, loaded on demand.
-	static readonly SoundEvents Events = new( forgetsFinishedLoads: false );
+	static readonly SoundEvents Events = new();
 
 	public static int LoadedCount => Events.LoadedCount;
 
