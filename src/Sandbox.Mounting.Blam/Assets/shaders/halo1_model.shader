@@ -310,7 +310,7 @@ PS
 	float3 g_vHaloObjectLight1 < Attribute( "HaloObjectLight1" ); Default3( 0.0, 0.0, 0.0 ); >;
 	float3 g_vHaloObjectToLight1 < Attribute( "HaloObjectToLight1" ); Default3( 0.0, 0.0, -1.0 ); >;
 	float3 g_vHaloObjectReflection < Attribute( "HaloObjectReflection" ); Default3( 0.5, 0.5, 0.5 ); >;
-	// How much brighter than Halo CE's range (1) the object's light is, multiplying its lit diffuse after the gamma: another game's map lights past 1 (Halo3CeObjectLights hands the lights over divided by it).
+	// How much brighter than Halo CE's range (1) the object's light is, multiplying its lit diffuse and reflection after the gamma: another game's map lights past 1 (Halo3CeObjectLights hands the lights over divided by it).
 	float g_flHaloObjectLightScale < Attribute( "HaloObjectLightScale" ); Default( 1.0 ); >;
 	float g_flHaloPointLightReflection < Attribute( "HaloPointLightReflection" ); Default( 0.0 ); >;
 	float4 g_vHaloModelReflectionTint < Attribute( "HaloModelReflectionTint" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -620,11 +620,12 @@ PS
 	// An object with Halo lighting (haloLit) is lit by haloLightGamma alone, in Halo's gamma space
 	// units, its point lights included (see HaloPointLights). Other objects get the full engine
 	// lighting.
+	// The reflection (reflectedGamma) follows the object's light like the lit diffuse color, so on another game's map it's scaled back up with it (HaloObjectLightScale); the self-illumination (addedGamma) isn't.
 	// Halo's colors are display values; the frame buffer is encoded with the sRGB curve, so they go
 	// to linear and back with that curve (halo/color.hlsl). A plain 2.2 power is close for mid tones but crushes the
 	// darks: Halo 0.05 came out at 4/255 instead of 13, and objects in shade (b30's forest trunks)
 	// were near black next to ground drawn with the sRGB curve.
-	float4 ShadeHalo(Material m, float3 colorGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0 )
+	float4 ShadeHalo(Material m, float3 colorGamma, float3 reflectedGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0 )
 	{
 		LightingTerms_t lightingTerms = InitLightingTerms();
 		CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
@@ -665,8 +666,12 @@ PS
 		float3 vSpecular = lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb;
 		if ( haloLit )
 		{
-			vDiffuse = GammaToLinear( colorGamma * haloLightGamma ) * g_flHaloObjectLightScale;
+			vDiffuse = GammaToLinear( colorGamma * haloLightGamma + reflectedGamma ) * g_flHaloObjectLightScale;
 			vSpecular = specularLinear;
+		}
+		else
+		{
+			addedGamma += reflectedGamma;
 		}
 
 		// Lit diffuse to gamma space and back with the same curve, so it's unchanged where nothing is added.
@@ -892,6 +897,7 @@ PS
 		// the ground the object stands on (see ObjectLight.DefaultReflectionTint). Like Halo's model
 		// vertex shaders, the tint and the brightness each go linearly with N.V (V toward the camera),
 		// saturated, from parallel at N.V = 0 to perpendicular head on.
+		float3 reflectionGamma = 0;
 		if ( !HALO1_MODEL_SKIN && g_flHasReflection > 0.5 )
 		{
 			float3 toCamera = g_vCameraPositionWs - positionWs;
@@ -911,7 +917,7 @@ PS
 			if ( g_vDetailMask.z > 0.5 )
 				reflection = lerp( reflection, ApplyDetail( reflection, detail, g_flDetailFunction ), detailMask );
 
-			added += saturate( reflection );
+			reflectionGamma = saturate( reflection );
 		}
 
 		Material m = Material::From( i );
@@ -956,10 +962,10 @@ PS
 
 			// Highlights of Halo's main and bounce lights. They're Halo's guess at where the light
 			// around the object comes from (worked out from the lightmap), not suns, so each is a
-			// broad light: its lobe widened as if the surface were at least that rough.
+			// broad light: its lobe widened as if the surface were at least that rough. On another game's map they're scaled back up as the diffuse is (HaloObjectLightScale).
 			float lightRoughness = sqrt( saturate( roughness * roughness + g_flSkinLightSize * g_flSkinLightSize ) );
 			float3 specular = ( SkinSpecular( normal, toEye, toLight0, lightRoughness, f0 ) * GammaToLinear( light0 )
-				+ SkinSpecular( normal, toEye, toLight1, lightRoughness, f0 ) * GammaToLinear( light1 ) ) * g_flSkinHighlight;
+				+ SkinSpecular( normal, toEye, toLight1, lightRoughness, f0 ) * GammaToLinear( light1 ) ) * g_flSkinHighlight * g_flHaloObjectLightScale;
 
 			// What the surface reflects: the scene around it, where an environment probe covers it
 			// (the game puts a realtime one on the view model), so the walls, the sky and their light
@@ -976,7 +982,7 @@ PS
 			{
 				float3 lightSeen = saturate( ambient + light0 * saturate( dot( reflected, toLight0 ) ) + light1 * saturate( dot( reflected, toLight1 ) ) + pointLight );
 				float3 cubeShape = lerp( 1, SampleSkinReflection( reflected, roughness ) / max( g_vSkinCubeMean, 0.05 ), g_flSkinCubeDetail );
-				environment = GammaToLinear( saturate( lightSeen * cubeShape ) );
+				environment = GammaToLinear( saturate( lightSeen * cubeShape ) ) * g_flHaloObjectLightScale;
 			}
 			specular += environment * g_flSkinReflectionScale * SkinEnvironmentBrdf( f0, roughness, facingEye );
 
@@ -985,7 +991,7 @@ PS
 			m.Metalness = metal;
 			m.Roughness = roughness;
 
-			float4 result = ShadeHalo( m, diffuseColor, added, haloLight, haloLit, specular );
+			float4 result = ShadeHalo( m, diffuseColor, reflectionGamma, added, haloLight, haloLit, specular );
 
 			// Debugging aid, set on the renderer: 1 the diffuse part alone, 2 highlights and
 			// reflections alone, 3 the environment reflected, 4 metal, 5 roughness.
@@ -996,7 +1002,7 @@ PS
 			else if ( skinDebug == 4 ) result.rgb = metal;
 			else if ( skinDebug == 5 ) result.rgb = roughness;
 		#else
-			float4 result = ShadeHalo( m, color, added, haloLight, haloLit );
+			float4 result = ShadeHalo( m, color, reflectionGamma, added, haloLight, haloLit );
 		#endif
 
 		#if HALO1_MODEL_CAMOUFLAGED
