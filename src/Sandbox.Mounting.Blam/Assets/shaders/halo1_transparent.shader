@@ -38,6 +38,7 @@ FEATURES
 	// Halo's framebuffer blend function: alpha blend, multiply, double multiply, add, subtract,
 	// component min, component max, alpha-multiply add.
 	Feature( F_BLEND_MODE, 0..7( 0="Alpha Blend", 1="Multiply", 2="Double Multiply", 3="Add", 4="Subtract", 5="Component Min", 6="Component Max", 7="Alpha-Multiply Add" ), "Blending" );
+	Feature( F_GAMMA_ADD, 0..1, "Blending" );
 
 	// The CTF flag's cloth: the vertex shader waves it in the air moving past it (see FlagCloth).
 	Feature( F_FLAG_CLOTH, 0..1, "Flag cloth" );
@@ -169,6 +170,8 @@ PS
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
 	StaticCombo( S_BLEND_MODE, F_BLEND_MODE, Sys( ALL ) );
+	StaticCombo( S_GAMMA_ADD, F_GAMMA_ADD, Sys( ALL ) );
+	#define GAMMA_ADD ( S_GAMMA_ADD && ( S_BLEND_MODE == 3 || S_BLEND_MODE == 7 ) )
 
 	RenderState( CullMode, NONE );
 	RenderState( BlendEnable, true );
@@ -211,6 +214,11 @@ PS
 
 	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
 	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sClampAniso < Filter( Anisotropic ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	SamplerState g_sClampU < Filter( Anisotropic ); AddressU( CLAMP ); AddressV( WRAP ); >;
+	SamplerState g_sClampV < Filter( Anisotropic ); AddressU( WRAP ); AddressV( CLAMP ); >;
+
+	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 
 	CreateInputTexture2D( Map0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	CreateInputTexture2D( Map1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
@@ -238,6 +246,8 @@ PS
 	float4 g_vMap3AnimV < Default4( 0.0, 1.0, 0.0, 1.0 ); >;
 	float4 g_vMapAnimationSourcesU < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 	float4 g_vMapAnimationSourcesV < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vMapClampU < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float4 g_vMapClampV < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 
 	// How many images each map's texture holds side by side (numeric shaders), or 0 for one image.
 	float4 g_vMapFrames < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -319,7 +329,7 @@ PS
 	// strong. Not for everything: over bright backgrounds Halo's blend covered closer to a.
 	float g_flGammaAlpha < Default( 0.0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	#include "halo/scene_fog.hlsl"
 
@@ -390,12 +400,17 @@ PS
 	}
 
 	// frames: images side by side in the texture (0 for a plain texture); image: which one.
-	float4 SampleMap( Texture2D map, float2 uv, float4 transform, float4 animU, float4 animV, float sourceU, float sourceV, float frames, float image )
+	float4 SampleMap( Texture2D map, float2 uv, float4 transform, float4 animU, float4 animV, float sourceU, float sourceV, float frames, float image, float clampU, float clampV )
 	{
 		float2 offset = transform.zw + float2( AnimateBy( animU, sourceU ), AnimateBy( animV, sourceV ) );
 		float2 st = uv * transform.xy + offset;
 		if ( frames < 1.5 )
+		{
+			if ( clampU > 0.5 && clampV > 0.5 ) return Tex2DS( map, g_sClampAniso, st );
+			if ( clampU > 0.5 ) return Tex2DS( map, g_sClampU, st );
+			if ( clampV > 0.5 ) return Tex2DS( map, g_sClampV, st );
 			return Tex2DS( map, g_sWrap, st );
+		}
 
 		// Wrapped within the image, half a texel in from its edges so filtering stays inside it.
 		float2 size;
@@ -539,10 +554,10 @@ PS
 		float2 uv = i.vTextureCoords.xy;
 		float digit = g_vNumeric.x > 0 ? NumericDigit() : g_vNumeric.x < 0 ? CountdownDigit() : 0;
 
-		float4 map0 = SampleMap( g_tMap0, uv, g_vMap0Transform, g_vMap0AnimU, g_vMap0AnimV, g_vMapAnimationSourcesU.x, g_vMapAnimationSourcesV.x, g_vMapFrames.x, digit );
-		float4 map1 = SampleMap( g_tMap1, uv, g_vMap1Transform, g_vMap1AnimU, g_vMap1AnimV, g_vMapAnimationSourcesU.y, g_vMapAnimationSourcesV.y, g_vMapFrames.y, digit );
-		float4 map2 = SampleMap( g_tMap2, uv, g_vMap2Transform, g_vMap2AnimU, g_vMap2AnimV, g_vMapAnimationSourcesU.z, g_vMapAnimationSourcesV.z, g_vMapFrames.z, digit );
-		float4 map3 = SampleMap( g_tMap3, uv, g_vMap3Transform, g_vMap3AnimU, g_vMap3AnimV, g_vMapAnimationSourcesU.w, g_vMapAnimationSourcesV.w, g_vMapFrames.w, digit );
+		float4 map0 = SampleMap( g_tMap0, uv, g_vMap0Transform, g_vMap0AnimU, g_vMap0AnimV, g_vMapAnimationSourcesU.x, g_vMapAnimationSourcesV.x, g_vMapFrames.x, digit, g_vMapClampU.x, g_vMapClampV.x );
+		float4 map1 = SampleMap( g_tMap1, uv, g_vMap1Transform, g_vMap1AnimU, g_vMap1AnimV, g_vMapAnimationSourcesU.y, g_vMapAnimationSourcesV.y, g_vMapFrames.y, digit, g_vMapClampU.y, g_vMapClampV.y );
+		float4 map2 = SampleMap( g_tMap2, uv, g_vMap2Transform, g_vMap2AnimU, g_vMap2AnimV, g_vMapAnimationSourcesU.z, g_vMapAnimationSourcesV.z, g_vMapFrames.z, digit, g_vMapClampU.z, g_vMapClampV.z );
+		float4 map3 = SampleMap( g_tMap3, uv, g_vMap3Transform, g_vMap3AnimU, g_vMap3AnimV, g_vMapAnimationSourcesU.w, g_vMapAnimationSourcesV.w, g_vMapFrames.w, digit, g_vMapClampU.w, g_vMapClampV.w );
 
 		// How directly the surface faces the camera: 1 head on, 0 edge on.
 		float facing = saturate( abs( dot( normalize( i.vNormalWs ), normalize( -i.vPositionWithOffsetWs.xyz ) ) ) );
@@ -605,8 +620,13 @@ PS
 			fade *= 1 - fogDensity;
 		#endif
 
-		// Halo blended in gamma space and the frame buffer is linear, so the color goes out linear,
-		// and is shaped so each blend mode's result is close to what Halo produced.
+		// Halo blended in gamma space and the frame buffer is linear, so additive passes take the sum in gamma space against the frame buffer copy (GAMMA_ADD), and other modes shape the linear output to match.
+		#if GAMMA_ADD && S_BLEND_MODE == 3
+			return float4( AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sClamp, i.vPositionSs.xy, color.rgb * fade ), 1 );
+		#elif GAMMA_ADD
+			return float4( AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sClamp, i.vPositionSs.xy, color.rgb * color.a * fade ), 1 );
+		#endif
+
 		float3 rgb = GammaToLinear( color.rgb );
 		#if S_BLEND_MODE == 0
 			rgb = GammaToLinear( lerp( LinearToGamma( rgb ), fogGamma, fogDensity ) );

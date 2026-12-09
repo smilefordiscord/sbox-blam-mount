@@ -19,6 +19,7 @@ static class GlassWaterMaterial
 			return null;
 
 		FrameCopyReaders.Register( material );
+		material.SetFeature( "F_TWO_SIDED", 1 );
 		SetTexture( host, material, "g_tTintMap", water.BaseMap, 0, SolidTextures.White );
 		material.Set( "g_vBackgroundTint", Vector3.One );
 		material.Set( "g_flTintMapScale", 1f );
@@ -77,7 +78,7 @@ static class GlassWaterMaterial
 			return null;
 
 		material.SetFeature( "F_GLASS_PASS", pass );
-		FrameCopyReaders.Register( pass == 0 ? material : null );
+		FrameCopyReaders.Register( pass is 0 or 2 ? material : null );
 		material.SetFeature( "F_TWO_SIDED", glass.Flags.HasFlag( GlassShaderFlags.TwoSided ) ? 1 : 0 );
 		// Dynamic mirrors get their reflection from MirrorReflections.
 		material.Set( "g_flDynamicMirror", glass.ReflectionType == GlassReflectionType.DynamicMirror ? 1f : 0f );

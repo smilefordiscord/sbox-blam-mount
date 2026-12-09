@@ -108,7 +108,9 @@ public sealed record TransparentMap(
 	MapAnimation UAnimation,
 	MapAnimation VAnimation,
 	ChangeColorSource UAnimationSource = ChangeColorSource.None,
-	ChangeColorSource VAnimationSource = ChangeColorSource.None );
+	ChangeColorSource VAnimationSource = ChangeColorSource.None,
+	bool UClamped = false,
+	bool VClamped = false );
 
 /// <summary>
 /// One register combiner stage of a generic transparent shader: four color and four alpha inputs
@@ -228,6 +230,7 @@ public sealed class ShaderTransparentTag
 
 		foreach ( var map in data.Block( a + 0x54, generic ? 0x64 : 0xDC ) )
 		{
+			var mapFlags = data.U16( map );
 			if ( generic )
 			{
 				maps.Add( new TransparentMap(
@@ -239,7 +242,9 @@ public sealed class ShaderTransparentTag
 					UAnimation: ReadAnimation( data, map + 0x2C ),
 					VAnimation: ReadAnimation( data, map + 0x3C ),
 					UAnimationSource: (ChangeColorSource)data.U16( map + 0x2C ),
-					VAnimationSource: (ChangeColorSource)data.U16( map + 0x3C ) ) );
+					VAnimationSource: (ChangeColorSource)data.U16( map + 0x3C ),
+					UClamped: (mapFlags & 0x2) != 0,
+					VClamped: (mapFlags & 0x4) != 0 ) );
 			}
 			else
 			{
@@ -252,7 +257,9 @@ public sealed class ShaderTransparentTag
 					UAnimation: ReadAnimation( data, map + 0xA4 ),
 					VAnimation: ReadAnimation( data, map + 0xB4 ),
 					UAnimationSource: (ChangeColorSource)data.U16( map + 0xA4 ),
-					VAnimationSource: (ChangeColorSource)data.U16( map + 0xB4 ) ) );
+					VAnimationSource: (ChangeColorSource)data.U16( map + 0xB4 ),
+					UClamped: (mapFlags & 0x4) != 0,
+					VClamped: (mapFlags & 0x8) != 0 ) );
 			}
 		}
 

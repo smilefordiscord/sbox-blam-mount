@@ -34,7 +34,7 @@ static class HaloMaterials
 	/// <param name="lightmap">Lightmap page for level geometry, null for objects.</param>
 	/// <param name="onObject">Whether it's for an object's model, which Halo lit with the object's lighting (environment shaders on doors, panels) and drove with the object's functions (transparent shaders).</param>
 	/// <param name="permutation">A model part's shader permutation (see <see cref="TransparentMaterial.Create"/>).</param>
-	public static Material Create( HaloCeMount host, string name, CacheFile cache, TagEntry shader, Texture lightmap = null, bool onObject = false, int permutation = 0 )
+	public static Material Create( HaloCeMount host, string name, CacheFile cache, TagEntry shader, Texture lightmap = null, bool onObject = false, int permutation = 0, bool gammaAdd = true )
 	{
 		if ( shader.Class == TagClasses.ShaderModel )
 			return ModelMaterial.Create( host, name, cache, shader, permutation );
@@ -52,7 +52,7 @@ static class HaloMaterials
 			return MeterMaterial.Create( host, name, cache, shader );
 
 		if ( ShaderTransparentTag.IsTransparent( shader.Class ) )
-			return TransparentMaterial.Create( host, name, cache, shader, onObject, permutation );
+			return TransparentMaterial.Create( host, name, cache, shader, onObject, permutation, gammaAdd );
 
 		if ( shader.Class != TagClasses.ShaderEnvironment )
 			return null;

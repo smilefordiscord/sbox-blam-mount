@@ -45,13 +45,13 @@ static class GbxModelBuilder
 	/// <param name="aimPoses">Also bake the unit's aiming into sequences (the <c>_aim</c> variant, see <see cref="AimPoses"/>).</param>
 	/// <param name="camouflaged">The variant for a camouflaged object (the <c>_camo</c> models, see <see cref="Meshes.Camouflaged"/>).</param>
 	/// <param name="forcedShaderPermutation">The variant for an object that forces a shader permutation (the <c>_perm</c> models, see <see cref="Meshes.ForcedShaderPermutation"/>).</param>
-	public static Model Build( HaloCeMount host, string name, CacheFile cache, GbxModelTag model, float scale = HaloCeMount.WorldScale, bool collision = true, bool animated = false, int? region = null, BBox? meshBounds = null, Parts parts = Parts.All, bool aimPoses = false, bool camouflaged = false, int forcedShaderPermutation = 0 )
+	public static Model Build( HaloCeMount host, string name, CacheFile cache, GbxModelTag model, float scale = HaloCeMount.WorldScale, bool collision = true, bool animated = false, int? region = null, BBox? meshBounds = null, Parts parts = Parts.All, bool aimPoses = false, bool camouflaged = false, int forcedShaderPermutation = 0, bool gammaAdd = true )
 	{
 		var builder = Model.Builder.WithName( name );
 		var skinned = animated && AnimationSkeleton.HasSkeleton( cache, model );
 		var selfOccluding = parts is Parts.All or Parts.AllButGlass && ObjectTags.ModelSelfOccludes( cache, model.Tag );
 		var levels = scale == HaloCeMount.WorldScale;
-		var meshes = new Meshes( host, name, cache, builder, scale, collision, meshBounds, parts ) { Camouflaged = camouflaged, ForcedShaderPermutation = forcedShaderPermutation, SelfOccluding = selfOccluding, AllLevels = levels };
+		var meshes = new Meshes( host, name, cache, builder, scale, collision, meshBounds, parts ) { Camouflaged = camouflaged, ForcedShaderPermutation = forcedShaderPermutation, SelfOccluding = selfOccluding, AllLevels = levels, GammaAdd = gammaAdd };
 		meshes.Add( model, region, skinned ? Enumerable.Range( 0, model.Nodes.Count ).ToArray() : null );
 
 		if ( meshes.Count == 0 )
@@ -190,7 +190,7 @@ static class GbxModelBuilder
 		readonly BBox? _meshBounds;
 		readonly Parts _parts;
 
-		readonly Dictionary<(uint Shader, int Permutation), Material> _materials = new();
+		readonly Dictionary<(uint Shader, int Permutation, int Pass), Material> _materials = new();
 		readonly List<Vector3> _allPositions = new();
 		Material _prepassMaterial;
 		readonly List<Vector3> _collisionVertices = new();
@@ -248,6 +248,9 @@ static class GbxModelBuilder
 		/// (<see cref="GbxModelTag.DrawnLevel"/>) is built, at every LOD.
 		/// </summary>
 		public bool AllLevels { get; init; }
+
+		// False for sky layers rendered into the sky atlas without a frame buffer copy.
+		public bool GammaAdd { get; init; } = true;
 
 		/// <summary>1 or 2 for the glass pass models (see <see cref="Parts"/>), 0 otherwise.</summary>
 		public int GlassPass { get; }
@@ -419,24 +422,42 @@ static class GbxModelBuilder
 			if ( !drawn )
 				return;
 
-			// One material per shader and shader permutation: parts sharing a shader can show
-			// different images of its bitmaps (the assault rifle's two ammo counter digits).
-			if ( !_materials.TryGetValue( (shader.Id, permutation), out var material ) )
+			if ( weighted is not null && main )
+				SkinnedVertices.AddRange( weighted );
+
+			// Glass in a single-model build draws as Halo's tint and reflection passes in part order so overlapping needles and transparent cores behind or over the glass blend cleanly.
+			if ( _parts == Parts.All && isGlass )
 			{
-				var skin = SkinMaps( shader );
-				var materialName = $"{_name}/{shader.Path.Replace( '\\', '/' )}{(permutation > 0 ? $"_perm{permutation}" : "")}{(GlassPass > 0 ? $"_pass{GlassPass}" : "")}.vmat";
-				material = _parts == Parts.DepthPrepass
-					? _prepassMaterial ??= Material.Create( $"{_name}/depth_prepass.vmat", ObjectSelfOcclusion.PrepassShaderPath ).AsTranslucent()
-					: GlassPass > 0
-					? GlassWaterMaterial.CreateGlass( _host, materialName, _cache, shader, null, GlassPass )
-					: skin is not null
-						? ModelMaterial.Create( _host, materialName, _cache, shader, permutation, skin: skin, skinCubeMap: SkinCubeMap )
-					: Camouflaged && shader.Class == TagClasses.ShaderModel
-						? ModelMaterial.Create( _host, materialName, _cache, shader, permutation, camouflaged: true )
-						: HaloMaterials.Create( _host, materialName, _cache, shader, onObject: true, permutation: permutation );
-				_materials[(shader.Id, permutation)] = material;
+				AddToBatch( GetMaterial( shader, permutation, 1 ), group, choice, lods, vertices, weighted, indices );
+				AddToBatch( GetMaterial( shader, permutation, 2 ), group, choice, lods, vertices, weighted, indices );
+				return;
 			}
 
+			AddToBatch( GetMaterial( shader, permutation, GlassPass ), group, choice, lods, vertices, weighted, indices );
+		}
+
+		Material GetMaterial( TagEntry shader, int permutation, int glassPass )
+		{
+			if ( _materials.TryGetValue( (shader.Id, permutation, glassPass), out var material ) )
+				return material;
+
+			var skin = SkinMaps( shader );
+			var materialName = $"{_name}/{shader.Path.Replace( '\\', '/' )}{(permutation > 0 ? $"_perm{permutation}" : "")}{(glassPass > 0 ? $"_pass{glassPass}" : "")}.vmat";
+			material = _parts == Parts.DepthPrepass
+				? _prepassMaterial ??= Material.Create( $"{_name}/depth_prepass.vmat", ObjectSelfOcclusion.PrepassShaderPath ).AsTranslucent()
+				: glassPass > 0
+					? GlassWaterMaterial.CreateGlass( _host, materialName, _cache, shader, null, glassPass )
+				: skin is not null
+					? ModelMaterial.Create( _host, materialName, _cache, shader, permutation, skin: skin, skinCubeMap: SkinCubeMap )
+				: Camouflaged && shader.Class == TagClasses.ShaderModel
+					? ModelMaterial.Create( _host, materialName, _cache, shader, permutation, camouflaged: true )
+					: HaloMaterials.Create( _host, materialName, _cache, shader, onObject: true, permutation: permutation, gammaAdd: GammaAdd );
+			_materials[(shader.Id, permutation, glassPass)] = material;
+			return material;
+		}
+
+		void AddToBatch( Material material, string group, int choice, int lods, List<HaloVertex> vertices, List<HaloSkinnedVertex> weighted, List<int> indices )
+		{
 			if ( !_batchesByKey.TryGetValue( (material, group, choice, lods), out var batch ) )
 			{
 				batch = new Batch { Material = material, Group = group, Choice = choice, Lods = lods };
@@ -446,11 +467,7 @@ static class GbxModelBuilder
 
 			var first = batch.Vertices.Count;
 			if ( weighted is not null )
-			{
-				if ( main )
-					SkinnedVertices.AddRange( weighted );
 				batch.Skinned.AddRange( weighted );
-			}
 			batch.Vertices.AddRange( vertices );
 			foreach ( var index in indices )
 				batch.Indices.Add( first + index );
