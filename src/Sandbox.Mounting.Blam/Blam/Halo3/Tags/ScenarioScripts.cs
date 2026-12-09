@@ -28,7 +28,8 @@ public sealed class ScenarioScripts
 	public IReadOnlyList<Node> Nodes => _nodes;
 	readonly Node[] _nodes;
 
-	ScenarioScripts( IReadOnlyList<Script> scripts, IReadOnlyList<Global> globals, Node[] nodes )
+	// Internal so the headless tests can build scripts without a map.
+	internal ScenarioScripts( IReadOnlyList<Script> scripts, IReadOnlyList<Global> globals, Node[] nodes )
 	{
 		Scripts = scripts;
 		Globals = globals;
