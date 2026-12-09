@@ -27,6 +27,9 @@ public sealed class Halo2Unit : IValid {
 	// What a trace for the level and its props leaves out: units (players and Sandbox's NPCs, whose own bodies would block a sight line to them), triggers, shots and debris.
 	public static readonly string[] NotLevel = { "player", "npc", "trigger", "projectile", "debris", "ragdoll" };
 
+	// What a melee strikes besides units: the level and its loose bodies, ragdolls included.
+	public static readonly string[] NotStruck = { "player", "npc", "trigger", "projectile", "debris" };
+
 	public static Halo2Unit Find( Guid id ) => id == Guid.Empty ? null : For( Game.ActiveScene?.Directory.FindByGuid( id ) );
 
 	// The local player, who hears flybys.
@@ -110,7 +113,8 @@ public sealed class Halo2Unit : IValid {
 			if ( result.Headshot ) info2.Tags.Add( "head" );
 			GameObject.GetComponentInParent<Component.IDamageable>()?.OnDamage( info2 );
 		}
-		Halo2Damage.Push( GameObject, tag, e );
+		// A Sandbox player already takes Sandbox's own knockback from a blast.
+		if ( !e.AreaOfEffect ) Halo2Damage.Push( GameObject, tag, e );
 		return result;
 	}
 }
@@ -180,15 +184,41 @@ public static class Halo2Damage {
 		return info;
 	}
 
-	// The damage effect's instantaneous acceleration, world units per second along the blow, scaled like area damage.
-	public static void Push( GameObject target, DamageEffectTag tag, in DamageEvent e ) {
-		var body = target?.GetComponentInParent<Rigidbody>();
-		if ( !body.IsValid() || !body.MotionEnabled || tag is null ) return;
-		var acceleration = tag.InstantaneousAcceleration;
-		if ( acceleration <= 0 || e.Direction.LengthSquared < 0.0001f ) return;
-		var scale = e.AreaOfEffect ? e.Scale : 1;
-		body.ApplyImpulseAt( e.Position, e.Direction.Normal * HaloUnits.ToInches( acceleration ) * scale * body.Mass );
+	// Halo 2's push: the damage effect's instantaneous acceleration times the object's acceleration scale, whatever the damage scale or the object's mass.
+	// A loose body is a Havok crate to Halo 2, pushed straight along a shot and tipped up 0.15 by a melee or blast.
+	// A dropped weapon is an item, and a unit or ragdoll a biped, tipped up 0.15 then 0.30; a living biped takes half, and only 0.3 wu/s or more.
+	// Halo 2's crates also ignore pushes under 0.3 wu/s, which is every bullet; a Sandbox body instead takes Halo's push or the nudge for the damage dealt, whichever is more.
+	public static void Push( GameObject target, DamageEffectTag tag, in DamageEvent e, float points = 0 ) {
+		if ( tag is null ) return;
+		Vector3 direction;
+		float push;
+		var byMass = true;
+		if ( Halo2Unit.For( target ) is { } unit ) {
+			push = tag.InstantaneousAcceleration * (HaloDataStore.SpartanBiped?.AccelerationScale ?? 1) * (unit.IsAlive ? 0.5f : 1);
+			if ( !(push > MinimumPush) ) return;
+			direction = HaloPush.Tip( HaloPush.Tip( e.Direction, 0.15f ), 0.30f );
+		}
+		else if ( target.Tags.Has( "ragdoll" ) ) {
+			// A ragdoll is a dead biped, which takes the whole push.
+			push = MathF.Max( tag.InstantaneousAcceleration * (HaloDataStore.SpartanBiped?.AccelerationScale ?? 1), HaloPush.Nudge( points ) );
+			direction = HaloPush.Tip( HaloPush.Tip( e.Direction, 0.15f ), 0.30f );
+		}
+		else if ( HaloPush.IsItem( target ) ) {
+			push = tag.InstantaneousAcceleration * HaloPush.AccelerationScale( target );
+			direction = HaloPush.Tip( HaloPush.Tip( e.Direction, 0.15f ), 0.30f );
+			byMass = false;
+		}
+		else {
+			push = MathF.Max( tag.InstantaneousAcceleration * HaloPush.AccelerationScale( target ), HaloPush.Nudge( points ) );
+			var shot = !e.AreaOfEffect && e.WeaponName != "melee";
+			direction = shot ? e.Direction.Normal : HaloPush.Tip( e.Direction, 0.15f );
+		}
+		if ( !(push > 0) ) return;
+		HaloPush.Host( target, e.Position, HaloPush.Velocity( direction, push ), byMass );
 	}
+
+	// Halo 2's damage pushes need at least this much velocity change, in wu/s.
+	const float MinimumPush = 0.3f;
 
 	// Anything that isn't a unit: Sandbox props and other damageable objects take Halo 2's raw damage, two thirds per point as for CE.
 	public static void Object( GameObject target, in DamageEvent e ) {
@@ -198,7 +228,7 @@ public static class Halo2Damage {
 		var random = new HaloRandom( e.Seed );
 		var points = HaloDamage.Amount( tag, e.Scale, ref random );
 		if ( points > 0 ) target.GetComponentInParent<Component.IDamageable>()?.OnDamage( Info( points * (100f / 150f), e, tag ) );
-		Push( target, tag, e );
+		Push( target, tag, e, points );
 	}
 }
 
@@ -206,31 +236,48 @@ public static class Halo2Damage {
 public static class HaloPhysics {
 	public static void HostProjectileHit( Scene scene, GameObject hit, Vector3 position, Vector3 direction, DamageEvent e, int material ) => Halo2Damage.Object( hit, e );
 
+	// A melee pushes from the attacker's middle along the aim, struck where the body is nearest it.
 	public static void HostMeleeHit( Scene scene, GameObject hit, Vector3 position, Vector3 direction, DamageEvent e, int material ) {
 		if ( !hit.IsValid() ) return;
-		e.Position = hit.WorldPosition;
+		e.Position = hit.GetComponentInParent<Rigidbody>()?.PhysicsBody?.FindClosestPoint( position ) ?? hit.WorldPosition;
+		e.Direction = HaloPush.Shove( e.Direction );
 		Halo2Damage.Object( hit, e );
 	}
 
-	// Every prop within the blast's cutoff takes its damage and push by distance, as Halo 2's objects do; the source is left out.
+	// Every prop whose nearest point is within the blast's cutoff and in sight of it takes its damage by distance and its whole push, as Halo 2's crates do; the source is left out.
+	// The push goes from the epicenter through the body's centre of mass and its nearest point, or through its centre of mass from right on its surface.
 	public static void HostAreaDamage( Scene scene, DamageEffectTag tag, Vector3 position, DamageEvent e, GameObject source ) {
 		var cutoff = HaloUnits.ToInches( tag.CutoffRadius );
 		if ( cutoff <= 0 ) return;
 		var done = new HashSet<GameObject>();
 		foreach ( var collider in scene.FindInPhysics( new Sphere( position, cutoff ) ) ) {
-			var go = collider.GetComponentInParent<Rigidbody>()?.GameObject ?? (collider.GetComponentInParent<Component.IDamageable>() as Component)?.GameObject;
-			if ( !go.IsValid() || go == source || !done.Add( go ) || Halo2Unit.For( go ) is not null ) continue;
-			var closest = go.GetComponent<Rigidbody>() is { PhysicsBody: { } physics } ? physics.FindClosestPoint( position ) : go.WorldPosition;
+			var go = HaloPush.Pushable( collider ) ?? (collider.GetComponentInParent<Component.IDamageable>() as Component)?.GameObject;
+			if ( !go.IsValid() || go == source || (source.IsValid() && source.IsDescendant( go )) || !done.Add( go ) || Halo2Unit.For( go ) is not null ) continue;
+			var body = collider.GetComponentInParent<Rigidbody>()?.PhysicsBody;
+			var closest = body?.FindClosestPoint( position ) ?? go.WorldPosition;
 			var distance = HaloUnits.ToWorldUnits( closest.Distance( position ) );
-			if ( distance > tag.CutoffRadius ) continue;
-			var away = go.WorldPosition - position;
+			if ( distance > tag.CutoffRadius || !InSight( scene, position, closest, go, source ) ) continue;
+			var mass = (body?.MassCenter ?? go.WorldPosition) - position;
+			var near = closest - position;
+			var through = distance < SurfaceDistance || near.LengthSquared < 0.01f ? mass : mass.Normal + near.Normal;
 			var blast = e;
 			blast.Scale = HaloDamage.AreaScale( tag, distance );
 			blast.Position = closest;
-			blast.Direction = away.LengthSquared > 0.01f ? away.Normal : Vector3.Up;
+			blast.Direction = through.LengthSquared > 0.0001f ? through.Normal : Vector3.Up;
 			blast.AreaOfEffect = true;
 			Halo2Damage.Object( go, blast );
 		}
+	}
+
+	// Within this distance of the surface, in wu, an area push goes from the centre of mass.
+	const float SurfaceDistance = 0.05f;
+
+	// Whether a blast sees a body's nearest point past the level and other props, never the body itself or the source.
+	static bool InSight( Scene scene, Vector3 from, Vector3 to, GameObject target, GameObject source ) {
+		var trace = scene.Trace.Ray( from, to ).WithoutTags( Halo2Unit.NotLevel ).IgnoreGameObjectHierarchy( target );
+		if ( source.IsValid() ) trace = trace.IgnoreGameObjectHierarchy( source );
+		var tr = trace.Run();
+		return !tr.Hit || tr.StartedSolid || tr.Fraction > 0.999f;
 	}
 }
 

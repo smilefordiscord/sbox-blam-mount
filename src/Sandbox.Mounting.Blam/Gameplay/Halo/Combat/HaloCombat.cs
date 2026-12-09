@@ -59,17 +59,20 @@ public static class HaloCombat {
 				Seed = Game.Random.Int( 0, int.MaxValue - 1 ),
 			};
 			if ( unit is not null ) unit.TakeDamage( e );
-			else SandboxUnit.Apply( target, e );
+			else {
+				// A loose body is struck, and pushed, where it's nearest the blast.
+				e.Position = go.GetComponentInParent<Rigidbody>()?.PhysicsBody?.FindClosestPoint( epicenter ) ?? center;
+				SandboxUnit.Apply( target, e );
+			}
 		}
 	}
 
-	// The object a blast hurts for a physics object it found: the unit or damageable it's part of, or its rigidbody's object.
+	// The object a blast hurts for a physics object it found: the unit or damageable it's part of, or the body or whole ragdoll a push moves.
 	static GameObject Target( GameObject go ) {
 		if ( !go.IsValid() || go.Tags.Has( "trigger" ) || go.Tags.Has( "projectile" ) || go.Tags.Has( "viewmodel" ) ) return null;
 		if ( HaloUnitDirectory.Of( go ) is { } unit ) return unit.GameObject;
 		if ( go.GetComponentInParent<Component.IDamageable>() is Component damageable ) return damageable.GameObject;
-		if ( go.GetComponentInParent<Rigidbody>() is { MotionEnabled: true } body ) return body.GameObject;
-		return null;
+		return HaloShared.HaloPush.Pushable( go );
 	}
 
 	// Whether area damage reaches an object's centre, straight or from four offset points with a core radius in inches.
@@ -198,6 +201,7 @@ public static class HaloCombat {
 		}
 		else if ( result.Object.IsValid() ) {
 			e.Position = result.ObjectPoint;
+			e.Direction = HaloShared.HaloPush.Shove( aim );
 			SandboxUnit.Apply( result.Object, e );
 		}
 

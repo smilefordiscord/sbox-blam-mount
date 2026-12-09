@@ -8,6 +8,8 @@ namespace Halo2.Data;
 public sealed class WeaponTag {
 	// The scale multiplayer draws the weapon at on the ground; 0 means 1.
 	public float MultiplayerOnGroundScale { get; set; }
+	// How hard damage pushes it on the ground: the object's acceleration scale.
+	public float AccelerationScale { get; set; }
 
 	public string Model { get; set; }
 	// The marker a hand holds the weapon by; empty for its origin.

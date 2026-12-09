@@ -71,7 +71,9 @@ public sealed class SandboxUnit : IHaloUnit {
 			Origin = e.Position - e.Direction * 32,
 		};
 		if ( head ) info.Tags.Add( "head" );
-		if ( e.AreaOfEffect ) {
+		// A melee is area damage to Halo, but not a blast to Sandbox, whose players knock themselves back from explosions.
+		var blast = e.AreaOfEffect && e.WeaponName != "melee";
+		if ( blast ) {
 			info.Tags.Add( "explosion" );
 		}
 		if ( tag.DamageCategory is { Length: > 0 } category ) info.Tags.Add( $"halo_{category.Replace( ' ', '_' )}" );
@@ -79,7 +81,8 @@ public sealed class SandboxUnit : IHaloUnit {
 		if ( points > 0 )
 			target.GetComponentInParent<Component.IDamageable>()?.OnDamage( info );
 
-		Push( target, tag, e, points );
+		// A Sandbox player already takes Sandbox's own knockback from a blast.
+		if ( !(blast && For( target ) is not null) ) Push( target, tag, e, points );
 
 		result.Dealt = points > 0;
 		result.Headshot = head;
@@ -93,16 +96,15 @@ public sealed class SandboxUnit : IHaloUnit {
 		return attacker.GetComponentInChildren<BaseInventoryComponent>()?.ActiveItem?.GameObject;
 	}
 
-	// The damage effect's instantaneous acceleration pushes a loose body, Halo's world units per second along the blow.
-	static void Push( GameObject target, DamageEffectTag tag, DamageEvent e, float points ) {
-		var body = target.GetComponentInParent<Rigidbody>();
-		if ( !body.IsValid() || !body.MotionEnabled ) return;
-
-		var acceleration = tag.DamageInstantaneousAcceleration is { Length: >= 1 } a ? a[0] : 0;
-		if ( acceleration <= 0 || e.Direction.LengthSquared < 0.0001f ) return;
-
-		var scale = e.AreaOfEffect ? e.Scale : 1;
-		var velocity = e.Direction.Normal * HaloUnits.ToInches( acceleration ) * scale;
-		body.ApplyImpulseAt( e.Position, velocity * body.Mass );
+	// Halo's push (object_damage_aftermath): the damage effect's instantaneous acceleration times the object's acceleration scale, along the blow tipped up by 0.45, whatever the damage scale or the object's mass.
+	// A Sandbox body takes at least the nudge for the damage dealt; a dropped weapon is a Halo item and takes Halo's push alone.
+	static void Push( GameObject target, DamageEffectTag tag, in DamageEvent e, float points ) {
+		var push = (tag.DamageInstantaneousAcceleration is { Length: >= 1 } a ? a[0] : 0) * HaloPush.AccelerationScale( target );
+		var item = HaloPush.IsItem( target );
+		if ( !item && For( target ) is null ) push = MathF.Max( push, HaloPush.Nudge( points ) );
+		if ( !(push > 0) ) return;
+		HaloPush.Host( target, e.Position, HaloPush.Velocity( HaloPush.Tip( e.Direction, PushLift ), push ), byMass: !item );
 	}
+
+	const float PushLift = 0.45f;
 }

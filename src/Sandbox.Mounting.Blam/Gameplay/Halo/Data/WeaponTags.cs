@@ -8,6 +8,8 @@ namespace Halo.Data;
 public sealed class WeaponTag {
 	// The object scale multiplayer draws a dropped weapon at; 0 means 1.
 	public float Scale { get; set; }
+	// How hard damage pushes it on the ground: the object's acceleration scale.
+	public float AccelerationScale { get; set; }
 
 	public string Label { get; set; }
 	public string Model { get; set; }

@@ -29,10 +29,10 @@ public struct UnitHit {
 
 // Rays against units: Sandbox players' and NPCs' hit boxes, and Halo vehicles' hulls.
 public static class UnitTrace {
-	// Shots skip player controllers' movement colliders and hit their hit boxes instead, as Sandbox's guns do.
+	// Shots skip player controllers' movement colliders and hit their hit boxes instead, as Sandbox's guns do; ragdolls are struck and pushed like Halo's dead bodies.
 	public static SceneTrace Trace( Scene scene, Vector3 start, Vector3 end ) => scene.Trace.Ray( start, end )
 		.UseHitboxes()
-		.WithoutTags( "playercontroller", "trigger", "projectile", "debris", "ragdoll", "viewmodel" );
+		.WithoutTags( "playercontroller", "trigger", "projectile", "debris", "viewmodel" );
 
 	// The nearest thing along a ray, ignoring one unit: true with result set for a unit's body, else world holds what was hit.
 	public static bool Ray( Scene scene, Vector3 start, Vector3 direction, float distance, IHaloUnit ignore, out UnitHit result, out SceneTraceResult world ) {
