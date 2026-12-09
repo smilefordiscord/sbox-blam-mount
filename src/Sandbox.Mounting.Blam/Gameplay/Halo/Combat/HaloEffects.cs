@@ -16,7 +16,7 @@ public static class HaloEffects {
 	// A mount prefab by tag path without extension, or null.
 	public static PrefabFile Prefab( string tagPathWithoutExtension ) => Prefabs.Get( tagPathWithoutExtension );
 
-	public static string WithoutExtension( string tagPath ) => TagPaths.WithoutExtension( tagPath );
+	public static string WithoutExtension( string tagPath ) => HaloPaths.WithoutExtension( tagPath );
 
 	// +X is Halo's forward: the surface normal for impacts, the firing direction for muzzle flashes. It cleans itself up.
 	// Sounds play from source under Halo's copy limits; source is null for an effect not on an object.

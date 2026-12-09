@@ -1095,10 +1095,12 @@ public sealed class PlacedObjectData {
 	public string[] MultiplayerSpawnFlags { get; set; } = Array.Empty<string>();
 }
 
-// Loads the gameplay data the Blam mount exports from the MCC install, once.
+// The gameplay data the Blam mount exports from the MCC install, parsed once (MountData).
 // The resources are mount://haloce/game.json, maps/<map>.json and tags/<tag>.json.
 // A failed read isn't retried until the mount's state changes.
-public static class HaloDataStore {
+public sealed class HaloDataStore : MountData<HaloCeGame> {
+	HaloDataStore() { }
+
 	static HaloGameData _game;
 	static int _gameFailedState = -1;
 	static readonly Dictionary<string, (HaloMapData Data, int State)> _maps = new();
@@ -1124,51 +1126,7 @@ public static class HaloDataStore {
 		}
 	}
 
-	public static HaloMapData Map( string mapName ) {
-		var state = HaloMountCheck.MountState;
-		if ( _maps.TryGetValue( mapName, out var cached ) && (cached.Data is not null || cached.State == state) )
-			return cached.Data;
-
-		var data = Parse<HaloMapData>( ReadMount( $"maps/{mapName}.json" ) );
-		_maps[mapName] = (data, state);
-		return data;
-	}
-
-	// One tag from the mount's export, e.g. Tag<WeaponTag>( "weapons/pistol/pistol.weap" ).
-	public static T Tag<T>( string tagPath ) where T : class => Parse<T>( ReadMount( $"tags/{tagPath}.json" ) );
-
-	// Every tag of one class the mount exports, campaign-only ones included, e.g. TagPaths( "weap" ).
-	public static IEnumerable<string> TagPaths( string tagClass ) {
-		var root = $"mount://{HaloMountCheck.Ident}/tags/";
-		var suffix = $".{tagClass}.json";
-		return (HaloMountCheck.Mount?.Resources ?? []).Select( r => r.Path )
-			.Where( p => p.StartsWith( root, StringComparison.Ordinal ) && p.EndsWith( suffix, StringComparison.Ordinal ) )
-			.Select( p => p[root.Length..^".json".Length] );
-	}
-
-	// A text resource from the mount's data export.
-	// Its loader is synchronous, so the task has already finished.
-	public static string ReadMount( string path ) {
-		try {
-			var loader = HaloMountCheck.Mount?.GetByPath( $"mount://{HaloMountCheck.Ident}/{path}" );
-			return loader?.GetOrCreate().Result as string;
-		}
-		catch ( Exception e ) {
-			Log.Warning( $"Couldn't read mount://{HaloMountCheck.Ident}/{path}: {e.Message}" );
-			return null;
-		}
-	}
-
-	static T Parse<T>( string json ) where T : class {
-		if ( string.IsNullOrEmpty( json ) ) return null;
-		try {
-			return Json.Deserialize<T>( json );
-		}
-		catch ( Exception e ) {
-			Log.Warning( $"Couldn't read Halo data ({typeof( T ).Name}): {e.Message}" );
-			return null;
-		}
-	}
+	public static HaloMapData Map( string mapName ) => ReadMap( _maps, mapName );
 
 	// The multiplayer Spartan biped and its collision model (shields, health, materials).
 	public static (BipedTag Biped, CollisionModelTag Collision) Spartan {

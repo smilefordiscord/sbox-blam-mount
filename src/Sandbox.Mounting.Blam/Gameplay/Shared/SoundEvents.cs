@@ -140,7 +140,7 @@ public sealed class SoundEvents( bool forgetsFinishedLoads ) {
 			var slash = path.IndexOf( '/' );
 			path = slash >= 0 ? path[(slash + 1)..] : path;
 		}
-		return TagPaths.WithoutExtension( path )?.ToLowerInvariant();
+		return HaloPaths.WithoutExtension( path )?.ToLowerInvariant();
 	}
 
 	// Squared world units from the listener.
@@ -170,7 +170,7 @@ public sealed class ComponentSound( BaseSoundComponent sound ) : IChannelSound {
 	}
 }
 
-public static class TagPaths {
+public static class HaloPaths {
 	// Forward slashes and no extension.
 	public static string WithoutExtension( string tagPath ) {
 		if ( string.IsNullOrEmpty( tagPath ) ) return null;

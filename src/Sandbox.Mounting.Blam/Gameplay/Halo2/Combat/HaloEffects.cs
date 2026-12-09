@@ -13,7 +13,7 @@ public static class HaloEffects {
 	// A mount prefab by path without extension, or null.
 	public static PrefabFile Prefab( string pathWithoutExtension ) => Prefabs.Get( pathWithoutExtension );
 
-	public static string WithoutExtension( string tagPath ) => TagPaths.WithoutExtension( tagPath );
+	public static string WithoutExtension( string tagPath ) => HaloPaths.WithoutExtension( tagPath );
 
 	// The mount's alias for the effect an object plays in a role, such as "barrel0_fire" or "detonation_ground".
 	public static string Role( string objectTag, string role ) =>
