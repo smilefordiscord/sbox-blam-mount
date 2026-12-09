@@ -31,7 +31,7 @@ public sealed class ObjectAttachments {
 		if ( root.IsValid() ) {
 			root.NetworkMode = NetworkMode.Never;
 			root.Tags.Add( LocalObjects.Tag );
-			Combat.ContrailAttachments.Strip( root );
+			ContrailMarkers.Strip( root );
 			root.SetParent( renderer.GameObject, true );
 			attachments._sites.Add( root );
 			attachments.CollectScaled( root );

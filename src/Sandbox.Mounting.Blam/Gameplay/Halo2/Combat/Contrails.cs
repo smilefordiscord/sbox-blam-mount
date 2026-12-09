@@ -36,8 +36,6 @@ public sealed record ContrailAttachment( string Contrail, Vector3 Position, bool
 // Halo's contrails are drawn by ContrailSystem from their tags, not by the trail renderers the mount's prefabs carry.
 // The prefabs still say where each one is: a child tagged halo_contrail per marker instance.
 public static class ContrailAttachments {
-	const string ContrailTag = "halo_contrail";
-
 	sealed class TagFile {
 		public List<AttachmentData> Attachments { get; set; } = new();
 	}
@@ -58,7 +56,7 @@ public static class ContrailAttachments {
 
 		var list = new List<ContrailAttachment>();
 		var root = SceneUtility.GetPrefabScene( prefab );
-		foreach ( var child in root.GetAllObjects( false ).Where( x => x.Tags.Has( ContrailTag ) ) ) {
+		foreach ( var child in root.GetAllObjects( false ).Where( x => x.Tags.Has( ContrailMarkers.Tag ) ) ) {
 			// The mount's contrail material is "<contrail tag>__contrail.vmat".
 			var material = child.GetComponent<TrailRenderer>( true )?.Texturing.Material?.ResourcePath;
 			const string suffix = "__contrail.vmat";
@@ -73,11 +71,5 @@ public static class ContrailAttachments {
 		// Cached only once the document has loaded.
 		if ( doc is not null ) Cache[objectPath] = list;
 		return list;
-	}
-
-	// Removes the prefab's own trail renderers from a spawned copy.
-	public static void Strip( GameObject go ) {
-		foreach ( var contrail in go.GetAllObjects( false ).Where( x => x.Tags.Has( ContrailTag ) ).ToList() )
-			contrail.Destroy();
 	}
 }

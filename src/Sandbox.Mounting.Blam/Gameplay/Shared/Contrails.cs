@@ -588,3 +588,14 @@ public sealed class Contrail {
 		_so?.Delete();
 	}
 }
+
+// The mount's prefabs mark where each contrail goes with a child tagged this; ContrailSystem draws the contrails instead of the trail renderers there.
+public static class ContrailMarkers {
+	public const string Tag = "halo_contrail";
+
+	// Removes a prefab's own contrails.
+	public static void Strip( GameObject go ) {
+		foreach ( var contrail in go.GetAllObjects( false ).Where( x => x.Tags.Has( Tag ) ).ToList() )
+			contrail.Destroy();
+	}
+}
