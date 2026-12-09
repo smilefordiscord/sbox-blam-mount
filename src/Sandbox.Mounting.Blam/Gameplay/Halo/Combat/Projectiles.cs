@@ -1,6 +1,7 @@
 using System;
 using Halo.Data;
 using Halo.Combat;
+using HaloShared;
 
 namespace Halo.Combat;
 
@@ -57,7 +58,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	}
 
 	public Projectile Spawn( ProjectileLaunch launch, bool authoritative ) {
-		using var perf = Halo.HaloPerf.Measure( "Projectiles.Spawn" );
+		using var perf = HaloPerf.Measure( "Projectiles.Spawn" );
 		var tag = HaloDataStore.Game?.Projectile( launch.Projectile );
 		if ( tag is null ) return null;
 
@@ -110,7 +111,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	}
 
 	void Step() {
-		using var perf = Halo.HaloPerf.Measure( "Projectiles.Step" );
+		using var perf = HaloPerf.Measure( "Projectiles.Step" );
 		var dt = HaloUnits.TickInterval;
 		_listener = PlayerController.FindLocalPlayer() is { Health: > 0 } local ? local : null;
 		for ( var i = _projectiles.Count - 1; i >= 0; i-- ) {
@@ -125,7 +126,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	}
 
 	void UpdateVisuals() {
-		using var perf = Halo.HaloPerf.Measure( "Projectiles.Visuals" );
+		using var perf = HaloPerf.Measure( "Projectiles.Visuals" );
 		var alpha = HaloTick.Fraction;
 		foreach ( var p in _projectiles )
 			p.UpdateVisual( alpha );

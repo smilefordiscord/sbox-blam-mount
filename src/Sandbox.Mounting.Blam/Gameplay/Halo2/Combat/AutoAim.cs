@@ -1,6 +1,7 @@
 using System;
 using Halo2.Combat;
 using Halo2.Data;
+using HaloShared;
 
 namespace Halo2.Combat;
 
@@ -46,7 +47,7 @@ public static class AutoAim {
 	// The first visible, uncamouflaged enemy (or teammate, with friends), ranked by autoaim level, then magnetism level, distance and angle.
 	// Targets are placed as drawn here, or as the shooter saw them with rewind.
 	static bool Search( Halo2Unit shooter, in Parameters parameters, Vector3 position, Vector3 direction, RewindContext rewind, bool friends, out Target target ) {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "AutoAim.Search" );
+		using var perf = HaloPerf.Measure( "AutoAim.Search" );
 		target = default;
 		var scene = shooter?.Scene ?? Game.ActiveScene;
 		_targets.Clear();

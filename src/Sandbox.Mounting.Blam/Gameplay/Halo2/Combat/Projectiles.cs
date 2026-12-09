@@ -1,6 +1,7 @@
 using System;
 using Halo2.Data;
 using Halo2.Combat;
+using HaloShared;
 
 namespace Halo2.Combat;
 
@@ -73,7 +74,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	static float RatePerTick( float seconds ) => seconds * HaloUnits.TicksPerSecond >= 1 ? 1 / (seconds * HaloUnits.TicksPerSecond) : 0;
 
 	public Projectile Spawn( ProjectileLaunch launch, bool authoritative, RewindContext rewind ) {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "Projectiles.Spawn" );
+		using var perf = HaloPerf.Measure( "Projectiles.Spawn" );
 		var tag = HaloDataStore.Game?.Projectile( launch.Projectile );
 		if ( tag is null ) return null;
 
@@ -129,7 +130,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	}
 
 	void Step() {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "Projectiles.Step" );
+		using var perf = HaloPerf.Measure( "Projectiles.Step" );
 		var dt = HaloUnits.TickInterval;
 		_listener = Halo2Unit.Local is { IsAlive: true } local ? local : null;
 		for ( var i = _projectiles.Count - 1; i >= 0; i-- ) {
@@ -145,7 +146,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	}
 
 	void UpdateVisuals() {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "Projectiles.Visuals" );
+		using var perf = HaloPerf.Measure( "Projectiles.Visuals" );
 		var alpha = HaloTick.Fraction;
 		foreach ( var p in _projectiles )
 			p.UpdateVisual( alpha );
@@ -941,7 +942,7 @@ public sealed class Projectile {
 		// Halo draws nothing for a projectile without a model or attachments.
 		if ( whole is null && model is null && attachments is null ) return;
 
-		_visual = scene.CreateLocalObject( "projectile" );
+		_visual = scene.CreateLocalObject( "projectile", stayBehind: false );
 		_visual.Tags.Add( "projectile" );
 		_visual.WorldTransform = new Transform( Drawn( Position ), Orientation );
 		_behindViewModel = LocalPlayerOwner is not null && SpartanView.LocalViewModelShown;

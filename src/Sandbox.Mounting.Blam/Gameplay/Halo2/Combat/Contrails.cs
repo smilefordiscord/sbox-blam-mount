@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using Halo2.Data;
+using HaloShared;
 
 namespace Halo2.Combat;
 
@@ -68,7 +69,7 @@ public sealed class ContrailSystem : GameObjectSystem<ContrailSystem> {
 	}
 
 	void Update() {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "Contrails.Update" );
+		using var perf = HaloPerf.Measure( "Contrails.Update" );
 		var dt = Time.Delta;
 		for ( var i = _contrails.Count - 1; i >= 0; i-- ) {
 			var contrail = _contrails[i];

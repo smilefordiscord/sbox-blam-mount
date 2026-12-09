@@ -1,5 +1,6 @@
 using Halo2.Data;
 using System;
+using HaloShared;
 
 namespace Halo2.Combat;
 

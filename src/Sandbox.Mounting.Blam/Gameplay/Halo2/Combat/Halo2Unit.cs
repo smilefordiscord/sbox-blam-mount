@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using Halo2.Data;
+using HaloShared;
 
 namespace Halo2.Combat;
 

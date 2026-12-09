@@ -1,4 +1,5 @@
 using System;
+using HaloShared;
 
 namespace Halo.Combat;
 

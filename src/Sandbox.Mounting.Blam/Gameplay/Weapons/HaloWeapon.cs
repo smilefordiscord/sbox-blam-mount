@@ -2,6 +2,7 @@ using System;
 using Halo;
 using Halo.Combat;
 using Halo.Data;
+using HaloShared;
 
 namespace HaloWeapons;
 

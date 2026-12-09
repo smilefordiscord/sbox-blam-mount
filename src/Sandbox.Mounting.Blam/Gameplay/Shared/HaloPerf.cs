@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
 
-namespace Halo;
+namespace HaloShared;
 
 // A frame profiler, on with halo_perf 1: wrap code in using var _ = HaloPerf.Measure( "Name" ).
 // Once a second it logs frame time and each section's average, worst and calls per frame, most expensive first.

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Halo2.Combat;
 using Halo2.Data;
 using HaloWeapons;
+using HaloShared;
 
 namespace Halo2.UI;
 

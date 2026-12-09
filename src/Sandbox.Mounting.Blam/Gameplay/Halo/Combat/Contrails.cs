@@ -1,5 +1,6 @@
 using System;
 using Halo.Data;
+using HaloShared;
 
 namespace Halo.Combat;
 
@@ -68,7 +69,7 @@ public sealed class ContrailSystem : GameObjectSystem<ContrailSystem> {
 	}
 
 	void Update() {
-		using var perf = Halo.HaloPerf.Measure( "Contrails.Update" );
+		using var perf = HaloPerf.Measure( "Contrails.Update" );
 		var dt = Time.Delta;
 		for ( var i = _contrails.Count - 1; i >= 0; i-- ) {
 			var contrail = _contrails[i];

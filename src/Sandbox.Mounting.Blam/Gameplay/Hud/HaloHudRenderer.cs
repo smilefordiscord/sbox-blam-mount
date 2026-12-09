@@ -1,5 +1,6 @@
 using System;
 using Sandbox.Rendering;
+using HaloShared;
 
 namespace Halo.UI;
 
@@ -90,7 +91,7 @@ public sealed class HaloHudRenderer : Component {
 	// Draws quads in order this frame.
 	// False, drawing nothing, when the shaders aren't available.
 	public bool Submit( CameraComponent camera, IReadOnlyList<Quad> quads ) {
-		using var perf = Halo.HaloPerf.Measure( "HUD.Renderer.Submit" );
+		using var perf = HaloPerf.Measure( "HUD.Renderer.Submit" );
 		if ( camera is null || !LoadMaterials() ) {
 			Clear();
 			return false;

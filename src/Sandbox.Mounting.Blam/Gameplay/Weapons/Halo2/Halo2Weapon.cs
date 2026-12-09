@@ -1,6 +1,7 @@
 using System;
 using Halo2.Combat;
 using Halo2.Data;
+using HaloShared;
 
 namespace HaloWeapons;
 
@@ -260,7 +261,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 
 	void TickCombat() {
 		if ( IsProxy || !IsActive || Owner is null || Tag is null ) return;
-		for ( var i = 0; i < Halo2.Combat.HaloTick.Advanced; i++ ) Step();
+		for ( var i = 0; i < HaloTick.Advanced; i++ ) Step();
 	}
 
 	// A melee scores half its damage range running forward over 0.9 of the run speed, and all of it airborne more than 7 ticks.
@@ -282,7 +283,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		var runForward = HaloDataStore.Game?.Globals?.Player?.RunForward ?? 2.25f;
 		var forward = Halo2.Combat.HaloUnits.ToWorldUnits( Vector3.Dot( Owner.Controller?.Velocity ?? default, EyeAngles.Forward ) ) / runForward;
 		var environment = new CombatEnvironment {
-			CommandTick = (int)Halo2.Combat.HaloTick.Count,
+			CommandTick = (int)HaloTick.Count,
 			Airborne = _airborneTicks > 0,
 			MeleeEta = -1,
 			MeleeScale = _airborneTicks > 7 ? 1 : forward > 0.9f ? 127f / 255f : 0,
@@ -409,7 +410,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		var aim = EyeAngles.ToRotation();
 		var origin = MuzzleOrigin( barrel, aim, _frame.Eye );
 		var target = Halo2.Combat.AutoAim.FindTarget( OwnerUnit, tag, _sim.Current.ZoomLevel, origin, aim.Forward, RewindContext.None, out var deflected );
-		var tick = (int)Halo2.Combat.HaloTick.Count;
+		var tick = (int)HaloTick.Count;
 		var seed = TracerSeed( CombatSim.ShotSeed( tick, Shooter, (int)hand * 2 + barrelIndex ), IsTracer( barrel, shotCount ) );
 		var targetId = barrel.HasFlag( "tracks fired projectile" ) ? target?.GameObject.Id ?? Guid.Empty : Guid.Empty;
 
@@ -630,7 +631,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 			origin = blocked.HitPosition + blocked.Normal * ProjectileSimulation.SurfaceSkin;
 
 		var speed = Halo2.Combat.HaloUnits.PerSecondToInchesPerSecond( HaloDataStore.SpartanBiped?.GrenadeVelocity ?? 10 );
-		var tick = (int)Halo2.Combat.HaloTick.Count;
+		var tick = (int)HaloTick.Count;
 		Throw( type, origin, aim.Forward * speed, tick );
 		BroadcastThrow( type, origin, aim.Forward * speed, tick );
 	}
