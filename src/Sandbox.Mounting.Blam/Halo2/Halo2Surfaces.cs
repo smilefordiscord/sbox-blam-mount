@@ -23,43 +23,43 @@ static class Halo2Surfaces
 	/// <summary>
 	/// Physical properties and kind by material name prefix, the first match on the name or one of its ancestors.
 	/// </summary>
-	static readonly (string Prefix, float Friction, float Elasticity, float Density, AudioSurface Audio, string Kind)[] Kinds =
+	static readonly MaterialSurfaces<Halo2Mount> Surfaces = new( "Halo 2", "halo2",
 	[
-		("liquid", 0.1f, 0.00f, 1000, AudioSurface.Water, "water"),
-		("soft_organic_flesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh"),
-		("tough_organic_flesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh"),
-		("tough_organic_bone", 0.6f, 0.10f, 1900, AudioSurface.Leather, "flesh"),
-		("tough_floodflesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh"),
-		("hard_floodflesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh"),
-		("soft_organic_cloth", 0.7f, 0.05f, 300, AudioSurface.Generic, "cloth"),
-		("soft_organic_plant", 0.7f, 0.05f, 300, AudioSurface.Generic, "foliage"),
-		("soft_inorganic", 0.9f, 0.50f, 1100, AudioSurface.Generic, "rubber"),
-		("soft_terrain_snow", 0.35f, 0.05f, 400, AudioSurface.Snow, "ground"),
-		("soft_terrain", 0.8f, 0.10f, 1600, AudioSurface.Soil, "ground"),
-		("tough_organic_wood", 0.6f, 0.25f, 700, AudioSurface.Wood, "wood"),
-		("tough_terrain_woodfloor", 0.6f, 0.25f, 700, AudioSurface.Wood, "wood"),
-		("tough_inorganic_rubber", 0.9f, 0.70f, 1100, AudioSurface.Generic, "rubber"),
-		("tough_inorganic_plastic", 0.5f, 0.30f, 950, AudioSurface.Generic, "plastic"),
-		("tough_inorganic_armor", 0.5f, 0.20f, 2000, AudioSurface.Metal, "armor"),
-		("tough_terrain_sand", 0.7f, 0.05f, 1600, AudioSurface.Sand, "ground"),
-		("tough_terrain_gravel", 0.8f, 0.15f, 1800, AudioSurface.Rock, "ground"),
-		("tough_terrain_carpet", 0.8f, 0.05f, 300, AudioSurface.Generic, "ground"),
-		("tough_terrain", 0.8f, 0.10f, 1600, AudioSurface.Soil, "ground"),
-		("hard_metal_thin", 0.5f, 0.30f, 2700, AudioSurface.Metal, "metal"),
-		("hard_metal", 0.5f, 0.25f, 7800, AudioSurface.Steel, "metal"),
+		new( "liquid", 0.1f, 0.00f, 1000, AudioSurface.Water, "water" ),
+		new( "soft_organic_flesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh" ),
+		new( "tough_organic_flesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh" ),
+		new( "tough_organic_bone", 0.6f, 0.10f, 1900, AudioSurface.Leather, "flesh" ),
+		new( "tough_floodflesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh" ),
+		new( "hard_floodflesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh" ),
+		new( "soft_organic_cloth", 0.7f, 0.05f, 300, AudioSurface.Generic, "cloth" ),
+		new( "soft_organic_plant", 0.7f, 0.05f, 300, AudioSurface.Generic, "foliage" ),
+		new( "soft_inorganic", 0.9f, 0.50f, 1100, AudioSurface.Generic, "rubber" ),
+		new( "soft_terrain_snow", 0.35f, 0.05f, 400, AudioSurface.Snow, "ground" ),
+		new( "soft_terrain", 0.8f, 0.10f, 1600, AudioSurface.Soil, "ground" ),
+		new( "tough_organic_wood", 0.6f, 0.25f, 700, AudioSurface.Wood, "wood" ),
+		new( "tough_terrain_woodfloor", 0.6f, 0.25f, 700, AudioSurface.Wood, "wood" ),
+		new( "tough_inorganic_rubber", 0.9f, 0.70f, 1100, AudioSurface.Generic, "rubber" ),
+		new( "tough_inorganic_plastic", 0.5f, 0.30f, 950, AudioSurface.Generic, "plastic" ),
+		new( "tough_inorganic_armor", 0.5f, 0.20f, 2000, AudioSurface.Metal, "armor" ),
+		new( "tough_terrain_sand", 0.7f, 0.05f, 1600, AudioSurface.Sand, "ground" ),
+		new( "tough_terrain_gravel", 0.8f, 0.15f, 1800, AudioSurface.Rock, "ground" ),
+		new( "tough_terrain_carpet", 0.8f, 0.05f, 300, AudioSurface.Generic, "ground" ),
+		new( "tough_terrain", 0.8f, 0.10f, 1600, AudioSurface.Soil, "ground" ),
+		new( "hard_metal_thin", 0.5f, 0.30f, 2700, AudioSurface.Metal, "metal" ),
+		new( "hard_metal", 0.5f, 0.25f, 7800, AudioSurface.Steel, "metal" ),
 		// Ice is as slippery as Halo makes it for vehicles in the Halo CE mount.
-		("hard_terrain_ice", 0.8f * 0.12f, 0.10f, 917, AudioSurface.Glass, "ground"),
-		("hard_terrain", 0.8f, 0.20f, 2600, AudioSurface.Rock, "ground"),
-		("brittle_glass", 0.3f, 0.20f, 2500, AudioSurface.Glass, "glass"),
-		("brittle", 0.5f, 0.30f, 2700, AudioSurface.Metal, "metal"),
-		("energy", 0.2f, 0.30f, 1000, AudioSurface.Generic, "shield"),
-		("bounds", 0.6f, 0.20f, 1000, AudioSurface.Generic, "bounds"),
-	];
+		new( "hard_terrain_ice", 0.8f * 0.12f, 0.10f, 917, AudioSurface.Glass, "ground" ),
+		new( "hard_terrain", 0.8f, 0.20f, 2600, AudioSurface.Rock, "ground" ),
+		new( "brittle_glass", 0.3f, 0.20f, 2500, AudioSurface.Glass, "glass" ),
+		new( "brittle", 0.5f, 0.30f, 2700, AudioSurface.Metal, "metal" ),
+		new( "energy", 0.2f, 0.30f, 1000, AudioSurface.Generic, "shield" ),
+		new( "bounds", 0.6f, 0.20f, 1000, AudioSurface.Generic, "bounds" ),
+	] );
 
 	/// <summary>
 	/// The surface's resource name: <c>halo2_</c> and the global material's name.
 	/// </summary>
-	public static string ResourceName( string material ) => $"halo2_{material}";
+	public static string ResourceName( string material ) => Surfaces.ResourceName( material );
 
 	public static void Register( MountContext context, CacheFile shared )
 	{
@@ -69,7 +69,7 @@ static class Halo2Surfaces
 		foreach ( var material in new GlobalsTag( shared.Globals ).Materials )
 		{
 			if ( !string.IsNullOrEmpty( material.Name ) )
-				context.Add( ResourceType.GameResource, $"surfaces/{ResourceName( material.Name )}.surface", new SurfaceLoader( material.Name ) );
+				Surfaces.Add( context, material.Name );
 		}
 	}
 
@@ -77,52 +77,12 @@ static class Halo2Surfaces
 	/// The surface of a global material, or null (the default surface) for none. Main thread only: the first use
 	/// loads it.
 	/// </summary>
-	public static Surface Get( string material ) =>
-		string.IsNullOrEmpty( material ) || Halo2Mount.Current is not { } host ? null : Surface.FindByName( $"mount://{host.Ident}/surfaces/{ResourceName( material )}.surface" );
+	public static Surface Get( string material ) => Surfaces.Get( material );
 
 	/// <summary>
 	/// Adds the surfaces these triangles are made of to a model, and returns each triangle's index into them, for
 	/// <see cref="ModelBuilder.AddCollisionMesh(List{Vector3}, List{int}, List{byte})"/>. Main thread only.
 	/// </summary>
 	/// <param name="triangleMaterials">Each triangle's global material name, null for the default surface.</param>
-	public static List<byte> AddSurfaces( ModelBuilder builder, IEnumerable<string> triangleMaterials )
-	{
-		var slots = new Dictionary<string, byte>();
-		var triangles = new List<byte>();
-		foreach ( var material in triangleMaterials )
-		{
-			var key = material ?? "";
-			if ( !slots.TryGetValue( key, out var slot ) )
-			{
-				slot = (byte)slots.Count;
-				slots[key] = slot;
-				builder.AddSurface( Get( material ) );
-			}
-
-			triangles.Add( slot );
-		}
-
-		return triangles;
-	}
-
-	sealed class SurfaceLoader( string material ) : Halo2Loader
-	{
-		protected override object Load()
-		{
-			var kind = Kinds.FirstOrDefault( k => material.StartsWith( k.Prefix, StringComparison.Ordinal ) );
-			var (friction, elasticity, density, audio, tag) = kind.Prefix is null
-				? (0.6f, 0.2f, 1000f, AudioSurface.Generic, "generic")
-				: (kind.Friction, kind.Elasticity, kind.Density, kind.Audio, kind.Kind);
-
-			return new Surface
-			{
-				Description = $"Halo 2 material \"{material}\"",
-				Friction = friction,
-				Elasticity = elasticity,
-				Density = density,
-				AudioSurface = audio,
-				Tags = $"halo2 {tag}",
-			};
-		}
-	}
+	public static List<byte> AddSurfaces( ModelBuilder builder, IEnumerable<string> triangleMaterials ) => Surfaces.AddSurfaces( builder, triangleMaterials );
 }
