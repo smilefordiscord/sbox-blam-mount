@@ -75,7 +75,7 @@ public static partial class TagLayouts
 	/// </summary>
 	public static class Options
 	{
-		public static string[] Noise => field ??= ["silent", "medium", "loud", "shout", "quiet"];
+		public static string[] Noise => SharedLayouts.Noise;
 
 		public static string[] FunctionType => field ??= ["linear", "early", "very early", "late", "very late", "cosine"];
 

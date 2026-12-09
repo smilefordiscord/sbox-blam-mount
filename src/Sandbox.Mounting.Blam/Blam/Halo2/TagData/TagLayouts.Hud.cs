@@ -184,15 +184,6 @@ public static partial class TagLayouts
 		.Float( offset + 0x14, $"{prefix}flash length" )
 		.ColorArgbInt( offset + 0x18, $"{prefix}disabled color" );
 
-	static TagStruct HudButtonIcon => field ??= new TagStruct( "hud globals button icon", 0x10 )
-		.Index( 0x0, "sequence index" )
-		.Int16( 0x2, "width offset" )
-		.Point2Int( 0x4, "offset from reference corner" )
-		.ColorArgbInt( 0x8, "override icon color" )
-		.Int8( 0xC, "frame rate" )
-		.Flags8( 0xD, "flags", ["use text from string list instead", "override default color", "width offset is absolute icon width"] )
-		.Index( 0xE, "text index" );
-
 	static TagStruct HudWaypointArrowStyle => field ??= new TagStruct( "hud globals waypoint arrow style", 0x68 )
 		.String( 0x0, "name" )
 		.ColorArgbInt( 0x28, "color" )
@@ -261,7 +252,7 @@ public static partial class TagLayouts
 		.Reference( 0x84, "item message text" )
 		.Reference( 0x8C, "icon bitmap" )
 		.Reference( 0x94, "alternate icon text" )
-		.Block( 0x9C, "button icons", HudButtonIcon )
+		.Block( 0x9C, "button icons", SharedLayouts.HudButtonIcon )
 		.Apply( s => FlashingColors( s, 0xA4, "hud help " ) )
 		.Reference( 0xC4, "hud messages" )
 		.Apply( s => FlashingColors( s, 0xCC, "objective " ) )
@@ -314,19 +305,11 @@ public static partial class TagLayouts
 		.Reference( 0x478, "elite training top left" )
 		.Reference( 0x480, "elite training middle" );
 
-	static TagStruct BitmapSprite => field ??= new TagStruct( "bitmap sprite", 0x20 )
-		.Index( 0x0, "bitmap index" )
-		.Float( 0x8, "left" )
-		.Float( 0xC, "right" )
-		.Float( 0x10, "top" )
-		.Float( 0x14, "bottom" )
-		.Point2( 0x18, "registration point" );
-
 	static TagStruct BitmapSequence => field ??= new TagStruct( "bitmap sequence", 0x3C )
 		.String( 0x0, "name" )
 		.Index( 0x20, "first bitmap index" )
 		.Int16( 0x22, "bitmap count" )
-		.Block( 0x34, "sprites", BitmapSprite );
+		.Block( 0x34, "sprites", SharedLayouts.BitmapSprite );
 
 	static TagStruct BitmapData => field ??= new TagStruct( "bitmap data", 0xA8 )
 		.Int16( 0x4, "width" )

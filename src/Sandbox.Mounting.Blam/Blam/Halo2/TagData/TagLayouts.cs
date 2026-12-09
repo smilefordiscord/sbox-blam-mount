@@ -47,7 +47,7 @@ public static partial class TagLayouts
 			"sound scenery", "crate", "creature",
 		];
 
-		public static string[] Noise => field ??= ["silent", "medium", "loud", "shout", "quiet"];
+		public static string[] Noise => SharedLayouts.Noise;
 
 		public static string[] GrenadeType => field ??= ["human fragmentation", "covenant plasma"];
 

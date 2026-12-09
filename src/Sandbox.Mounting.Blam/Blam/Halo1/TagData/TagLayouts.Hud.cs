@@ -274,17 +274,6 @@ public static partial class TagLayouts
 		.Flags32( 0x9C, "crosshair types", CrosshairTypes )
 		.Block( 0xAC, "screen effect", WeaponScreenEffect );
 
-	static string[] MessagingFlags => field ??= ["use text from string list instead", "override default color", "width offset is absolute icon width"];
-
-	static TagStruct ButtonIcon => field ??= new TagStruct( "hud globals button icon", 0x10 )
-		.Index( 0x0, "sequence index" )
-		.Int16( 0x2, "width offset" )
-		.Point2Int( 0x4, "offset from reference corner" )
-		.ColorArgbInt( 0x8, "override icon color" )
-		.Int8( 0xC, "frame rate" )
-		.Flags8( 0xD, "flags", MessagingFlags )
-		.Index( 0xE, "text index" );
-
 	static TagStruct WaypointArrow => field ??= new TagStruct( "hud globals waypoint arrow", 0x68 )
 		.String( 0x0, "name" )
 		.ColorArgbInt( 0x28, "color" )
@@ -322,7 +311,7 @@ public static partial class TagLayouts
 		.Reference( 0x94, "item message text" )
 		.Reference( 0xA4, "icon bitmap" )
 		.Reference( 0xB4, "alternate icon text" )
-		.Block( 0xC4, "button icons", ButtonIcon )
+		.Block( 0xC4, "button icons", SharedLayouts.HudButtonIcon )
 		.Apply( s => Colors( s, 0xD0, "hud help " ) )
 		.Reference( 0xF0, "hud messages" )
 		.Apply( s => Colors( s, 0x100, "objective " ) )
@@ -387,19 +376,11 @@ public static partial class TagLayouts
 		.Float( 0x7C, "unmask distance" )
 		.Float( 0x80, "mask distance" );
 
-	static TagStruct BitmapSprite => field ??= new TagStruct( "bitmap sprite", 0x20 )
-		.Index( 0x0, "bitmap index" )
-		.Float( 0x8, "left" )
-		.Float( 0xC, "right" )
-		.Float( 0x10, "top" )
-		.Float( 0x14, "bottom" )
-		.Point2( 0x18, "registration point" );
-
 	static TagStruct BitmapSequence => field ??= new TagStruct( "bitmap sequence", 0x40 )
 		.String( 0x0, "name" )
 		.Index( 0x20, "first bitmap index" )
 		.UInt16( 0x22, "bitmap count" )
-		.Block( 0x34, "sprites", BitmapSprite );
+		.Block( 0x34, "sprites", SharedLayouts.BitmapSprite );
 
 	static TagStruct BitmapData => field ??= new TagStruct( "bitmap data", 0x30 )
 		.UInt16( 0x4, "width" )
