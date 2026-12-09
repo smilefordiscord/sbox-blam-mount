@@ -113,6 +113,23 @@ PS
 	// Straight colour and alpha to the layer's premultiplied pair.
 	float4 Over( float3 rgb, float a ) { return float4( rgb * a, a ); }
 
+	// The bitmap's full size image, as MCC samples its mipless HUD bitmaps; the reticles' 2x art draws at about half size, where a lower mip would halve their resolution.
+	float4 SampleFull( Texture2D tex, float2 uv )
+	{
+		float2 size;
+		tex.GetDimensions( size.x, size.y );
+		float2 dx = ddx( uv ) * 0.25;
+		float2 dy = ddy( uv ) * 0.25;
+		float footprint = 4 * max( length( dx * size ), length( dy * size ) );
+		// Past two texels a pixel one bilinear tap skips texels, so four taps spread over the pixel keep thin lines.
+		[branch] if ( footprint > 2 )
+		{
+			return 0.25 * ( tex.SampleLevel( g_sHud, uv - dx - dy, 0 ) + tex.SampleLevel( g_sHud, uv + dx - dy, 0 )
+				+ tex.SampleLevel( g_sHud, uv - dx + dy, 0 ) + tex.SampleLevel( g_sHud, uv + dx + dy, 0 ) );
+		}
+		return tex.SampleLevel( g_sHud, uv, 0 );
+	}
+
 	// hud\widget_simple_flash: c1 colour lerped to the flash colour c2 by c1.w; c2.w fade.
 	float4 SimpleFlash( float4 t )
 	{
@@ -223,7 +240,7 @@ PS
 		int template = (int)g_flTemplate;
 		if ( template == T_MOTION_SENSOR ) return MotionSensor( i.vUv.zw );
 
-		float4 t = saturate( g_tHud.Sample( g_sHud, i.vUv.xy ) );
+		float4 t = saturate( SampleFull( g_tHud, i.vUv.xy ) );
 		if ( template == T_SIMPLE_FLASH ) return SimpleFlash( t );
 		if ( template == T_SIMPLE_CUSTOM ) return Over( saturate( g_vC1.rgb ), saturate( t.a * g_vC1.w ) );
 		if ( template == T_GRADIENT_FLASH ) return GradientFlash( t );
@@ -231,7 +248,7 @@ PS
 		if ( template == T_SHIELD ) return Shield( t );
 		if ( template == T_TEXT_FLASH ) return TextFlash( t, i.vColor );
 		if ( template == T_DASHLIGHT ) return Dashlight( t );
-		if ( template == T_EMBLEM ) return Emblem( t, saturate( g_tHud2.Sample( g_sHud, i.vUv.xy ) ) );
+		if ( template == T_EMBLEM ) return Emblem( t, saturate( SampleFull( g_tHud2, i.vUv.xy ) ) );
 
 		// Plain text in a colour: the HUD messages and player names.
 		return Over( t.rgb * i.vColor.rgb, t.a * i.vColor.a );

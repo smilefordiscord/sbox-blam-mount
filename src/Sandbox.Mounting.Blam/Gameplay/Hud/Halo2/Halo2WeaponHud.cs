@@ -272,8 +272,8 @@ public sealed class Halo2WeaponHud : Component {
 		var path = HaloResources.TexturePath( tag.Sequences.Count == 0 ? bitmap : $"{bitmap[..bitmap.LastIndexOf( '.' )]}/{sequence}_0" );
 		if ( _textures.TryGetValue( path, out var texture ) ) return texture;
 		texture = Texture.Load( path, false );
-		// Mipmapped, since the reticles draw at half size.
-		texture = texture is { IsValid: true, Width: > 0 } ? global::Halo.UI.HudTextures.Mipped( texture ) : null;
+		// Unmipped, as halo2_hud reads the full size image: a mip chain made the half size reticles draw from their half resolution level.
+		texture = texture is { IsValid: true, Width: > 0 } ? texture : null;
 		return _textures[path] = texture;
 	}
 
