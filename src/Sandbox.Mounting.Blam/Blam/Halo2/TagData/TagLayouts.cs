@@ -4,13 +4,10 @@ namespace Blam.Halo2.TagData;
 
 // Layouts of the Halo 2 (MCC) tags exported as JSON, by tag class.
 // They were written for the mount from Assembly's Halo 2 plugins and checked against every MCC map (h2 <maps> layouts).
-// A layout only uses layouts from its own file, since static fields of a partial class initialize in file order.
-// Option names shared between files are in Options, which initializes on first use.
+// Every layout and option list is a property built on first use, so layouts can use each other whatever file or order they're in.
 public static partial class TagLayouts
 {
-	static IReadOnlyDictionary<TagClass, TagStruct> _byClass;
-
-	public static IReadOnlyDictionary<TagClass, TagStruct> ByClass => _byClass ??= new Dictionary<TagClass, TagStruct>
+	public static IReadOnlyDictionary<TagClass, TagStruct> ByClass => field ??= new Dictionary<TagClass, TagStruct>
 	{
 		[new( "weap" )] = Weapon,
 		[new( "proj" )] = Projectile,
@@ -44,18 +41,18 @@ public static partial class TagLayouts
 	// Option names used by several tags, in the order the game numbers them.
 	public static class Options
 	{
-		public static readonly string[] ObjectType =
+		public static string[] ObjectType => field ??= 
 		[
 			"biped", "vehicle", "weapon", "equipment", "garbage", "projectile", "scenery", "machine", "control", "light fixture",
 			"sound scenery", "crate", "creature",
 		];
 
-		public static readonly string[] Noise = ["silent", "medium", "loud", "shout", "quiet"];
+		public static string[] Noise => SharedLayouts.Noise;
 
-		public static readonly string[] GrenadeType = ["human fragmentation", "covenant plasma"];
+		public static string[] GrenadeType => field ??= ["human fragmentation", "covenant plasma"];
 
 		// What a kill is credited to, for the kill feed and statistics.
-		public static readonly string[] DamageReportingType =
+		public static string[] DamageReportingType => field ??= 
 		[
 			"guardians", "falling damage", "generic collision damage", "generic melee damage", "generic explosion", "magnum pistol",
 			"plasma pistol", "needler", "smg", "plasma rifle", "battle rifle", "carbine", "shotgun", "sniper rifle", "beam rifle",
@@ -65,28 +62,28 @@ public static partial class TagLayouts
 			"warthog gunner", "wraith", "tank", "sentinel beam", "sentinel rpg", "teleporter", "warthog gunner gauss", "warthog gunner rocket",
 		];
 
-		public static readonly string[] FunctionType = ["linear", "early", "very early", "late", "very late", "cosine", "one", "zero"];
+		public static string[] FunctionType => field ??= ["linear", "early", "very early", "late", "very late", "cosine", "one", "zero"];
 
-		public static readonly string[] TransitionFunction = ["linear", "late", "very late", "early", "very early", "cosine", "zero", "one"];
+		public static string[] TransitionFunction => field ??= ["linear", "late", "very late", "early", "very early", "cosine", "zero", "one"];
 
-		public static readonly string[] WaveFunction =
+		public static string[] WaveFunction => field ??= 
 		[
 			"one", "zero", "cosine", "cosine (variable period)", "diagonal wave", "diagonal wave (variable period)", "slide",
 			"slide (variable period)", "noise", "jitter", "wander", "spark",
 		];
 
-		public static readonly string[] ProjectileResponse = ["impact (detonate)", "fizzle", "overpenetrate", "attach", "bounce", "bounce (dud)", "fizzle (ricochet)"];
+		public static string[] ProjectileResponse => field ??= ["impact (detonate)", "fizzle", "overpenetrate", "attach", "bounce", "bounce (dud)", "fizzle (ricochet)"];
 
-		public static readonly string[] Team =
+		public static string[] Team => field ??= 
 		[
 			"default", "player", "human", "covenant", "flood", "sentinel", "heretic", "prophet", "unused8", "unused9", "unused10",
 			"unused11", "unused12", "unused13", "unused14", "unused15",
 		];
 
-		public static readonly string[] ModelState = ["default", "minor damage", "medium damage", "major damage", "destroyed"];
+		public static string[] ModelState => field ??= ["default", "minor damage", "medium damage", "major damage", "destroyed"];
 
 		// The material types of Halo CE, which Halo 2 keeps beside its named global materials.
-		public static readonly string[] MaterialType =
+		public static string[] MaterialType => field ??= 
 		[
 			"dirt", "sand", "stone", "snow", "wood", "metal (hollow)", "metal (thin)", "metal (thick)", "rubber", "glass", "force field",
 			"grunt", "hunter armor", "hunter skin", "elite", "jackal", "jackal energy shield", "engineer skin", "engineer force field",
@@ -94,17 +91,17 @@ public static partial class TagLayouts
 			"monitor", "plastic", "water", "leaves", "elite energy shield", "ice", "hunter shield",
 		];
 
-		public static readonly string[] SweetenerMode = ["sweetener default", "sweetener enabled", "sweetener disabled"];
+		public static string[] SweetenerMode => field ??= ["sweetener default", "sweetener enabled", "sweetener disabled"];
 
-		public static readonly string[] TeamDesignator = ["red", "blue", "yellow", "green", "purple", "orange", "brown", "pink", "neutral"];
+		public static string[] TeamDesignator => field ??= ["red", "blue", "yellow", "green", "purple", "orange", "brown", "pink", "neutral"];
 
 		// Which multiplayer game types a spawn point, item spawn or starting equipment is for.
-		public static readonly string[] GameType =
+		public static string[] GameType => field ??= 
 		[
 			"none", "ctf", "slayer", "oddball", "king of the hill", "race", "headhunter", "juggernaut", "territories", "stub",
 			"ignored3", "ignored4", "all game types", "all except ctf", "all except ctf and race",
 		];
 
-		public static readonly string[] SpawnType = ["both", "initial spawn only", "respawn only"];
+		public static string[] SpawnType => field ??= ["both", "initial spawn only", "respawn only"];
 	}
 }

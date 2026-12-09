@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -70,12 +72,7 @@ public sealed record LoopingSoundDetail(
 /// Reader for <c>lsnd</c> (looping sound) tags: ambient loops, machine hums, music.
 /// </summary>
 /// <remarks>
-/// Offsets: flags 0x0 (bit 1: not a loop, plays once), detail period multiplier at scale 0 0x4
-/// and at scale 1 0x10, maximum distance 0x20 (runtime), continuous damage effect 0x2C, tracks
-/// block 0x3C (0xA0 bytes each: flags 0x0, gain 0x4, fade in/out duration 0x8/0xC, start 0x30,
-/// loop 0x40, end 0x50, alternate loop 0x80, alternate end 0x90), detail sounds block 0x48 (0x68
-/// bytes each: sound 0x0, random period bounds 0x10, gain 0x18, flags 0x1C, yaw bounds 0x50, pitch
-/// bounds 0x58, distance bounds 0x60).
+/// Offsets come from TagLayouts.SoundLooping. Flags bit 1 is not a loop (plays once); the zero and one detail sound periods multiply the detail sounds' periods at scale 0 and 1, and the maximum distance is filled in at runtime.
 ///
 /// Halo schedules a detail sound's next play at a random period (scaled by the period multiplier
 /// for the looping sound's scale) plus the detail sound's longest permutation, so a detail never
@@ -103,47 +100,50 @@ public sealed class LoopingSoundTag
 	{
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.SoundLooping;
+		var track = l.Element( "tracks" );
+		var detail = l.Element( "detail sounds" );
 
-		Flags = data.U32( a );
-		DetailPeriodScaleZero = data.F32( a + 0x4 );
-		DetailPeriodScaleOne = data.F32( a + 0x10 );
-		MaximumDistance = data.F32( a + 0x20 );
+		Flags = data.U32( a + l["flags"] );
+		DetailPeriodScaleZero = data.F32( a + l["zero detail sound period"] );
+		DetailPeriodScaleOne = data.F32( a + l["one detail sound period"] );
+		MaximumDistance = data.F32( a + l["maximum distance"] );
 
 		var tracks = new List<LoopingSoundTrack>();
-		foreach ( var t in data.Block( a + 0x3C, 0xA0 ) )
+		foreach ( var t in data.Block( a + l["tracks"], track.Size ) )
 		{
 			tracks.Add( new LoopingSoundTrack(
-				Flags: data.U32( t ),
-				Gain: data.F32( t + 0x4 ),
-				FadeInDuration: data.F32( t + 0x8 ),
-				FadeOutDuration: data.F32( t + 0xC ),
-				Start: cache.GetTagReference( data, t + 0x30 ),
-				Loop: cache.GetTagReference( data, t + 0x40 ),
-				End: cache.GetTagReference( data, t + 0x50 ),
-				AlternateLoop: cache.GetTagReference( data, t + 0x80 ),
-				AlternateEnd: cache.GetTagReference( data, t + 0x90 ) ) );
+				Flags: data.U32( t + track["flags"] ),
+				Gain: data.F32( t + track["gain"] ),
+				FadeInDuration: data.F32( t + track["fade in duration"] ),
+				FadeOutDuration: data.F32( t + track["fade out duration"] ),
+				Start: cache.GetTagReference( data, t + track["start"] ),
+				Loop: cache.GetTagReference( data, t + track["loop"] ),
+				End: cache.GetTagReference( data, t + track["end"] ),
+				AlternateLoop: cache.GetTagReference( data, t + track["alternate loop"] ),
+				AlternateEnd: cache.GetTagReference( data, t + track["alternate end"] ) ) );
 		}
 		Tracks = tracks;
 
 		var details = new List<LoopingSoundDetail>();
-		foreach ( var d in data.Block( a + 0x48, 0x68 ) )
+		foreach ( var d in data.Block( a + l["detail sounds"], detail.Size ) )
 		{
-			var sound = cache.GetTagReference( data, d );
+			var sound = cache.GetTagReference( data, d + detail["sound"] );
 			if ( sound is null )
 				continue;
 
 			details.Add( new LoopingSoundDetail(
 				Sound: sound,
-				PeriodMin: data.F32( d + 0x10 ),
-				PeriodMax: data.F32( d + 0x14 ),
-				Gain: data.F32( d + 0x18 ),
-				Flags: data.U32( d + 0x1C ),
-				YawMin: data.F32( d + 0x50 ),
-				YawMax: data.F32( d + 0x54 ),
-				PitchMin: data.F32( d + 0x58 ),
-				PitchMax: data.F32( d + 0x5C ),
-				DistanceMin: data.F32( d + 0x60 ),
-				DistanceMax: data.F32( d + 0x64 ) ) );
+				PeriodMin: data.F32( d + detail["random period bounds"] ),
+				PeriodMax: data.F32( d + detail["random period bounds"] + 4 ),
+				Gain: data.F32( d + detail["gain"] ),
+				Flags: data.U32( d + detail["flags"] ),
+				YawMin: data.F32( d + detail["yaw bounds"] ),
+				YawMax: data.F32( d + detail["yaw bounds"] + 4 ),
+				PitchMin: data.F32( d + detail["pitch bounds"] ),
+				PitchMax: data.F32( d + detail["pitch bounds"] + 4 ),
+				DistanceMin: data.F32( d + detail["distance bounds"] ),
+				DistanceMax: data.F32( d + detail["distance bounds"] + 4 ) ) );
 		}
 		DetailSounds = details;
 	}
@@ -160,12 +160,13 @@ public sealed class LoopingSoundTag
 				continue;
 
 			var data = cache.TagData;
-			foreach ( var t in data.Block( tag.Address + 0x3C, 0xA0 ) )
+			var track = TagLayouts.SoundLooping.Element( "tracks" );
+			foreach ( var t in data.Block( tag.Address + TagLayouts.SoundLooping["tracks"], track.Size ) )
 			{
-				var loop = cache.GetTagReference( data, t + 0x40 );
+				var loop = cache.GetTagReference( data, t + track["loop"] );
 				if ( loop is not null ) yield return loop;
 
-				var alternate = cache.GetTagReference( data, t + 0x80 );
+				var alternate = cache.GetTagReference( data, t + track["alternate loop"] );
 				if ( alternate is not null ) yield return alternate;
 			}
 		}
@@ -249,8 +250,7 @@ public sealed record ClusterSoundEnvironment( int Cluster, TagEntry SoundEnviron
 /// <remarks>
 /// Scenario: sound scenery placements at 0x2DC (0x28 bytes, laid out like other object
 /// placements: palette index, flags 0x4, position 0x8) with a palette of <c>ssce</c> tags at 0x2E8
-/// (0x30 bytes). Objects: attachments block at 0x140 (0x48 bytes: type reference first, often a
-/// looping sound). Structure BSP: clusters at 0x134 (0x68 bytes: background sound index 0x4,
+/// (0x30 bytes). Objects: their attachments (TagLayouts.ObjectDefinition), often a looping sound. Structure BSP: clusters at 0x134 (0x68 bytes: background sound index 0x4,
 /// sound environment index 0x6, subclusters 0x34 of 0x24 bytes starting with x/y/z bounds),
 /// background sound palette at 0x1FC (0x74 bytes: name, looping sound 0x20), sound environment
 /// palette at 0x208 (0x50 bytes: name, sound environment 0x20).
@@ -288,9 +288,10 @@ public static class SoundPlacements
 	{
 		var data = cache.TagData;
 		var result = new List<TagEntry>();
-		foreach ( var attachment in data.Block( objectTag.Address + 0x140, 0x48 ) )
+		var layout = TagLayouts.ObjectDefinition.Element( "attachments" );
+		foreach ( var attachment in data.Block( objectTag.Address + TagLayouts.ObjectDefinition["attachments"], layout.Size ) )
 		{
-			var type = cache.GetTagReference( data, attachment );
+			var type = cache.GetTagReference( data, attachment + layout["type"] );
 			if ( type is not null && type.Class == SoundTagClasses.LoopingSound )
 				result.Add( type );
 		}

@@ -1,0 +1,76 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using static Blam.TagJson;
+
+namespace Blam.Halo3.TagData;
+
+// Halo 3 tag data as JSON documents in the shape the Halo CE and Halo 2 mounts write them: one document per tag, game.json and hud.json.
+public static class TagExport
+{
+	// The sections of game.json, each every tag of a class in the maps.
+	static readonly (string Section, TagClass Class)[] GameSections =
+	[
+		("Weapons", new( "weap" )),
+		("Projectiles", new( "proj" )),
+		("DamageEffects", new( "jpt!" )),
+		("Equipment", new( "eqip" )),
+		("Bipeds", new( "bipd" )),
+	];
+
+	static readonly (string Section, TagClass Class)[] HudSections =
+	[
+		("ChudDefinitions", new( "chdt" )),
+	];
+
+	// True if Tag can write this tag.
+	public static bool CanExport( TagEntry tag ) => !string.IsNullOrEmpty( tag.Path ) && tag.Address != 0 && TagLayouts.For( tag ) is not null;
+
+	// A tag as JSON, all of the fields in its layout.
+	public static byte[] Tag( TagEntry tag )
+	{
+		var layout = TagLayouts.For( tag ) ?? throw new ArgumentException( $"{tag} can't be exported", nameof( tag ) );
+		return Write( json => new TagJsonWriter<TagEntry>( new CacheTagSource( tag.Cache ) ).WriteTag( json, tag, layout ) );
+	}
+
+	// Every weapon, projectile, damage effect, equipment and biped of the maps, the first map with a tag providing it.
+	public static byte[] Game( IEnumerable<CacheFile> maps ) => Gather( maps, GameSections );
+
+	// Every chud definition (weapon, unit and equipment HUDs) of the maps, the first map with a tag providing it.
+	public static byte[] Hud( IEnumerable<CacheFile> maps ) => Gather( maps, HudSections );
+
+	static byte[] Gather( IEnumerable<CacheFile> maps, (string Section, TagClass Class)[] classes )
+	{
+		var sections = new TagJsonSections();
+		var mapNames = new List<string>();
+		foreach ( var cache in maps )
+		{
+			mapNames.Add( cache.Name );
+			var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) );
+			foreach ( var (name, tagClass) in classes )
+			{
+				var section = sections.Get( name );
+				foreach ( var tag in cache.Tags.Where( t => t.Class == tagClass && CanExport( t ) ) )
+				{
+					if ( !section.Has( tag ) )
+						section.Add( tag, Write( json => writer.WriteTag( json, tag, TagLayouts.For( tag ) ) ) );
+				}
+			}
+		}
+
+		return Write( json =>
+		{
+			json.WriteStartObject();
+			json.WriteString( "Source", "Halo 3 (MCC), read from the installed maps by the halo3 mount" );
+			json.WriteStartArray( "Maps" );
+			foreach ( var name in mapNames )
+				json.WriteStringValue( name );
+			json.WriteEndArray();
+
+			foreach ( var (name, _) in classes )
+				sections.Write( json, name );
+
+			json.WriteEndObject();
+		} );
+	}
+}

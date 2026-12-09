@@ -2,12 +2,9 @@ namespace Blam.Halo1.TagData;
 
 // Devices: machines (doors, platforms, gears), controls (switches) and light fixtures. Each starts
 // with the object definition, then the device definition at 0x17C, then its own fields at 0x290.
-// They are built on first use because the object definition lives in another file.
 public static partial class TagLayouts
 {
-	static readonly string[] DeviceFunctionIn = ["none", "power", "change in power", "position", "change in position", "locked", "delay"];
-
-	static TagStruct _machine, _control, _lightFixture;
+	static string[] DeviceFunctionIn => field ??= ["none", "power", "change in power", "position", "change in position", "locked", "delay"];
 
 	/// <summary>
 	/// The device definition (0x290 bytes with the object's). The per tick rates are the cache's
@@ -47,7 +44,7 @@ public static partial class TagLayouts
 	/// <c>mach</c>, 0x324 bytes. A door opens by itself for units near it and closes once it has
 	/// been open for its door open time; a gear runs through its positions while powered.
 	/// </summary>
-	public static TagStruct Machine => _machine ??= DeviceFields( new TagStruct( "device machine", 0x324, ObjectDefinition ) )
+	public static TagStruct Machine => field ??= DeviceFields( new TagStruct( "device machine", 0x324, ObjectDefinition ) )
 		.Enum( 0x290, "machine type", ["door", "platform", "gear"] )
 		.Flags16( 0x292, "machine flags", ["pathfinding obstacle", "but not when open", "elevator"] )
 		.Float( 0x294, "door open time" )
@@ -59,7 +56,7 @@ public static partial class TagLayouts
 	/// <c>ctrl</c>, 0x318 bytes: a switch that sets its position group when a player uses it (or
 	/// when it's destroyed), with the effect for on, off, or a change refused.
 	/// </summary>
-	public static TagStruct Control => _control ??= DeviceFields( new TagStruct( "device control", 0x318, ObjectDefinition ) )
+	public static TagStruct Control => field ??= DeviceFields( new TagStruct( "device control", 0x318, ObjectDefinition ) )
 		.Enum( 0x290, "type", ["toggle switch", "on button", "off button", "call button"] )
 		.Enum( 0x292, "triggers when", ["touched by player", "destroyed"] )
 		.Float( 0x294, "call value" )
@@ -70,5 +67,5 @@ public static partial class TagLayouts
 	/// <summary>
 	/// <c>lifi</c>, 0x2D0 bytes: a device with nothing of its own; its placements give the light.
 	/// </summary>
-	public static TagStruct LightFixture => _lightFixture ??= DeviceFields( new TagStruct( "device light fixture", 0x2D0, ObjectDefinition ) );
+	public static TagStruct LightFixture => field ??= DeviceFields( new TagStruct( "device light fixture", 0x2D0, ObjectDefinition ) );
 }

@@ -25,9 +25,9 @@ public static class PhysicsExport
 	static readonly string[] PoseNames = ["body", "default", "animation"];
 
 	// The object's model's physics after the object tag's own fields; null when its model has no physics model.
-	public static void WriteObject( Utf8JsonWriter json, LayoutJsonWriter writer, uint address )
+	public static void WriteObject( Utf8JsonWriter json, TagJsonWriter writer, uint address )
 	{
-		var model = ((TagJsonWriter)writer).Reference( address + (uint)TagLayouts.ObjectDefinition.Field( "model" ).Offset );
+		var model = (TagEntry)writer.Reference( address + (uint)TagLayouts.ObjectDefinition.Field( "model" ).Offset );
 		var plan = model is { Address: not 0 } && model.Class == ModelTag.Class ? PhysicsModelPlan.For( new ModelTag( model ) ) : null;
 		json.WritePropertyName( "Physics" );
 		if ( plan is null )
@@ -182,7 +182,7 @@ public static class PhysicsExport
 	static void Number( Utf8JsonWriter json, string name, float value )
 	{
 		json.WritePropertyName( name );
-		LayoutJsonWriter.WriteFloat( json, value );
+		TagJsonWriter.WriteFloat( json, value );
 	}
 
 	static void Numbers( Utf8JsonWriter json, string name, IEnumerable<int> values )
@@ -201,20 +201,20 @@ public static class PhysicsExport
 			json.WriteStartArray();
 		else
 			json.WriteStartArray( name );
-		LayoutJsonWriter.WriteFloat( json, value.X );
-		LayoutJsonWriter.WriteFloat( json, value.Y );
+		TagJsonWriter.WriteFloat( json, value.X );
+		TagJsonWriter.WriteFloat( json, value.Y );
 		if ( count > 2 )
-			LayoutJsonWriter.WriteFloat( json, value.Z );
+			TagJsonWriter.WriteFloat( json, value.Z );
 		json.WriteEndArray();
 	}
 
 	static void Rotation( Utf8JsonWriter json, string name, Quaternion q )
 	{
 		json.WriteStartArray( name );
-		LayoutJsonWriter.WriteFloat( json, q.X );
-		LayoutJsonWriter.WriteFloat( json, q.Y );
-		LayoutJsonWriter.WriteFloat( json, q.Z );
-		LayoutJsonWriter.WriteFloat( json, q.W );
+		TagJsonWriter.WriteFloat( json, q.X );
+		TagJsonWriter.WriteFloat( json, q.Y );
+		TagJsonWriter.WriteFloat( json, q.Z );
+		TagJsonWriter.WriteFloat( json, q.W );
 		json.WriteEndArray();
 	}
 }

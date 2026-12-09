@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo2.TagData;
+
 namespace Blam.Halo2.Tags;
 
 /// <summary>
@@ -18,8 +20,6 @@ public sealed class ItemCollectionTag
 	public static readonly TagClass ItemClass = new( "itmc" );
 	public static readonly TagClass VehicleClass = new( "vehc" );
 
-	const int EntrySize = 0x10;
-
 	public TagEntry Tag { get; }
 	public IReadOnlyList<CollectionEntry> Entries { get; }
 
@@ -33,11 +33,14 @@ public sealed class ItemCollectionTag
 		Tag = tag;
 		var cache = tag.Cache;
 		var data = cache.TagData;
+		// Vehicle collections are laid out the same as item collections.
+		var l = TagLayouts.ItemCollection;
+		var entry = l.Element( "item permutations" );
 
-		Entries = data.Elements( tag.Address, EntrySize )
-			.Select( e => new CollectionEntry( data.F32( e ), cache.GetTagReference( e + 4 ), cache.GetString( data.U32( e + 0xC ) ) ) )
+		Entries = data.Elements( tag.Address + l["item permutations"], entry.Size )
+			.Select( e => new CollectionEntry( data.F32( e + entry["weight"] ), cache.GetTagReference( e + entry["item"] ), cache.GetString( data.U32( e + entry["variant name"] ) ) ) )
 			.ToList();
-		SpawnTime = data.I16( tag.Address + 8 );
+		SpawnTime = data.I16( tag.Address + l["spawn time"] );
 	}
 
 	public static bool IsCollection( TagEntry tag ) => tag is not null && (tag.Class == ItemClass || tag.Class == VehicleClass);

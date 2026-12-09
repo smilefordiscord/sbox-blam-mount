@@ -6,20 +6,20 @@ using static Blam.Halo1.TagData.TagLayouts.Options;
 // bitmaps they draw. HUD positions are in Halo's 640x480 HUD space; colors are packed ARGB.
 public static partial class TagLayouts
 {
-	static readonly string[] HudAnchor = ["top left", "top right", "bottom left", "bottom right", "center", "top center", "bottom center", "left center", "right center"];
-	static readonly string[] HudChildAnchor = ["from parent", "top left", "top right", "bottom left", "bottom right", "center", "top center", "bottom center", "left center", "right center"];
-	static readonly string[] HudCanvasSize = ["480p", "960p"];
-	static readonly string[] HudScalingFlags = ["don't scale offset", "don't scale size", "use high res scale"];
-	static readonly string[] HudFlashFlags = ["reverse default flashing colors"];
-	static readonly string[] HudMeterFlags = ["use min max for state changes", "interpolate between min max flash colors as state changes", "interpolate color along hsv space", "more colors for hsv interpolation", "invert interpolation", "use xbox shading"];
-	static readonly string[] HudNumberFlags = ["show leading zeros", "only show when zoomed", "draw a trailing m"];
-	static readonly string[] HudStateAttachedTo = ["total ammo", "loaded ammo", "heat", "age", "secondary weapon total ammo", "secondary weapon loaded ammo", "distance to target", "elevation to target"];
-	static readonly string[] HudViewType = ["any", "fullscreen", "splitscreen"];
-	static readonly string[] HudOverlayAnchor = ["texture", "screen"];
-	static readonly string[] HudBlendFunction = ["add", "subtract", "multiply", "multiply2x", "dot"];
-	static readonly string[] HudWrapMode = ["clamp", "wrap"];
+	static string[] HudAnchor => field ??= ["top left", "top right", "bottom left", "bottom right", "center", "top center", "bottom center", "left center", "right center"];
+	static string[] HudChildAnchor => field ??= ["from parent", "top left", "top right", "bottom left", "bottom right", "center", "top center", "bottom center", "left center", "right center"];
+	static string[] HudCanvasSize => field ??= ["480p", "960p"];
+	static string[] HudScalingFlags => field ??= ["don't scale offset", "don't scale size", "use high res scale"];
+	static string[] HudFlashFlags => field ??= ["reverse default flashing colors"];
+	static string[] HudMeterFlags => field ??= ["use min max for state changes", "interpolate between min max flash colors as state changes", "interpolate color along hsv space", "more colors for hsv interpolation", "invert interpolation", "use xbox shading"];
+	static string[] HudNumberFlags => field ??= ["show leading zeros", "only show when zoomed", "draw a trailing m"];
+	static string[] HudStateAttachedTo => field ??= ["total ammo", "loaded ammo", "heat", "age", "secondary weapon total ammo", "secondary weapon loaded ammo", "distance to target", "elevation to target"];
+	static string[] HudViewType => field ??= ["any", "fullscreen", "splitscreen"];
+	static string[] HudOverlayAnchor => field ??= ["texture", "screen"];
+	static string[] HudBlendFunction => field ??= ["add", "subtract", "multiply", "multiply2x", "dot"];
+	static string[] HudWrapMode => field ??= ["clamp", "wrap"];
 
-	static readonly string[] CrosshairTypes =
+	static string[] CrosshairTypes => field ??= 
 	[
 		"aim", "zoom overlay", "charge", "should reload", "flash heat", "flash total ammo", "flash battery", "reload overheat",
 		"flash when firing and no ammo", "flash when throwing and no grenade", "low ammo and none left to reload",
@@ -58,7 +58,7 @@ public static partial class TagLayouts
 		.Enum( 0x4, "allowed view type", HudViewType )
 		.Enum( 0x6, "anchor", HudChildAnchor );
 
-	static readonly TagStruct MultitextureEffector = new TagStruct( "hud multitexture overlay effector", 0xDC )
+	static TagStruct MultitextureEffector => field ??= new TagStruct( "hud multitexture overlay effector", 0xDC )
 		.Enum( 0x40, "destination type", ["tint 0 1", "horizontal offset", "vertical offset", "fade 0 1"] )
 		.Enum( 0x42, "destination", ["geometry offset", "primary map", "secondary map", "tertiary map"] )
 		.Enum( 0x44, "source", ["player pitch", "player pitch tangent", "player yaw", "weapon ammo total", "weapon ammo loaded", "weapon heat", "explicit uses low bound", "weapon zoom level"] )
@@ -70,7 +70,7 @@ public static partial class TagLayouts
 		.Float( 0xB4, "function period" )
 		.Float( 0xB8, "function phase" );
 
-	static readonly TagStruct MultitextureOverlay = new TagStruct( "hud multitexture overlay", 0x1E0 )
+	static TagStruct MultitextureOverlay => field ??= new TagStruct( "hud multitexture overlay", 0x1E0 )
 		.Int16( 0x2, "type" )
 		.Enum( 0x4, "framebuffer blend function", ["alpha blend", "multiply", "double multiply", "add", "subtract", "component min", "component max", "alpha multiply add"] )
 		.Enum( 0x28, "primary anchor", HudOverlayAnchor )
@@ -128,35 +128,35 @@ public static partial class TagLayouts
 		.Flags8( o + 0x45, "flags", HudNumberFlags )
 		.Int8( o + 0x46, "number of fractional digits" );
 
-	static readonly TagStruct HudStatic = StaticElement( new TagStruct( "hud static element", 0x68 ), 0 );
+	static TagStruct HudStatic => field ??= StaticElement( new TagStruct( "hud static element", 0x68 ), 0 );
 
-	static readonly TagStruct HudPlacement = Placement( new TagStruct( "hud placement", 0x10 ), 0 );
+	static TagStruct HudPlacement => field ??= Placement( new TagStruct( "hud placement", 0x10 ), 0 );
 
-	static readonly TagStruct ShieldPanelMeter = MeterElement( new TagStruct( "shield panel meter", 0x88 ), 0 )
+	static TagStruct ShieldPanelMeter => field ??= MeterElement( new TagStruct( "shield panel meter", 0x88 ), 0 )
 		.ColorArgbInt( 0x68, "overcharge minimum color" )
 		.ColorArgbInt( 0x6C, "overcharge maximum color" )
 		.ColorArgbInt( 0x70, "overcharge flash color" )
 		.ColorArgbInt( 0x74, "overcharge empty color" );
 
-	static readonly TagStruct HealthPanelMeter = MeterElement( new TagStruct( "health panel meter", 0x88 ), 0 )
+	static TagStruct HealthPanelMeter => field ??= MeterElement( new TagStruct( "health panel meter", 0x88 ), 0 )
 		.ColorArgbInt( 0x68, "medium health left color" )
 		.Float( 0x6C, "max color health fraction cutoff" )
 		.Float( 0x70, "min color health fraction cutoff" );
 
-	static readonly TagStruct AuxiliaryMeter = MeterElement( new TagStruct( "auxiliary meter", 0xC8 ), 0 )
+	static TagStruct AuxiliaryMeter => field ??= MeterElement( new TagStruct( "auxiliary meter", 0xC8 ), 0 )
 		.Float( 0x68, "minimum fraction cutoff" )
 		.Flags32( 0x6C, "more flags", ["show only when active", "flash once if activated while disabled"] );
 
-	static readonly TagStruct AuxiliaryOverlay = StaticElement( new TagStruct( "unit hud auxiliary overlay", 0x84 ), 0 )
+	static TagStruct AuxiliaryOverlay => field ??= StaticElement( new TagStruct( "unit hud auxiliary overlay", 0x84 ), 0 )
 		.Enum( 0x68, "type", ["team icon"] )
 		.Flags16( 0x6A, "flags", ["use team color"] );
 
-	static readonly TagStruct AuxiliaryPanel = new TagStruct( "unit hud auxiliary panel", 0x144 )
+	static TagStruct AuxiliaryPanel => field ??= new TagStruct( "unit hud auxiliary panel", 0x144 )
 		.Enum( 0x0, "type", ["integrated light"] )
 		.Struct( 0x14, "background", HudStatic )
 		.Struct( 0x7C, "meter", AuxiliaryMeter );
 
-	static readonly TagStruct UnitHudSound = new TagStruct( "unit hud sound", 0x38 )
+	static TagStruct UnitHudSound => field ??= new TagStruct( "unit hud sound", 0x38 )
 		.Reference( 0x0, "sound" )
 		.Flags32( 0x10, "latched to", ["shield recharging", "shield damaged", "shield low", "shield empty", "health low", "health empty", "health minor damage", "health major damage"] )
 		.Float( 0x14, "scale" );
@@ -166,7 +166,7 @@ public static partial class TagLayouts
 	/// overlays and meters (the flashlight) and the HUD sounds. The motion sensor is drawn
 	/// bottom left whatever the anchor says.
 	/// </summary>
-	public static readonly TagStruct UnitHudInterface = new TagStruct( "unit hud interface", 0x56C )
+	public static TagStruct UnitHudInterface => field ??= new TagStruct( "unit hud interface", 0x56C )
 		.Enum( 0x0, "anchor", HudAnchor )
 		.Enum( 0x2, "canvas size", HudCanvasSize )
 		.Struct( 0x24, "hud background", HudStatic )
@@ -182,15 +182,15 @@ public static partial class TagLayouts
 		.Block( 0x3C0, "sounds", UnitHudSound )
 		.Block( 0x3CC, "meters", AuxiliaryPanel );
 
-	static readonly TagStruct GrenadeNumbers = NumberElement( new TagStruct( "hud number element", 0x54 ), 0 );
+	static TagStruct GrenadeNumbers => field ??= NumberElement( new TagStruct( "hud number element", 0x54 ), 0 );
 
-	static readonly TagStruct GrenadeOverlay = Colors( Placement( new TagStruct( "grenade hud overlay", 0x88 ), 0 ), 0x24 )
+	static TagStruct GrenadeOverlay => field ??= Colors( Placement( new TagStruct( "grenade hud overlay", 0x88 ), 0 ), 0x24 )
 		.Float( 0x44, "frame rate" )
 		.Index( 0x48, "sequence index" )
 		.Flags16( 0x4A, "type", ["show on flashing", "show on empty", "show on default", "show always"] )
 		.Flags32( 0x4C, "flags", ["flashes when active"] );
 
-	static readonly TagStruct GrenadeSound = new TagStruct( "grenade hud sound", 0x38 )
+	static TagStruct GrenadeSound => field ??= new TagStruct( "grenade hud sound", 0x38 )
 		.Reference( 0x0, "sound" )
 		.Flags32( 0x10, "latched to", ["low grenade count", "no grenades left", "throw on no grenades"] )
 		.Float( 0x14, "scale" );
@@ -199,7 +199,7 @@ public static partial class TagLayouts
 	/// <c>grhi</c>, 0x1F8 bytes: the grenade count panel. Its messaging icon fields are left out
 	/// (garbage in MCC's grenade HUDs).
 	/// </summary>
-	public static readonly TagStruct GrenadeHudInterface = new TagStruct( "grenade hud interface", 0x1F8 )
+	public static TagStruct GrenadeHudInterface => field ??= new TagStruct( "grenade hud interface", 0x1F8 )
 		.Enum( 0x0, "anchor", HudAnchor )
 		.Enum( 0x2, "canvas size", HudCanvasSize )
 		.Struct( 0x24, "background", HudStatic )
@@ -210,35 +210,35 @@ public static partial class TagLayouts
 		.Block( 0x15C, "total grenades overlays", GrenadeOverlay )
 		.Block( 0x168, "total grenades warning sounds", GrenadeSound );
 
-	static readonly TagStruct WeaponStaticElement = StaticElement( WeaponElementHeader( new TagStruct( "weapon hud static element", 0xB4 ) ), 0x24 );
+	static TagStruct WeaponStaticElement => field ??= StaticElement( WeaponElementHeader( new TagStruct( "weapon hud static element", 0xB4 ) ), 0x24 );
 
-	static readonly TagStruct WeaponMeterElement = MeterElement( WeaponElementHeader( new TagStruct( "weapon hud meter element", 0xB4 ) ), 0x24 );
+	static TagStruct WeaponMeterElement => field ??= MeterElement( WeaponElementHeader( new TagStruct( "weapon hud meter element", 0xB4 ) ), 0x24 );
 
-	static readonly TagStruct WeaponNumberElement = NumberElement( WeaponElementHeader( new TagStruct( "weapon hud number element", 0xA0 ) ), 0x24 )
+	static TagStruct WeaponNumberElement => field ??= NumberElement( WeaponElementHeader( new TagStruct( "weapon hud number element", 0xA0 ) ), 0x24 )
 		.Flags16( 0x78, "weapon specific flags", ["divide number by clip size"] );
 
-	static readonly TagStruct CrosshairOverlay = Colors( Placement( new TagStruct( "weapon hud crosshair overlay", 0x6C ), 0 ), 0x24 )
+	static TagStruct CrosshairOverlay => field ??= Colors( Placement( new TagStruct( "weapon hud crosshair overlay", 0x6C ), 0 ), 0x24 )
 		.Int16( 0x44, "frame rate" )
 		.Index( 0x46, "sequence index" )
 		.Flags32( 0x48, "flags", ["flashes when active", "not a sprite", "show only when zoomed", "show sniper data", "hide area outside reticle", "one zoom level", "don't show when zoomed"] );
 
-	static readonly TagStruct Crosshair = new TagStruct( "weapon hud crosshair", 0x68 )
+	static TagStruct Crosshair => field ??= new TagStruct( "weapon hud crosshair", 0x68 )
 		.Enum( 0x0, "crosshair type", CrosshairTypes )
 		.Enum( 0x4, "allowed view type", HudViewType )
 		.Reference( 0x24, "crosshair bitmap" )
 		.Block( 0x34, "crosshair overlays", CrosshairOverlay );
 
-	static readonly TagStruct WeaponOverlay = Colors( Placement( new TagStruct( "weapon hud overlay", 0x88 ), 0 ), 0x24 )
+	static TagStruct WeaponOverlay => field ??= Colors( Placement( new TagStruct( "weapon hud overlay", 0x88 ), 0 ), 0x24 )
 		.Int16( 0x44, "frame rate" )
 		.Index( 0x48, "sequence index" )
 		.Flags16( 0x4A, "type", ["show on flashing", "show on empty", "show on reload overheating", "show on default", "show always"] )
 		.Flags32( 0x4C, "flags", ["flashes when active"] );
 
-	static readonly TagStruct WeaponOverlayElement = WeaponElementHeader( new TagStruct( "weapon hud overlay element", 0x68 ) )
+	static TagStruct WeaponOverlayElement => field ??= WeaponElementHeader( new TagStruct( "weapon hud overlay element", 0x68 ) )
 		.Reference( 0x24, "overlay bitmap" )
 		.Block( 0x34, "overlays", WeaponOverlay );
 
-	static readonly TagStruct WeaponScreenEffect = new TagStruct( "weapon hud screen effect", 0xB8 )
+	static TagStruct WeaponScreenEffect => field ??= new TagStruct( "weapon hud screen effect", 0xB8 )
 		.Flags16( 0x4, "mask flags", ["only when zoomed"] )
 		.Reference( 0x18, "mask fullscreen" )
 		.Reference( 0x28, "mask splitscreen" )
@@ -257,7 +257,7 @@ public static partial class TagLayouts
 	/// <c>wphi</c>, 0x17C bytes: a weapon's HUD. The child HUD is the HUD it chains to (Halo
 	/// draws that one too). Messaging icon fields are left out.
 	/// </summary>
-	public static readonly TagStruct WeaponHudInterface = new TagStruct( "weapon hud interface", 0x17C )
+	public static TagStruct WeaponHudInterface => field ??= new TagStruct( "weapon hud interface", 0x17C )
 		.Reference( 0x0, "child hud" )
 		.Flags16( 0x10, "flags", ["use parent hud flashing parameters"] )
 		.Int16( 0x14, "total ammo cutoff" )
@@ -274,18 +274,7 @@ public static partial class TagLayouts
 		.Flags32( 0x9C, "crosshair types", CrosshairTypes )
 		.Block( 0xAC, "screen effect", WeaponScreenEffect );
 
-	static readonly string[] MessagingFlags = ["use text from string list instead", "override default color", "width offset is absolute icon width"];
-
-	static readonly TagStruct ButtonIcon = new TagStruct( "hud globals button icon", 0x10 )
-		.Index( 0x0, "sequence index" )
-		.Int16( 0x2, "width offset" )
-		.Point2Int( 0x4, "offset from reference corner" )
-		.ColorArgbInt( 0x8, "override icon color" )
-		.Int8( 0xC, "frame rate" )
-		.Flags8( 0xD, "flags", MessagingFlags )
-		.Index( 0xE, "text index" );
-
-	static readonly TagStruct WaypointArrow = new TagStruct( "hud globals waypoint arrow", 0x68 )
+	static TagStruct WaypointArrow => field ??= new TagStruct( "hud globals waypoint arrow", 0x68 )
 		.String( 0x0, "name" )
 		.ColorArgbInt( 0x28, "color" )
 		.Float( 0x2C, "opacity" )
@@ -295,12 +284,12 @@ public static partial class TagLayouts
 		.Index( 0x38, "occluded sequence index" )
 		.Flags32( 0x4C, "flags", ["dont rotate when pointing offscreen"] );
 
-	static readonly TagStruct RemapTarget = new TagStruct( "hud globals remap target", 0x14 )
+	static TagStruct RemapTarget => field ??= new TagStruct( "hud globals remap target", 0x14 )
 		.Reference( 0x0, "target bitmap" )
 		.Enum( 0x10, "language", ["english", "french", "spanish", "italian", "german", "traditional chinese", "japanese", "korean", "portuguese", "latam spanish", "polish", "russian", "simplified chinese"] )
 		.Flags16( 0x12, "flags", ["legacy mode"] );
 
-	static readonly TagStruct Remap = new TagStruct( "hud globals remap", 0x1C )
+	static TagStruct Remap => field ??= new TagStruct( "hud globals remap", 0x1C )
 		.Reference( 0x0, "source bitmap" )
 		.Block( 0x10, "targets", RemapTarget );
 
@@ -309,7 +298,7 @@ public static partial class TagLayouts
 	/// scale, the damage indicator, the default weapon HUD and MCC's anniversary HUD remaps (the
 	/// combined HUD bitmaps' "_r" variants per language).
 	/// </summary>
-	public static readonly TagStruct HudGlobals = Placement( new TagStruct( "hud globals", 0x450 )
+	public static TagStruct HudGlobals => field ??= Placement( new TagStruct( "hud globals", 0x450 )
 			.Enum( 0x0, "anchor", HudAnchor )
 			.Enum( 0x2, "canvas size", HudCanvasSize ), 0x24 )
 		.Reference( 0x48, "fullscreen font" )
@@ -322,7 +311,7 @@ public static partial class TagLayouts
 		.Reference( 0x94, "item message text" )
 		.Reference( 0xA4, "icon bitmap" )
 		.Reference( 0xB4, "alternate icon text" )
-		.Block( 0xC4, "button icons", ButtonIcon )
+		.Block( 0xC4, "button icons", SharedLayouts.HudButtonIcon )
 		.Apply( s => Colors( s, 0xD0, "hud help " ) )
 		.Reference( 0xF0, "hud messages" )
 		.Apply( s => Colors( s, 0x100, "objective " ) )
@@ -361,7 +350,7 @@ public static partial class TagLayouts
 	/// <summary>
 	/// <c>hud#</c>, 0x64 bytes: the HUD digits (frames 0-9, then . : - m km) and their spacing.
 	/// </summary>
-	public static readonly TagStruct HudNumber = new TagStruct( "hud number", 0x64 )
+	public static TagStruct HudNumber => field ??= new TagStruct( "hud number", 0x64 )
 		.Reference( 0x0, "digits bitmap" )
 		.Int8( 0x10, "bitmap digit width" )
 		.Int8( 0x11, "screen digit width" )
@@ -374,7 +363,7 @@ public static partial class TagLayouts
 	/// <c>metr</c>, 0xAC bytes. Only the globals' first person interface uses meters; the HUD
 	/// draws its own meter elements. The encoded stencil data is left out.
 	/// </summary>
-	public static readonly TagStruct Meter = new TagStruct( "meter", 0xAC )
+	public static TagStruct Meter => field ??= new TagStruct( "meter", 0xAC )
 		.Flags32( 0x0, "flags", ["unused"] )
 		.Reference( 0x4, "stencil bitmaps" )
 		.Reference( 0x14, "source bitmap" )
@@ -387,21 +376,13 @@ public static partial class TagLayouts
 		.Float( 0x7C, "unmask distance" )
 		.Float( 0x80, "mask distance" );
 
-	static readonly TagStruct BitmapSprite = new TagStruct( "bitmap sprite", 0x20 )
-		.Index( 0x0, "bitmap index" )
-		.Float( 0x8, "left" )
-		.Float( 0xC, "right" )
-		.Float( 0x10, "top" )
-		.Float( 0x14, "bottom" )
-		.Point2( 0x18, "registration point" );
-
-	static readonly TagStruct BitmapSequence = new TagStruct( "bitmap sequence", 0x40 )
+	static TagStruct BitmapSequence => field ??= new TagStruct( "bitmap sequence", 0x40 )
 		.String( 0x0, "name" )
 		.Index( 0x20, "first bitmap index" )
 		.UInt16( 0x22, "bitmap count" )
-		.Block( 0x34, "sprites", BitmapSprite );
+		.Block( 0x34, "sprites", SharedLayouts.BitmapSprite );
 
-	static readonly TagStruct BitmapData = new TagStruct( "bitmap data", 0x30 )
+	static TagStruct BitmapData => field ??= new TagStruct( "bitmap data", 0x30 )
 		.UInt16( 0x4, "width" )
 		.UInt16( 0x6, "height" )
 		.UInt16( 0x8, "depth" )
@@ -420,7 +401,7 @@ public static partial class TagLayouts
 	/// <c>mount://haloce/&lt;bitmap path&gt;_&lt;n&gt;.vtex</c> (no suffix for the first), frames
 	/// as <c>&lt;bitmap path&gt;/&lt;sequence&gt;_&lt;frame&gt;.vtex</c>.
 	/// </summary>
-	public static readonly TagStruct Bitmap = new TagStruct( "bitmap", 0x6C )
+	public static TagStruct Bitmap => field ??= new TagStruct( "bitmap", 0x6C )
 		.Enum( 0x0, "type", ["2d textures", "3d textures", "cube maps", "sprites", "interface bitmaps"] )
 		.Enum( 0x2, "encoding format", ["dxt1", "dxt3", "dxt5", "16-bit", "32-bit", "monochrome", "bc7"] )
 		.Enum( 0x4, "usage", ["alpha blend", "default", "height map", "detail map", "light map", "vector map"] )

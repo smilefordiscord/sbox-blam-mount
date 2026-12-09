@@ -10,7 +10,7 @@ public static partial class TagLayouts
 	const int DifficultyValueCount = 35;
 	const int DifficultyLevelCount = 4;
 
-	static readonly TagStruct GlobalsCollisionDamage = new TagStruct( "globals collision damage", 0x48 )
+	static TagStruct GlobalsCollisionDamage => field ??= new TagStruct( "globals collision damage", 0x48 )
 		.Reference( 0x0, "collision damage" )
 		.Float( 0x8, "minimum game acceleration" )
 		.Float( 0xC, "maximum game acceleration" )
@@ -21,29 +21,29 @@ public static partial class TagLayouts
 		.Float( 0x20, "minimum absolute scale" )
 		.Float( 0x24, "maximum absolute scale" );
 
-	static readonly TagStruct GlobalsArmorModifier = new TagStruct( "globals armor modifier", 0x8 )
+	static TagStruct GlobalsArmorModifier => field ??= new TagStruct( "globals armor modifier", 0x8 )
 		.StringId( 0x0, "name" )
 		.Float( 0x4, "damage multiplier" );
 
 	// A damage group (a damage effect's general damage) and its multipliers by armor (a material's general armor).
-	static readonly TagStruct GlobalsDamageGroup = new TagStruct( "globals damage group", 0xC )
+	static TagStruct GlobalsDamageGroup => field ??= new TagStruct( "globals damage group", 0xC )
 		.StringId( 0x0, "name" )
 		.Block( 0x4, "armor modifiers", GlobalsArmorModifier );
 
-	static readonly TagStruct GlobalsDamageTable = new TagStruct( "globals damage table", 0x8 )
+	static TagStruct GlobalsDamageTable => field ??= new TagStruct( "globals damage table", 0x8 )
 		.Block( 0x0, "damage groups", GlobalsDamageGroup );
 
-	static readonly TagStruct GlobalsCamera = new TagStruct( "globals camera", 0x14 )
+	static TagStruct GlobalsCamera => field ??= new TagStruct( "globals camera", 0x14 )
 		.Reference( 0x0, "default unit camera track" )
 		.Float( 0x8, "default change pause" )
 		.Float( 0xC, "first person change pause" )
 		.Float( 0x10, "following camera change pause" );
 
-	static readonly TagStruct GlobalsLookFunction = new TagStruct( "globals look function", 0x4 )
+	static TagStruct GlobalsLookFunction => field ??= new TagStruct( "globals look function", 0x4 )
 		.Float( 0x0, "scale" );
 
 	// How the player's controls turn into aiming: look rates, acceleration and autoleveling.
-	static readonly TagStruct GlobalsPlayerControl = new TagStruct( "globals player control", 0x80 )
+	static TagStruct GlobalsPlayerControl => field ??= new TagStruct( "globals player control", 0x80 )
 		.Float( 0x0, "magnetism friction" )
 		.Float( 0x4, "magnetism adhesion" )
 		.Float( 0x8, "inconsequential target scale" )
@@ -70,15 +70,15 @@ public static partial class TagLayouts
 
 	// The difficulty block holds a row of four floats (easy, normal, heroic, legendary) for each of 35 difficulty values.
 	// It is written as Values: [[easy, normal, heroic, legendary], ...] in Halo's order.
-	static readonly TagStruct GlobalsDifficulty = new TagStruct( "globals difficulty", 0x284 ) { Extra = WriteDifficultyValues };
+	static TagStruct GlobalsDifficulty => field ??= new TagStruct( "globals difficulty", 0x284 ) { Extra = WriteDifficultyValues };
 
-	static readonly TagStruct GlobalsGrenade = new TagStruct( "globals grenade", 0x2C )
+	static TagStruct GlobalsGrenade => field ??= new TagStruct( "globals grenade", 0x2C )
 		.Int16( 0x0, "maximum count" )
 		.Reference( 0x4, "throwing effect" )
 		.Reference( 0x1C, "equipment" )
 		.Reference( 0x24, "projectile" );
 
-	static readonly TagStruct GlobalsInterfaceTags = new TagStruct( "globals interface tags", 0x98 )
+	static TagStruct GlobalsInterfaceTags => field ??= new TagStruct( "globals interface tags", 0x98 )
 		.Reference( 0x0, "spinner" )
 		.Reference( 0x10, "screen color table" )
 		.Reference( 0x18, "hud color table" )
@@ -97,19 +97,19 @@ public static partial class TagLayouts
 		.Reference( 0x88, "singleplayer ui globals" )
 		.Reference( 0x90, "multiplayer ui globals" );
 
-	static readonly TagStruct GlobalsWeapon = new TagStruct( "globals weapon", 0x8 )
+	static TagStruct GlobalsWeapon => field ??= new TagStruct( "globals weapon", 0x8 )
 		.Reference( 0x0, "weapon" );
 
-	static readonly TagStruct GlobalsCheatPowerup = new TagStruct( "globals cheat powerup", 0x8 )
+	static TagStruct GlobalsCheatPowerup => field ??= new TagStruct( "globals cheat powerup", 0x8 )
 		.Reference( 0x0, "powerup" );
 
-	static readonly TagStruct GlobalsVehicle = new TagStruct( "globals vehicle", 0x8 )
+	static TagStruct GlobalsVehicle => field ??= new TagStruct( "globals vehicle", 0x8 )
 		.Reference( 0x0, "vehicle" );
 
-	static readonly TagStruct GlobalsSound = new TagStruct( "globals sound", 0x8 )
+	static TagStruct GlobalsSound => field ??= new TagStruct( "globals sound", 0x8 )
 		.Reference( 0x0, "sound" );
 
-	static readonly TagStruct MultiplayerEventSound = new TagStruct( "multiplayer event sound permutation", 0x50 )
+	static TagStruct MultiplayerEventSound => field ??= new TagStruct( "multiplayer event sound permutation", 0x50 )
 		.Flags16( 0x0, "sound flags", ["announcer sound"] )
 		.Reference( 0x4, "english sound" )
 		.Reference( 0xC, "japanese sound" )
@@ -147,17 +147,17 @@ public static partial class TagLayouts
 		.Reference( 0x84, "portuguese sound" )
 		.Block( 0xA0, "sound permutations", MultiplayerEventSound );
 
-	static readonly TagStruct GeneralEvent = MultiplayerEvent( ["kill", "suicide", "kill teammate", "victory", "team victory", "option 5", "option 6", "1 min to win", "team 1 min to win", "30 secs to win", "team 30 secs to win", "player quit", "player joined", "killed by unknown", "30 minutes left", "15 minutes left", "5 minutes left", "1 minute left", "time expired", "game over", "respawn tick", "last respawn tick", "teleporter used", "player changed team", "player rejoined", "gained lead", "gained team lead", "lost lead", "lost team lead", "tied leader", "tied team leader", "round over", "30 seconds left", "10 seconds left", "kill (falling)", "kill (collision)", "kill (melee)", "sudden death", "player booted player", "kill (flag carrier)", "kill (bomb carrier)", "kill (sticky grenade)", "kill (sniper)", "kill (standard melee)", "boarded vehicle", "start team notice", "telefrag", "10 secs to win", "team 10 secs to win", "pre game over"] );
-	static readonly TagStruct FlavorEvent = MultiplayerEvent( ["double kill", "triple kill", "killtacular", "killing spree", "running riot", "well placed kill", "broke killing spree", "kill frenzy", "killtrocity", "killimajaro", "15 in a row", "20 in a row", "25 in a row"] );
-	static readonly TagStruct SlayerEvent = MultiplayerEvent( ["game start", "new target"] );
-	static readonly TagStruct CtfEvent = MultiplayerEvent( ["game start", "flag taken", "flag dropped", "flag returned by player", "flag returned by timeout", "flag captured", "flag new defensive team", "flag return failure", "side switch tick", "side switch final tick", "side switch 30 seconds", "side switch 10 seconds", "flag contested", "flag capture failure"] );
-	static readonly TagStruct OddballEvent = MultiplayerEvent( ["game start", "ball spawned", "ball picked up", "ball dropped", "ball reset", "ball tick"] );
-	static readonly TagStruct KingEvent = MultiplayerEvent( ["game start", "hill controlled", "hill contested", "hill tick", "hill move", "hill controlled team", "hill contested team"] );
-	static readonly TagStruct JuggernautEvent = MultiplayerEvent( ["game start", "new juggernaut", "juggernaut killed"] );
-	static readonly TagStruct TerritoriesEvent = MultiplayerEvent( ["game start", "territory control gained", "territory contest lost", "all territories controlled", "team territory control gained", "team territory control lost", "team all territories controlled"] );
-	static readonly TagStruct AssaultEvent = MultiplayerEvent( ["game start", "bomb taken", "bomb dropped", "bomb returned by player", "bomb returned by timeout", "bomb captured", "bomb new defensive team", "bomb return failure", "side switch tick", "side switch final tick", "side switch 30 seconds", "side switch 10 seconds", "bomb returned by defusing", "bomb placed on enemy post", "bomb arming started", "bomb arming completed", "bomb contested"] );
+	static TagStruct GeneralEvent => field ??= MultiplayerEvent( ["kill", "suicide", "kill teammate", "victory", "team victory", "option 5", "option 6", "1 min to win", "team 1 min to win", "30 secs to win", "team 30 secs to win", "player quit", "player joined", "killed by unknown", "30 minutes left", "15 minutes left", "5 minutes left", "1 minute left", "time expired", "game over", "respawn tick", "last respawn tick", "teleporter used", "player changed team", "player rejoined", "gained lead", "gained team lead", "lost lead", "lost team lead", "tied leader", "tied team leader", "round over", "30 seconds left", "10 seconds left", "kill (falling)", "kill (collision)", "kill (melee)", "sudden death", "player booted player", "kill (flag carrier)", "kill (bomb carrier)", "kill (sticky grenade)", "kill (sniper)", "kill (standard melee)", "boarded vehicle", "start team notice", "telefrag", "10 secs to win", "team 10 secs to win", "pre game over"] );
+	static TagStruct FlavorEvent => field ??= MultiplayerEvent( ["double kill", "triple kill", "killtacular", "killing spree", "running riot", "well placed kill", "broke killing spree", "kill frenzy", "killtrocity", "killimajaro", "15 in a row", "20 in a row", "25 in a row"] );
+	static TagStruct SlayerEvent => field ??= MultiplayerEvent( ["game start", "new target"] );
+	static TagStruct CtfEvent => field ??= MultiplayerEvent( ["game start", "flag taken", "flag dropped", "flag returned by player", "flag returned by timeout", "flag captured", "flag new defensive team", "flag return failure", "side switch tick", "side switch final tick", "side switch 30 seconds", "side switch 10 seconds", "flag contested", "flag capture failure"] );
+	static TagStruct OddballEvent => field ??= MultiplayerEvent( ["game start", "ball spawned", "ball picked up", "ball dropped", "ball reset", "ball tick"] );
+	static TagStruct KingEvent => field ??= MultiplayerEvent( ["game start", "hill controlled", "hill contested", "hill tick", "hill move", "hill controlled team", "hill contested team"] );
+	static TagStruct JuggernautEvent => field ??= MultiplayerEvent( ["game start", "new juggernaut", "juggernaut killed"] );
+	static TagStruct TerritoriesEvent => field ??= MultiplayerEvent( ["game start", "territory control gained", "territory contest lost", "all territories controlled", "team territory control gained", "team territory control lost", "team all territories controlled"] );
+	static TagStruct AssaultEvent => field ??= MultiplayerEvent( ["game start", "bomb taken", "bomb dropped", "bomb returned by player", "bomb returned by timeout", "bomb captured", "bomb new defensive team", "bomb return failure", "side switch tick", "side switch final tick", "side switch 30 seconds", "side switch 10 seconds", "bomb returned by defusing", "bomb placed on enemy post", "bomb arming started", "bomb arming completed", "bomb contested"] );
 
-	static readonly TagStruct GlobalsMultiplayerInformation = new TagStruct( "globals multiplayer information", 0x98 )
+	static TagStruct GlobalsMultiplayerInformation => field ??= new TagStruct( "globals multiplayer information", 0x98 )
 		.Reference( 0x0, "flag" )
 		.Reference( 0x8, "unit" )
 		.Block( 0x10, "vehicles", GlobalsVehicle )
@@ -173,7 +173,7 @@ public static partial class TagLayouts
 		.Block( 0x90, "king events", KingEvent );
 
 	// The player's movement speeds and accelerations, and how stuns slow the player.
-	static readonly TagStruct GlobalsPlayerInformation = new TagStruct( "globals player information", 0x11C )
+	static TagStruct GlobalsPlayerInformation => field ??= new TagStruct( "globals player information", 0x11C )
 		.Float( 0x24, "walking speed" )
 		.Float( 0x2C, "run forward" )
 		.Float( 0x30, "run backward" )
@@ -205,13 +205,13 @@ public static partial class TagLayouts
 		.Reference( 0x10C, "flashlight off" )
 		.Reference( 0x114, "ice cream" );
 
-	static readonly TagStruct GlobalsPlayerRepresentation = new TagStruct( "globals player representation", 0xBC )
+	static TagStruct GlobalsPlayerRepresentation => field ??= new TagStruct( "globals player representation", 0xBC )
 		.Reference( 0x0, "first person hands" )
 		.Reference( 0x8, "first person body" )
 		.Reference( 0xB0, "third person unit" )
 		.StringId( 0xB8, "third person variant" );
 
-	static readonly TagStruct GlobalsFallingDamage = new TagStruct( "globals falling damage", 0x68 )
+	static TagStruct GlobalsFallingDamage => field ??= new TagStruct( "globals falling damage", 0x68 )
 		.FloatBounds( 0x8, "harmful falling distance" )
 		.Reference( 0x10, "falling damage" )
 		.Float( 0x20, "maximum falling distance" )
@@ -224,7 +224,7 @@ public static partial class TagLayouts
 		.FloatBounds( 0x60, "damage velocity bounds" );
 
 	// A global material: what collision surfaces, projectile responses and damage name (by string id).
-	static readonly TagStruct GlobalsMaterial = new TagStruct( "globals material", 0xB4 )
+	static TagStruct GlobalsMaterial => field ??= new TagStruct( "globals material", 0xB4 )
 		.StringId( 0x0, "name" )
 		.StringId( 0x4, "parent name" )
 		.Flags16( 0xA, "flags", ["flammable", "biomass"] )
@@ -250,16 +250,16 @@ public static partial class TagLayouts
 		.Flags32( 0xA8, "sweetener inheritance flags", ["sound small", "sound medium", "sound large", "sound rolling", "sound grinding", "sound melee", "bit 6", "effect small", "effect medium", "effect large", "effect rolling", "effect grinding", "effect melee"] )
 		.Reference( 0xAC, "material effects" );
 
-	static readonly TagStruct Color = new TagStruct( "color", 0xC )
+	static TagStruct Color => field ??= new TagStruct( "color", 0xC )
 		.ColorRgb( 0x0, "color" );
 
-	static readonly TagStruct GlobalsMultiplayerUi = new TagStruct( "globals multiplayer ui", 0x20 )
+	static TagStruct GlobalsMultiplayerUi => field ??= new TagStruct( "globals multiplayer ui", 0x20 )
 		.Reference( 0x0, "random player names" )
 		.Block( 0x10, "team colors", Color )
 		.Reference( 0x18, "team names" );
 
 	// The globals' sound tags: Halo 2's own sounds play by the legacy sound classes, MCC's remastered ones by the others.
-	static readonly TagStruct GlobalsSoundGlobals = new TagStruct( "globals sound globals", 0x2C )
+	static TagStruct GlobalsSoundGlobals => field ??= new TagStruct( "globals sound globals", 0x2C )
 		.Reference( 0x0, "remastered sound classes" )
 		.Reference( 0x8, "legacy sound classes" )
 		.Reference( 0x10, "sound effects" )
@@ -267,13 +267,13 @@ public static partial class TagLayouts
 		.Reference( 0x20, "sound combat dialogue constants" );
 
 	// The rasterizer's function textures; sphere lights fall off by the distance attenuation volume (see LightFalloff).
-	static readonly TagStruct GlobalsRasterizerData = new TagStruct( "globals rasterizer data", 0x108 )
+	static TagStruct GlobalsRasterizerData => field ??= new TagStruct( "globals rasterizer data", 0x108 )
 		.Reference( 0x0, "distance attenuation" )
 		.Reference( 0x8, "vector normalization" )
 		.Reference( 0x10, "gradients" )
 		.Reference( 0x30, "glow" );
 
-	public static readonly TagStruct Globals = new TagStruct( "globals", 0x284 )
+	public static TagStruct Globals => field ??= new TagStruct( "globals", 0x284 )
 		.Block( 0xB8, "collision damage", GlobalsCollisionDamage )
 		.Block( 0xC0, "sound globals", GlobalsSoundGlobals )
 		.Block( 0xD0, "damage table", GlobalsDamageTable )
@@ -294,7 +294,7 @@ public static partial class TagLayouts
 		.Block( 0x160, "profile colors", Color )
 		.Reference( 0x168, "multiplayer globals" );
 
-	static void WriteDifficultyValues( Utf8JsonWriter json, LayoutJsonWriter writer, uint address )
+	static void WriteDifficultyValues( Utf8JsonWriter json, TagJsonWriter writer, uint address )
 	{
 		json.WriteStartArray( "Values" );
 		for ( var value = 0; value < DifficultyValueCount; value++ )
@@ -310,34 +310,34 @@ public static partial class TagLayouts
 		json.WriteEndArray();
 	}
 
-	static readonly TagStruct MultiplayerUniversal = new TagStruct( "multiplayer universal", 0x20 )
+	static TagStruct MultiplayerUniversal => field ??= new TagStruct( "multiplayer universal", 0x20 )
 		.Reference( 0x0, "random player names" )
 		.Reference( 0x8, "team names" )
 		.Block( 0x10, "team colors", Color )
 		.Reference( 0x18, "multiplayer text" );
 
-	static readonly TagStruct MultiplayerWeapon = new TagStruct( "multiplayer weapon", 0x8 )
+	static TagStruct MultiplayerWeapon => field ??= new TagStruct( "multiplayer weapon", 0x8 )
 		.Reference( 0x0, "weapon" );
 
-	static readonly TagStruct MultiplayerVehicle = new TagStruct( "multiplayer vehicle", 0x8 )
+	static TagStruct MultiplayerVehicle => field ??= new TagStruct( "multiplayer vehicle", 0x8 )
 		.Reference( 0x0, "vehicle" );
 
-	static readonly TagStruct MultiplayerGrenade = new TagStruct( "multiplayer grenade", 0x8 )
+	static TagStruct MultiplayerGrenade => field ??= new TagStruct( "multiplayer grenade", 0x8 )
 		.Reference( 0x0, "grenade" );
 
-	static readonly TagStruct MultiplayerPowerup = new TagStruct( "multiplayer powerup", 0x8 )
+	static TagStruct MultiplayerPowerup => field ??= new TagStruct( "multiplayer powerup", 0x8 )
 		.Reference( 0x0, "equipment" );
 
-	static readonly TagStruct MultiplayerSound = new TagStruct( "multiplayer sound", 0x8 )
+	static TagStruct MultiplayerSound => field ??= new TagStruct( "multiplayer sound", 0x8 )
 		.Reference( 0x0, "sound" );
 
 	// One kind of spawn influence: its inner and outer radius and its weight.
-	static readonly TagStruct SpawnInfluence = new TagStruct( "spawn influence", 0x1C )
+	static TagStruct SpawnInfluence => field ??= new TagStruct( "spawn influence", 0x1C )
 		.Float( 0x0, "inner radius" )
 		.Float( 0x4, "outer radius" )
 		.Float( 0x8, "weight" );
 
-	static readonly TagStruct MultiplayerConstants = new TagStruct( "multiplayer constants", 0x160 )
+	static TagStruct MultiplayerConstants => field ??= new TagStruct( "multiplayer constants", 0x160 )
 		.Float( 0x0, "maximum random spawn bias" )
 		.Float( 0x4, "teleporter recharge time" )
 		.Float( 0x8, "grenade danger weight" )
@@ -357,14 +357,14 @@ public static partial class TagLayouts
 		.StringId( 0xF4, "bomb defusal string" )
 		.StringId( 0xF8, "blocked teleporter string" );
 
-	static readonly TagStruct MultiplayerStateResponse = new TagStruct( "multiplayer state response", 0x1C )
+	static TagStruct MultiplayerStateResponse => field ??= new TagStruct( "multiplayer state response", 0x1C )
 		.Enum( 0x4, "state", ["waiting for space to clear", "observing", "respawning soon", "sitting out", "out of lives", "playing (winning)", "playing (tied)", "playing (losing)", "game over (won)", "game over (tied)", "game over (lost)", "you have flag", "enemy has flag", "flag not home", "carrying oddball", "you are juggernaut", "you control hill", "switching sides soon", "player recently started", "you have bomb", "flag contested", "bomb contested", "limited lives left (multiple)", "limited lives left (single)", "limited lives left (final)", "playing (winning, unlimited)", "playing (tied, unlimited)", "playing (losing, unlimited)"] )
 		.StringId( 0x8, "free for all message" )
 		.StringId( 0xC, "team message" )
 		.Reference( 0x10, "unused" );
 
 	// What multiplayer games use: the objects of each game type, the announcer, starting equipment and spawn influences.
-	static readonly TagStruct MultiplayerRuntime = new TagStruct( "multiplayer runtime", 0x568 )
+	static TagStruct MultiplayerRuntime => field ??= new TagStruct( "multiplayer runtime", 0x568 )
 		.Reference( 0x0, "flag" )
 		.Reference( 0x8, "ball" )
 		.Reference( 0x10, "unit" )
@@ -414,7 +414,7 @@ public static partial class TagLayouts
 		.Reference( 0x558, "scoreboard dead emblem shader" )
 		.Reference( 0x560, "scoreboard dead emblem bitmap" );
 
-	public static readonly TagStruct MultiplayerGlobals = new TagStruct( "multiplayer globals", 0x10 )
+	public static TagStruct MultiplayerGlobals => field ??= new TagStruct( "multiplayer globals", 0x10 )
 		.Block( 0x0, "universal", MultiplayerUniversal )
 		.Block( 0x8, "runtime", MultiplayerRuntime );
 }

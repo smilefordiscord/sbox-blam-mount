@@ -107,6 +107,9 @@ public sealed record TagFormat( int BlockSize, int ReferenceSize, int DataSize, 
 
 	// Halo 2: blocks are count, pointer; references class, id; data references size, pointer.
 	public static readonly TagFormat Halo2 = new( 8, 8, 8, 0x4, 0x28 );
+
+	// Halo 3: blocks are count, packed pointer, 0; references class, 0, 0, id; data references size, 0, 0, packed pointer, 0.
+	public static readonly TagFormat Halo3 = new( 12, 16, 20, 0xC, 0x30 );
 }
 
 /// <summary>
@@ -190,6 +193,7 @@ public sealed record TagField( string Name, int Offset, FieldKind Kind, int Widt
 public sealed class TagStruct
 {
 	readonly List<TagField> _fields = new();
+	Dictionary<string, TagField> _byName;
 
 	/// <summary>
 	/// What the structure is, for messages ("weapon", "weapon trigger").
@@ -208,7 +212,7 @@ public sealed class TagStruct
 	/// fields, e.g. a collision node's bounds. Given the JSON writer, the tag writer and the
 	/// structure's address.
 	/// </summary>
-	public Action<System.Text.Json.Utf8JsonWriter, LayoutJsonWriter, uint> Extra { get; init; }
+	public Action<System.Text.Json.Utf8JsonWriter, TagJsonWriter, uint> Extra { get; init; }
 
 	/// <summary>
 	/// For a block whose elements are fixed slots (an animation graph's "idle", "steering", ...):
@@ -232,6 +236,7 @@ public sealed class TagStruct
 	public TagStruct Add( TagField field )
 	{
 		_fields.Add( field );
+		_byName = null;
 		return this;
 	}
 
@@ -285,14 +290,26 @@ public sealed class TagStruct
 	/// </summary>
 	public TagField Field( string name )
 	{
-		foreach ( var field in _fields )
+		var byName = _byName;
+		if ( byName is null )
 		{
-			if ( field.Name == name )
-				return field;
+			byName = new Dictionary<string, TagField>();
+			foreach ( var field in _fields )
+				byName.TryAdd( field.Name, field );
+			_byName = byName;
 		}
 
-		throw new ArgumentException( $"{Name} has no field \"{name}\"", nameof( name ) );
+		return byName.TryGetValue( name, out var found ) ? found : throw new ArgumentException( $"{Name} has no field \"{name}\"", nameof( name ) );
 	}
+
+	// A field's offset, by its Halo name; readers take their offsets from the layout this way, so the JSON and the reader can't disagree.
+	public int Offset( string name ) => Field( name ).Offset;
+
+	// A field's offset as a step to add to a 32 bit address (Halo CE and Halo 2 readers).
+	public uint this[string name] => (uint)Field( name ).Offset;
+
+	// The structure of a block's elements, or of a structure field, by the field's Halo name.
+	public TagStruct Element( string name ) => Field( name ).Struct ?? throw new ArgumentException( $"{Name}'s \"{name}\" is neither a block nor a structure", nameof( name ) );
 
 	/// <summary>
 	/// Problems with the layout itself: fields outside the structure, fields overlapping each

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector3 when this compiles into the mount.
@@ -28,16 +30,14 @@ public sealed record ModelMarker( string Name, int Region, int Permutation, Vect
 /// Readers for object attachments and the model markers they're placed at.
 /// </summary>
 /// <remarks>
-/// Every object type starts with the shared object definition: attachments are a block at 0x140
-/// (72 bytes: type reference, marker name 0x10, primary/secondary scale 0x30/0x32, change color
-/// 0x34), widgets a
-/// block at 0x14C (32 bytes: a reference to an antenna, flag, glow, meter or lightning tag).
+/// Offsets come from TagLayouts. Every object type starts with the shared object definition:
+/// attachments (type reference, marker name, primary/secondary scale, change color) and widgets
+/// (a reference to an antenna, flag, glow, meter or lightning tag).
 ///
-/// In gbxmodels, markers are a block at 0xAC (64 bytes: name, instances block 0x34 of 32 byte
-/// instances: region, permutation and node index as bytes, translation 0x4, rotation quaternion
-/// i, j, k, w at 0x10) relative to a node. Nodes are a block at 0xB8 (156 bytes: parent 0x24,
-/// default translation 0x28 and rotation 0x34) relative to their parent. Like animation data,
-/// the stored rotations are inverted (conjugated) relative to the usual convention.
+/// In gbxmodels, markers (name, instances of region, permutation and node index as bytes,
+/// translation, rotation quaternion i, j, k, w) are relative to a node, and nodes (parent,
+/// default translation and rotation) relative to their parent. Like animation data, the stored
+/// rotations are inverted (conjugated) relative to the usual convention.
 /// </remarks>
 public static class ObjectAttachments
 {
@@ -45,13 +45,14 @@ public static class ObjectAttachments
 	{
 		var data = cache.TagData;
 		var list = new List<ObjectAttachment>();
-		foreach ( var entry in data.Block( objectTag.Address + 0x140, 0x48 ) )
+		var attachment = TagLayouts.ObjectDefinition.Element( "attachments" );
+		foreach ( var entry in data.Block( objectTag.Address + TagLayouts.ObjectDefinition["attachments"], attachment.Size ) )
 		{
 			var type = cache.GetTagReference( data, entry );
 			if ( type is null )
 				continue;
 
-			list.Add( new ObjectAttachment( type, data.CString( entry + 0x10, 32 ), data.U16( entry + 0x30 ), data.U16( entry + 0x32 ), data.U16( entry + 0x34 ) ) );
+			list.Add( new ObjectAttachment( type, data.CString( entry + attachment["marker"], 32 ), data.U16( entry + attachment["primary scale"] ), data.U16( entry + attachment["secondary scale"] ), data.U16( entry + attachment["change color"] ) ) );
 		}
 
 		return list;
@@ -65,7 +66,7 @@ public static class ObjectAttachments
 	{
 		var data = cache.TagData;
 		var list = new List<TagEntry>();
-		foreach ( var entry in data.Block( objectTag.Address + 0x14C, 0x20 ) )
+		foreach ( var entry in data.Block( objectTag.Address + TagLayouts.ObjectDefinition["widgets"], TagLayouts.ObjectDefinition.Element( "widgets" ).Size ) )
 		{
 			var type = cache.GetTagReference( data, entry );
 			if ( type is not null )
@@ -88,11 +89,12 @@ public static class ObjectAttachments
 
 		// Default pose of each node in model space. Parents always come before their children.
 		var nodes = new List<(Vector3 Position, Quaternion Rotation)>();
-		foreach ( var node in data.Block( modelTag.Address + 0xB8, 0x9C ) )
+		var nodeLayout = TagLayouts.ModelSkeleton.Element( "nodes" );
+		foreach ( var node in data.Block( modelTag.Address + TagLayouts.ModelSkeleton["nodes"], nodeLayout.Size ) )
 		{
-			var parent = data.I16( node + 0x24 );
-			var position = data.Vec3( node + 0x28 );
-			var rotation = Quaternion.Conjugate( ReadQuaternion( data, node + 0x34 ) );
+			var parent = data.I16( node + nodeLayout["parent node index"] );
+			var position = data.Vec3( node + nodeLayout["default translation"] );
+			var rotation = Quaternion.Conjugate( ReadQuaternion( data, node + nodeLayout["default rotation"] ) );
 
 			if ( parent >= 0 && parent < nodes.Count )
 			{
@@ -104,14 +106,16 @@ public static class ObjectAttachments
 			nodes.Add( (position, rotation) );
 		}
 
-		foreach ( var marker in data.Block( modelTag.Address + 0xAC, 0x40 ) )
+		var markerLayout = TagLayouts.ModelSkeleton.Element( "markers" );
+		var instanceLayout = markerLayout.Element( "instances" );
+		foreach ( var marker in data.Block( modelTag.Address + TagLayouts.ModelSkeleton["markers"], markerLayout.Size ) )
 		{
 			var name = data.CString( marker, 32 );
-			foreach ( var instance in data.Block( marker + 0x34, 0x20 ) )
+			foreach ( var instance in data.Block( marker + markerLayout["instances"], instanceLayout.Size ) )
 			{
-				var nodeIndex = (sbyte)data.U8( instance + 0x2 );
-				var position = data.Vec3( instance + 0x4 );
-				var rotation = Quaternion.Conjugate( ReadQuaternion( data, instance + 0x10 ) );
+				var nodeIndex = (sbyte)data.U8( instance + instanceLayout["node index"] );
+				var position = data.Vec3( instance + instanceLayout["translation"] );
+				var rotation = Quaternion.Conjugate( ReadQuaternion( data, instance + instanceLayout["rotation"] ) );
 
 				if ( nodeIndex >= 0 && nodeIndex < nodes.Count )
 				{
@@ -120,7 +124,7 @@ public static class ObjectAttachments
 					rotation = node.Rotation * rotation;
 				}
 
-				markers.Add( new ModelMarker( name, (sbyte)data.U8( instance ), (sbyte)data.U8( instance + 0x1 ), position, Quaternion.Normalize( rotation ) ) );
+				markers.Add( new ModelMarker( name, (sbyte)data.U8( instance + instanceLayout["region index"] ), (sbyte)data.U8( instance + instanceLayout["permutation index"] ), position, Quaternion.Normalize( rotation ) ) );
 			}
 		}
 

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 public enum BitmapType : ushort
@@ -145,10 +147,7 @@ public sealed record BitmapSequence( string Name, int FirstBitmapIndex, int Bitm
 /// Reader for <c>bitm</c> tags.
 /// </summary>
 /// <remarks>
-/// The bitmap tag is 108 bytes. The fields needed here are the type at 0x0, the "sequences" block at
-/// 0x54 (64 bytes each: name, first bitmap index 0x20, bitmap count 0x22, sprites block 0x34 of 32 byte
-/// sprites: bitmap index, then left, right, top, bottom at 0x8 and the registration point at 0x18) and
-/// the "bitmap data" block at 0x60. A block is a 12 byte count + pointer + definition pointer.
+/// Offsets come from TagLayouts.Bitmap, except where a bitmap's pixels are (<see cref="PixelDataOffsetOffset"/>), which the layout leaves out.
 /// </remarks>
 public sealed class BitmapTag
 {
@@ -156,6 +155,9 @@ public sealed class BitmapTag
 	public BitmapTagType Kind { get; }
 	public IReadOnlyList<BitmapData> Bitmaps { get; }
 	public IReadOnlyList<BitmapSequence> Sequences { get; }
+
+	// A bitmap's pixel data offset, followed by its size.
+	public const uint PixelDataOffsetOffset = 0x18;
 
 	public BitmapTag( CacheFile cache, TagEntry tag )
 	{
@@ -165,37 +167,41 @@ public sealed class BitmapTag
 		Tag = tag;
 
 		var data = cache.TagData;
-		Kind = (BitmapTagType)data.U16( tag.Address );
-		var count = data.I32( tag.Address + 0x60 );
-		var address = data.U32( tag.Address + 0x64 );
+		var l = TagLayouts.Bitmap;
+		var bitmap = l.Element( "bitmaps" );
+		var sequence = l.Element( "sequences" );
+		var sprite = sequence.Element( "sprites" );
+		Kind = (BitmapTagType)data.U16( tag.Address + l["type"] );
+		var count = data.I32( tag.Address + l["bitmaps"] );
+		var address = data.U32( tag.Address + l["bitmaps"] + 4 );
 
 		var bitmaps = new BitmapData[count];
 		for ( var i = 0; i < count; i++ )
 		{
-			var entry = address + (uint)(i * 0x30);
+			var entry = address + (uint)(i * bitmap.Size);
 			bitmaps[i] = new BitmapData(
 				Index: i,
-				Width: data.U16( entry + 0x4 ),
-				Height: data.U16( entry + 0x6 ),
-				Depth: data.U16( entry + 0x8 ),
-				Type: (BitmapType)data.U16( entry + 0xA ),
-				Format: (BitmapFormat)data.U16( entry + 0xC ),
-				Flags: (BitmapFlags)data.U16( entry + 0xE ),
-				MipmapCount: data.U16( entry + 0x14 ),
-				PixelDataOffset: data.U32( entry + 0x18 ),
-				PixelDataSize: data.I32( entry + 0x1C ) );
+				Width: data.U16( entry + bitmap["width"] ),
+				Height: data.U16( entry + bitmap["height"] ),
+				Depth: data.U16( entry + bitmap["depth"] ),
+				Type: (BitmapType)data.U16( entry + bitmap["type"] ),
+				Format: (BitmapFormat)data.U16( entry + bitmap["format"] ),
+				Flags: (BitmapFlags)data.U16( entry + bitmap["flags"] ),
+				MipmapCount: data.U16( entry + bitmap["mipmap count"] ),
+				PixelDataOffset: data.U32( entry + PixelDataOffsetOffset ),
+				PixelDataSize: data.I32( entry + PixelDataOffsetOffset + 4 ) );
 		}
 
 		Bitmaps = bitmaps;
 
 		var sequences = new List<BitmapSequence>();
-		foreach ( var sequence in data.Block( tag.Address + 0x54, 0x40 ) )
+		foreach ( var s in data.Block( tag.Address + l["sequences"], sequence.Size ) )
 		{
 			var sprites = new List<BitmapSprite>();
-			foreach ( var sprite in data.Block( sequence + 0x34, 0x20 ) )
-				sprites.Add( new BitmapSprite( data.I16( sprite ), data.F32( sprite + 0x8 ), data.F32( sprite + 0xC ), data.F32( sprite + 0x10 ), data.F32( sprite + 0x14 ), data.F32( sprite + 0x18 ), data.F32( sprite + 0x1C ) ) );
+			foreach ( var p in data.Block( s + sequence["sprites"], sprite.Size ) )
+				sprites.Add( new BitmapSprite( data.I16( p + sprite["bitmap index"] ), data.F32( p + sprite["left"] ), data.F32( p + sprite["right"] ), data.F32( p + sprite["top"] ), data.F32( p + sprite["bottom"] ), data.F32( p + sprite["registration point"] ), data.F32( p + sprite["registration point"] + 4 ) ) );
 
-			sequences.Add( new BitmapSequence( data.CString( sequence, 32 ), data.I16( sequence + 0x20 ), data.I16( sequence + 0x22 ), sprites ) );
+			sequences.Add( new BitmapSequence( data.CString( s + sequence["name"], 32 ), data.I16( s + sequence["first bitmap index"] ), data.I16( s + sequence["bitmap count"] ), sprites ) );
 		}
 		Sequences = sequences;
 	}

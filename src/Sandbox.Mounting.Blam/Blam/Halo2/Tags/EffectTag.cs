@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo2.TagData;
+
 namespace Blam.Halo2.Tags;
 
 using Vector2 = System.Numerics.Vector2;
@@ -194,10 +196,9 @@ public sealed record EffectEvent( int Flags, float SkipFraction, Vector2 Delay, 
 /// Unlike Halo CE, particle systems are inline (CE had separate pctl tags) and every particle property is a
 /// mapping function (<see cref="ParticleProperty"/>).
 /// </summary>
-/// <remarks>Layout (verified on every map, BlamInspect <c>h2 &lt;maps&gt; effects</c>): flags 0x0, loop start event
-/// 0x4 (i16), damage radius 0x8, locations 0xC (4: marker sid), events 0x14 (0x38: flags, skip fraction, delay 0x8,
-/// duration 0x10, parts 0x18, beams 0x20, accelerations 0x28, particle systems 0x30), looping sound 0x1C, its
-/// location 0x24, always/never play distances 0x28/0x2C.</remarks>
+/// <remarks>Offsets come from TagLayouts.Effect (verified on every map, BlamInspect <c>h2 &lt;maps&gt; effects</c>), except
+/// the blocks of an event it leaves out: flags 0x0, beams 0x20, accelerations 0x28 and particle systems 0x30. A part
+/// has its type's group at 0x8, before the reference.</remarks>
 public sealed class EffectTag
 {
 	public static readonly TagClass Class = new( "effe" );
@@ -225,17 +226,21 @@ public sealed class EffectTag
 		var cache = tag.Cache;
 		var data = cache.TagData;
 		var t = tag.Address;
-		Flags = data.I32( t );
-		LoopStartEvent = data.I16( t + 0x4 );
-		Locations = data.Elements( t + 0xC, 4 ).Select( e => cache.GetString( data.U32( e ) ) ?? "" ).ToList();
-		LoopingSound = cache.GetTagReference( t + 0x1C );
-		LoopingSoundLocation = data.I16( t + 0x24 );
+		var l = TagLayouts.Effect;
+		var location = l.Element( "locations" );
+		var effectEvent = l.Element( "events" );
+		var part = effectEvent.Element( "parts" );
+		Flags = data.I32( t + l["flags"] );
+		LoopStartEvent = data.I16( t + l["loop start event"] );
+		Locations = data.Elements( t + l["locations"], location.Size ).Select( e => cache.GetString( data.U32( e + location["marker name"] ) ) ?? "" ).ToList();
+		LoopingSound = cache.GetTagReference( t + l["looping sound"] );
+		LoopingSoundLocation = data.I16( t + l["location"] );
 
-		Events = data.Elements( t + 0x14, 0x38 ).Select( e => new EffectEvent(
-			data.I32( e ), data.F32( e + 0x4 ), data.Vec2( e + 0x8 ), data.Vec2( e + 0x10 ),
-			data.Elements( e + 0x18, 0x38 ).Select( p => new EffectPart( data.I16( p ), data.I16( p + 0x2 ), data.I16( p + 0x4 ), data.I16( p + 0x6 ),
-				data.Class( p + 0x8 ), cache.GetTagReference( p + 0xC ), data.Vec2( p + 0x14 ), data.F32( p + 0x1C ), data.Vec2( p + 0x20 ),
-				data.Vec2( p + 0x28 ), data.I32( p + 0x30 ), data.I32( p + 0x34 ) ) ).ToList(),
+		Events = data.Elements( t + l["events"], effectEvent.Size ).Select( e => new EffectEvent(
+			data.I32( e ), data.F32( e + effectEvent["skip fraction"] ), data.Vec2( e + effectEvent["delay bounds"] ), data.Vec2( e + effectEvent["duration bounds"] ),
+			data.Elements( e + effectEvent["parts"], part.Size ).Select( p => new EffectPart( data.I16( p + part["create in"] ), data.I16( p + part["violence mode"] ), data.I16( p + part["location"] ), data.I16( p + part["flags"] ),
+				data.Class( p + part["type"] - 4 ), cache.GetTagReference( p + part["type"] ), data.Vec2( p + part["velocity bounds"] ), data.F32( p + part["velocity cone angle"] ), data.Vec2( p + part["angular velocity bounds"] ),
+				data.Vec2( p + part["radius modifier bounds"] ), data.I32( p + part["a scales values"] ), data.I32( p + part["b scales values"] ) ) ).ToList(),
 			data.Elements( e + 0x20, 0x3C ).Select( b => new EffectBeam( cache.GetTagReference( b ), data.I16( b + 0x8 ),
 				BeamProperty( cache, b + 0xC ), BeamProperty( cache, b + 0x14 ), BeamProperty( cache, b + 0x1C ), BeamProperty( cache, b + 0x24 ),
 				BeamProperty( cache, b + 0x2C ), BeamProperty( cache, b + 0x34 ) ) ).ToList(),
@@ -418,7 +423,7 @@ public sealed class ParticleMovementTag
 }
 
 /// <summary>
-/// What an object carries (obje +0x94, 0x18 each): an effect, light, looping sound, contrail, lens flare or light
+/// What an object carries (its attachments): an effect, light, looping sound, contrail, lens flare or light
 /// volume at a marker ("" the origin), with its change colour and the object functions scaling it.
 /// </summary>
 public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeColor, string PrimaryScale, string SecondaryScale )
@@ -427,8 +432,9 @@ public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeC
 	{
 		var cache = objectTag.Cache;
 		var data = cache.TagData;
-		return data.Elements( objectTag.Address + 0x94, 0x18 ).Select( e => new ObjectAttachment( cache.GetTagReference( e ),
-			cache.GetString( data.U32( e + 0x8 ) ) ?? "", data.I16( e + 0xC ), cache.GetString( data.U32( e + 0x10 ) ) ?? "",
-			cache.GetString( data.U32( e + 0x14 ) ) ?? "" ) ).ToList();
+		var l = TagLayouts.ObjectDefinition.Element( "attachments" );
+		return data.Elements( objectTag.Address + TagLayouts.ObjectDefinition["attachments"], l.Size ).Select( e => new ObjectAttachment( cache.GetTagReference( e + l["type"] ),
+			cache.GetString( data.U32( e + l["marker"] ) ) ?? "", data.I16( e + l["change color"] ), cache.GetString( data.U32( e + l["primary scale"] ) ) ?? "",
+			cache.GetString( data.U32( e + l["secondary scale"] ) ) ?? "" ) ).ToList();
 	}
 }

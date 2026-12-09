@@ -2,6 +2,8 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -66,13 +68,11 @@ public sealed record GbxMarker( string Name, IReadOnlyList<GbxMarkerInstance> In
 /// Reader for <c>mod2</c> (gbxmodel) tags.
 /// </summary>
 /// <remarks>
-/// Offsets: flags 0x0, detail cutoffs 0x8 (5 floats, super low to super high, in pixels), base map U/V scale 0x30/0x34, markers 0xAC (64 bytes: name, instances
-/// 0x34 of 32 bytes: region, permutation and node bytes, translation 0x4, rotation 0x10), nodes 0xB8 (156 bytes: name, sibling,
-/// child, parent, default translation 0x28, default rotation 0x34), regions 0xC4 (76 bytes: name, permutations at 0x40), geometries 0xD0
-/// (48 bytes: parts at 0x24), shaders 0xDC (32 bytes: reference, permutation).
+/// Offsets come from TagLayouts.ModelSkeleton, except the blocks it leaves out: geometries 0xD0
+/// (48 bytes: parts at 0x24), shaders 0xDC (32 bytes: reference, permutation), and a permutation's
+/// geometry indices for each level of detail at 0x40.
 ///
-/// Permutations are 88 bytes with geometry indices for each level of detail at 0x40, and a
-/// markers block at 0x4C that the tools empty into the model's markers when they build a map. Parts are
+/// Permutations also have a markers block at 0x4C that the tools empty into the model's markers when they build a map. Parts are
 /// 132 bytes: shader index 0x4, triangle count/offset 0x48/0x4C, vertex count 0x58, vertex
 /// offset 0x64, local node count 0x6B and up to 24 local node indices at 0x6C.
 ///
@@ -87,6 +87,12 @@ public sealed record GbxMarker( string Name, IReadOnlyList<GbxMarkerInstance> In
 public sealed class GbxModelTag
 {
 	const int VertexSize = 68;
+	const uint GeometriesOffset = 0xD0;
+	const uint ShadersOffset = 0xDC;
+	const uint PermutationGeometriesOffset = 0x40;
+
+	// The five detail cutoffs, super low to super high (the pistol's are 0, 9, 18, 35, 70); TagLayouts.ModelSkeleton names them the other way round.
+	const uint DetailCutoffsOffset = 0x8;
 
 	public TagEntry Tag { get; }
 
@@ -128,57 +134,65 @@ public sealed class GbxModelTag
 		Tag = tag;
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.ModelSkeleton;
+		var markerLayout = l.Element( "markers" );
+		var instanceLayout = markerLayout.Element( "instances" );
+		var nodeLayout = l.Element( "nodes" );
+		var regionLayout = l.Element( "regions" );
+		var permutationLayout = regionLayout.Element( "permutations" );
 
-		PartsHaveLocalNodes = (data.U32( a ) & 0x2) != 0;
+		PartsHaveLocalNodes = (data.U32( a + l["flags"] ) & 0x2) != 0;
 		var cutoffs = new float[5];
 		for ( var i = 0; i < cutoffs.Length; i++ )
-			cutoffs[i] = data.F32( a + 0x8 + (uint)(i * 4) );
+			cutoffs[i] = data.F32( a + DetailCutoffsOffset + (uint)(i * 4) );
 		DetailCutoffs = cutoffs;
 		var drawn = DetailCutoffs.Count - 1;
 		while ( drawn > 0 && DetailCutoffs[drawn] >= UnreachableCutoff )
 			drawn--;
 		DrawnLevel = drawn;
-		BaseMapScale = new Vector2( DefaultOne( data.F32( a + 0x30 ) ), DefaultOne( data.F32( a + 0x34 ) ) );
+		BaseMapScale = new Vector2( DefaultOne( data.F32( a + l["base map u scale"] ) ), DefaultOne( data.F32( a + l["base map v scale"] ) ) );
 
 		var markers = new List<GbxMarker>();
-		foreach ( var marker in data.Block( a + 0xAC, 0x40 ) )
+		foreach ( var marker in data.Block( a + l["markers"], markerLayout.Size ) )
 		{
 			var instances = new List<GbxMarkerInstance>();
-			foreach ( var instance in data.Block( marker + 0x34, 0x20 ) )
+			foreach ( var instance in data.Block( marker + markerLayout["instances"], instanceLayout.Size ) )
 			{
-				var rotation = new Quaternion( data.F32( instance + 0x10 ), data.F32( instance + 0x14 ), data.F32( instance + 0x18 ), data.F32( instance + 0x1C ) );
-				instances.Add( new GbxMarkerInstance( (sbyte)data.U8( instance ), (sbyte)data.U8( instance + 1 ), (sbyte)data.U8( instance + 2 ), data.Vec3( instance + 0x4 ), ModelAnimationsTag.FromHalo( rotation ) ) );
+				var r = instance + instanceLayout["rotation"];
+				var rotation = new Quaternion( data.F32( r ), data.F32( r + 0x4 ), data.F32( r + 0x8 ), data.F32( r + 0xC ) );
+				instances.Add( new GbxMarkerInstance( (sbyte)data.U8( instance + instanceLayout["region index"] ), (sbyte)data.U8( instance + instanceLayout["permutation index"] ), (sbyte)data.U8( instance + instanceLayout["node index"] ), data.Vec3( instance + instanceLayout["translation"] ), ModelAnimationsTag.FromHalo( rotation ) ) );
 			}
-			markers.Add( new GbxMarker( data.CString( marker, 32 ), instances ) );
+			markers.Add( new GbxMarker( data.CString( marker + markerLayout["name"], 32 ), instances ) );
 		}
 		Markers = markers;
 
 		var nodes = new List<ModelNode>();
-		foreach ( var node in data.Block( a + 0xB8, 0x9C ) )
+		foreach ( var node in data.Block( a + l["nodes"], nodeLayout.Size ) )
 		{
-			var rotation = new Quaternion( data.F32( node + 0x34 ), data.F32( node + 0x38 ), data.F32( node + 0x3C ), data.F32( node + 0x40 ) );
-			nodes.Add( new ModelNode( data.CString( node, 32 ), data.I16( node + 0x24 ), data.Vec3( node + 0x28 ), ModelAnimationsTag.FromHalo( rotation ) ) );
+			var r = node + nodeLayout["default rotation"];
+			var rotation = new Quaternion( data.F32( r ), data.F32( r + 0x4 ), data.F32( r + 0x8 ), data.F32( r + 0xC ) );
+			nodes.Add( new ModelNode( data.CString( node + nodeLayout["name"], 32 ), data.I16( node + nodeLayout["parent node index"] ), data.Vec3( node + nodeLayout["default translation"] ), ModelAnimationsTag.FromHalo( rotation ) ) );
 		}
 		Nodes = nodes;
 
 		var regions = new List<ModelRegion>();
-		foreach ( var region in data.Block( a + 0xC4, 0x4C ) )
+		foreach ( var region in data.Block( a + l["regions"], regionLayout.Size ) )
 		{
 			var permutations = new List<ModelPermutation>();
-			foreach ( var permutation in data.Block( region + 0x40, 0x58 ) )
+			foreach ( var permutation in data.Block( region + regionLayout["permutations"], permutationLayout.Size ) )
 			{
 				var lods = new int[5];
 				for ( var i = 0; i < lods.Length; i++ )
-					lods[i] = data.I16( permutation + 0x40 + (uint)(i * 2) );
-				permutations.Add( new ModelPermutation( data.CString( permutation, 32 ), lods, DrawnLevel ) );
+					lods[i] = data.I16( permutation + PermutationGeometriesOffset + (uint)(i * 2) );
+				permutations.Add( new ModelPermutation( data.CString( permutation + permutationLayout["name"], 32 ), lods, DrawnLevel ) );
 			}
 
-			regions.Add( new ModelRegion( data.CString( region, 32 ), permutations ) );
+			regions.Add( new ModelRegion( data.CString( region + regionLayout["name"], 32 ), permutations ) );
 		}
 		Regions = regions;
 
 		var geometries = new List<IReadOnlyList<ModelPart>>();
-		foreach ( var geometry in data.Block( a + 0xD0, 0x30 ) )
+		foreach ( var geometry in data.Block( a + GeometriesOffset, 0x30 ) )
 		{
 			var parts = new List<ModelPart>();
 			foreach ( var part in data.Block( geometry + 0x24, 0x84 ) )
@@ -203,7 +217,7 @@ public sealed class GbxModelTag
 		Geometries = geometries;
 
 		var shaders = new List<ModelShader>();
-		foreach ( var shader in data.Block( a + 0xDC, 0x20 ) )
+		foreach ( var shader in data.Block( a + ShadersOffset, 0x20 ) )
 			shaders.Add( new ModelShader( cache.GetTagReference( data, shader ), data.I16( shader + 0x10 ) ) );
 		Shaders = shaders;
 	}

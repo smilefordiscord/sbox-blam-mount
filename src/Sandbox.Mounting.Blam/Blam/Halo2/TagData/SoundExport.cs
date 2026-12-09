@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text.Json;
 using Blam.Halo2.Tags;
+using static Blam.TagJson;
 
 namespace Blam.Halo2.TagData;
 
@@ -73,8 +74,8 @@ public static class SoundExport
 		Number( json, "GainBase", playback.GainBase );
 		Number( json, "GainVariance", playback.GainVariance );
 		WritePair( json, "RandomPitchBounds", playback.RandomPitchMin, playback.RandomPitchMax );
-		Number( json, "InnerConeAngle", LayoutJsonWriter.Degrees( playback.InnerConeAngle ) );
-		Number( json, "OuterConeAngle", LayoutJsonWriter.Degrees( playback.OuterConeAngle ) );
+		Number( json, "InnerConeAngle", TagJsonWriter.Degrees( playback.InnerConeAngle ) );
+		Number( json, "OuterConeAngle", TagJsonWriter.Degrees( playback.OuterConeAngle ) );
 		Number( json, "OuterConeGain", playback.OuterConeGain );
 		WritePair( json, "GainModifier", scale.GainMin, scale.GainMax );
 		WritePair( json, "PitchModifier", scale.PitchMin, scale.PitchMax );
@@ -146,8 +147,8 @@ public static class SoundExport
 			WritePair( json, "RandomPeriodBounds", detail.PeriodMin, detail.PeriodMax );
 			Number( json, "Gain", detail.GainDecibels );
 			WriteFlags( json, "Flags", detail.Flags, DetailFlags );
-			WritePair( json, "YawBounds", LayoutJsonWriter.Degrees( detail.YawMin ), LayoutJsonWriter.Degrees( detail.YawMax ) );
-			WritePair( json, "PitchBounds", LayoutJsonWriter.Degrees( detail.PitchMin ), LayoutJsonWriter.Degrees( detail.PitchMax ) );
+			WritePair( json, "YawBounds", TagJsonWriter.Degrees( detail.YawMin ), TagJsonWriter.Degrees( detail.YawMax ) );
+			WritePair( json, "PitchBounds", TagJsonWriter.Degrees( detail.PitchMin ), TagJsonWriter.Degrees( detail.PitchMax ) );
 			WritePair( json, "DistanceBounds", detail.DistanceMin, detail.DistanceMax );
 			json.WriteEndObject();
 		}
@@ -171,23 +172,15 @@ public static class SoundExport
 	static void Number( Utf8JsonWriter json, string property, float value )
 	{
 		json.WritePropertyName( property );
-		LayoutJsonWriter.WriteFloat( json, value );
+		TagJsonWriter.WriteFloat( json, value );
 	}
 
 	static void WritePair( Utf8JsonWriter json, string property, float a, float b )
 	{
 		json.WriteStartArray( property );
-		LayoutJsonWriter.WriteFloat( json, a );
-		LayoutJsonWriter.WriteFloat( json, b );
+		TagJsonWriter.WriteFloat( json, a );
+		TagJsonWriter.WriteFloat( json, b );
 		json.WriteEndArray();
 	}
 
-	static byte[] Write( Action<Utf8JsonWriter> write )
-	{
-		using var stream = new MemoryStream();
-		using ( var json = new Utf8JsonWriter( stream, LayoutJsonWriter.Indented ) )
-			write( json );
-
-		return stream.ToArray();
-	}
 }

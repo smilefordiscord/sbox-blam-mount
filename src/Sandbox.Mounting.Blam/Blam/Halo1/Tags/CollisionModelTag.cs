@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global types when this compiles into the mount.
@@ -47,27 +49,18 @@ public sealed record CollisionNode( string Name, int Region, int Parent, int Nex
 /// collision geometry projectiles and other objects hit.
 /// </summary>
 /// <remarks>
-/// Offsets: flags 0x0, indirect damage material 0x4, maximum body vitality 0x8, body system shock
-/// 0xC, friendly damage resistance 0x44, localized damage effect 0x70, area damage effect
-/// threshold 0x80 and effect 0x84, body damaged threshold 0x94 and effect 0x98, body depleted
-/// effect 0xA8, body destroyed threshold 0xB8 and effect 0xBC, maximum shield vitality 0xCC,
-/// shield material type 0xD2, shield failure function 0xEC, threshold 0xF0, maximum 0xF4, minimum
-/// stun damage 0x108, stun time 0x10C, recharge time 0x110, shield damaged threshold 0x184 and
-/// effects 0x188 (damaged), 0x198 (depleted), 0x1A8 (recharging).
-///
-/// Blocks: materials 0x234 (72 bytes: name, flags 0x20, material type 0x24, shield leak fraction
-/// 0x28, shield damage multiplier 0x2C, body damage multiplier 0x3C), regions 0x240 (84 bytes:
-/// name, flags 0x20, damage threshold 0x28, destroyed effect 0x38, permutations 0x48 of 32 byte
-/// names), modifiers 0x24C (52 bytes, unused by Halo CE), pathfinding box 0x268 (x, y, z ranges),
-/// pathfinding spheres 0x280 (32 bytes: node 0x0, center 0x10, radius 0x1C), nodes 0x28C (64
-/// bytes: name, region 0x20, parent 0x22, next sibling 0x24, first child 0x26, BSPs 0x34, see
-/// <see cref="CollisionBsp"/>).
+/// Offsets come from TagLayouts.CollisionModel, except a node's BSPs (<see cref="NodeBspsOffset"/>,
+/// see <see cref="CollisionBsp"/>). The modifiers block (52 byte elements) is unused by Halo CE;
+/// the pathfinding box is x, y and z ranges and permutations are 32 byte names.
 ///
 /// Halo tests each node's BSP for the permutation its region shows (clamped to the BSPs there
 /// are) in the space of the object's node with the same index.
 /// </remarks>
 public sealed class CollisionModelTag
 {
+	// A node's BSPs block, which the layout writes as bounds (TagLayouts.Damage's node extra) rather than as a field.
+	public const uint NodeBspsOffset = 0x34;
+
 	public TagEntry Tag { get; }
 	public uint Flags { get; }
 	public int IndirectDamageMaterial { get; }
@@ -113,50 +106,56 @@ public sealed class CollisionModelTag
 		Tag = tag;
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.CollisionModel;
 
-		Flags = data.U32( a );
-		IndirectDamageMaterial = data.I16( a + 0x4 );
-		MaximumBodyVitality = data.F32( a + 0x8 );
-		BodySystemShock = data.F32( a + 0xC );
-		FriendlyDamageResistance = data.F32( a + 0x44 );
-		LocalizedDamageEffect = cache.GetTagReference( data, a + 0x70 );
-		AreaDamageEffectThreshold = data.F32( a + 0x80 );
-		AreaDamageEffect = cache.GetTagReference( data, a + 0x84 );
-		BodyDamagedThreshold = data.F32( a + 0x94 );
-		BodyDamagedEffect = cache.GetTagReference( data, a + 0x98 );
-		BodyDepletedEffect = cache.GetTagReference( data, a + 0xA8 );
-		BodyDestroyedThreshold = data.F32( a + 0xB8 );
-		BodyDestroyedEffect = cache.GetTagReference( data, a + 0xBC );
-		MaximumShieldVitality = data.F32( a + 0xCC );
-		ShieldMaterialType = data.I16( a + 0xD2 );
-		ShieldFailureThreshold = data.F32( a + 0xF0 );
-		MaximumShieldFailure = data.F32( a + 0xF4 );
-		MinimumShieldStunDamage = data.F32( a + 0x108 );
-		ShieldStunTime = data.F32( a + 0x10C );
-		ShieldRechargeTime = data.F32( a + 0x110 );
-		ShieldDamagedThreshold = data.F32( a + 0x184 );
-		ShieldDamagedEffect = cache.GetTagReference( data, a + 0x188 );
-		ShieldDepletedEffect = cache.GetTagReference( data, a + 0x198 );
-		ShieldRechargingEffect = cache.GetTagReference( data, a + 0x1A8 );
+		Flags = data.U32( a + l["flags"] );
+		IndirectDamageMaterial = data.I16( a + l["indirect damage material"] );
+		MaximumBodyVitality = data.F32( a + l["maximum body vitality"] );
+		BodySystemShock = data.F32( a + l["body system shock"] );
+		FriendlyDamageResistance = data.F32( a + l["friendly damage resistance"] );
+		LocalizedDamageEffect = cache.GetTagReference( data, a + l["localized damage effect"] );
+		AreaDamageEffectThreshold = data.F32( a + l["area damage effect threshold"] );
+		AreaDamageEffect = cache.GetTagReference( data, a + l["area damage effect"] );
+		BodyDamagedThreshold = data.F32( a + l["body damaged threshold"] );
+		BodyDamagedEffect = cache.GetTagReference( data, a + l["body damaged effect"] );
+		BodyDepletedEffect = cache.GetTagReference( data, a + l["body depleted effect"] );
+		BodyDestroyedThreshold = data.F32( a + l["body destroyed threshold"] );
+		BodyDestroyedEffect = cache.GetTagReference( data, a + l["body destroyed effect"] );
+		MaximumShieldVitality = data.F32( a + l["maximum shield vitality"] );
+		ShieldMaterialType = data.I16( a + l["shield material type"] );
+		ShieldFailureThreshold = data.F32( a + l["shield failure threshold"] );
+		MaximumShieldFailure = data.F32( a + l["failing shield leak fraction"] );
+		MinimumShieldStunDamage = data.F32( a + l["minimum stun damage"] );
+		ShieldStunTime = data.F32( a + l["stun time"] );
+		ShieldRechargeTime = data.F32( a + l["recharge time"] );
+		ShieldDamagedThreshold = data.F32( a + l["shield damaged threshold"] );
+		ShieldDamagedEffect = cache.GetTagReference( data, a + l["shield damaged effect"] );
+		ShieldDepletedEffect = cache.GetTagReference( data, a + l["shield depleted effect"] );
+		ShieldRechargingEffect = cache.GetTagReference( data, a + l["shield recharging effect"] );
 
-		Materials = data.Block( a + 0x234, 0x48 ).Select( m => new CollisionMaterial(
-			data.CString( m, 32 ), data.U32( m + 0x20 ), data.I16( m + 0x24 ),
-			data.F32( m + 0x28 ), data.F32( m + 0x2C ), data.F32( m + 0x3C ) ) ).ToList();
+		var material = l.Element( "materials" );
+		Materials = data.Block( a + l["materials"], material.Size ).Select( m => new CollisionMaterial(
+			data.CString( m + material["name"], 32 ), data.U32( m + material["flags"] ), data.I16( m + material["material type"] ),
+			data.F32( m + material["shield leak percentage"] ), data.F32( m + material["shield damage multiplier"] ), data.F32( m + material["body damage multiplier"] ) ) ).ToList();
 
-		Regions = data.Block( a + 0x240, 0x54 ).Select( r => new CollisionRegion(
-			data.CString( r, 32 ), data.U32( r + 0x20 ), data.F32( r + 0x28 ), cache.GetTagReference( data, r + 0x38 ),
-			data.Block( r + 0x48, 0x20 ).Select( p => data.CString( p, 32 ) ).ToList() ) ).ToList();
+		var region = l.Element( "regions" );
+		var permutation = region.Element( "permutations" );
+		Regions = data.Block( a + l["regions"], region.Size ).Select( r => new CollisionRegion(
+			data.CString( r + region["name"], 32 ), data.U32( r + region["flags"] ), data.F32( r + region["damage threshold"] ), cache.GetTagReference( data, r + region["destroyed effect"] ),
+			data.Block( r + region["permutations"], permutation.Size ).Select( p => data.CString( p + permutation["name"], 32 ) ).ToList() ) ).ToList();
 
-		ModifierCount = data.I32( a + 0x24C );
-		PathfindingBoxMin = new Vector3( data.F32( a + 0x268 ), data.F32( a + 0x270 ), data.F32( a + 0x278 ) );
-		PathfindingBoxMax = new Vector3( data.F32( a + 0x26C ), data.F32( a + 0x274 ), data.F32( a + 0x27C ) );
+		ModifierCount = data.I32( a + l["modifiers"] );
+		PathfindingBoxMin = new Vector3( data.F32( a + l["pathfinding box x"] ), data.F32( a + l["pathfinding box y"] ), data.F32( a + l["pathfinding box z"] ) );
+		PathfindingBoxMax = new Vector3( data.F32( a + l["pathfinding box x"] + 4 ), data.F32( a + l["pathfinding box y"] + 4 ), data.F32( a + l["pathfinding box z"] + 4 ) );
 
-		PathfindingSpheres = data.Block( a + 0x280, 0x20 ).Select( s => new PathfindingSphere(
-			data.I16( s ), data.Vec3( s + 0x10 ), data.F32( s + 0x1C ) ) ).ToList();
+		var sphere = l.Element( "pathfinding spheres" );
+		PathfindingSpheres = data.Block( a + l["pathfinding spheres"], sphere.Size ).Select( s => new PathfindingSphere(
+			data.I16( s + sphere["node"] ), data.Vec3( s + sphere["center"] ), data.F32( s + sphere["radius"] ) ) ).ToList();
 
-		Nodes = data.Block( a + 0x28C, 0x40 ).Select( n => new CollisionNode(
-			data.CString( n, 32 ), data.I16( n + 0x20 ), data.I16( n + 0x22 ), data.I16( n + 0x24 ), data.I16( n + 0x26 ),
-			data.Block( n + 0x34, CollisionBsp.Size ).Select( b => new CollisionBsp( data, b ) ).ToList() ) ).ToList();
+		var node = l.Element( "nodes" );
+		Nodes = data.Block( a + l["nodes"], node.Size ).Select( n => new CollisionNode(
+			data.CString( n + node["name"], 32 ), data.I16( n + node["region"] ), data.I16( n + node["parent node"] ), data.I16( n + node["next sibling node"] ), data.I16( n + node["first child node"] ),
+			data.Block( n + NodeBspsOffset, CollisionBsp.Size ).Select( b => new CollisionBsp( data, b ) ).ToList() ) ).ToList();
 	}
 
 	/// <summary>

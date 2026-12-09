@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 /// <summary>
@@ -44,20 +46,19 @@ public sealed record SoundPitchRange( string Name, float NaturalPitch, float Ben
 /// Reader for <c>snd!</c> tags.
 /// </summary>
 /// <remarks>
-/// Offsets: flags 0x0 (bit 1: long sound split into permutations), class 0x4, sample rate 0x6
-/// (0: 22 kHz, 1: 44 kHz), minimum/maximum distance 0x8/0xC (world units), skip fraction 0x10,
-/// random pitch bounds 0x14 (lower, upper), gain modifier 0x28, pitch modifier at scale 0/1
-/// 0x44/0x5C, encoding 0x6C (0: mono, 1: stereo), compression 0x6E, longest permutation length
-/// 0x84 (milliseconds, filled in at map build), pitch ranges block 0x98 (0x48 bytes each: name,
-/// natural pitch 0x20, bend bounds 0x24, actual permutation count 0x2C, playback rate 0x30 (map
-/// build), permutations block 0x3C). Permutations are 0x7C bytes: name, skip fraction 0x20,
-/// gain 0x24, compression 0x28, next permutation index 0x2A, samples data reference 0x40.
+/// Offsets come from TagLayouts.Sound, except a pitch range's playback rate and a permutation's
+/// samples data reference, which the map build fills in and the layout leaves out. Flags bit 1 is a
+/// long sound split into permutations, sample rate 0 is 22 kHz and 1 is 44 kHz, encoding 0 is mono
+/// and 1 stereo, and the longest permutation length is in milliseconds.
 ///
 /// In MCC the samples data reference still points into the PC <c>sounds.map</c>, which MCC doesn't
 /// ship. The audio lives in FMOD banks instead (see <see cref="SoundBankIndex"/>).
 /// </remarks>
 public sealed class SoundTag
 {
+	const uint PlaybackRateOffset = 0x30;
+	const uint SamplesOffset = 0x40;
+
 	public uint Flags { get; }
 	public int SoundClass { get; }
 	public int SampleRate { get; }
@@ -100,51 +101,54 @@ public sealed class SoundTag
 	{
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.Sound;
+		var range = l.Element( "pitch ranges" );
+		var permutation = range.Element( "permutations" );
 
-		Flags = data.U32( a );
-		SoundClass = data.U16( a + 0x4 );
-		SampleRate = data.U16( a + 0x6 ) == 1 ? 44100 : 22050;
-		MinimumDistance = data.F32( a + 0x8 );
-		MaximumDistance = data.F32( a + 0xC );
-		SkipFraction = data.F32( a + 0x10 );
-		RandomPitchMin = data.F32( a + 0x14 );
-		RandomPitchMax = data.F32( a + 0x18 );
-		GainModifier = data.F32( a + 0x28 );
-		ZeroSkipFractionModifier = data.F32( a + 0x3C );
-		ZeroGainModifier = data.F32( a + 0x40 );
-		ZeroPitchModifier = data.F32( a + 0x44 );
-		OneSkipFractionModifier = data.F32( a + 0x54 );
-		OneGainModifier = data.F32( a + 0x58 );
-		OnePitchModifier = data.F32( a + 0x5C );
-		PromotionSound = cache.GetTagReference( data, a + 0x70 );
-		PromotionCount = data.I16( a + 0x80 );
-		LongestPermutationLength = data.I32( a + 0x84 );
-		Stereo = data.U16( a + 0x6C ) == 1;
-		Compression = (SoundCompression)data.U16( a + 0x6E );
+		Flags = data.U32( a + l["flags"] );
+		SoundClass = data.U16( a + l["class"] );
+		SampleRate = data.U16( a + l["sample rate"] ) == 1 ? 44100 : 22050;
+		MinimumDistance = data.F32( a + l["minimum distance"] );
+		MaximumDistance = data.F32( a + l["maximum distance"] );
+		SkipFraction = data.F32( a + l["skip fraction"] );
+		RandomPitchMin = data.F32( a + l["random pitch bounds"] );
+		RandomPitchMax = data.F32( a + l["random pitch bounds"] + 4 );
+		GainModifier = data.F32( a + l["gain modifier"] );
+		ZeroSkipFractionModifier = data.F32( a + l["skip fraction modifier at zero"] );
+		ZeroGainModifier = data.F32( a + l["gain modifier at zero"] );
+		ZeroPitchModifier = data.F32( a + l["pitch modifier at zero"] );
+		OneSkipFractionModifier = data.F32( a + l["skip fraction modifier at one"] );
+		OneGainModifier = data.F32( a + l["gain modifier at one"] );
+		OnePitchModifier = data.F32( a + l["pitch modifier at one"] );
+		PromotionSound = cache.GetTagReference( data, a + l["promotion sound"] );
+		PromotionCount = data.I16( a + l["promotion count"] );
+		LongestPermutationLength = data.I32( a + l["longest permutation length"] );
+		Stereo = data.U16( a + l["encoding"] ) == 1;
+		Compression = (SoundCompression)data.U16( a + l["compression"] );
 
 		var pitchRanges = new List<SoundPitchRange>();
-		foreach ( var pr in data.Block( a + 0x98, 0x48 ) )
+		foreach ( var pr in data.Block( a + l["pitch ranges"], range.Size ) )
 		{
 			var permutations = new List<SoundPermutation>();
-			foreach ( var p in data.Block( pr + 0x3C, 0x7C ) )
+			foreach ( var p in data.Block( pr + range["permutations"], permutation.Size ) )
 			{
 				permutations.Add( new SoundPermutation(
 					permutations.Count,
-					data.CString( p, 32 ),
-					data.F32( p + 0x20 ),
-					data.F32( p + 0x24 ),
-					(SoundCompression)data.U16( p + 0x28 ),
-					data.I16( p + 0x2A ),
-					data.I32( p + 0x40 ) ) );
+					data.CString( p + permutation["name"], 32 ),
+					data.F32( p + permutation["skip fraction"] ),
+					data.F32( p + permutation["gain"] ),
+					(SoundCompression)data.U16( p + permutation["compression"] ),
+					data.I16( p + permutation["next permutation index"] ),
+					data.I32( p + SamplesOffset ) ) );
 			}
 
 			pitchRanges.Add( new SoundPitchRange(
-				data.CString( pr, 32 ),
-				data.F32( pr + 0x20 ),
-				data.F32( pr + 0x24 ),
-				data.F32( pr + 0x28 ),
-				data.I16( pr + 0x2C ),
-				data.F32( pr + 0x30 ),
+				data.CString( pr + range["name"], 32 ),
+				data.F32( pr + range["natural pitch"] ),
+				data.F32( pr + range["bend bounds"] ),
+				data.F32( pr + range["bend bounds"] + 4 ),
+				data.I16( pr + range["actual permutation count"] ),
+				data.F32( pr + PlaybackRateOffset ),
 				permutations ) );
 		}
 

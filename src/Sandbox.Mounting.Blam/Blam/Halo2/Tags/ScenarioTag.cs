@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo2.TagData;
+
 namespace Blam.Halo2.Tags;
 
 // Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
@@ -29,9 +31,8 @@ public sealed class ScenarioTag
 {
 	public static readonly TagClass Class = new( "scnr" );
 
+	// Blocks TagLayouts.Scenario leaves out.
 	const uint SkiesBlock = 0x08;
-	const uint PlayerStartingLocationsBlock = 0x100;
-	const uint StructureBspsBlock = 0x210;
 	const uint DecalsBlock = 0x138;
 	const uint DecalPaletteBlock = 0x140;
 	const uint PlanarFogPaletteBlock = 0x348;
@@ -39,8 +40,6 @@ public sealed class ScenarioTag
 	const int DecalSize = 0x10;
 	const int SkySize = 8;
 	const int PlanarFogPaletteSize = 0x10;
-	const int PlayerStartingLocationSize = 0x34;
-	const int StructureBspSize = 0x44;
 
 	public TagEntry Tag { get; }
 	public IReadOnlyList<ScenarioBsp> StructureBsps { get; }
@@ -73,16 +72,19 @@ public sealed class ScenarioTag
 		Tag = tag;
 		var cache = tag.Cache;
 		var data = cache.TagData;
+		var l = TagLayouts.Scenario;
+		var bsp = l.Element( "structure bsps" );
+		var start = l.Element( "player starting locations" );
 
 		var index = 0;
-		StructureBsps = data.Elements( tag.Address + StructureBspsBlock, StructureBspSize )
-			.Select( e => new ScenarioBsp( index++, cache.GetTagReference( e + 0x10 ), cache.GetTagReference( e + 0x18 ) ) )
+		StructureBsps = data.Elements( tag.Address + l["structure bsps"], bsp.Size )
+			.Select( e => new ScenarioBsp( index++, cache.GetTagReference( e + bsp["structure bsp"] ), cache.GetTagReference( e + bsp["structure lightmap"] ) ) )
 			.ToList();
 
 		Skies = data.Elements( tag.Address + SkiesBlock, SkySize ).Select( cache.GetTagReference ).Where( t => t is not null ).ToList();
 
-		PlayerStartingLocations = data.Elements( tag.Address + PlayerStartingLocationsBlock, PlayerStartingLocationSize )
-			.Select( e => new PlayerStartingLocation( data.Vec3( e ), data.F32( e + 0xC ), data.I16( e + 0x10 ), data.I16( e + 0x12 ) ) )
+		PlayerStartingLocations = data.Elements( tag.Address + l["player starting locations"], start.Size )
+			.Select( e => new PlayerStartingLocation( data.Vec3( e + start["position"] ), data.F32( e + start["facing"] ), data.I16( e + start["team designator"] ), data.I16( e + start["bsp index"] ) ) )
 			.ToList();
 
 		// Name 0x0, fog reference 0x4.

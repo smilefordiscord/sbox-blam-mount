@@ -267,8 +267,6 @@ public static class AnimationExport
 		+ "(post-multiplied), local position = base position + Position (parent space), scale = base scale * (Scale * w + 1 - w) at weight w. "
 		+ "Nothing is subtracted: every frame, frame 0 too, is a change from the pose underneath (frame 0 is not the identity in general). The .vmdl bakes these onto the idle's first frame (first person) or the default pose.";
 
-	static readonly JsonWriterOptions Compact = new() { Encoder = TagJsonWriter.Indented.Encoder };
-
 	/// <summary>
 	/// Where a graph's index document goes: <c>anims/weapons/pistol/fp/fp.json</c>.
 	/// </summary>
@@ -528,12 +526,5 @@ public static class AnimationExport
 		return double.IsFinite( rounded ) && rounded != 0 ? rounded : 0;
 	}
 
-	static byte[] Write( Action<Utf8JsonWriter> write )
-	{
-		using var stream = new MemoryStream();
-		using ( var json = new Utf8JsonWriter( stream, Compact ) )
-			write( json );
-
-		return stream.ToArray();
-	}
+	static byte[] Write( Action<Utf8JsonWriter> write ) => TagJson.Write( write, TagJson.Compact );
 }

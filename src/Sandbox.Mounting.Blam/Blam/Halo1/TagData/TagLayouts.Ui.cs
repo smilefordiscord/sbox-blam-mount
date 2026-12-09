@@ -2,7 +2,7 @@ namespace Blam.Halo1.TagData;
 
 public static partial class TagLayouts
 {
-	static readonly string[] UiEventType =
+	static string[] UiEventType => field ??= 
 	[
 		"a button", "b button", "x button", "y button", "black button", "white button", "left trigger", "right trigger",
 		"dpad up", "dpad down", "dpad left", "dpad right", "start button", "back button", "left thumb", "right thumb",
@@ -12,7 +12,7 @@ public static partial class TagLayouts
 		"custom activation", "post render",
 	];
 
-	static readonly TagStruct UiEventHandler = new TagStruct( "event handler reference", 0x48 )
+	static TagStruct UiEventHandler => field ??= new TagStruct( "event handler reference", 0x48 )
 		.Flags32( 0x0, "flags", ["close current widget", "close other widget", "close all widgets", "open widget", "reload self", "reload other widget", "give focus to widget", "run function", "replace self w widget", "go back to previous widget", "run scenario script", "try to branch on failure"] )
 		.Enum( 0x4, "event type", UiEventType )
 		.Int16( 0x6, "function" )
@@ -20,11 +20,11 @@ public static partial class TagLayouts
 		.Reference( 0x18, "sound effect" )
 		.String( 0x28, "script" );
 
-	static readonly TagStruct UiSearchAndReplace = new TagStruct( "search and replace reference", 0x22 )
+	static TagStruct UiSearchAndReplace => field ??= new TagStruct( "search and replace reference", 0x22 )
 		.String( 0x0, "search string" )
 		.Enum( 0x20, "replace function", ["null", "widget s controller", "build number", "pid"] );
 
-	static readonly TagStruct UiChildWidget = new TagStruct( "child widget reference", 0x50 )
+	static TagStruct UiChildWidget => field ??= new TagStruct( "child widget reference", 0x50 )
 		.Reference( 0x0, "widget tag" )
 		.String( 0x10, "name" )
 		.Flags32( 0x30, "flags", ["use custom controller index"] )
@@ -37,7 +37,7 @@ public static partial class TagLayouts
 	/// bounds in the 640x480 screen, background bitmap, text, event handlers and child widgets.
 	/// The game data inputs, list header and footer and conditional widgets are left out.
 	/// </summary>
-	public static readonly TagStruct UiWidget = new TagStruct( "ui widget definition", 0x3EC )
+	public static TagStruct UiWidget => field ??= new TagStruct( "ui widget definition", 0x3EC )
 		.Enum( 0x0, "widget type", ["container", "text box", "spinner list", "column list", "game model not implemented", "movie not implemented", "custom not implemented"] )
 		.Enum( 0x2, "controller index", ["player 1", "player 2", "player 3", "player 4", "any player"] )
 		.String( 0x4, "name" )

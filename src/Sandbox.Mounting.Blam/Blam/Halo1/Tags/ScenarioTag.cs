@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -131,38 +133,39 @@ public sealed record DecalPlacement( TagEntry Decal, Vector3 Position, Vector3 D
 /// Reader for the parts of <c>scnr</c> tags the mount uses.
 /// </summary>
 /// <remarks>
-/// Skies are a block at 0x30 (16 byte tag references). Netgame flags are a block at 0x378 (148
-/// bytes each: position, facing, type 0x10, usage id 0x12). Netgame equipment is a block at 0x384
-/// (144 bytes each: flags 0x0 (0x1: levitate), four game types 0x4, team index 0xC, spawn time 0xE,
-/// position 0x40, facing 0x4C, item collection 0x50); starting equipment at 0x390 isn't read. Decals are a block at 0x3A8 (16 bytes:
-/// palette index, yaw and pitch as signed bytes scaled to +-127, position) with a palette of decal
-/// tags at 0x3B4. Player starting locations are a block at
-/// 0x354 (52 bytes each: position, facing in radians, team index, BSP index, game types).
-/// Structure BSPs are a block at 0x5A4 (32 bytes each: file offset, size, load address, padding,
-/// tag reference).
+/// Player starting locations, netgame flags and equipment, the vehicle, equipment and weapon blocks
+/// and the placement fields every kind shares take their offsets from TagLayouts.Scenario. The blocks
+/// it leaves out keep theirs here: skies at 0x30 (16 byte tag references), the other kinds' placements
+/// and palettes, decals at 0x3A8 (16 bytes: palette index, yaw and pitch as signed bytes scaled to
+/// +-127, position) with a palette of decal tags at 0x3B4, and structure BSPs at 0x5A4 (32 bytes each:
+/// file offset, size, load address, padding, tag reference).
 ///
-/// Each kind of placed object has a block of placements and a palette of object tags (48 bytes,
-/// reference first). Placements start with the palette index, then placement flags at 0x4
-/// (0x1: not placed automatically), desired permutation at 0x6, position at 0x8 and rotation at
-/// 0x14. Bipeds have flags at 0x4C (0x1: dead), machines and controls device flags at 0x2C (0x1:
-/// initially open).
+/// A netgame equipment's flag 0x1 is levitate. A placement's flag 0x1 is not placed automatically;
+/// bipeds share the vehicles' unit flags (0x1: dead), machines and controls have device flags at
+/// 0x2C (0x1: initially open).
 /// </remarks>
 public sealed class ScenarioTag
 {
 	/// <summary>
 	/// Placement block, palette block and placement size for each kind of object read.
 	/// </summary>
-	static readonly (string Kind, uint Placements, uint Palette, int Size)[] ObjectBlocks =
+	static (string Kind, uint Placements, uint Palette, int Size)[] ObjectBlocks => field ??=
 	[
 		("scenery", 0x210, 0x21C, 0x48),
 		("biped", 0x228, 0x234, 0x78),
-		("vehicle", 0x240, 0x24C, 0x78),
-		("equipment", 0x258, 0x264, 0x28),
-		("weapon", 0x270, 0x27C, 0x5C),
+		LayoutBlock( "vehicle", "vehicles", "vehicle palette" ),
+		LayoutBlock( "equipment", "equipment", "equipment palette" ),
+		LayoutBlock( "weapon", "weapons", "weapon palette" ),
 		("machine", 0x294, 0x2A0, 0x40),
 		("control", 0x2AC, 0x2B8, 0x40),
 		("light fixture", 0x2C4, 0x2D0, 0x58),
 	];
+
+	static (string, uint, uint, int) LayoutBlock( string kind, string placements, string palette )
+	{
+		var l = TagLayouts.Scenario;
+		return (kind, l[placements], l[palette], l.Element( placements ).Size);
+	}
 
 	public IReadOnlyList<StructureBspReference> StructureBsps { get; }
 	public IReadOnlyList<PlayerStartingLocation> PlayerStartingLocations { get; }
@@ -175,6 +178,11 @@ public sealed class ScenarioTag
 	public ScenarioTag( CacheFile cache, TagEntry tag )
 	{
 		var data = cache.TagData;
+		var l = TagLayouts.Scenario;
+		var placement = l.Element( "vehicles" );
+		var flag = l.Element( "netgame flags" );
+		var netgameEquipment = l.Element( "netgame equipment" );
+		var start = l.Element( "player starting locations" );
 
 		var skies = new List<TagEntry>();
 		foreach ( var entry in data.Block( tag.Address + 0x30, 0x10 ) )
@@ -188,7 +196,7 @@ public sealed class ScenarioTag
 		foreach ( var (kind, placements, palette, size) in ObjectBlocks )
 		{
 			var paletteTags = new List<TagEntry>();
-			foreach ( var entry in data.Block( tag.Address + palette, 0x30 ) )
+			foreach ( var entry in data.Block( tag.Address + palette, l.Element( "vehicle palette" ).Size ) )
 				paletteTags.Add( cache.GetTagReference( data, entry ) );
 
 			var placementIndex = -1;
@@ -202,11 +210,11 @@ public sealed class ScenarioTag
 				objects.Add( new ObjectPlacement(
 					Kind: kind,
 					Object: paletteTags[index],
-					Position: data.Vec3( entry + 0x8 ),
-					Rotation: data.Vec3( entry + 0x14 ),
-					DesiredPermutation: data.I16( entry + 0x6 ),
-					NotAutomatically: (data.U16( entry + 0x4 ) & 0x1) != 0,
-					Dead: kind == "biped" && (data.U32( entry + 0x4C ) & 0x1) != 0,
+					Position: data.Vec3( entry + placement["position"] ),
+					Rotation: data.Vec3( entry + placement["rotation"] ),
+					DesiredPermutation: data.I16( entry + placement["desired permutation"] ),
+					NotAutomatically: (data.U16( entry + placement["not placed"] ) & 0x1) != 0,
+					Dead: kind == "biped" && (data.U32( entry + placement["flags"] ) & 0x1) != 0,
 					InitiallyOpen: kind is "machine" or "control" && (data.U32( entry + 0x2C ) & 0x1) != 0,
 					Index: placementIndex ) );
 			}
@@ -214,31 +222,31 @@ public sealed class ScenarioTag
 		Objects = objects;
 
 		var flags = new List<NetgameFlag>();
-		foreach ( var entry in data.Block( tag.Address + 0x378, 0x94 ) )
-			flags.Add( new NetgameFlag( (NetgameFlagType)data.U16( entry + 0x10 ), data.I16( entry + 0x12 ), data.Vec3( entry ), data.F32( entry + 0xC ) ) );
+		foreach ( var entry in data.Block( tag.Address + l["netgame flags"], flag.Size ) )
+			flags.Add( new NetgameFlag( (NetgameFlagType)data.U16( entry + flag["type"] ), data.I16( entry + flag["usage id"] ), data.Vec3( entry + flag["position"] ), data.F32( entry + flag["facing"] ) ) );
 		NetgameFlags = flags;
 
 		var equipment = new List<NetgameEquipment>();
 		var equipmentIndex = -1;
-		foreach ( var entry in data.Block( tag.Address + 0x384, 0x90 ) )
+		foreach ( var entry in data.Block( tag.Address + l["netgame equipment"], netgameEquipment.Size ) )
 		{
 			equipmentIndex++;
-			var collection = cache.GetTagReference( data, entry + 0x50 );
+			var collection = cache.GetTagReference( data, entry + netgameEquipment["item collection"] );
 			if ( collection is null )
 				continue;
 
 			var gameTypes = new NetgameGameType[4];
 			for ( var i = 0; i < 4; i++ )
-				gameTypes[i] = (NetgameGameType)data.I16( entry + 0x4 + (uint)(i * 2) );
+				gameTypes[i] = (NetgameGameType)data.I16( entry + netgameEquipment["type 0"] + (uint)(i * 2) );
 
 			equipment.Add( new NetgameEquipment(
 				ItemCollection: collection,
-				Position: data.Vec3( entry + 0x40 ),
-				Facing: data.F32( entry + 0x4C ),
+				Position: data.Vec3( entry + netgameEquipment["position"] ),
+				Facing: data.F32( entry + netgameEquipment["facing"] ),
 				GameTypes: gameTypes,
-				TeamIndex: data.I16( entry + 0xC ),
-				SpawnTime: data.I16( entry + 0xE ),
-				AtRest: (data.U32( entry ) & 0x1) != 0,
+				TeamIndex: data.I16( entry + netgameEquipment["team index"] ),
+				SpawnTime: data.I16( entry + netgameEquipment["spawn time"] ),
+				AtRest: (data.U32( entry + netgameEquipment["flags"] ) & 0x1) != 0,
 				Index: equipmentIndex ) );
 		}
 		NetgameEquipment = equipment;
@@ -273,13 +281,13 @@ public sealed class ScenarioTag
 		}
 
 		var starts = new List<PlayerStartingLocation>();
-		foreach ( var entry in data.Block( tag.Address + 0x354, 0x34 ) )
+		foreach ( var entry in data.Block( tag.Address + l["player starting locations"], start.Size ) )
 		{
 			starts.Add( new PlayerStartingLocation(
-				Position: data.Vec3( entry ),
-				Facing: data.F32( entry + 0xC ),
-				TeamIndex: data.I16( entry + 0x10 ),
-				BspIndex: data.I16( entry + 0x12 ) ) );
+				Position: data.Vec3( entry + start["position"] ),
+				Facing: data.F32( entry + start["facing"] ),
+				TeamIndex: data.I16( entry + start["team index"] ),
+				BspIndex: data.I16( entry + start["bsp index"] ) ) );
 		}
 
 		StructureBsps = bsps;

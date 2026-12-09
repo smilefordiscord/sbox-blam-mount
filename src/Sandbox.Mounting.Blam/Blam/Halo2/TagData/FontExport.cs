@@ -1,4 +1,5 @@
 using System.Text.Json;
+using static Blam.TagJson;
 
 namespace Blam.Halo2.TagData;
 

@@ -13,7 +13,7 @@ public sealed record TagEntry(
 	TagClass Grandparent,
 	string Path,
 	uint Address,
-	uint Size )
+	uint Size ) : ITagEntry
 {
 	/// <summary>
 	/// True if this tag is, or inherits from, the given class.

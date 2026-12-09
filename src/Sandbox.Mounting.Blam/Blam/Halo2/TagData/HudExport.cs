@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using Blam.Halo2.Tags;
+using static Blam.TagJson;
 
 namespace Blam.Halo2.TagData;
 
@@ -24,16 +25,16 @@ public static partial class TagExport
 	// Grenades have no HUD of their own: the unit HUD's grenade widgets show them.
 	public static byte[] Hud( CacheFile shared, IEnumerable<CacheFile> multiplayerMaps, IReadOnlyList<string> fontTable )
 	{
-		var sections = new Dictionary<string, Section>();
-		Section Get( string name ) => sections.TryGetValue( name, out var section ) ? section : sections[name] = new Section();
+		var sections = new TagJsonSections();
+		TagJsonSections.Section Get( string name ) => sections.Get( name );
 
 		var wanted = new Queue<TagEntry>();
-		var writers = new Dictionary<CacheFile, TagJsonWriter>();
-		TagJsonWriter WriterFor( CacheFile cache )
+		var writers = new Dictionary<CacheFile, TagJsonWriter<TagEntry>>();
+		TagJsonWriter<TagEntry> WriterFor( CacheFile cache )
 		{
 			if ( !writers.TryGetValue( cache, out var writer ) )
 			{
-				writers[cache] = writer = new TagJsonWriter( cache )
+				writers[cache] = writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) )
 				{
 					ReferenceWritten = tag =>
 					{
@@ -166,7 +167,7 @@ public static partial class TagExport
 			json.WriteEndObject();
 
 			foreach ( var name in new[] { "Huds", "Shaders", "Bitmaps", "Strings" } )
-				WriteSection( json, sections, name );
+				sections.Write( json, name );
 
 			json.WriteStartArray( "FontTable" );
 			foreach ( var font in fontTable )
@@ -177,7 +178,7 @@ public static partial class TagExport
 	}
 
 	// A unit's HUDs: a biped's new hud interfaces, then its seats', in order.
-	static List<string> UnitHuds( TagJsonWriter writer, TagEntry unit )
+	static List<string> UnitHuds( TagJsonWriter<TagEntry> writer, TagEntry unit )
 	{
 		var interfaces = TagLayouts.Unit.Field( "new hud interfaces" );
 		var huds = writer.BlockElements( unit.Address + (uint)interfaces.Offset, interfaces.Struct.Size ).Select( writer.Reference ).ToList();
@@ -188,20 +189,6 @@ public static partial class TagExport
 			huds.AddRange( writer.BlockElements( seat + (uint)seatInterfaces.Offset, seatInterfaces.Struct.Size ).Select( writer.Reference ) );
 
 		return huds.Where( h => h is not null ).Select( TagJsonWriter.TagName ).Distinct().ToList();
-	}
-
-	static void WriteSection( Utf8JsonWriter json, Dictionary<string, Section> sections, string name )
-	{
-		json.WriteStartObject( name );
-		if ( sections.TryGetValue( name, out var section ) )
-		{
-			foreach ( var (key, value) in section.Entries )
-			{
-				json.WritePropertyName( key );
-				WriteRaw( json, value );
-			}
-		}
-		json.WriteEndObject();
 	}
 
 	// A HUD shader as its template's pass draws it: textures, the constants its slots fill, and what animates them.
@@ -246,13 +233,13 @@ public static partial class TagExport
 				{
 					json.WriteStartArray();
 					foreach ( var shift in new[] { 16, 8, 0 } )
-						LayoutJsonWriter.WriteFloat( json, ((argb >> shift) & 0xFF) / 255f );
+						TagJsonWriter.WriteFloat( json, ((argb >> shift) & 0xFF) / 255f );
 					json.WriteEndArray();
 				}
 				else
 				{
 					// Component k takes channel k of (r, g, b, a).
-					LayoutJsonWriter.WriteFloat( json, ((argb >> new[] { 16, 8, 0, 24 }[remap.Mask]) & 0xFF) / 255f );
+					TagJsonWriter.WriteFloat( json, ((argb >> new[] { 16, 8, 0, 24 }[remap.Mask]) & 0xFF) / 255f );
 				}
 			}
 			json.WriteEndObject();
@@ -267,7 +254,7 @@ public static partial class TagExport
 					json.WriteString( "Input", overlay.Input );
 					json.WriteString( "RangeInput", overlay.Range );
 					json.WritePropertyName( "Period" );
-					LayoutJsonWriter.WriteFloat( json, overlay.Period );
+					TagJsonWriter.WriteFloat( json, overlay.Period );
 					json.WriteString( "Modifier", parameter.Modifier < ScalarModifiers.Length ? ScalarModifiers[parameter.Modifier] : $"modifier {parameter.Modifier}" );
 					json.WritePropertyName( "Function" );
 					MappingFunctionJson.Write( json, overlay.Function );

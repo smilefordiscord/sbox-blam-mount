@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Blam.Halo1.Tags;
 using Blam.IO;
+using static Blam.TagJson;
 
 namespace Blam.Halo1.TagData;
 

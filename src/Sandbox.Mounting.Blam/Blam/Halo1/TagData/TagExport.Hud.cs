@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using static Blam.TagJson;
 
 namespace Blam.Halo1.TagData;
 
@@ -30,8 +31,8 @@ public static partial class TagExport
 	/// </summary>
 	public static byte[] Hud( IEnumerable<CacheFile> maps )
 	{
-		var sections = new Dictionary<string, Section>();
-		Section Get( string name ) => sections.TryGetValue( name, out var section ) ? section : sections[name] = new Section();
+		var sections = new TagJsonSections();
+		TagJsonSections.Section Get( string name ) => sections.Get( name );
 
 		var weaponHudFor = new Dictionary<string, string>();
 		var remaps = new Dictionary<string, string>();
@@ -49,7 +50,7 @@ public static partial class TagExport
 			mapNames.Add( cache.Name );
 
 			var bitmaps = new Queue<TagEntry>();
-			var writer = new TagJsonWriter( cache )
+			var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) )
 			{
 				ReferenceWritten = tag =>
 				{
@@ -159,21 +160,21 @@ public static partial class TagExport
 			json.WriteString( "MultiplayerUnitHud", multiplayerHud );
 			json.WriteString( "SplitscreenUnitHud", splitscreenHud );
 
-			WriteSection( json, sections, "UnitHuds" );
+			sections.Write( json, "UnitHuds" );
 			json.WriteStartArray( "GrenadeHuds" );
 			foreach ( var hud in grenadeHuds ?? [] )
 				json.WriteStringValue( hud );
 			json.WriteEndArray();
-			WriteSection( json, sections, "GrenadeHudInterfaces" );
-			WriteSection( json, sections, "WeaponHuds" );
+			sections.Write( json, "GrenadeHudInterfaces" );
+			sections.Write( json, "WeaponHuds" );
 
 			json.WriteStartObject( "WeaponHudFor" );
 			foreach ( var (weapon, hud) in weaponHudFor )
 				json.WriteString( weapon, hud );
 			json.WriteEndObject();
 
-			WriteSection( json, sections, "Meters" );
-			WriteSection( json, sections, "Bitmaps" );
+			sections.Write( json, "Meters" );
+			sections.Write( json, "Bitmaps" );
 
 			json.WriteStartObject( "Remaps" );
 			foreach ( var (source, target) in remaps )
@@ -183,25 +184,11 @@ public static partial class TagExport
 		} );
 	}
 
-	static void WriteSection( Utf8JsonWriter json, Dictionary<string, Section> sections, string name )
-	{
-		json.WriteStartObject( name );
-		if ( sections.TryGetValue( name, out var section ) )
-		{
-			foreach ( var (key, value) in section.Entries )
-			{
-				json.WritePropertyName( key );
-				WriteRaw( json, value );
-			}
-		}
-		json.WriteEndObject();
-	}
-
 	/// <summary>
 	/// The HUD globals' anniversary remaps for English: each combined HUD bitmap to the first
 	/// English target that isn't "legacy mode".
 	/// </summary>
-	static Dictionary<string, string> EnglishRemaps( TagJsonWriter writer, TagEntry hudGlobals )
+	static Dictionary<string, string> EnglishRemaps( TagJsonWriter<TagEntry> writer, TagEntry hudGlobals )
 	{
 		var remaps = new Dictionary<string, string>();
 		var block = TagLayouts.HudGlobals.Field( "anniversary hud remaps" );

@@ -1,5 +1,7 @@
 using System;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -9,10 +11,10 @@ using Vector3 = System.Numerics.Vector3;
 /// Reader for <c>deca</c> (decal) tags: painted signs, markings, scorch marks, blood.
 /// </summary>
 /// <remarks>
-/// Offsets: flags 0x0 (bit 3 = no random rotation, bit 8 = preserve aspect), type 0x2, layer 0x4, next decal in chain 0x8, radius range 0x18 (world
-/// units), intensity range 0x2C, color lower/upper bounds 0x34/0x40, animation loop frame 0x58 and speed 0x5A (int16),
-/// lifetime range 0x78 and decay time range 0x80 (seconds), framebuffer blend function 0xC0 (same values as transparent
-/// shaders), map 0xD8 (usually a sprite sheet), maximum sprite extent 0xFC (pixels).
+/// Offsets come from TagLayouts.Decal. Flags: bit 3 = no random rotation, bit 8 = preserve aspect.
+/// Radius in world units, animation loop frame and speed int16, lifetime and decay time in seconds,
+/// the framebuffer blend function has the same values as transparent shaders, the map is usually a
+/// sprite sheet, and the maximum sprite extent is in pixels.
 /// </remarks>
 public sealed class DecalTag
 {
@@ -74,26 +76,27 @@ public sealed class DecalTag
 		var data = cache.TagData;
 		var a = tag.Address;
 
-		NoRandomRotation = (data.U16( a ) & (1 << 3)) != 0;
-		PreserveAspect = (data.U16( a ) & (1 << 8)) != 0;
-		Type = (DecalType)data.U16( a + 0x2 );
-		Layer = (DecalLayer)data.U16( a + 0x4 );
-		NextInChain = cache.GetTagReference( data, a + 0x8 );
-		RadiusMin = data.F32( a + 0x18 );
-		RadiusMax = MathF.Max( RadiusMin, data.F32( a + 0x1C ) );
-		IntensityMin = data.F32( a + 0x2C );
-		IntensityMax = MathF.Max( IntensityMin, data.F32( a + 0x30 ) );
-		AnimationLoopFrame = data.I16( a + 0x58 );
-		AnimationSpeed = data.I16( a + 0x5A );
-		LifetimeMin = data.F32( a + 0x78 );
-		LifetimeMax = MathF.Max( LifetimeMin, data.F32( a + 0x7C ) );
-		DecayTimeMin = data.F32( a + 0x80 );
-		DecayTimeMax = MathF.Max( DecayTimeMin, data.F32( a + 0x84 ) );
-		MaximumSpriteExtent = data.F32( a + 0xFC );
-		ColorLower = data.Vec3( a + 0x34 );
-		ColorUpper = data.Vec3( a + 0x40 );
-		BlendFunction = (FramebufferBlendFunction)data.U16( a + 0xC0 );
-		Map = cache.GetTagReference( data, a + 0xD8 );
+		var l = TagLayouts.Decal;
+		NoRandomRotation = (data.U16( a + l["flags"] ) & (1 << 3)) != 0;
+		PreserveAspect = (data.U16( a + l["flags"] ) & (1 << 8)) != 0;
+		Type = (DecalType)data.U16( a + l["type"] );
+		Layer = (DecalLayer)data.U16( a + l["layer"] );
+		NextInChain = cache.GetTagReference( data, a + l["next decal in chain"] );
+		RadiusMin = data.F32( a + l["radius"] );
+		RadiusMax = MathF.Max( RadiusMin, data.F32( a + l["radius"] + 4 ) );
+		IntensityMin = data.F32( a + l["intensity"] );
+		IntensityMax = MathF.Max( IntensityMin, data.F32( a + l["intensity"] + 4 ) );
+		AnimationLoopFrame = data.I16( a + l["animation loop frame"] );
+		AnimationSpeed = data.I16( a + l["animation speed"] );
+		LifetimeMin = data.F32( a + l["lifetime"] );
+		LifetimeMax = MathF.Max( LifetimeMin, data.F32( a + l["lifetime"] + 4 ) );
+		DecayTimeMin = data.F32( a + l["decay time"] );
+		DecayTimeMax = MathF.Max( DecayTimeMin, data.F32( a + l["decay time"] + 4 ) );
+		MaximumSpriteExtent = data.F32( a + l["maximum sprite extent"] );
+		ColorLower = data.Vec3( a + l["color lower bounds"] );
+		ColorUpper = data.Vec3( a + l["color upper bounds"] );
+		BlendFunction = (FramebufferBlendFunction)data.U16( a + l["framebuffer blend function"] );
+		Map = cache.GetTagReference( data, a + l["map"] );
 	}
 }
 

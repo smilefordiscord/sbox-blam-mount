@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -88,19 +90,13 @@ public sealed record EffectEvent( float SkipFraction, Vector2 Delay, Vector2 Dur
 /// sounds, decals, objects and damage.
 /// </summary>
 /// <remarks>
-/// Offsets: flags 0x0 (0x1 deleted when the attachment deactivates, 0x4 must be deterministic),
-/// loop start/stop event 0x4/0x6, locations 0x28 (32 byte marker names), events 0x34 (68 bytes:
-/// skip fraction 0x4, delay 0x8, duration 0x10, parts 0x2C, particles 0x38).
+/// Offsets come from TagLayouts.Effect, except a particle's relative direction vector
+/// (<see cref="ParticleDirectionVectorOffset"/>), which the cache stores beside the layout's yaw
+/// and pitch. Flags: 0x1 deleted when the attachment deactivates, 0x4 must be deterministic.
 ///
-/// Parts are 104 bytes: create in 0x0, violence mode 0x2, location 0x4, flags 0x6, type 0x18
-/// (its group again at 0x14: deca, jpt!, ligh, obje, snd!, pctl), velocity 0x40, cone angle 0x48,
-/// angular velocity 0x4C, radius modifier 0x54, A/B scale flags 0x60/0x64.
+/// A part's type is a deca, jpt!, ligh, obje, snd! or pctl tag.
 ///
-/// Particles are 232 bytes: create in 0x0, violence mode 0x2, camera mode 0x4, location 0x8,
-/// relative offset 0x14, relative direction vector 0x20, particle 0x54, flags 0x64, distribution
-/// function 0x68, count 0x6C (two int16), distribution radius 0x70, velocity 0x84, cone angle
-/// 0x8C, angular velocity 0x90, radius 0xA0, tint bounds 0xB0/0xC0 (ARGB), A/B scale flags
-/// 0xE0/0xE4.
+/// A particle's "create" is its camera mode, and its count two int16s; tint bounds are ARGB.
 /// </remarks>
 public sealed class EffectTag
 {
@@ -117,73 +113,81 @@ public sealed class EffectTag
 
 	public IReadOnlyList<EffectEvent> Events { get; }
 
+	// The unit vector the cache computes from a particle's relative direction, which the layout leaves out.
+	public const uint ParticleDirectionVectorOffset = 0x20;
+
 	public EffectTag( CacheFile cache, TagEntry tag )
 	{
 		var data = cache.TagData;
 		var a = tag.Address;
-		Flags = data.U32( a );
-		LoopStart = data.I16( a + 0x4 );
-		LoopStop = data.I16( a + 0x6 );
+		var l = TagLayouts.Effect;
+		var location = l.Element( "locations" );
+		var effectEvent = l.Element( "events" );
+		var part = effectEvent.Element( "parts" );
+		var particleLayout = effectEvent.Element( "particles" );
+		Flags = data.U32( a + l["flags"] );
+		LoopStart = data.I16( a + l["loop start event"] );
+		LoopStop = data.I16( a + l["loop stop event"] );
 
 		var locations = new List<string>();
-		foreach ( var l in data.Block( a + 0x28, 0x20 ) )
-			locations.Add( data.CString( l, 32 ) );
+		foreach ( var m in data.Block( a + l["locations"], location.Size ) )
+			locations.Add( data.CString( m + location["marker name"], 32 ) );
 		Locations = locations;
 
 		var events = new List<EffectEvent>();
-		foreach ( var e in data.Block( a + 0x34, 0x44 ) )
+		foreach ( var e in data.Block( a + l["events"], effectEvent.Size ) )
 		{
 			var parts = new List<EffectPart>();
-			foreach ( var p in data.Block( e + 0x2C, 0x68 ) )
+			foreach ( var p in data.Block( e + effectEvent["parts"], part.Size ) )
 			{
-				var type = cache.GetTagReference( data, p + 0x18 );
+				var type = cache.GetTagReference( data, p + part["type"] );
 				if ( type is null )
 					continue;
 
 				parts.Add( new EffectPart(
 					Type: type,
-					CreateIn: data.U16( p ),
-					ViolenceMode: data.U16( p + 0x2 ),
-					Location: data.I16( p + 0x4 ),
-					Flags: data.U16( p + 0x6 ),
-					Velocity: data.Vec2( p + 0x40 ),
-					ConeAngle: data.F32( p + 0x48 ),
-					AngularVelocity: data.Vec2( p + 0x4C ),
-					RadiusModifier: data.Vec2( p + 0x54 ),
-					ScaleA: data.U32( p + 0x60 ),
-					ScaleB: data.U32( p + 0x64 ) ) );
+					CreateIn: data.U16( p + part["create in"] ),
+					ViolenceMode: data.U16( p + part["violence mode"] ),
+					Location: data.I16( p + part["location"] ),
+					Flags: data.U16( p + part["flags"] ),
+					Velocity: data.Vec2( p + part["velocity bounds"] ),
+					ConeAngle: data.F32( p + part["velocity cone angle"] ),
+					AngularVelocity: data.Vec2( p + part["angular velocity bounds"] ),
+					RadiusModifier: data.Vec2( p + part["radius modifier bounds"] ),
+					ScaleA: data.U32( p + part["a scales values"] ),
+					ScaleB: data.U32( p + part["b scales values"] ) ) );
 			}
 
 			var particles = new List<EffectParticle>();
-			foreach ( var p in data.Block( e + 0x38, 0xE8 ) )
+			foreach ( var p in data.Block( e + effectEvent["particles"], particleLayout.Size ) )
 			{
-				var particle = cache.GetTagReference( data, p + 0x54 );
+				var particle = cache.GetTagReference( data, p + particleLayout["particle type"] );
 				if ( particle is null )
 					continue;
 
 				particles.Add( new EffectParticle(
 					Particle: particle,
-					CreateIn: data.U16( p ),
-					ViolenceMode: data.U16( p + 0x2 ),
-					CameraMode: data.U16( p + 0x4 ),
-					Location: data.I16( p + 0x8 ),
-					Direction: data.Vec3( p + 0x20 ),
-					Offset: data.Vec3( p + 0x14 ),
-					Flags: data.U32( p + 0x64 ),
-					Distribution: data.U16( p + 0x68 ),
-					Count: new Vector2( data.I16( p + 0x6C ), data.I16( p + 0x6E ) ),
-					DistributionRadius: data.Vec2( p + 0x70 ),
-					Velocity: data.Vec2( p + 0x84 ),
-					ConeAngle: data.F32( p + 0x8C ),
-					AngularVelocity: data.Vec2( p + 0x90 ),
-					Radius: data.Vec2( p + 0xA0 ),
-					TintLower: WeatherParticleSystemTag.ReadArgb( data, p + 0xB0 ),
-					TintUpper: WeatherParticleSystemTag.ReadArgb( data, p + 0xC0 ),
-					ScaleA: data.U32( p + 0xE0 ),
-					ScaleB: data.U32( p + 0xE4 ) ) );
+					CreateIn: data.U16( p + particleLayout["create in"] ),
+					ViolenceMode: data.U16( p + particleLayout["violence mode"] ),
+					CameraMode: data.U16( p + particleLayout["create"] ),
+					Location: data.I16( p + particleLayout["location"] ),
+					Direction: data.Vec3( p + ParticleDirectionVectorOffset ),
+					Offset: data.Vec3( p + particleLayout["relative offset"] ),
+					Flags: data.U32( p + particleLayout["flags"] ),
+					Distribution: data.U16( p + particleLayout["distribution function"] ),
+					Count: new Vector2( data.I16( p + particleLayout["count"] ), data.I16( p + particleLayout["count"] + 2 ) ),
+					DistributionRadius: data.Vec2( p + particleLayout["distribution radius"] ),
+					Velocity: data.Vec2( p + particleLayout["velocity"] ),
+					ConeAngle: data.F32( p + particleLayout["velocity cone angle"] ),
+					AngularVelocity: data.Vec2( p + particleLayout["angular velocity"] ),
+					Radius: data.Vec2( p + particleLayout["radius"] ),
+					TintLower: WeatherParticleSystemTag.ReadArgb( data, p + particleLayout["tint lower bound"] ),
+					TintUpper: WeatherParticleSystemTag.ReadArgb( data, p + particleLayout["tint upper bound"] ),
+					ScaleA: data.U32( p + particleLayout["a scales values"] ),
+					ScaleB: data.U32( p + particleLayout["b scales values"] ) ) );
 			}
 
-			events.Add( new EffectEvent( data.F32( e + 0x4 ), data.Vec2( e + 0x8 ), data.Vec2( e + 0x10 ), parts, particles ) );
+			events.Add( new EffectEvent( data.F32( e + effectEvent["skip fraction"] ), data.Vec2( e + effectEvent["delay bounds"] ), data.Vec2( e + effectEvent["duration bounds"] ), parts, particles ) );
 		}
 		Events = events;
 	}

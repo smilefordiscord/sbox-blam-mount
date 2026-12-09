@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global types when this compiles into the mount.
@@ -32,15 +34,8 @@ public sealed record MassPoint( string Name, int PoweredMassPoint, int Node, uin
 /// are simulated with.
 /// </summary>
 /// <remarks>
-/// Offsets: radius 0x0, moment scale 0x4, mass 0x8, center of mass 0xC, density 0x18, gravity
-/// scale 0x1C, ground friction 0x20, ground depth 0x24, ground damp fraction 0x28, ground normal
-/// k1 0x2C, k0 0x30, water friction 0x38, water depth 0x3C, water density 0x40, air friction 0x48,
-/// xx/yy/zz moments 0x50, inertial matrix block 0x5C (two 3x3 matrices: the inertia tensor and
-/// its inverse), powered mass points 0x68 (128 bytes: name, flags 0x20, antigrav strength 0x24,
-/// offset 0x28, height 0x2C, damp fraction 0x30, normal k1 0x34, k0 0x38), mass points 0x74
-/// (128 bytes: name, powered mass point 0x20, node 0x22, flags 0x24, relative mass 0x28, mass
-/// 0x2C, relative density 0x30, density 0x34, position 0x38, forward 0x44, up 0x50, friction
-/// type 0x5C, parallel/perpendicular friction scale 0x60/0x64, radius 0x68).
+/// Offsets come from TagLayouts.Physics, except the inertial matrix block at 0x5C (36 bytes: two
+/// 3x3 matrices, the inertia tensor and its inverse), which the JSON leaves out.
 /// </remarks>
 public sealed class PhysicsTag
 {
@@ -77,34 +72,37 @@ public sealed class PhysicsTag
 		Tag = tag;
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.Physics;
 
-		Radius = data.F32( a );
-		MomentScale = data.F32( a + 0x4 );
-		Mass = data.F32( a + 0x8 );
-		CenterOfMass = data.Vec3( a + 0xC );
-		Density = data.F32( a + 0x18 );
-		GravityScale = data.F32( a + 0x1C );
-		GroundFriction = data.F32( a + 0x20 );
-		GroundDepth = data.F32( a + 0x24 );
-		GroundDampFraction = data.F32( a + 0x28 );
-		GroundNormalK1 = data.F32( a + 0x2C );
-		GroundNormalK0 = data.F32( a + 0x30 );
-		WaterFriction = data.F32( a + 0x38 );
-		WaterDepth = data.F32( a + 0x3C );
-		WaterDensity = data.F32( a + 0x40 );
-		AirFriction = data.F32( a + 0x48 );
-		Moments = data.Vec3( a + 0x50 );
+		Radius = data.F32( a + l["radius"] );
+		MomentScale = data.F32( a + l["moment scale"] );
+		Mass = data.F32( a + l["mass"] );
+		CenterOfMass = data.Vec3( a + l["center of mass"] );
+		Density = data.F32( a + l["density"] );
+		GravityScale = data.F32( a + l["gravity scale"] );
+		GroundFriction = data.F32( a + l["ground friction"] );
+		GroundDepth = data.F32( a + l["ground depth"] );
+		GroundDampFraction = data.F32( a + l["ground damp fraction"] );
+		GroundNormalK1 = data.F32( a + l["ground normal k1"] );
+		GroundNormalK0 = data.F32( a + l["ground normal k0"] );
+		WaterFriction = data.F32( a + l["water friction"] );
+		WaterDepth = data.F32( a + l["water depth"] );
+		WaterDensity = data.F32( a + l["water density"] );
+		AirFriction = data.F32( a + l["air friction"] );
+		Moments = data.Vec3( a + l["xx moment"] );
 
 		InertialMatrices = data.Block( a + 0x5C, 0x24 ).Select( m => Enumerable.Range( 0, 9 ).Select( i => data.F32( m + (uint)(i * 4) ) ).ToArray() ).ToList();
 
-		PoweredMassPoints = data.Block( a + 0x68, 0x80 ).Select( p => new PoweredMassPoint(
-			data.CString( p, 32 ), data.U32( p + 0x20 ), data.F32( p + 0x24 ), data.F32( p + 0x28 ), data.F32( p + 0x2C ),
-			data.F32( p + 0x30 ), data.F32( p + 0x34 ), data.F32( p + 0x38 ) ) ).ToList();
+		var powered = l.Element( "powered mass points" );
+		PoweredMassPoints = data.Block( a + l["powered mass points"], powered.Size ).Select( p => new PoweredMassPoint(
+			data.CString( p + powered["name"], 32 ), data.U32( p + powered["flags"] ), data.F32( p + powered["antigrav strength"] ), data.F32( p + powered["antigrav offset"] ), data.F32( p + powered["antigrav height"] ),
+			data.F32( p + powered["antigrav damp fraction"] ), data.F32( p + powered["antigrav normal k1"] ), data.F32( p + powered["antigrav normal k0"] ) ) ).ToList();
 
-		MassPoints = data.Block( a + 0x74, 0x80 ).Select( p => new MassPoint(
-			data.CString( p, 32 ), data.I16( p + 0x20 ), data.I16( p + 0x22 ), data.U32( p + 0x24 ),
-			data.F32( p + 0x28 ), data.F32( p + 0x2C ), data.F32( p + 0x30 ), data.F32( p + 0x34 ),
-			data.Vec3( p + 0x38 ), data.Vec3( p + 0x44 ), data.Vec3( p + 0x50 ),
-			data.I16( p + 0x5C ), data.F32( p + 0x60 ), data.F32( p + 0x64 ), data.F32( p + 0x68 ) ) ).ToList();
+		var point = l.Element( "mass points" );
+		MassPoints = data.Block( a + l["mass points"], point.Size ).Select( p => new MassPoint(
+			data.CString( p + point["name"], 32 ), data.I16( p + point["powered mass point"] ), data.I16( p + point["model node"] ), data.U32( p + point["flags"] ),
+			data.F32( p + point["relative mass"] ), data.F32( p + point["mass"] ), data.F32( p + point["relative density"] ), data.F32( p + point["density"] ),
+			data.Vec3( p + point["position"] ), data.Vec3( p + point["forward"] ), data.Vec3( p + point["up"] ),
+			data.I16( p + point["friction type"] ), data.F32( p + point["friction parallel scale"] ), data.F32( p + point["friction perpendicular scale"] ), data.F32( p + point["radius"] ) ) ).ToList();
 	}
 }

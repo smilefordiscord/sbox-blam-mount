@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global types when this compiles into the mount.
@@ -95,9 +97,8 @@ public static class FirstPersonAnimations
 /// hands, posed together by the weapon's first person animation graph.
 /// </summary>
 /// <remarks>
-/// The weapon tag references its first person model at 0x45C and first person animations at 0x46C.
-/// The hands are the globals tag's (matg) first person interface block (0x17C, 192 bytes: hands
-/// model at 0x0); Halo only uses its first element, and every MCC map has one (the cyborg's hands).
+/// The weapon tag's first person model and animations and the globals tag's (matg) first person
+/// hands come from TagLayouts; Halo only uses the first person interface block's first element, and every MCC map has one (the cyborg's hands).
 ///
 /// The graph's node list is the skeleton both models hang on: each model finds every one of its
 /// nodes in the graph by exact name (if one is missing, Halo doesn't draw the weapon), and the
@@ -130,8 +131,8 @@ public sealed class FirstPersonWeapon
 		if ( weapon is null || weapon.Class != WeaponClass )
 			return null;
 
-		var model = cache.GetTagReference( cache.TagData, weapon.Address + 0x45C );
-		var animations = cache.GetTagReference( cache.TagData, weapon.Address + 0x46C );
+		var model = cache.GetTagReference( cache.TagData, weapon.Address + TagLayouts.Weapon["first person model"] );
+		var animations = cache.GetTagReference( cache.TagData, weapon.Address + TagLayouts.Weapon["first person animations"] );
 		var hands = FindHands( cache );
 		if ( model?.Class != TagClasses.GbxModel || animations?.Class != TagClasses.ModelAnimations || hands?.Class != TagClasses.GbxModel )
 			return null;
@@ -148,8 +149,9 @@ public sealed class FirstPersonWeapon
 		if ( globals is null )
 			return null;
 
-		foreach ( var entry in cache.TagData.Block( globals.Address + 0x17C, 0xC0 ) )
-			return cache.GetTagReference( cache.TagData, entry );
+		var layout = TagLayouts.Globals.Element( "first person interface" );
+		foreach ( var entry in cache.TagData.Block( globals.Address + TagLayouts.Globals["first person interface"], layout.Size ) )
+			return cache.GetTagReference( cache.TagData, entry + layout["first person hands"] );
 
 		return null;
 	}
