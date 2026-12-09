@@ -200,7 +200,7 @@ public sealed class ProjectileMaterialResponseTag {
 	public float PerpendicularFriction { get; set; }
 }
 
-public sealed class DamageEffectTag {
+public sealed class DamageEffectTag : HaloShared.ICameraShakeTag {
 	// Falloff radius and cutoff radius, world units.
 	public float[] Radius { get; set; }
 	public string[] Flags { get; set; } = Array.Empty<string>();
@@ -237,6 +237,7 @@ public sealed class DamageEffectTag {
 	// A periodic function ("one", "jitter", ...) modulating the shake.
 	public string CameraShakingWobbleFunction { get; set; }
 	public float CameraShakingWobbleFunctionPeriod { get; set; }
+	float HaloShared.ICameraShakeTag.CameraShakingWobblePeriod => CameraShakingWobbleFunctionPeriod;
 	public float CameraShakingWobbleWeight { get; set; }
 	public string Sound { get; set; }
 

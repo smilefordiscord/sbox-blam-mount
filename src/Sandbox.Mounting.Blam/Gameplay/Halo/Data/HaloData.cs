@@ -168,7 +168,7 @@ public sealed class ProjectileMaterialResponseTag {
 	public float PerpendicularFriction { get; set; }
 }
 
-public sealed class DamageEffectTag {
+public sealed class DamageEffectTag : HaloShared.ICameraShakeTag {
 	// Falloff radius and cutoff radius, WU.
 	public float[] Radius { get; set; }
 	public float CutoffScale { get; set; }
@@ -206,6 +206,7 @@ public sealed class DamageEffectTag {
 	public float TemporaryCameraImpulsePushback { get; set; }
 	// The camera impulse's random sideways offset, lower and upper bound, WU.
 	public float[] Jitter { get; set; }
+	float[] HaloShared.ICameraShakeTag.TemporaryCameraImpulseJitter => Jitter;
 	// Degrees the player's aim itself turns, away from the blow (the frag grenade's 4).
 	public float PermanentCameraImpulseAngle { get; set; }
 	public float CameraShakingDuration { get; set; }

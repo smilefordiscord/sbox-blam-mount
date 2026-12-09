@@ -1066,7 +1066,7 @@ public sealed class Projectile {
 
 		foreach ( var attachment in ContrailAttachments.For( Launch.Projectile, prefab ) ) {
 			if ( attachment.Tracer && !Launch.Tracer ) continue;
-			var contrail = system.Create( ContrailDefinition.Get( attachment.Contrail ), ContrailMarker( attachment, Drawn( Position ) ), ContrailOrientation, Velocity );
+			var contrail = system.Create( ContrailDefinitions.Get( attachment.Contrail ), ContrailMarker( attachment, Drawn( Position ) ), ContrailOrientation, Velocity );
 			if ( contrail is not null ) _contrails.Add( (contrail, attachment) );
 		}
 		_contrailAge = Age;

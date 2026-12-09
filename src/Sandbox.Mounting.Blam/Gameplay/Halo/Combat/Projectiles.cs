@@ -1020,7 +1020,7 @@ public sealed class Projectile {
 			if ( attachment.Tracer && !Launch.Tracer ) continue;
 
 			var fallback = prefabScene?.GetAllObjects( false ).FirstOrDefault( x => x.Name == attachment.PrefabChild )?.GetComponent<TrailRenderer>( true );
-			var definition = ContrailDefinition.Get( attachment.Contrail, fallback );
+			var definition = ContrailDefinitions.Get( attachment.Contrail, fallback );
 			var contrail = system.Create( definition, ContrailMarker( attachment, Drawn( Position ) ), ContrailOrientation, Velocity );
 			if ( contrail is not null ) _contrails.Add( (contrail, attachment) );
 		}

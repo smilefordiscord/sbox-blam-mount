@@ -7,6 +7,12 @@ public interface IHaloGame {
 
 	// Whether the game's local objects are also NotNetworked, so a host handoff leaves them behind; Halo 2's aren't yet.
 	static abstract bool LocalObjectsStayBehind { get; }
+
+	// Halo 2 counts camera shakes down at the end of each tick and eases their fades between ticks; CE counts them down as frames draw.
+	static abstract bool CameraShakeEasesBetweenTicks { get; }
+
+	// A damage effect's fade function by name, at 0 to 1: CE's function types, Halo 2's transition functions.
+	static abstract float FadeFunction( string function, float value );
 }
 
 // A game's mount; every level, model, sound and gameplay value comes from it.

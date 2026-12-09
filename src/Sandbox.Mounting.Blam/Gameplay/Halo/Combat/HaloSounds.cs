@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Halo.Data;
+using HaloShared;
 
 namespace Halo.Combat;
 
@@ -236,7 +237,7 @@ public static class HaloSounds {
 	// Halo's limits on copies of a sound
 
 	// Every Halo sound playing, tracked on Halo's channels for its copy limits.
-	static readonly SoundChannels Channels = new();
+	static readonly SoundChannels Channels = new( SoundStealing.Nearest );
 
 	// A canonical sound tag key: no extension, forward slashes, a looping sound as its loop's tag. Null if none.
 	static string DefinitionOf( string soundTag ) {
