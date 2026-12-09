@@ -594,22 +594,6 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		}
 	}
 
-	// Null without a posed body.
-	static (string Name, Transform Frame)? NearestBone( SkinnedModelRenderer renderer, Vector3 point ) {
-		if ( !renderer.IsValid() || renderer.Model is null ) return null;
-
-		(string Name, Transform Frame)? best = null;
-		var bestDistance = float.MaxValue;
-		foreach ( var bone in renderer.Model.Bones.AllBones ) {
-			if ( !renderer.TryGetBoneTransform( bone, out var frame ) ) continue;
-			var distance = frame.Position.DistanceSquared( point );
-			if ( distance >= bestDistance ) continue;
-			bestDistance = distance;
-			best = (bone.Name, frame);
-		}
-		return best;
-	}
-
 	// Attaching starts the fuse. "detonation max time if attached" switches to the upper bound's rate, keeping progress.
 	static void StartAttachedTimer( Projectile p ) {
 		if ( p.FuseLength <= 0 ) return;
@@ -653,7 +637,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 			p.AttachBone = hit.Node;
 			p.AttachLocal = new Transform( node.PointToLocal( p.Position ), node.Rotation.Inverse * p.Orientation );
 		}
-		else if ( NearestBone( renderer, p.Position ) is { } bone ) {
+		else if ( ProjectileDrawing.NearestBone( renderer, p.Position ) is { } bone ) {
 			p.AttachBone = bone.Name;
 			p.AttachLocal = new Transform( bone.Frame.PointToLocal( p.Position ), bone.Frame.Rotation.Inverse * p.Orientation );
 		}

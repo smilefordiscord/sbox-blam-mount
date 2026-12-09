@@ -134,6 +134,22 @@ public sealed class ProjectileDrawing {
 		return perpendicularWu >= maximumDistance ? null : nearest;
 	}
 
+	// The posed bone nearest a point, which a projectile sticks to; null without a posed body.
+	public static (string Name, Transform Frame)? NearestBone( SkinnedModelRenderer renderer, Vector3 point ) {
+		if ( !renderer.IsValid() || renderer.Model is null ) return null;
+
+		(string Name, Transform Frame)? best = null;
+		var bestDistance = float.MaxValue;
+		foreach ( var bone in renderer.Model.Bones.AllBones ) {
+			if ( !renderer.TryGetBoneTransform( bone, out var frame ) ) continue;
+			var distance = frame.Position.DistanceSquared( point );
+			if ( distance >= bestDistance ) continue;
+			bestDistance = distance;
+			best = (bone.Name, frame);
+		}
+		return best;
+	}
+
 	// prefabs
 
 	// Readies a spawned projectile prefab: at the rotation at once, without its contrails (ContrailSystem draws them as Halo does) and without a shadow.

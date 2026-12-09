@@ -637,22 +637,6 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		// A body that can't be posed right now leaves it where it was.
 	}
 
-	// Null without a posed body.
-	static (string Name, Transform Frame)? NearestBone( SkinnedModelRenderer renderer, Vector3 point ) {
-		if ( !renderer.IsValid() || renderer.Model is null ) return null;
-
-		(string Name, Transform Frame)? best = null;
-		var bestDistance = float.MaxValue;
-		foreach ( var bone in renderer.Model.Bones.AllBones ) {
-			if ( !renderer.TryGetBoneTransform( bone, out var frame ) ) continue;
-			var distance = frame.Position.DistanceSquared( point );
-			if ( distance >= bestDistance ) continue;
-			bestDistance = distance;
-			best = (bone.Name, frame);
-		}
-		return best;
-	}
-
 	// Sticks to the nearest bone and rides the body's animation.
 	// The host hit where the shooter saw the unit, so the point is moved onto the body as it is now.
 	// Stuck, a "detonation maximum time if attached" timer runs at its upper bound's rate, keeping its progress.
@@ -671,7 +655,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		p.Velocity = Vector3.Zero;
 		p.SpinRate = 0;
 
-		if ( NearestBone( target.Renderer, p.Position ) is { } bone ) {
+		if ( ProjectileDrawing.NearestBone( target.Renderer, p.Position ) is { } bone ) {
 			p.AttachBone = bone.Name;
 			p.AttachLocal = new Transform( bone.Frame.PointToLocal( p.Position ), bone.Frame.Rotation.Inverse * p.Orientation );
 		}
@@ -705,7 +689,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	// A projectile that attaches to a corpse rides its nearest bone as one stuck in its Spartan before death would.
 	// Without its Spartan, or a posed body, it sticks where it hit.
 	void AttachToCorpse( Projectile p, SpartanCorpse corpse, Vector3 point, Vector3 normal ) {
-		if ( Halo2Unit.Find( corpse.Owner ) is not { } owner || NearestBone( corpse.Renderer, p.Position ) is not { } bone ) {
+		if ( Halo2Unit.Find( corpse.Owner ) is not { } owner || ProjectileDrawing.NearestBone( corpse.Renderer, p.Position ) is not { } bone ) {
 			StickToWorld( p, point, normal );
 			return;
 		}
