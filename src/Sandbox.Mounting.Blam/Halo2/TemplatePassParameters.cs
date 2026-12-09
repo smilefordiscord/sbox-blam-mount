@@ -17,7 +17,7 @@ static class TemplatePassParameters
 	/// <summary>
 	/// The blend mode feature (F_BLEND_MODE) for the pass's blend factors: 0 premultiplied (ONE / INVSRCALPHA),
 	/// 1 additive (ONE / ONE), 2 alpha blend (SRCALPHA / INVSRCALPHA), 3 SRCALPHA / ONE, 4 double multiply
-	/// (DESTCOLOR / SRCCOLOR: twice the source times the frame, grey leaves it as is); null for anything else.
+	/// (DESTCOLOR / SRCCOLOR: twice the source times the frame, grey leaves it as is), 5 opaque (ONE / ZERO); null for anything else.
 	/// </summary>
 	public static int? BlendMode( ShaderTemplatePass pass ) => (pass.SourceBlend, pass.DestinationBlend) switch
 	{
@@ -29,6 +29,7 @@ static class TemplatePassParameters
 		(ShaderTemplatePass.BlendSourceAlpha, ShaderTemplatePass.BlendInverseSourceAlpha) => 2,
 		(ShaderTemplatePass.BlendSourceAlpha, ShaderTemplatePass.BlendOne) => 3,
 		(ShaderTemplatePass.BlendDestinationColor, ShaderTemplatePass.BlendSourceColor) => 4,
+		(ShaderTemplatePass.BlendOne, ShaderTemplatePass.BlendZero) => 5,
 		_ => null,
 	};
 

@@ -52,8 +52,8 @@ FEATURES
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
 	// From the pass's D3D9 blend factors: premultiplied ONE / INVSRCALPHA (most glass), ONE / ONE (lights),
-	// SRCALPHA / INVSRCALPHA (clouds, gas, waves, meters), SRCALPHA / ONE, DESTCOLOR / SRCCOLOR (overlays).
-	Feature( F_BLEND_MODE, 0..4( 0="Premultiplied", 1="Additive", 2="Alpha Blend", 3="Alpha Additive", 4="Double Multiply" ), "Blending" );
+	// SRCALPHA / INVSRCALPHA (clouds, gas, waves, meters), SRCALPHA / ONE, DESTCOLOR / SRCCOLOR (overlays), ONE / ZERO (scope).
+	Feature( F_BLEND_MODE, 0..5( 0="Premultiplied", 1="Additive", 2="Alpha Blend", 3="Alpha Additive", 4="Double Multiply", 5="Opaque" ), "Blending" );
 	Feature( F_TWO_SIDED, 0..1, "Rendering" );
 	Feature( F_GAMMA_ADD, 0..1, "Blending" );
 }
@@ -141,6 +141,9 @@ PS
 	#elif S_BLEND_MODE == 4
 		RenderState( SrcBlend, DEST_COLOR );
 		RenderState( DstBlend, ZERO );
+	#elif S_BLEND_MODE == 5
+		RenderState( SrcBlend, ONE );
+		RenderState( DstBlend, ZERO );
 	#else
 		RenderState( SrcBlend, SRC_ALPHA );
 		RenderState( DstBlend, ONE );
@@ -166,11 +169,15 @@ PS
 	// colours, which its blending then mixes as Halo's does.
 	float g_flHaloSkyGamma < Attribute( "HaloSkyGamma" ); Default( 0.0 ); >;
 
+	#include "halo/color.hlsl"
+
+	// Cropped centre of the frame for the sniper rifle's scope screen (Halo2/ScopeCapture.cs).
+	Texture2D g_tHaloScopeFrame < Attribute( "HaloScopeFrame" ); SrgbRead( false ); >;
+	float g_flHaloHasScopeFrame < Attribute( "HaloHasScopeFrame" ); Default( 0.0 ); >;
+
 	#if GAMMA_ADD
 		Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 		SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	#include "halo/color.hlsl"
 
 	#include "halo/frame_copy.hlsl"
 
@@ -263,6 +270,8 @@ PS
 			return float4( c.rgb / ( 1 + keep ), 1 - keep );
 		#elif S_BLEND_MODE == 2
 			return float4( c.rgb, 1 - sqrt( saturate( 1 - c.a ) ) );
+		#elif S_BLEND_MODE == 5
+			return c;
 		#else
 			return float4( 0.5 * c.rgb, c.a );
 		#endif
@@ -638,6 +647,12 @@ PS
 			float3 rgb = min( 1, ( 1 - t ) * saturate( e.b * EmblemColor( 1, objectIndex ) ) + saturate( saturate( e.r * EmblemColor( 0, objectIndex ) ) * toggle ) );
 			o = float4( rgb, saturate( min( ( 1 - t ) * e.a + t, 1 ) * saturate( g_flHaloEmblemActive ) ) );
 		}
+		else if ( program == 23 )
+		{
+			// texture_camera\scope (sniper rifle scope screen): cropped centre of the frame times the overlay bitmap.
+			float3 scope = g_flHaloHasScopeFrame > 0.5 ? LinearToGammaSaturated( g_tHaloScopeFrame.SampleLevel( g_sClamp, uv0, 0 ).rgb ) : 0.5;
+			o = float4( scope * SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).rgb, 1 );
+		}
 
 		// Camouflaged weapons' transparent parts fade out with the camouflage (1). Overlays and emblems on a camouflaged
 		// object's model (2): MCC draws its camouflage pass over them by the camouflage, so they fade to what they lie
@@ -677,7 +692,7 @@ PS
 			result = float4( AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, o.rgb * o.a * transmittance ), 1 );
 		#elif S_BLEND_MODE == 0
 			result = float4( rgb * transmittance + fogged0 * o.a, o.a );
-		#elif S_BLEND_MODE == 2
+		#elif S_BLEND_MODE == 2 || S_BLEND_MODE == 5
 			result = float4( rgb * transmittance + fogged0, o.a );
 		#else
 			result = float4( rgb * transmittance, o.a );

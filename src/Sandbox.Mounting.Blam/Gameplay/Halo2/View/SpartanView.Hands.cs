@@ -69,6 +69,8 @@ public sealed partial class SpartanView {
 			// Halo 2 hides the first person weapons while zoomed, by a scope or the binoculars.
 			var tag = weapons.HandTag( _hand );
 			Show( visible && Spartan.ZoomLevel < 0 );
+			if ( Shown && tag?.FirstPersonScopeSize is { Length: >= 2 } scope && scope[0] > 0 && scope[1] > 0 )
+				Spartan.Scene.RenderAttributes.Set( "HaloScopeSize", new Vector4( scope[0], scope[1], 0, 0 ) );
 
 			Place( camera, tag );
 			UpdateMuzzle( visible );

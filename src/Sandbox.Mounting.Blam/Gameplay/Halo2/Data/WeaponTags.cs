@@ -58,6 +58,8 @@ public sealed class WeaponTag {
 	public float MaximumTurningVelocity { get; set; }
 	// The first person model's offset from the camera: forward, left and up, world units.
 	public float[] FirstPersonWeaponOffset { get; set; }
+	// Fraction of the viewport width and height copied into the first person scope screen (sniper rifle).
+	public float[] FirstPersonScopeSize { get; set; }
 	public List<FirstPersonTag> FirstPerson { get; set; } = new();
 	public List<MagazineTag> Magazines { get; set; } = new();
 	public List<TriggerTag> NewTriggers { get; set; } = new();
