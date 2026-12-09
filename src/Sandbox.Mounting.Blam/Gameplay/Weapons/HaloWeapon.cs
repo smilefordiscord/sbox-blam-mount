@@ -180,6 +180,23 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		EaseZoom();
 	}
 
+	// Applies the weapon's object functions to its third person held and dropped models (needler needles remaining, plasma gauges).
+	protected override void UpdateWorldModels() {
+		var outputs = !IsProxy && !IsDropped && Owner is not null && !string.IsNullOrEmpty( _state.Slot0.Weapon )
+			? FunctionOutputs
+			: WeaponFunctions.Outputs( WeaponTag, Tag, new WeaponFunctions.Inputs {
+				Heat = Heat,
+				Age = Age,
+				SinceFired = 100,
+				Loaded = Loaded >= 0 ? Loaded : MagazineSize ?? 0,
+			} );
+
+		if ( WorldModel.IsValid() && !IsDropped && WorldModel.GetComponent<ModelRenderer>() is { } held )
+			WeaponFunctions.Apply( held, outputs );
+		if ( DroppedGameObject.IsValid() && IsDropped && DroppedGameObject.GetComponent<ModelRenderer>() is { } dropped )
+			WeaponFunctions.Apply( dropped, outputs );
+	}
+
 	// A gun picked up for the first time comes loaded with the tag's starting rounds.
 	protected override void FirstPickedUp() {
 		var magazine = Tag?.Magazine( 0 );

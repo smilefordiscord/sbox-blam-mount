@@ -79,7 +79,7 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 		{
 			for ( var region = 0; region < gbxModel.Regions.Count; region++ )
 			{
-				var layer = GbxModelBuilder.Build( Host, $"{Path}/sky_{region}.vmdl", cache, gbxModel, scale: 1, collision: false, region: region );
+				var layer = GbxModelBuilder.Build( Host, $"{Path}/sky_{region}.vmdl", cache, gbxModel, scale: 1, collision: false, region: region, gammaAdd: false );
 				if ( layer is not null )
 					layers.Add( layer );
 			}

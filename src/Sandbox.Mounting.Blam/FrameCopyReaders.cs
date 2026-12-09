@@ -93,7 +93,7 @@ sealed class FrameCopyReaders : Component, Component.ExecuteInEditor, IPreRender
 		// Set every frame: a model or material change recomputes the flags from the materials, which clears it.
 		foreach ( var renderer in _renderers )
 		{
-			if ( !renderer.IsValid() || !renderer.RenderOptions.Game || renderer.SceneObject is not { } sceneObject || !sceneObject.IsValid() )
+			if ( !renderer.IsValid() || (!renderer.RenderOptions.Game && !renderer.RenderOptions.Overlay) || renderer.SceneObject is not { } sceneObject || !sceneObject.IsValid() )
 				continue;
 
 			if ( !sceneObject.Flags.WantsFrameBufferCopy )

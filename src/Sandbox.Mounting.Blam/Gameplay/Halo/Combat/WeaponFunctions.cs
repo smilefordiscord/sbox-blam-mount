@@ -43,8 +43,10 @@ public static class WeaponFunctions {
 		}
 		else if ( path.Contains( "/needler/" ) ) {
 			var max = tag?.Magazine( 0 )?.RoundsLoadedMaximum ?? 0;
+			var ammo = max > 0 ? Math.Clamp( (float)inputs.Loaded / max, 0, 1 ) : 0;
 			outputs[0] = illumination;
-			outputs[2] = max > 0 ? 1 - (float)inputs.Loaded / max : 0;
+			outputs[1] = ammo;
+			outputs[2] = 1 - ammo;
 		}
 		else if ( path.Contains( "/plasma_cannon/" ) || path.Contains( "/plasma cannon/" ) ) {
 			outputs[0] = heat.Clamp( 0.1f, 1 );

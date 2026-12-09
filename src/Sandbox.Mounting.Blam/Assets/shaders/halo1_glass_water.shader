@@ -86,11 +86,7 @@ PS
 	// each way, and with both drawn the tint and the reflection applied twice. Water and the frame
 	// buffer copy pass stay two-sided.
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
-	#if S_GLASS_PASS == 0
-		RenderState( CullMode, NONE );
-	#else
-		RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
-	#endif
+	RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
 	#if S_GLASS_PASS == 1
 		RenderState( BlendEnable, true );
 		RenderState( SrcBlend, ZERO );
@@ -380,14 +376,14 @@ PS
 		}
 		#elif S_GLASS_PASS == 2
 		{
-			float3 reflection = 0;
+			float3 reflectionGamma = 0;
 			if ( g_flHasReflection > 0.5 || g_flDynamicMirror > 0.5 )
 			{
 				// Mirror glass reflects only the mirror (Halo never uses its cube map).
 				float3 cube = g_flDynamicMirror > 0.5
 					? SampleMirror( i.vPositionSs.xy + bump * 20 )
 					: SampleReflection( reflect( -toCamera, normal ) );
-				reflection = SrgbGammaToLinear( saturate( GlassReflection( cube, normal ) ) );
+				reflectionGamma = saturate( GlassReflection( cube, normal ) );
 			}
 
 			float3 diffuse = 0;
@@ -405,10 +401,10 @@ PS
 				diffuseAlpha = pow( saturate( map.a ), 2.2 );
 			}
 
-			// What's behind was fogged when it was drawn; fog what's added here like it.
+			// What's behind was fogged when it was drawn; fog what's added here in gamma space as Halo did.
 			float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
 			float4 sceneFog = HaloSceneFog( positionWs, i.vPositionSs.xy );
-			float3 transmittance = saturate( sceneFog.aaa );
+			float gammaTransmittance = 1 - pow( saturate( 1 - sceneFog.a ), 1.0 / 2.2 );
 			diffuse = diffuse * sceneFog.a + sceneFog.rgb;
 
 			// The planar fog draws before the glass (as Halo's fog pass did), so the glass fogs what it adds itself, as Halo's transparent shaders did.
@@ -416,10 +412,16 @@ PS
 			{
 				float coverage;
 				diffuse = ApplyPlanarFog( diffuse, g_vCameraPositionWs.xyz, positionWs, i.vPositionSs.xy, coverage );
-				transmittance *= 1 - pow( coverage, 1.0 / 2.2 );
+				gammaTransmittance *= 1 - pow( coverage, 1.0 / 2.2 );
 			}
 
-			return float4( reflection * transmittance * ( 1 - diffuseAlpha ) + diffuse * diffuseAlpha, diffuseAlpha );
+			// Reflection is added in Halo's gamma space over the post-tint frame; falls back to adding over black when no frame copy was taken.
+			float3 multiply = g_vBackgroundTint * ( g_flTintMapColorTintsBackground > 0.5 ? tint.rgb : float3( 1, 1, 1 ) );
+			multiply = lerp( 1, multiply, gammaTransmittance );
+			float3 behind = g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, PixelFrameCopyUv( i.vPositionSs.xy ), 0 ).rgb * SrgbGammaToLinear( saturate( multiply ) );
+			float3 reflection = AddedInGammaSpaceOver( behind, reflectionGamma * gammaTransmittance );
+
+			return float4( reflection * ( 1 - diffuseAlpha ) + diffuse * diffuseAlpha, diffuseAlpha );
 		}
 		#endif
 
@@ -515,7 +517,7 @@ PS
 		{
 			float4 diffuse = Tex2DS( g_tDiffuseMap, g_sWrap, uv * g_flDiffuseMapScale );
 			float3 light = g_flHasLightmap > 0.5 ? Tex2DS( g_tLightmap, g_sClamp, i.vTextureCoords.zw ).rgb : float3( 1, 1, 1 );
-			color = lerp( color, SrgbGammaToLinear( saturate( diffuse.rgb * light ) ), diffuse.a );
+			color = GammaToLinearSaturated( lerp( LinearToGammaSaturated( color ), saturate( diffuse.rgb * light ), diffuse.a ) );
 		}
 
 		// The ground's fogs over draw before fog water, as Halo's fog pass drew them over the ground after it.

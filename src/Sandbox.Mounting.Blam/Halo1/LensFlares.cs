@@ -235,6 +235,8 @@ static class LensFlares
 			if ( material is null )
 				continue;
 
+			FrameCopyReaders.Register( material );
+
 			// A reflection's bitmap index wraps around the bitmap's images (the Scorpion's headlight asks
 			// for image 2 of one).
 			material.Set( "g_tFlare", MaterialTextures.LoadPermutation( host, material, cache, bitmap, key.Index ) ?? SolidTextures.White );
