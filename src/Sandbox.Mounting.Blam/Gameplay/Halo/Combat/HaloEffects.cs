@@ -34,12 +34,7 @@ public static class HaloEffects {
 		return prefab;
 	}
 
-	public static string WithoutExtension( string tagPath ) {
-		if ( string.IsNullOrEmpty( tagPath ) ) return null;
-		var path = tagPath.Replace( '\\', '/' );
-		var dot = path.LastIndexOf( '.' );
-		return dot > path.LastIndexOf( '/' ) ? path[..dot] : path;
-	}
+	public static string WithoutExtension( string tagPath ) => TagPaths.WithoutExtension( tagPath );
 
 	// +X is Halo's forward: the surface normal for impacts, the firing direction for muzzle flashes. It cleans itself up.
 	// Sounds play from source under Halo's copy limits; source is null for an effect not on an object.

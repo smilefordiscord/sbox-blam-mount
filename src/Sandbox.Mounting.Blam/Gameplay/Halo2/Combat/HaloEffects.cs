@@ -32,12 +32,7 @@ public static class HaloEffects {
 		return prefab;
 	}
 
-	public static string WithoutExtension( string tagPath ) {
-		if ( string.IsNullOrEmpty( tagPath ) ) return null;
-		var path = tagPath.Replace( '\\', '/' );
-		var dot = path.LastIndexOf( '.' );
-		return dot > path.LastIndexOf( '/' ) ? path[..dot] : path;
-	}
+	public static string WithoutExtension( string tagPath ) => TagPaths.WithoutExtension( tagPath );
 
 	// The mount's alias for the effect an object plays in a role, such as "barrel0_fire" or "detonation_ground".
 	public static string Role( string objectTag, string role ) =>
