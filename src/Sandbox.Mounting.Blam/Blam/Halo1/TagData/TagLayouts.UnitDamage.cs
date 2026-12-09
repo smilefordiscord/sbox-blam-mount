@@ -8,10 +8,11 @@ public static partial class TagLayouts
 	/// <summary>
 	/// The unit damage block: an animation slot per damage type, direction and body part, in the
 	/// order Halo indexes them ((type * 4 + direction) * 11 + part), each named as the animation it
-	/// usually holds ("s-ping front gut"). Built on demand, as the graph layout that uses it may be
-	/// initialized before this file's fields.
+	/// usually holds ("s-ping front gut").
 	/// </summary>
-	static TagStruct AnimationUnitDamage()
+	static TagStruct AnimationUnitDamage => field ??= UnitDamageSlots();
+
+	static TagStruct UnitDamageSlots()
 	{
 		string[] types = ["s-ping", "h-ping", "s-kill", "h-kill"];
 		string[] directions = ["front", "left", "right", "back"];

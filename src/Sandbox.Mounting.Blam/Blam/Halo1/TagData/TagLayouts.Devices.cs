@@ -5,7 +5,7 @@ namespace Blam.Halo1.TagData;
 // They are built on first use because the object definition lives in another file.
 public static partial class TagLayouts
 {
-	static readonly string[] DeviceFunctionIn = ["none", "power", "change in power", "position", "change in position", "locked", "delay"];
+	static string[] DeviceFunctionIn => field ??= ["none", "power", "change in power", "position", "change in position", "locked", "delay"];
 
 	static TagStruct _machine, _control, _lightFixture;
 

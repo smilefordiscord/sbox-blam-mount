@@ -6,13 +6,13 @@ using static Blam.Halo1.TagData.TagLayouts.Options;
 // weapon, grenades and firing behaviour an encounter's squads place).
 public static partial class TagLayouts
 {
-	static readonly string[] ActorType =
+	static string[] ActorType => field ??= 
 	[
 		"elite", "jackal", "grunt", "hunter", "engineer", "assassin", "player", "marine", "crew", "combat form",
 		"infection form", "carrier form", "monitor", "sentinel", "none", "mounted weapon",
 	];
 
-	static readonly string[] ActorDangerTrigger =
+	static string[] ActorDangerTrigger => field ??= 
 	[
 		"never", "visible", "shooting", "shooting near us", "damaging us", "unused", "unused1", "unused2", "unused3", "unused4",
 	];
@@ -21,7 +21,7 @@ public static partial class TagLayouts
 	/// <c>actr</c>, 0x4F8 bytes. The inverse perception times, the begin moving angle's cosine and
 	/// the cosine deviations are filled in when the map is built.
 	/// </summary>
-	public static readonly TagStruct Actor = new TagStruct( "actor", 0x4F8 )
+	public static TagStruct Actor => field ??= new TagStruct( "actor", 0x4F8 )
 		.Flags32( 0x0, "flags", ["can see in darkness", "sneak uncovering target", "sneak uncovering pursuit position", "unused", "shoot at target s last location", "try to stay still when crouched", "crouch when not in combat", "crouch when guarding", "unused 1", "must crouch to shoot", "panic when surprised", "always charge at enemies", "gets in vehicles with player", "start firing before aligned", "standing must move forward", "crouching must move forward", "defensive crouch while charging", "use stalking behavior", "stalking freeze if exposed", "always berserk in attacking mode", "berserking uses panicked movement", "flying", "panicked by unopposable enemy", "crouch when hiding from unopposable", "always charge in attacking mode", "dive off ledges", "swarm", "suicidal melee attack", "cannot move while crouching", "fixed crouch facing", "crouch when in line of fire", "avoid friends line of fire"] )
 		.Flags32( 0x4, "more flags", ["avoid all enemy attack vectors", "must stand to fire", "must stop to fire", "disallow vehicle combat", "pathfinding ignores danger", "panic in groups", "no corpse shooting"] )
 		.Enum( 0x14, "type", ActorType )
@@ -131,7 +131,7 @@ public static partial class TagLayouts
 		.FloatBounds( 0x400, "combat idle speech time" )
 		.Reference( 0x4B8, "do not use 2" );
 
-	static readonly TagStruct ActorVariantChangeColors = new TagStruct( "actor variant change colors", 0x20 )
+	static TagStruct ActorVariantChangeColors => field ??= new TagStruct( "actor variant change colors", 0x20 )
 		.ColorRgb( 0x0, "color lower bound" )
 		.ColorRgb( 0xC, "color upper bound" );
 
@@ -139,7 +139,7 @@ public static partial class TagLayouts
 	/// <c>actv</c>, 0x238 bytes. The new target, moving and berserk burst and error values scale
 	/// the variant's own; change colors are per change color (A to D) of the unit.
 	/// </summary>
-	public static readonly TagStruct ActorVariant = new TagStruct( "actor variant", 0x238 )
+	public static TagStruct ActorVariant => field ??= new TagStruct( "actor variant", 0x238 )
 		.Flags32( 0x0, "flags", ["can shoot while flying", "interpolate color in hsv", "has unlimited grenades", "movement switching try to stay with friends", "active camouflage", "super active camouflage", "cannot use ranged weapons", "prefer passenger seat"] )
 		.Reference( 0x4, "actor definition" )
 		.Reference( 0x14, "unit" )

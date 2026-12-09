@@ -7,7 +7,7 @@ public static partial class TagLayouts
 {
 	// What a widget's inputs read: its shader's hud_input1..4 and its effects' inputs.
 	// Values 0x40-0x43 are named after the scoreboard widgets that read them.
-	static readonly string[] HudInput = Enumerable.Range( 0, 0x44 ).Select( i => i switch
+	static string[] HudInput => field ??= Enumerable.Range( 0, 0x44 ).Select( i => i switch
 	{
 		0x00 => "zero",
 		0x01 => "one",
@@ -41,29 +41,29 @@ public static partial class TagLayouts
 		_ => $"unused {i}",
 	} ).ToArray();
 
-	static readonly string[] HudUnitFlags =
+	static string[] HudUnitFlags => field ??= 
 	[
 		"default", "grenade type is none", "grenade type is frag", "grenade type is plasma", "unit is single wielding",
 		"unit is dual wielding", "unit is unzoomed", "unit is zoomed level 1", "unit is zoomed level 2", "grenades disabled",
 		"binoculars enabled", "motion sensor enabled", "shield enabled", "dervish",
 	];
 
-	static readonly string[] HudExtraFlags = ["autoaim friendly", "autoaim plasma", "autoaim headshot", "autoaim vulnerable", "autoaim invincible"];
+	static string[] HudExtraFlags => field ??= ["autoaim friendly", "autoaim plasma", "autoaim headshot", "autoaim vulnerable", "autoaim invincible"];
 
-	static readonly string[] HudWeaponFlags =
+	static string[] HudWeaponFlags => field ??= 
 	[
 		"primary weapon", "secondary weapon", "backpack weapon", "age below cutoff", "clip below cutoff", "total below cutoff",
 		"overheated", "out of ammo", "lock target available", "locking", "locked",
 	];
 
-	static readonly string[] HudGameEngineFlags =
+	static string[] HudGameEngineFlags => field ??= 
 	[
 		"campaign solo", "campaign coop", "free for all", "team game", "user leading", "user not leading", "timed game",
 		"untimed game", "other score valid", "other score invalid", "player is arming bomb", "player talking",
 	];
 
 	// Where a widget's offset is measured from, named by where MCC draws each anchor's widgets.
-	static readonly string[] HudWidgetAnchor =
+	static string[] HudWidgetAnchor => field ??= 
 	[
 		"top right", "top left", "bottom left", "bottom right", "center", "lock-on target", "top center", "bottom center", "left center",
 		"right center",
@@ -97,7 +97,7 @@ public static partial class TagLayouts
 
 	// Scale, rotation (theta, radians) and offset (pixels) of a widget, each applied when its flag is set.
 	// Which function is which follows the flags of the widgets that use them.
-	static readonly TagStruct WidgetEffect = new TagStruct( "hud widget effect", 0x68 )
+	static TagStruct WidgetEffect => field ??= new TagStruct( "hud widget effect", 0x68 )
 	{
 		Extra = MappingFunctionJson.WriteDecoded( ("HorizontalScale", 0x10), ("VerticalScale", 0x24), ("Theta", 0x38), ("HorizontalOffset", 0x4C), ("VerticalOffset", 0x60) ),
 	}
@@ -111,7 +111,7 @@ public static partial class TagLayouts
 	// Sequences are indices into the bitmap's sequences, per screen size (full, half and quarter screen).
 	// Offsets are pixels from the anchor, registration points fractions of the frame's size.
 	// On a bitmap without sequences the widget draws its first image (the index is 0 wherever that happens).
-	static readonly TagStruct BitmapWidget = new TagStruct( "hud bitmap widget", 0x64 )
+	static TagStruct BitmapWidget => field ??= new TagStruct( "hud bitmap widget", 0x64 )
 		.StringId( 0x0, "name" )
 		.Apply( WidgetState )
 		.Flags16( 0x1E, "flags", ["flip horizontally", "flip vertically", "scope mirror horizontally", "scope mirror vertically", "scope stretch"] )
@@ -131,7 +131,7 @@ public static partial class TagLayouts
 			"scoreboard other player score meter", "unit shield meter", "motion sensor", "territory meter"] );
 
 	// The string is a string id of the HUD messages, or with "string is a number" the input whose value is written.
-	static readonly TagStruct TextWidget = new TagStruct( "hud text widget", 0x54 )
+	static TagStruct TextWidget => field ??= new TagStruct( "hud text widget", 0x54 )
 		.StringId( 0x0, "name" )
 		.Apply( WidgetState )
 		.Flags16( 0x1E, "flags", ["string is a number", "force 2-digit number", "force 3-digit number", "talking player hack"] )
@@ -149,7 +149,7 @@ public static partial class TagLayouts
 		.Point2Int( 0x48, "quarterscreen offset" )
 		.Block( 0x4C, "effect", WidgetEffect );
 
-	static readonly TagStruct ScreenEffectWidget = new TagStruct( "hud screen effect widget", 0x50 )
+	static TagStruct ScreenEffectWidget => field ??= new TagStruct( "hud screen effect widget", 0x50 )
 		.StringId( 0x0, "name" )
 		.Apply( WidgetState )
 		.Flags16( 0x1E, "flags", [] )
@@ -165,7 +165,7 @@ public static partial class TagLayouts
 		.Point2Int( 0x4C, "quarterscreen offset" );
 
 	// A HUD: a unit's (masterchief), a weapon's or a vehicle's, or the scoreboard.
-	public static readonly TagStruct NewHudDefinition = new TagStruct( "new hud definition", 0x28 )
+	public static TagStruct NewHudDefinition => field ??= new TagStruct( "new hud definition", 0x28 )
 		.Block( 0x8, "bitmap widgets", BitmapWidget )
 		.Block( 0x10, "text widgets", TextWidget )
 		.Int16( 0x18, "low clip cutoff" )
@@ -184,7 +184,7 @@ public static partial class TagLayouts
 		.Float( offset + 0x14, $"{prefix}flash length" )
 		.ColorArgbInt( offset + 0x18, $"{prefix}disabled color" );
 
-	static readonly TagStruct HudButtonIcon = new TagStruct( "hud globals button icon", 0x10 )
+	static TagStruct HudButtonIcon => field ??= new TagStruct( "hud globals button icon", 0x10 )
 		.Index( 0x0, "sequence index" )
 		.Int16( 0x2, "width offset" )
 		.Point2Int( 0x4, "offset from reference corner" )
@@ -193,7 +193,7 @@ public static partial class TagLayouts
 		.Flags8( 0xD, "flags", ["use text from string list instead", "override default color", "width offset is absolute icon width"] )
 		.Index( 0xE, "text index" );
 
-	static readonly TagStruct HudWaypointArrowStyle = new TagStruct( "hud globals waypoint arrow style", 0x68 )
+	static TagStruct HudWaypointArrowStyle => field ??= new TagStruct( "hud globals waypoint arrow style", 0x68 )
 		.String( 0x0, "name" )
 		.ColorArgbInt( 0x28, "color" )
 		.Float( 0x2C, "opacity" )
@@ -203,14 +203,14 @@ public static partial class TagLayouts
 		.Index( 0x38, "occluded sequence index" )
 		.Flags32( 0x4C, "flags", ["dont rotate when pointing offscreen"] );
 
-	static readonly TagStruct HudDashlight = new TagStruct( "hud globals dashlight", 0x1C )
+	static TagStruct HudDashlight => field ??= new TagStruct( "hud globals dashlight", 0x1C )
 		.Reference( 0x0, "bitmap" )
 		.Reference( 0x8, "shader" )
 		.Index( 0x10, "sequence index" )
 		.Flags16( 0x12, "flags", ["dont scale when pulsing"] )
 		.Reference( 0x14, "sound" );
 
-	static readonly TagStruct HudWaypointArrow = new TagStruct( "hud globals waypoint arrow", 0x24 )
+	static TagStruct HudWaypointArrow => field ??= new TagStruct( "hud globals waypoint arrow", 0x24 )
 		.Reference( 0x0, "bitmap" )
 		.Reference( 0x8, "shader" )
 		.Index( 0x10, "sequence index" )
@@ -218,21 +218,21 @@ public static partial class TagLayouts
 		.Float( 0x18, "smallest distance" )
 		.Reference( 0x1C, "border bitmap" );
 
-	static readonly TagStruct HudWaypoint = new TagStruct( "hud globals waypoint", 0x18 )
+	static TagStruct HudWaypoint => field ??= new TagStruct( "hud globals waypoint", 0x18 )
 		.Reference( 0x0, "bitmap" )
 		.Reference( 0x8, "shader" )
 		.Index( 0x10, "onscreen sequence index" )
 		.Index( 0x12, "occluded sequence index" )
 		.Index( 0x14, "offscreen sequence index" );
 
-	static readonly TagStruct HudSound = new TagStruct( "hud globals sound", 0x18 )
+	static TagStruct HudSound => field ??= new TagStruct( "hud globals sound", 0x18 )
 		.Reference( 0x0, "chief sound" )
 		.Flags32( 0x8, "latched to", ["shield recharging", "shield damaged", "shield low", "shield empty", "health low", "health empty",
 			"health minor damage", "health major damage", "rocket locking", "rocket locked"] )
 		.Float( 0xC, "scale" )
 		.Reference( 0x10, "dervish sound" );
 
-	static readonly TagStruct HudPlayerTraining = new TagStruct( "hud globals player training", 0x1C )
+	static TagStruct HudPlayerTraining => field ??= new TagStruct( "hud globals player training", 0x1C )
 		.StringId( 0x0, "display string" )
 		.StringId( 0x4, "display string 2" )
 		.StringId( 0x8, "display string 3" )
@@ -245,7 +245,7 @@ public static partial class TagLayouts
 
 	// The HUD globals: messages, waypoints and dashlights, the motion sensor's range and scale, sounds and training prompts.
 	// Several fields are kept from Halo CE and unused.
-	public static readonly TagStruct HudGlobals = new TagStruct( "hud globals", 0x488 )
+	public static TagStruct HudGlobals => field ??= new TagStruct( "hud globals", 0x488 )
 		.Enum( 0x0, "anchor", ["top left", "top right", "bottom left", "bottom right", "center", "crosshair"] )
 		.Point2Int( 0x24, "anchor offset" )
 		.Float( 0x28, "width scale" )
@@ -314,7 +314,7 @@ public static partial class TagLayouts
 		.Reference( 0x478, "elite training top left" )
 		.Reference( 0x480, "elite training middle" );
 
-	static readonly TagStruct BitmapSprite = new TagStruct( "bitmap sprite", 0x20 )
+	static TagStruct BitmapSprite => field ??= new TagStruct( "bitmap sprite", 0x20 )
 		.Index( 0x0, "bitmap index" )
 		.Float( 0x8, "left" )
 		.Float( 0xC, "right" )
@@ -322,13 +322,13 @@ public static partial class TagLayouts
 		.Float( 0x14, "bottom" )
 		.Point2( 0x18, "registration point" );
 
-	static readonly TagStruct BitmapSequence = new TagStruct( "bitmap sequence", 0x3C )
+	static TagStruct BitmapSequence => field ??= new TagStruct( "bitmap sequence", 0x3C )
 		.String( 0x0, "name" )
 		.Index( 0x20, "first bitmap index" )
 		.Int16( 0x22, "bitmap count" )
 		.Block( 0x34, "sprites", BitmapSprite );
 
-	static readonly TagStruct BitmapData = new TagStruct( "bitmap data", 0xA8 )
+	static TagStruct BitmapData => field ??= new TagStruct( "bitmap data", 0xA8 )
 		.Int16( 0x4, "width" )
 		.Int16( 0x6, "height" )
 		.UInt8( 0x8, "depth" )
@@ -341,7 +341,7 @@ public static partial class TagLayouts
 	// A bitmap's images (Halo's "bitmap data") and sequences.
 	// A sprite sequence's frames are its sprites (rectangles of an image, 0-1); another's are its images from the first on.
 	// Image n loads as mount://halo2/<bitmap path>[_n].vtex, frame f of sequence s as <bitmap path>/<s>_<f>.vtex.
-	public static readonly TagStruct Bitmap = new TagStruct( "bitmap", 0x50 )
+	public static TagStruct Bitmap => field ??= new TagStruct( "bitmap", 0x50 )
 		.Enum( 0x0, "type", ["2d textures", "3d textures", "cube maps", "sprites", "interface bitmaps"] )
 		.Enum( 0x2, "format", ["compressed with color key transparency", "compressed with explicit alpha", "compressed with interpolated alpha",
 			"16-bit color", "32-bit color", "monochrome"] )

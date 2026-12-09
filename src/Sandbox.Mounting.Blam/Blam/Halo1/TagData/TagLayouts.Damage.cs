@@ -8,15 +8,15 @@ using static Blam.Halo1.TagData.TagLayouts.Options;
 // Damage: damage effects (instant and continuous) and what objects are made of (collision models).
 public static partial class TagLayouts
 {
-	static readonly string[] DamageSideEffect = ["none", "harmless", "lethal to the unsuspecting", "emp"];
+	static string[] DamageSideEffect => field ??= ["none", "harmless", "lethal to the unsuspecting", "emp"];
 
-	static readonly string[] DamageCategory =
+	static string[] DamageCategory => field ??= 
 	[
 		"none", "falling", "bullet", "grenade", "high explosive", "sniper", "melee", "flame", "mounted weapon",
 		"vehicle", "plasma", "needle", "shotgun",
 	];
 
-	static readonly string[] DamageFlags =
+	static string[] DamageFlags => field ??= 
 	[
 		"does not hurt owner", "can cause headshots", "pings resistant units", "does not hurt friends",
 		"does not ping units", "detonates explosives", "only hurts shields", "causes flaming death",
@@ -66,7 +66,7 @@ public static partial class TagLayouts
 	/// <summary>
 	/// <c>jpt!</c>, 0x2A0 bytes.
 	/// </summary>
-	public static readonly TagStruct DamageEffect = MaterialModifiers( DamageFields( new TagStruct( "damage effect", 0x2A0 )
+	public static TagStruct DamageEffect => field ??= MaterialModifiers( DamageFields( new TagStruct( "damage effect", 0x2A0 )
 		.FloatBounds( 0x0, "radius" )
 		.Float( 0x8, "cutoff scale" )
 		.Flags32( 0xC, "flags", ["do not scale damage by distance"] )
@@ -107,7 +107,7 @@ public static partial class TagLayouts
 	/// <c>cdmg</c>, 0x200 bytes: damage dealt every tick while inside its radius (looping sounds
 	/// can carry one).
 	/// </summary>
-	public static readonly TagStruct ContinuousDamageEffect = MaterialModifiers( DamageFields( new TagStruct( "continuous damage effect", 0x200 )
+	public static TagStruct ContinuousDamageEffect => field ??= MaterialModifiers( DamageFields( new TagStruct( "continuous damage effect", 0x200 )
 		.FloatBounds( 0x0, "radius" )
 		.Float( 0x8, "cutoff scale" )
 		.Float( 0x24, "low frequency vibrate frequency" )
@@ -118,7 +118,7 @@ public static partial class TagLayouts
 		.Float( 0x5C, "camera shaking wobble period" )
 		.Float( 0x60, "camera shaking wobble weight" ), 0x124, instant: false ), 0x160 );
 
-	static readonly TagStruct CollisionMaterial = new TagStruct( "collision material", 0x48 )
+	static TagStruct CollisionMaterial => field ??= new TagStruct( "collision material", 0x48 )
 		.String( 0x0, "name" )
 		.Flags32( 0x20, "flags", ["head"] )
 		.Enum( 0x24, "material type", MaterialTypeNames )
@@ -126,10 +126,10 @@ public static partial class TagLayouts
 		.Float( 0x2C, "shield damage multiplier" )
 		.Float( 0x3C, "body damage multiplier" );
 
-	static readonly TagStruct CollisionPermutation = new TagStruct( "collision permutation", 0x20 )
+	static TagStruct CollisionPermutation => field ??= new TagStruct( "collision permutation", 0x20 )
 		.String( 0x0, "name" );
 
-	static readonly TagStruct CollisionRegion = new TagStruct( "collision region", 0x54 )
+	static TagStruct CollisionRegion => field ??= new TagStruct( "collision region", 0x54 )
 		.String( 0x0, "name" )
 		.Flags32( 0x20, "flags", ["lives until object dies", "forces object to die", "dies when object dies", "dies when object is damaged", "disappears when shield is off", "inhibits melee attack", "inhibits weapon attack", "inhibits walking", "forces drop weapon", "causes head maimed scream"] )
 		.Float( 0x28, "damage threshold" )
@@ -139,9 +139,9 @@ public static partial class TagLayouts
 	/// <summary>
 	/// Collision modifiers have no fields in any tag definition (and no stock tag uses them).
 	/// </summary>
-	static readonly TagStruct CollisionModifier = new TagStruct( "collision modifier", 0x34 );
+	static TagStruct CollisionModifier => field ??= new TagStruct( "collision modifier", 0x34 );
 
-	static readonly TagStruct PathfindingSphere = new TagStruct( "collision pathfinding sphere", 0x20 )
+	static TagStruct PathfindingSphere => field ??= new TagStruct( "collision pathfinding sphere", 0x20 )
 		.Index( 0x0, "node" )
 		.Point3( 0x10, "center" )
 		.Float( 0x1C, "radius" );
@@ -155,7 +155,7 @@ public static partial class TagLayouts
 	/// damage part (gut 0, chest, head, left arm, hand, leg, foot, right arm, hand, leg, foot) is what
 	/// a hit on the node counts as, worked out when the map was built.
 	/// </summary>
-	static readonly TagStruct CollisionNode = new TagStruct( "collision node", 0x40 ) { Extra = WriteNodeBsps }
+	static TagStruct CollisionNode => field ??= new TagStruct( "collision node", 0x40 ) { Extra = WriteNodeBsps }
 		.String( 0x0, "name" )
 		.Index( 0x20, "region" )
 		.Index( 0x22, "parent node" )
@@ -214,7 +214,7 @@ public static partial class TagLayouts
 	/// are left out). The shield recharge rate at 0x1C0 is per tick, worked out from the recharge
 	/// time when the map is built.
 	/// </summary>
-	public static readonly TagStruct CollisionModel = new TagStruct( "collision model", 0x298 )
+	public static TagStruct CollisionModel => field ??= new TagStruct( "collision model", 0x298 )
 		.Flags32( 0x0, "flags", ["takes shield damage for children", "takes body damage for children", "always shields friendly damage", "passes area damage to children", "parent never takes body damage for us", "only damaged by explosives", "only damaged while occupied"] )
 		.Index( 0x4, "indirect damage material" )
 		.Float( 0x8, "maximum body vitality" )

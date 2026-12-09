@@ -14,7 +14,7 @@ public static partial class TagLayouts
 	/// shield, recharge, the friend ones, infection forms, an unused row, rate of fire ... major
 	/// upgrade 2, four unused rows), written as <c>Values: [[easy, normal, hard, impossible], ...]</c>.
 	/// </summary>
-	static TagStruct GlobalsDifficulty() => new( "globals difficulty", 0x284 ) { Extra = WriteDifficultyValues };
+	static TagStruct GlobalsDifficulty => field ??= new( "globals difficulty", 0x284 ) { Extra = WriteDifficultyValues };
 
 	static void WriteDifficultyValues( Utf8JsonWriter json, LayoutJsonWriter writer, uint address )
 	{

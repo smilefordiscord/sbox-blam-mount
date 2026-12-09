@@ -13,10 +13,8 @@ namespace Blam.Halo1.TagData;
 /// objects (TagLayouts.Objects.cs), devices (TagLayouts.Devices.cs), damage (TagLayouts.Damage.cs),
 /// the HUD and bitmaps (TagLayouts.Hud.cs), AI actors (TagLayouts.Ai.cs), shaders
 /// (TagLayouts.Shaders.cs), and effects, sounds,
-/// globals, scenarios and the rest (TagLayouts.Other.cs). Static fields of a partial class
-/// initialize in an order that depends on the files, so a layout only uses layouts from its own
-/// file, and option names shared between files live in <see cref="Options"/>, which initializes
-/// on first use.
+/// globals, scenarios and the rest (TagLayouts.Other.cs). Every layout and option list is a
+/// property built on first use, so layouts can use each other whatever file or order they're in.
 /// </remarks>
 public static partial class TagLayouts
 {
@@ -79,22 +77,22 @@ public static partial class TagLayouts
 	/// </summary>
 	public static class Options
 	{
-		public static readonly string[] Noise = ["silent", "medium", "loud", "shout", "quiet"];
+		public static string[] Noise => field ??= ["silent", "medium", "loud", "shout", "quiet"];
 
-		public static readonly string[] FunctionType = ["linear", "early", "very early", "late", "very late", "cosine"];
+		public static string[] FunctionType => field ??= ["linear", "early", "very early", "late", "very late", "cosine"];
 
-		public static readonly string[] WaveFunction =
+		public static string[] WaveFunction => field ??= 
 		[
 			"one", "zero", "cosine", "cosine variable period", "diagonal wave", "diagonal wave variable period",
 			"slide", "slide variable period", "noise", "jitter", "wander", "spark",
 		];
 
-		public static readonly string[] GrenadeType = ["human fragmentation", "covenant plasma", "grenade type 2", "grenade type 3"];
+		public static string[] GrenadeType => field ??= ["human fragmentation", "covenant plasma", "grenade type 2", "grenade type 3"];
 
 		/// <summary>
 		/// What a unit counts as for Anniversary's scoring (units and actor variants).
 		/// </summary>
-		public static readonly string[] MetagameType =
+		public static string[] MetagameType => field ??= 
 		[
 			"brute", "grunt", "jackal", "skirmisher", "marine", "spartan", "bugger", "hunter", "flood infection",
 			"flood carrier", "flood combat", "flood pure", "sentinel", "elite", "engineer", "mule", "turret", "mongoose",
@@ -103,7 +101,7 @@ public static partial class TagLayouts
 			"mantis", "wasp", "phaeton", "bishop", "knight", "pawn",
 		];
 
-		public static readonly string[] MetagameClass = ["infantry", "leader", "hero", "specialist", "light vehicle", "heavy vehicle", "giant vehicle", "standard vehicle"];
+		public static string[] MetagameClass => field ??= ["infantry", "leader", "hero", "specialist", "light vehicle", "heavy vehicle", "giant vehicle", "standard vehicle"];
 
 		/// <summary>
 		/// Material types (<see cref="MaterialTypes"/>), with spaces as the tag editor shows them:
@@ -111,9 +109,9 @@ public static partial class TagLayouts
 		/// (projectile material responses, footsteps, globals materials) and of a damage effect's
 		/// modifiers.
 		/// </summary>
-		public static readonly string[] MaterialTypeNames = MaterialTypes.Names.Select( x => x.Replace( '_', ' ' ) ).ToArray();
+		public static string[] MaterialTypeNames => field ??= MaterialTypes.Names.Select( x => x.Replace( '_', ' ' ) ).ToArray();
 
-		public static readonly string[] Team =
+		public static string[] Team => field ??= 
 		[
 			"none", "player", "human", "covenant", "flood", "sentinel", "unused6", "unused7", "unused8", "unused9",
 		];
@@ -121,7 +119,7 @@ public static partial class TagLayouts
 		/// <summary>
 		/// Which multiplayer game types a spawn point or item spawn is for.
 		/// </summary>
-		public static readonly string[] GameType =
+		public static string[] GameType => field ??= 
 		[
 			"none", "ctf", "slayer", "oddball", "king of the hill", "race", "terminator", "stub",
 			"ignored1", "ignored2", "ignored3", "ignored4", "all games", "all except ctf", "all except race and ctf",
