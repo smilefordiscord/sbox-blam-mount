@@ -362,7 +362,8 @@ public sealed class FirstPersonPose {
 
 		// Local transforms come from the animated world pose, which carries the renderer's largest scale on all axes.
 		// The first person spread scales the renderer unevenly, so the root uses that same even scale.
-		var rendererTransform = _renderer.WorldTransform;
+		// The animated pose was computed where the scene model was, a frame behind the view model placed at this frame's camera, so the root comes from the scene model; the object's own transform put the camera's move into the root bone and camera_control, which stuttered the weapon and the view.
+		var rendererTransform = _renderer.SceneModel.IsValid() ? _renderer.SceneModel.Transform : _renderer.WorldTransform;
 		var scale = rendererTransform.Scale;
 		var root = rendererTransform.WithScale( MathF.Max( scale.x, MathF.Max( scale.y, scale.z ) ) );
 		for ( var i = 0; i < _bones.Count; i++ ) {

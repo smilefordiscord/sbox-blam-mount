@@ -96,7 +96,10 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		base.OnUpdate();
 		TickCombat();
 		if ( GetComponent<BoxCollider>( true ) is { } box ) box.Enabled = IsDropped;
-		if ( !IsProxy && IsActive ) ZoomSounds();
+		if ( !IsProxy && IsActive && Owner is not null ) {
+			Halo2.UI.Halo2WeaponHud.Ensure( Scene );
+			ZoomSounds();
+		}
 		// The dropped model can be made after the weapon was already picked up, which Sandbox's dropped state change never hides.
 		if ( DroppedGameObject.IsValid() ) DroppedGameObject.Enabled = IsDropped;
 		PoseBody();
@@ -339,6 +342,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	public Vector2 Throttle => IsProxy ? Vector2.Zero : new Vector2( Input.AnalogMove.x, Input.AnalogMove.y );
 	public bool Simulated => !IsProxy;
 	public int ZoomLevel => Shown.ZoomLevel;
+	public int SelectedGrenade => _state.SelectedGrenade;
 	public bool WantsFire => (Shown.Buttons & CombatButtons.Fire) != 0;
 	public bool WantsGrenade => (Shown.Buttons & CombatButtons.Grenade) != 0;
 	public WeaponTag CurrentTag => Tag;
@@ -658,8 +662,9 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	void ICombatEvents.Swap() { }
 	void ICombatEvents.DualPickup() { }
 
-	// HUD: Halo 2's own HUD isn't drawn yet, so a plain reticle opens with the spread.
+	// Halo 2's own crosshairs draw instead (Halo2WeaponHud); this plain one only stands in when the mount's HUD data can't be read.
 	public override void DrawCrosshair( Painter painter, Vector2 center ) {
+		if ( Halo2.UI.Halo2WeaponHud.DrawsCrosshair ) return;
 		if ( _state.ZoomLevel >= 0 && (Tag?.MagnificationLevels ?? 0) > 0 ) return;
 		using var scope = painter.Scope();
 		painter.BlendMode = BlendMode.Lighten;
