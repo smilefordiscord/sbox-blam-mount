@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Blam.Halo3.TagData;
 
 namespace Blam.Halo3.Tags;
 
@@ -112,23 +113,29 @@ public sealed class ObjectTag
 	{
 		Tag = tag;
 		var data = tag.Data;
-		Type = (ObjectType)data.I16( 0 );
-		Flags = data.U16( 2 );
-		BoundingRadius = data.F32( 4 );
-		BoundingOffset = data.Vec3( 8 );
-		DefaultVariant = data.StringId( 0x30 );
-		Model = data.Reference( 0x34 ) is { } model && model.Class == ObjectModel.Class ? model : null;
+		var l = TagLayouts.ObjectDefinition;
+		Type = (ObjectType)data.I16( l.Offset( "object type" ) );
+		Flags = data.U16( l.Offset( "flags" ) );
+		BoundingRadius = data.F32( l.Offset( "bounding radius" ) );
+		BoundingOffset = data.Vec3( l.Offset( "bounding offset" ) );
+		DefaultVariant = data.StringId( l.Offset( "default model variant" ) );
+		Model = data.Reference( l.Offset( "model" ) ) is { } model && model.Class == ObjectModel.Class ? model : null;
 
-		ChangeColors = data.Block( 0xD4, 0x18 )
-			.Select( c => (IReadOnlyList<ChangeColorPermutation>)c.Block( 0, 0x20 ).Select( p => new ChangeColorPermutation( p.F32( 0 ), p.Vec3( 4 ), p.Vec3( 0x10 ), p.StringId( 0x1C ) ) ).ToList() )
+		var c = l.Element( "change colors" );
+		var p = c.Element( "initial permutations" );
+		ChangeColors = data.Block( l.Offset( "change colors" ), c.Size )
+			.Select( e => (IReadOnlyList<ChangeColorPermutation>)e.Block( c.Offset( "initial permutations" ), p.Size )
+				.Select( x => new ChangeColorPermutation( x.F32( p.Offset( "weight" ) ), x.Vec3( p.Offset( "color lower bound" ) ), x.Vec3( p.Offset( "color upper bound" ) ), x.StringId( p.Offset( "variant name" ) ) ) ).ToList() )
 			.ToList();
 
-		var multiplayer = data.Block( 0xE0, 0xC4 );
+		var m = l.Element( "multiplayer object" );
+		var multiplayer = data.Block( l.Offset( "multiplayer object" ), m.Size );
 		if ( multiplayer.Count > 0 )
 		{
 			var e = multiplayer[0];
-			Multiplayer = new MultiplayerObject( (GameEngines)e.U16( 0 ), (MultiplayerObjectType)e.U8( 2 ), e.U8( 3 ), e.U16( 4 ), e.U8( 6 ), e.U8( 7 ),
-				e.I16( 8 ), e.I16( 0xA ), e.Vec4( 0xC ), e.Reference( 0x30 ) );
+			Multiplayer = new MultiplayerObject( (GameEngines)e.U16( m.Offset( "game engine flags" ) ), (MultiplayerObjectType)e.U8( m.Offset( "type" ) ), e.U8( m.Offset( "teleporter passability" ) ),
+				e.U16( m.Offset( "flags" ) ), e.U8( m.Offset( "boundary shape" ) ), e.U8( m.Offset( "spawn timer type" ) ), e.I16( m.Offset( "default spawn time" ) ),
+				e.I16( m.Offset( "default abandonment time" ) ), e.Vec4( m.Offset( "boundary width radius" ) ), e.Reference( m.Offset( "spawned object" ) ) );
 		}
 	}
 

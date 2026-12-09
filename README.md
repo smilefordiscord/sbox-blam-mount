@@ -41,6 +41,7 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
   - **Models & Objects**: skinned models, animations, variants, attachments, change colours, scenery, vehicles, weapons, equipment, machines, bipeds, crates, and multiplayer items.
   - **Effects & Audio**: particles, particle systems, distortion, lens flares, light volumes, effect lights, all sound tags, looping sounds, and level ambience.
   - **Level scripts**: multiplayer maps run their own HaloScript, translated to C# and compiled at map load, on a clock shared by every machine in a networked session (campaign scripts are not supported yet).
+  - **Tag data**: weapons, projectiles, damage effects, equipment, bipeds, and weapon/unit HUDs (chud) as JSON (`game.json`, `hud.json`, `tags/<tag path>.<class>.json`) in the same shape as the other games' documents.
 
 </details>
 

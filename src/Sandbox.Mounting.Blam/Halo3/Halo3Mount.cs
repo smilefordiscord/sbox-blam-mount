@@ -40,6 +40,7 @@ public sealed class Halo3Mount : MccMount
 		var registered = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		var models = new Halo3Models();
 		var animationData = new Halo3AnimationData();
+		var tagData = new TagDataResources();
 		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Order() )
 		{
 			try
@@ -51,6 +52,7 @@ public sealed class Halo3Mount : MccMount
 				Halo3Textures.Register( context, cache, registered );
 				models.Find( cache );
 				animationData.Collect( cache );
+				tagData.Collect( cache );
 				Halo3Sounds.Register( context, cache, registered );
 				Halo3Surfaces.Register( context, cache, registered );
 				Halo3Effects.Register( context, cache, registered ); // h3-effects
@@ -65,6 +67,7 @@ public sealed class Halo3Mount : MccMount
 
 		models.Register( context );
 		animationData.Register( context );
+		tagData.Register( context );
 		ShowInSpawnMenus( models.Paths );
 		HideSkyScenes();
 		IsMounted = true;
