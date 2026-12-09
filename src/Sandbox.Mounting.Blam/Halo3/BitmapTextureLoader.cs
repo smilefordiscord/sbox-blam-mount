@@ -19,13 +19,9 @@ sealed class BitmapTextureLoader( string mapPath, uint tagId, int index, BitmapT
 	{
 		try
 		{
-			var pixels = Host.Read( () =>
-			{
-				var cache = Host.GetCache( mapPath );
-				var tag = cache.GetTag( tagId ) ?? throw new InvalidDataException( $"No tag 0x{tagId:X8} in {cache.Name}" );
-				return BitmapPixels.Read( new BitmapTag( tag ).Images[index] );
-			} );
-			return Create( pixels, kind, slice, Path );
+			var cache = Host.GetCache( mapPath );
+			var tag = cache.GetTag( tagId ) ?? throw new InvalidDataException( $"No tag 0x{tagId:X8} in {cache.Name}" );
+			return Create( BitmapPixels.Read( new BitmapTag( tag ).Images[index] ), kind, slice, Path );
 		}
 		catch ( Exception e )
 		{
@@ -44,33 +40,6 @@ sealed class BitmapTextureLoader( string mapPath, uint tagId, int index, BitmapT
 			(BitmapType.Texture3D, _) => BitmapUpload.Volume( pixels ),
 			_ => BitmapUpload.Texture2D( pixels, 0 ),
 		};
-		return Create( upload, name );
-	}
-
-	static Texture Create( BitmapUploadData upload, string name )
-	{
-		var format = upload.Format switch
-		{
-			UploadFormat.Dxt1 => ImageFormat.DXT1,
-			UploadFormat.Dxt3 => ImageFormat.DXT3,
-			UploadFormat.Dxt5 => ImageFormat.DXT5,
-			UploadFormat.Ati1n => ImageFormat.ATI1N,
-			UploadFormat.Ati2n => ImageFormat.ATI2N,
-			UploadFormat.Rgba16F => ImageFormat.RGBA16161616F,
-			UploadFormat.Ia88 => ImageFormat.IA88,
-			_ => ImageFormat.RGBA8888,
-		};
-
-		return upload.Shape switch
-		{
-			UploadShape.Array => Texture.CreateArray( upload.Width, upload.Height, upload.Layers, format )
-				.WithName( name ).WithData( upload.Data ).WithMips( upload.LevelCount ).WithStaticUsage().Finish(),
-			UploadShape.Cube => Texture.CreateCube( upload.Width, upload.Height, format )
-				.WithName( name ).WithData( upload.Data ).WithMips( upload.LevelCount ).WithStaticUsage().Finish(),
-			UploadShape.Volume => Texture.CreateVolume( upload.Width, upload.Height, upload.Layers, format )
-				.WithName( name ).WithData( upload.Data ).WithMips( upload.LevelCount ).WithStaticUsage().Finish(),
-			_ => Texture.Create( upload.Width, upload.Height, format )
-				.WithName( name ).WithData( upload.Data ).WithMips( upload.LevelCount ).WithStaticUsage().Finish(),
-		};
+		return TextureUploads.Create( upload, name );
 	}
 }

@@ -546,7 +546,7 @@ sealed class Weather
 					return; // Rain draws streaks (not done yet).
 
 				var vertices = _vertices ??= new Vertex[MaxParticles * 4];
-				var indices = _indices ??= MakeIndices();
+				var indices = _indices ??= QuadIndices.Make( MaxParticles );
 				var count = 0;
 				for ( var i = 0; i < _count; i++ )
 				{
@@ -622,21 +622,4 @@ sealed class Weather
 	[ThreadStatic] static ushort[] _indices;
 
 	static readonly Vector2[] Corners = [new( 0, 0 ), new( 1, 0 ), new( 1, 1 ), new( 0, 1 )];
-
-	static ushort[] MakeIndices()
-	{
-		var indices = new ushort[MaxParticles * 6];
-		for ( var i = 0; i < MaxParticles; i++ )
-		{
-			var v = (ushort)(i * 4);
-			indices[i * 6] = v;
-			indices[i * 6 + 1] = (ushort)(v + 1);
-			indices[i * 6 + 2] = (ushort)(v + 2);
-			indices[i * 6 + 3] = v;
-			indices[i * 6 + 4] = (ushort)(v + 2);
-			indices[i * 6 + 5] = (ushort)(v + 3);
-		}
-
-		return indices;
-	}
 }

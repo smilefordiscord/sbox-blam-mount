@@ -115,7 +115,7 @@ public sealed record BitmapSprite( int BitmapIndex, float Left, float Right, flo
 {
 	// The sprite's rectangle in pixels of its full size page, at least one pixel.
 	public (int X, int Y, int Width, int Height) GetPixelRect( BitmapData page ) =>
-		Halo1.SpriteCrop.PixelRect( Left, Right, Top, Bottom, page.Width, page.Height );
+		RgbaPixels.PixelRect( Left, Right, Top, Bottom, page.Width, page.Height );
 }
 
 /// <summary>

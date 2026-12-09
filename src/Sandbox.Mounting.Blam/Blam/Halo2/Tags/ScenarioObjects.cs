@@ -85,7 +85,7 @@ public sealed record ObjectPlacement( string Kind, TagEntry Object, Vector3 Posi
 	/// A number in [0, 1) that's the same every time for this placement, for the choices Halo makes at
 	/// random when it creates an object (permutations); <paramref name="salt"/> tells several apart.
 	/// </summary>
-	public float Random( int salt ) => Blam.Halo1.StableRandom.At( Position, 0x4832 + salt );
+	public float Random( int salt ) => StableRandom.At( Position, 0x4832 + salt );
 }
 
 /// <summary>
@@ -129,7 +129,7 @@ public sealed record NetgameEquipment( int Flags, IReadOnlyList<int> GameTypes, 
 		if ( !ItemCollectionTag.IsCollection( Collection ) || Collection.Address == 0 )
 			return null;
 
-		var entry = new ItemCollectionTag( Collection ).Pick( Blam.Halo1.StableRandom.At( Position ) );
+		var entry = new ItemCollectionTag( Collection ).Pick( StableRandom.At( Position ) );
 		if ( entry?.Object is null || entry.Object.Address == 0 )
 			return null;
 

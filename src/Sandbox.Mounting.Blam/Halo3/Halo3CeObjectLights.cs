@@ -9,12 +9,6 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Lights the Halo CE models a game puts on a Halo 3 map (Sandbox's CE weapons and their view models) from that map: the lightmap under the CE object's bounding sphere as MCC samples it for an object without a baked probe (else the sky model's lighting), turned into halo1_model's ambient, main and bounce lights, eased as Halo CE eases a moving object's light.
 sealed class Halo3CeObjectLights
 {
-	const string AmbientAttribute = "HaloObjectAmbient";
-	const string Light0Attribute = "HaloObjectLight0";
-	const string ToLight0Attribute = "HaloObjectToLight0";
-	const string Light1Attribute = "HaloObjectLight1";
-	const string ToLight1Attribute = "HaloObjectToLight1";
-	const string ReflectionAttribute = "HaloObjectReflection";
 	const string ScaleAttribute = "HaloObjectLightScale";
 
 	// World units an object moves before it's sampled again, and past which in one frame it has jumped and takes its new light at once.
@@ -98,7 +92,7 @@ sealed class Halo3CeObjectLights
 			_lit.Remove( renderer );
 			if ( renderer.IsValid() )
 			{
-				renderer.Attributes.Set( AmbientAttribute, Vector4.Zero );
+				CeModelLighting.Release( renderer.Attributes );
 				renderer.Attributes.Set( ScaleAttribute, 1f );
 			}
 		}
@@ -150,16 +144,9 @@ sealed class Halo3CeObjectLights
 		if ( lit.Applied is { } applied && CeLighting.Difference( applied, lit.Light ) < 1e-5f && MathF.Abs( lit.AppliedScale - lit.Scale ) < 1e-5f )
 			return;
 
-		var light = lit.Light;
-		var attributes = renderer.Attributes;
-		attributes.Set( AmbientAttribute, new Vector4( (Vector3)light.Ambient, 1 ) );
-		attributes.Set( Light0Attribute, (Vector3)light.Light0 );
-		attributes.Set( ToLight0Attribute, (Vector3)light.ToLight0 );
-		attributes.Set( Light1Attribute, (Vector3)light.Light1 );
-		attributes.Set( ToLight1Attribute, (Vector3)light.ToLight1 );
-		attributes.Set( ReflectionAttribute, (Vector3)light.Reflection );
-		attributes.Set( ScaleAttribute, lit.Scale );
-		lit.Applied = light;
+		CeModelLighting.Apply( renderer.Attributes, lit.Light );
+		renderer.Attributes.Set( ScaleAttribute, lit.Scale );
+		lit.Applied = lit.Light;
 		lit.AppliedScale = lit.Scale;
 	}
 
@@ -187,12 +174,7 @@ sealed class Halo3CeObjectLights
 		var light0 = System.Numerics.Vector3.Max( Gamma( main / peak ) - ambient, System.Numerics.Vector3.Zero );
 		var light1 = System.Numerics.Vector3.Max( Gamma( bounce / peak ) - ambient, System.Numerics.Vector3.Zero );
 
-		// Halo CE's reflection tint for the ground light C that gives this ambient and main light (0.4 C + 0.03 and C), the ground's colour taken as white (as Halo2.MovingObjectLights does).
-		var ground = Saturate( (ambient + light0 - new System.Numerics.Vector3( 0.03f )) / 1.4f );
-		var luminance = System.Numerics.Vector3.Dot( ground, new System.Numerics.Vector3( 0.299f, 0.587f, 0.114f ) );
-		var reflection = Saturate( 2 * ground + new System.Numerics.Vector3( 0.25f ) ) * Math.Clamp( 1.5f * luminance + 0.25f, 0, 1 );
-
-		return (new CeLight( ambient, light0, d, light1, -d, reflection ), peak);
+		return (new CeLight( ambient, light0, d, light1, -d, CeModelLighting.GroundReflection( ambient, light0 ) ), peak);
 	}
 
 	static float Max( System.Numerics.Vector3 v ) => MathF.Max( v.X, MathF.Max( v.Y, v.Z ) );
@@ -206,5 +188,4 @@ sealed class Halo3CeObjectLights
 		return c <= 0.0031308f ? c * 12.92f : 1.055f * MathF.Pow( c, 1 / 2.4f ) - 0.055f;
 	}
 
-	static System.Numerics.Vector3 Saturate( System.Numerics.Vector3 v ) => System.Numerics.Vector3.Clamp( v, System.Numerics.Vector3.Zero, System.Numerics.Vector3.One );
 }

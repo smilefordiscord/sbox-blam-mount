@@ -7,17 +7,10 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// Builds a scene for a Halo 2 map: every structure BSP as a static model with Halo's collision (surfaces named
 /// after Halo 2's materials) and its open water, and a spawn point at each player starting location.
 /// </summary>
-sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
+sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>( mapPath, MccMaps.Halo2 )
 {
-	// See Halo2Loader.
-	new Halo2Mount Host => Halo2Mount.Current;
-
 	// The level's structure, which particles trace against.
 	public const string LevelTag = "halo2_level";
-
-	// Models built in code only exist while something holds on to them.
-	readonly List<Model> _models = new();
-
 
 	/// <summary>
 	/// The open water (oceans), reflecting a cube rendered once from just above the water at the level's centre
@@ -25,7 +18,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	/// </summary>
 	void AddOpenWater( string name, Model openWater, WaterDefinition water, BBox levelBounds )
 	{
-		_models.Add( openWater );
+		Models.Add( openWater );
 		var go = new GameObject( true, $"{name} open water" );
 		go.AddComponent<ModelRenderer>().Model = openWater;
 		go.Tags.Add( SceneUpkeep.WaterTag );
@@ -44,7 +37,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 
 		if ( DecalModels.BuildDecals( modelName, bsp, scenario.DecalPalette, decorators ) is { } decals )
 		{
-			_models.Add( decals );
+			Models.Add( decals );
 			var go = new GameObject( true, $"{name} decals" );
 			go.AddComponent<ModelRenderer>().Model = decals;
 			go.Tags.Add( SceneUpkeep.DecalTag );
@@ -57,7 +50,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 		var parent = new GameObject( true, $"{name} decorators" );
 		foreach ( var model in models )
 		{
-			_models.Add( model );
+			Models.Add( model );
 			var go = new GameObject( parent, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) );
 			go.AddComponent<ModelRenderer>().Model = model;
 		}
@@ -113,21 +106,14 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	const float ReflectionHeight = 3;
 
 	// The level's visibility map, built once per version of the map file (see SourceVisibility).
-	string BuildVisibility( CacheFile cache, List<(int Index, StructureBspTag Bsp)> bsps )
-	{
-		var file = new FileInfo( cache.FilePath );
-		var identity = $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{string.Join( ',', bsps.Select( b => b.Index ) )}";
-		return SourceVisibility.Package( $"halo2_{cache.Name.ToLowerInvariant()}", identity,
-			() => (global::Blam.Halo2.WorldVisibility.Build( bsps.Select( b => b.Bsp ).ToList(), Halo2Mount.WorldScale, out var stats ), stats), Host.Logger );
-	}
-
-	public override string Title => MccMaps.Halo2.Title( mapPath );
-
-	protected override Texture GetThumbnail() => MccMaps.Halo2.Picture( mapPath );
+	string BuildVisibility( CacheFile cache, List<(int Index, StructureBspTag Bsp)> bsps ) =>
+		PackageVisibility( $"halo2_{cache.Name.ToLowerInvariant()}", bsps.Select( b => b.Index ),
+			() => (global::Blam.Halo2.WorldVisibility.Build( bsps.Select( b => b.Bsp ).ToList(), Halo2Mount.WorldScale, out var stats ), stats) );
 
 	protected override void BuildScene()
 	{
-		var cache = Host.GetCache( mapPath );
+		KeepModels();
+		var cache = Host.GetCache( MapPath );
 		var scenario = new ScenarioTag( cache.Scenario );
 		var globals = cache.Globals is null ? null : new GlobalsTag( cache.Globals );
 		var decoratorSets = scenario.DecoratorPalette.Select( t => t is null || t.Class != DecoratorSetTag.Class ? null : new DecoratorSetTag( t ) ).ToList();
@@ -148,7 +134,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			// Transparent surfaces are objects of their own, so they sort with everything else (see BuildTransparent).
 			foreach ( var transparent in StructureBspModel.BuildTransparent( $"halo2/{name}.vmdl", bsp ) )
 			{
-				_models.Add( transparent );
+				Models.Add( transparent );
 				new GameObject( true, $"{System.IO.Path.GetFileName( name )} transparent" ).AddComponent<ModelRenderer>().Model = transparent;
 			}
 
@@ -159,14 +145,14 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			if ( StructureBspModel.BuildOpenWater( $"halo2/{name}.vmdl", bsp, SkyClearColor( scenario ) ) is { } openWater )
 				AddOpenWater( System.IO.Path.GetFileName( name ), openWater, bsp.WaterDefinitions[0], parts.Bounds );
 
-			_models.Add( parts.Collision );
+			Models.Add( parts.Collision );
 
 			var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
 			go.Tags.Add( LevelTag );
 			// The opaque level draws as aggregates, resident and culled per fragment on the GPU.
 			foreach ( var (model, fragments) in parts.Aggregates )
 			{
-				_models.Add( model );
+				Models.Add( model );
 				var aggregate = new GameObject( go, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) ).AddComponent<AggregateRenderer>();
 				aggregate.Model = model;
 				aggregate.Fragments = fragments;
@@ -176,52 +162,31 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			collider.Model = parts.Collision;
 			collider.Static = true;
 			if ( parts.OpenCollision is not null )
-				_models.Add( parts.OpenCollision );
+				Models.Add( parts.OpenCollision );
 			AcousticCollision.Add( go, parts.OpenCollision );
 
 			AddDecalsAndDecorators( System.IO.Path.GetFileName( name ), $"halo2/{name}.vmdl", bsp, scenario, decoratorSets );
 		}
 
-		try
-		{
-			SourceVisibility.AddMarker( visibility.GetAwaiter().GetResult() );
-		}
-		catch ( Exception e )
-		{
-			Host.Logger.Warning( e, $"{cache.Name}: no Source visibility: {e.Message}" );
-		}
+		AddVisibility( visibility, cache.Name );
 
 		// Objects, multiplayer spawns and flags, and the sky (Halo2/ScenarioObjectsBuilder.cs).
-		ScenarioObjectsBuilder.Build( Host, cache, scenario, _models );
+		ScenarioObjectsBuilder.Build( Host, cache, scenario, Models );
 
 		// The sky's suns' lens flares (Halo2/LensFlareModels.cs).
 		if ( LensFlareModels.AddSuns( $"halo2/{cache.Name}/sun_flares.vmdl", scenario ) is { } suns )
-			_models.Add( suns );
+			Models.Add( suns );
 
 		// Sound scenery, objects' looping sounds, cluster background sounds (Halo2/LevelSounds.cs).
 		LevelSounds.Build( Host, cache, scenario );
 
 		// The sky's and the open water's draw order, the water's reflection, the weather.
-		SceneUpkeep.Mark( mapPath );
+		SceneUpkeep.Mark( MapPath );
 		SceneUpkeep.Watch();
 		BuildFog( scenario );
 
-		foreach ( var start in scenario.PlayerStartingLocations )
-		{
-			var go = new GameObject( true, "player start" );
-			go.WorldPosition = (Vector3)start.Position * Halo2Mount.WorldScale;
-			go.WorldRotation = Rotation.FromYaw( start.Facing.RadianToDegree() );
-			go.AddComponent<SpawnPoint>();
-		}
-
-		// Map thumbnails look out from the first player start at eye height (as in the Halo CE mount).
+		LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
 		if ( scenario.PlayerStartingLocations.Count > 0 )
-		{
-			var start = scenario.PlayerStartingLocations[0];
-			var go = new GameObject( true, "map preview" );
-			go.WorldPosition = (Vector3)start.Position * Halo2Mount.WorldScale + Vector3.Up * 64;
-			go.WorldRotation = Rotation.From( 10, start.Facing.RadianToDegree(), 0 );
-			go.Tags.Add( "map_preview" );
-		}
+			LevelStarts.AddMapPreview( scenario.PlayerStartingLocations[0].Position, scenario.PlayerStartingLocations[0].Facing );
 	}
 }

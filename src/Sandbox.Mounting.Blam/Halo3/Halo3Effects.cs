@@ -90,19 +90,7 @@ sealed class Halo3EffectPrefabLoader( string mapPath, uint effectTagId, bool loo
 {
 	PrefabFile _prefab;
 
-	protected override Task<object> LoadAsync()
-	{
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected override object Load()
 	{

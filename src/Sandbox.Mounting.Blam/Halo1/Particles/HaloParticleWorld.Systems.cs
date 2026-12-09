@@ -13,7 +13,7 @@ sealed partial class HaloParticleWorld
 		// The object carrying it (an attachment's), or null for one an effect made.
 		public GameObject Object;
 		public GameObject Controls;
-		public Carrier Carrier;
+		public EffectCarrier Carrier;
 		public bool FirstPerson;
 
 		public bool Active;
@@ -111,7 +111,7 @@ sealed partial class HaloParticleWorld
 		{
 			var type = system.Types[t] = new TypeInstance();
 			var state = definition.Types[t].Type.States[0];
-			type.TimeLeft = type.Length = Range( state.Duration.X, state.Duration.Y );
+			type.TimeLeft = type.Length = _random.Range( state.Duration.X, state.Duration.Y );
 		}
 
 		_systems.Add( system );
@@ -126,14 +126,14 @@ sealed partial class HaloParticleWorld
 	{
 		var controls = FindControls( root );
 		var (a, _, color) = ReadControls( controls );
-		var carrier = Carrier.For( root );
+		var carrier = CarrierFor( root );
 		carrier.Measure( _now );
 		var (group, _) = GroupsFor( root );
 
 		var system = StartSystem( definition, root, root.WorldPosition / Units, carrier.Velocity, new Vector4( color, 1 ), a, group, lit: false );
 		if ( system is null )
 		{
-			_notEffects.Add( root );
+			_roots.NotAnEffect( root );
 			return;
 		}
 
@@ -210,14 +210,14 @@ sealed partial class HaloParticleWorld
 					if ( type.Transition < 0 )
 					{
 						NextTypeState( system, type, typeDefinition );
-						duration = Range( state.Transition.X, state.Transition.Y );
+						duration = _random.Range( state.Transition.X, state.Transition.Y );
 					}
 					else
 					{
 						type.State = type.Transition;
 						type.Transition = -1;
 						var next = typeDefinition.Type.States[type.State];
-						duration = Range( next.Duration.X, next.Duration.Y );
+						duration = _random.Range( next.Duration.X, next.Duration.Y );
 					}
 
 					type.Length = duration;
@@ -273,7 +273,7 @@ sealed partial class HaloParticleWorld
 				{
 					p.State = 0;
 					var first = states[0].State;
-					p.TimeLeft = p.Length = Range( first.Duration.X, first.Duration.Y );
+					p.TimeLeft = p.Length = _random.Range( first.Duration.X, first.Duration.Y );
 					p.Current = Randomize( states[0].State );
 				}
 
@@ -287,14 +287,14 @@ sealed partial class HaloParticleWorld
 					if ( p.Transition < 0 )
 					{
 						NextParticleState( p, typeDefinition );
-						duration = Range( state.Transition.X, state.Transition.Y );
+						duration = _random.Range( state.Transition.X, state.Transition.Y );
 					}
 					else
 					{
 						p.State = p.Transition;
 						p.Transition = -1;
 						var next = states[p.State].State;
-						duration = Range( next.Duration.X, next.Duration.Y );
+						duration = _random.Range( next.Duration.X, next.Duration.Y );
 					}
 
 					p.Length = duration;
@@ -394,17 +394,17 @@ sealed partial class HaloParticleWorld
 
 	StateValues Randomize( ParticleState state )
 	{
-		var t = Rand();
+		var t = _random.Next();
 		return new StateValues
 		{
-			AnimationRate = Range( state.AnimationRate.X, state.AnimationRate.Y ),
-			RotationRate = Range( state.RotationRate.X, state.RotationRate.Y ),
-			Scale = Range( state.Scale.X, state.Scale.Y ),
+			AnimationRate = _random.Range( state.AnimationRate.X, state.AnimationRate.Y ),
+			RotationRate = _random.Range( state.RotationRate.X, state.RotationRate.Y ),
+			Scale = _random.Range( state.Scale.X, state.Scale.Y ),
 			Color = new Vector4(
 				(state.Color2.X - state.Color1.X) * t + state.Color1.X,
 				(state.Color2.Y - state.Color1.Y) * t + state.Color1.Y,
 				(state.Color2.Z - state.Color1.Z) * t + state.Color1.Z,
-				Range( state.Color1.W, state.Color2.W ) ),
+				_random.Range( state.Color1.W, state.Color2.W ) ),
 		};
 	}
 
@@ -442,7 +442,7 @@ sealed partial class HaloParticleWorld
 
 			for ( var created = 0; particles.Count < target && created < MaxCreatedPerUpdate && _systemParticleCount < MaxSystemParticles; created++ )
 			{
-				var p = new SystemParticle { Rotation = Rand() * MathF.PI * 2 };
+				var p = new SystemParticle { Rotation = _random.Next() * MathF.PI * 2 };
 				switch ( creation )
 				{
 					case 1:
@@ -475,7 +475,7 @@ sealed partial class HaloParticleWorld
 		var z = Constant( type, 1 );
 		var intensity = Constant( type, 2 );
 
-		var offset = RandomDirection();
+		var offset = _random.Direction();
 		offset = new Vector3( offset.x * xy, offset.y * xy, offset.z * z );
 		p.Position = center + offset;
 		p.Axis = new Vector3( -offset.y, offset.x, 0 );
@@ -489,7 +489,7 @@ sealed partial class HaloParticleWorld
 		var spread = Constant( type, 1 );
 		var rotatesUp = Constant( type, 2 ) != 0;
 
-		p.Velocity = forward * ((1 - spread) * speed) + RandomDirection() * (speed * spread) + system.Velocity;
+		p.Velocity = forward * ((1 - spread) * speed) + _random.Direction() * (speed * spread) + system.Velocity;
 		p.Position = position;
 		p.Axis = rotatesUp ? p.Velocity.Cross( Vector3.Up ) : forward.Cross( p.Velocity );
 	}

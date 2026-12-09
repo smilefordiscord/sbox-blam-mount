@@ -1,4 +1,3 @@
-using System.Text;
 using Blam;
 using Blam.Halo1;
 using Blam.Halo1.TagData;
@@ -68,72 +67,49 @@ sealed class TagDataResources
 
 		foreach ( var tag in cache.Tags )
 		{
-			if ( TagExport.CanExport( tag ) )
-				_tags.Add( tag, tag.Id, cache.FilePath, multiplayer );
+			if ( !TagExport.CanExport( tag ) )
+				continue;
+
+			_tags.Add( tag, tag.Id, cache.FilePath, multiplayer );
 		}
 	}
 
 	public void Register( MountContext context )
 	{
-		context.Add( ResourceType.Text, "game.json", new MultiplayerJsonLoader( _multiplayerMaps.ToArray(), TagExport.Game ) );
-		context.Add( ResourceType.Text, "hud.json", new MultiplayerJsonLoader( _multiplayerMaps.ToArray(), TagExport.Hud ) );
+		var multiplayerMaps = _multiplayerMaps.ToArray();
+		context.Add( ResourceType.Text, "game.json", new JsonDocumentLoader<HaloCeMount>( host => TagExport.Game( OpenEach( host, multiplayerMaps ) ) ) );
+		context.Add( ResourceType.Text, "hud.json", new JsonDocumentLoader<HaloCeMount>( host => TagExport.Hud( OpenEach( host, multiplayerMaps ) ) ) );
 
 		foreach ( var (name, mapPath) in _maps )
-			context.Add( ResourceType.Text, $"maps/{name}.json", new MapJsonLoader( mapPath ) );
+			context.Add( ResourceType.Text, $"maps/{name}.json", new JsonDocumentLoader<HaloCeMount>( host => TagExport.Map( host.GetCache( mapPath ) ) ) );
 
 		foreach ( var (name, mapPath, bspCount, campaign) in _levels )
 		{
 			if ( campaign )
-				context.Add( ResourceType.Text, $"maps/{name}.campaign.json", new CampaignJsonLoader( mapPath ) );
+				context.Add( ResourceType.Text, $"maps/{name}.campaign.json", new JsonDocumentLoader<HaloCeMount>( host => TagExport.Campaign( host.GetCache( mapPath ) ) ) );
 			for ( var bsp = 0; bsp < bspCount; bsp++ )
-				context.Add( ResourceType.Text, $"maps/{name}.paths.{bsp}.json", new CampaignPathsJsonLoader( mapPath, bsp ) );
+			{
+				var index = bsp;
+				context.Add( ResourceType.Text, $"maps/{name}.paths.{bsp}.json", new JsonDocumentLoader<HaloCeMount>( host => TagExport.CampaignPaths( host.GetCache( mapPath ), index ) ) );
+			}
 		}
 
-		foreach ( var (path, mapPath, tagId) in _tags.Tags )
-			context.Add( ResourceType.Text, path, new TagJsonLoader( mapPath, tagId ) );
+		TagDocuments.Register<HaloCeMount>( context, _tags, ( host, mapPath, tagId ) =>
+		{
+			var cache = host.GetCache( mapPath );
+			return TagExport.Tag( cache, cache.GetTag( tagId ) );
+		} );
 
 		_animations.Register( context );
 	}
 
-	sealed class TagJsonLoader( string mapPath, uint tagId ) : HaloCeLoader
+	// Opens the multiplayer maps one at a time rather than through the mount's open caches, so they don't stay in memory; each is disposed as the enumeration moves on.
+	static IEnumerable<CacheFile> OpenEach( HaloCeMount host, string[] multiplayerMaps )
 	{
-		protected override object Load()
+		foreach ( var mapPath in multiplayerMaps )
 		{
-			var cache = Host.GetCache( mapPath );
-			return Encoding.UTF8.GetString( TagExport.Tag( cache, cache.GetTag( tagId ) ) );
-		}
-	}
-
-	sealed class MapJsonLoader( string mapPath ) : HaloCeLoader
-	{
-		protected override object Load() => Encoding.UTF8.GetString( TagExport.Map( Host.GetCache( mapPath ) ) );
-	}
-
-	sealed class CampaignJsonLoader( string mapPath ) : HaloCeLoader
-	{
-		protected override object Load() => Encoding.UTF8.GetString( TagExport.Campaign( Host.GetCache( mapPath ) ) );
-	}
-
-	sealed class CampaignPathsJsonLoader( string mapPath, int bsp ) : HaloCeLoader
-	{
-		protected override object Load() => Encoding.UTF8.GetString( TagExport.CampaignPaths( Host.GetCache( mapPath ), bsp ) );
-	}
-
-	/// <summary>
-	/// Opens the multiplayer maps one at a time rather than through the mount's open caches, so
-	/// they don't all stay in memory afterwards.
-	/// </summary>
-	sealed class MultiplayerJsonLoader( string[] multiplayerMaps, Func<IEnumerable<CacheFile>, byte[]> build ) : HaloCeLoader
-	{
-		protected override object Load() => Encoding.UTF8.GetString( build( Open() ) );
-
-		IEnumerable<CacheFile> Open()
-		{
-			foreach ( var mapPath in multiplayerMaps )
-			{
-				using var cache = CacheFile.Open( mapPath, Host.Bitmaps );
-				yield return cache;
-			}
+			using var cache = CacheFile.Open( mapPath, host.Bitmaps );
+			yield return cache;
 		}
 	}
 }

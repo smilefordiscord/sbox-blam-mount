@@ -19,7 +19,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 static class ObjectSelfOcclusion
 {
 	/// <summary>The shader drawing the depth alone, the colour blended away.</summary>
-	public const string PrepassShaderPath = "shaders/halo2_depth_prepass.shader";
+	public const string PrepassShaderPath = SharedShaders.DepthPrepass;
 
 	/// <summary>The resource name of a model's depth prepass.</summary>
 	public static string PrepassResourceName( string modelTagPath ) => $"{HaloCeMount.ResourcePath( modelTagPath )}__prepass";

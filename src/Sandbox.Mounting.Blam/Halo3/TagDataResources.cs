@@ -1,4 +1,3 @@
-using System.Text;
 using Blam;
 using Blam.Halo3;
 using Blam.Halo3.TagData;
@@ -27,27 +26,12 @@ sealed class TagDataResources
 		}
 	}
 
+	// game.json and hud.json come from the multiplayer maps, which the mount keeps open already.
 	public void Register( MountContext context )
 	{
-		context.Add( ResourceType.Text, "game.json", new GameJsonLoader( _multiplayerMaps.ToArray(), hud: false ) );
-		context.Add( ResourceType.Text, "hud.json", new GameJsonLoader( _multiplayerMaps.ToArray(), hud: true ) );
-
-		foreach ( var (path, mapPath, tagId) in _tags.Tags )
-			context.Add( ResourceType.Text, path, new TagJsonLoader( mapPath, tagId ) );
-	}
-
-	sealed class TagJsonLoader( string mapPath, uint tagId ) : Halo3Loader
-	{
-		protected override object Load() => Host.Read( () => Encoding.UTF8.GetString( TagExport.Tag( Host.GetCache( mapPath ).GetTag( tagId ) ) ) );
-	}
-
-	// game.json or hud.json, from the multiplayer maps (the mount keeps them open already).
-	sealed class GameJsonLoader( string[] multiplayerMaps, bool hud ) : Halo3Loader
-	{
-		protected override object Load() => Host.Read( () =>
-		{
-			var maps = multiplayerMaps.Select( Host.GetCache );
-			return Encoding.UTF8.GetString( hud ? TagExport.Hud( maps ) : TagExport.Game( maps ) );
-		} );
+		var multiplayerMaps = _multiplayerMaps.ToArray();
+		context.Add( ResourceType.Text, "game.json", new JsonDocumentLoader<Halo3Mount>( host => TagExport.Game( multiplayerMaps.Select( host.GetCache ) ) ) );
+		context.Add( ResourceType.Text, "hud.json", new JsonDocumentLoader<Halo3Mount>( host => TagExport.Hud( multiplayerMaps.Select( host.GetCache ) ) ) );
+		TagDocuments.Register<Halo3Mount>( context, _tags, ( host, mapPath, tagId ) => TagExport.Tag( host.GetCache( mapPath ).GetTag( tagId ) ) );
 	}
 }

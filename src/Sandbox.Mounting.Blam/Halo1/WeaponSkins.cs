@@ -233,18 +233,9 @@ sealed class WeaponSkins : IDisposable
 				throw new FileNotFoundException( $"{path}: mip {i} is in a .ubulk that isn't in the pak" );
 		}
 
-		// Smallest level first, as the texture builder takes them.
-		var output = new byte[levels.Sum( l => l.Length )];
-		var destination = 0;
-		for ( var level = levels.Count - 1; level >= 0; level-- )
-		{
-			levels[level].CopyTo( output, destination );
-			destination += levels[level].Length;
-		}
-
 		return Texture.Create( texture.Width, texture.Height, format.Value )
 			.WithName( $"mcc/{System.IO.Path.GetFileNameWithoutExtension( path )}" )
-			.WithData( output )
+			.WithData( global::Blam.TextureUpload.SmallestFirst( levels ) )
 			.WithMips( levels.Count )
 			.WithStaticUsage()
 			.Finish();

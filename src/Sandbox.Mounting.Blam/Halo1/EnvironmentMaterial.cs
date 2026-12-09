@@ -28,15 +28,15 @@ static class EnvironmentMaterial
 
 		// A detail map that isn't there must leave the color alone: grey for the double/biased
 		// functions, which treat 0.5 as neutral, and white for multiply.
-		var detailDefault = shader.DetailMapFunction == DetailMapFunction.Multiply ? MaterialTextures.White : MaterialTextures.Grey;
-		var microDefault = shader.MicroDetailMapFunction == DetailMapFunction.Multiply ? MaterialTextures.White : MaterialTextures.Grey;
+		var detailDefault = shader.DetailMapFunction == DetailMapFunction.Multiply ? SolidTextures.White : SolidTextures.Grey;
+		var microDefault = shader.MicroDetailMapFunction == DetailMapFunction.Multiply ? SolidTextures.White : SolidTextures.Grey;
 
-		SetTexture( host, material, "g_tBaseMap", shader.BaseMap, MaterialTextures.White );
+		SetTexture( host, material, "g_tBaseMap", shader.BaseMap, SolidTextures.White );
 		SetTexture( host, material, "g_tPrimaryDetailMap", shader.PrimaryDetailMap, detailDefault );
 		SetTexture( host, material, "g_tSecondaryDetailMap", shader.SecondaryDetailMap, detailDefault );
 		SetTexture( host, material, "g_tMicroDetailMap", shader.MicroDetailMap, microDefault );
-		SetTexture( host, material, "g_tBumpMap", shader.BumpMap, MaterialTextures.FlatNormal );
-		material.SetParam( "g_tLightmap", lightmap ?? MaterialTextures.White );
+		SetTexture( host, material, "g_tBumpMap", shader.BumpMap, SolidTextures.FlatNormal );
+		material.SetParam( "g_tLightmap", lightmap ?? SolidTextures.White );
 
 		material.SetParam( "g_flPrimaryDetailScale", shader.PrimaryDetailMapScale );
 		material.SetParam( "g_flSecondaryDetailScale", shader.SecondaryDetailMapScale );
@@ -71,7 +71,7 @@ static class EnvironmentMaterial
 	static void SetSelfIllumination( HaloCeMount host, Material material, ShaderEnvironmentTag shader )
 	{
 		var map = shader.HasSelfIllumination ? MaterialTextures.Load( host, material, shader.SelfIlluminationMap, 0 ) : null;
-		material.SetParam( "g_tSelfIllumMap", map ?? MaterialTextures.Transparent );
+		material.SetParam( "g_tSelfIllumMap", map ?? SolidTextures.Transparent );
 		material.SetParam( "g_flHasSelfIllum", map is null ? 0f : 1f );
 		material.SetParam( "g_flSelfIllumMapScale", shader.SelfIlluminationMapScale );
 		material.SetParam( "g_flSelfIllumUnfiltered", shader.SelfIlluminationUnfiltered ? 1f : 0f );

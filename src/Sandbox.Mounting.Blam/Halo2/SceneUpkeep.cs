@@ -54,7 +54,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 
 	// The marker object a map's scene carries, named MapPrefix and the map's name, since a game can load the map into a scene of its own.
 	public const string MapTag = "halo2_map";
-	const string MapPrefix = "halo2 map: ";
+	static readonly MapMarker Marker = new( MapTag, "halo2 map: " );
 
 	// How often (frames) a scene without its map's marker looks for one, as a game swaps maps in the same scene.
 	const int MapScanInterval = 30;
@@ -91,7 +91,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 
 	CommandList _bloom;
 	CommandList _sunGlare;
-	CameraComponent _bloomCamera;
+	readonly CameraLists _cameraLists = new();
 
 	Weather _weather;
 	PlanarFog _planarFog;
@@ -130,11 +130,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	const int PhantomMapInterval = 50;
 
 	// Leaves the map's marker in the scene being built.
-	public static void Mark( string mapPath )
-	{
-		var go = new GameObject( true, MapPrefix + System.IO.Path.GetFileNameWithoutExtension( mapPath ) );
-		go.Tags.Add( MapTag );
-	}
+	public static void Mark( string mapPath ) => Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( mapPath ) );
 
 	protected override void OnDisabled() => ClearPlanarFog();
 
@@ -151,19 +147,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_beforeTransparents = null;
 	}
 
-	void DetachCamera()
-	{
-		if ( _bloomCamera.IsValid() )
-		{
-			_bloomCamera.RemoveCommandList( _bloom, Stage.BeforePostProcess );
-			if ( _sunGlare is not null )
-				_bloomCamera.RemoveCommandList( _sunGlare, Stage.BeforePostProcess );
-			if ( _flareVisibility.Commands is { } flares )
-				_bloomCamera.RemoveCommandList( flares, Stage.AfterOpaque );
-		}
-
-		_bloomCamera = null;
-	}
+	void DetachCamera() => _cameraLists.Detach();
 
 	// Follows the map the scene shows: its marker's, else the scene's own (mount://halo2/maps/<map>.scene).
 	// When it changes, the weather, planar fog and sun glare are looked up again and the water's reflection is rendered again.
@@ -172,8 +156,8 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		if ( _mapMarker.IsValid() || (_frame > 1 && _frame % MapScanInterval != 0) )
 			return;
 
-		_mapMarker = MapMarker( Scene );
-		var map = _mapMarker is not null ? _mapMarker.Name[MapPrefix.Length..] : SourceMap( Scene );
+		_mapMarker = Marker.Find( Scene );
+		var map = _mapMarker is not null ? Marker.MapOf( _mapMarker ) : Marker.MapOf( Scene );
 		if ( string.Equals( map, _map, StringComparison.OrdinalIgnoreCase ) )
 			return;
 
@@ -191,19 +175,8 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_skyTranslucent = null;
 	}
 
-	static GameObject MapMarker( Scene scene ) =>
-		scene.FindAllWithTag( MapTag ).FirstOrDefault( g => g.Name.StartsWith( MapPrefix, StringComparison.Ordinal ) );
-
-	static string SourceMap( Scene scene )
-	{
-		var path = scene.Source?.ResourcePath;
-		return path is not null && path.Contains( "maps/", StringComparison.OrdinalIgnoreCase ) ? System.IO.Path.GetFileNameWithoutExtension( path ) : null;
-	}
-
-	/// <summary>
-	/// The map a scene shows: its marker's, else the scene's own; null for none.
-	/// </summary>
-	public static string MapOf( Scene scene ) => MapMarker( scene ) is { } marker ? marker.Name[MapPrefix.Length..] : SourceMap( scene );
+	// The map a scene shows: its marker's, else the scene's own; null for none.
+	public static string MapOf( Scene scene ) => Marker.MapOf( scene );
 
 	// Puts the map's planar fog (PlanarFog) on the scene's render attributes once, when the map's weather has been looked up.
 	void ApplyPlanarFog()
@@ -303,24 +276,23 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	/// </summary>
 	void KeepBloom( CameraComponent camera )
 	{
-		if ( camera == _bloomCamera )
+		if ( camera == _cameraLists.Camera )
 			return;
 
-		DetachCamera();
+		_cameraLists.Attach( camera );
 		_bloom ??= Bloom.Build();
 		if ( _bloom is not null )
-			camera.AddCommandList( _bloom, Stage.BeforePostProcess );
+			_cameraLists.Add( _bloom, Stage.BeforePostProcess );
 
 		// The lens flares' visibility, measured once the depth buffer holds the opaque things, before any flare draws.
 		if ( _flareVisibility.Commands is { } flares )
-			camera.AddCommandList( flares, Stage.AfterOpaque );
+			_cameraLists.Add( flares, Stage.AfterOpaque );
 
 		SceneWeather();
 		if ( _sunGlare is null && _glareSun is { } sun )
 			_sunGlare = SunGlare.Build( sun.Direction, sun.SkyFogDensity );
 		if ( _sunGlare is not null )
-			camera.AddCommandList( _sunGlare, Stage.BeforePostProcess, SunGlare.Order );
-		_bloomCamera = camera;
+			_cameraLists.Add( _sunGlare, Stage.BeforePostProcess, SunGlare.Order );
 	}
 
 	// Keeps Halo's order before the transparent things as a list on the scene's live camera: to gamma space, the sky's blending layers in order, back to linear, the placed decals, a grab of the frame, the open water. False when there's no such camera: then they stay in the game layer.
@@ -475,9 +447,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	/// </summary>
 	const float BoundsSize = 0.1f;
 
-	CameraComponent Camera() => Scene.Camera is { } main && main.IsValid() && main.Enabled
-		? main
-		: Scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
+	CameraComponent Camera() => SceneCameras.Main( Scene );
 
 	bool Render( bool listed )
 	{
@@ -519,7 +489,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		AddSkySteps( _skySteps );
 		_reflectionSky.Update( _skySteps );
 
-		var others = _bloomCamera == camera && _flareVisibility.Commands is { } flares
+		var others = _cameraLists.Camera == camera && _flareVisibility.Commands is { } flares
 			? new[] { (flares, Stage.AfterOpaque, 0) }
 			: null;
 		HaloStageDraws.Without( camera, () => RenderFaces( probe, camera ), [_reflectionSky], others );

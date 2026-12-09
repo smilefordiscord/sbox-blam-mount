@@ -1,6 +1,5 @@
 using Blam.Halo2;
 using Blam.Halo2.Tags;
-using MaterialTextures = Sandbox.Mounting.Blam.Halo1.MaterialTextures;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -100,7 +99,7 @@ static class OpaqueMaterial
 
 		// The camo bump slot is read before the animation (it isn't animated, and it's the stored shader's).
 		if ( camouflaged )
-			material.SetParam( "g_tCamoBump", Load( shader, shader.CamoBumpBitmap ) ?? MaterialTextures.FlatNormal );
+			material.SetParam( "g_tCamoBump", Load( shader, shader.CamoBumpBitmap ) ?? SolidTextures.FlatNormal );
 
 		// The shader's slots as its animation leaves them: an object at rest (its own random_constant when given, else
 		// one from the shader's name for every object sharing the material), or level geometry.
@@ -112,29 +111,29 @@ static class OpaqueMaterial
 		var template = OpaqueTemplates.Get( shader.TemplateName ) ?? Guess( shader );
 		var setup = template.Setup ?? OpaqueTemplates.Describe( ["lightmap_tex"] );
 
-		material.SetParam( "g_tLightmap", lightmap ?? MaterialTextures.Grey );
+		material.SetParam( "g_tLightmap", lightmap ?? SolidTextures.Grey );
 		material.SetParam( "g_flLightmapMode", perVertexLightmap ? 2f : lightmap is null ? 0f : 1f );
 
 		// Maps and their transforms.
-		SetMap( material, shader, "g_tBaseMap", "g_vBaseTransform", template.Base, template.BaseUv, MaterialTextures.White );
-		SetMap( material, shader, "g_tDetailMap", "g_vDetailTransform", template.Detail, template.DetailUv, MaterialTextures.Grey );
-		SetMap( material, shader, "g_tDetailMapB", "g_vDetailBTransform", template.DetailB, template.DetailBUv, MaterialTextures.Grey );
-		SetMap( material, shader, "g_tDetailMapC", "g_vDetailCTransform", template.DetailC, template.DetailCUv, MaterialTextures.Grey );
-		SetMap( material, shader, "g_tBumpMap", "g_vBumpTransform", template.Bump, template.BumpUv, MaterialTextures.FlatNormal );
-		SetMap( material, shader, "g_tAlphaMapA", "g_vAlphaATransform", template.AlphaMaskA, template.AlphaMaskAUv, MaterialTextures.White );
-		SetMap( material, shader, "g_tAlphaMap", "g_vAlphaTransform", template.AlphaMask, template.AlphaMaskUv, MaterialTextures.White );
-		SetMap( material, shader, "g_tSpecularMask", "g_vSpecularMaskTransform", template.SpecularMask, template.SpecularMaskUv, MaterialTextures.White );
-		SetMap( material, shader, "g_tChangeColorMask", "g_vChangeColorMaskTransform", template.ChangeColorMask, template.ChangeColorMaskUv, MaterialTextures.Transparent );
-		SetMap( material, shader, "g_tEnvMask", "g_vEnvMaskTransform", template.EnvMask, template.EnvMaskUv, MaterialTextures.White );
-		SetMap( material, shader, "g_tSelfIllumMap", "g_vSelfIllumTransform", template.SelfIllum, template.SelfIllumUv, MaterialTextures.Transparent );
-		SetMap( material, shader, "g_tSelfIllumMapB", "g_vSelfIllumBTransform", template.SelfIllumB, template.SelfIllumBUv, MaterialTextures.Transparent );
-		SetMap( material, shader, "g_tSelfIllumDetail", "g_vSelfIllumDetailTransform", template.SelfIllumDetail, template.SelfIllumDetailUv, MaterialTextures.Grey );
+		SetMap( material, shader, "g_tBaseMap", "g_vBaseTransform", template.Base, template.BaseUv, SolidTextures.White );
+		SetMap( material, shader, "g_tDetailMap", "g_vDetailTransform", template.Detail, template.DetailUv, SolidTextures.Grey );
+		SetMap( material, shader, "g_tDetailMapB", "g_vDetailBTransform", template.DetailB, template.DetailBUv, SolidTextures.Grey );
+		SetMap( material, shader, "g_tDetailMapC", "g_vDetailCTransform", template.DetailC, template.DetailCUv, SolidTextures.Grey );
+		SetMap( material, shader, "g_tBumpMap", "g_vBumpTransform", template.Bump, template.BumpUv, SolidTextures.FlatNormal );
+		SetMap( material, shader, "g_tAlphaMapA", "g_vAlphaATransform", template.AlphaMaskA, template.AlphaMaskAUv, SolidTextures.White );
+		SetMap( material, shader, "g_tAlphaMap", "g_vAlphaTransform", template.AlphaMask, template.AlphaMaskUv, SolidTextures.White );
+		SetMap( material, shader, "g_tSpecularMask", "g_vSpecularMaskTransform", template.SpecularMask, template.SpecularMaskUv, SolidTextures.White );
+		SetMap( material, shader, "g_tChangeColorMask", "g_vChangeColorMaskTransform", template.ChangeColorMask, template.ChangeColorMaskUv, SolidTextures.Transparent );
+		SetMap( material, shader, "g_tEnvMask", "g_vEnvMaskTransform", template.EnvMask, template.EnvMaskUv, SolidTextures.White );
+		SetMap( material, shader, "g_tSelfIllumMap", "g_vSelfIllumTransform", template.SelfIllum, template.SelfIllumUv, SolidTextures.Transparent );
+		SetMap( material, shader, "g_tSelfIllumMapB", "g_vSelfIllumBTransform", template.SelfIllumB, template.SelfIllumBUv, SolidTextures.Transparent );
+		SetMap( material, shader, "g_tSelfIllumDetail", "g_vSelfIllumDetailTransform", template.SelfIllumDetail, template.SelfIllumDetailUv, SolidTextures.Grey );
 
 		// The three channel glow's occlusion tint mask takes the second self-illumination detail's place.
 		if ( template.OcclusionMask >= 0 )
-			SetMap( material, shader, "g_tSelfIllumDetailB", "g_vSelfIllumDetailBTransform", template.OcclusionMask, template.OcclusionMaskUv, MaterialTextures.Transparent );
+			SetMap( material, shader, "g_tSelfIllumDetailB", "g_vSelfIllumDetailBTransform", template.OcclusionMask, template.OcclusionMaskUv, SolidTextures.Transparent );
 		else
-			SetMap( material, shader, "g_tSelfIllumDetailB", "g_vSelfIllumDetailBTransform", template.SelfIllumDetailB, template.SelfIllumDetailBUv, MaterialTextures.Grey );
+			SetMap( material, shader, "g_tSelfIllumDetailB", "g_vSelfIllumDetailBTransform", template.SelfIllumDetailB, template.SelfIllumDetailBUv, SolidTextures.Grey );
 
 		// The cube map goes to g_flEnvCube by its bindless index (the table holds it); a 2D environment map reflects nothing.
 		var envMap = Load( shader, template.EnvMap );

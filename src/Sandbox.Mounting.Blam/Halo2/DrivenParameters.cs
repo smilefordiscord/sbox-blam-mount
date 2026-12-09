@@ -117,27 +117,13 @@ static class DrivenParameters
 		var atlas = new byte[width * height * 4 * images.Count];
 		for ( var i = 0; i < images.Count; i++ )
 		{
-			var rgba = new BitmapTextureLoader( images[i] ).TopLevelRgba( Halo2Mount.Current.Textures.Read( images[i].PixelDataOffset, images[i].PixelDataSize ) );
+			var rgba = BitmapTextureLoader.TopLevelRgba( images[i] );
 			rgba.AsSpan( 0, width * height * 4 ).CopyTo( atlas.AsSpan( i * width * height * 4 ) );
 		}
 
-		var levels = global::Blam.Halo1.SpriteCrop.MipChain( atlas, width, height * images.Count );
+		var levels = global::Blam.RgbaPixels.MipChain( atlas, width, height * images.Count );
 		levels = levels.Take( Math.Min( levels.Count, Num.BitOperations.Log2( (uint)Math.Min( width, height ) ) + 1 ) ).ToList();
 
-		// s&box wants the smallest level first.
-		var output = new byte[levels.Sum( l => l.Length )];
-		var at = 0;
-		for ( var level = levels.Count - 1; level >= 0; level-- )
-		{
-			levels[level].CopyTo( output, at );
-			at += levels[level].Length;
-		}
-
-		return Texture.Create( width, height * images.Count, ImageFormat.RGBA8888 )
-			.WithName( $"{Halo2Mount.ResourcePath( bitmap.Path )}_frames" )
-			.WithData( output )
-			.WithMips( levels.Count )
-			.WithStaticUsage()
-			.Finish();
+		return TextureUploads.Create( global::Blam.TextureUpload.Rgba( levels, width, height * images.Count ), $"{Halo2Mount.ResourcePath( bitmap.Path )}_frames" );
 	}
 }

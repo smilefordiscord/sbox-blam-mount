@@ -318,7 +318,7 @@ static class ObjectLightingTable
 	static void Set( Material material )
 	{
 		using var batch = material.BatchParams();
-		material.SetParam( "g_tObjectTable", _texture ?? MaterialTextures.Transparent );
+		material.SetParam( "g_tObjectTable", _texture ?? SolidTextures.Transparent );
 		material.SetParam( "g_flObjectCount", _texture is null ? 0f : _count );
 		material.SetParam( "g_vFallbackAmbient", (Vector3)_fallback.Ambient );
 		material.SetParam( "g_vFallbackLight0", (Vector3)_fallback.Light0 );

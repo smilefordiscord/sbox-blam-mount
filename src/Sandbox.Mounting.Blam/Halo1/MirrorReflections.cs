@@ -220,9 +220,7 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 		if ( --_framesUntilRefresh <= 0 )
 			Refresh( log: false );
 
-		var camera = Scene.Camera is { } main && main.IsValid() && main.Enabled
-			? main
-			: Scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
+		var camera = SceneCameras.Main( Scene );
 
 		foreach ( var mirror in _mirrors )
 		{

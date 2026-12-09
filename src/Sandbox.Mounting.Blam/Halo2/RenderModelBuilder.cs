@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Blam.Halo2;
 using Blam.Halo2.Tags;
-using HaloVertex = Sandbox.Mounting.Blam.Halo1.HaloVertex;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -173,7 +172,7 @@ static class RenderModelBuilder
 		Transform[] pose = DefaultPose( model, scale );
 		if ( skinned )
 		{
-			bones = global::Blam.Halo1.TagData.AnimationSkeleton.UniqueNames( model.Nodes.Select( n => n.Name ) );
+			bones = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 			AddBones( builder, model.Nodes, bones, pose, allVertices );
 			Halo2ModelAnimations.Add( builder, model, hlmt, scale );
 		}
@@ -647,21 +646,7 @@ sealed class ModelParts( ModelBuilder builder, string materialBase, ModelLightin
 // Physics: the model with Halo's physics (PhysicsModelBodies), <hlmt path>_physics.vmdl for crates' and bipeds' models.
 sealed class RenderModelLoader( string mapPath, uint tagId, bool physics = false ) : Halo2Loader
 {
-	protected override Task<object> LoadAsync()
-	{
-		// On the main thread, build right here: awaiting would make a blocking caller pump the main
-		// thread queue in the middle of whatever it's doing.
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected override object Load()
 	{

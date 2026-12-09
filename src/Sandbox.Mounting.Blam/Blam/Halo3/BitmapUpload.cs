@@ -6,30 +6,6 @@ using Blam.Halo3.Tags;
 
 namespace Blam.Halo3;
 
-// The formats a Halo 3 bitmap goes to s&box in (mapped to ImageFormat by the mount).
-public enum UploadFormat
-{
-	Dxt1,
-	Dxt3,
-	Dxt5,
-	Ati1n,
-	Ati2n,
-	Rgba16F,
-	Rgba8888,
-	Ia88,
-}
-
-public enum UploadShape
-{
-	Texture2D,
-	Array,
-	Cube,
-	Volume,
-}
-
-// Texture data ready for s&box: levels smallest first, each level holding every layer (array slice, cube face, volume slice) in order.
-public sealed record BitmapUploadData( UploadShape Shape, UploadFormat Format, int Width, int Height, int Layers, int LevelCount, byte[] Data );
-
 // Builds what the mount uploads, without any engine types, so BlamInspect can run the same code over every bitmap.
 // BC1 through BC5 go as they are, 2D R8G8 bump maps become BC5 (BitmapEncoder), R8G8 arrays and volumes RG8, the other plain formats RGBA8888.
 // Signed BC4/BC5 are re-biased to unsigned (endpoints + 128), so a shader reads them as tex * 2 - 1 like the RGBA8888 normals.
@@ -37,8 +13,7 @@ public static class BitmapUpload
 {
 	public static bool IsSupported( BitmapType type, DxgiFormat format ) => BitmapLayout.IsKnown( format ) && type is BitmapType.Texture2D or BitmapType.CubeMap or BitmapType.Array or BitmapType.Texture3D;
 
-	// Stored cube faces are +X +Y -X -Y +Z -Z (as in Halo CE); this is the stored face of each D3D face.
-	public static ReadOnlySpan<int> StoredCubeFace => [0, 2, 1, 3, 4, 5];
+	public static ReadOnlySpan<int> StoredCubeFace => TextureUpload.StoredCubeFace;
 
 	public static UploadFormat FormatOf( BitmapPixels pixels )
 	{
@@ -63,60 +38,47 @@ public static class BitmapUpload
 	// Bump maps (V8U8), only ever read as tex.rg * 2 - 1 with z rebuilt. Water wave slope arrays stay uncompressed (RG8), as MCC samples them (R8G8_SNORM).
 	static bool IsTwoChannel( BitmapPixels pixels ) => pixels.Format is DxgiFormat.R8G8Snorm or DxgiFormat.R8G8Unorm && pixels.Image.Type is not (BitmapType.Texture3D or BitmapType.Array);
 
-	public static BitmapUploadData Texture2D( BitmapPixels pixels, int layer = 0 )
+	public static TextureUpload Texture2D( BitmapPixels pixels, int layer = 0 )
 	{
 		var format = FormatOf( pixels );
 		var levels = pixels.LevelCount;
-		return new BitmapUploadData( UploadShape.Texture2D, format, pixels.Width, pixels.Height, 1, levels, SmallestFirst( pixels, format, levels, [layer] ) );
+		return new TextureUpload( UploadShape.Texture2D, format, pixels.Width, pixels.Height, 1, levels, SmallestFirst( pixels, format, levels, [layer] ) );
 	}
 
-	public static BitmapUploadData Array( BitmapPixels pixels )
+	public static TextureUpload Array( BitmapPixels pixels )
 	{
 		var format = FormatOf( pixels );
 		var levels = pixels.LevelCount;
 		var layers = new int[pixels.Layers];
 		for ( var i = 0; i < layers.Length; i++ )
 			layers[i] = i;
-		return new BitmapUploadData( UploadShape.Array, format, pixels.Width, pixels.Height, pixels.Layers, levels, SmallestFirst( pixels, format, levels, layers ) );
+		return new TextureUpload( UploadShape.Array, format, pixels.Width, pixels.Height, pixels.Layers, levels, SmallestFirst( pixels, format, levels, layers ) );
 	}
 
 	// A real cube texture, faces in D3D order with their whole mip chains.
-	public static BitmapUploadData Cube( BitmapPixels pixels )
+	public static TextureUpload Cube( BitmapPixels pixels )
 	{
 		var format = FormatOf( pixels );
 		var levels = pixels.LevelCount;
-		return new BitmapUploadData( UploadShape.Cube, format, pixels.Width, pixels.Height, 6, levels, SmallestFirst( pixels, format, levels, StoredCubeFace ) );
+		return new TextureUpload( UploadShape.Cube, format, pixels.Width, pixels.Height, 6, levels, SmallestFirst( pixels, format, levels, StoredCubeFace ) );
 	}
 
-	public static BitmapUploadData Volume( BitmapPixels pixels )
+	public static TextureUpload Volume( BitmapPixels pixels )
 	{
 		var format = FormatOf( pixels );
 		var levels = pixels.LevelCount;
-		return new BitmapUploadData( UploadShape.Volume, format, pixels.Width, pixels.Height, pixels.Depth, levels, SmallestFirst( pixels, format, levels, [0] ) );
+		return new TextureUpload( UploadShape.Volume, format, pixels.Width, pixels.Height, pixels.Depth, levels, SmallestFirst( pixels, format, levels, [0] ) );
 	}
 
 	static byte[] SmallestFirst( BitmapPixels pixels, UploadFormat format, int levels, ReadOnlySpan<int> layers )
 	{
 		var parts = new List<byte[]>();
-		var total = 0;
 		for ( var level = levels - 1; level >= 0; level-- )
 		{
 			foreach ( var layer in layers )
-			{
-				var part = Convert( pixels, layer, level, format );
-				parts.Add( part );
-				total += part.Length;
-			}
+				parts.Add( Convert( pixels, layer, level, format ) );
 		}
-
-		var output = new byte[total];
-		var offset = 0;
-		foreach ( var part in parts )
-		{
-			part.CopyTo( output, offset );
-			offset += part.Length;
-		}
-		return output;
+		return TextureUpload.Concat( parts );
 	}
 
 	// One level of one layer in the upload format.
@@ -167,7 +129,7 @@ public static class BitmapUpload
 	};
 
 	// The size the data must have: every level of every layer (volume slices halve per level).
-	public static long ExpectedSize( BitmapUploadData upload )
+	public static long ExpectedSize( TextureUpload upload )
 	{
 		long total = 0;
 		for ( var level = 0; level < upload.LevelCount; level++ )
@@ -180,7 +142,7 @@ public static class BitmapUpload
 		return total;
 	}
 
-	public static void CheckSize( BitmapUploadData upload )
+	public static void CheckSize( TextureUpload upload )
 	{
 		var expected = ExpectedSize( upload );
 		if ( upload.Data.Length != expected )

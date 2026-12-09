@@ -556,8 +556,8 @@ static class ScenarioObjectsBuilder
 		material.SetFeature( "F_BLEND_MODE", 0 );
 		material.SetFeature( "F_TWO_SIDED", 1 );
 		material.Set( "g_flProgram", (float)TransparentMaterial.Program.NoFog );
-		material.Set( "g_tMap2", Halo1.MaterialTextures.Transparent );
-		material.Set( "g_tMap3", Halo1.MaterialTextures.White );
+		material.Set( "g_tMap2", SolidTextures.Transparent );
+		material.Set( "g_tMap3", SolidTextures.White );
 		material.Set( "g_vC1", Vector4.Zero );
 		material.Set( "g_vC2", new Vector4( color.X, color.Y, color.Z, 1 ) );
 		material.Set( "g_flHaloSky", 1f );

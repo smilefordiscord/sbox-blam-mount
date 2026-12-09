@@ -11,7 +11,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 {
 	// The marker the scene loader leaves, named after the map.
 	public const string MarkerTag = "halo3_screen_effects";
-	const string MarkerPrefix = "halo3 screen effects: ";
+	static readonly MapMarker Marker = new( MarkerTag, "halo3 screen effects: " );
 
 	// s&box's motion blur setting: 0 when the player turned it off, else the strength slider (1 is Halo's strength).
 	public static float MotionBlurScale => float.TryParse( ConsoleSystem.GetValue( "r_motionblur_scale" ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s ) ? Math.Max( s, 0 ) : 1;
@@ -71,31 +71,23 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// Halo CE models a game puts on the map (Sandbox's CE weapons), lit by it.
 	readonly Halo3CeObjectLights _ceObjectLights = new();
 	CommandList _post;
-	CameraComponent _postCamera;
+	readonly CameraLists _postLists = new();
 	Halo3MotionVectors _motionVectors;
 	CommandList _underwater;
-	CameraComponent _underwaterCamera;
+	readonly CameraLists _underwaterLists = new();
 	(BloomSettings Bloom, float Stops, int Debug)? _postBuiltFor;
 
-	// The sun's shadow casters for halo3_shader (as Halo1/ObjectShadowVolumes): the nearest 256 objects' bounding spheres, so a shadow stops near its caster instead of falling through floors onto whatever is below.
-	const string CastersAttribute = "HaloShadowCasters";
-	const string CasterCountAttribute = "HaloShadowCasterCount";
-	const string CasterExtentsAttribute = "Halo3ShadowCasterExtents";
-	const int MaximumCasters = 256;
-	const int CasterRefreshFrames = 30;
-	readonly List<ModelRenderer> _casterRenderers = new();
-	readonly List<(float Distance, Vector4 Caster, Vector4 Extents)> _casters = new();
-	readonly List<Vector4> _casterUpload = new();
-	readonly List<Vector4> _extentUpload = new();
-	GpuBuffer<Vector4> _casterBuffer;
-	GpuBuffer<Vector4> _extentBuffer;
-	int _framesUntilCasterRefresh;
+	// The sun's shadow casters for halo3_shader: every renderer's bounds as a sphere, with its half extents.
+	readonly ShadowCasters<object> _shadowCasters = new( "halo3 shadow casters", "Halo3ShadowCasterExtents", _ => null, ( renderer, _ ) =>
+	{
+		var bounds = renderer.Bounds;
+		return new Vector4( bounds.Center, bounds.Size.Length * 0.5f );
+	} );
 
 	// Leaves the marker in the scene being built and starts watching for it.
 	public static void Mark( CacheFile cache )
 	{
-		var go = new GameObject( true, MarkerPrefix + System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) );
-		go.Tags.Add( MarkerTag );
+		Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) );
 		Watch();
 	}
 
@@ -109,67 +101,13 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		_distortion?.Delete();
 		_patchyFog?.Delete();
 		_weather?.Delete();
-		Scene.RenderAttributes.Set( CasterCountAttribute, -1 );
-		Scene.RenderAttributes.Set( CastersAttribute, (GpuBuffer)null );
-		Scene.RenderAttributes.Set( CasterExtentsAttribute, (GpuBuffer)null );
-		_casterBuffer?.Dispose();
-		_casterBuffer = null;
-		_extentBuffer?.Dispose();
-		_extentBuffer = null;
+		_shadowCasters.Clear( Scene );
 	}
 
-	// Every renderer that casts into the sun's shadow map (the level's are off), nearest the eye first.
+	// Every renderer that casts into the sun's shadow map (the level's are off), the nearest first.
 	void UploadShadowCasters( Vector3 eye )
 	{
-		if ( --_framesUntilCasterRefresh <= 0 )
-		{
-			_casterRenderers.Clear();
-			foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() )
-			{
-				if ( renderer.RenderType != ModelRenderer.ShadowRenderType.Off )
-					_casterRenderers.Add( renderer );
-			}
-			_framesUntilCasterRefresh = CasterRefreshFrames;
-		}
-
-		_casters.Clear();
-		foreach ( var renderer in _casterRenderers )
-		{
-			if ( !renderer.IsValid() || !renderer.Active || renderer.RenderType == ModelRenderer.ShadowRenderType.Off || renderer.Model is null )
-				continue;
-			var bounds = renderer.Bounds;
-			var radius = bounds.Size.Length * 0.5f;
-			if ( radius > 0 )
-				_casters.Add( (bounds.Center.DistanceSquared( eye ), new Vector4( bounds.Center, radius ), new Vector4( bounds.Size * 0.5f, 0 )) );
-		}
-
-		if ( _casters.Count > MaximumCasters )
-			_casters.Sort( ( a, b ) => a.Distance.CompareTo( b.Distance ) );
-
-		_casterUpload.Clear();
-		_extentUpload.Clear();
-		for ( var i = 0; i < _casters.Count && i < MaximumCasters; i++ )
-		{
-			_casterUpload.Add( _casters[i].Caster );
-			_extentUpload.Add( _casters[i].Extents );
-		}
-
-		if ( _casterBuffer is null || _casterBuffer.ElementCount < Math.Max( _casterUpload.Count, 1 ) )
-		{
-			_casterBuffer?.Dispose();
-			_extentBuffer?.Dispose();
-			_casterBuffer = new GpuBuffer<Vector4>( Math.Max( _casterUpload.Count, 64 ), GpuBuffer.UsageFlags.Structured, "halo3 shadow casters" );
-			_extentBuffer = new GpuBuffer<Vector4>( Math.Max( _casterUpload.Count, 64 ), GpuBuffer.UsageFlags.Structured, "halo3 shadow caster extents" );
-		}
-		if ( _casterUpload.Count > 0 )
-		{
-			_casterBuffer.SetData( _casterUpload );
-			_extentBuffer.SetData( _extentUpload );
-		}
-
-		Scene.RenderAttributes.Set( CastersAttribute, _casterBuffer );
-		Scene.RenderAttributes.Set( CasterExtentsAttribute, _extentBuffer );
-		Scene.RenderAttributes.Set( CasterCountAttribute, _casterUpload.Count );
+		_shadowCasters.Upload( Scene, eye );
 		// Only set from the convar when it's on, so a script can set the attribute itself (the mount's convars aren't known to the editor's console).
 		if ( ShadowDebug > 0 )
 			Scene.RenderAttributes.Set( "Halo3ShadowDebug", (float)ShadowDebug );
@@ -240,8 +178,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 	(GameObject Marker, CacheFile Cache)? FindMap()
 	{
-		var marker = Scene.FindAllWithTag( MarkerTag ).FirstOrDefault( g => g.Name.StartsWith( MarkerPrefix, StringComparison.Ordinal ) );
-		return marker is not null && Halo3Mount.Current is { } mount && mount.GetMap( marker.Name[MarkerPrefix.Length..] ) is { } cache ? (marker, cache) : null;
+		var marker = Marker.Find( Scene );
+		return marker is not null && Halo3Mount.Current is { } mount && mount.GetMap( Marker.MapOf( marker ) ) is { } cache ? (marker, cache) : null;
 	}
 
 	// A map changed under a MapInstance takes its marker with it: going too lets Watch add a fresh upkeep for the next map.
@@ -415,17 +353,17 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	void KeepPostFx( CameraComponent camera )
 	{
 		var key = (_bloomSettings, Halo3Materials.CameraExposure( _cache ), Halo3PostFx.Debug);
-		if ( camera == _postCamera && _postBuiltFor == key )
+		if ( camera == _postLists.Camera && _postBuiltFor == key )
 			return;
 
 		RemovePostFx();
 		_post = _postFx.Build( key.Item1, key.Item2, _exposureWeights, _distortion );
 		_postBuiltFor = key;
-		_postCamera = camera;
+		_postLists.Attach( camera );
 		if ( _post is null )
 			return;
 
-		camera.AddCommandList( _post, Stage.BeforePostProcess );
+		_postLists.Add( _post, Stage.BeforePostProcess );
 		_motionVectors = Halo3MotionVectors.AddTo( camera );
 		SetHdr( true );
 	}
@@ -438,12 +376,12 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	void KeepUnderwater( CameraComponent camera, in PostFrame frame )
 	{
 		var fog = frame.Underwater && _post is not null;
-		if ( !fog || camera != _underwaterCamera )
+		if ( !fog || camera != _underwaterLists.Camera )
 			RemoveUnderwater();
-		if ( fog && _underwaterCamera is null && (_underwater ??= _postFx.BuildUnderwater()) is not null )
+		if ( fog && _underwaterLists.Camera is null && (_underwater ??= _postFx.BuildUnderwater()) is not null )
 		{
-			camera.AddCommandList( _underwater, Stage.AfterSkybox );
-			_underwaterCamera = camera;
+			_underwaterLists.Attach( camera );
+			_underwaterLists.Add( _underwater, Stage.AfterSkybox );
 		}
 		Scene.RenderAttributes.Set( CameraUnderwaterAttribute, new Vector4( frame.Underwater ? 1 : 0, fog ? 1 : 0, frame.Murkiness, 0 ) );
 		Scene.RenderAttributes.Set( UnderwaterFogAttribute, frame.FogColor );
@@ -451,9 +389,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 	void RemoveUnderwater()
 	{
-		if ( _underwaterCamera.IsValid() )
-			_underwaterCamera.RemoveCommandList( _underwater, Stage.AfterSkybox );
-		_underwaterCamera = null;
+		_underwaterLists.Detach();
 	}
 
 	// The materials' HDR output and exposure state (ShareHdrWithSky passes them on to the 3D skybox).
@@ -547,21 +483,17 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	void RemovePostFx()
 	{
 		RemoveUnderwater();
-		if ( _post is not null && _postCamera.IsValid() )
-			_postCamera.RemoveCommandList( _post, Stage.BeforePostProcess );
+		_postLists.Detach();
 		if ( _motionVectors.IsValid() )
 			_motionVectors.Destroy();
 		_motionVectors = null;
 		_post = null;
-		_postCamera = null;
 		_postBuiltFor = null;
 		if ( Scene.IsValid() )
 			SetHdr( false );
 	}
 
-	CameraComponent Camera() => Scene.Camera is { } main && main.IsValid() && main.Enabled
-		? main
-		: Scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
+	CameraComponent Camera() => SceneCameras.Main( Scene );
 
 	// Watching for scenes with the marker.
 	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", typeof( Halo3Mount ), scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );

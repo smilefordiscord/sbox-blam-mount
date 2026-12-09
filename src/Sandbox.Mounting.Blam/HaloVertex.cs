@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Sandbox.Mounting.Blam.Halo1;
+namespace Sandbox.Mounting.Blam;
 
 /// <summary>
 /// The vertex format used for all Halo geometry: level geometry fills in the second texture

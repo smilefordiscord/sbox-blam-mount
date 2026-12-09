@@ -79,7 +79,7 @@ static class ParticleMaterial
 
 		var (pages, frames) = Frames( cache, bitmap, sequence );
 		var sprite = pages.Count > 1 ? PageAtlas( cache, bitmap, pages ) : MaterialTextures.Load( host, material, bitmap, pages[0] );
-		material.Set( "g_tSprite", sprite ?? MaterialTextures.White );
+		material.Set( "g_tSprite", sprite ?? SolidTextures.White );
 		material.Set( "g_tFrames", FrameTexture( frames ) );
 		material.Set( "g_flFrameCount", (float)frames.Count );
 		material.Set( "g_flAnimationRate", 0f );
@@ -90,7 +90,7 @@ static class ParticleMaterial
 		material.Set( "g_flWeatherCube", 1000f );
 		material.Set( "g_flWander", 0f );
 		material.Set( "g_vWeatherFade", new Vector4( 0, 0, 400, 500 ) );
-		material.Set( "g_tWeatherMask", MaterialTextures.White );
+		material.Set( "g_tWeatherMask", SolidTextures.White );
 		material.Set( "g_vMaskOrigin", Vector3.Zero );
 		material.Set( "g_flMaskCell", 100f );
 		material.Set( "g_vMaskSize", Vector3.One );
@@ -101,7 +101,7 @@ static class ParticleMaterial
 		material.Set( "g_flDrag", 0f );
 		material.Set( "g_vFadeTimes", Vector2.Zero );
 		material.Set( "g_vRadiusAnimation", Vector2.One );
-		material.Set( "g_tZMap", MaterialTextures.Transparent );
+		material.Set( "g_tZMap", SolidTextures.Transparent );
 		material.Set( "g_flZSpriteScale", 0f );
 
 		material.Set( "g_flLightning", 0f );
@@ -186,20 +186,7 @@ static class ParticleMaterial
 		if ( levels.Count == 0 )
 			return null;
 
-		// s&box wants the smallest level first.
-		var data = new byte[levels.Sum( l => l.Length )];
-		var destination = 0;
-		for ( var level = levels.Count - 1; level >= 0; level-- )
-		{
-			levels[level].CopyTo( data, destination );
-			destination += levels[level].Length;
-		}
-
-		return Texture.Create( first.Width, first.Height * pages.Count, ImageFormat.RGBA8888 )
-			.WithData( data )
-			.WithMips( levels.Count )
-			.WithStaticUsage()
-			.Finish();
+		return TextureUploads.Create( global::Blam.TextureUpload.Rgba( levels, first.Width, first.Height * pages.Count ), null );
 	}
 
 	static Texture FrameTexture( List<Vector4> frames )

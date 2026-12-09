@@ -65,12 +65,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	/// </summary>
 	const long MaximumSamplerSize = 64L << 20;
 
-	public const string AmbientAttribute = "HaloObjectAmbient";
-	const string Light0Attribute = "HaloObjectLight0";
-	const string ToLight0Attribute = "HaloObjectToLight0";
-	const string Light1Attribute = "HaloObjectLight1";
-	const string ToLight1Attribute = "HaloObjectToLight1";
-	const string ReflectionAttribute = "HaloObjectReflection";
+	public const string AmbientAttribute = CeModelLighting.AmbientAttribute;
 	const string ProbeAttribute = "HaloLightProbe";
 
 	sealed class Tracked
@@ -153,9 +148,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		_lastTimestamp = timestamp;
 		_frame++;
 
-		var camera = Scene.Camera is { } main && main.IsValid() && main.Enabled
-			? main
-			: Scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
+		var camera = SceneCameras.Main( Scene );
 		var frustum = camera?.GetFrustum();
 
 		if ( level is not null )
@@ -291,16 +284,8 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		if ( tracked.Applied is { } applied && MovingObjectLighting.Difference( applied, tracked.Light ) < 1e-5f )
 			return;
 
-		var light = tracked.Light;
-		var attributes = renderer.Attributes;
-		// w = 2 tells the shader the renderer's tint is still its row, for the change colors.
-		attributes.Set( AmbientAttribute, new Vector4( (Vector3)light.Ambient, tracked.HasRow ? 2 : 1 ) );
-		attributes.Set( Light0Attribute, (Vector3)light.Light0 );
-		attributes.Set( ToLight0Attribute, (Vector3)light.ToLight0 );
-		attributes.Set( Light1Attribute, (Vector3)light.Light1 );
-		attributes.Set( ToLight1Attribute, (Vector3)light.ToLight1 );
-		attributes.Set( ReflectionAttribute, (Vector3)light.Reflection );
-		tracked.Applied = light;
+		CeModelLighting.Apply( renderer.Attributes, tracked.Light, tintIsRow: tracked.HasRow );
+		tracked.Applied = tracked.Light;
 	}
 
 	/// <summary>
@@ -309,7 +294,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	static void Release( ModelRenderer renderer )
 	{
 		if ( renderer.IsValid() )
-			renderer.Attributes.Set( AmbientAttribute, Vector4.Zero );
+			CeModelLighting.Release( renderer.Attributes );
 	}
 
 	/// <summary>

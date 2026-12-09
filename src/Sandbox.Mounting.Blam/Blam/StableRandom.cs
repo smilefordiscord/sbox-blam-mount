@@ -1,6 +1,6 @@
 using System;
 
-namespace Blam.Halo1;
+namespace Blam;
 
 // Inside the namespace so this wins over s&box's global Vector3 when this compiles into the mount.
 using Vector3 = System.Numerics.Vector3;

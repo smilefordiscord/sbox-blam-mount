@@ -62,7 +62,7 @@ static class Halo2Materials
 	}
 
 	/// <summary>The shader of a mesh's depth prepass (<see cref="ExtraPasses"/>).</summary>
-	public const string DepthPrepassShaderPath = "shaders/halo2_depth_prepass.shader";
+	public const string DepthPrepassShaderPath = SharedShaders.DepthPrepass;
 
 	/// <summary>
 	/// What a transparent template draws besides the pass its material (<see cref="Create"/>) is for, as materials for

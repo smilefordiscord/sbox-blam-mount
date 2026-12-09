@@ -106,9 +106,9 @@ sealed partial class Halo3ParticleWorld
 			Definition = definition,
 			Effect = effect,
 			Group = effect?.Group,
-			Random = Rand(),
-			Correlation1 = Rand(),
-			Correlation2 = Rand(),
+			Random = _random.Next(),
+			Correlation1 = _random.Next(),
+			Correlation2 = _random.Next(),
 		};
 
 		_systems.Add( system );
@@ -141,7 +141,7 @@ sealed partial class Halo3ParticleWorld
 				system.Locations.Add( new SystemLocation
 				{
 					Place = place,
-					Random = Rand(),
+					Random = _random.Next(),
 					Accumulators = new float[emitters],
 					Previous = new Vector3[emitters],
 					Counts = new int[emitters],
@@ -164,7 +164,7 @@ sealed partial class Halo3ParticleWorld
 
 		(location.Position, location.Rotation) = location.Place.Frame;
 		var lod = 0f;
-		foreach ( var camera in _cameras )
+		foreach ( var camera in _views.Cameras )
 			lod = MathF.Max( lod, system.Definition.System.LodAt( location.Position.Distance( camera ) ) );
 		location.Lod = lod;
 	}
@@ -306,9 +306,9 @@ sealed partial class Halo3ParticleWorld
 			Location = (short)system.Locations.IndexOf( location ),
 			Emitter = (byte)emitterIndex,
 			EmitTime = system.Age,
-			Random = Rand(),
-			C1 = Rand(), C2 = Rand(), C3 = Rand(), C4 = Rand(), C5 = Rand(), C6 = Rand(), C7 = Rand(), C8 = Rand(),
-			Countdown = (byte)(Rand() * 5),
+			Random = _random.Next(),
+			C1 = _random.Next(), C2 = _random.Next(), C3 = _random.Next(), C4 = _random.Next(), C5 = _random.Next(), C6 = _random.Next(), C7 = _random.Next(), C8 = _random.Next(),
+			Countdown = (byte)(_random.Next() * 5),
 		};
 
 		SystemInputs( system, location );
@@ -320,7 +320,7 @@ sealed partial class Halo3ParticleWorld
 		p.InvLifespan = 1 / MathF.Max( lifespan, 0.01f );
 		p.AngularVelocity = Evaluate( emitter.RotationRate, 0 );
 		if ( particle.RandomStartingRotation )
-			p.Rotation = Rand();
+			p.Rotation = _random.Next();
 
 		var (position, direction) = Shape( emitter.Shape, radius, angle );
 		var local = definition.Local;
@@ -359,7 +359,7 @@ sealed partial class Halo3ParticleWorld
 	// An emission shape's position and direction in the emitter's frame (x its forward, y left, z up): Halo 2's shapes, which Halo 3's match; the axis angle only sets an oriented billboard's axis, never the direction.
 	(Vector3 Position, Vector3 Direction) Shape( EmissionShape shape, float radius, float angle )
 	{
-		var theta = Rand() * MathF.PI * 2;
+		var theta = _random.Next() * MathF.PI * 2;
 		var (sinTheta, cosTheta) = MathF.SinCos( theta );
 		Vector3 position, direction;
 		switch ( shape )
@@ -372,7 +372,7 @@ sealed partial class Halo3ParticleWorld
 			case EmissionShape.Globe:
 			case EmissionShape.Implode:
 			{
-				var n = RandomDirection();
+				var n = _random.Direction();
 				position = n * radius;
 				direction = shape == EmissionShape.Implode ? -n : n;
 				break;
@@ -387,7 +387,7 @@ sealed partial class Halo3ParticleWorld
 			}
 
 			case EmissionShape.Halo:
-				position = RandomDirection() * radius;
+				position = _random.Direction() * radius;
 				direction = Cone( angle );
 				break;
 
@@ -402,14 +402,14 @@ sealed partial class Halo3ParticleWorld
 
 			case EmissionShape.Debris:
 			{
-				var r = Rand() * radius;
+				var r = _random.Next() * radius;
 				position = new Vector3( 0, r * sinTheta, r * cosTheta );
 				direction = Vector3.Up;
 				break;
 			}
 
 			case EmissionShape.Line:
-				position = new Vector3( 0, Range( -radius, radius ), 0 );
+				position = new Vector3( 0, _random.Range( -radius, radius ), 0 );
 				direction = Cone( angle );
 				break;
 
@@ -426,8 +426,8 @@ sealed partial class Halo3ParticleWorld
 	// A direction off forward by a uniform part of the angle, around it at random.
 	Vector3 Cone( float angle )
 	{
-		var phi = Rand() * angle;
-		var theta = Rand() * MathF.PI * 2;
+		var phi = _random.Next() * angle;
+		var theta = _random.Next() * MathF.PI * 2;
 		var (sinPhi, cosPhi) = MathF.SinCos( phi );
 		var (sinTheta, cosTheta) = MathF.SinCos( theta );
 		return new Vector3( cosPhi, sinTheta * sinPhi, cosTheta * sinPhi );

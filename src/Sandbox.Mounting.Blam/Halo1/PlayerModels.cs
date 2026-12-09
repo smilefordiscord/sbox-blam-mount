@@ -55,19 +55,7 @@ static class PlayerModels
 // A biped's model refitted as a player model, built on the main thread like the rest.
 sealed class PlayerModelLoader( string mapPath, uint tagId ) : HaloCeLoader
 {
-	protected override Task<object> LoadAsync()
-	{
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected override object Load()
 	{

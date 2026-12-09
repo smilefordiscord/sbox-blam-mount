@@ -2,7 +2,7 @@ using Blam.Halo2.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
-// Drawing: each particle system is one transparent object, as each is one sort item in Halo, its particles in their order, every sprite built on the CPU as Halo builds it and drawn by halo1_sprite.shader in Halo's gamma space blend.
+// Drawing: each particle system is one transparent object (a pooled slot, see RenderSlots), as each is one sort item in Halo, its particles in their order, every sprite built on the CPU as Halo builds it and drawn by halo1_sprite.shader in Halo's gamma space blend.
 sealed partial class Halo2ParticleWorld
 {
 	// A sprite to draw, as of the last frame (view independent).
@@ -32,10 +32,9 @@ sealed partial class Halo2ParticleWorld
 	const byte MirrorU = 0x1;
 	const byte MirrorV = 0x2;
 
-	// A system's draw object and what it draws.
+	// What a system draws.
 	sealed class RenderSystem
 	{
-		public SceneCustomObject Object;
 		public Halo2Look Look;
 		public int Billboard;
 
@@ -46,80 +45,33 @@ sealed partial class Halo2ParticleWorld
 		public readonly object Lock = new();
 		public DrawItem[] Drawing = new DrawItem[16];
 		public int DrawingCount;
-
-		public void Delete()
-		{
-			Object?.Delete();
-			Object = null;
-		}
 	}
+
+	// The systems drawing this frame by slot: slot i draws the i-th, each still its own transparent object sorted by its own bounds.
+	RenderSlots _slots;
+	readonly List<RenderSystem> _placing = new();
+	readonly List<BBox> _placingBounds = new();
+	readonly object _slotLock = new();
+	RenderSystem[] _slotSystems = new RenderSystem[16];
+	int _slotCount;
 
 	void ClearRender()
 	{
 		foreach ( var system in _systems )
-		{
-			system.Render?.Delete();
 			system.Render = null;
-		}
 
-		_probe?.Delete();
-		_probe = null;
-	}
-
-	// The views that drew the scene lately (world units): Halo's system LOD is the nearest view's.
-	readonly List<Vector3> _cameras = new();
-
-	SceneCustomObject _probe;
-	readonly object _viewLock = new();
-	readonly List<(Vector3 Position, long Time)> _views = new();
-
-	// Views seen within this long (seconds) count.
-	const float ViewLife = 0.5f;
-
-	// An object every view draws, so the runtime knows where the views are (the editor's included).
-	void MakeCameraProbe()
-	{
-		_probe = new SceneCustomObject( Scene.SceneWorld ) { RenderOverride = _ => SeeView() };
-		_probe.Flags.IsOpaque = false;
-		_probe.Flags.IsTranslucent = true;
-		_probe.Flags.CastShadows = false;
-		_probe.Bounds = new BBox( new Vector3( -1e7f ), new Vector3( 1e7f ) );
-	}
-
-	void SeeView()
-	{
-		var position = Graphics.CameraPosition / Units;
-		var now = System.Diagnostics.Stopwatch.GetTimestamp();
-		lock ( _viewLock )
+		_slots?.Clear();
+		lock ( _slotLock )
 		{
-			for ( var i = 0; i < _views.Count; i++ )
-			{
-				if ( _views[i].Position.DistanceSquared( position ) < 1e-6f )
-				{
-					_views[i] = (position, now);
-					return;
-				}
-			}
-
-			if ( _views.Count < 16 )
-				_views.Add( (position, now) );
-		}
-	}
-
-	void UpdateCameras()
-	{
-		_cameras.Clear();
-		var oldest = System.Diagnostics.Stopwatch.GetTimestamp() - (long)(ViewLife * System.Diagnostics.Stopwatch.Frequency);
-		lock ( _viewLock )
-		{
-			_views.RemoveAll( v => v.Time < oldest );
-			foreach ( var view in _views )
-				_cameras.Add( view.Position );
+			Array.Clear( _slotSystems );
+			_slotCount = 0;
 		}
 
-		if ( _cameras.Count == 0 && Scene.Camera is { } camera )
-			_cameras.Add( camera.WorldPosition / Units );
+		_views.Stop();
 	}
+
+	// The views that drew the scene lately: Halo's system LOD is the nearest view's.
+	readonly ParticleViews _views = new();
 
 	// Halo 2 draws a first person view's particles through that view's own projection, 1/64 to 1 world unit deep.
 	// A game drawing the view model stretched across the camera puts the stretch in this attribute, and they stretch alike.
@@ -139,12 +91,25 @@ sealed partial class Halo2ParticleWorld
 		var spread = Scene.RenderAttributes.GetFloat( FirstPersonSpreadAttribute, 1 );
 		_firstPersonView = Scene.Camera is { } camera ? (camera.WorldPosition / Units, camera.WorldRotation.Forward, spread > 0 ? spread : 1) : null;
 		var count = 0;
+		_placing.Clear();
+		_placingBounds.Clear();
 		foreach ( var system in _systems )
 		{
 			SnapshotSystem( system, fraction );
 			count += system.Count;
 		}
 
+		lock ( _slotLock )
+		{
+			if ( _slotSystems.Length < _placing.Count )
+				_slotSystems = new RenderSystem[Math.Max( _placing.Count, _slotSystems.Length * 2 )];
+			Array.Clear( _slotSystems );
+			_placing.CopyTo( _slotSystems );
+			_slotCount = _placing.Count;
+		}
+
+		_slots ??= new RenderSlots( DrawSlot );
+		_slots.Place( Scene.SceneWorld, _placing.Count, i => _placingBounds[i], _now );
 		ParticleCount = count;
 	}
 
@@ -262,33 +227,37 @@ sealed partial class Halo2ParticleWorld
 			render.DrawingCount = render.Count;
 		}
 
-		if ( render.Object is { } so && so.IsValid() )
+		if ( render.DrawingCount > 0 )
 		{
-			so.RenderingEnabled = render.DrawingCount > 0;
-			if ( render.DrawingCount > 0 )
-				so.Bounds = new BBox( mins - reach, maxs + reach );
+			_placing.Add( render );
+			_placingBounds.Add( new BBox( mins - reach, maxs + reach ) );
 		}
 	}
 
 	RenderSystem NewRender( Halo2Look look, int billboard )
 	{
-		var render = new RenderSystem { Look = look, Billboard = billboard };
 		MakeClampWhite();
-		render.Object = new SceneCustomObject( Scene.SceneWorld ) { RenderOverride = _ => Render( render ) };
-		render.Object.Flags.IsOpaque = false;
-		render.Object.Flags.IsTranslucent = true;
-		render.Object.Flags.CastShadows = false;
-		render.Object.RenderingEnabled = false;
-		return render;
+		return new RenderSystem { Look = look, Billboard = billboard };
 	}
 
 	// The render thread's side.
 
 	[ThreadStatic] static Vertex[] _vertices;
-	[ThreadStatic] static ushort[] _indices;
-
-	const int MaxQuadsPerDraw = 16384;
+	const int MaxQuadsPerDraw = QuadIndices.MaxQuadsPerDraw;
 	const string BehindAttribute = "HaloSpriteBehind";
+
+	void DrawSlot( int index )
+	{
+		RenderSystem render;
+		lock ( _slotLock )
+		{
+			if ( index >= _slotCount )
+				return;
+			render = _slotSystems[index];
+		}
+
+		Render( render );
+	}
 
 	void Render( RenderSystem render )
 	{
@@ -313,7 +282,7 @@ sealed partial class Halo2ParticleWorld
 		var right = rotation.Right;
 		var up = rotation.Up;
 		var vertices = _vertices ??= new Vertex[MaxQuadsPerDraw * 4];
-		var indices = _indices ??= MakeIndices();
+		var indices = QuadIndices.Shared;
 		var quads = 0;
 		var mins = new Vector3( float.MaxValue );
 		var maxs = new Vector3( float.MinValue );
@@ -389,7 +358,7 @@ sealed partial class Halo2ParticleWorld
 		if ( quads == 0 )
 			return;
 
-		Behind( ScreenRect( new BBox( mins, maxs ) ) );
+		Behind.Bind( FrameBehind.ScreenRect( new BBox( mins, maxs ) ), Time.Now );
 		var count = quads * 4;
 		Graphics.Draw( vertices.AsSpan(), count, indices.AsSpan(), quads * 6, material );
 
@@ -474,102 +443,6 @@ sealed partial class Halo2ParticleWorld
 	// The render thread's view of it: none until the main thread has made it.
 	static Material ClampWhite() => _clampWhite is not null && _clampWhite.IsValid() ? _clampWhite : null;
 
-	static ushort[] MakeIndices()
-	{
-		var indices = new ushort[MaxQuadsPerDraw * 6];
-		for ( var i = 0; i < MaxQuadsPerDraw; i++ )
-		{
-			var v = (ushort)(i * 4);
-			indices[i * 6] = v;
-			indices[i * 6 + 1] = (ushort)(v + 1);
-			indices[i * 6 + 2] = (ushort)(v + 2);
-			indices[i * 6 + 3] = v;
-			indices[i * 6 + 4] = (ushort)(v + 2);
-			indices[i * 6 + 5] = (ushort)(v + 3);
-		}
-
-		return indices;
-	}
-
-	// The frame behind the sprites, for halo1_sprite.shader's gamma space blend: grabbed again for a draw over what an earlier draw of the view changed, up to a few times a view (as Halo CE's runtime does).
-
-	static readonly object GrabLock = new();
-	static Texture _behind;
-
-	// One copy per frame size, kept: views of different sizes (a game view and the editor's) grab in turn every frame, and a
-	// copy replaced and collected while draws recorded with it wait on the GPU is read freed, which faults the GPU.
-	static readonly Dictionary<(ImageFormat Format, Vector2 Size), Texture> _behindBySize = new();
-	static (Vector3 Position, Rotation Rotation, Rect Viewport, float Time) _behindView;
-	static readonly List<Rect?> _drawnSinceGrab = new();
-	static int _grabsThisView;
-	static bool _copyFailed;
-
-	const int MaxGrabsPerView = 6;
-
-	static void Behind( Rect? rect )
-	{
-		lock ( GrabLock )
-		{
-			var view = (Graphics.CameraPosition, Graphics.CameraRotation, Graphics.Viewport, Time.Now);
-			var sameView = _behindView == view;
-			var reuse = !_copyFailed && _behind is not null && sameView
-				&& (_grabsThisView >= MaxGrabsPerView || !_drawnSinceGrab.Any( r => Overlap( r, rect ) ));
-			if ( reuse )
-			{
-				Graphics.Attributes.Set( BehindAttribute, _behind );
-			}
-			else
-			{
-				var grabbed = Graphics.GrabFrameTexture( BehindAttribute );
-				_drawnSinceGrab.Clear();
-				_grabsThisView = sameView ? _grabsThisView + 1 : 1;
-				_behindView = view;
-				if ( !_copyFailed )
-				{
-					try
-					{
-						var frame = grabbed.ColorTarget;
-						var key = (frame.ImageFormat, frame.Size);
-						if ( !_behindBySize.TryGetValue( key, out _behind ) )
-							_behindBySize[key] = _behind = Texture.CreateRenderTarget( "halo 2 particles behind", frame.ImageFormat, frame.Size );
-						Graphics.CopyTexture( frame, _behind );
-					}
-					catch ( Exception e )
-					{
-						_copyFailed = true;
-						_behind = null;
-						Halo2Mount.Current?.Logger.Warning( $"Couldn't keep the frame behind Halo 2 particles: {e.Message}" );
-					}
-				}
-			}
-
-			_drawnSinceGrab.Add( rect );
-		}
-	}
-
-	static Rect? ScreenRect( BBox box )
-	{
-		var position = Graphics.CameraPosition;
-		var inverse = Graphics.CameraRotation.Inverse;
-		float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
-		for ( var i = 0; i < 8; i++ )
-		{
-			var corner = new Vector3( (i & 1) == 0 ? box.Mins.x : box.Maxs.x, (i & 2) == 0 ? box.Mins.y : box.Maxs.y, (i & 4) == 0 ? box.Mins.z : box.Maxs.z );
-			var local = inverse * (corner - position);
-			if ( local.x < 1 )
-				return null;
-
-			var x = -local.y / local.x;
-			var y = local.z / local.x;
-			minX = MathF.Min( minX, x );
-			maxX = MathF.Max( maxX, x );
-			minY = MathF.Min( minY, y );
-			maxY = MathF.Max( maxY, y );
-		}
-
-		return new Rect( minX, minY, maxX - minX, maxY - minY );
-	}
-
-	static bool Overlap( Rect? a, Rect? b ) =>
-		a is not { } x || b is not { } y || (x.Left < y.Right && y.Left < x.Right && x.Top < y.Bottom && y.Top < x.Bottom);
+	// The frame behind the sprites, for halo1_sprite.shader's gamma space blend (see FrameBehind).
+	static readonly FrameBehind Behind = new( "Halo 2 particles", BehindAttribute, 6, () => Halo2Mount.Current?.Logger );
 }

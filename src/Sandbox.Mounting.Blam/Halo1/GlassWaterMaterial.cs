@@ -19,7 +19,7 @@ static class GlassWaterMaterial
 			return null;
 
 		FrameCopyReaders.Register( material );
-		SetTexture( host, material, "g_tTintMap", water.BaseMap, 0, MaterialTextures.White );
+		SetTexture( host, material, "g_tTintMap", water.BaseMap, 0, SolidTextures.White );
 		material.Set( "g_vBackgroundTint", Vector3.One );
 		material.Set( "g_flTintMapScale", 1f );
 		// The base map covers the water once (an island-shaped mask on b30), so it's clamped.
@@ -59,8 +59,8 @@ static class GlassWaterMaterial
 		material.Set( "g_vBumpOffsets01", new Vector4( offsets[0].x, offsets[0].y, offsets[1].x, offsets[1].y ) );
 		material.Set( "g_vBumpOffsets23", new Vector4( offsets[2].x, offsets[2].y, offsets[3].x, offsets[3].y ) );
 
-		material.Set( "g_tDiffuseMap", MaterialTextures.Transparent );
-		material.Set( "g_tLightmap", MaterialTextures.White );
+		material.Set( "g_tDiffuseMap", SolidTextures.Transparent );
+		material.Set( "g_tLightmap", SolidTextures.White );
 		material.Set( "g_flHasDiffuse", 0f );
 		material.Set( "g_flHasLightmap", 0f );
 
@@ -82,7 +82,7 @@ static class GlassWaterMaterial
 		// Dynamic mirrors get their reflection from MirrorReflections.
 		material.Set( "g_flDynamicMirror", glass.ReflectionType == GlassReflectionType.DynamicMirror ? 1f : 0f );
 
-		SetTexture( host, material, "g_tTintMap", glass.TintMap, 0, MaterialTextures.White );
+		SetTexture( host, material, "g_tTintMap", glass.TintMap, 0, SolidTextures.White );
 		material.Set( "g_vBackgroundTint", (Vector3)glass.BackgroundTint );
 		material.Set( "g_flTintMapScale", glass.TintMapScale );
 		material.Set( "g_flTintMapClamp", 0f );
@@ -105,10 +105,10 @@ static class GlassWaterMaterial
 		material.Set( "g_vBumpOffsets01", Vector4.Zero );
 		material.Set( "g_vBumpOffsets23", Vector4.Zero );
 
-		var hasDiffuse = SetTexture( host, material, "g_tDiffuseMap", glass.DiffuseMap, 0, MaterialTextures.Transparent );
+		var hasDiffuse = SetTexture( host, material, "g_tDiffuseMap", glass.DiffuseMap, 0, SolidTextures.Transparent );
 		material.Set( "g_flDiffuseMapScale", glass.DiffuseMapScale );
 		material.Set( "g_flHasDiffuse", hasDiffuse ? 1f : 0f );
-		material.Set( "g_tLightmap", lightmap ?? MaterialTextures.White );
+		material.Set( "g_tLightmap", lightmap ?? SolidTextures.White );
 		material.Set( "g_flHasLightmap", lightmap is null ? 0f : 1f );
 
 		return material;
@@ -133,7 +133,7 @@ static class GlassWaterMaterial
 	static void SetBumpMap( HaloCeMount host, Material material, TagEntry bitmap )
 	{
 		var texture = MaterialTextures.Load( host, material, bitmap, 0 );
-		material.Set( "g_tBumpMap", texture ?? MaterialTextures.FlatNormal );
+		material.Set( "g_tBumpMap", texture ?? SolidTextures.FlatNormal );
 		material.Set( "g_flBumpMapSize", (float)(texture?.Width ?? 1) );
 	}
 

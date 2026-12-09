@@ -120,15 +120,15 @@ public sealed class CollisionBsp
 	// Convex pieces that fill the geometry, each as its corner points, as Halo CE's (Blam.Halo1.Tags.CollisionBsp.ConvexPieces).
 	public List<Vector3[]> ConvexPieces( int maximumHalfEdges = int.MaxValue )
 	{
-		Halo1.Tags.CollisionPlane PlaneOf( int index, bool flipped )
+		CollisionPlane PlaneOf( int index, bool flipped )
 		{
 			var (normal, distance) = index >= 0 && index < Planes.Count ? Planes[index] : (Vector3.UnitZ, 0f);
 			return flipped ? new( -normal, -distance ) : new( normal, distance );
 		}
 
 		var nodes = _nodes.Select( n => (PlaneOf( n.Plane, false ), n.Back, n.Front) ).ToList();
-		var surfaces = Surfaces.Select( s => s.TwoSided ? null : (Halo1.Tags.CollisionPlane?)PlaneOf( s.Plane, s.PlaneFlipped ) ).ToList();
-		return Halo1.Tags.ConvexCell.ConvexPieces( nodes, Vertices, surfaces, maximumHalfEdges );
+		var surfaces = Surfaces.Select( s => s.TwoSided ? null : (CollisionPlane?)PlaneOf( s.Plane, s.PlaneFlipped ) ).ToList();
+		return ConvexCell.ConvexPieces( nodes, Vertices, surfaces, maximumHalfEdges );
 	}
 
 	/// <summary>

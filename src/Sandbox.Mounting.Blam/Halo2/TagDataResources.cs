@@ -1,4 +1,3 @@
-using System.Text;
 using Blam;
 using Blam.Halo2;
 using Blam.Halo2.TagData;
@@ -25,49 +24,31 @@ sealed class TagDataResources
 
 		foreach ( var tag in cache.Tags )
 		{
-			if ( tag.Cache == cache && tag.Address != 0 && TagExport.CanExport( tag ) )
-				_tags.Add( tag, tag.Id, cache.FilePath, multiplayer );
+			if ( tag.Cache != cache || tag.Address == 0 || !TagExport.CanExport( tag ) )
+				continue;
+
+			_tags.Add( tag, tag.Id, cache.FilePath, multiplayer );
 		}
 	}
 
 	public void Register( MountContext context, string sharedPath, IReadOnlyList<string> fontTable )
 	{
-		context.Add( ResourceType.Text, "game.json", new GameJsonLoader( sharedPath, _multiplayerMaps.ToArray() ) );
-		context.Add( ResourceType.Text, "hud.json", new HudJsonLoader( sharedPath, _multiplayerMaps.ToArray(), fontTable ) );
+		var multiplayerMaps = _multiplayerMaps.ToArray();
+		context.Add( ResourceType.Text, "game.json", new JsonDocumentLoader<Halo2Mount>( host =>
+		{
+			var shared = host.GetCache( sharedPath );
+			return TagExport.Game( shared, OpenEach( shared, multiplayerMaps ), host.Textures );
+		} ) );
+		context.Add( ResourceType.Text, "hud.json", new JsonDocumentLoader<Halo2Mount>( host =>
+		{
+			var shared = host.GetCache( sharedPath );
+			return TagExport.Hud( shared, OpenEach( shared, multiplayerMaps ), fontTable );
+		} ) );
 
 		foreach ( var (name, mapPath) in _maps )
-			context.Add( ResourceType.Text, $"maps/{name}.json", new MapJsonLoader( mapPath ) );
+			context.Add( ResourceType.Text, $"maps/{name}.json", new JsonDocumentLoader<Halo2Mount>( host => TagExport.Map( host.GetCache( mapPath ) ) ) );
 
-		foreach ( var (path, mapPath, tagId) in _tags.Tags )
-			context.Add( ResourceType.Text, path, new TagJsonLoader( mapPath, tagId ) );
-	}
-
-	sealed class TagJsonLoader( string mapPath, uint tagId ) : Halo2Loader
-	{
-		protected override object Load() => Encoding.UTF8.GetString( TagExport.Tag( Host.GetCache( mapPath ).GetTag( tagId ) ) );
-	}
-
-	sealed class MapJsonLoader( string mapPath ) : Halo2Loader
-	{
-		protected override object Load() => Encoding.UTF8.GetString( TagExport.Map( Host.GetCache( mapPath ) ) );
-	}
-
-	sealed class GameJsonLoader( string sharedPath, string[] multiplayerMaps ) : Halo2Loader
-	{
-		protected override object Load()
-		{
-			var shared = Host.GetCache( sharedPath );
-			return Encoding.UTF8.GetString( TagExport.Game( shared, OpenEach( shared, multiplayerMaps ), Host.Textures ) );
-		}
-	}
-
-	sealed class HudJsonLoader( string sharedPath, string[] multiplayerMaps, IReadOnlyList<string> fontTable ) : Halo2Loader
-	{
-		protected override object Load()
-		{
-			var shared = Host.GetCache( sharedPath );
-			return Encoding.UTF8.GetString( TagExport.Hud( shared, OpenEach( shared, multiplayerMaps ), fontTable ) );
-		}
+		TagDocuments.Register<Halo2Mount>( context, _tags, ( host, mapPath, tagId ) => TagExport.Tag( host.GetCache( mapPath ).GetTag( tagId ) ) );
 	}
 
 	// Opens the multiplayer maps one at a time rather than through the mount's open caches, so they don't stay in memory.

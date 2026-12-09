@@ -69,7 +69,7 @@ sealed partial class Halo3ParticleWorld
 		public readonly Dictionary<int, int> SlotEvents = new();
 
 		public float A = 1, B = 1;
-		public Carrier Carrier;
+		public EffectCarrier Carrier;
 
 		// What its particles are drawn with: itself, or the group of the system whose particle started it.
 		public object Group;
@@ -104,10 +104,10 @@ sealed partial class Halo3ParticleWorld
 		{
 			Definition = definition,
 			Root = root,
-			Controls = root is null ? null : FindControls( root ),
+			Controls = root is null ? null : EffectControls.Find( root, Halo3ParticleEffects.ControlsName ),
 			Fixed = place ?? default,
 			Looping = root is not null && root.Tags.Has( Halo3ParticleEffects.LoopTag, false ),
-			Carrier = root is null ? null : new Carrier { Object = root },
+			Carrier = root is null ? null : new EffectCarrier { Object = root },
 			Velocity = velocity,
 		};
 		effect.Group = group ?? effect;
@@ -117,7 +117,7 @@ sealed partial class Halo3ParticleWorld
 			effect.Locations[i] = new List<Place>();
 		FindLocations( effect );
 
-		(effect.A, effect.B) = ReadControls( effect.Controls );
+		(effect.A, effect.B) = EffectControls.Scales( effect.Controls );
 		effect.Carrier?.Measure( _now );
 
 		_effects.Add( effect );
@@ -144,7 +144,7 @@ sealed partial class Halo3ParticleWorld
 		{
 			for ( var i = first; i < events.Length; i++ )
 			{
-				if ( Rand() >= events[i].SkipFraction )
+				if ( _random.Next() >= events[i].SkipFraction )
 					effect.Runs.Add( NewRun( effect, i ) );
 			}
 		}
@@ -157,7 +157,7 @@ sealed partial class Halo3ParticleWorld
 	EventRun NewRun( EffectInstance effect, int index )
 	{
 		var ev = effect.Definition.Events[index];
-		return new EventRun { Event = index, End = Range( ev.Delay.X, ev.Delay.Y ) };
+		return new EventRun { Event = index, End = _random.Range( ev.Delay.X, ev.Delay.Y ) };
 	}
 
 	void UpdateEffects( float dt )
@@ -194,7 +194,7 @@ sealed partial class Halo3ParticleWorld
 
 			if ( !effect.Done && !effect.Dormant )
 			{
-				(effect.A, effect.B) = ReadControls( effect.Controls );
+				(effect.A, effect.B) = EffectControls.Scales( effect.Controls );
 				effect.Carrier?.Measure( _now );
 				UpdateEffect( effect, dt );
 			}
@@ -226,7 +226,7 @@ sealed partial class Halo3ParticleWorld
 			if ( _effectsByRoot.TryGetValue( root, out var known ) && known == effect )
 				_effectsByRoot.Remove( root );
 			if ( root.IsValid() && root.Active )
-				_finished.Add( root );
+				_roots.Finished( root );
 		}
 	}
 
@@ -298,7 +298,7 @@ sealed partial class Halo3ParticleWorld
 		effect.SlotEvents[slot] = run.Event;
 
 		// A duration of 0 is one tick.
-		run.End = MathF.Max( Range( ev.Duration.X, ev.Duration.Y ), Tick );
+		run.End = MathF.Max( _random.Range( ev.Duration.X, ev.Duration.Y ), Tick );
 		PlaySounds( effect, run.Event, ev );
 		StartScreenEffects( effect, ev );
 
@@ -309,7 +309,7 @@ sealed partial class Halo3ParticleWorld
 			{
 				foreach ( var location in system.Locations )
 					Array.Clear( location.Started );
-				(system.Random, system.Correlation1, system.Correlation2) = (Rand(), Rand(), Rand());
+				(system.Random, system.Correlation1, system.Correlation2) = (_random.Next(), _random.Next(), _random.Next());
 			}
 		}
 	}
@@ -319,13 +319,13 @@ sealed partial class Halo3ParticleWorld
 		var events = effect.Definition.Events;
 		for ( var next = run.Event + 1; next < events.Length; next++ )
 		{
-			if ( Rand() >= events[next].SkipFraction )
+			if ( _random.Next() >= events[next].SkipFraction )
 			{
 				var ev = events[next];
 				run.Event = next;
 				run.InDuration = false;
 				run.Time = 0;
-				run.End = Range( ev.Delay.X, ev.Delay.Y );
+				run.End = _random.Range( ev.Delay.X, ev.Delay.Y );
 				return true;
 			}
 		}

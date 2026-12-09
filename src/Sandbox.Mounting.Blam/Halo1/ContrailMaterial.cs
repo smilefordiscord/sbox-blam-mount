@@ -16,7 +16,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// </remarks>
 static class ContrailMaterial
 {
-	public const string ShaderPath = "shaders/halo1_contrail.shader";
+	public const string ShaderPath = SharedShaders.Contrail;
 
 	public static string ResourceName( string tagPath ) => $"{HaloCeMount.ResourcePath( tagPath )}__contrail";
 
@@ -31,7 +31,7 @@ static class ContrailMaterial
 
 		material.SetFeature( "F_BLEND_MODE", (int)contrail.BlendFunction );
 		material.Set( "g_flNonlinearTint", contrail.NonlinearTint ? 1f : 0f );
-		material.Set( "g_tContrail", Texture( host, material, cache, contrail ) ?? MaterialTextures.White );
+		material.Set( "g_tContrail", Texture( host, material, cache, contrail ) ?? SolidTextures.White );
 		material.Set( "g_flContrailRepeatsV", contrail.TextureRepeats.Y == 0 ? 1f : contrail.TextureRepeats.Y );
 		return material;
 	}

@@ -519,12 +519,11 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 
 	[ThreadStatic] static List<Item> _items;
 	[ThreadStatic] static Vertex[] _vertices;
-	[ThreadStatic] static ushort[] _indices;
 
 	/// <summary>
 	/// Most particles in one draw (four vertices each, indexed by 16 bits).
 	/// </summary>
-	const int MaxParticlesPerDraw = 16384;
+	const int MaxParticlesPerDraw = QuadIndices.MaxQuadsPerDraw;
 
 	static readonly Vector2[] Corners = [new( 0, 0 ), new( 1, 0 ), new( 1, 1 ), new( 0, 1 )];
 
@@ -556,10 +555,10 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 		var ordered = group.Key.Root is null;
 		items.Sort( DrawOrder );
 		if ( !ordered )
-			Behind( ScreenRect( group.Object.Bounds ) );
+			Behind.Bind( FrameBehind.ScreenRect( group.Object.Bounds ), _renderFrame );
 
 		var vertices = _vertices ??= new Vertex[MaxParticlesPerDraw * 4];
-		var indices = _indices ??= MakeIndices();
+		var indices = QuadIndices.Shared;
 		for ( var start = 0; start < items.Count; )
 		{
 			var material = items[start].Material;
@@ -568,7 +567,7 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 				end++;
 
 			if ( ordered )
-				Behind( RunRect( items, start, end ) );
+				Behind.Bind( RunRect( items, start, end ), _renderFrame );
 
 			var count = 0;
 			for ( var i = start; i < end; i++ )
@@ -587,99 +586,12 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 		}
 	}
 
-	// The frame behind the sprites, grabbed once per view and kept for the groups after (each
-	// group draws in a render block of its own, which lets go of what it grabbed).
-
-	static readonly object GrabLock = new();
+	// The frame behind the sprites, grabbed once per view and kept for the groups after (each group draws in a render block of its own, which lets go of what it grabbed); at most 4 grabs a view, past which groups over others use the last grab (a little off in how much they brighten or cover, see halo1_sprite.shader, but not one full screen copy per puff of a vehicle's dust trail).
 	static int _renderFrame;
-	static Texture _behind;
-	static (int Frame, Vector3 Position, Rotation Rotation, Rect Viewport) _behindView;
-	static readonly List<Rect?> _drawnSinceGrab = new();
-	static int _grabsThisView;
-	static bool _copyFailed;
+	static readonly FrameBehind Behind = new( "Halo sprites", BehindAttribute, 4, () => HaloCeMount.Current?.Logger );
 
 	/// <summary>
-	/// Most frame grabs in one view: past these, groups over others use the last grab (a little
-	/// off in how much they brighten or cover, see halo1_sprite.shader, but not one full screen
-	/// copy per puff of a vehicle's dust trail).
-	/// </summary>
-	const int MaxGrabsPerView = 4;
-
-	/// <summary>
-	/// Binds the frame behind a group (or a run of one) about to draw over <paramref name="rect"/> (see
-	/// <see cref="ScreenRect"/>). The frame is grabbed for a view's first group, and again for a
-	/// group over a place a group drew since the last grab (up to <see cref="MaxGrabsPerView"/>),
-	/// so effects over effects blend against them; elsewhere the last grab is used again.
-	/// </summary>
-	static void Behind( Rect? rect )
-	{
-		lock ( GrabLock )
-		{
-			var view = (_renderFrame, Graphics.CameraPosition, Graphics.CameraRotation, Graphics.Viewport);
-			var sameView = _behindView == view;
-			var reuse = !_copyFailed && _behind is not null && sameView
-				&& (_grabsThisView >= MaxGrabsPerView || !_drawnSinceGrab.Any( r => Overlap( r, rect ) ));
-			if ( reuse )
-			{
-				Graphics.Attributes.Set( BehindAttribute, _behind );
-			}
-			else
-			{
-				var grabbed = Graphics.GrabFrameTexture( BehindAttribute );
-				_drawnSinceGrab.Clear();
-				_grabsThisView = sameView ? _grabsThisView + 1 : 1;
-				_behindView = view;
-				if ( !_copyFailed )
-				{
-					try
-					{
-						var frame = grabbed.ColorTarget;
-						_behind = Texture.CreateRenderTarget( "halo sprite behind", frame.ImageFormat, frame.Size, _behind );
-						Graphics.CopyTexture( frame, _behind );
-					}
-					catch ( Exception e )
-					{
-						// Then every group grabs its own, as it would without this.
-						_copyFailed = true;
-						_behind = null;
-						HaloCeMount.Current?.Logger.Warning( $"Couldn't keep the frame behind Halo sprites: {e.Message}" );
-					}
-				}
-			}
-
-			_drawnSinceGrab.Add( rect );
-		}
-	}
-
-	/// <summary>
-	/// Where a box is on screen, as the tangents of its angles right and up from the view direction
-	/// (enough to tell whether two overlap), or null if it reaches behind the camera.
-	/// </summary>
-	static Rect? ScreenRect( BBox box )
-	{
-		var position = Graphics.CameraPosition;
-		var inverse = Graphics.CameraRotation.Inverse;
-		float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
-		for ( var i = 0; i < 8; i++ )
-		{
-			var corner = new Vector3( (i & 1) == 0 ? box.Mins.x : box.Maxs.x, (i & 2) == 0 ? box.Mins.y : box.Maxs.y, (i & 4) == 0 ? box.Mins.z : box.Maxs.z );
-			var local = inverse * (corner - position);
-			if ( local.x < 1 )
-				return null;
-
-			var x = -local.y / local.x;
-			var y = local.z / local.x;
-			minX = MathF.Min( minX, x );
-			maxX = MathF.Max( maxX, x );
-			minY = MathF.Min( minY, y );
-			maxY = MathF.Max( maxY, y );
-		}
-
-		return new Rect( minX, minY, maxX - minX, maxY - minY );
-	}
-
-	/// <summary>
-	/// Where a run of items is on screen (see <see cref="ScreenRect"/>): its particle objects' bounds.
+	/// Where a run of items is on screen (see FrameBehind.ScreenRect): its particle objects' bounds.
 	/// </summary>
 	static Rect? RunRect( List<Item> items, int start, int end )
 	{
@@ -694,27 +606,7 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 			bounds = bounds.AddBBox( last.Bounds );
 		}
 
-		return ScreenRect( bounds );
-	}
-
-	static bool Overlap( Rect? a, Rect? b ) =>
-		a is not { } x || b is not { } y || (x.Left < y.Right && y.Left < x.Right && x.Top < y.Bottom && y.Top < x.Bottom);
-
-	static ushort[] MakeIndices()
-	{
-		var indices = new ushort[MaxParticlesPerDraw * 6];
-		for ( var i = 0; i < MaxParticlesPerDraw; i++ )
-		{
-			var v = (ushort)(i * 4);
-			indices[i * 6] = v;
-			indices[i * 6 + 1] = (ushort)(v + 1);
-			indices[i * 6 + 2] = (ushort)(v + 2);
-			indices[i * 6 + 3] = v;
-			indices[i * 6 + 4] = (ushort)(v + 2);
-			indices[i * 6 + 5] = (ushort)(v + 3);
-		}
-
-		return indices;
+		return FrameBehind.ScreenRect( bounds );
 	}
 
 	/// <summary>

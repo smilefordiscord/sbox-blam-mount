@@ -234,20 +234,7 @@ abstract class HaloPrefabLoader : HaloCeLoader
 	/// </summary>
 	protected virtual void Prepare( CacheFile cache ) { }
 
-	protected override Task<object> LoadAsync()
-	{
-		// On the main thread, build right here (see GbxModelLoader).
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected sealed override object Load()
 	{

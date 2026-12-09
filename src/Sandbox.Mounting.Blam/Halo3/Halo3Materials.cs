@@ -1,7 +1,6 @@
 using Blam;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
-using MaterialTextures = Sandbox.Mounting.Blam.Halo1.MaterialTextures;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
@@ -519,7 +518,7 @@ static partial class Halo3Materials
 		tag.Overlays.FirstOrDefault( o => o.Target == real && o.Period > 0 )?.Period ?? fallback;
 
 	// Every slot's neutral texture (as the shader's defaults, set explicitly): grey albedo maps (MCC's 50% grey in linear, x the detail multiplier = 1), flat bumps, white masks, black self-illumination.
-	static readonly Lazy<Texture> NeutralGrey = new( () => Texture.Create( 1, 1 ).WithData( new byte[] { 56, 56, 56, 255 } ).WithStaticUsage().Finish() );
+	static readonly Lazy<Texture> NeutralGrey = new( () => SolidTextures.Of( 56, 56, 56, 255 ) );
 
 	static readonly (string Slot, int Kind)[] StandardSlots =
 	[
@@ -535,7 +534,7 @@ static partial class Halo3Materials
 		("SelfIllumMap", 3), ("SelfIllumDetailMap", 0), ("EnvMap", 3),
 	];
 
-	static readonly Lazy<Texture> RedOnly = new( () => Texture.Create( 1, 1 ).WithData( new byte[] { 255, 0, 0, 0 } ).WithStaticUsage().Finish() );
+	static readonly Lazy<Texture> RedOnly = new( () => SolidTextures.Of( 255, 0, 0, 0 ) );
 
 	static void SetDefaults( Material material, (string Slot, int Kind)[] slots )
 	{
@@ -544,10 +543,10 @@ static partial class Halo3Materials
 			material.SetParam( $"g_t{slot}", kind switch
 			{
 				0 => NeutralGrey.Value,
-				1 => MaterialTextures.FlatNormal,
-				2 => MaterialTextures.White,
-				3 => MaterialTextures.Transparent,
-				4 => MaterialTextures.Grey,
+				1 => SolidTextures.FlatNormal,
+				2 => SolidTextures.White,
+				3 => SolidTextures.Transparent,
+				4 => SolidTextures.Grey,
 				_ => RedOnly.Value,
 			} );
 			material.SetParam( $"g_fl{slot}Srgb", 0f );

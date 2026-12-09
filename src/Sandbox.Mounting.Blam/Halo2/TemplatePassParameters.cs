@@ -1,5 +1,4 @@
 using Blam.Halo2.Tags;
-using MaterialTextures = Sandbox.Mounting.Blam.Halo1.MaterialTextures;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -68,7 +67,7 @@ static class TemplatePassParameters
 				texture = null;
 			}
 
-			material.Set( $"g_tMap{stage}", texture ?? (stage == cubeStage ? MaterialTextures.Transparent : MaterialTextures.White) );
+			material.Set( $"g_tMap{stage}", texture ?? (stage == cubeStage ? SolidTextures.Transparent : SolidTextures.White) );
 		}
 
 		var clamp = parameters.Stages.Select( s => s.Clamp ? 1f : 0f ).ToArray();

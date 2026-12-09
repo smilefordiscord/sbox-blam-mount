@@ -59,24 +59,6 @@ public sealed class AnimationSkeleton
 	}
 
 	/// <summary>
-	/// Node names, made unique in case a model repeats one (bones are linked by name): how the
-	/// mount names the bones of its models.
-	/// </summary>
-	public static string[] UniqueNames( IEnumerable<string> nodeNames )
-	{
-		var used = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
-		var names = nodeNames.ToArray();
-		for ( var i = 0; i < names.Length; i++ )
-		{
-			var name = string.IsNullOrWhiteSpace( names[i] ) ? $"node {i}" : names[i];
-			names[i] = used.Add( name ) ? name : $"{name} {i}";
-			used.Add( names[i] );
-		}
-
-		return names;
-	}
-
-	/// <summary>
 	/// Finds the model a graph plays on in a map (see the remarks).
 	/// </summary>
 	public static AnimationSkeleton Find( CacheFile cache, ModelAnimationsTag graph )
@@ -95,7 +77,7 @@ public sealed class AnimationSkeleton
 				continue;
 
 			// As FirstPersonModel names the bones.
-			var names = UniqueNames( skeleton.GraphNodes.Select( n => skeleton.Graph.NodeNames[n] ) );
+			var names = UniqueBoneNames.Of( skeleton.GraphNodes.Select( n => skeleton.Graph.NodeNames[n] ) );
 			return new AnimationSkeleton( graph, $"{TagExport.MountRoot}{tag.Path.Replace( '\\', '/' )}_fp.vmdl", names,
 				skeleton.Parents.ToArray(), skeleton.BoneOfGraphNode.ToArray(), null, skeleton );
 		}
@@ -105,7 +87,7 @@ public sealed class AnimationSkeleton
 		{
 			// As GbxSkeleton names and maps the bones.
 			var model = new GbxModelTag( cache, modelTag );
-			var names = UniqueNames( model.Nodes.Select( n => n.Name ) );
+			var names = UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 			int[] boneOfNode;
 			if ( graph.NodeNames.Count == 0 )
 			{
@@ -126,7 +108,7 @@ public sealed class AnimationSkeleton
 		// No model: the graph's own nodes.
 		var count = graph.NodeNames.Count > 0 ? graph.NodeNames.Count : graph.Animations.Select( a => a.NodeCount ).DefaultIfEmpty().Max();
 		return new AnimationSkeleton( graph, null,
-			UniqueNames( Enumerable.Range( 0, count ).Select( n => n < graph.NodeNames.Count ? graph.NodeNames[n] : null ) ),
+			UniqueBoneNames.Of( Enumerable.Range( 0, count ).Select( n => n < graph.NodeNames.Count ? graph.NodeNames[n] : null ) ),
 			Enumerable.Range( 0, count ).Select( n => n < graph.NodeParents.Count && graph.NodeParents[n] < n ? graph.NodeParents[n] : -1 ).ToArray(),
 			Enumerable.Range( 0, count ).ToArray(), null, null );
 	}

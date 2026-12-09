@@ -61,10 +61,6 @@ static class ScenarioMultiplayer
 				go.Tags.Add( "initial_spawn" );
 		}
 
-		var first = plan.Spawns[0];
-		var preview = new GameObject( true, "map preview" );
-		preview.WorldPosition = (Vector3)first.Position * Halo3Mount.WorldScale + Vector3.Up * 64;
-		preview.WorldRotation = Rotation.From( 10, first.Yaw.RadianToDegree(), 0 );
-		preview.Tags.Add( "map_preview" );
+		LevelStarts.AddMapPreview( plan.Spawns[0].Position, plan.Spawns[0].Yaw );
 	}
 }

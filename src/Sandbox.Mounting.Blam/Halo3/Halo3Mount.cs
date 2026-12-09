@@ -1,31 +1,22 @@
-using System.Threading;
 using Blam.Halo3;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // Halo 3, from halo3/maps in MCC.
-public sealed class Halo3Mount : MccMount
+public sealed class Halo3Mount : MccMount<Halo3Mount>
 {
-	// s&box units per Halo world unit, the same as the other games so levels match a player of the same size.
-	public const float WorldScale = Halo1.HaloCeMount.WorldScale;
-
-	// The mounted instance; loaders reach the mount through this, since ResourceLoader.Host is the development stub during development.
-	internal static Halo3Mount Current { get; private set; }
-
 	public override string Ident => "halo3";
 	public override string Title => "Halo 3";
 	protected override string GameFolder => "halo3";
 
-	readonly Dictionary<string, Lazy<CacheFile>> _caches = new( StringComparer.OrdinalIgnoreCase );
-	int _readers;
-	int _closed;
+	readonly CacheFiles<CacheFile> _caches;
+
+	public Halo3Mount() => _caches = new( this );
 
 	internal string MapsDirectory => System.IO.Path.Combine( GameDirectory, "maps" );
 	internal string FmodDirectory => System.IO.Path.Combine( GameDirectory, "fmod", "pc" );
 	protected override Task MountGame( MountContext context )
 	{
-		Current = this;
-		Volatile.Write( ref _closed, 0 );
 		ResourceFiles.Open();
 
 		if ( !System.IO.Directory.Exists( MapsDirectory ) )
@@ -87,57 +78,10 @@ public sealed class Halo3Mount : MccMount
 	// The resource path of an object model (an hlmt's path).
 	internal static string ModelPath( string tagPath ) => $"mount://halo3/{ResourcePath( tagPath )}.vmdl";
 
-	internal static string ResourcePath( string tagPath ) => tagPath.Replace( '\\', '/' );
-
-	// The resource name of one bitmap of a bitmap tag; the ones after the first get an index suffix (as in the other mounts).
-	internal static string TextureName( string tagPath, int index ) =>
-		index == 0 ? ResourcePath( tagPath ) : $"{ResourcePath( tagPath )}_{index}";
-
 	internal static string TexturePath( string tagPath, int index = 0 ) => $"mount://halo3/{TextureName( tagPath, index )}.vtex";
 
-	// An opened cache file, kept open (memory-mapped) for loaders; a failed open is forgotten so the next call tries again.
-	internal CacheFile GetCache( string mapPath )
-	{
-		if ( Volatile.Read( ref _closed ) != 0 )
-			throw new ObjectDisposedException( nameof( Halo3Mount ) );
-
-		Lazy<CacheFile> cache;
-		lock ( _caches )
-		{
-			if ( !_caches.TryGetValue( mapPath, out cache ) )
-				_caches[mapPath] = cache = new Lazy<CacheFile>( () => CacheFile.Open( mapPath ) );
-		}
-
-		try
-		{
-			return cache.Value;
-		}
-		catch
-		{
-			lock ( _caches )
-			{
-				if ( _caches.TryGetValue( mapPath, out var current ) && current == cache )
-					_caches.Remove( mapPath );
-			}
-			throw;
-		}
-	}
-
-	// Runs a worker-thread read of the mapped caches; Shutdown waits for these before unmapping them.
-	internal T Read<T>( Func<T> read )
-	{
-		Interlocked.Increment( ref _readers );
-		try
-		{
-			if ( Volatile.Read( ref _closed ) != 0 )
-				throw new ObjectDisposedException( nameof( Halo3Mount ) );
-			return read();
-		}
-		finally
-		{
-			Interlocked.Decrement( ref _readers );
-		}
-	}
+	// An opened cache file, kept open (memory-mapped) for loaders.
+	internal CacheFile GetCache( string mapPath ) => _caches.Get( mapPath, CacheFile.Open );
 
 	internal CacheFile GetMap( string name )
 	{
@@ -147,31 +91,15 @@ public sealed class Halo3Mount : MccMount
 
 	protected override void ShutdownGame()
 	{
-		Interlocked.Exchange( ref _closed, 1 );
 		Halo3Sounds.Shutdown();
 		Halo3Materials.Clear();
 		Halo3Effects.Shutdown(); // h3-effects
-		ScenarioSceneLoader.Clear();
+		ScenarioSceneLoader.ForgetModels();
+	}
 
-		// A load still reading the maps would crash on unmapped memory: leaking the mappings beats that.
-		var readersDone = SpinWait.SpinUntil( () => Volatile.Read( ref _readers ) == 0, 10_000 );
-
-		// Loaders reach the mount through Current, so it goes only once they're done or given up on.
-		if ( Current == this )
-			Current = null;
-
-		if ( !readersDone )
-		{
-			Log.Warning( "Halo 3 loads were still reading the maps at shutdown; their files stay mapped" );
-			return;
-		}
-
-		lock ( _caches )
-		{
-			foreach ( var cache in _caches.Values.Where( c => c.IsValueCreated ) )
-				cache.Value.Dispose();
-			_caches.Clear();
-		}
+	protected override void CloseFiles()
+	{
+		_caches.Close();
 		ResourceFiles.Close();
 	}
 }

@@ -3,25 +3,9 @@ using Blam.Halo1.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo1;
 
-/// <summary>
-/// Texture loading and fallbacks shared by the material builders.
-/// </summary>
-/// <remarks>
-/// Materials created at runtime bind an error texture to any input that isn't set, rather than
-/// the shader's declared default, so every input gets one of these when a tag has no map.
-/// </remarks>
+// Loading the textures of CE's material builders (the fallbacks for empty inputs are SolidTextures).
 static class MaterialTextures
 {
-	static readonly Lazy<Texture> _white = new( () => Solid( 255, 255, 255, 255 ) );
-	static readonly Lazy<Texture> _grey = new( () => Solid( 128, 128, 128, 255 ) );
-	static readonly Lazy<Texture> _flatNormal = new( () => Solid( 128, 128, 255, 255 ) );
-	static readonly Lazy<Texture> _transparent = new( () => Solid( 0, 0, 0, 0 ) );
-
-	public static Texture White => _white.Value;
-	public static Texture Grey => _grey.Value;
-	public static Texture FlatNormal => _flatNormal.Value;
-	public static Texture Transparent => _transparent.Value;
-
 	[ThreadStatic] static CacheFile _privateCopiesFrom;
 
 	/// <summary>
@@ -82,7 +66,4 @@ static class MaterialTextures
 			? BitmapTextureLoader.Create( host, cache.FilePath, data, name )
 			: null;
 	}
-
-	static Texture Solid( byte r, byte g, byte b, byte a ) =>
-		Texture.Create( 1, 1 ).WithData( new[] { r, g, b, a } ).WithStaticUsage().Finish();
 }

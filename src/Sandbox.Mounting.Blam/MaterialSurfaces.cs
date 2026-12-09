@@ -1,0 +1,69 @@
+namespace Sandbox.Mounting.Blam;
+
+// A game's global materials as s&box physics surfaces, mount://<ident>/surfaces/<prefix>_<material>.surface, so traces say what they hit: each takes its physical properties and kind from the first entry of the game's table its name starts with.
+sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfaces<TMount>.Kind[] kinds ) where TMount : MccMount<TMount>
+{
+	public readonly record struct Kind( string Prefix, float Friction, float Elasticity, float Density, AudioSurface Audio, string Name );
+
+	public string ResourceName( string material ) => $"{prefix}_{material}";
+
+	public string ResourcePath( string material ) => $"surfaces/{ResourceName( material )}.surface";
+
+	public void Add( MountContext context, string material ) => context.Add( ResourceType.GameResource, ResourcePath( material ), new SurfaceLoader( this, material ) );
+
+	// The surface of a global material, or null (the default surface) for none. Main thread only.
+	public Surface Get( string material ) =>
+		string.IsNullOrEmpty( material ) || MccMount<TMount>.Current is not { } host ? null : Surface.FindByName( $"mount://{host.Ident}/{ResourcePath( material )}" );
+
+	// Adds the surfaces these triangles are made of to a model and returns each triangle's index into them, for AddCollisionMesh. Main thread only.
+	public List<byte> AddSurfaces( ModelBuilder builder, IEnumerable<string> triangleMaterials )
+	{
+		var slots = new Dictionary<string, byte>();
+		var triangles = new List<byte>();
+		foreach ( var material in triangleMaterials )
+		{
+			var key = material ?? "";
+			if ( !slots.TryGetValue( key, out var slot ) )
+			{
+				slot = (byte)Math.Min( slots.Count, 255 );
+				slots[key] = slot;
+				builder.AddSurface( Get( material ) );
+			}
+
+			triangles.Add( slot );
+		}
+
+		return triangles;
+	}
+
+	sealed class SurfaceLoader( MaterialSurfaces<TMount> surfaces, string material ) : MccLoader<TMount>
+	{
+		protected override object Load()
+		{
+			var kind = surfaces.KindOf( material );
+			return new Surface
+			{
+				Description = $"{surfaces.Game} material \"{material}\"",
+				Friction = kind.Friction,
+				Elasticity = kind.Elasticity,
+				Density = kind.Density,
+				AudioSurface = kind.Audio,
+				Tags = $"{surfaces.Prefix} {kind.Name}",
+			};
+		}
+	}
+
+	string Game => game;
+	string Prefix => prefix;
+
+	Kind KindOf( string material )
+	{
+		foreach ( var kind in kinds )
+		{
+			if ( material.StartsWith( kind.Prefix, StringComparison.Ordinal ) )
+				return kind;
+		}
+
+		return new Kind( null, 0.6f, 0.2f, 1000f, AudioSurface.Generic, "generic" );
+	}
+}

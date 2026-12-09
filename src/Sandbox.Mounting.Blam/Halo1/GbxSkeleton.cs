@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Blam;
 using Blam.Halo1;
 using Blam.Halo1.Tags;
 using Blam.Halo1.TagData;
@@ -286,7 +287,7 @@ static class GbxSkeleton
 	/// Node names, made unique in case a model repeats one (bones are linked by name). Shared with
 	/// the animation data (<see cref="AnimationExport"/>), which names bones the same way.
 	/// </summary>
-	public static string[] BoneNames( IEnumerable<string> nodeNames ) => AnimationSkeleton.UniqueNames( nodeNames );
+	public static string[] BoneNames( IEnumerable<string> nodeNames ) => UniqueBoneNames.Of( nodeNames );
 
 	public static Rotation ToRotation( System.Numerics.Quaternion q ) => new( q.X, q.Y, q.Z, q.W );
 

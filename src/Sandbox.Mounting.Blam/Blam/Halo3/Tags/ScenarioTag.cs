@@ -119,7 +119,7 @@ public sealed record ScenarioPlacement( PlacementKind Kind, int Index, TagEntry 
 	public Vector3 Transform( Vector3 local ) => Position + Scale * (local.X * Forward + local.Y * Left + local.Z * Up);
 
 	// The same number in [0, 1) every time for this placement, for the permutations Halo picks at random.
-	public float Random( int salt ) => Blam.Halo1.StableRandom.At( Position, 0x4833 + salt );
+	public float Random( int salt ) => StableRandom.At( Position, 0x4833 + salt );
 
 	public override string ToString() => $"{Kind} {Index} {Object}";
 }

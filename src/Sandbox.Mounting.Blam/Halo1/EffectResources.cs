@@ -187,46 +187,7 @@ static class SpriteTextures
 		return (textures, origins);
 	}
 
-	/// <summary>
-	/// An RGBA texture with box filtered mips (smallest first, as s&amp;box wants them).
-	/// </summary>
-	static Texture Create( RgbaImage image )
-	{
-		var level = image.Pixels;
-		var levels = new List<byte[]> { level };
-		int w = image.Width, h = image.Height;
-		while ( w > 1 || h > 1 )
-		{
-			int nw = Math.Max( 1, w / 2 ), nh = Math.Max( 1, h / 2 );
-			var next = new byte[nw * nh * 4];
-			for ( var y = 0; y < nh; y++ )
-			for ( var x = 0; x < nw; x++ )
-			for ( var c = 0; c < 4; c++ )
-			{
-				int x0 = Math.Min( x * 2, w - 1 ), x1 = Math.Min( x * 2 + 1, w - 1 );
-				int y0 = Math.Min( y * 2, h - 1 ), y1 = Math.Min( y * 2 + 1, h - 1 );
-				var sum = level[(y0 * w + x0) * 4 + c] + level[(y0 * w + x1) * 4 + c] + level[(y1 * w + x0) * 4 + c] + level[(y1 * w + x1) * 4 + c];
-				next[(y * nw + x) * 4 + c] = (byte)((sum + 2) / 4);
-			}
-
-			levels.Add( next );
-			level = next;
-			w = nw;
-			h = nh;
-		}
-
-		var data = new byte[levels.Sum( l => l.Length )];
-		var offset = 0;
-		for ( var i = levels.Count - 1; i >= 0; i-- )
-		{
-			levels[i].CopyTo( data, offset );
-			offset += levels[i].Length;
-		}
-
-		return Texture.Create( image.Width, image.Height, ImageFormat.RGBA8888 )
-			.WithData( data )
-			.WithMips( levels.Count )
-			.WithStaticUsage()
-			.Finish();
-	}
+	// An RGBA texture with box filtered mips.
+	static Texture Create( RgbaImage image ) =>
+		TextureUploads.Create( global::Blam.TextureUpload.Rgba( global::Blam.TextureUpload.BoxMipChain( image.Pixels, image.Width, image.Height ), image.Width, image.Height ), null );
 }

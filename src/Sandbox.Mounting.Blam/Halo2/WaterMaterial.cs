@@ -1,6 +1,5 @@
 using Blam.Halo2;
 using Blam.Halo2.Tags;
-using MaterialTextures = Sandbox.Mounting.Blam.Halo1.MaterialTextures;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -123,10 +122,10 @@ static class WaterMaterial
 		// A cube reflection goes by bindless index; 2D reflections (the plain pools') stay in g_tReflection.
 		var reflection = TemplatePassParameters.Load( shader, parameters.Stages[1].BitmapSlot );
 		var reflectionCube = reflection is { Depth: 6 };
-		material.Set( "g_tReflection", reflectionCube ? MaterialTextures.Transparent : reflection ?? MaterialTextures.Transparent );
+		material.Set( "g_tReflection", reflectionCube ? SolidTextures.Transparent : reflection ?? SolidTextures.Transparent );
 		material.SetBindless( "g_flReflectionCube", reflectionCube ? reflection : null );
-		material.Set( "g_tStatic", TemplatePassParameters.Load( shader, parameters.Stages[2].BitmapSlot ) ?? MaterialTextures.White );
-		material.Set( "g_tFresnel", TemplatePassParameters.Load( shader, parameters.Stages[3].BitmapSlot ) ?? MaterialTextures.White );
+		material.Set( "g_tStatic", TemplatePassParameters.Load( shader, parameters.Stages[2].BitmapSlot ) ?? SolidTextures.White );
+		material.Set( "g_tFresnel", TemplatePassParameters.Load( shader, parameters.Stages[3].BitmapSlot ) ?? SolidTextures.White );
 
 		// c20 (bump, from world units) and c18 (the static pools' mesh UV), with their time curves.
 		SetXform( material, "Bump", parameters, 2 );

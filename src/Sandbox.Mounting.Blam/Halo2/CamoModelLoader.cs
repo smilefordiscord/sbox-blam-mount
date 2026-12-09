@@ -17,20 +17,7 @@ sealed class CamoModelLoader( string mapPath, uint tagId ) : Halo2Loader
 	/// <summary>The resource name of a model's camouflaged variant.</summary>
 	public static string ResourceName( string modelResource ) => $"{modelResource}_camo";
 
-	protected override Task<object> LoadAsync()
-	{
-		// As RenderModelLoader: build on the main thread.
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected override object Load()
 	{

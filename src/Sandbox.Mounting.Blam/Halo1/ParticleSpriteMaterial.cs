@@ -14,7 +14,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// </summary>
 static class ParticleSpriteMaterial
 {
-	public const string ShaderPath = "shaders/halo1_sprite.shader";
+	public const string ShaderPath = SharedShaders.Sprite;
 
 	public static string ResourceName( string tagPath ) => $"{HaloCeMount.ResourcePath( tagPath )}__sprite";
 
@@ -39,7 +39,7 @@ static class ParticleSpriteMaterial
 
 		var zmapTexture = zmap is null ? null : MaterialTextures.Load( host, material, zmap, 0 );
 		material.SetFeature( "F_ZSPRITE", zmapTexture is null ? 0 : 1 );
-		material.Set( "g_tZMap", zmapTexture ?? MaterialTextures.Transparent );
+		material.Set( "g_tZMap", zmapTexture ?? SolidTextures.Transparent );
 
 		// The particle's radius is taken as half its sprite's height, which it is for a sprite as
 		// wide as the one the radius is measured against.

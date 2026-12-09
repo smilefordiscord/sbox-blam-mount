@@ -1,5 +1,4 @@
 using Blam.Halo2;
-using MaterialTextures = Sandbox.Mounting.Blam.Halo1.MaterialTextures;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -219,7 +218,7 @@ static class ObjectLightingTable
 	{
 		var fallback = ObjectLight.Default;
 		using var batch = material.BatchParams();
-		material.SetParam( "g_tObjectTable", _texture ?? MaterialTextures.Transparent );
+		material.SetParam( "g_tObjectTable", _texture ?? SolidTextures.Transparent );
 		material.SetParam( "g_flObjectCount", _texture is null ? 0f : _count );
 		material.SetParam( "g_vFallbackAmbient", (Vector3)fallback.Ambient );
 		material.SetParam( "g_vFallbackDirect", (Vector3)fallback.Direct );

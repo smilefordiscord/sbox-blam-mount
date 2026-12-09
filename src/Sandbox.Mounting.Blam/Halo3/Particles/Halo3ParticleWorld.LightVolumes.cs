@@ -41,7 +41,7 @@ sealed partial class Halo3ParticleWorld
 					var key = (effect, run.Event, pi, p, v);
 					if ( !_volumesByKey.TryGetValue( key, out var instance ) )
 					{
-						instance = new LightVolumeInstance { Definition = part.Volumes[v], Effect = effect, Random = Rand(), Correlation1 = Rand(), Correlation2 = Rand() };
+						instance = new LightVolumeInstance { Definition = part.Volumes[v], Effect = effect, Random = _random.Next(), Correlation1 = _random.Next(), Correlation2 = _random.Next() };
 						_volumesByKey[key] = instance;
 						_volumes.Add( instance );
 					}

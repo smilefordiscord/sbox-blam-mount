@@ -308,7 +308,7 @@ public static class ObjectAttachmentPlan
 	/// with a skeleton (see <see cref="TagData.AnimationSkeleton.HasSkeleton"/>), as the mount builds them.
 	/// </summary>
 	public static IEnumerable<string> TakenNames( CacheFile cache, GbxModelTag model ) =>
-		TagData.AnimationSkeleton.HasSkeleton( cache, model ) ? TagData.AnimationSkeleton.UniqueNames( model.Nodes.Select( n => n.Name ) ) : [];
+		TagData.AnimationSkeleton.HasSkeleton( cache, model ) ? UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) ) : [];
 
 	/// <summary>
 	/// Each marker's places on the base permutations (its model attachment name and model space
@@ -395,7 +395,7 @@ public static class ObjectAttachmentPlan
 		if ( skeleton is null )
 			return result;
 
-		var bones = TagData.AnimationSkeleton.UniqueNames( skeleton.GraphNodes.Select( n => skeleton.Graph.NodeNames[n] ) );
+		var bones = UniqueBoneNames.Of( skeleton.GraphNodes.Select( n => skeleton.Graph.NodeNames[n] ) );
 		var model = skeleton.WeaponModel;
 		foreach ( var (name, instance) in ModelMarkerNames.Name( model, bones ) )
 		{

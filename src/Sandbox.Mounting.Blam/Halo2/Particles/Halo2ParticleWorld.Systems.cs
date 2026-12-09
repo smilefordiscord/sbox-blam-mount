@@ -99,8 +99,8 @@ sealed partial class Halo2ParticleWorld
 			Definition = definition,
 			Effect = effect,
 			FirstPerson = effect?.FirstPerson ?? false,
-			EmitterRandom1 = Rand(),
-			EmitterRandom2 = Rand(),
+			EmitterRandom1 = _random.Next(),
+			EmitterRandom2 = _random.Next(),
 		};
 
 		_systems.Add( system );
@@ -130,7 +130,7 @@ sealed partial class Halo2ParticleWorld
 				system.Locations.Add( new SystemLocation
 				{
 					Place = place,
-					Random = (int)(Rand() * 256) / 255f,
+					Random = (int)(_random.Next() * 256) / 255f,
 					Accumulators = new float[emitters],
 					Previous = new Vector3[emitters],
 					Counts = new int[emitters],
@@ -151,7 +151,7 @@ sealed partial class Halo2ParticleWorld
 
 		(location.Position, location.Rotation) = location.Place.Frame;
 		var lod = 0f;
-		foreach ( var camera in _cameras )
+		foreach ( var camera in _views.Cameras )
 			lod = MathF.Max( lod, LodAt( system.Definition.System, location.Position.Distance( camera ) ) );
 		location.Lod = lod;
 	}
@@ -291,11 +291,11 @@ sealed partial class Halo2ParticleWorld
 			Location = (short)system.Locations.IndexOf( location ),
 			Emitter = (byte)emitterIndex,
 			EmitTime = system.EmitterAge,
-			Random1 = (int)(Rand() * 65536) / 65536f,
-			Random2 = (int)(Rand() * 65536) / 65536f,
-			Random3 = (int)(Rand() * 65536) / 65536f,
-			Random4 = (int)(Rand() * 65536) / 65536f,
-			Countdown = (byte)(Rand() * 5),
+			Random1 = (int)(_random.Next() * 65536) / 65536f,
+			Random2 = (int)(_random.Next() * 65536) / 65536f,
+			Random3 = (int)(_random.Next() * 65536) / 65536f,
+			Random4 = (int)(_random.Next() * 65536) / 65536f,
+			Countdown = (byte)(_random.Next() * 5),
 		};
 
 		SystemInputs( system, location );
@@ -349,7 +349,7 @@ sealed partial class Halo2ParticleWorld
 	// An emission shape's position and direction in the emitter's frame (x its forward, y left, z up).
 	(Vector3 Position, Vector3 Direction) Shape( EmissionShape shape, float radius, float angle )
 	{
-		var theta = Rand() * MathF.PI * 2;
+		var theta = _random.Next() * MathF.PI * 2;
 		var (sinTheta, cosTheta) = MathF.SinCos( theta );
 		Vector3 position, direction;
 		switch ( shape )
@@ -362,7 +362,7 @@ sealed partial class Halo2ParticleWorld
 			case EmissionShape.Globe:
 			case EmissionShape.Implode:
 			{
-				var n = RandomDirection();
+				var n = _random.Direction();
 				position = n * radius;
 				direction = shape == EmissionShape.Implode ? -n : n;
 				break;
@@ -377,7 +377,7 @@ sealed partial class Halo2ParticleWorld
 			}
 
 			case EmissionShape.Halo:
-				position = RandomDirection() * radius;
+				position = _random.Direction() * radius;
 				direction = Cone( angle );
 				break;
 
@@ -393,22 +393,22 @@ sealed partial class Halo2ParticleWorld
 			case EmissionShape.ImpactContour:
 			{
 				var (sinA, cosA) = MathF.SinCos( angle );
-				var side = Rand() < 0.5f ? -1 : 1;
+				var side = _random.Next() < 0.5f ? -1 : 1;
 				position = Vector3.Zero;
-				direction = Rand() < 0.5f ? new Vector3( cosA, side * sinA, 0 ) : new Vector3( cosA, 0, side * sinA );
+				direction = _random.Next() < 0.5f ? new Vector3( cosA, side * sinA, 0 ) : new Vector3( cosA, 0, side * sinA );
 				break;
 			}
 
 			case EmissionShape.Debris:
 			{
-				var r = Rand() * radius;
+				var r = _random.Next() * radius;
 				position = new Vector3( 0, r * sinTheta, r * cosTheta );
 				direction = Vector3.Up;
 				break;
 			}
 
 			case EmissionShape.Line:
-				position = new Vector3( 0, Range( -radius, radius ), 0 );
+				position = new Vector3( 0, _random.Range( -radius, radius ), 0 );
 				direction = Cone( angle );
 				break;
 
@@ -425,8 +425,8 @@ sealed partial class Halo2ParticleWorld
 	// A sprayer's direction: off forward by a uniform part of the angle, around it at random.
 	Vector3 Cone( float angle )
 	{
-		var phi = Rand() * angle;
-		var theta = Rand() * MathF.PI * 2;
+		var phi = _random.Next() * angle;
+		var theta = _random.Next() * MathF.PI * 2;
 		var (sinPhi, cosPhi) = MathF.SinCos( phi );
 		var (sinTheta, cosTheta) = MathF.SinCos( theta );
 		return new Vector3( cosPhi, sinTheta * sinPhi, cosTheta * sinPhi );
@@ -451,7 +451,6 @@ sealed partial class Halo2ParticleWorld
 			if ( system.Count == 0 && system.Effect is null )
 			{
 				system.Alive = false;
-				system.Render?.Delete();
 				system.Render = null;
 				_systems.RemoveAt( i );
 			}
