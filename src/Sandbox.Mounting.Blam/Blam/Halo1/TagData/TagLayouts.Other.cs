@@ -492,7 +492,7 @@ public static partial class TagLayouts
 	/// Writes the name of the animation an int16 animation index (at <paramref name="indexOffset"/> in the
 	/// structure) picks, as "AnimationName" (null for none).
 	/// </summary>
-	static void WriteAnimationName( Utf8JsonWriter json, LayoutJsonWriter writer, uint address, uint indexOffset )
+	static void WriteAnimationName( Utf8JsonWriter json, TagJsonWriter writer, uint address, uint indexOffset )
 	{
 		var index = writer.Data.I16( address + indexOffset );
 		var animation = index < 0 ? 0 : writer.BlockElements( writer.TagAddress + 0x74, Animation.Size ).ElementAtOrDefault( index );

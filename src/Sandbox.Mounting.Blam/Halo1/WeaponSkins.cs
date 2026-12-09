@@ -108,7 +108,7 @@ sealed class WeaponSkins : IDisposable
 	/// </summary>
 	public void Register( MountContext context, string ident, CacheFile cache, TagEntry weaponTag, FirstPersonWeapon weapon, string viewModelName, Sandbox.Diagnostics.Logger log )
 	{
-		var key = TagJsonWriter.TagName( weaponTag );
+		var key = global::Blam.TagJsonWriter.TagName( weaponTag );
 		if ( _byWeapon.ContainsKey( key ) )
 			return;
 

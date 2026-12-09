@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Blam.Halo1.Tags;
+using static Blam.TagJson;
 
 namespace Blam.Halo1.TagData;
 
@@ -55,11 +56,6 @@ public static partial class TagExport
 		!string.IsNullOrEmpty( tag.Path ) && tag.Class != TagClasses.Scenario && (tag.Class == FontTag.Class || TagLayouts.For( tag ) is not null);
 
 	/// <summary>
-	/// Where a tag's document goes: <c>tags/weapons/pistol/pistol.weap.json</c>.
-	/// </summary>
-	public static string TagPath( TagEntry tag ) => $"tags/{TagJsonWriter.TagName( tag )}.json";
-
-	/// <summary>
 	/// A tag as JSON, all of the fields in its layout.
 	/// </summary>
 	public static byte[] Tag( CacheFile cache, TagEntry tag )
@@ -69,12 +65,12 @@ public static partial class TagExport
 
 		var layout = TagLayouts.For( tag ) ?? throw new ArgumentException( $"{tag} can't be exported", nameof( tag ) );
 		if ( !tag.Is( TagClasses.Object ) || !ObjectAttachmentPlan.HasAny( cache, tag ) )
-			return new TagJsonWriter( cache ).WriteTag( tag, layout );
+			return new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) ).WriteTag( tag, layout );
 
 		// Objects with attachments also describe their attachments prefab.
 		return Write( json =>
 		{
-			var writer = new TagJsonWriter( cache ) { TagAddress = tag.Address };
+			var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) ) { TagAddress = tag.Address };
 			json.WriteStartObject();
 			writer.WriteFields( json, layout, tag.Address );
 			layout.Extra?.Invoke( json, writer, tag.Address );
@@ -203,7 +199,7 @@ public static partial class TagExport
 	/// </summary>
 	public static byte[] Map( CacheFile cache ) => Write( json =>
 	{
-		var writer = new TagJsonWriter( cache );
+		var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) );
 		var scenario = cache.Scenario;
 		var layout = TagLayouts.Scenario;
 		writer.TagAddress = scenario.Address;
@@ -298,8 +294,8 @@ public static partial class TagExport
 	/// </summary>
 	public static byte[] Game( IEnumerable<CacheFile> maps )
 	{
-		var sections = new Dictionary<string, Section>();
-		Section Get( string name ) => sections.TryGetValue( name, out var section ) ? section : sections[name] = new Section();
+		var sections = new TagJsonSections();
+		TagJsonSections.Section Get( string name ) => sections.Get( name );
 
 		byte[] globals = null, footsteps = null, hudSounds = null;
 		var mapNames = new List<string>();
@@ -310,7 +306,7 @@ public static partial class TagExport
 
 			// Effects, animation graphs and collision models are only wanted when something uses them.
 			var wanted = new Queue<TagEntry>();
-			var writer = new TagJsonWriter( cache )
+			var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) )
 			{
 				ReferenceWritten = tag =>
 				{
@@ -386,18 +382,7 @@ public static partial class TagExport
 			json.WriteEndArray();
 
 			foreach ( var name in GameSections.Select( x => x.Section ).Concat( ["Effects", "CollisionModels", "Animations", "Physics", "Models", "ItemRestPoses"] ) )
-			{
-				json.WriteStartObject( name );
-				if ( sections.TryGetValue( name, out var section ) )
-				{
-					foreach ( var (key, value) in section.Entries )
-					{
-						json.WritePropertyName( key );
-						WriteRaw( json, value );
-					}
-				}
-				json.WriteEndObject();
-			}
+				sections.Write( json, name );
 
 			WriteRawProperty( json, "Globals", globals );
 			WriteRawProperty( json, "Footsteps", footsteps );
@@ -406,30 +391,12 @@ public static partial class TagExport
 		} );
 	}
 
-	/// <summary>
-	/// Tags written so far for one section of <see cref="Game"/>, in the order they were found.
-	/// </summary>
-	sealed class Section
-	{
-		readonly HashSet<string> _keys = new();
-		public List<(string Key, byte[] Value)> Entries { get; } = new();
-
-		public bool Has( TagEntry tag ) => _keys.Contains( TagJsonWriter.TagName( tag ) );
-
-		public void Add( TagEntry tag, byte[] value )
-		{
-			var key = TagJsonWriter.TagName( tag );
-			if ( _keys.Add( key ) )
-				Entries.Add( (key, value) );
-		}
-	}
-
-	static byte[] WriteTag( TagJsonWriter writer, TagEntry tag ) => Write( json => writer.WriteTag( json, tag, TagLayouts.For( tag ) ) );
+	static byte[] WriteTag( TagJsonWriter<TagEntry> writer, TagEntry tag ) => Write( json => writer.WriteTag( json, tag, TagLayouts.For( tag ) ) );
 
 	/// <summary>
 	/// The multiplayer biped, from the globals' multiplayer information.
 	/// </summary>
-	static TagEntry MultiplayerUnit( TagJsonWriter writer, TagEntry globals )
+	static TagEntry MultiplayerUnit( TagJsonWriter<TagEntry> writer, TagEntry globals )
 	{
 		var block = TagLayouts.Globals.Field( "multiplayer information" );
 		var first = writer.BlockElements( globals.Address + (uint)block.Offset, block.Struct.Size ).FirstOrDefault();
@@ -439,7 +406,7 @@ public static partial class TagExport
 	/// <summary>
 	/// <c>{ "Walk": [sound per material type], "Run": [...], ... }</c> from a biped's footsteps.
 	/// </summary>
-	static void WriteFootsteps( Utf8JsonWriter json, TagJsonWriter writer, TagEntry biped )
+	static void WriteFootsteps( Utf8JsonWriter json, TagJsonWriter<TagEntry> writer, TagEntry biped )
 	{
 		json.WriteStartObject();
 		var foot = writer.Reference( biped.Address + (uint)TagLayouts.Biped.Field( "footsteps" ).Offset );
@@ -465,7 +432,7 @@ public static partial class TagExport
 	/// <summary>
 	/// The sounds of a biped's (first) HUD interface: <c>[{ "Sound", "LatchedTo", "Scale" }]</c>.
 	/// </summary>
-	static void WriteHudSounds( Utf8JsonWriter json, TagJsonWriter writer, TagEntry biped )
+	static void WriteHudSounds( Utf8JsonWriter json, TagJsonWriter<TagEntry> writer, TagEntry biped )
 	{
 		var interfaces = TagLayouts.Biped.Field( "new hud interfaces" );
 		var first = writer.BlockElements( biped.Address + (uint)interfaces.Offset, interfaces.Struct.Size ).FirstOrDefault();
@@ -484,7 +451,7 @@ public static partial class TagExport
 	/// <summary>
 	/// A looping sound as its tracks: <c>[{ "Start", "Loop", "End", ... }]</c>.
 	/// </summary>
-	static void WriteLoopingSound( Utf8JsonWriter json, TagJsonWriter writer, TagEntry tag )
+	static void WriteLoopingSound( Utf8JsonWriter json, TagJsonWriter<TagEntry> writer, TagEntry tag )
 	{
 		var tracks = TagLayouts.SoundLooping.Field( "tracks" );
 		writer.WriteBlock( json, tracks.Struct, tag.Address + (uint)tracks.Offset );
@@ -493,7 +460,7 @@ public static partial class TagExport
 	/// <summary>
 	/// An animation graph as its animation names.
 	/// </summary>
-	static void WriteAnimationNames( Utf8JsonWriter json, TagJsonWriter writer, TagEntry tag )
+	static void WriteAnimationNames( Utf8JsonWriter json, TagJsonWriter<TagEntry> writer, TagEntry tag )
 	{
 		var animations = TagLayouts.ModelAnimations.Field( "animations" );
 		var name = animations.Struct.Field( "name" );
@@ -509,7 +476,7 @@ public static partial class TagExport
 	/// Parts: [{ Tag, Delay, Location, VelocityBounds, CreateIn }] }</c>, the parts of every event
 	/// in one list, each with its event's delay.
 	/// </summary>
-	static void WriteEffectSummary( Utf8JsonWriter json, TagJsonWriter writer, TagEntry tag )
+	static void WriteEffectSummary( Utf8JsonWriter json, TagJsonWriter<TagEntry> writer, TagEntry tag )
 	{
 		var layout = TagLayouts.Effect;
 		var locations = layout.Field( "locations" );
@@ -558,7 +525,7 @@ public static partial class TagExport
 	/// marker instance. Translations are relative to the parent node or the marker's node, in
 	/// world units; rotations are i, j, k, w as stored (conjugated).
 	/// </summary>
-	static void WriteModelSummary( Utf8JsonWriter json, TagJsonWriter writer, TagEntry tag )
+	static void WriteModelSummary( Utf8JsonWriter json, TagJsonWriter<TagEntry> writer, TagEntry tag )
 	{
 		var layout = TagLayouts.ModelSkeleton;
 		var nodes = layout.Field( "nodes" );
@@ -648,31 +615,4 @@ public static partial class TagExport
 		json.WriteEndObject();
 	}
 
-	static byte[] Write( Action<Utf8JsonWriter> write )
-	{
-		using var stream = new MemoryStream();
-		using ( var json = new Utf8JsonWriter( stream, TagJsonWriter.Indented ) )
-			write( json );
-
-		return stream.ToArray();
-	}
-
-	/// <summary>
-	/// Copies a JSON value written earlier into the document. Going through
-	/// <see cref="JsonDocument"/> re-indents it to its place.
-	/// </summary>
-	static void WriteRaw( Utf8JsonWriter json, byte[] value )
-	{
-		using var document = JsonDocument.Parse( value );
-		document.RootElement.WriteTo( json );
-	}
-
-	static void WriteRawProperty( Utf8JsonWriter json, string name, byte[] value )
-	{
-		json.WritePropertyName( name );
-		if ( value is null )
-			json.WriteNullValue();
-		else
-			WriteRaw( json, value );
-	}
 }

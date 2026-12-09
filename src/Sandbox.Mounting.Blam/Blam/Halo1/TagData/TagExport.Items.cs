@@ -1,5 +1,6 @@
 using System.Linq;
 using Blam.Halo1.Tags;
+using static Blam.TagJson;
 
 namespace Blam.Halo1.TagData;
 

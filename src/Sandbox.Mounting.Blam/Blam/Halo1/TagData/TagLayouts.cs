@@ -18,12 +18,10 @@ namespace Blam.Halo1.TagData;
 /// </remarks>
 public static partial class TagLayouts
 {
-	static IReadOnlyDictionary<TagClass, TagStruct> _byClass;
-
 	/// <summary>
 	/// The layout of each exportable tag class.
 	/// </summary>
-	public static IReadOnlyDictionary<TagClass, TagStruct> ByClass => _byClass ??= new Dictionary<TagClass, TagStruct>
+	public static IReadOnlyDictionary<TagClass, TagStruct> ByClass => field ??= new Dictionary<TagClass, TagStruct>
 	{
 		[new( "weap" )] = Weapon,
 		[new( "proj" )] = Projectile,

@@ -9,7 +9,7 @@ using Vector3 = System.Numerics.Vector3;
 using Vector4 = System.Numerics.Vector4;
 
 // One tag of a Halo 3 cache file. Every map holds all of its own tags (nothing is shared between maps).
-public sealed record TagEntry( CacheFile Cache, int Index, uint Id, TagClass Class, TagClass Parent, TagClass Grandparent, string Path, uint Address )
+public sealed record TagEntry( CacheFile Cache, int Index, uint Id, TagClass Class, TagClass Parent, TagClass Grandparent, string Path, uint Address ) : ITagEntry
 {
 	public bool Is( TagClass tagClass ) => Class == tagClass || Parent == tagClass || Grandparent == tagClass;
 

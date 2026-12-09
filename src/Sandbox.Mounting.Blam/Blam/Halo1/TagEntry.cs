@@ -11,7 +11,7 @@ public sealed record TagEntry(
 	TagClass Grandparent,
 	string Path,
 	uint Address,
-	bool IsExternal )
+	bool IsExternal ) : ITagEntry
 {
 	/// <summary>
 	/// True if this tag is, or inherits from, the given class. For example every

@@ -163,12 +163,12 @@ public static partial class TagLayouts
 		.Index( 0x26, "first child node" )
 		.Index( 0x32, "runtime damage part" );
 
-	static void WriteNodeBsps( Utf8JsonWriter json, LayoutJsonWriter writer, uint node )
+	static void WriteNodeBsps( Utf8JsonWriter json, TagJsonWriter writer, uint node )
 	{
 		json.WriteStartArray( "Bsps" );
 		foreach ( var address in writer.BlockElements( node + 0x34, Tags.CollisionBsp.Size ) )
 		{
-			var bsp = new Tags.CollisionBsp( writer.Data, address );
+			var bsp = new Tags.CollisionBsp( ((MemoryTagSource)writer.Data).Region, address );
 			json.WriteStartObject();
 			json.WriteStartArray( "Bounds" );
 			if ( bsp.Vertices.Count > 0 )

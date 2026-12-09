@@ -1,4 +1,5 @@
 using System.Text;
+using Blam;
 using Blam.Halo1;
 using Blam.Halo1.TagData;
 
@@ -42,7 +43,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// </remarks>
 sealed class TagDataResources
 {
-	readonly Dictionary<string, (string MapPath, uint TagId, bool Multiplayer)> _tags = new( StringComparer.OrdinalIgnoreCase );
+	readonly TagJsonIndex _tags = new();
 	readonly List<(string Name, string MapPath)> _maps = new();
 	readonly List<string> _multiplayerMaps = new();
 	readonly List<(string Name, string MapPath, int BspCount, bool Campaign)> _levels = new();
@@ -67,12 +68,8 @@ sealed class TagDataResources
 
 		foreach ( var tag in cache.Tags )
 		{
-			if ( !TagExport.CanExport( tag ) )
-				continue;
-
-			var path = TagExport.TagPath( tag );
-			if ( !_tags.TryGetValue( path, out var found ) || (multiplayer && !found.Multiplayer) )
-				_tags[path] = (cache.FilePath, tag.Id, multiplayer);
+			if ( TagExport.CanExport( tag ) )
+				_tags.Add( tag, tag.Id, cache.FilePath, multiplayer );
 		}
 	}
 
@@ -92,7 +89,7 @@ sealed class TagDataResources
 				context.Add( ResourceType.Text, $"maps/{name}.paths.{bsp}.json", new CampaignPathsJsonLoader( mapPath, bsp ) );
 		}
 
-		foreach ( var (path, (mapPath, tagId, _)) in _tags )
+		foreach ( var (path, mapPath, tagId) in _tags.Tags )
 			context.Add( ResourceType.Text, path, new TagJsonLoader( mapPath, tagId ) );
 
 		_animations.Register( context );

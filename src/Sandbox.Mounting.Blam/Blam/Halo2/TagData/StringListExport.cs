@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text.Json;
 using Blam.Halo2.Tags;
+using static Blam.TagJson;
 
 namespace Blam.Halo2.TagData;
 

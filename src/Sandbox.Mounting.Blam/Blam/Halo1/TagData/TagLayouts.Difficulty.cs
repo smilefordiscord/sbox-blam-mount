@@ -16,7 +16,7 @@ public static partial class TagLayouts
 	/// </summary>
 	static TagStruct GlobalsDifficulty => field ??= new( "globals difficulty", 0x284 ) { Extra = WriteDifficultyValues };
 
-	static void WriteDifficultyValues( Utf8JsonWriter json, LayoutJsonWriter writer, uint address )
+	static void WriteDifficultyValues( Utf8JsonWriter json, TagJsonWriter writer, uint address )
 	{
 		json.WriteStartArray( "Values" );
 		for ( var value = 0; value < DifficultyValueCount; value++ )

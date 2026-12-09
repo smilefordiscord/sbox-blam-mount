@@ -294,7 +294,7 @@ public static partial class TagLayouts
 		.Block( 0x160, "profile colors", Color )
 		.Reference( 0x168, "multiplayer globals" );
 
-	static void WriteDifficultyValues( Utf8JsonWriter json, LayoutJsonWriter writer, uint address )
+	static void WriteDifficultyValues( Utf8JsonWriter json, TagJsonWriter writer, uint address )
 	{
 		json.WriteStartArray( "Values" );
 		for ( var value = 0; value < DifficultyValueCount; value++ )

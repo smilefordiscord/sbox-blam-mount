@@ -323,7 +323,7 @@ static class Halo2ParticleLibrary
 			foreach ( var part in ev.Parts )
 			{
 				if ( part.Type is { Address: not 0 } sound && sound.Class.ToString() == "snd!" && !string.IsNullOrEmpty( sound.Path ) && Halo2Effects.Exists( Halo2Sounds.EventPath( sound.Path ) ) )
-					sounds.Add( new Halo2EffectSound { Location = part.Location, Event = Halo2Sounds.EventPath( sound.Path ), Tag = TagJsonWriter.TagName( sound ) } );
+					sounds.Add( new Halo2EffectSound { Location = part.Location, Event = Halo2Sounds.EventPath( sound.Path ), Tag = global::Blam.TagJsonWriter.TagName( sound ) } );
 				else if ( part.Type is { Address: not 0 } decal && decal.Class == DecalTag.Class )
 					decals.Add( new Halo2EffectDecal { Part = part, Decal = new DecalTag( decal ) } );
 			}

@@ -60,7 +60,6 @@ public static class AnimationDataExport
 		+ "Rotation, Position and Scale; what it doesn't list keeps the pose underneath. The .vmdl bakes these onto the default pose (a first person view model's onto the first frame "
 		+ "of its weapon class's idle).";
 
-	static readonly JsonWriterOptions Compact = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
 	/// <summary>Where a model tag's index document goes: <c>anims/objects/characters/masterchief/masterchief_mp.json</c>.</summary>
 	public static string GraphResource( TagEntry hlmt ) => $"anims/{hlmt.Path.Replace( '\\', '/' )}.json";
@@ -518,12 +517,5 @@ public static class AnimationDataExport
 		return double.IsFinite( rounded ) && rounded != 0 ? rounded : 0;
 	}
 
-	static byte[] Write( Action<Utf8JsonWriter> write )
-	{
-		using var stream = new MemoryStream();
-		using ( var json = new Utf8JsonWriter( stream, Compact ) )
-			write( json );
-
-		return stream.ToArray();
-	}
+	static byte[] Write( Action<Utf8JsonWriter> write ) => TagJson.Write( write, TagJson.Compact );
 }

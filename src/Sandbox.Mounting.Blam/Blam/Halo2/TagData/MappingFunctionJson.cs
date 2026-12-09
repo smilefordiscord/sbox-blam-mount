@@ -32,9 +32,9 @@ public static class MappingFunctionJson
 		else
 		{
 			json.WritePropertyName( "Minimum" );
-			LayoutJsonWriter.WriteFloat( json, function.Minimum );
+			TagJsonWriter.WriteFloat( json, function.Minimum );
 			json.WritePropertyName( "Maximum" );
-			LayoutJsonWriter.WriteFloat( json, function.Maximum );
+			TagJsonWriter.WriteFloat( json, function.Maximum );
 		}
 
 		json.WritePropertyName( "Colors" );
@@ -67,7 +67,7 @@ public static class MappingFunctionJson
 	}
 
 	// Writes a "Decoded" object after a structure's fields: each named function data reference decoded (null when empty).
-	public static Action<Utf8JsonWriter, LayoutJsonWriter, uint> WriteDecoded( params (string Name, int Offset)[] functions ) => ( json, writer, address ) =>
+	public static Action<Utf8JsonWriter, TagJsonWriter, uint> WriteDecoded( params (string Name, int Offset)[] functions ) => ( json, writer, address ) =>
 	{
 		json.WriteStartObject( "Decoded" );
 		foreach ( var (name, offset) in functions )
@@ -91,12 +91,12 @@ public static class MappingFunctionJson
 	{
 		json.WriteStartArray( name );
 		for ( var i = 0; i < SampleCount; i++ )
-			LayoutJsonWriter.WriteFloat( json, MathF.Round( function.Curve( i / (float)(SampleCount - 1), range ), 5 ) );
+			TagJsonWriter.WriteFloat( json, MathF.Round( function.Curve( i / (float)(SampleCount - 1), range ), 5 ) );
 		json.WriteEndArray();
 	}
 
 	// A Halo 2 data reference: size, then pointer.
-	static byte[] Read( LayoutJsonWriter writer, uint address )
+	static byte[] Read( TagJsonWriter writer, uint address )
 	{
 		var size = writer.Data.I32( address );
 		var pointer = writer.Data.U32( address + 4 );

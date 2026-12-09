@@ -1,4 +1,5 @@
 using System.Text;
+using Blam;
 using Blam.Halo2;
 using Blam.Halo2.TagData;
 
@@ -9,7 +10,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 // Documents are built when first loaded; registering them only notes names.
 sealed class TagDataResources
 {
-	readonly Dictionary<string, (string MapPath, uint TagId, bool Multiplayer)> _tags = new( StringComparer.OrdinalIgnoreCase );
+	readonly TagJsonIndex _tags = new();
 	readonly List<(string Name, string MapPath)> _maps = new();
 	readonly List<string> _multiplayerMaps = new();
 
@@ -24,12 +25,8 @@ sealed class TagDataResources
 
 		foreach ( var tag in cache.Tags )
 		{
-			if ( tag.Cache != cache || tag.Address == 0 || !TagExport.CanExport( tag ) )
-				continue;
-
-			var path = TagExport.TagPath( tag );
-			if ( !_tags.TryGetValue( path, out var found ) || (multiplayer && !found.Multiplayer) )
-				_tags[path] = (cache.FilePath, tag.Id, multiplayer);
+			if ( tag.Cache == cache && tag.Address != 0 && TagExport.CanExport( tag ) )
+				_tags.Add( tag, tag.Id, cache.FilePath, multiplayer );
 		}
 	}
 
@@ -41,7 +38,7 @@ sealed class TagDataResources
 		foreach ( var (name, mapPath) in _maps )
 			context.Add( ResourceType.Text, $"maps/{name}.json", new MapJsonLoader( mapPath ) );
 
-		foreach ( var (path, (mapPath, tagId, _)) in _tags )
+		foreach ( var (path, mapPath, tagId) in _tags.Tags )
 			context.Add( ResourceType.Text, path, new TagJsonLoader( mapPath, tagId ) );
 	}
 

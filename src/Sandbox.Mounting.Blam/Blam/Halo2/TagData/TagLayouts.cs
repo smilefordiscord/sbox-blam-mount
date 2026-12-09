@@ -7,9 +7,7 @@ namespace Blam.Halo2.TagData;
 // Every layout and option list is a property built on first use, so layouts can use each other whatever file or order they're in.
 public static partial class TagLayouts
 {
-	static IReadOnlyDictionary<TagClass, TagStruct> _byClass;
-
-	public static IReadOnlyDictionary<TagClass, TagStruct> ByClass => _byClass ??= new Dictionary<TagClass, TagStruct>
+	public static IReadOnlyDictionary<TagClass, TagStruct> ByClass => field ??= new Dictionary<TagClass, TagStruct>
 	{
 		[new( "weap" )] = Weapon,
 		[new( "proj" )] = Projectile,

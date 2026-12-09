@@ -31,7 +31,6 @@ public static class AnimationDataExport
 		+ "local position = base position + Position (parent space), scale = base scale * Scale. Aiming grids are the identity at their centre frame. "
 		+ "The .vmdl bakes these onto the default pose.";
 
-	static readonly JsonWriterOptions Compact = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
 	// Where a model tag's index document goes: anims/objects/characters/masterchief/mp_masterchief/mp_masterchief.json.
 	public static string GraphResource( TagEntry hlmt ) => $"anims/{hlmt.Path.Replace( '\\', '/' )}.json";
@@ -296,12 +295,5 @@ public static class AnimationDataExport
 		return double.IsFinite( rounded ) && rounded != 0 ? rounded : 0;
 	}
 
-	static byte[] Write( Action<Utf8JsonWriter> write )
-	{
-		using var stream = new MemoryStream();
-		using ( var json = new Utf8JsonWriter( stream, Compact ) )
-			write( json );
-
-		return stream.ToArray();
-	}
+	static byte[] Write( Action<Utf8JsonWriter> write ) => TagJson.Write( write, TagJson.Compact );
 }
