@@ -24,6 +24,9 @@ public sealed class Halo2Unit : IValid {
 		return Units.GetValue( owner.GameObject, _ => new Halo2Unit( owner ) );
 	}
 
+	// What a trace for the level and its props leaves out: units (players and Sandbox's NPCs, whose own bodies would block a sight line to them), triggers, shots and debris.
+	public static readonly string[] NotLevel = { "player", "npc", "trigger", "projectile", "debris", "ragdoll" };
+
 	public static Halo2Unit Find( Guid id ) => id == Guid.Empty ? null : For( Game.ActiveScene?.Directory.FindByGuid( id ) );
 
 	// The local player, who hears flybys.

@@ -98,7 +98,11 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		// The dropped model can be made after the weapon was already picked up, which Sandbox's dropped state change never hides.
 		if ( DroppedGameObject.IsValid() ) DroppedGameObject.Enabled = IsDropped;
 		PoseBody();
+		UpdateWorldModels();
 	}
+
+	// Every machine's frame for the held and dropped models once placed: their attachments and object functions.
+	protected virtual void UpdateWorldModels() { }
 
 	// The owner's frame: the HUD, the zoom sounds and the game's zoom easing.
 	protected abstract void UpdateOwned();
