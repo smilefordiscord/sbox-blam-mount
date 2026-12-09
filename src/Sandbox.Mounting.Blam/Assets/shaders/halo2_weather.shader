@@ -93,17 +93,7 @@ PS
 	SamplerState g_sSprite < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

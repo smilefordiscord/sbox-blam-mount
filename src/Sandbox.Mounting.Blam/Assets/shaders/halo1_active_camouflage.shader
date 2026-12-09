@@ -77,6 +77,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -114,18 +115,7 @@ PS
 	// eighth of the screen), 7 draws green wherever the bent read comes back black.
 	float g_flHaloCamoDebug < Attribute( "HaloCamoDebug" ); Default( 0.0 ); >;
 
-	float4 SampleDistortion( float3 dir )
-	{
-		if ( g_flDistortionCube >= 0 )
-			return Bindless::GetTextureCube( (int)round( g_flDistortionCube ) ).SampleLevel( g_sClamp, dir, 0 );
-		return float4( 0.5, 0.5, 1.0, 0.0 );
-	}
-
-	float3 ToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/halo1_camouflage.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -135,42 +125,25 @@ PS
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
 		float3 normal = normalize( i.vNormalWs );
 
-		// The normal as the camera sees it: x right, y up, z toward the camera.
-		float3 forward = g_vCameraDirWs.xyz;
-		float3 right = normalize( cross( forward, g_vCameraUpDirWs.xyz ) );
-		float3 up = cross( right, forward );
-		float3 viewNormal = float3( dot( normal, right ), dot( normal, up ), -dot( normal, forward ) );
-
-		float hyper = saturate( g_flHaloCamoHyperStealth );
-		float refraction = lerp( g_vCamoRefraction.x, g_vCamoRefraction.y, hyper );
-		float falloff = lerp( g_vCamoDistanceFalloff.x, g_vCamoDistanceFalloff.y, hyper );
-		float3 tint = lerp( g_vCamoTint, g_vCamoHyperStealthTint, hyper );
-
-		// The perturbation, in 320x240 pixels of Halo's frame copy, as a fraction of the screen.
-		float2 perturbation = SampleDistortion( viewNormal ).rg * 2 - 1;
-		float depth = max( dot( positionWs - g_vCameraPositionWs, forward ), 1 );
-		float2 offset = perturbation * refraction * camo * saturate( falloff / depth ) / float2( 320, -240 );
+		float2 perturbation;
+		float2 offset = CamouflageOffset( positionWs, normal, camo, perturbation );
 
 		int debug = (int)round( g_flHaloCamoDebug );
 		if ( debug == 1 )
 			return float4( 1, 0, 1, camo );
 		if ( debug == 3 )
-			return float4( ToLinear( float3( perturbation * 0.5 + 0.5, 0 ) ), camo );
+			return float4( GammaToLinear( float3( perturbation * 0.5 + 0.5, 0 ) ), camo );
 		if ( debug == 2 )
 			offset = 0;
 		if ( debug == 4 || debug == 5 )
 			offset = float2( debug == 4 ? 8 : -8, 0 ) * g_vInvViewportSize;
 
 		float2 screenUv = i.vPositionSs.xy * g_vInvViewportSize + offset;
-		float2 copyUv = screenUv * g_vFrameBufferCopyInvSizeAndUvScale.zw;
+		float2 copyUv = FrameCopyUv( screenUv );
 		float3 behind = g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, copyUv, 0 ).rgb;
 
-		// s&box's frame copy holds a thin dark rim along a camouflaged unit's outline (cause not
-		// found yet), and near the silhouette the bend changes fast enough to stretch it into dark
-		// slivers. A bent read far darker than the unbent one takes the unbent one instead.
-		float3 straight = g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, i.vPositionSs.xy * g_vInvViewportSize * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb;
-		if ( debug != 7 && max( behind.r, max( behind.g, behind.b ) ) < 0.1 * max( straight.r, max( straight.g, straight.b ) ) )
-			behind = straight;
+		if ( debug != 7 )
+			behind = UnbentWhereDarker( behind, i.vPositionSs.xy );
 
 		if ( debug == 6 )
 			return float4( frac( copyUv * 8 ), 0, camo );
@@ -178,6 +151,6 @@ PS
 			return float4( 0, 1, 0, camo );
 
 		// Halo tinted the copy in its gamma space frame buffer.
-		return float4( behind * ToLinear( tint ), camo );
+		return float4( behind * GammaToLinear( CamouflageTint() ), camo );
 	}
 }

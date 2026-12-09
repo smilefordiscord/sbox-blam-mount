@@ -89,6 +89,8 @@ VS
 
 PS
 {
+	#include "halo/color.hlsl"
+
 	RenderState( CullMode, NONE );
 	RenderState( DepthEnable, true );
 	RenderState( DepthWriteEnable, false );
@@ -110,11 +112,14 @@ PS
 	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
 	float g_flSceneExposureStops < Attribute( "Halo3SceneExposureStops" ); Default( 0.0 ); >;
 
+	#include "halo/halo3_tone.hlsl"
+	#include "halo/halo3_exposure.hlsl"
+
 	float3 Finish( float3 c )
 	{
-		bool live = g_flHdr > 0.5 && g_flExposureState >= 0;
-		float stops = live ? Bindless::GetTexture2D( (int)round( g_flExposureState ) ).Load( int3( 0, 0, 0 ) ).x : g_flSceneExposureStops;
-		float3 x = max( c * exp2( stops ) / 1.4938016, 0 );
+		bool live = H3LiveExposure();
+		float stops = live ? H3LiveStops() : g_flSceneExposureStops;
+		float3 x = max( c * exp2( stops ) / H3WhitePoint, 0 );
 		if ( live )
 			return min( x, 128 );
 		x = saturate( x );
@@ -125,7 +130,7 @@ PS
 	{
 		float4 sprite = saturate( Bindless::GetTexture2D( max( (int)round( g_flSprite ), 0 ) ).Sample( g_sSprite, i.vUv ) );
 		if ( g_flSrgb > 0.5 )
-			sprite.rgb = lerp( pow( ( sprite.rgb + 0.055 ) / 1.055, 2.4 ), sprite.rgb / 12.92, step( sprite.rgb, 0.04045 ) );
+			sprite.rgb = SrgbCurveToLinear( sprite.rgb );
 		float a = sprite.a * saturate( i.vAlpha.x );
 		clip( a > 1.0 / 512 ? 1 : -1 );
 		return float4( Finish( sprite.rgb * g_vTint ) * a, i.vAlpha.y > 0.5 ? 0 : a );

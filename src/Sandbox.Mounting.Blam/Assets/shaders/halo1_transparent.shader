@@ -319,33 +319,16 @@ PS
 	// strong. Not for everything: over bright backgrounds Halo's blend covered closer to a.
 	float g_flGammaAlpha < Default( 0.0 ); >;
 
-	// sRGB conversions, written out to work on values above 1 from the HDR frame buffer.
-	float3 ToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/color.hlsl"
 
-	float3 ToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
-
-	// s&box's fog at a point: rgb what it adds over black, a what it lets through (no fog: 0 and 1).
-	float4 HaloSceneFog( float3 positionWs, float2 positionSs )
-	{
-		if ( !g_bFogEnabled )
-			return float4( 0, 0, 0, 1 );
-		return float4( Fog::Apply( positionWs, positionSs, float3( 0, 0, 0 ) ), Fog::ModulationTransmittance( positionWs, positionSs ) );
-	}
+	#include "halo/scene_fog.hlsl"
 
 	// Halo's atmospheric fog density and gamma color at a point, taken back out of s&box's fog, which holds the density raised to 2.2 (ScenarioSceneLoader.BuildFog).
 	float HaloAtmosphere( float3 positionWs, float2 screen, out float3 colorGamma )
 	{
 		float4 fog = HaloSceneFog( positionWs, screen );
 		float linearDensity = saturate( 1 - fog.a );
-		colorGamma = ToGamma( fog.rgb / max( linearDensity, 1e-4 ) );
+		colorGamma = LinearToGamma( fog.rgb / max( linearDensity, 1e-4 ) );
 		return pow( linearDensity, 1.0 / 2.2 );
 	}
 
@@ -624,9 +607,9 @@ PS
 
 		// Halo blended in gamma space and the frame buffer is linear, so the color goes out linear,
 		// and is shaped so each blend mode's result is close to what Halo produced.
-		float3 rgb = ToLinear( color.rgb );
+		float3 rgb = GammaToLinear( color.rgb );
 		#if S_BLEND_MODE == 0
-			rgb = ToLinear( lerp( ToGamma( rgb ), fogGamma, fogDensity ) );
+			rgb = GammaToLinear( lerp( LinearToGamma( rgb ), fogGamma, fogDensity ) );
 		#endif
 		#if S_BLEND_MODE == 0
 			float alpha = saturate( color.a );

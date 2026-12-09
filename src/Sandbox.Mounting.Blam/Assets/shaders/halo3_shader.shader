@@ -78,15 +78,11 @@ COMMON
 	// Halo3MaterialParams reads its layout and defaults from this file's H3Param and H3Texture defines: H3Param( slot, its value while the material has no parameter texture ) and a swizzle, H3Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo3Params < Default( -1.0 ); >;
 
-	float4 H3Param( int slot, float4 fallback )
-	{
-		int index = (int)round( g_flHalo3Params );
-		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
-		return index < 0 ? fallback : v;
-	}
+	#include "halo/param_table.hlsl"
+	#define H3Param( slot, fallback ) HaloParam( g_flHalo3Params, slot, fallback )
 
-	// A texture slot's texture: its bindless index is the slot's x (Unsigned z); an sRGB texture's x is its sRGB view's index where its format has one (Halo3MaterialParams.SetSrgbTexture), else Srgb y is 1 and H3SrgbToLinear decodes it.
-	#define H3Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H3Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
+	// A texture slot's texture: its bindless index is the slot's x (Unsigned z); an sRGB texture's x is its sRGB view's index where its format has one (Halo3MaterialParams.SetSrgbTexture), else Srgb y is 1 and GammaToLinearSaturated decodes it.
+	#define H3Texture( slot, empty ) HaloParamTexture( g_flHalo3Params, slot )
 	// Decals: the fraction of the way to the camera their vertices move along the view (0 off), for their depth only.
 	#define g_flDecalPull H3Param( 0, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
@@ -150,11 +146,7 @@ COMMON
 		return v;
 	}
 
-	float3 H3SrgbToLinear( float3 c )
-	{
-		c = saturate( c );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/color.hlsl"
 
 	#if HALO3_WATER
 	// Water (rmw, Halo3Materials.Water), as MCC's water shaders: the wave slope array (bindless index, -1 none) with its transform and scroll; slope ranges x/y, layer count, time warp period; detail slope scale x/y, strength (steepness), aux time warp period; colour (pure, or the texture in BaseMap) and murkiness; fresnel coefficient, reflection scale, bank alpha depth (water units, 0 none).
@@ -204,7 +196,7 @@ COMMON
 		if ( g_vGlobalShape.x > 0.5 && g_flGlobalShapeTexture >= 0 )
 		{
 			float2 shape = Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).SampleLevel( g_sTrilinearClamp, water.yz, lod ).rg;
-			return g_flGlobalShapeSrgb > 0.5 ? H3SrgbToLinear( float3( shape, 0 ) ).xy : shape;
+			return g_flGlobalShapeSrgb > 0.5 ? GammaToLinearSaturated( float3( shape, 0 ) ).xy : shape;
 		}
 		return 1;
 	}
@@ -840,7 +832,8 @@ PS
 	float g_flHdr < Attribute( "Halo3Hdr" ); Default( 0.0 ); >;
 	// The exposure state as a bindless index (Texture.Index, -1 none). The 3D skybox's draws only see their renderers' attributes, which Halo3SceneUpkeep sets to the scene's.
 	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
-	static const float H3WhitePoint = 1.4938016;
+	#include "halo/halo3_tone.hlsl"
+	#include "halo/halo3_exposure.hlsl"
 	// Self-illumination exposure from the camera fx (self illum preferred exposure, exposure change): MCC exposes self-illumination by 2^(preferred + change * (stops - preferred)) instead of 2^stops (g_alt_exposure; Valhalla's capture: 0.28 of the scene's exposure). (0, 1) = the scene's exposure.
 	float2 g_vSelfIllumExposure < Attribute( "Halo3SelfIllumExposure" ); Default2( 0.0, 1.0 ); >;
 
@@ -899,7 +892,7 @@ PS
 			return 1;
 		float3 t = map.Sample( g_sDecalClamp, uv * xform.xy + xform.zw ).rgb;
 		if ( srgb > 0.5 )
-			t = H3SrgbToLinear( t );
+			t = GammaToLinearSaturated( t );
 		return t * scale;
 	}
 
@@ -914,7 +907,7 @@ PS
 	{
 		float4 c = t.Sample( g_sWrap, uv * xform.xy + H3Scrolled( xform, scroll ) );
 		if ( srgb > 0.5 )
-			c.rgb = H3SrgbToLinear( c.rgb );
+			c.rgb = GammaToLinearSaturated( c.rgb );
 		return c;
 	}
 
@@ -1084,85 +1077,7 @@ PS
 	}
 
 	// ---- Objects' shadows: the sun's shadow map (Halo3SunLight), which only objects cast into; the level's own shadows are in its lightmaps.
-	// Lifted from halo1_model.shader's HaloSunVisibility: the cascade is the first whose square holds the point (and whose depth range does), the filter's turn is fixed, and the outer 8% of each square blends into the next, the last fading out.
-	static const float SunCascadeBlend = 0.08;
-
-	float3 H3SunCascadePosition( uint c, float3 positionWs, out float edge )
-	{
-		float3 shadowPos = mul( g_DirectionalLightWorldToShadowViewMatrices[c], float4( positionWs, 1 ) ).xyz;
-		edge = max( abs( shadowPos.x - 0.5 ), abs( shadowPos.y - 0.5 ) ) * 2;
-		if ( shadowPos.z <= 0 || shadowPos.z >= 1 )
-			edge = 2;
-		return shadowPos;
-	}
-
-	float H3SunCascadeVisibility( float3 positionWs, float3 normalWs, out int cascade )
-	{
-		cascade = -1;
-		uint count = min( g_DirectionalLightCascadeCount, MAX_CASCADE_COUNT );
-
-		[loop]
-		for ( uint c = 0; c < count; c++ )
-		{
-			float edge;
-			H3SunCascadePosition( c, positionWs, edge );
-			if ( edge >= 0.97 )
-				continue;
-
-			cascade = c;
-			float visibility = DirectionalLightShadow::SampleCascade( c, positionWs, normalWs, float2( 0, 0 ) );
-			float blend = saturate( ( edge - ( 0.97 - SunCascadeBlend ) ) / SunCascadeBlend );
-			if ( blend > 0 )
-			{
-				float next = 1;
-				float nextEdge;
-				if ( c + 1 < count )
-				{
-					H3SunCascadePosition( c + 1, positionWs, nextEdge );
-					if ( nextEdge < 0.97 )
-						next = DirectionalLightShadow::SampleCascade( c + 1, positionWs, normalWs, float2( 0, 0 ) );
-				}
-				visibility = lerp( visibility, next, blend );
-			}
-			return visibility;
-		}
-
-		return 1;
-	}
-
-	// Where the sun is blocked from a point: the mean depth of the occluding shadow map texels over the filter's footprint, taken back toward the sun (halo1_environment.shader's HaloSunBlocker).
-	bool H3SunBlocker( uint c, float3 positionWs, out float3 blocker, out float texelWorldSize )
-	{
-		float4x4 worldToShadow = g_DirectionalLightWorldToShadowViewMatrices[c];
-		float3 shadowPos = mul( worldToShadow, float4( positionWs, 1 ) ).xyz;
-		Texture2D map = Bindless::GetTexture2D( g_DirectionalLightShadowMapTextureIndex[c] );
-		texelWorldSize = g_DirectionalLightInverseShadowMapSize / length( worldToShadow[0].xyz );
-
-		float sum = 0;
-		float found = 0;
-		[unroll]
-		for ( int y = -2; y <= 2; y++ )
-		{
-			[unroll]
-			for ( int x = -2; x <= 2; x++ )
-			{
-				float depth = map.SampleLevel( g_sPointClamp, shadowPos.xy + float2( x, y ) * 2 * g_DirectionalLightInverseShadowMapSize, 0 ).r;
-				if ( depth > shadowPos.z )
-				{
-					sum += depth;
-					found++;
-				}
-			}
-		}
-
-		blocker = positionWs;
-		if ( found == 0 )
-			return false;
-
-		float3 zGrad = worldToShadow[2].xyz;
-		blocker = positionWs + zGrad * ( sum / found - shadowPos.z ) / dot( zGrad, zGrad );
-		return true;
-	}
+	#include "halo/sun_shadow.hlsl"
 
 	// How much of a shadow on the level counts here: only inside a caster's volume, its bounding sphere's depth along the sun (the caster's sphere holding the blocker), fading over the far half as MCC's shadow_apply fades its projection (1 - (2d - 1)^4, d across the object's bounds, where it draws its volume). The CE reach of four radii past it let Standoff's roof pallet shadow the room below.
 	float H3ShadowReach( float3 positionWs, int cascade )
@@ -1172,7 +1087,7 @@ PS
 
 		float3 blocker;
 		float texelWorldSize;
-		if ( cascade < 0 || !H3SunBlocker( cascade, positionWs, blocker, texelWorldSize ) )
+		if ( cascade < 0 || !SunBlocker( cascade, positionWs, blocker, texelWorldSize ) )
 			return 0;
 
 		float3 travel = normalize( g_DirectionalLightDirection.xyz );
@@ -1217,7 +1132,7 @@ PS
 			return 1;
 
 		int cascade;
-		float visibility = H3SunCascadeVisibility( positionWs, normalWs, cascade );
+		float visibility = SunCascadeVisibility( positionWs, normalWs, cascade );
 		if ( visibility >= 1 )
 			return 1;
 
@@ -1248,7 +1163,7 @@ PS
 	float4 H3EnvDecode( float4 c )
 	{
 		bool srgb = ( H3EnvIsObject() ? g_flObjectEnvMapSrgb : g_flEnvMapSrgb ) > 0.5;
-		return float4( srgb ? H3SrgbToLinear( c.rgb ) : c.rgb, c.a );
+		return float4( srgb ? GammaToLinearSaturated( c.rgb ) : c.rgb, c.a );
 	}
 
 	// A direction's texel of the env cube at a level: linear colour and alpha (the intensity the other env paths scale by; water reads it as its sunspot mask).
@@ -1641,7 +1556,7 @@ PS
 					for ( int k = 0; k < count; k++ )
 					{
 						float3 t = g_tSelfIllumMap.SampleGrad( g_sWrap, st, gx, gy ).rgb;
-						sum += w * ( g_flSelfIllumMapSrgb > 0.5 ? H3SrgbToLinear( t ) : t );
+						sum += w * ( g_flSelfIllumMapSrgb > 0.5 ? GammaToLinearSaturated( t ) : t );
 						st -= delta;
 						w *= g_flDepthDarken;
 					}
@@ -1746,8 +1661,8 @@ PS
 	{
 		if ( g_vExposureOverride.y > 0.5 )
 			return g_vExposureOverride.x;
-		if ( g_flHdr > 0.5 && g_flExposureState >= 0 )
-			return Bindless::GetTexture2D( (int)round( g_flExposureState ) ).Load( int3( 0, 0, 0 ) ).x;
+		if ( H3LiveExposure() )
+			return H3LiveStops();
 		return g_flSceneLook > 0.5 ? g_flSceneExposureStops : g_flExposureStops;
 	}
 
@@ -1774,9 +1689,8 @@ PS
 			return float3( saturate( g_flHdr ), saturate( ( H3Stops() + 8 ) / 16 ), 0 );
 		if ( g_flHdr > 0.5 )
 			return min( x, 128 );
-		x = min( saturate( x ), g_vToneCurve.x );
 		// MCC's identity colour grading LUT holds trunc( 255 i / 16 ) but is read as if it held i / 15: white lands at 15/16.
-		return x * ( g_vToneCurve.y + x * ( g_vToneCurve.z + x * g_vToneCurve.w ) ) * ( 15.0 / 16.0 );
+		return H3ToneCurve( saturate( x ), g_vToneCurve ) * ( 15.0 / 16.0 );
 	}
 
 	// A Halo 3 effect light's (Halo3ParticleWorld.Lights) share of its colour at a point: Halo's simple light falloff D (R^2 - d^2) / (R^2 (d^2 + D)), its diffusion D the inverse of the quadratic falloff, times a projective light's cone sat( pow( max( (cos - cos(fov/2)) k, 1e-4 ), smoothness ) + spherical ), k = (1 - spherical)^(1/smoothness) / (1 - cos(fov/2)); the light's negative linear falloff holds its smoothness and spherical.
@@ -1897,14 +1811,7 @@ PS
 		return color;
 	}
 
-	// Optical depth along the view through an exponential atmosphere of height scale H above the sea level (heights clamped at 0), as AtmosphereVS.
-	float H3OpticalDepth( float dist, float hc, float hp, float h )
-	{
-		h = max( h, 1e-3 );
-		if ( abs( hp - hc ) < 1e-3 )
-			return dist * exp( -hc / h );
-		return dist * h * ( exp( -hc / h ) - exp( -hp / h ) ) / ( hp - hc );
-	}
+	#include "halo/halo3_atmosphere.hlsl"
 
 	// Rayleigh + Mie single scattering between the camera and a point (HDR, before exposure): returns the inscattered light, the extinction through out.
 	float3 H3Atmosphere( float3 positionWs, out float3 extinction )
@@ -1921,23 +1828,7 @@ PS
 		if ( fogScale.y < 0.5 || fogSunColor.w <= 0 || g_flNoFog > 0.5 )
 			return 0;
 
-		float3 p = positionWs * fogScale.x;
-		float3 camera = g_vCameraPositionWs * fogScale.x;
-		float3 toPoint = p - camera;
-		float len = length( toPoint );
-		float dist = clamp( len + fogSun.w, 0, fogSunColor.w );
-		float hc = max( camera.z - fogRayleigh.w, 0 ), hp = max( p.z - fogRayleigh.w, 0 );
-		float depthR = H3OpticalDepth( dist, hc, hp, fogRayleighTheta.w );
-		float depthM = H3OpticalDepth( dist, hc, hp, fogMieTheta.w );
-		extinction = exp( -( fogRayleigh.rgb * depthR + fogMie.rgb * depthM ) );
-
-		// Phases toward the sun as MCC's AtmosphereVS: Rayleigh (1 + cos^2), Mie (1 + g - 2 g cos)^-1.5 (its constants: 1 + g, not 1 + g^2; the (1 - g^2) is in MieTheta); the theta prefixes over the total beta give the scattered fraction.
-		float cosTheta = len > 1e-4 ? dot( toPoint / len, fogSun.xyz ) : 0;
-		float g = fogMie.w;
-		float mie = pow( max( 1 + g - 2 * g * cosTheta, 1e-3 ), -1.5 );
-		float3 beta = max( fogRayleigh.rgb + fogMie.rgb, 1e-6 );
-		float3 scatter = ( fogRayleighTheta.rgb * ( 1 + cosTheta * cosTheta ) + fogMieTheta.rgb * mie ) / beta;
-		return scatter * fogSunColor.rgb * ( 1 - extinction );
+		return H3Scattering( positionWs, fogSun, fogSunColor, fogMie, fogRayleigh, fogRayleighTheta, fogMieTheta, fogScale.x, extinction );
 	}
 
 	// Halo3ShadowDebug 14: the atmosphere's extinction; 15: the fogged point's height (world units / 64 + 0.5); 16: its distance from the camera (world units / 256).
@@ -2051,7 +1942,7 @@ PS
 		{
 			waterColor = g_tBaseMap.Sample( g_sTrilinearClamp, hasParameters ? globalUv : uv ).rgb;
 			if ( g_flBaseMapSrgb > 0.5 )
-				waterColor = H3SrgbToLinear( waterColor );
+				waterColor = GammaToLinearSaturated( waterColor );
 		}
 		float3 body = waterColor * g_vWaterDiffuse.w * lightmap;
 		float3 diffuse = g_vWaterDiffuse.rgb * saturate( n.z ) * lightmap;
@@ -2119,14 +2010,14 @@ PS
 		if ( ( foamMode & 2 ) && hasParameters && g_flGlobalShapeTexture >= 0 )
 		{
 			float painted = Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).Sample( g_sTrilinearClamp, globalUv ).b;
-			foam = max( foam, g_flGlobalShapeSrgb > 0.5 ? H3SrgbToLinear( painted.xxx ).x : painted );
+			foam = max( foam, g_flGlobalShapeSrgb > 0.5 ? GammaToLinearSaturated( painted.xxx ).x : painted );
 		}
 		if ( foam > 0.002 )
 		{
 			float4 a = g_tDetailMap.Sample( g_sTrilinearWrap, uv * g_vDetailMapXform.xy + H3Scrolled( g_vDetailMapXform, g_vDetailMapScroll ) );
 			float4 b = g_tDetailMap2.Sample( g_sTrilinearWrap, uv * g_vDetailMap2Xform.xy + H3Scrolled( g_vDetailMap2Xform, g_vDetailMap2Scroll ) );
-			if ( g_flDetailMapSrgb > 0.5 ) a.rgb = H3SrgbToLinear( a.rgb );
-			if ( g_flDetailMap2Srgb > 0.5 ) b.rgb = H3SrgbToLinear( b.rgb );
+			if ( g_flDetailMapSrgb > 0.5 ) a.rgb = GammaToLinearSaturated( a.rgb );
+			if ( g_flDetailMap2Srgb > 0.5 ) b.rgb = GammaToLinearSaturated( b.rgb );
 			foamColor = a.rgb * b.rgb * lightmap;
 			foam *= a.a * b.a;
 		}
@@ -2351,7 +2242,7 @@ PS
 			{
 				float3 pWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
 				int cascade;
-				float raw = H3SunCascadeVisibility( pWs, vertexNormal, cascade );
+				float raw = SunCascadeVisibility( pWs, vertexNormal, cascade );
 				float3 ambientD, sunD;
 				H3DiffuseSplit( light, s.Normal, ambientD, sunD );
 				float share = dot( LumaWeights, sunD ) / max( dot( LumaWeights, ambientD + sunD ), 1e-5 );

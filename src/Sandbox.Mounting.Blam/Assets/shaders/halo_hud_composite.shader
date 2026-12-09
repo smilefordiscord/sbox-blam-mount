@@ -69,17 +69,7 @@ PS
 	Texture2D g_tColorBuffer < Attribute( "ColorBuffer" ); SrgbRead( true ); >;
 	Texture2D g_tHudLayer < Attribute( "HaloHudLayer" ); SrgbRead( false ); >;
 
-	float3 HaloToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( c * 12.92, 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, step( 0.0031308, c ) );
-	}
-
-	float3 HaloToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( c / 12.92, pow( ( c + 0.055 ) / 1.055, 2.4 ), step( 0.04045, c ) );
-	}
+	#include "halo/color.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -90,7 +80,7 @@ PS
 		if ( hud.a <= 0.0 && all( hud.rgb <= 0.0 ) )
 			return frame;
 
-		float3 gamma = saturate( hud.rgb + HaloToGamma( saturate( frame.rgb ) ) * ( 1.0 - saturate( hud.a ) ) );
-		return float4( HaloToLinear( gamma ), frame.a );
+		float3 gamma = saturate( hud.rgb + LinearToGamma( saturate( frame.rgb ) ) * ( 1.0 - saturate( hud.a ) ) );
+		return float4( GammaToLinear( gamma ), frame.a );
 	}
 }

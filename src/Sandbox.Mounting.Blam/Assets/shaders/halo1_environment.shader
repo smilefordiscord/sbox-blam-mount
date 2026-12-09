@@ -44,15 +44,11 @@ COMMON
 	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo1Params < Default( -1.0 ); >;
 
-	float4 H1Param( int slot, float4 fallback )
-	{
-		int index = (int)round( g_flHalo1Params );
-		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
-		return index < 0 ? fallback : v;
-	}
+	#include "halo/param_table.hlsl"
+	#define H1Param( slot, fallback ) HaloParam( g_flHalo1Params, slot, fallback )
 
 	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
-	#define H1Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H1Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
+	#define H1Texture( slot, empty ) HaloParamTexture( g_flHalo1Params, slot )
 
 	#define S_UV2 1
 	#define CUSTOM_MATERIAL_INPUTS
@@ -185,19 +181,7 @@ PS
 	// Whether the bump map shades the lightmap (1) or not (0).
 	#define g_flBumpLighting H1Param( 31, float4( 0.0, 1.0, 0.0, 0.0 ) ).y
 
-	// Halo CE's atmospheric fog, from the scene's gradient fog (Halo1/ScenarioSceneLoader.cs BuildFog, which
-	// stores the color linear and the maximum density raised to 2.2 for s&box's linear blending). Halo fogs
-	// by view depth, linearly from nothing at the start distance to the maximum density at the opaque
-	// distance (measured against MCC: amount = density x u), and blends in gamma space.
-	float HaloFogAmount( float3 positionWs )
-	{
-		if ( !g_bFogEnabled || !g_bGradientFogEnabled )
-			return 0;
-
-		float depth = dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs );
-		float u = saturate( g_vGradientFogBiasAndScale.x + g_vGradientFogBiasAndScale.z * depth );
-		return u * pow( saturate( g_vGradientFogColor_Opacity.w ), 1.0 / 2.2 );
-	}
+	#include "halo/fog.hlsl"
 
 	// Objects' shadows on the level. Halo projected a blurred silhouette of each object along its own
 	// shadow vector and multiplied the level under it by a shadow color worked out from the lightmap
@@ -208,64 +192,7 @@ PS
 	// doesn't come from the sun's side (indoors, lit by lamps) the sun's shadow doesn't apply.
 	float g_flHaloObjectShadows < Attribute( "HaloObjectShadows" ); Default( 1.0 ); >;
 
-	// The sun's shadow, as DirectionalLightShadow::GetVisibility gives it, with three changes:
-	// - The cascade is the first whose shadow map square holds the point, not the first whose sphere does. s&box leaves
-	//   out of each cascade the casters entirely inside a box at the previous one's center (they're in that one), but a
-	//   point under such a caster can be outside the previous sphere: its shadow went missing whenever the camera moved
-	//   that boundary across it. Under the box, the previous square always holds it. The point must be inside the
-	//   cascade's depth range too, as the sphere made sure of: from high up, a near cascade's square falls on ground
-	//   further along the sunlight than its far plane, where nothing on that ground is in its shadow map (a tank on
-	//   the far side of another lost its shadow whenever the camera looked down on the two).
-	// - s&box's filter is turned by a noise fixed to the screen (for temporal antialiasing), which left a hatching on the
-	//   edges; here it gets a fixed screen position, so one fixed turn.
-	// - Over the outer 8% of each square it blends into the next, coarser cascade (wider made shadows dip partway: two
-	//   offset, differently blurred copies averaged), and the last fades out to no shadow,
-	//   instead of stepping (Halo's object shadows faded out with distance too).
-	static const float SunCascadeBlend = 0.08;
-
-	float3 SunCascadePosition( uint c, float3 positionWs, out float edge )
-	{
-		float3 shadowPos = mul( g_DirectionalLightWorldToShadowViewMatrices[c], float4( positionWs, 1 ) ).xyz;
-		edge = max( abs( shadowPos.x - 0.5 ), abs( shadowPos.y - 0.5 ) ) * 2;
-		// Reversed depth: 1 at the near plane (toward the sun), 0 at the far plane. Outside that, outside the cascade.
-		if ( shadowPos.z <= 0 || shadowPos.z >= 1 )
-			edge = 2;
-		return shadowPos;
-	}
-
-	float HaloSunVisibility( float3 positionWs, float3 normalWs, float4 positionSs, out int cascade )
-	{
-		cascade = -1;
-		uint count = min( g_DirectionalLightCascadeCount, MAX_CASCADE_COUNT );
-
-		[loop]
-		for ( uint c = 0; c < count; c++ )
-		{
-			float edge;
-			SunCascadePosition( c, positionWs, edge );
-			if ( edge >= 0.97 )
-				continue;
-
-			float visibility = DirectionalLightShadow::SampleCascade( c, positionWs, normalWs, float2( 0, 0 ) );
-			float blend = saturate( ( edge - ( 0.97 - SunCascadeBlend ) ) / SunCascadeBlend );
-			if ( blend > 0 )
-			{
-				float next = 1;
-				float nextEdge;
-				if ( c + 1 < count )
-				{
-					SunCascadePosition( c + 1, positionWs, nextEdge );
-					if ( nextEdge < 0.97 )
-						next = DirectionalLightShadow::SampleCascade( c + 1, positionWs, normalWs, float2( 0, 0 ) );
-				}
-				visibility = lerp( visibility, next, blend );
-			}
-			cascade = c;
-			return visibility;
-		}
-
-		return 1;
-	}
+	#include "halo/sun_shadow.hlsl"
 
 	// Halo shadowed only from 0.5 bounding radii toward the sun to 4 past an object's center (render_object_shadow_end), fading through "rasterizer\linear corner fade", so shadows never fell through floors.
 	StructuredBuffer<float4> g_HaloShadowCasters < Attribute( "HaloShadowCasters" ); >;
@@ -275,41 +202,6 @@ PS
 	static const float HaloShadowStrength = 0.73;
 	static const float HaloShadowTypicalReach = 0.85;
 
-	// Where the sun is blocked from a point: the mean depth of the occluding shadow map texels over the filter's footprint, taken back toward the sun.
-	bool HaloSunBlocker( uint c, float3 positionWs, out float3 blocker, out float texelWorldSize )
-	{
-		float4x4 worldToShadow = g_DirectionalLightWorldToShadowViewMatrices[c];
-		float3 shadowPos = mul( worldToShadow, float4( positionWs, 1 ) ).xyz;
-		Texture2D map = Bindless::GetTexture2D( g_DirectionalLightShadowMapTextureIndex[c] );
-		texelWorldSize = g_DirectionalLightInverseShadowMapSize / length( worldToShadow[0].xyz );
-
-		float sum = 0;
-		float found = 0;
-		[unroll]
-		for ( int y = -2; y <= 2; y++ )
-		{
-			[unroll]
-			for ( int x = -2; x <= 2; x++ )
-			{
-				float depth = map.SampleLevel( g_sPointClamp, shadowPos.xy + float2( x, y ) * 2 * g_DirectionalLightInverseShadowMapSize, 0 ).r;
-				if ( depth > shadowPos.z )
-				{
-					sum += depth;
-					found++;
-				}
-			}
-		}
-
-		blocker = positionWs;
-		if ( found == 0 )
-			return false;
-
-		// Reversed depth grows toward the sun, along the matrix's third row.
-		float3 zGrad = worldToShadow[2].xyz;
-		blocker = positionWs + zGrad * ( sum / found - shadowPos.z ) / dot( zGrad, zGrad );
-		return true;
-	}
-
 	// Only a caster whose bounding sphere holds the blocker counts, so one object's shadow doesn't show through another's volume.
 	float HaloShadowReach( float3 positionWs, int cascade )
 	{
@@ -318,7 +210,7 @@ PS
 
 		float3 blocker;
 		float texelWorldSize;
-		if ( cascade < 0 || !HaloSunBlocker( cascade, positionWs, blocker, texelWorldSize ) )
+		if ( cascade < 0 || !SunBlocker( cascade, positionWs, blocker, texelWorldSize ) )
 			return 0;
 
 		float3 travel = normalize( g_DirectionalLightDirection.xyz );
@@ -361,7 +253,7 @@ PS
 			return 1;
 
 		int cascade;
-		float visibility = HaloSunVisibility( positionWs, normalWs, positionSs, cascade );
+		float visibility = SunCascadeVisibility( positionWs, normalWs, cascade );
 		if ( visibility >= 1 )
 			return 1;
 
@@ -378,63 +270,15 @@ PS
 		return lerp( shadow, 1, visibility );
 	}
 
-	// The fog color back in Halo's gamma space.
-	float3 HaloFogColor()
-	{
-		float3 c = max( g_vGradientFogColor_Opacity.rgb, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	// An object's row: 0 ambient, 1 main light, 2 direction toward it, 3 reflection tint, 4 bounce light, 5 direction toward it (6-9 change colors; 9's alpha is the row's index).
+	#define HALO_OBJECT_TEXELS 10
+	#define HALO_OBJECT_FIRST 0
+	#define HALO_OBJECT_CHECK_TEXEL 9
+	#include "halo/object_table.hlsl"
 
-	// One texel of an object's row: 0 ambient, 1 main light, 2 direction toward it, 3 reflection
-	// tint, 4 bounce light, 5 direction toward it (6-9 change colors; 9's alpha is the row's index).
-	float4 ObjectTexel( int index, int texel )
-	{
-		// ObjectLightingTable.ObjectsPerRow and TexelsPerObject.
-		return g_tObjectTable.Load( int3( ( index % 128 ) * 10 + texel, index / 128, 0 ) );
-	}
+	#include "halo/halo1_maps.hlsl"
 
-	// The tint holds the row index, 8 bits per channel; each row stores its own index to check.
-	bool FindObject( float3 tint, out int index )
-	{
-		float3 bytes = round( saturate( tint ) * 255.0 );
-		index = (int)( bytes.r + bytes.g * 256.0 + bytes.b * 65536.0 + 0.5 );
-		return index >= 0 && index < (int)g_flObjectCount && abs( ObjectTexel( index, 9 ).w - index ) < 0.5;
-	}
-
-	float3 ApplyDetail( float3 color, float3 detail, float function )
-	{
-		if ( function < 0.5 ) return saturate( color * detail * 2.0 );
-		if ( function < 1.5 ) return color * detail;
-		return saturate( color + 2.0 * detail - 1.0 );
-	}
-
-	float Hash( float n )
-	{
-		return frac( sin( n * 12.9898 ) * 43758.5453 );
-	}
-
-	float SmoothNoise( float t )
-	{
-		float i = floor( t );
-		float f = frac( t );
-		return lerp( Hash( i ), Hash( i + 1.0 ), f * f * ( 3.0 - 2.0 * f ) );
-	}
-
-	// Halo's periodic functions, 0..1 over one period. The random ones (noise, jitter, wander,
-	// spark) are approximations: noise drifts smoothly, jitter flickers, wander drifts slowly,
-	// spark is mostly off with short bursts.
-	float Periodic( float function, float t )
-	{
-		if ( function < 0.5 ) return 1.0;									// one
-		if ( function < 1.5 ) return 0.0;									// zero
-		if ( function < 3.5 ) return 0.5 + 0.5 * cos( t * 6.2831853 );		// cosine
-		if ( function < 5.5 ) return 1.0 - abs( 2.0 * frac( t ) - 1.0 );	// diagonal wave
-		if ( function < 7.5 ) return frac( t );								// slide
-		if ( function < 8.5 ) return SmoothNoise( t * 4.0 );				// noise
-		if ( function < 9.5 ) return Hash( floor( t * 16.0 ) );				// jitter
-		if ( function < 10.5 ) return SmoothNoise( t );						// wander
-		return Hash( floor( t * 8.0 ) ) > 0.85 ? 1.0 : 0.0;					// spark
-	}
+	#include "halo/halo1_periodic.hlsl"
 
 	// anim = (function, period in seconds, phase, scale).
 	float Animate( float4 anim )
@@ -451,14 +295,6 @@ PS
 		p *= p;
 		float q = saturate( 2.0 * p - 1.0 );
 		return q * q;
-	}
-
-	// The reflection cube map, or nothing without one.
-	float3 SampleReflection( float3 dir )
-	{
-		if ( g_flReflectionCube >= 0 )
-			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
-		return 0;
 	}
 
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
@@ -775,7 +611,7 @@ PS
 		// seen at a grazing angle. Halo's atmospheric fog blends in gamma space, here, rather than
 		// through s&box's linear one.
 		color *= HaloObjectShadow( positionWs, normalWs, lightmap, i.vIncidentLightWs, i.vPositionSs );
-		color = lerp( saturate( color ), HaloFogColor(), HaloFogAmount( positionWs ) );
+		color = lerp( saturate( color ), HaloFogColor(), Halo1FogAmount( positionWs ) );
 		float4 result = float4( SrgbGammaToLinear( saturate( color ) ), 1 );
 
 		// The editor's view modes: the lightmap stands in for the diffuse lighting.

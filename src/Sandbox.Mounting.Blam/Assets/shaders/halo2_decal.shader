@@ -119,22 +119,7 @@ PS
 	float g_flColorScale < Default( 1.0 ); >;
 	float g_flTextureAlpha < Default( 1.0 ); >;
 
-	// Halo 2's atmospheric fog, as in halo2_opaque.shader.
-	float HaloFogAmount( float3 positionWs )
-	{
-		if ( !g_bFogEnabled || !g_bGradientFogEnabled )
-			return 0;
-
-		float depth = dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs );
-		float u = saturate( g_vGradientFogBiasAndScale.x + g_vGradientFogBiasAndScale.z * depth );
-		return smoothstep( 0, 1, saturate( ( 16 * u - 0.5 ) / 15 ) ) * saturate( g_vGradientFogColor_Opacity.w );
-	}
-
-	float3 HaloFogColor()
-	{
-		float3 c = max( g_vGradientFogColor_Opacity.rgb, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/fog.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -143,7 +128,7 @@ PS
 		float alpha = saturate( i.vDecalColor.a );
 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		float fog = HaloFogAmount( positionWs );
+		float fog = Halo2FogAmount( positionWs, false );
 
 		#if S_DECAL_MODE == 0
 			float a = t.a * alpha;

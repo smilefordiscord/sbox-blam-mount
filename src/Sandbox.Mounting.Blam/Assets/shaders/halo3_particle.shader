@@ -148,17 +148,16 @@ PS
 	float g_flHdr < Attribute( "Halo3Hdr" ); Default( 0.0 ); >;
 	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
 
-	float3 H3SrgbToLinear( float3 c )
-	{
-		c = saturate( c );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/color.hlsl"
+	#include "halo/halo3_tone.hlsl"
+	#include "halo/halo3_exposure.hlsl"
+	#include "halo/halo3_atmosphere.hlsl"
 
 	float4 Read( Texture2D t, float srgb, float2 uv )
 	{
 		float4 c = t.Sample( g_sWrap, uv );
 		if ( srgb > 0.5 )
-			c.rgb = H3SrgbToLinear( c.rgb );
+			c.rgb = GammaToLinearSaturated( c.rgb );
 		return c;
 	}
 
@@ -167,7 +166,7 @@ PS
 	{
 		float4 c = t.Sample( g_sClamp, uv );
 		if ( srgb > 0.5 )
-			c.rgb = H3SrgbToLinear( c.rgb );
+			c.rgb = GammaToLinearSaturated( c.rgb );
 		return c;
 	}
 
@@ -187,15 +186,6 @@ PS
 	float4 g_vFogMieTheta < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
 	float2 g_vFogScale < Default2( 1.0, 0.0 ); >;
 
-	// Optical depth along the view through an exponential atmosphere of height scale h above the sea level, as halo3_shader's H3OpticalDepth.
-	float H3OpticalDepth( float dist, float hc, float hp, float h )
-	{
-		h = max( h, 1e-3 );
-		if ( abs( hp - hc ) < 1e-3 )
-			return dist * exp( -hc / h );
-		return dist * h * ( exp( -hc / h ) - exp( -hp / h ) ) / ( hp - hc );
-	}
-
 	// Rayleigh + Mie single scattering between the camera and a point (before exposure), as halo3_shader's H3Atmosphere: returns the inscattered light, the extinction through out.
 	float3 H3Atmosphere( float3 positionWs, out float3 extinction )
 	{
@@ -203,28 +193,13 @@ PS
 		if ( g_flFog < 0.5 || g_vFogScale.y < 0.5 || g_vFogSunColor.w <= 0 )
 			return 0;
 
-		float3 p = positionWs * g_vFogScale.x;
-		float3 camera = g_vCameraPositionWs * g_vFogScale.x;
-		float3 toPoint = p - camera;
-		float len = length( toPoint );
-		float dist = clamp( len + g_vFogSun.w, 0, g_vFogSunColor.w );
-		float hc = max( camera.z - g_vFogRayleigh.w, 0 ), hp = max( p.z - g_vFogRayleigh.w, 0 );
-		float depthR = H3OpticalDepth( dist, hc, hp, g_vFogRayleighTheta.w );
-		float depthM = H3OpticalDepth( dist, hc, hp, g_vFogMieTheta.w );
-		extinction = exp( -( g_vFogRayleigh.rgb * depthR + g_vFogMie.rgb * depthM ) );
-
-		float cosTheta = len > 1e-4 ? dot( toPoint / len, g_vFogSun.xyz ) : 0;
-		float g = g_vFogMie.w;
-		float mie = pow( max( 1 + g - 2 * g * cosTheta, 1e-3 ), -1.5 );
-		float3 beta = max( g_vFogRayleigh.rgb + g_vFogMie.rgb, 1e-6 );
-		float3 scatter = ( g_vFogRayleighTheta.rgb * ( 1 + cosTheta * cosTheta ) + g_vFogMieTheta.rgb * mie ) / beta;
-		return scatter * g_vFogSunColor.rgb * ( 1 - extinction );
+		return H3Scattering( positionWs, g_vFogSun, g_vFogSunColor, g_vFogMie, g_vFogRayleigh, g_vFogRayleighTheta, g_vFogMieTheta, g_vFogScale.x, extinction );
 	}
 	float2 g_vSelfIllumExposure < Attribute( "Halo3SelfIllumExposure" ); Default2( 0.0, 1.0 ); >;
 
 	float H3Stops()
 	{
-		return g_vExposureOverride.y > 0.5 ? g_vExposureOverride.x : g_flHdr > 0.5 && g_flExposureState >= 0 ? Bindless::GetTexture2D( (int)round( g_flExposureState ) ).Load( int3( 0, 0, 0 ) ).x : g_flExposureStops;
+		return g_vExposureOverride.y > 0.5 ? g_vExposureOverride.x : H3LiveExposure() ? H3LiveStops() : g_flExposureStops;
 	}
 
 	// The self-illumination exposure relative to the scene's, as halo3_shader's H3SelfIllumExposure.
@@ -240,11 +215,10 @@ PS
 	{
 		float stops = H3Stops();
 		// g_exposure.x = 2^stops / 1.4938, the tone curve's white point.
-		float3 x = max( c * exp2( stops ) / 1.4938016, 0 );
+		float3 x = max( c * exp2( stops ) / H3WhitePoint, 0 );
 		if ( g_flHdr > 0.5 )
 			return min( x, g_flLdrOnly > 0.5 ? 1 : 128 );
-		x = min( saturate( x ), g_vToneCurve.x );
-		return x * ( g_vToneCurve.y + x * ( g_vToneCurve.z + x * g_vToneCurve.w ) ) * ( 15.0 / 16.0 );
+		return H3ToneCurve( saturate( x ), g_vToneCurve ) * ( 15.0 / 16.0 );
 	}
 
 	float4 ParticleAlbedo( float2 uv, float2 billboard, float paletteRow )

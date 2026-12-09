@@ -73,31 +73,14 @@ PS
 	CreateInputTexture2D( SkyAtlas, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
 	Texture2D g_tSkyAtlas < Channel( RGBA, Box( SkyAtlas ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
+	#include "halo/cube_face.hlsl"
+
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
 		float3 dir = normalize( i.vSkyDirection );
-		float3 a = abs( dir );
 
-		float face;
 		float3 forward, up;
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			face = dir.x > 0 ? 0 : 1;
-			forward = float3( sign( dir.x ), 0, 0 );
-			up = float3( 0, 0, 1 );
-		}
-		else if ( a.y >= a.z )
-		{
-			face = dir.y > 0 ? 2 : 3;
-			forward = float3( 0, sign( dir.y ), 0 );
-			up = float3( 0, 0, 1 );
-		}
-		else
-		{
-			face = dir.z > 0 ? 4 : 5;
-			forward = float3( 0, 0, sign( dir.z ) );
-			up = float3( -sign( dir.z ), 0, 0 );
-		}
+		float face = CubeFace( dir, forward, up );
 
 		float3 right = cross( forward, up );
 		float3 d = dir / dot( dir, forward );

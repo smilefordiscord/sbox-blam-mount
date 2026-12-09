@@ -85,17 +85,7 @@ PS
 	float3 g_vSunDirection < Attribute( "HaloSunDirection" ); Default3( 0, 0, 1 ); >;
 	float g_flSkyFogClear < Attribute( "HaloSunSkyFogClear" ); Default( 1.0 ); >;
 
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = saturate( c );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	// The sun's square in screen uv (y down): its centre and half size; false when the sun is behind the view.
 	bool SunSquare( out float2 centre, out float2 extent, out float c )
@@ -201,7 +191,7 @@ PS
 			glare += t * lerp( float3( 0.690196, 0.690196, 0.501961 ), 1, b ) * intensity / ( k + 1 );
 		}
 
-		float3 g = LinearToGamma( frame.rgb );
+		float3 g = LinearToGammaSaturated( frame.rgb );
 		float3 added = saturate( g + glare );
 		return float4( frame.rgb + GammaToLinear( added ) - GammaToLinear( g ), frame.a );
 	}

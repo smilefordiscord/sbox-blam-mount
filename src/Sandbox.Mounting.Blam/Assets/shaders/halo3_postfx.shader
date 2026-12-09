@@ -116,7 +116,7 @@ PS
 	int g_nDebug < Attribute( "Halo3PostDebug" ); Default( 0 ); >;
 
 	#define Luma float3( 0.299, 0.587, 0.114 )
-	static const float WhitePoint = 1.4938016;
+	#include "halo/halo3_tone.hlsl"
 	static const int History = 60;
 
 	float2 TexelOf( Texture2D t )
@@ -161,7 +161,7 @@ PS
 			hdr += clamp( x00, 0, g_flHdrRange ) * w.x + clamp( x10, 0, g_flHdrRange ) * w.y + clamp( x01, 0, g_flHdrRange ) * w.z + clamp( x11, 0, g_flHdrRange ) * w.w;
 			ldr += g_tLdr.SampleLevel( g_sLinear, at, 0 ).rgb;
 		}
-		float threshold = g_vBloomThreshold.x * max( 1, exp2( Stops() * g_vBloomThreshold.z ) ) / WhitePoint;
+		float threshold = g_vBloomThreshold.x * max( 1, exp2( Stops() * g_vBloomThreshold.z ) ) / H3WhitePoint;
 		return max( KeepBright( hdr * 0.25, threshold ), KeepBright( ldr * 0.25, threshold ) );
 	}
 
@@ -257,12 +257,6 @@ PS
 		return sum * g_vScale;
 	}
 
-	float3 ToneCurve( float3 c )
-	{
-		c = min( c, g_vToneCurve.x );
-		return c * ( g_vToneCurve.y + c * ( g_vToneCurve.z + c * g_vToneCurve.w ) );
-	}
-
 	float4 Composite( float2 uv )
 	{
 		float4 frame = g_tSource.SampleLevel( g_sPoint, uv, 0 );
@@ -289,7 +283,7 @@ PS
 			graded *= exp2( log2( average ) * contrast ) / average;
 
 		// MCC's identity colour grading LUT holds trunc( 255 i / 16 ) at texel i but is sampled at c * 15/16 + 1/32 as if it held i / 15: c * 15/16, white at 239/255.
-		return float4( ToneCurve( graded ) * ( 15.0 / 16.0 ), frame.a );
+		return float4( H3ToneCurve( graded, g_vToneCurve ) * ( 15.0 / 16.0 ), frame.a );
 	}
 
 	// MCC's underwater pass (water_ripple shadow_apply) on the LDR value: fog + 0.5 * e^( -murkiness * distance ) * ( scene - fog ), written to its HDR target too, so the value is clipped.

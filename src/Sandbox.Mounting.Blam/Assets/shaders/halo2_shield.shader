@@ -214,89 +214,13 @@ PS
 	// Halo 2's function evaluator for time curves (as in halo2_plasma.shader).
 	//
 
-	float TransitionShape( float shape, float x )
-	{
-		if ( shape < 0.5 ) return x;
-		if ( shape < 1.5 ) return sqrt( x );
-		if ( shape < 2.5 ) return sqrt( sqrt( x ) );
-		if ( shape < 3.5 ) return x * x;
-		if ( shape < 4.5 ) return x * x * x * x;
-		if ( shape < 5.5 ) return 0.5 - 0.5 * cos( 3.14159265 * x );
-		return shape < 6.5 ? 1 : 0;
-	}
+	#include "halo/halo2_functions.hlsl"
 
-	float PeriodicShape( float shape, float x )
-	{
-		float t = frac( x );
-		if ( shape < 0.5 ) return 1;
-		if ( shape < 1.5 ) return 0;
-		if ( shape < 3.5 ) return 0.5 + 0.5 * cos( 6.2831853 * t );
-		if ( shape < 5.5 ) return 1 - abs( 2 * t - 1 );
-		if ( shape < 7.5 ) return t;
-		return 0.5 + 0.25 * sin( 6.2831853 * t ) + 0.25 * sin( 6.2831853 * 2.7 * t );
-	}
+	#include "halo/noise_volume.hlsl"
 
-	float AnimatedFraction( float4 a, float4 b )
-	{
-		float type = fmod( a.x, 16 );
-		float shape = floor( a.x / 16 );
-		float x = g_flTime / a.y;
-		float f;
-		if ( type < 0.5 ) f = frac( x );
-		else if ( type < 2.5 ) f = lerp( b.x, b.y, TransitionShape( shape, frac( x ) ) );
-		else if ( type < 3.5 ) f = lerp( b.z, b.w, PeriodicShape( shape, x * b.x + b.y ) );
-		else if ( type < 4.5 ) f = frac( x ) * b.x + b.y;
-		else f = lerp( b.x, b.y, pow( frac( x ), b.z ) );
-		return saturate( f );
-	}
+	#include "halo/color.hlsl"
 
-	float AnimatedValue( float4 a, float4 b )
-	{
-		return a.y > 0 ? lerp( a.z, a.w, AnimatedFraction( a, b ) ) : 0;
-	}
-
-	void ApplyAnimatedConstant( inout float4 c[8], float4 a, float4 b, float4 lo, float4 hi, float3 target )
-	{
-		if ( target.z < 0.5 || a.y <= 0 )
-			return;
-
-		float4 value = lerp( lo, hi, AnimatedFraction( a, b ) );
-		int r = clamp( (int)target.x, 1, 7 );
-		int component = (int)target.y;
-		if ( component >= 4 ) c[r].xyz = value.xyz;
-		else if ( component == 0 ) c[r].x = value.x;
-		else if ( component == 1 ) c[r].y = value.x;
-		else if ( component == 2 ) c[r].z = value.x;
-		else c[r].w = value.x;
-	}
-
-	// A 3D noise volume, trilinear and wrapping, at uvw in volume lengths; mid grey without one.
-	float4 SampleNoiseVolume( float volumeIndex, float3 uvw )
-	{
-		if ( volumeIndex < 0 )
-			return 0.5;
-		return Bindless::GetTexture3D( (int)round( volumeIndex ) ).Sample( g_sVolumeWrap, uvw );
-	}
-
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
-
-	// What the colour adds to the frame where Halo adds it in gamma space.
-	float3 AddedInGammaSpace( float2 pixel, float3 added )
-	{
-		float2 screen = pixel * g_vInvViewportSize;
-		float3 behind = saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sBehind, screen * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb );
-		return max( GammaToLinear( saturate( LinearToGamma( behind ) + added ) ) - behind, 0 );
-	}
+	#include "halo/frame_copy.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -348,7 +272,7 @@ PS
 				o = min( 1, o ) * saturate( 1 + c[6].w - g_flHaloCamo );
 		}
 
-		float3 added = AddedInGammaSpace( i.vPositionSs.xy, saturate( o ) );
+		float3 added = AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, saturate( o ) );
 		return float4( g_flHaloOverlay > 0.5 ? 0.5 * added : added, 0 );
 	}
 }

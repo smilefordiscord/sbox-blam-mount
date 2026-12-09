@@ -120,6 +120,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/scene_fog.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -151,20 +152,9 @@ PS
 	float3 g_vHaloPlasmaTint < Attribute( "HaloPlasmaTint" ); Default3( -1.0, -1.0, -1.0 ); >;
 	float g_flPlasmaIntensityExponent < Default( 1.0 ); >;
 
-	// A 3D noise volume at uvw in volume lengths, or flat grey without one.
-	float4 SampleNoiseVolume( float volumeIndex, float3 uvw )
-	{
-		if ( volumeIndex >= 0 )
-			return Bindless::GetTexture3D( (int)round( volumeIndex ) ).Sample( g_sVolumeWrap, uvw );
+	#include "halo/noise_volume.hlsl"
 
-		return float4( 0.5, 0.5, 0.5, 0.5 );
-	}
-
-	float3 ToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/color.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -204,8 +194,7 @@ PS
 
 		// Added in Halo's gamma space frame buffer; out linear, faded by fog.
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		// Halo faded added light by 1 - its fog density in gamma space; s&box's transmittance is 1 - density^2.2 (ScenarioSceneLoader.BuildFog), far too little.
-		float fade = ( 1 - pow( saturate( 1 - DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 0, 0, 0, 1 ), true ).a ), 1.0 / 2.2 ) );
-		return float4( ToLinear( added ) * fade, 0 );
+		float fade = HaloAddedLightFade( positionWs, i.vPositionSs.xy );
+		return float4( GammaToLinear( added ) * fade, 0 );
 	}
 }

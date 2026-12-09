@@ -220,6 +220,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -239,18 +240,7 @@ PS
 	Texture2D g_tLightVolume < Channel( RGBA, Box( LightVolume ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 
-	// The sRGB curve both ways, so what's behind comes back unchanged where nothing is added.
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -292,7 +282,7 @@ PS
 
 		// Added in gamma space (fogged like additive particles: light in front of fog fades with it).
 		float atmosphere = DoAtmospherics( origin, i.vPositionSs.xy, float4( 0, 0, 0, 1 ), true ).a;
-		float2 uv = i.vPositionSs.xy * g_vInvViewportSize * g_vFrameBufferCopyInvSizeAndUvScale.zw;
+		float2 uv = PixelFrameCopyUv( i.vPositionSs.xy );
 		float3 behind = saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sBehind, uv, 0 ).rgb );
 		float3 added = max( GammaToLinear( saturate( LinearToGamma( behind ) + saturate( sum ) * atmosphere ) ) - behind, 0 );
 		return float4( added, 1 );

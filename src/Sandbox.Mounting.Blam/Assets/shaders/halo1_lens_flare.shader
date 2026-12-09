@@ -350,6 +350,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -369,18 +370,7 @@ PS
 	CreateInputTexture2D( Flare, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	Texture2D g_tFlare < Channel( RGBA, Box( Flare ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	// The sRGB curve both ways, so what's behind comes back unchanged where nothing is added.
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	// The sun glow at this many pixels (at 480 lines) from the sun: the glow cone (32 pixels in
 	// radius) stacked 16 times, copy n 5n - 4 pixels bigger and 1/(n+1) as bright. Its color runs
@@ -393,19 +383,7 @@ PS
 		return lerp( float3( 0.69, 0.69, 0.5 ), 1, saturate( sum ) ) * sum;
 	}
 
-	// s&box keeps reverse-Z depth 0-0.02 for the 3D skybox; the world is drawn over 0.02-1.
-	static const float WorldMinZ = 0.02;
-
-	// The depth buffer at a pixel, normalized (0 far, 1 near) to compare with projected z / w. A
-	// game can draw a first person weapon and its flares in s&box's overlay layer, whose viewport
-	// depth is 0.99-1 while the depth buffer still holds the world (and the weapon, prepassed at
-	// its real depth) over 0.02-1: normalizing to the viewport there would put everything at 0.
-	float SceneDepth( float2 pixel )
-	{
-		if ( g_flViewportMinZ > 0.5 )
-			return RemapValClamped( Depth::Get( pixel ), WorldMinZ, 1.0, 0.0, 1.0 );
-		return Depth::GetNormalized( pixel );
-	}
+	#include "halo/scene_depth.hlsl"
 
 	// Whether a pixel shows a first person weapon's view model (Halo's stencil): nearer than the
 	// depth the VS worked out (reversed depth: larger is nearer). Never for other lights.
@@ -484,7 +462,7 @@ PS
 		float2 screenUv = i.vPositionPs.xy * g_vInvViewportSize;
 		float3 behind = g_flViewportMinZ > 0.5
 			? 0
-			: saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, screenUv * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb );
+			: saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, FrameCopyUv( screenUv ), 0 ).rgb );
 		float3 sum = GammaToLinear( saturate( LinearToGamma( behind ) + added ) );
 		return float4( max( sum - behind, 0 ), 0 );
 	}

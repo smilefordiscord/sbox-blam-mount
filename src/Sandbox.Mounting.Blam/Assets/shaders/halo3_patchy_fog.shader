@@ -100,9 +100,12 @@ PS
 	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
 	float g_flSceneExposureStops < Attribute( "Halo3SceneExposureStops" ); Default( 0.0 ); >;
 
+	#include "halo/halo3_tone.hlsl"
+	#include "halo/halo3_exposure.hlsl"
+
 	float Stops()
 	{
-		return g_flHdr > 0.5 && g_flExposureState >= 0 ? Bindless::GetTexture2D( (int)round( g_flExposureState ) ).Load( int3( 0, 0, 0 ) ).x : g_flSceneExposureStops;
+		return H3LiveExposure() ? H3LiveStops() : g_flSceneExposureStops;
 	}
 
 	float4 MainPs( PixelInput i ) : SV_Target0
@@ -140,7 +143,7 @@ PS
 		float g = g_vMie.y;
 		float3 color = pow( max( 1 + g - 2 * g * dot( dir, g_vSun ), 1e-4 ), -1.5 ) * g_vMieTheta * g_vSunColor;
 		float edge = smoothstep( 0, 1, saturate( ( z - 1.03 ) / 0.27 ) );
-		float3 x = edge * color * alpha * exp2( Stops() ) / 1.4938016;
+		float3 x = edge * color * alpha * exp2( Stops() ) / H3WhitePoint;
 		return float4( g_flHdr > 0.5 ? min( x, 128 ) : saturate( x ), alpha );
 	}
 }

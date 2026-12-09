@@ -81,6 +81,8 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
+	#include "halo/scene_fog.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -143,25 +145,14 @@ PS
 	// 1: Halo's nonlinear tint (see the top).
 	float g_flNonlinearTint < Default( 0.0 ); >;
 
-	// The sRGB curve both ways, so what's behind comes back unchanged where nothing is drawn.
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	float3 Behind( float2 pixel )
 	{
 		if ( g_flHaloContrailGrabbed > 0.5 )
 			return saturate( g_tHaloContrailBehind.SampleLevel( g_sBehind, ( pixel - g_vViewportOffset ) * g_vInvViewportSize, 0 ).rgb );
 
-		float2 uv = pixel * g_vInvViewportSize * g_vFrameBufferCopyInvSizeAndUvScale.zw;
+		float2 uv = PixelFrameCopyUv( pixel );
 		return saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sBehind, uv, 0 ).rgb );
 	}
 
@@ -183,8 +174,7 @@ PS
 		// Contrails that add light fade out with the fog in front of them.
 		float fade = 1;
 		#if S_BLEND_MODE == 3 || S_BLEND_MODE == 6 || S_BLEND_MODE == 7
-			// Halo faded added light by 1 - its fog density in gamma space; s&box's transmittance is 1 - density^2.2 (ScenarioSceneLoader.BuildFog), far too little.
-			fade *= ( 1 - pow( saturate( 1 - DoAtmospherics( i.vPositionWs, i.vPositionPs.xy, float4( 0, 0, 0, 1 ), true ).a ), 1.0 / 2.2 ) );
+			fade *= HaloAddedLightFade( i.vPositionWs, i.vPositionPs.xy );
 		#endif
 
 		float3 rgb = GammaToLinear( saturate( color.rgb ) );

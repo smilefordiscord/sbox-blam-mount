@@ -97,22 +97,7 @@ PS
 	CreateInputTexture2D( Map, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	Texture2D g_tMap < Channel( RGBA, Box( Map ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	// Halo 2's atmospheric fog, as in halo2_opaque.shader.
-	float HaloFogAmount( float3 positionWs )
-	{
-		if ( !g_bFogEnabled || !g_bGradientFogEnabled )
-			return 0;
-
-		float depth = dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs );
-		float u = saturate( g_vGradientFogBiasAndScale.x + g_vGradientFogBiasAndScale.z * depth );
-		return smoothstep( 0, 1, saturate( ( 16 * u - 0.5 ) / 15 ) ) * saturate( g_vGradientFogColor_Opacity.w );
-	}
-
-	float3 HaloFogColor()
-	{
-		float3 c = max( g_vGradientFogColor_Opacity.rgb, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/fog.hlsl"
 
 	// Halo 2's planar fog, as in halo2_opaque.shader (Halo2/PlanarFog.cs sets these on every model).
 	float4 g_vHaloPlanarFogPlane < Attribute( "HaloPlanarFogPlane" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
@@ -121,28 +106,7 @@ PS
 	Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
 	SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	float HaloPlanarFogAmount( float3 positionWs )
-	{
-		float maxDensity = g_vHaloPlanarFogColor.w;
-		if ( maxDensity <= 0 )
-			return 0;
-
-		float scale = g_vHaloPlanarFogDepths.z;
-		float3 n = g_vHaloPlanarFogPlane.xyz;
-		float d = g_vHaloPlanarFogPlane.w;
-		float eye = saturate( ( d - dot( n, g_vCameraPositionWs / scale ) ) / g_vHaloPlanarFogDepths.y );
-		if ( g_vHaloPlanarFogDepths.w > 0.5 && eye <= 0 )
-			return 0;
-
-		float below = d - dot( n, positionWs / scale );
-		if ( below <= 0 && eye <= 0 )
-			return 0;
-
-		float u = saturate( dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs ) / scale / g_vHaloPlanarFogDepths.x );
-		float v = saturate( below / g_vHaloPlanarFogDepths.y );
-		float4 h = g_tHaloPlanarFogGradient.SampleLevel( g_sHaloPlanarFogGradient, float2( u, v ), 0 );
-		return saturate( h.a * ( 1 - eye ) * maxDensity + h.b * eye * maxDensity );
-	}
+	#include "halo/halo2_planar_fog.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -157,8 +121,8 @@ PS
 		float3 color = min( 2 * t.rgb * saturate( i.vDecoratorColor ), 1 );
 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		color = lerp( color, g_vHaloPlanarFogColor.rgb, HaloPlanarFogAmount( positionWs ) );
-		float4 result = float4( SrgbGammaToLinear( lerp( color, HaloFogColor(), HaloFogAmount( positionWs ) ) ), 1 );
+		color = lerp( color, g_vHaloPlanarFogColor.rgb, Halo2PlanarFogAmount( positionWs ) );
+		float4 result = float4( SrgbGammaToLinear( lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, false ) ) ), 1 );
 
 		if ( ToolsVis::WantsToolsVis() )
 		{

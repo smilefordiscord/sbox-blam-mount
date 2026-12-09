@@ -86,18 +86,7 @@ PS
 	float g_flInputScale < Attribute( "HaloBloomInputScale" ); Default( 1.0 ); >;
 	float g_flBrightness < Attribute( "HaloBloomBrightness" ); Default( 0.375 ); >;
 
-	// The sRGB curve both ways, so the frame comes back unchanged where nothing is added.
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = saturate( c );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	// Halo's smallest bloom target for a screen of this shape: 120 tall, as wide as the shape makes it.
 	float2 HaloTargetSize( float aspect )
@@ -113,10 +102,10 @@ PS
 		float4 e = t.SampleLevel( g_sLinear, uv + float2( -d.x, -d.y ), 0 );
 		if ( gamma )
 		{
-			a.rgb = LinearToGamma( a.rgb );
-			b.rgb = LinearToGamma( b.rgb );
-			c.rgb = LinearToGamma( c.rgb );
-			e.rgb = LinearToGamma( e.rgb );
+			a.rgb = LinearToGammaSaturated( a.rgb );
+			b.rgb = LinearToGammaSaturated( b.rgb );
+			c.rgb = LinearToGammaSaturated( c.rgb );
+			e.rgb = LinearToGammaSaturated( e.rgb );
 		}
 		return ( a + b + c + e ) * 0.25;
 	}
@@ -149,7 +138,7 @@ PS
 		// Composite.
 		float4 frame = g_tFrame.SampleLevel( g_sPoint, uv, 0 );
 		float3 bloom = saturate( 2 * g_tSource.SampleLevel( g_sLinear, uv, 0 ).rgb * g_flBrightness );
-		float3 g = LinearToGamma( frame.rgb );
+		float3 g = LinearToGammaSaturated( frame.rgb );
 		float3 screened = g + bloom * ( 1 - g );
 		return float4( frame.rgb + GammaToLinear( screened ) - GammaToLinear( g ), frame.a );
 	}

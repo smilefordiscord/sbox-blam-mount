@@ -79,15 +79,11 @@ COMMON
 	// MaterialParamTable reads the layout and defaults from this file's H2Param and H2Texture defines: H2Param( slot, its value while the material has no parameter texture ) and a swizzle, H2Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo2Params < Default( -1.0 ); >;
 
-	float4 H2Param( int slot, float4 fallback )
-	{
-		int index = (int)round( g_flHalo2Params );
-		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
-		return index < 0 ? fallback : v;
-	}
+	#include "halo/param_table.hlsl"
+	#define H2Param( slot, fallback ) HaloParam( g_flHalo2Params, slot, fallback )
 
 	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
-	#define H2Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H2Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
+	#define H2Texture( slot, empty ) HaloParamTexture( g_flHalo2Params, slot )
 
 	#define S_UV2 1
 	#define CUSTOM_MATERIAL_INPUTS
@@ -188,6 +184,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	#if HALO2_OPAQUE_CAMO
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
@@ -270,11 +267,11 @@ PS
 			for ( int step = 0; step < 4; step++ )
 			{
 				float2 at = lerp( screen, uv, step < 3 ? exp2( -step ) : 0 );
-				behind = max( g_tFrameBufferCopyTexture.SampleLevel( g_sCamoBehind, at * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb, 0 );
+				behind = max( g_tFrameBufferCopyTexture.SampleLevel( g_sCamoBehind, FrameCopyUv( at ), 0 ).rgb, 0 );
 				if ( max( behind.r, max( behind.g, behind.b ) ) > 0.0005 )
 					break;
 			}
-			float3 c = saturate( lerp( 1.055 * pow( behind, 1.0 / 2.4 ) - 0.055, behind * 12.92, step( behind, 0.0031308 ) ) );
+			float3 c = saturate( SrgbCurveToGamma( behind ) );
 			float e = ( 1 - facing ) * ( 1 - facing );
 
 			if ( camo >= 255.0 / 256.0 )
@@ -491,21 +488,10 @@ PS
 	float3 g_vHaloObjectToIndirect < Attribute( "HaloObjectToIndirect" ); Default3( 0.0, 0.0, -1.0 ); >;
 	#define g_tObjectTable H2Texture( 110, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
-	float4 ObjectTexel( int index, int texel )
-	{
-		// ObjectLightingTable.ObjectsPerRow and TexelsPerObject.
-		return g_tObjectTable.Load( int3( ( index % 128 ) * 17 + texel, index / 128, 0 ) );
-	}
-
-	// The object's row from its renderer tint (one byte of the index per channel), or -1 without one.
-	int ObjectIndex( float3 tint )
-	{
-		float3 bytes = round( saturate( tint ) * 255.0 );
-		int index = (int)( bytes.r + bytes.g * 256.0 + bytes.b * 65536.0 + 0.5 );
-		if ( index >= 1 && index < (int)g_flObjectCount && abs( ObjectTexel( index, 4 ).w - index ) < 0.5 )
-			return index;
-		return -1;
-	}
+	#define HALO_OBJECT_TEXELS 17
+	#define HALO_OBJECT_FIRST 1
+	#define HALO_OBJECT_CHECK_TEXEL 4
+	#include "halo/object_table.hlsl"
 
 	// An object's lighting: its row of g_tObjectTable, else what it was lit with as it moved, else the fallback.
 	struct HaloObjectLight
@@ -587,51 +573,7 @@ PS
 			+ saturate( max( bumpZ, 0.0 ) * o.Ambient );
 	}
 
-	//
-	// Halo 2's function evaluator (shader_engine.md section 5.1) for time curves, as halo2_transparent.shader's.
-	//
-
-	float TransitionShape( float shape, float x )
-	{
-		if ( shape < 0.5 ) return x;
-		if ( shape < 1.5 ) return sqrt( x );
-		if ( shape < 2.5 ) return sqrt( sqrt( x ) );
-		if ( shape < 3.5 ) return x * x;
-		if ( shape < 4.5 ) return x * x * x * x;
-		if ( shape < 5.5 ) return 0.5 - 0.5 * cos( 3.14159265 * x );
-		return shape < 6.5 ? 1 : 0;
-	}
-
-	float PeriodicShape( float shape, float x )
-	{
-		float t = frac( x );
-		if ( shape < 0.5 ) return 1;
-		if ( shape < 1.5 ) return 0;
-		if ( shape < 3.5 ) return 0.5 + 0.5 * cos( 6.2831853 * t );
-		if ( shape < 5.5 ) return 1 - abs( 2 * t - 1 );
-		if ( shape < 7.5 ) return t;
-		return 0.5 + 0.25 * sin( 6.2831853 * t ) + 0.25 * sin( 6.2831853 * 2.7 * t );
-	}
-
-	// The curve's value 0-1 at the current time: input = time / period, wrapped unless periodic.
-	float AnimatedFraction( float4 a, float4 b )
-	{
-		float type = fmod( a.x, 16 );
-		float shape = floor( a.x / 16 );
-		float x = g_flTime / a.y;
-		float f;
-		if ( type < 0.5 ) f = frac( x );
-		else if ( type < 2.5 ) f = lerp( b.x, b.y, TransitionShape( shape, frac( x ) ) );
-		else if ( type < 3.5 ) f = lerp( b.z, b.w, PeriodicShape( shape, x * b.x + b.y ) );
-		else if ( type < 4.5 ) f = frac( x ) * b.x + b.y;
-		else f = lerp( b.x, b.y, pow( frac( x ), b.z ) );
-		return saturate( f );
-	}
-
-	float AnimatedValue( float4 a, float4 b )
-	{
-		return a.y > 0 ? lerp( a.z, a.w, AnimatedFraction( a, b ) ) : 0;
-	}
+	#include "halo/halo2_functions.hlsl"
 
 	//
 	// Parameters that follow the object's functions while a game plays (Halo2/DrivenParameters.cs).
@@ -658,70 +600,7 @@ PS
 	#define g_vDrivenFrame3 H2Param( 122, float4( 1.0, 0.0, 0.0, 0.0 ) )
 	#define g_tDrivenTable H2Texture( 123, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
-	float ObjectFunction( float slot )
-	{
-		if ( slot < 0.5 ) return g_flHaloFunction0;
-		if ( slot < 1.5 ) return g_flHaloFunction1;
-		if ( slot < 2.5 ) return g_flHaloFunction2;
-		if ( slot < 3.5 ) return g_flHaloFunction3;
-		if ( slot < 4.5 ) return g_flHaloFunction4;
-		if ( slot < 5.5 ) return g_flHaloFunction5;
-		if ( slot < 6.5 ) return g_flHaloFunction6;
-		return g_flHaloFunction7;
-	}
-
-	float4 DrivenEntry( float4 entry, int row, float kind, float target, float4 value )
-	{
-		if ( entry.x < -0.5 || abs( entry.y - kind ) > 0.5 || abs( entry.z - target ) > 0.5 )
-			return value;
-
-		float f = ObjectFunction( entry.x );
-		if ( f < 0 )
-			return value;
-
-		float x = saturate( f ) * 15;
-		int i = min( (int)x, 14 );
-		return lerp( g_tDrivenTable.Load( int3( i, row, 0 ) ), g_tDrivenTable.Load( int3( i + 1, row, 0 ) ), x - i );
-	}
-
-	// A map whose frame follows a function (kind 5): its texture is the bitmap's images stacked top to bottom, and the transform picks the image as Halo does, floor( value mod count ).
-	// g_vDrivenFrame: x the image count, y the image at rest; the table holds the curve's value before the floor.
-	float4 FrameEntry( float4 entry, float4 frame, int row, float role, float4 t )
-	{
-		if ( entry.x < -0.5 || abs( entry.y - 5 ) > 0.5 || abs( entry.z - role ) > 0.5 )
-			return t;
-
-		float image = frame.y;
-		float f = ObjectFunction( entry.x );
-		if ( f >= 0 )
-		{
-			float x = saturate( f ) * 15;
-			int i = min( (int)x, 14 );
-			float v = lerp( g_tDrivenTable.Load( int3( i, row, 0 ) ).x, g_tDrivenTable.Load( int3( i + 1, row, 0 ) ).x, x - i );
-			image = v < 0 ? 0 : floor( fmod( v + 0.001, frame.x ) );
-		}
-
-		return float4( t.x, t.y / frame.x, t.z, ( t.w + image ) / frame.x );
-	}
-
-	float4 DrivenFrame( float role, float4 t )
-	{
-		t = FrameEntry( g_vDriven0, g_vDrivenFrame0, 0, role, t );
-		t = FrameEntry( g_vDriven1, g_vDrivenFrame1, 1, role, t );
-		t = FrameEntry( g_vDriven2, g_vDrivenFrame2, 2, role, t );
-		t = FrameEntry( g_vDriven3, g_vDrivenFrame3, 3, role, t );
-		return t;
-	}
-
-	// A parameter of a kind and target with the object's functions applied, if any drives it.
-	float4 Driven( float kind, float target, float4 value )
-	{
-		value = DrivenEntry( g_vDriven0, 0, kind, target, value );
-		value = DrivenEntry( g_vDriven1, 1, kind, target, value );
-		value = DrivenEntry( g_vDriven2, 2, kind, target, value );
-		value = DrivenEntry( g_vDriven3, 3, kind, target, value );
-		return value;
-	}
+	#include "halo/halo2_driven.hlsl"
 
 	// The scrolling one animation slot adds to a texture transform's offsets, if it targets that transform.
 	float2 UvAnimation( float role, float4 ua, float4 ub, float4 va, float4 vb, float target )
@@ -748,14 +627,7 @@ PS
 		if ( target.z < 0.5 || a.y <= 0 || abs( target.x - role ) > 0.5 )
 			return value;
 
-		float4 v = lerp( lo, hi, AnimatedFraction( a, b ) );
-		int component = (int)target.y;
-		if ( component >= 4 ) value.xyz = v.xyz;
-		else if ( component == 0 ) value.x = v.x;
-		else if ( component == 1 ) value.y = v.x;
-		else if ( component == 2 ) value.z = v.x;
-		else value.w = v.x;
-		return value;
+		return WithAnimatedComponent( value, lerp( lo, hi, AnimatedFraction( a, b ) ), (int)target.y );
 	}
 
 	// A self-illumination parameter (role as for g_vAnimConst0Target) with its time curves.
@@ -989,22 +861,7 @@ PS
 	// bitmap, read bilinearly), and blends in its gamma space frame buffer. It leaves the sky alone (g_flHaloSky).
 	#define g_flHaloSky H2Param( 124, float4( 1.0, 0.0, -1.0, 0.0 ) ).y
 
-	float HaloFogAmount( float3 positionWs )
-	{
-		if ( !g_bFogEnabled || !g_bGradientFogEnabled || g_flHaloSky > 0.5 )
-			return 0;
-
-		float depth = dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs );
-		float u = saturate( g_vGradientFogBiasAndScale.x + g_vGradientFogBiasAndScale.z * depth );
-		return smoothstep( 0, 1, saturate( ( 16 * u - 0.5 ) / 15 ) ) * saturate( g_vGradientFogColor_Opacity.w );
-	}
-
-	// The fog colour back in Halo's gamma space (GradientFog takes it linear).
-	float3 HaloFogColor()
-	{
-		float3 c = max( g_vGradientFogColor_Opacity.rgb, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/fog.hlsl"
 
 	// Halo 2's planar fog (Halo2/PlanarFog.cs; docs/halo2: planar_fog.md), drawn by MCC before its
 	// atmospheric fog: u = view depth / opaque distance, v = depth below the plane / opaque depth, both world units;
@@ -1018,27 +875,14 @@ PS
 	Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
 	SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
+	#include "halo/halo2_planar_fog.hlsl"
+
+	// None on the sky, or where the vertex shader found the point outside the fog.
 	float HaloPlanarFogAmount( float3 positionWs, float inFog )
 	{
-		float maxDensity = g_vHaloPlanarFogColor.w;
-		if ( maxDensity <= 0 || g_flHaloSky > 0.5 || inFog < 0.5 )
+		if ( g_flHaloSky > 0.5 || inFog < 0.5 )
 			return 0;
-
-		float scale = g_vHaloPlanarFogDepths.z;
-		float3 n = g_vHaloPlanarFogPlane.xyz;
-		float d = g_vHaloPlanarFogPlane.w;
-		float eye = saturate( ( d - dot( n, g_vCameraPositionWs / scale ) ) / g_vHaloPlanarFogDepths.y );
-		if ( g_vHaloPlanarFogDepths.w > 0.5 && eye <= 0 )
-			return 0;
-
-		float below = d - dot( n, positionWs / scale );
-		if ( below <= 0 && eye <= 0 )
-			return 0;
-
-		float u = saturate( dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs ) / scale / g_vHaloPlanarFogDepths.x );
-		float v = saturate( below / g_vHaloPlanarFogDepths.y );
-		float4 h = g_tHaloPlanarFogGradient.SampleLevel( g_sHaloPlanarFogGradient, float2( u, v ), 0 );
-		return saturate( h.a * ( 1 - eye ) * maxDensity + h.b * eye * maxDensity );
+		return Halo2PlanarFogAmount( positionWs );
 	}
 
 	// Halo 2's dynamic lights, added as its light passes add them after the self-illumination.
@@ -1422,7 +1266,7 @@ PS
 		float3 binormalWs = normalize( i.vTangentVWs );
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
 		color = lerp( color, g_vHaloPlanarFogColor.rgb, HaloPlanarFogAmount( positionWs, i.vHaloInPlanarFog ) );
-		color = lerp( color, HaloFogColor(), HaloFogAmount( positionWs ) );
+		color = lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, g_flHaloSky > 0.5 ) );
 		#if HALO2_OPAQUE_CAMO
 			color = HaloCamouflage( i, color, normalWs, tangentWs, binormalWs );
 		#endif

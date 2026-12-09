@@ -80,6 +80,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -186,36 +187,8 @@ PS
 		return shape < 6.5 ? 1 : 0;
 	}
 
-	float PeriodicShape( float shape, float x )
-	{
-		float t = frac( x );
-		if ( shape < 0.5 ) return 1;
-		if ( shape < 1.5 ) return 0;
-		if ( shape < 3.5 ) return 0.5 + 0.5 * cos( 6.2831853 * t );
-		if ( shape < 5.5 ) return 1 - abs( 2 * t - 1 );
-		if ( shape < 7.5 ) return t;
-		return 0.5 + 0.25 * sin( 6.2831853 * t ) + 0.25 * sin( 6.2831853 * 2.7 * t );
-	}
-
-	// A = (type + 16 shape, period in seconds, output min, output max), B = the curve's constants.
-	float AnimatedFraction( float4 a, float4 b )
-	{
-		float type = fmod( a.x, 16 );
-		float shape = floor( a.x / 16 );
-		float x = g_flTime / a.y;
-		float f;
-		if ( type < 0.5 ) f = frac( x );
-		else if ( type < 2.5 ) f = lerp( b.x, b.y, TransitionShape( shape, frac( x ) ) );
-		else if ( type < 3.5 ) f = lerp( b.z, b.w, PeriodicShape( shape, x * b.x + b.y ) );
-		else if ( type < 4.5 ) f = frac( x ) * b.x + b.y;
-		else f = lerp( b.x, b.y, pow( frac( x ), b.z ) );
-		return saturate( f );
-	}
-
-	float AnimatedValue( float4 a, float4 b )
-	{
-		return a.y > 0 ? lerp( a.z, a.w, AnimatedFraction( a, b ) ) : 0;
-	}
+	#define HALO2_OWN_TRANSITION_SHAPE 1
+	#include "halo/halo2_functions.hlsl"
 
 	// A 2D simple transform (uv * xy + zw) with time curves added to its offsets.
 	float2 SimpleXform( float2 uv, float4 xform, float4 ua, float4 ub, float4 va, float4 vb )
@@ -223,11 +196,7 @@ PS
 		return uv * xform.xy + xform.zw + float2( AnimatedValue( ua, ub ), AnimatedValue( va, vb ) );
 	}
 
-	float3 LinearToGamma( float3 c )
-	{
-		c = saturate( c );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	// The cube reflection bitmap (g_flReflectionCube) in a direction; black without one.
 	float3 SampleReflectionCube( float3 dir )
@@ -261,6 +230,8 @@ PS
 		return uv + float2( dot( m.xy, d ), dot( m.zw, d ) );
 	}
 
+	#include "halo/cube_face.hlsl"
+
 	// The reflection in a direction, gamma space: the face of the cube it points into, at the point where it meets
 	// that face's view (each face rendered with a 90 degree view: forward and up as below, right = forward x up).
 	float3 SampleReflection( float3 dir )
@@ -268,27 +239,8 @@ PS
 		if ( g_flHaloHasReflection < 0.5 )
 			return 0;
 
-		float3 a = abs( dir );
-		int face;
 		float3 forward, up;
-		if ( a.x >= a.y && a.x >= a.z )
-		{
-			face = dir.x > 0 ? 0 : 1;
-			forward = float3( sign( dir.x ), 0, 0 );
-			up = float3( 0, 0, 1 );
-		}
-		else if ( a.y >= a.z )
-		{
-			face = dir.y > 0 ? 2 : 3;
-			forward = float3( 0, sign( dir.y ), 0 );
-			up = float3( 0, 0, 1 );
-		}
-		else
-		{
-			face = dir.z > 0 ? 4 : 5;
-			forward = float3( 0, 0, sign( dir.z ) );
-			up = float3( -sign( dir.z ), 0, 0 );
-		}
+		int face = CubeFace( dir, forward, up );
 
 		float3 right = cross( forward, up );
 		float depth = dot( dir, forward );
@@ -301,16 +253,16 @@ PS
 		else if ( face == 3 ) c = g_tHaloReflection3.SampleLevel( g_sClamp, uv, 0 ).rgb;
 		else if ( face == 4 ) c = g_tHaloReflection4.SampleLevel( g_sClamp, uv, 0 ).rgb;
 		else c = g_tHaloReflection5.SampleLevel( g_sClamp, uv, 0 ).rgb;
-		return LinearToGamma( c );
+		return LinearToGammaSaturated( c );
 	}
 
 	// What's behind the water at a screen position (0-1), gamma space.
 	float3 SampleRefraction( float2 screenUv )
 	{
 		if ( g_bHaloHasWaterBehind )
-			return LinearToGamma( g_tHaloWaterBehind.SampleLevel( g_sClamp, saturate( screenUv - g_vViewportOffset * g_vInvViewportSize ), 0 ).rgb );
+			return LinearToGammaSaturated( g_tHaloWaterBehind.SampleLevel( g_sClamp, saturate( screenUv - g_vViewportOffset * g_vInvViewportSize ), 0 ).rgb );
 
-		return LinearToGamma( g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, saturate( screenUv ) * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb );
+		return LinearToGammaSaturated( g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, FrameCopyUv( saturate( screenUv ) ), 0 ).rgb );
 	}
 
 	float4 MainPs( PixelInput i ) : SV_Target0

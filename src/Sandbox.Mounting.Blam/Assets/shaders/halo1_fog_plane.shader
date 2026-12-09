@@ -151,31 +151,7 @@ PS
 	// atmospheric fog (see ScenarioSceneLoader.BuildFog).
 	static const float GammaFogExponent = 2.2;
 
-	// The collision tree's nodes per row of its texture; PlanarFog.cs uses the same.
-	static const int TreeNodesPerRow = 1024;
-
-	// Deeper than any BSP's collision tree (icefields' is 81 nodes deep).
-	static const int MaximumTreeDepth = 128;
-
-	// The fog of the cluster a point is in: which of the BSP's fogs its plane has, or -1 for none
-	// (or outside the level). A node is (plane normal, distance), (back child, front child); a
-	// child is a node index, or for a leaf -(fog + 2), or -1.
-	int CameraFog( float3 position )
-	{
-		int node = 0;
-		[loop] for ( int depth = 0; depth < MaximumTreeDepth; depth++ )
-		{
-			int2 texel = int2( ( node % TreeNodesPerRow ) * 2, node / TreeNodesPerRow );
-			float4 plane = g_tPlanarFogTree.Load( int3( texel, 0 ) );
-			float2 children = g_tPlanarFogTree.Load( int3( texel + int2( 1, 0 ), 0 ) ).xy;
-			float child = dot( plane.xyz, position ) >= plane.w ? children.y : children.x;
-			if ( child < 0 )
-				return (int)( -child ) - 2;
-			node = (int)child;
-		}
-
-		return -1;
-	}
+	#include "halo/halo1_fog_tree.hlsl"
 
 	float AxisComponent( float3 v, int axis )
 	{
@@ -224,18 +200,9 @@ PS
 		return g_flPlanarFogMaximumDensity * lerp( density.a, density.b, eye );
 	}
 
-	// Halo CE's atmospheric fog amount and gamma color, from the scene's gradient fog (as halo1_environment.shader works them out).
-	float HaloFogAmount( float3 positionWs )
-	{
-		if ( !g_bFogEnabled || !g_bGradientFogEnabled )
-			return 0;
+	#include "halo/fog.hlsl"
 
-		float depth = dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs );
-		float u = saturate( g_vGradientFogBiasAndScale.x + g_vGradientFogBiasAndScale.z * depth );
-		return u * pow( saturate( g_vGradientFogColor_Opacity.w ), 1.0 / 2.2 );
-	}
-
-	float3 HaloFogColor()
+	float3 GradientFogGamma()
 	{
 		return SrgbLinearToGamma( saturate( g_vGradientFogColor_Opacity.rgb ) );
 	}
@@ -246,8 +213,8 @@ PS
 		float above = g_flPlanarFogAtmosphereDominant > 0.5 ? 1
 			: g_flPlanarFogAtmosphereDistance > 0 ? saturate( ( dot( g_vPlanarFogPlane.xyz, camera ) - g_vPlanarFogPlane.w ) / g_flPlanarFogAtmosphereDistance )
 			: 0;
-		float atmosphere = HaloFogAmount( scene );
-		float3 fogGamma = saturate( ( 1 - atmosphere * above ) * g_vPlanarFogColor + atmosphere * HaloFogColor() );
+		float atmosphere = Halo1FogAmount( scene );
+		float3 fogGamma = saturate( ( 1 - atmosphere * above ) * g_vPlanarFogColor + atmosphere * GradientFogGamma() );
 
 		float3 behind = saturate( g_tHaloFogPlaneBehind.SampleLevel( g_sBehind, ( screen - g_vViewportOffset ) * g_vInvViewportSize, 0 ).rgb );
 		float3 result = SrgbGammaToLinear( lerp( SrgbLinearToGamma( behind ), fogGamma, saturate( density ) ) );

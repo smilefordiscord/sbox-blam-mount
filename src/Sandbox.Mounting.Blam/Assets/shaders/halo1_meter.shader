@@ -79,6 +79,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/scene_fog.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -144,12 +145,7 @@ PS
 		return value >= 0 ? saturate( value ) : rest;
 	}
 
-	// sRGB conversions, written out to work on values above 1 from the HDR frame buffer.
-	float3 ToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/color.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -181,11 +177,10 @@ PS
 		// Halo blended in gamma space: the color goes out linear, and what's behind is scaled by
 		// the factor's linear equivalent (passed in). Fog fades the effect out.
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		// Halo faded added light by 1 - its fog density in gamma space; s&box's transmittance is 1 - density^2.2 (ScenarioSceneLoader.BuildFog), far too little.
-		float fade = ( 1 - pow( saturate( 1 - DoAtmospherics( positionWs, i.vPositionSs.xy, float4( 0, 0, 0, 1 ), true ).a ), 1.0 / 2.2 ) );
+		float fade = HaloAddedLightFade( positionWs, i.vPositionSs.xy );
 		fade *= 1 - saturate( g_flHaloCamo );
 
-		float3 rgb = ToLinear( color * g_vMeterSourceScale * brightness ) * fade;
+		float3 rgb = GammaToLinear( color * g_vMeterSourceScale * brightness ) * fade;
 		return float4( rgb, lerp( 1.0, destScale, fade ) );
 	}
 }

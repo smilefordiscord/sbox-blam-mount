@@ -182,6 +182,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/scene_fog.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -232,8 +233,7 @@ PS
 		}
 
 		// Light added in front of fog fades with it, like additive particles.
-		// Halo faded added light by 1 - its fog density in gamma space; s&box's transmittance is 1 - density^2.2 (ScenarioSceneLoader.BuildFog), far too little.
-		float fade = ( 1 - pow( saturate( 1 - DoAtmospherics( origin, i.vPositionSs.xy, float4( 0, 0, 0, 1 ), true ).a ), 1.0 / 2.2 ) );
+		float fade = HaloAddedLightFade( origin, i.vPositionSs.xy );
 		return float4( SrgbGammaToLinear( saturate( sum ) ) * fade, 1 );
 	}
 }

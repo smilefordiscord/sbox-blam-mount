@@ -170,26 +170,10 @@ PS
 		Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 		SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-		// The sRGB curve both ways, so what's behind comes back unchanged where nothing is added.
-		float3 GammaToLinear( float3 c )
-		{
-			c = max( c, 0 );
-			return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-		}
+	#include "halo/color.hlsl"
 
-		float3 LinearToGamma( float3 c )
-		{
-			c = max( c, 0 );
-			return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-		}
+	#include "halo/frame_copy.hlsl"
 
-		// What the colour adds to the frame where Halo adds it in gamma space (see the top).
-		float3 AddedInGammaSpace( float2 pixel, float3 added )
-		{
-			float2 uv = pixel * g_vInvViewportSize * g_vFrameBufferCopyInvSizeAndUvScale.zw;
-			float3 behind = saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sBehind, uv, 0 ).rgb );
-			return max( GammaToLinear( saturate( LinearToGamma( behind ) + added ) ) - behind, 0 );
-		}
 	#endif
 
 	// Per stage: 1 where the pass clamps the texture instead of wrapping it (the *_clamped templates).
@@ -292,21 +276,10 @@ PS
 	CreateInputTexture2D( ObjectTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
 	Texture2D g_tObjectTable < Channel( RGBA, Box( ObjectTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	float4 ObjectTexel( int index, int texel )
-	{
-		// ObjectLightingTable.ObjectsPerRow and TexelsPerObject.
-		return g_tObjectTable.Load( int3( ( index % 128 ) * 17 + texel, index / 128, 0 ) );
-	}
-
-	// The object's row from its renderer tint (one byte of the index per channel), or -1 without one.
-	int ObjectIndex( float3 tint )
-	{
-		float3 bytes = round( saturate( tint ) * 255.0 );
-		int index = (int)( bytes.r + bytes.g * 256.0 + bytes.b * 65536.0 + 0.5 );
-		if ( index >= 1 && index < (int)g_flObjectCount && abs( ObjectTexel( index, 4 ).w - index ) < 0.5 )
-			return index;
-		return -1;
-	}
+	#define HALO_OBJECT_TEXELS 17
+	#define HALO_OBJECT_FIRST 1
+	#define HALO_OBJECT_CHECK_TEXEL 4
+	#include "halo/object_table.hlsl"
 
 	// The primary and secondary change colours exactly as halo2_opaque.shader's ChangeColor (see there).
 	float4 g_vHaloChangeColor0 < Attribute( "HaloChangeColor0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -401,145 +374,9 @@ PS
 	CreateInputTexture2D( DrivenTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
 	Texture2D g_tDrivenTable < Channel( RGBA, Box( DrivenTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	float ObjectFunction( float slot )
-	{
-		if ( slot < 0.5 ) return g_flHaloFunction0;
-		if ( slot < 1.5 ) return g_flHaloFunction1;
-		if ( slot < 2.5 ) return g_flHaloFunction2;
-		if ( slot < 3.5 ) return g_flHaloFunction3;
-		if ( slot < 4.5 ) return g_flHaloFunction4;
-		if ( slot < 5.5 ) return g_flHaloFunction5;
-		if ( slot < 6.5 ) return g_flHaloFunction6;
-		return g_flHaloFunction7;
-	}
-
-	float4 DrivenEntry( float4 entry, int row, float kind, float target, float4 value )
-	{
-		if ( entry.x < -0.5 || abs( entry.y - kind ) > 0.5 || abs( entry.z - target ) > 0.5 )
-			return value;
-
-		float f = ObjectFunction( entry.x );
-		if ( f < 0 )
-			return value;
-
-		float x = saturate( f ) * 15;
-		int i = min( (int)x, 14 );
-		return lerp( g_tDrivenTable.Load( int3( i, row, 0 ) ), g_tDrivenTable.Load( int3( i + 1, row, 0 ) ), x - i );
-	}
-
-	// A texture coordinate set whose stage's bitmap frame follows a function (kind 5): the stage's texture is the bitmap's images stacked top to bottom, and the image is picked as Halo does, floor( value mod count ).
-	// g_vDrivenFrame: x the image count, y the image at rest; the table holds the curve's value before the floor.
-	float2 FrameEntry( float4 entry, float4 frame, int row, int set, float2 uv )
-	{
-		if ( entry.x < -0.5 || abs( entry.y - 5 ) > 0.5 || abs( entry.z - set ) > 0.5 )
-			return uv;
-
-		float image = frame.y;
-		float f = ObjectFunction( entry.x );
-		if ( f >= 0 )
-		{
-			float x = saturate( f ) * 15;
-			int i = min( (int)x, 14 );
-			float v = lerp( g_tDrivenTable.Load( int3( i, row, 0 ) ).x, g_tDrivenTable.Load( int3( i + 1, row, 0 ) ).x, x - i );
-			image = v < 0 ? 0 : floor( fmod( v + 0.001, frame.x ) );
-		}
-
-		return float2( uv.x, ( uv.y + image ) / frame.x );
-	}
-
-	float2 DrivenFrame( int set, float2 uv )
-	{
-		uv = FrameEntry( g_vDriven0, g_vDrivenFrame0, 0, set, uv );
-		uv = FrameEntry( g_vDriven1, g_vDrivenFrame1, 1, set, uv );
-		uv = FrameEntry( g_vDriven2, g_vDrivenFrame2, 2, set, uv );
-		uv = FrameEntry( g_vDriven3, g_vDrivenFrame3, 3, set, uv );
-		return uv;
-	}
-
-	// A parameter of a kind and target with the object's functions applied, if any drives it.
-	float4 Driven( float kind, float target, float4 value )
-	{
-		value = DrivenEntry( g_vDriven0, 0, kind, target, value );
-		value = DrivenEntry( g_vDriven1, 1, kind, target, value );
-		value = DrivenEntry( g_vDriven2, 2, kind, target, value );
-		value = DrivenEntry( g_vDriven3, 3, kind, target, value );
-		return value;
-	}
-
-	//
-	// Halo 2's function evaluator (shader_engine.md section 5.1) for time curves.
-	//
-
-	float TransitionShape( float shape, float x )
-	{
-		if ( shape < 0.5 ) return x;
-		if ( shape < 1.5 ) return sqrt( x );
-		if ( shape < 2.5 ) return sqrt( sqrt( x ) );
-		if ( shape < 3.5 ) return x * x;
-		if ( shape < 4.5 ) return x * x * x * x;
-		if ( shape < 5.5 ) return 0.5 - 0.5 * cos( 3.14159265 * x );
-		return shape < 6.5 ? 1 : 0;
-	}
-
-	float PeriodicShape( float shape, float x )
-	{
-		float t = frac( x );
-		if ( shape < 0.5 ) return 1;
-		if ( shape < 1.5 ) return 0;
-		if ( shape < 3.5 ) return 0.5 + 0.5 * cos( 6.2831853 * t );
-		if ( shape < 5.5 ) return 1 - abs( 2 * t - 1 );
-		if ( shape < 7.5 ) return t;
-		return 0.5 + 0.25 * sin( 6.2831853 * t ) + 0.25 * sin( 6.2831853 * 2.7 * t );
-	}
-
-	// The curve's value 0-1 at the current time: input = time / period, wrapped unless periodic.
-	float AnimatedFraction( float4 a, float4 b )
-	{
-		float type = fmod( a.x, 16 );
-		float shape = floor( a.x / 16 );
-		float x = g_flTime / a.y;
-		float f;
-		if ( type < 0.5 ) f = frac( x );
-		else if ( type < 2.5 ) f = lerp( b.x, b.y, TransitionShape( shape, frac( x ) ) );
-		else if ( type < 3.5 ) f = lerp( b.z, b.w, PeriodicShape( shape, x * b.x + b.y ) );
-		else if ( type < 4.5 ) f = frac( x ) * b.x + b.y;
-		else f = lerp( b.x, b.y, pow( frac( x ), b.z ) );
-		return saturate( f );
-	}
-
-	float AnimatedValue( float4 a, float4 b )
-	{
-		return a.y > 0 ? lerp( a.z, a.w, AnimatedFraction( a, b ) ) : 0;
-	}
-
-	// A texture coordinate set's rows with the offsets the object's functions drive (kind 4).
-	float4 DrivenU( int set, float4 u, float4 v ) { u.z = Driven( 4, set, float4( u.z, v.z, 0, 0 ) ).x; return u; }
-	float4 DrivenV( int set, float4 u, float4 v ) { v.z = Driven( 4, set, float4( u.z, v.z, 0, 0 ) ).y; return v; }
-
-	float2 UvSet( float2 uv, float4 u, float4 v, float4 animUA, float4 animUB, float4 animVA, float4 animVB )
-	{
-		return float2( dot( float3( uv, 1 ), u.xyz ) + AnimatedValue( animUA, animUB ), dot( float3( uv, 1 ), v.xyz ) + AnimatedValue( animVA, animVB ) );
-	}
-
-	void ApplyAnimatedConstant( inout float4 c[8], float4 a, float4 b, float4 lo, float4 hi, float3 target )
-	{
-		if ( target.z < 0.5 || a.y <= 0 )
-			return;
-
-		float4 value = lerp( lo, hi, AnimatedFraction( a, b ) );
-		int r = clamp( (int)target.x, 1, 7 );
-		int component = (int)target.y;
-		if ( component >= 4 ) c[r].xyz = value.xyz;
-		else if ( component == 0 ) c[r].x = value.x;
-		else if ( component == 1 ) c[r].y = value.x;
-		else if ( component == 2 ) c[r].z = value.x;
-		else c[r].w = value.x;
-	}
-
-	float4 SampleMap( Texture2D map, float clampAddress, float2 uv )
-	{
-		return saturate( clampAddress > 0.5 ? map.Sample( g_sClamp, uv ) : map.Sample( g_sWrap, uv ) );
-	}
+	#include "halo/halo2_functions.hlsl"
+	#include "halo/halo2_driven.hlsl"
+	#include "halo/halo2_combiner.hlsl"
 
 	// The cube stage's cube map (g_flCubeMap) in a direction; black without one.
 	float3 SampleCube( float3 dir )
@@ -549,16 +386,7 @@ PS
 		return saturate( Bindless::GetTextureCube( (int)round( g_flCubeMap ) ).Sample( g_sCubeTrilinear, dir ).rgb );
 	}
 
-	// Halo 2's atmospheric fog, as in halo2_opaque.shader (amount by view depth; none on the sky).
-	float HaloFogAmount( float3 positionWs )
-	{
-		if ( !g_bFogEnabled || !g_bGradientFogEnabled || g_flHaloSky > 0.5 )
-			return 0;
-
-		float depth = dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs );
-		float u = saturate( g_vGradientFogBiasAndScale.x + g_vGradientFogBiasAndScale.z * depth );
-		return smoothstep( 0, 1, saturate( ( 16 * u - 0.5 ) / 15 ) ) * saturate( g_vGradientFogColor_Opacity.w );
-	}
+	#include "halo/fog.hlsl"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
@@ -834,7 +662,7 @@ PS
 
 		// Fog: what's added fades with the transmittance; what covers the background is fogged like it.
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		float fogAmount = HaloFogAmount( positionWs );
+		float fogAmount = Halo2FogAmount( positionWs, g_flHaloSky > 0.5 );
 		float3 fogged0 = g_vGradientFogColor_Opacity.rgb * fogAmount;
 		float3 transmittance = 1 - fogAmount;
 
@@ -844,9 +672,9 @@ PS
 			// factor toward 1 (the frame here is fogged already).
 			result = float4( gammaSky ? 2 * o.rgb : pow( lerp( 2 * o.rgb, 1, fogAmount ), 2.2 ), 0 );
 		#elif GAMMA_ADD && S_BLEND_MODE == 1
-			result = float4( AddedInGammaSpace( i.vPositionSs.xy, o.rgb * transmittance ), o.a );
+			result = float4( AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, o.rgb * transmittance ), o.a );
 		#elif GAMMA_ADD
-			result = float4( AddedInGammaSpace( i.vPositionSs.xy, o.rgb * o.a * transmittance ), 1 );
+			result = float4( AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, o.rgb * o.a * transmittance ), 1 );
 		#elif S_BLEND_MODE == 0
 			result = float4( rgb * transmittance + fogged0 * o.a, o.a );
 		#elif S_BLEND_MODE == 2

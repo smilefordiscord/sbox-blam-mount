@@ -94,17 +94,8 @@ PS
 	float4 g_vColor < Attribute( "HaloPatchyColor" ); >;
 	float4 g_vDensity < Attribute( "HaloPatchyDensity" ); >;
 
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
+	#include "halo/scene_depth.hlsl"
 
 	float Layer( Texture2D noise, float4 u, float4 v, float4 weights, float2 s )
 	{
@@ -118,9 +109,7 @@ PS
 		float2 screen = ( pixel - g_vViewportOffset ) * g_vInvViewportSize;
 		float3 behind = g_tFrame.SampleLevel( g_sPoint, screen, 0 ).rgb;
 
-		// Nothing drawn there (the sky's layers don't write depth): as far as it gets.
-		float raw = Depth::Get( pixel );
-		float depth = raw > 0 ? Depth::GetLinear( pixel ) : 1e9;
+		float depth = SceneLinearDepth( pixel );
 		float f = saturate( ( depth - g_vDensity.z ) / g_vDensity.w );
 		if ( f <= 0 )
 			return float4( behind, 1 );

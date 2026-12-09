@@ -259,6 +259,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -283,27 +284,9 @@ PS
 	CreateInputTexture2D( Flare, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	Texture2D g_tFlare < Channel( RGBA, Box( Flare ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/color.hlsl"
 
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
-
-	// s&box keeps reverse-Z depth 0-0.02 for the 3D skybox; the world is drawn over 0.02-1.
-	static const float WorldMinZ = 0.02;
-
-	float SceneDepth( float2 pixel )
-	{
-		if ( g_flViewportMinZ > 0.5 )
-			return RemapValClamped( Depth::Get( pixel ), WorldMinZ, 1.0, 0.0, 1.0 );
-		return Depth::GetNormalized( pixel );
-	}
+	#include "halo/scene_depth.hlsl"
 
 	// The fraction of the test square where nothing is nearer than the test point (reversed depth: larger is nearer):
 	// the part on screen, exactly, times the visible share of 8 x 8 samples over that part (off screen counts as
@@ -366,7 +349,7 @@ PS
 		float2 screenUv = i.vPositionPs.xy * g_vInvViewportSize;
 		float3 behind = g_flViewportMinZ > 0.5 ? 0
 			: g_bHaloHasFlareFrame ? saturate( g_tHaloFlareFrame.SampleLevel( g_sClamp, screenUv, 0 ).rgb )
-			: saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, screenUv * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb );
+			: saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, FrameCopyUv( screenUv ), 0 ).rgb );
 		float3 sum = GammaToLinear( saturate( LinearToGamma( behind ) + saturate( added ) ) );
 		return float4( max( sum - behind, 0 ), 0 );
 	}

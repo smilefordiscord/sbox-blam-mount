@@ -99,22 +99,12 @@ PS
 	float g_flDesaturationAdditive < Attribute( "HaloDesaturationAdditive" ); Default( 0.0 ); >;
 	float g_flDesaturationMasked < Attribute( "HaloDesaturationMasked" ); Default( 0.0 ); >;
 
-	float3 HaloToGamma( float3 c )
-	{
-		c = saturate( c );
-		return lerp( c * 12.92, 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, step( 0.0031308, c ) );
-	}
-
-	float3 HaloToLinear( float3 c )
-	{
-		c = saturate( c );
-		return lerp( c / 12.92, pow( ( c + 0.055 ) / 1.055, 2.4 ), step( 0.04045, c ) );
-	}
+	#include "halo/color.hlsl"
 
 	// The frame in gamma space.
 	float3 Frame( float2 uv )
 	{
-		return HaloToGamma( g_tColorBuffer.SampleLevel( g_sHaloClamp, uv, 0 ).rgb );
+		return LinearToGammaSaturated( g_tColorBuffer.SampleLevel( g_sHaloClamp, uv, 0 ).rgb );
 	}
 
 	// The mask at a screen uv: colour (Y) in rgb, blur amount in a. Without a mask: no darkening, full blur.
@@ -179,6 +169,6 @@ PS
 				c = lerp( c, g_vDesaturationTint * average, k );
 		}
 
-		return float4( HaloToLinear( c ), 1.0 );
+		return float4( GammaToLinearSaturated( c ), 1.0 );
 	}
 }

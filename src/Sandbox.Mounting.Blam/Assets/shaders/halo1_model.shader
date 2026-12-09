@@ -123,15 +123,11 @@ COMMON
 	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo1Params < Default( -1.0 ); >;
 
-	float4 H1Param( int slot, float4 fallback )
-	{
-		int index = (int)round( g_flHalo1Params );
-		float4 v = Bindless::GetTexture2D( max( index, 0 ) ).Load( int3( slot, 0, 0 ) );
-		return index < 0 ? fallback : v;
-	}
+	#include "halo/param_table.hlsl"
+	#define H1Param( slot, fallback ) HaloParam( g_flHalo1Params, slot, fallback )
 
 	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
-	#define H1Texture( slot, empty ) Bindless::GetTexture2D( max( (int)round( H1Param( slot, float4( -1.0, 0.0, 0.0, 0.0 ) ).x ), 0 ) )
+	#define H1Texture( slot, empty ) HaloParamTexture( g_flHalo1Params, slot )
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -194,6 +190,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	#if HALO1_MODEL_CAMOUFLAGED
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
@@ -430,37 +427,16 @@ PS
 		return d;
 	}
 
-	// One texel of an object's row in the table: 0 ambient, 1 main light color, 2 direction toward
-	// it, 3 reflection tint, 4 bounce light color, 5 direction toward it, 6-9 change colors A-D
-	// (texel 9's alpha is the row's own index).
-	float4 ObjectTexel( int index, int texel )
-	{
-		// ObjectLightingTable.ObjectsPerRow and TexelsPerObject.
-		return g_tObjectTable.Load( int3( ( index % 128 ) * 10 + texel, index / 128, 0 ) );
-	}
-
-	bool IsObjectIndex( int index )
-	{
-		return index >= 0 && index < (int)g_flObjectCount && abs( ObjectTexel( index, 9 ).w - index ) < 0.5;
-	}
-
-	int ObjectIndexFromBytes( float3 channels )
-	{
-		float3 bytes = round( saturate( channels ) * 255.0 );
-		return (int)( bytes.r + bytes.g * 256.0 + bytes.b * 65536.0 + 0.5 );
-	}
+	// An object's row in the table: 0 ambient, 1 main light color, 2 direction toward it, 3 reflection tint, 4 bounce light color, 5 direction toward it, 6-9 change colors A-D (texel 9's alpha is the row's own index).
+	// The renderer tint holds the object's index, 8 bits per channel, and arrives as is (checked with debug mode 2).
+	#define HALO_OBJECT_TEXELS 10
+	#define HALO_OBJECT_FIRST 0
+	#define HALO_OBJECT_CHECK_TEXEL 9
+	#include "halo/object_table.hlsl"
 
 	float3 LinearToSrgb( float3 c )
 	{
 		return lerp( 1.055 * pow( max( c, 0.0 ), 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
-
-	// The renderer tint holds the object's index, 8 bits per channel, and arrives as is (checked
-	// with debug mode 2). Each row stores its own index to check against.
-	bool FindObject( float3 tint, out int index )
-	{
-		index = ObjectIndexFromBytes( tint );
-		return IsObjectIndex( index );
 	}
 
 	// Halo's lighting for a moving object centered at a point, from the light volume: trilinear
@@ -492,57 +468,11 @@ PS
 		return lit > 0.02;
 	}
 
-	float3 ApplyDetail( float3 color, float3 detail, float function )
-	{
-		if ( function < 0.5 ) return saturate( color * detail * 2.0 );
-		if ( function < 1.5 ) return color * detail;
-		return saturate( color + 2.0 * detail - 1.0 );
-	}
+	#include "halo/halo1_maps.hlsl"
 
-	// The reflection cube map, or nothing without one.
-	float3 SampleReflection( float3 dir )
-	{
-		if ( g_flReflectionCube >= 0 )
-			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
-		return 0;
-	}
+	#include "halo/color.hlsl"
 
-	// ShadingModelStandard::Shade, except that the reflection and self-illumination are added to
-	// the lit diffuse color in gamma space. Halo added them in its (gamma space) frame buffer, and
-	// added in linear space they come out several times weaker next to the lit color: the
-	// Warthog lost its sheen, and a Covenant turret's red base won over its purple reflection.
-	// Laid out like the custom lighting in core's line.shader.
-	//
-	// An object with Halo lighting (haloLit) is lit by haloLightGamma alone, in Halo's gamma space
-	// units, its point lights included (see HaloPointLights). Other objects get the full engine
-	// lighting.
-	// Halo's colors are display values; the frame buffer is encoded with the sRGB curve, so they go
-	// to linear and back with that curve. A plain 2.2 power is close for mid tones but crushes the
-	// darks: Halo 0.05 came out at 4/255 instead of 13, and objects in shade (b30's forest trunks)
-	// were near black next to ground drawn with the sRGB curve. Written out to work above 1 (HDR).
-	float3 HaloToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToHalo( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
-
-	// Halo CE's atmospheric fog amount: linear in view depth from the start distance to the maximum
-	// density at the opaque distance (halo1_environment.shader has the details).
-	float HaloFogAmount( float3 positionWs )
-	{
-		if ( !g_bFogEnabled || !g_bGradientFogEnabled )
-			return 0;
-
-		float depth = dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs );
-		float u = saturate( g_vGradientFogBiasAndScale.x + g_vGradientFogBiasAndScale.z * depth );
-		return u * pow( saturate( g_vGradientFogColor_Opacity.w ), 1.0 / 2.2 );
-	}
+	#include "halo/fog.hlsl"
 
 	// Objects shadowing themselves and each other, which Halo didn't do: the main light, where it comes
 	// from the sun's side, is blocked by the sun's shadow map (which only objects cast into; the level's
@@ -550,62 +480,7 @@ PS
 	// the HaloSunShadows attribute (first person models drawn away from the world, say).
 	float g_flHaloSunShadows < Attribute( "HaloSunShadows" ); Default( 1.0 ); >;
 
-	// The sun's shadow, as DirectionalLightShadow::GetVisibility gives it, with three changes:
-	// - The cascade is the first whose shadow map square holds the point, not the first whose sphere does. s&box leaves
-	//   out of each cascade the casters entirely inside a box at the previous one's center (they're in that one), but a
-	//   point under such a caster can be outside the previous sphere: its shadow went missing whenever the camera moved
-	//   that boundary across it. Under the box, the previous square always holds it. The point must be inside the
-	//   cascade's depth range too, as the sphere made sure of: from high up, a near cascade's square falls on ground
-	//   further along the sunlight than its far plane, where nothing on that ground is in its shadow map (a tank on
-	//   the far side of another lost its shadow whenever the camera looked down on the two).
-	// - s&box's filter is turned by a noise fixed to the screen (for temporal antialiasing), which left a hatching on the
-	//   edges; here it gets a fixed screen position, so one fixed turn.
-	// - Over the outer 8% of each square it blends into the next, coarser cascade (wider made shadows dip partway: two
-	//   offset, differently blurred copies averaged), and the last fades out to no shadow,
-	//   instead of stepping (Halo's object shadows faded out with distance too).
-	static const float SunCascadeBlend = 0.08;
-
-	float3 SunCascadePosition( uint c, float3 positionWs, out float edge )
-	{
-		float3 shadowPos = mul( g_DirectionalLightWorldToShadowViewMatrices[c], float4( positionWs, 1 ) ).xyz;
-		edge = max( abs( shadowPos.x - 0.5 ), abs( shadowPos.y - 0.5 ) ) * 2;
-		// Reversed depth: 1 at the near plane (toward the sun), 0 at the far plane. Outside that, outside the cascade.
-		if ( shadowPos.z <= 0 || shadowPos.z >= 1 )
-			edge = 2;
-		return shadowPos;
-	}
-
-	float HaloSunVisibility( float3 positionWs, float3 normalWs, float4 positionSs )
-	{
-		uint count = min( g_DirectionalLightCascadeCount, MAX_CASCADE_COUNT );
-
-		[loop]
-		for ( uint c = 0; c < count; c++ )
-		{
-			float edge;
-			SunCascadePosition( c, positionWs, edge );
-			if ( edge >= 0.97 )
-				continue;
-
-			float visibility = DirectionalLightShadow::SampleCascade( c, positionWs, normalWs, float2( 0, 0 ) );
-			float blend = saturate( ( edge - ( 0.97 - SunCascadeBlend ) ) / SunCascadeBlend );
-			if ( blend > 0 )
-			{
-				float next = 1;
-				float nextEdge;
-				if ( c + 1 < count )
-				{
-					SunCascadePosition( c + 1, positionWs, nextEdge );
-					if ( nextEdge < 0.97 )
-						next = DirectionalLightShadow::SampleCascade( c + 1, positionWs, normalWs, float2( 0, 0 ) );
-				}
-				visibility = lerp( visibility, next, blend );
-			}
-			return visibility;
-		}
-
-		return 1;
-	}
+	#include "halo/sun_shadow.hlsl"
 
 	float HaloObjectSunShadow( float3 positionWs, float3 normalWs, float3 toLight0, float4 positionSs )
 	{
@@ -616,7 +491,8 @@ PS
 		if ( sunward <= 0 )
 			return 1;
 
-		return lerp( 1, HaloSunVisibility( positionWs, normalWs, positionSs ), sunward );
+		int cascade;
+		return lerp( 1, SunCascadeVisibility( positionWs, normalWs, cascade ), sunward );
 	}
 
 	// One of Halo's point lights on an object, as its model vertex shaders lit a vertex: the
@@ -735,7 +611,20 @@ PS
 	}
 	#endif
 
-	float4 ShadeHalo( Material m, float3 colorGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0 )
+	// ShadingModelStandard::Shade, except that the reflection and self-illumination are added to
+	// the lit diffuse color in gamma space. Halo added them in its (gamma space) frame buffer, and
+	// added in linear space they come out several times weaker next to the lit color: the
+	// Warthog lost its sheen, and a Covenant turret's red base won over its purple reflection.
+	// Laid out like the custom lighting in core's line.shader.
+	//
+	// An object with Halo lighting (haloLit) is lit by haloLightGamma alone, in Halo's gamma space
+	// units, its point lights included (see HaloPointLights). Other objects get the full engine
+	// lighting.
+	// Halo's colors are display values; the frame buffer is encoded with the sRGB curve, so they go
+	// to linear and back with that curve (halo/color.hlsl). A plain 2.2 power is close for mid tones but crushes the
+	// darks: Halo 0.05 came out at 4/255 instead of 13, and objects in shade (b30's forest trunks)
+	// were near black next to ground drawn with the sRGB curve.
+	float4 ShadeHalo(Material m, float3 colorGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0 )
 	{
 		LightingTerms_t lightingTerms = InitLightingTerms();
 		CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
@@ -776,13 +665,13 @@ PS
 		float3 vSpecular = lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb;
 		if ( haloLit )
 		{
-			vDiffuse = HaloToLinear( colorGamma * haloLightGamma ) * g_flHaloObjectLightScale;
+			vDiffuse = GammaToLinear( colorGamma * haloLightGamma ) * g_flHaloObjectLightScale;
 			vSpecular = specularLinear;
 		}
 
 		// Lit diffuse to gamma space and back with the same curve, so it's unchanged where nothing is added.
-		float3 vDiffuseGamma = LinearToHalo( vDiffuse );
-		vDiffuse = HaloToLinear( vDiffuseGamma + addedGamma );
+		float3 vDiffuseGamma = LinearToGamma( vDiffuse );
+		vDiffuse = GammaToLinear( vDiffuseGamma + addedGamma );
 
 		float4 color = float4( vDiffuse + vSpecular, m.Opacity );
 
@@ -793,52 +682,12 @@ PS
 			return ShadingModelStandard::DoToolsVis( color, m, lightingTerms );
 
 		// Halo's atmospheric fog blends in gamma space (as in halo1_environment.shader).
-		color.rgb = HaloToLinear( lerp( LinearToHalo( color.rgb ), LinearToHalo( g_vGradientFogColor_Opacity.rgb ), HaloFogAmount( m.WorldPosition ) ) );
+		color.rgb = GammaToLinear( lerp( LinearToGamma( color.rgb ), HaloFogColor(), Halo1FogAmount( m.WorldPosition ) ) );
 		return color;
 	}
 
 	#if HALO1_MODEL_CAMOUFLAGED
-	float4 SampleDistortion( float3 dir )
-	{
-		if ( g_flDistortionCube >= 0 )
-			return Bindless::GetTextureCube( (int)round( g_flDistortionCube ) ).SampleLevel( g_sClamp, dir, 0 );
-		return float4( 0.5, 0.5, 1.0, 0.0 );
-	}
-
-	// The level behind a camouflaged unit, as Halo's camouflage pass drew it: the frame copy read
-	// off the pixel's own position by a perturbation looked up by the surface's normal as the
-	// camera sees it, the refraction amount times the camouflage, less with distance, tinted.
-	float3 Camouflage( float2 positionSs, float3 positionWs, float3 normal, float camo )
-	{
-		float3 forward = g_vCameraDirWs.xyz;
-		float3 right = normalize( cross( forward, g_vCameraUpDirWs.xyz ) );
-		float3 up = cross( right, forward );
-		float3 viewNormal = float3( dot( normal, right ), dot( normal, up ), -dot( normal, forward ) );
-
-		float hyper = saturate( g_flHaloCamoHyperStealth );
-		float refraction = lerp( g_vCamoRefraction.x, g_vCamoRefraction.y, hyper );
-		float falloff = lerp( g_vCamoDistanceFalloff.x, g_vCamoDistanceFalloff.y, hyper );
-		float3 tint = lerp( g_vCamoTint, g_vCamoHyperStealthTint, hyper );
-
-		float2 perturbation = SampleDistortion( viewNormal ).rg * 2 - 1;
-		float depth = max( dot( positionWs - g_vCameraPositionWs, forward ), 1 );
-		float2 offset = perturbation * refraction * camo * saturate( falloff / depth ) / float2( 320, -240 );
-
-		float2 screenUv = positionSs * g_vInvViewportSize + offset;
-		float3 behind = g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, screenUv * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb;
-
-		// s&box's frame copy holds a thin dark rim along a camouflaged unit's outline (most likely a
-		// screen space effect darkening the level around the unit's depth), and near the silhouette
-		// the bend changes fast enough to stretch it into dark slivers. A bent read far darker than
-		// the unbent one takes the unbent one instead.
-		float3 straight = g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, positionSs * g_vInvViewportSize * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb;
-		if ( max( behind.r, max( behind.g, behind.b ) ) < 0.1 * max( straight.r, max( straight.g, straight.b ) ) )
-			behind = straight;
-
-		// Halo tinted the copy in its gamma space frame buffer.
-		tint = max( tint, 0 );
-		return behind * lerp( pow( ( tint + 0.055 ) / 1.055, 2.4 ), tint / 12.92, step( tint, 0.04045 ) );
-	}
+	#include "halo/halo1_camouflage.hlsl"
 	#endif
 
 	float4 MainPs( PixelInput i ) : SV_Target0
@@ -1099,8 +948,8 @@ PS
 			// everything else reflects 4% head on.
 			float metal = saturate( Tex2DS( g_tSkinMetallic, g_sWrap, uv ).r );
 			float roughness = clamp( Tex2DS( g_tSkinRoughness, g_sWrap, uv ).r, 0.02, 1.0 );
-			float3 f0 = lerp( 0.04, HaloToLinear( color ), metal );
-			float3 diffuseColor = LinearToHalo( HaloToLinear( color ) * g_flSkinAlbedoScale ) * ( 1 - metal );
+			float3 f0 = lerp( 0.04, GammaToLinear( color ), metal );
+			float3 diffuseColor = LinearToGamma( GammaToLinear( color ) * g_flSkinAlbedoScale ) * ( 1 - metal );
 			float3 toEye = normalize( g_vCameraPositionWs - positionWs );
 			float facingEye = max( dot( normal, toEye ), 1e-4 );
 			float3 reflected = reflect( -toEye, normal );
@@ -1109,8 +958,8 @@ PS
 			// around the object comes from (worked out from the lightmap), not suns, so each is a
 			// broad light: its lobe widened as if the surface were at least that rough.
 			float lightRoughness = sqrt( saturate( roughness * roughness + g_flSkinLightSize * g_flSkinLightSize ) );
-			float3 specular = ( SkinSpecular( normal, toEye, toLight0, lightRoughness, f0 ) * HaloToLinear( light0 )
-				+ SkinSpecular( normal, toEye, toLight1, lightRoughness, f0 ) * HaloToLinear( light1 ) ) * g_flSkinHighlight;
+			float3 specular = ( SkinSpecular( normal, toEye, toLight0, lightRoughness, f0 ) * GammaToLinear( light0 )
+				+ SkinSpecular( normal, toEye, toLight1, lightRoughness, f0 ) * GammaToLinear( light1 ) ) * g_flSkinHighlight;
 
 			// What the surface reflects: the scene around it, where an environment probe covers it
 			// (the game puts a realtime one on the view model), so the walls, the sky and their light
@@ -1127,7 +976,7 @@ PS
 			{
 				float3 lightSeen = saturate( ambient + light0 * saturate( dot( reflected, toLight0 ) ) + light1 * saturate( dot( reflected, toLight1 ) ) + pointLight );
 				float3 cubeShape = lerp( 1, SampleSkinReflection( reflected, roughness ) / max( g_vSkinCubeMean, 0.05 ), g_flSkinCubeDetail );
-				environment = HaloToLinear( saturate( lightSeen * cubeShape ) );
+				environment = GammaToLinear( saturate( lightSeen * cubeShape ) );
 			}
 			specular += environment * g_flSkinReflectionScale * SkinEnvironmentBrdf( f0, roughness, facingEye );
 
@@ -1141,7 +990,7 @@ PS
 			// Debugging aid, set on the renderer: 1 the diffuse part alone, 2 highlights and
 			// reflections alone, 3 the environment reflected, 4 metal, 5 roughness.
 			int skinDebug = (int)round( g_flSkinDebug );
-			if ( skinDebug == 1 ) result.rgb = HaloToLinear( diffuseColor * haloLight );
+			if ( skinDebug == 1 ) result.rgb = GammaToLinear( diffuseColor * haloLight );
 			else if ( skinDebug == 2 ) result.rgb = specular;
 			else if ( skinDebug == 3 ) result.rgb = environment;
 			else if ( skinDebug == 4 ) result.rgb = metal;

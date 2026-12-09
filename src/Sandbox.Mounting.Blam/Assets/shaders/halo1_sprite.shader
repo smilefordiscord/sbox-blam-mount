@@ -253,6 +253,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/scene_fog.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -323,18 +324,7 @@ PS
 	// Nearer than this (s&box units, a world unit) a pixel is taken to be a first person view model.
 	static const float FirstPersonDepth = 103.2;
 
-	// The sRGB curve both ways, so what's behind comes back unchanged where nothing is drawn.
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	// What adding (direction 1) or subtracting (-1) a gamma space color over what's behind changes in linear space, as Halo's gamma space blend would.
 	// It's the color itself, scaled so its brightness changes as Halo's would: the per channel difference against the grabbed frame would swap hues wherever the grab isn't the frame (an earlier smoke particle darkening it).
@@ -426,8 +416,7 @@ PS
 			return float4( linearColor * a, a );
 		#else
 			// Particles that add light fade out with the fog in front of them.
-			// Halo faded added light by 1 - its fog density in gamma space; s&box's transmittance is 1 - density^2.2 (ScenarioSceneLoader.BuildFog), far too little.
-			float fade = ( 1 - pow( saturate( 1 - DoAtmospherics( i.vPositionWs, i.vPositionPs.xy, float4( 0, 0, 0, 1 ), true ).a ), 1.0 / 2.2 ) );
+			float fade = HaloAddedLightFade( i.vPositionWs, i.vPositionPs.xy );
 
 			#if S_BLEND_MODE == 3 || S_BLEND_MODE == 7
 				float3 added = color * ( S_BLEND_MODE == 7 ? coverage : opacity ) * fade;

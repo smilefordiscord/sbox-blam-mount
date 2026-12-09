@@ -140,31 +140,7 @@ VS
 		return frac( sin( float3( r.x * 127.1 + r.y * 311.7, r.x * 269.5 + r.y * 183.3, r.x * 419.2 + r.y * 371.9 ) ) * 43758.5453 );
 	}
 
-	float Hash( float n )
-	{
-		return frac( sin( n * 12.9898 ) * 43758.5453 );
-	}
-
-	float SmoothNoise( float t )
-	{
-		float i = floor( t );
-		float f = frac( t );
-		return lerp( Hash( i ), Hash( i + 1.0 ), f * f * ( 3.0 - 2.0 * f ) );
-	}
-
-	// Halo's periodic functions, 0..1 over one period (as in halo1_environment.shader).
-	float Periodic( float function, float t )
-	{
-		if ( function < 0.5 ) return 1.0;									// one
-		if ( function < 1.5 ) return 0.0;									// zero
-		if ( function < 3.5 ) return 0.5 + 0.5 * cos( t * 6.2831853 );		// cosine
-		if ( function < 5.5 ) return 1.0 - abs( 2.0 * frac( t ) - 1.0 );	// diagonal wave
-		if ( function < 7.5 ) return frac( t );								// slide
-		if ( function < 8.5 ) return SmoothNoise( t * 4.0 );				// noise
-		if ( function < 9.5 ) return Hash( floor( t * 16.0 ) );				// jitter
-		if ( function < 10.5 ) return SmoothNoise( t );						// wander
-		return Hash( floor( t * 8.0 ) ) > 0.85 ? 1.0 : 0.0;					// spark
-	}
+	#include "halo/halo1_periodic.hlsl"
 
 	float ObjectFunction( float4 wave, float2 range )
 	{
@@ -394,6 +370,8 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
+	#include "halo/scene_fog.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -460,25 +438,14 @@ PS
 	Texture2D g_tHaloWeatherBehind < Attribute( "HaloWeatherBehind" ); SrgbRead( false ); >;
 	bool g_bHaloHasWeatherBehind < Attribute( "HaloHasWeatherBehind" ); Default( 0 ); >;
 
-	// The sRGB curve both ways, so what's behind comes back unchanged where nothing is drawn.
-	float3 GammaToLinear( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
-
-	float3 LinearToGamma( float3 c )
-	{
-		c = max( c, 0 );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/color.hlsl"
 
 	float3 Behind( float2 pixel )
 	{
 		if ( g_bHaloHasWeatherBehind )
 			return saturate( g_tHaloWeatherBehind.SampleLevel( g_sBehind, ( pixel - g_vViewportOffset ) * g_vInvViewportSize, 0 ).rgb );
 
-		float2 uv = pixel * g_vInvViewportSize * g_vFrameBufferCopyInvSizeAndUvScale.zw;
+		float2 uv = PixelFrameCopyUv( pixel );
 		return saturate( g_tFrameBufferCopyTexture.SampleLevel( g_sBehind, uv, 0 ).rgb );
 	}
 
@@ -553,8 +520,7 @@ PS
 		// Particles that add light fade out with the fog in front of them, ones that cover what's
 		// behind them are fogged like anything else.
 		#if S_BLEND_MODE == 3 || S_BLEND_MODE == 6 || S_BLEND_MODE == 7
-			// Halo faded added light by 1 - its fog density in gamma space; s&box's transmittance is 1 - density^2.2 (ScenarioSceneLoader.BuildFog), far too little.
-			fade *= ( 1 - pow( saturate( 1 - DoAtmospherics( i.vPositionWs, i.vPositionPs.xy, float4( 0, 0, 0, 1 ), true ).a ), 1.0 / 2.2 ) );
+			fade *= HaloAddedLightFade( i.vPositionWs, i.vPositionPs.xy );
 		#endif
 
 		// Halo blended in gamma space and the frame buffer is linear. Covering a dark background

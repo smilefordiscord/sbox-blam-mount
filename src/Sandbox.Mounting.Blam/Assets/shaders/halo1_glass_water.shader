@@ -70,6 +70,7 @@ VS
 PS
 {
 	#include "common/pixel.hlsl"
+	#include "halo/frame_copy.hlsl"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 	#include "common/classes/DynamicReflections.hlsl"
@@ -214,48 +215,11 @@ PS
 	Texture2D g_tHaloFogPlaneBehind < Attribute( "HaloFogPlaneBehind" ); SrgbRead( false ); >;
 	bool g_bHaloHasFogPlaneBehind < Attribute( "HaloHasFogPlaneBehind" ); Default( 0 ); >;
 
-	// The sRGB curve both ways (exact inverses, so nothing changes where nothing is added).
-	float3 GammaToLinear( float3 c )
-	{
-		c = saturate( c );
-		return lerp( pow( ( c + 0.055 ) / 1.055, 2.4 ), c / 12.92, step( c, 0.04045 ) );
-	}
+	#include "halo/color.hlsl"
 
-	float3 LinearToGamma( float3 c )
-	{
-		c = saturate( c );
-		return lerp( 1.055 * pow( c, 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
+	#include "halo/scene_fog.hlsl"
 
-	// s&box's fog at a point: rgb what it adds over black, a what it lets through (no fog: 0 and 1).
-	float4 HaloSceneFog( float3 positionWs, float2 positionSs )
-	{
-		if ( !g_bFogEnabled )
-			return float4( 0, 0, 0, 1 );
-		return float4( Fog::Apply( positionWs, positionSs, float3( 0, 0, 0 ) ), Fog::ModulationTransmittance( positionWs, positionSs ) );
-	}
-
-	// The same as halo1_fog_plane.shader's.
-	static const int TreeNodesPerRow = 1024;
-	static const int MaximumTreeDepth = 128;
-
-	// The fog of the cluster a point is in, as halo1_fog_plane.shader finds it, or -1.
-	int CameraFog( float3 position )
-	{
-		int node = 0;
-		[loop] for ( int depth = 0; depth < MaximumTreeDepth; depth++ )
-		{
-			int2 texel = int2( ( node % TreeNodesPerRow ) * 2, node / TreeNodesPerRow );
-			float4 plane = g_tPlanarFogTree.Load( int3( texel, 0 ) );
-			float2 children = g_tPlanarFogTree.Load( int3( texel + int2( 1, 0 ), 0 ) ).xy;
-			float child = dot( plane.xyz, position ) >= plane.w ? children.y : children.x;
-			if ( child < 0 )
-				return (int)( -child ) - 2;
-			node = (int)child;
-		}
-
-		return -1;
-	}
+	#include "halo/halo1_fog_tree.hlsl"
 
 	// Fogs a color seen at a point by the camera's fog, as halo1_fog_plane.shader fogs the level.
 	// coverage is how much the fog hides it. The density is raised to 2.2 like the fog does, to
@@ -288,9 +252,9 @@ PS
 		float4 sceneFog = HaloSceneFog( position, screen );
 		float atmosphericLinear = saturate( 1 - sceneFog.a );
 		float atmosphere = pow( atmosphericLinear, 1.0 / 2.2 );
-		float3 atmosphericGamma = LinearToGamma( sceneFog.rgb / max( atmosphericLinear, 1e-4 ) );
-		float3 fogGamma = saturate( ( 1 - atmosphere * above ) * LinearToGamma( fogColor ) + atmosphere * atmosphericGamma );
-		return GammaToLinear( lerp( LinearToGamma( color ), fogGamma, gammaDensity ) );
+		float3 atmosphericGamma = LinearToGammaSaturated( sceneFog.rgb / max( atmosphericLinear, 1e-4 ) );
+		float3 fogGamma = saturate( ( 1 - atmosphere * above ) * LinearToGammaSaturated( fogColor ) + atmosphere * atmosphericGamma );
+		return GammaToLinearSaturated( lerp( LinearToGammaSaturated( color ), fogGamma, gammaDensity ) );
 	}
 
 	// Fogs a color seen at a point exactly as Halo's fog pass did (MCC's fx.bin shader 122), in its 8-bit gamma frame, for pixels this shader writes whole: the camera's planar fog (density P, gamma color Cp) and the atmospheric fog (density A, gamma color Ca), the atmospheric fog going over the planar fog's color as far as the camera is above the plane (all of it for atmosphere dominant fog):
@@ -317,28 +281,22 @@ PS
 				: 0;
 		}
 
-		float3 gamma = LinearToGamma( color ) * ( 1 - planarDensity ) * ( 1 - atmosphericDensity )
+		float3 gamma = LinearToGammaSaturated( color ) * ( 1 - planarDensity ) * ( 1 - atmosphericDensity )
 			+ saturate( planarDensity * planarGamma ) * ( 1 - atmosphericDensity * above )
 			+ saturate( atmosphericDensity * atmosphericGamma );
-		return GammaToLinear( gamma );
+		return GammaToLinearSaturated( gamma );
 	}
 
-	// The reflection cube map, or nothing without one.
-	float3 SampleReflection( float3 dir )
-	{
-		if ( g_flReflectionCube >= 0 )
-			return Bindless::GetTextureCube( (int)round( g_flReflectionCube ) ).Sample( g_sCubeTrilinear, dir ).rgb;
-		return 0;
-	}
+	#include "halo/halo1_maps.hlsl"
 
 	// The mirror glass's reflection at a screen position (pixels), gamma space: its mirror, else
 	// s&box's dynamic reflections, else black.
 	float3 SampleMirror( float2 screenPosition )
 	{
 		if ( g_flHaloHasMirror > 0.5 )
-			return LinearToGamma( g_tHaloMirror.SampleLevel( g_sClamp, screenPosition * g_vInvViewportSize, 0 ).rgb );
+			return LinearToGammaSaturated( g_tHaloMirror.SampleLevel( g_sClamp, screenPosition * g_vInvViewportSize, 0 ).rgb );
 
-		return DynamicReflections::IsEnabled() ? LinearToGamma( DynamicReflections::Sample( screenPosition ).rgb ) : 0;
+		return DynamicReflections::IsEnabled() ? LinearToGammaSaturated( DynamicReflections::Sample( screenPosition ).rgb ) : 0;
 	}
 
 	// Glass's cube map reflection (gamma space), see g_vReflectionBrightness.
@@ -467,7 +425,7 @@ PS
 
 		// What's behind the surface, tinted (in gamma space, like Halo). Glass is nudged by its bumps; Halo's water blends straight over the frame, and a nudge pulled the bank into the water along every shore as a bright strip.
 		float2 screenUv = i.vPositionSs.xy * g_vInvViewportSize + ( g_flWaterReflection > 0.5 ? 0 : bump * 0.02 );
-		float3 background = g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, screenUv * g_vFrameBufferCopyInvSizeAndUvScale.zw, 0 ).rgb;
+		float3 background = g_tFrameBufferCopyTexture.SampleLevel( g_sClamp, FrameCopyUv( screenUv ), 0 ).rgb;
 		if ( g_bHaloHasFogPlaneBehind && g_flWaterReflection > 0.5 )
 			background = g_tHaloFogPlaneBehind.SampleLevel( g_sClamp, ( i.vPositionSs.xy - g_vViewportOffset ) * g_vInvViewportSize, 0 ).rgb;
 
@@ -550,7 +508,7 @@ PS
 
 			// Added in gamma space, as Halo's frame buffer did: added in linear space, the reflection
 			// drowned b30's dark green sea in blue-gray.
-			color = GammaToLinear( saturate( LinearToGamma( color ) + saturate( reflection ) * reflectionVisibility ) );
+			color = GammaToLinearSaturated( saturate( LinearToGammaSaturated( color ) + saturate( reflection ) * reflectionVisibility ) );
 		}
 
 		if ( g_flHasDiffuse > 0.5 )
@@ -565,7 +523,7 @@ PS
 		{
 			// s&box's fog is Halo's atmospheric fog with its density raised to 2.2 (ScenarioSceneLoader.BuildFog): take Halo's density and color back out of it.
 			float atmosphericLinear = saturate( 1 - dot( sceneTransmittance, 1.0 / 3.0 ) );
-			float3 atmosphericGamma = LinearToGamma( sceneFogged0 / max( atmosphericLinear, 1e-4 ) );
+			float3 atmosphericGamma = LinearToGammaSaturated( sceneFogged0 / max( atmosphericLinear, 1e-4 ) );
 			color = ApplyHaloFog( color, camera, behind, pow( atmosphericLinear, 1.0 / 2.2 ), atmosphericGamma );
 		}
 
