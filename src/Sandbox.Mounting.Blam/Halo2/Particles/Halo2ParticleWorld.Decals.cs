@@ -96,7 +96,7 @@ sealed partial class Halo2ParticleWorld
 	bool NearView( Vector3 position )
 	{
 		var fov = ViewFieldOfView();
-		foreach ( var camera in _cameras )
+		foreach ( var camera in _views.Cameras )
 		{
 			if ( camera.Distance( position ) * fov < DecalViewDistance )
 				return true;

@@ -40,7 +40,7 @@ sealed partial class Halo2ParticleWorld
 		public float End;
 
 		public float A = 1, B = 1;
-		public Carrier Carrier;
+		public EffectCarrier Carrier;
 
 		// A velocity it was given (world units per second), added to its carrier's.
 		public Vector3 Velocity;
@@ -75,11 +75,11 @@ sealed partial class Halo2ParticleWorld
 		{
 			Definition = definition,
 			Root = root,
-			Controls = root is null ? null : FindChild( root, Halo2ParticleEffects.ControlsName ),
+			Controls = root is null ? null : EffectControls.Find( root, Halo2ParticleEffects.ControlsName ),
 			Fixed = place ?? default,
 			Looping = root is not null && root.Tags.Has( Halo2ParticleEffects.LoopTag, false ),
 			FirstPerson = root is not null && root.Tags.Has( Halo2ParticleEffects.FirstPersonTag, false ),
-			Carrier = root is null ? null : new Carrier { Object = root },
+			Carrier = root is null ? null : new EffectCarrier { Object = root },
 			Velocity = velocity,
 		};
 
@@ -88,7 +88,7 @@ sealed partial class Halo2ParticleWorld
 			effect.Locations[i] = new List<Place>();
 		FindLocations( effect );
 
-		(effect.A, effect.B) = ReadControls( effect.Controls );
+		(effect.A, effect.B) = EffectControls.Scales( effect.Controls );
 		effect.Carrier?.Measure( _now );
 
 		_effects.Add( effect );
@@ -137,7 +137,7 @@ sealed partial class Halo2ParticleWorld
 
 			if ( !effect.Done && !effect.Dormant )
 			{
-				(effect.A, effect.B) = ReadControls( effect.Controls );
+				(effect.A, effect.B) = EffectControls.Scales( effect.Controls );
 				effect.Carrier?.Measure( _now );
 				UpdateEffect( effect, dt );
 			}
@@ -159,7 +159,7 @@ sealed partial class Halo2ParticleWorld
 			if ( _effectsByRoot.TryGetValue( root, out var known ) && known == effect )
 				_effectsByRoot.Remove( root );
 			if ( root.IsValid() && root.Active )
-				_finished.Add( root );
+				_roots.Finished( root );
 		}
 	}
 
@@ -169,7 +169,7 @@ sealed partial class Halo2ParticleWorld
 		effect.Event = index;
 		effect.InDuration = false;
 		effect.Time = 0;
-		effect.End = Range( ev.Delay.X, ev.Delay.Y );
+		effect.End = _random.Range( ev.Delay.X, ev.Delay.Y );
 	}
 
 	void StartDuration( EffectInstance effect )
@@ -177,7 +177,7 @@ sealed partial class Halo2ParticleWorld
 		var ev = effect.Definition.Events[effect.Event];
 		effect.InDuration = true;
 		effect.Time = 0;
-		effect.End = Range( ev.Event.Duration.X, ev.Event.Duration.Y );
+		effect.End = _random.Range( ev.Event.Duration.X, ev.Event.Duration.Y );
 		PlaySounds( effect, ev );
 		PlaceDecals( effect, ev );
 	}
@@ -199,7 +199,7 @@ sealed partial class Halo2ParticleWorld
 					return false;
 			}
 
-			if ( Rand() >= events[next].Event.SkipFraction )
+			if ( _random.Next() >= events[next].Event.SkipFraction )
 			{
 				StartDelay( effect, next );
 				return true;
@@ -314,7 +314,7 @@ sealed partial class Halo2ParticleWorld
 	// A root with a sound child has its game play them instead (Halo2ParticleEffects).
 	void PlaySounds( EffectInstance effect, Halo2EventDefinition ev )
 	{
-		var gameSound = effect.Root is null ? null : FindChild( effect.Root, Halo2ParticleEffects.SoundName );
+		var gameSound = effect.Root is null ? null : EffectControls.Find( effect.Root, Halo2ParticleEffects.SoundName );
 		for ( var s = 0; s < ev.Sounds.Length; s++ )
 		{
 			var sound = ev.Sounds[s];

@@ -14,14 +14,8 @@ sealed partial class HaloParticleWorld : Component, Component.ExecuteInEditor, I
 
 	const float Units = HaloCeMount.WorldScale;
 
-	readonly Random _random = new();
-	readonly List<TemporaryEffect> _markers = new();
-	readonly HashSet<GameObject> _notEffects = new();
-
-	// Roots of effects that have played out; a root plays again only once it's been turned off and on (a game's pool).
-	// Only the root's own switch counts: hiding what carries it (a view model while zoomed) leaves it played.
-	readonly HashSet<GameObject> _finished = new();
-	readonly List<GameObject> _replayable = new();
+	readonly ParticleRandom _random = new();
+	readonly EffectRoots _roots = new( HaloEffects.RootTag );
 	float _tickTime;
 
 	// Time the last frame's update and the last view's draw took, for checking the cost.
@@ -31,23 +25,6 @@ sealed partial class HaloParticleWorld : Component, Component.ExecuteInEditor, I
 	internal int DrawQuads;
 	float _now;
 	int _frame;
-
-	float Rand() => _random.NextSingle();
-
-	// Between lower and upper, in either order.
-	float Range( float lower, float upper ) => lower + (upper - lower) * Rand();
-
-	// A whole number in [lower, upper), or lower if that's empty.
-	int RangeInt( int lower, int upper ) => upper > lower ? _random.Next( lower, upper ) : lower;
-
-	// A random direction, uniform over the sphere.
-	Vector3 RandomDirection()
-	{
-		var z = Range( -1, 1 );
-		var a = Rand() * MathF.PI * 2;
-		var r = MathF.Sqrt( MathF.Max( 0, 1 - z * z ) );
-		return new Vector3( r * MathF.Cos( a ), r * MathF.Sin( a ), z );
-	}
 
 	protected override void OnEnabled()
 	{
@@ -101,33 +78,8 @@ sealed partial class HaloParticleWorld : Component, Component.ExecuteInEditor, I
 		}
 	}
 
-	// Starts effects spawned since the last frame: enabled TemporaryEffects on halo_effect roots.
-	void Discover()
-	{
-		_markers.Clear();
-		Scene.GetAll( _markers );
-		foreach ( var marker in _markers )
-		{
-			var go = marker.GameObject;
-			if ( go is null || _effectsByRoot.ContainsKey( go ) || _systemsByRoot.ContainsKey( go ) || _notEffects.Contains( go ) || _finished.Contains( go ) )
-				continue;
-
-			if ( !go.Tags.Has( HaloEffects.RootTag, false ) || !Start( go ) )
-				_notEffects.Add( go );
-		}
-
-		foreach ( var root in _finished )
-		{
-			if ( !root.IsValid() || !root.Enabled )
-				_replayable.Add( root );
-		}
-		foreach ( var root in _replayable )
-			_finished.Remove( root );
-		_replayable.Clear();
-
-		if ( _frame % 300 == 0 )
-			_notEffects.RemoveWhere( g => !g.IsValid() );
-	}
+	// Starts effects spawned since the last frame.
+	void Discover() => _roots.Discover( Scene, _frame, go => _effectsByRoot.ContainsKey( go ) || _systemsByRoot.ContainsKey( go ), go => Start( go ) );
 
 	// Starts what a root's token names. False if it names nothing that plays.
 	bool Start( GameObject root, Vector3 velocity = default )
@@ -161,77 +113,33 @@ sealed partial class HaloParticleWorld : Component, Component.ExecuteInEditor, I
 	}
 
 	// The child a game drives an effect through (see ControlsName).
-	static GameObject FindControls( GameObject root )
-	{
-		foreach ( var child in root.Children )
-		{
-			if ( child.Name == HaloEffects.ControlsName )
-				return child;
-		}
+	static GameObject FindControls( GameObject root ) => EffectControls.Find( root, HaloEffects.ControlsName );
 
-		return null;
-	}
-
-	// Halo's scales A and B and change color from an effect's controls (1, 1 and white without them).
+	// Halo's scales A and B, and CE's change color in the controls' scale (white without controls).
 	static (float A, float B, Vector3 Color) ReadControls( GameObject controls )
 	{
+		var (a, b) = EffectControls.Scales( controls );
 		if ( controls is null || !controls.IsValid() )
-			return (1, 1, Vector3.One);
+			return (a, b, Vector3.One);
 
-		var p = controls.LocalPosition;
 		var s = controls.LocalScale;
-		return (Math.Clamp( p.x, 0, 1 ), Math.Clamp( p.y, 0, 1 ), new Vector3( Math.Clamp( s.x, 0, 1 ), Math.Clamp( s.y, 0, 1 ), Math.Clamp( s.z, 0, 1 ) ));
+		return (a, b, new Vector3( Math.Clamp( s.x, 0, 1 ), Math.Clamp( s.y, 0, 1 ), Math.Clamp( s.z, 0, 1 ) ));
 	}
 
-	// Tracks how fast an object moves (world units per second), from where it was when last measured.
-	sealed class Carrier
+	// What carries an effect: the nearest halo_attachments root above it, else its own root.
+	static EffectCarrier CarrierFor( GameObject root )
 	{
-		public GameObject Object;
-		public Vector3 Position;
-		public float Time = -1;
-		public Vector3 Velocity;
-
-		// Faster than this (world units per second) is a jump (a teleport, a respawn), not movement.
-		const float MaximumSpeed = 50;
-
-		public void Measure( float now )
+		var carrier = root;
+		for ( var go = root; go is not null && go is not Sandbox.Scene; go = go.Parent )
 		{
-			if ( !Object.IsValid() )
+			if ( go.Tags.Has( "halo_attachments", false ) )
 			{
-				Velocity = Vector3.Zero;
-				return;
-			}
-
-			var position = Object.WorldPosition / Units;
-			var elapsed = now - Time;
-			if ( Time >= 0 && elapsed > 1e-4f )
-			{
-				var velocity = (position - Position) / elapsed;
-				Velocity = velocity.Length <= MaximumSpeed ? velocity : Vector3.Zero;
-			}
-
-			if ( Time < 0 || elapsed > 1e-4f )
-			{
-				Position = position;
-				Time = now;
+				carrier = go;
+				break;
 			}
 		}
 
-		// What carries an effect: the nearest halo_attachments root above it, else its own root.
-		public static Carrier For( GameObject root )
-		{
-			var carrier = root;
-			for ( var go = root; go is not null && go is not Sandbox.Scene; go = go.Parent )
-			{
-				if ( go.Tags.Has( "halo_attachments", false ) )
-				{
-					carrier = go;
-					break;
-				}
-			}
-
-			return new Carrier { Object = carrier };
-		}
+		return new EffectCarrier { Object = carrier };
 	}
 
 	// Watching for scenes with a Halo CE level or Halo effects.

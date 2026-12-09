@@ -231,7 +231,7 @@ sealed class Halo3Weather
 			_alpha = new float[count];
 			_hidden = new bool[count];
 			_vertices = new Vertex[count * 4];
-			_indices = Indices( count );
+			_indices = QuadIndices.Make( count );
 		}
 
 		public static Particles Build( WeatherParticleSystem system, WeatherEmitter emitter )
@@ -420,20 +420,4 @@ sealed class Halo3Weather
 	}
 
 	static readonly Vector2[] Corners = [new( 0, 0 ), new( 1, 0 ), new( 1, 1 ), new( 0, 1 )];
-
-	static ushort[] Indices( int count )
-	{
-		var indices = new ushort[count * 6];
-		for ( var i = 0; i < count; i++ )
-		{
-			var v = (ushort)(i * 4);
-			indices[i * 6] = v;
-			indices[i * 6 + 1] = (ushort)(v + 1);
-			indices[i * 6 + 2] = (ushort)(v + 2);
-			indices[i * 6 + 3] = v;
-			indices[i * 6 + 4] = (ushort)(v + 2);
-			indices[i * 6 + 5] = (ushort)(v + 3);
-		}
-		return indices;
-	}
 }

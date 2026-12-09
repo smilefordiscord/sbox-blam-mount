@@ -294,9 +294,9 @@ sealed partial class HaloParticleWorld
 				if ( state is null )
 					continue;
 
-				state.VelocityVariance = Math.Clamp( state.VelocityVariance + (Rand() < 0.5f ? 0.01f : -0.01f), 0, 1 );
-				state.PitchVariance = Math.Clamp( state.PitchVariance + (Rand() < 0.5f ? 0.01f : -0.01f), -1, 1 );
-				state.YawVariance = Math.Clamp( state.YawVariance + (Rand() < 0.5f ? 0.01f : -0.01f), -1, 1 );
+				state.VelocityVariance = Math.Clamp( state.VelocityVariance + (_random.Next() < 0.5f ? 0.01f : -0.01f), 0, 1 );
+				state.PitchVariance = Math.Clamp( state.PitchVariance + (_random.Next() < 0.5f ? 0.01f : -0.01f), -1, 1 );
+				state.YawVariance = Math.Clamp( state.YawVariance + (_random.Next() < 0.5f ? 0.01f : -0.01f), -1, 1 );
 
 				var speed = (state.VelocityUpper - state.VelocityLower) * state.VelocityVariance + state.VelocityLower;
 				var d = state.Direction;

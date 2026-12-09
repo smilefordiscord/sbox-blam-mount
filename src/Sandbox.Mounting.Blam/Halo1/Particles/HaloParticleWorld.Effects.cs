@@ -22,7 +22,7 @@ sealed partial class HaloParticleWorld
 
 		public bool FirstPerson;
 		public bool Looping;
-		public Carrier Carrier;
+		public EffectCarrier Carrier;
 
 		public int Event;
 		public float EventTime;
@@ -66,7 +66,7 @@ sealed partial class HaloParticleWorld
 			Controls = FindControls( root ),
 			FirstPerson = root.Tags.Has( HaloEffects.FirstPersonTag, false ),
 			Looping = root.Tags.Has( HaloEffects.LoopTag, false ),
-			Carrier = Carrier.For( root ),
+			Carrier = CarrierFor( root ),
 			Located = FindLocated( root ),
 		};
 
@@ -130,7 +130,7 @@ sealed partial class HaloParticleWorld
 				if ( root is not null && _effectsByRoot.TryGetValue( root, out var known ) && known == effect )
 					_effectsByRoot.Remove( root );
 				if ( root.IsValid() && root.Active )
-					_finished.Add( root );
+					_roots.Finished( root );
 			}
 		}
 	}
@@ -146,7 +146,7 @@ sealed partial class HaloParticleWorld
 		effect.InDuration = false;
 		effect.Event = index;
 		effect.EventTime = 0;
-		effect.EventDuration = Range( ev.Delay.X, ev.Delay.Y );
+		effect.EventDuration = _random.Range( ev.Delay.X, ev.Delay.Y );
 	}
 
 	// Halo's stop for a looping effect: on to the events after the loop if there are any, else stopped at once.
@@ -195,7 +195,7 @@ sealed partial class HaloParticleWorld
 					continue;
 
 				var next = effect.Looping && effect.Event == tag.LoopStop && tag.LoopStart >= 0 ? tag.LoopStart : effect.Event + 1;
-				while ( next < events.Length && Rand() < events[next].Event.SkipFraction )
+				while ( next < events.Length && _random.Next() < events[next].Event.SkipFraction )
 					next++;
 
 				if ( next >= events.Length )
@@ -215,7 +215,7 @@ sealed partial class HaloParticleWorld
 				effect.InDuration = true;
 				effect.EventTime = 0;
 				effect.LastFraction = -1;
-				effect.EventDuration = Range( ev.Event.Duration.X, ev.Event.Duration.Y );
+				effect.EventDuration = _random.Range( ev.Event.Duration.X, ev.Event.Duration.Y );
 
 				if ( effect.Counts.Length < ev.Particles.Length )
 					effect.Counts = new int[ev.Particles.Length];
@@ -251,16 +251,16 @@ sealed partial class HaloParticleWorld
 
 	// Halo's random value between bounds an effect's scales can scale: the lower bound by the value's bit, the range above it by the next bit.
 	float ScaledRange( EffectInstance effect, float lower, float upper, uint a, uint b, int bit ) =>
-		Scaled( effect, lower, a, b, bit ) + Rand() * Scaled( effect, upper - lower, a, b, bit + 1 );
+		Scaled( effect, lower, a, b, bit ) + _random.Next() * Scaled( effect, upper - lower, a, b, bit + 1 );
 
 	// Halo's random velocity: a speed between the bounds, along forward turned by a random part of the cone angle about a random axis.
 	(Vector3 Direction, Vector3 Velocity) RandomVelocity( EffectInstance effect, Vector3 forward, System.Numerics.Vector2 speed, float cone, uint a, uint b )
 	{
 		var magnitude = ScaledRange( effect, speed.X, speed.Y, a, b, VelocityBit );
-		var angle = Rand() * Scaled( effect, cone, a, b, ConeBit );
+		var angle = _random.Next() * Scaled( effect, cone, a, b, ConeBit );
 		var direction = forward;
 		if ( angle != 0 )
-			direction = RotateAbout( direction, RandomDirection(), MathF.Sin( angle ), MathF.Cos( angle ) );
+			direction = RotateAbout( direction, _random.Direction(), MathF.Sin( angle ), MathF.Cos( angle ) );
 
 		return (direction, direction * magnitude);
 	}
@@ -469,7 +469,7 @@ sealed partial class HaloParticleWorld
 
 		var distance = ScaledRange( effect, p.DistributionRadius.X, p.DistributionRadius.Y, p.ScaleA, p.ScaleB, DistributionRadiusBit );
 		var offset = rotation * new Vector3( p.Offset.X, p.Offset.Y, p.Offset.Z );
-		var point = origin + RandomDirection() * distance + offset;
+		var point = origin + _random.Direction() * distance + offset;
 
 		var (direction, velocity) = RandomVelocity( effect, block.Direction, p.Velocity, p.ConeAngle, p.ScaleA, p.ScaleB );
 		direction = rotation * direction;
@@ -480,9 +480,9 @@ sealed partial class HaloParticleWorld
 
 		var radius = ScaledRange( effect, p.Radius.X, p.Radius.Y, p.ScaleA, p.ScaleB, RadiusBit );
 		var spin = ScaledRange( effect, p.AngularVelocity.X, p.AngularVelocity.Y, p.ScaleA, p.ScaleB, AngularVelocityBit );
-		var angle = (p.Flags & 0x2) != 0 ? Rand() * MathF.PI * 2 : 0;
+		var angle = (p.Flags & 0x2) != 0 ? _random.Next() * MathF.PI * 2 : 0;
 
-		var t = ((p.ScaleA | p.ScaleB) & (1u << TintBit)) != 0 ? Scaled( effect, 1, p.ScaleA, p.ScaleB, TintBit ) : Rand();
+		var t = ((p.ScaleA | p.ScaleB) & (1u << TintBit)) != 0 ? Scaled( effect, 1, p.ScaleA, p.ScaleB, TintBit ) : _random.Next();
 		var rgb = Interpolate( new Vector3( p.TintLower.X, p.TintLower.Y, p.TintLower.Z ), new Vector3( p.TintUpper.X, p.TintUpper.Y, p.TintUpper.Z ), t, (int)((p.Flags >> 3) & 3) );
 		var alpha = (1 - t) * p.TintLower.W + p.TintUpper.W * t;
 

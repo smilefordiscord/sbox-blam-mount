@@ -307,7 +307,7 @@ sealed partial class HaloParticleWorld
 				if ( count <= 0 )
 					continue;
 				if ( p.Sprite == -1 )
-					p.Sprite = RangeInt( 0, count );
+					p.Sprite = _random.RangeInt( 0, count );
 				var index = (int)p.Sprite % count;
 				if ( index < 0 )
 					index += count;
@@ -442,9 +442,8 @@ sealed partial class HaloParticleWorld
 		_clampBlack = Make( "halo particles clamp black", 9 );
 	}
 	[ThreadStatic] static Vertex[] _vertices;
-	[ThreadStatic] static ushort[] _indices;
 
-	const int MaxQuadsPerDraw = 16384;
+	const int MaxQuadsPerDraw = QuadIndices.MaxQuadsPerDraw;
 
 	// 1 for sprites drawn only in s&box's overlay layer (halo1_sprite.shader's g_flHaloOverlayOnly).
 	const string OverlayOnlyAttribute = "HaloOverlayOnly";
@@ -494,7 +493,7 @@ sealed partial class HaloParticleWorld
 
 		var runs = 0;
 		var vertices = _vertices ??= new Vertex[MaxQuadsPerDraw * 4];
-		var indices = _indices ??= MakeIndices();
+		var indices = QuadIndices.Shared;
 		for ( var start = 0; start < quads.Count; )
 		{
 			var material = quads.Materials[quads.Indices[start]];
@@ -518,7 +517,7 @@ sealed partial class HaloParticleWorld
 
 			var bounds = new BBox( mins, maxs );
 
-			Behind( ScreenRect( bounds ) );
+			Behind.Bind( FrameBehind.ScreenRect( bounds ), _frame );
 			Graphics.Attributes.Set( OverlayOnlyAttribute, group.Overlay ? 1f : 0f );
 			var count = (end - start) * 4;
 			Graphics.Draw( vertices.AsSpan(), count, indices.AsSpan(), count / 4 * 6, material );
@@ -734,97 +733,6 @@ sealed partial class HaloParticleWorld
 		}
 	}
 
-	static ushort[] MakeIndices()
-	{
-		var indices = new ushort[MaxQuadsPerDraw * 6];
-		for ( var i = 0; i < MaxQuadsPerDraw; i++ )
-		{
-			var v = (ushort)(i * 4);
-			indices[i * 6] = v;
-			indices[i * 6 + 1] = (ushort)(v + 1);
-			indices[i * 6 + 2] = (ushort)(v + 2);
-			indices[i * 6 + 3] = v;
-			indices[i * 6 + 4] = (ushort)(v + 2);
-			indices[i * 6 + 5] = (ushort)(v + 3);
-		}
-
-		return indices;
-	}
-
-	// The frame behind the sprites, for halo1_sprite.shader's gamma space blend.
-
-	static readonly object GrabLock = new();
-	static Texture _behind;
-	static (Vector3 Position, Rotation Rotation, Rect Viewport, int Frame) _behindView;
-	static readonly List<Rect?> _drawnSinceGrab = new();
-	static int _grabsThisView;
-	static bool _copyFailed;
-
-	// Most frame grabs in one view: past these, runs over others reuse the last grab.
-	const int MaxGrabsPerView = 6;
-
-	void Behind( Rect? rect )
-	{
-		lock ( GrabLock )
-		{
-			var view = (Graphics.CameraPosition, Graphics.CameraRotation, Graphics.Viewport, _frame);
-			var sameView = _behindView == view;
-			var reuse = !_copyFailed && _behind is not null && sameView
-				&& (_grabsThisView >= MaxGrabsPerView || !_drawnSinceGrab.Any( r => Overlap( r, rect ) ));
-			if ( reuse )
-			{
-				Graphics.Attributes.Set( BehindAttribute, _behind );
-			}
-			else
-			{
-				var grabbed = Graphics.GrabFrameTexture( BehindAttribute );
-				_drawnSinceGrab.Clear();
-				_grabsThisView = sameView ? _grabsThisView + 1 : 1;
-				_behindView = view;
-				if ( !_copyFailed )
-				{
-					try
-					{
-						var frame = grabbed.ColorTarget;
-						_behind = Texture.CreateRenderTarget( "halo particles behind", frame.ImageFormat, frame.Size, _behind );
-						Graphics.CopyTexture( frame, _behind );
-					}
-					catch ( Exception e )
-					{
-						_copyFailed = true;
-						_behind = null;
-						HaloCeMount.Current?.Logger.Warning( $"Couldn't keep the frame behind Halo particles: {e.Message}" );
-					}
-				}
-			}
-
-			_drawnSinceGrab.Add( rect );
-		}
-	}
-
-	static Rect? ScreenRect( BBox box )
-	{
-		var position = Graphics.CameraPosition;
-		var inverse = Graphics.CameraRotation.Inverse;
-		float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
-		for ( var i = 0; i < 8; i++ )
-		{
-			var corner = new Vector3( (i & 1) == 0 ? box.Mins.x : box.Maxs.x, (i & 2) == 0 ? box.Mins.y : box.Maxs.y, (i & 4) == 0 ? box.Mins.z : box.Maxs.z );
-			var local = inverse * (corner - position);
-			if ( local.x < 1 )
-				return null;
-
-			var x = -local.y / local.x;
-			var y = local.z / local.x;
-			minX = MathF.Min( minX, x );
-			maxX = MathF.Max( maxX, x );
-			minY = MathF.Min( minY, y );
-			maxY = MathF.Max( maxY, y );
-		}
-
-		return new Rect( minX, minY, maxX - minX, maxY - minY );
-	}
-
-	static bool Overlap( Rect? a, Rect? b ) =>
-		a is not { } x || b is not { } y || (x.Left < y.Right && y.Left < x.Right && x.Top < y.Bottom && y.Top < x.Bottom);
+	// The frame behind the sprites, for halo1_sprite.shader's gamma space blend (see FrameBehind).
+	static readonly FrameBehind Behind = new( "Halo particles", BehindAttribute, 6, () => HaloCeMount.Current?.Logger );
 }

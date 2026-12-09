@@ -107,19 +107,8 @@ sealed partial class Halo3ParticleWorld
 	DrawFrame _drawing = new();
 	readonly object _drawLock = new();
 
-	// A batch object: batch i of the frame is drawn by object i.
-	sealed class BatchObject
-	{
-		public SceneCustomObject Object;
-		public bool On;
-		public BBox Bounds;
-	}
-
-	readonly List<BatchObject> _batches = new();
-
-	// When the batch objects were last all in use: ones past what's needed go after a while unused (a new object's first frame draws on the main thread).
-	float _batchesFull;
-	const float BatchObjectLife = 10;
+	// Batch i of the frame is drawn by slot i.
+	RenderSlots _batches;
 
 	int _renderOrder;
 
@@ -131,9 +120,7 @@ sealed partial class Halo3ParticleWorld
 		foreach ( var volume in _volumes )
 			volume.Render = null;
 
-		foreach ( var batch in _batches )
-			batch.Object?.Delete();
-		_batches.Clear();
+		_batches?.Clear();
 
 		lock ( _drawLock )
 		{
@@ -141,131 +128,11 @@ sealed partial class Halo3ParticleWorld
 			_drawing.Clear();
 		}
 
-		_probe?.Delete();
-		_probe = null;
+		_views.Stop();
 	}
 
-	// The views that drew the scene lately (world units): a system's LOD is the nearest view's.
-	readonly List<Vector3> _cameras = new();
-
-	// A view the probe was drawn in (s&box units), with its frustum when the engine gave one.
-	struct SeenView
-	{
-		public Vector3 Position;
-		public Vector3 Forward;
-		public Frustum Frustum;
-		public bool HasFrustum;
-		public long Time;
-		public int Frame;
-	}
-
-	SceneCustomObject _probe;
-	readonly object _viewLock = new();
-	readonly List<SeenView> _views = new();
-
-	// The views a snapshot culls against; empty when it can't tell, and then nothing is culled.
-	readonly List<SeenView> _cullViews = new();
-
-	// Views seen within this long (seconds) count.
-	const float ViewLife = 0.5f;
-	const int MaxViews = 16;
-
-	static bool _noFrustum;
-
-	// Counts snapshots, so views drawn in one frame are told from the same view a frame on.
-	int _viewFrame;
-
-	// An object every view draws, so the runtime knows where the views are (the editor's included).
-	void MakeCameraProbe()
-	{
-		_probe = new SceneCustomObject( Scene.SceneWorld ) { RenderOverride = _ => SeeView() };
-		_probe.Flags.IsOpaque = false;
-		_probe.Flags.IsTranslucent = true;
-		_probe.Flags.CastShadows = false;
-		_probe.Bounds = new BBox( new Vector3( -1e7f ), new Vector3( 1e7f ) );
-	}
-
-	void SeeView()
-	{
-		var seen = new SeenView
-		{
-			Position = Graphics.CameraPosition,
-			Forward = Graphics.CameraRotation.Forward,
-			Time = System.Diagnostics.Stopwatch.GetTimestamp(),
-			Frame = _viewFrame,
-		};
-
-		if ( !_noFrustum )
-		{
-			try
-			{
-				seen.Frustum = Graphics.Frustum;
-				var f = seen.Frustum;
-				seen.HasFrustum = f.LeftPlane.Normal.LengthSquared > 0.25f && f.RightPlane.Normal.LengthSquared > 0.25f && f.TopPlane.Normal.LengthSquared > 0.25f
-					&& f.BottomPlane.Normal.LengthSquared > 0.25f && f.FarPlane.Normal.LengthSquared > 0.25f;
-
-				// Only a frustum the view's own line of sight is inside is trusted.
-				var ahead = seen.Position + seen.Forward * 16;
-				seen.HasFrustum &= f.LeftPlane.GetDistance( ahead ) > 0 && f.RightPlane.GetDistance( ahead ) > 0 && f.TopPlane.GetDistance( ahead ) > 0 && f.BottomPlane.GetDistance( ahead ) > 0;
-			}
-			catch
-			{
-				_noFrustum = true;
-			}
-		}
-
-		lock ( _viewLock )
-		{
-			// The same view a frame on (near where it was, facing about the same way) replaces itself; views drawn in one frame (cube faces, reflections, two cameras) stay apart.
-			var oldest = -1;
-			for ( var i = 0; i < _views.Count; i++ )
-			{
-				var view = _views[i];
-				if ( view.Frame != seen.Frame && view.Position.DistanceSquared( seen.Position ) < Units * Units && view.Forward.Dot( seen.Forward ) > 0.7f )
-				{
-					_views[i] = seen;
-					return;
-				}
-
-				if ( oldest < 0 || view.Time < _views[oldest].Time )
-					oldest = i;
-			}
-
-			if ( _views.Count < MaxViews )
-				_views.Add( seen );
-			else
-				_views[oldest] = seen;
-		}
-	}
-
-	void UpdateCameras()
-	{
-		_cameras.Clear();
-		_cullViews.Clear();
-		lock ( _viewLock )
-		{
-			_viewFrame++;
-			// Views seen within ViewLife of the newest (an editor that only redraws now and then keeps its last view, rather than falling back to the scene's camera somewhere else).
-			long newest = 0;
-			foreach ( var view in _views )
-				newest = Math.Max( newest, view.Time );
-			var oldest = newest - (long)(ViewLife * System.Diagnostics.Stopwatch.Frequency);
-			for ( var i = _views.Count - 1; i >= 0; i-- )
-			{
-				if ( _views[i].Time < oldest )
-					_views.RemoveAt( i );
-			}
-
-			foreach ( var view in _views )
-			{
-				_cameras.Add( view.Position / Units );
-				_cullViews.Add( view );
-			}
-		}
-
-		if ( _cameras.Count == 0 && Scene.Camera is { } camera )
-			_cameras.Add( camera.WorldPosition / Units );
-	}
+	// The views that drew the scene lately: a system's LOD is the nearest view's, and snapshots cull against them.
+	readonly ParticleViews _views = new();
 
 	// What every system draws this frame, between its particles' last two ticks.
 	void Snapshot( float fraction )
@@ -286,7 +153,8 @@ sealed partial class Halo3ParticleWorld
 		lock ( _drawLock )
 			(_building, _drawing) = (_drawing, _building);
 
-		PlaceBatches( frame );
+		_batches ??= new RenderSlots( RenderBatch );
+		_batches.Place( Scene.SceneWorld, frame.BatchCount, i => frame.Batches[i].Bounds, _now );
 		ParticleCount = count;
 	}
 
@@ -422,7 +290,7 @@ sealed partial class Halo3ParticleWorld
 	// Whether a view may see the system's particles this frame: by the LOD at their centres, and by the frustum with the reach they had last frame. Last frame's views, so with room for them to have moved.
 	bool Seen( SystemInstance system, RenderSystem render, float fraction )
 	{
-		if ( _cullViews.Count == 0 )
+		if ( _views.CullViews.Count == 0 )
 			return true;
 
 		var local = system.Definition.Local;
@@ -447,7 +315,7 @@ sealed partial class Halo3ParticleWorld
 		var lodCulls = lod is { LodAlwaysOne: false, LodOut: > 0 };
 		var centre = centres.Center;
 		var radius = (centres.Maxs - centres.Mins).Length * 0.5f + render.Reach * ReachGrowth;
-		foreach ( var view in _cullViews )
+		foreach ( var view in _views.CullViews )
 		{
 			// Halo draws nothing nearer than the in distance or past the out distance.
 			if ( lodCulls )
@@ -665,77 +533,13 @@ sealed partial class Halo3ParticleWorld
 
 	static bool Within( Vector3 gap, float slack ) => gap.x <= slack && gap.y <= slack && gap.z <= slack;
 
-	// Puts the batch objects where this frame's batches are; the rest are off.
-	void PlaceBatches( DrawFrame frame )
-	{
-		for ( var i = 0; i < frame.BatchCount; i++ )
-		{
-			if ( i == _batches.Count )
-				_batches.Add( new BatchObject() );
-
-			var batch = _batches[i];
-			if ( batch.Object is null || !batch.Object.IsValid() )
-			{
-				batch.Object = NewBatchObject( i );
-				batch.On = false;
-			}
-
-			ref var draw = ref frame.Batches[i];
-			if ( !batch.On || batch.Bounds.Mins != draw.Bounds.Mins || batch.Bounds.Maxs != draw.Bounds.Maxs )
-			{
-				batch.Bounds = draw.Bounds;
-				batch.Object.Bounds = draw.Bounds;
-			}
-
-			if ( !batch.On )
-			{
-				batch.On = true;
-				batch.Object.RenderingEnabled = true;
-			}
-		}
-
-		for ( var i = frame.BatchCount; i < _batches.Count; i++ )
-		{
-			var batch = _batches[i];
-			if ( batch.On && batch.Object.IsValid() )
-				batch.Object.RenderingEnabled = false;
-			batch.On = false;
-		}
-
-		if ( frame.BatchCount >= _batches.Count )
-		{
-			_batchesFull = _now;
-		}
-		else if ( _now - _batchesFull > BatchObjectLife )
-		{
-			for ( var i = _batches.Count - 1; i >= frame.BatchCount; i-- )
-			{
-				_batches[i].Object?.Delete();
-				_batches.RemoveAt( i );
-			}
-
-			_batchesFull = _now;
-		}
-	}
-
-	SceneCustomObject NewBatchObject( int index )
-	{
-		var so = new SceneCustomObject( Scene.SceneWorld ) { RenderOverride = _ => RenderBatch( index ) };
-		so.Flags.IsOpaque = false;
-		so.Flags.IsTranslucent = true;
-		so.Flags.CastShadows = false;
-		so.RenderingEnabled = false;
-		return so;
-	}
-
 	// Drawing a batch, in the extract (main thread) for each view.
 
 	[ThreadStatic] static Vertex[] _vertices;
-	[ThreadStatic] static ushort[] _indices;
 	[ThreadStatic] static int[] _order;
 	[ThreadStatic] static float[] _orderDistance;
 
-	const int MaxQuadsPerDraw = 16384;
+	const int MaxQuadsPerDraw = QuadIndices.MaxQuadsPerDraw;
 
 	static bool _warnedInvalidMaterial;
 
@@ -792,7 +596,7 @@ sealed partial class Halo3ParticleWorld
 		}
 
 		var vertices = _vertices ??= new Vertex[MaxQuadsPerDraw * 4];
-		var indices = _indices ??= MakeIndices();
+		var indices = QuadIndices.Shared;
 		Material material = null;
 		var quads = 0;
 		for ( var k = 0; k < count; k++ )
@@ -1100,22 +904,5 @@ sealed partial class Halo3ParticleWorld
 		vertices[at + 3] = corners[0];
 		vertices[at + 4] = corners[2];
 		vertices[at + 5] = corners[3];
-	}
-
-	static ushort[] MakeIndices()
-	{
-		var indices = new ushort[MaxQuadsPerDraw * 6];
-		for ( var i = 0; i < MaxQuadsPerDraw; i++ )
-		{
-			var v = (ushort)(i * 4);
-			indices[i * 6] = v;
-			indices[i * 6 + 1] = (ushort)(v + 1);
-			indices[i * 6 + 2] = (ushort)(v + 2);
-			indices[i * 6 + 3] = v;
-			indices[i * 6 + 4] = (ushort)(v + 2);
-			indices[i * 6 + 5] = (ushort)(v + 3);
-		}
-
-		return indices;
 	}
 }

@@ -97,12 +97,12 @@ sealed partial class HaloParticleWorld
 		p.LastDrawn = _now;
 		p.State = InitialState;
 
-		if ( tag.CanAnimateBackwards && Rand() < 0.5f ) p.Flags |= Backwards;
-		if ( tag.RandomHorizontalMirroring && Rand() < 0.5f ) p.Flags |= MirrorU;
-		if ( tag.RandomVerticalMirroring && Rand() < 0.5f ) p.Flags |= MirrorV;
+		if ( tag.CanAnimateBackwards && _random.Next() < 0.5f ) p.Flags |= Backwards;
+		if ( tag.RandomHorizontalMirroring && _random.Next() < 0.5f ) p.Flags |= MirrorU;
+		if ( tag.RandomVerticalMirroring && _random.Next() < 0.5f ) p.Flags |= MirrorV;
 
-		p.Lifespan = Range( tag.Lifespan.X, tag.Lifespan.Y );
-		p.FrameSpan = tag.AnimationRate.Y != 0 ? 1 / Range( tag.AnimationRate.X, tag.AnimationRate.Y ) : float.MaxValue;
+		p.Lifespan = _random.Range( tag.Lifespan.X, tag.Lifespan.Y );
+		p.FrameSpan = tag.AnimationRate.Y != 0 ? 1 / _random.Range( tag.AnimationRate.X, tag.AnimationRate.Y ) : float.MaxValue;
 		p.FrameTime = -1;
 
 		// Lit by the lightmap under it and tinted by the ground's color, once, as it's born.
@@ -119,7 +119,7 @@ sealed partial class HaloParticleWorld
 
 		var sprites = definition.Look.Sheet.SpriteCount( p.Sequence );
 		if ( tag.RandomStartFrame )
-			p.Frame = (short)(((p.Flags & Backwards) != 0 ? 1 : -1) + RangeInt( 0, sprites ));
+			p.Frame = (short)(((p.Flags & Backwards) != 0 ? 1 : -1) + _random.RangeInt( 0, sprites ));
 		else
 			p.Frame = (short)((p.Flags & Backwards) != 0 ? sprites : -1);
 	}
@@ -151,7 +151,7 @@ sealed partial class HaloParticleWorld
 		if ( p.State == InitialState )
 		{
 			if ( tag.InitialSequenceCount > 0 )
-				sequence = tag.FirstSequence + RangeInt( 0, tag.InitialSequenceCount );
+				sequence = tag.FirstSequence + _random.RangeInt( 0, tag.InitialSequenceCount );
 			p.State++;
 		}
 
@@ -161,7 +161,7 @@ sealed partial class HaloParticleWorld
 				p.State = StillLoopingState;
 
 			if ( p.Age < p.Lifespan && tag.LoopingSequenceCount > 0 )
-				sequence = tag.InitialSequenceCount + tag.FirstSequence + RangeInt( 0, tag.LoopingSequenceCount );
+				sequence = tag.InitialSequenceCount + tag.FirstSequence + _random.RangeInt( 0, tag.LoopingSequenceCount );
 			else
 				p.State++;
 		}
@@ -169,7 +169,7 @@ sealed partial class HaloParticleWorld
 		if ( sequence < 0 && p.State == FinalState )
 		{
 			if ( tag.FinalSequenceCount > 0 )
-				sequence = tag.LoopingSequenceCount + tag.InitialSequenceCount + tag.FirstSequence + RangeInt( 0, tag.FinalSequenceCount );
+				sequence = tag.LoopingSequenceCount + tag.InitialSequenceCount + tag.FirstSequence + _random.RangeInt( 0, tag.FinalSequenceCount );
 			p.State++;
 		}
 
@@ -451,7 +451,7 @@ sealed partial class HaloParticleWorld
 
 			// Started now, moving as the particle did.
 			if ( go.Tags.Has( HaloEffects.RootTag, false ) && !_effectsByRoot.ContainsKey( go ) && !Start( go, velocity ) )
-				_notEffects.Add( go );
+				_roots.NotAnEffect( go );
 		}
 		catch ( Exception e )
 		{
@@ -475,7 +475,7 @@ sealed partial class HaloParticleWorld
 	{
 		if ( scale == 0 && sound.GainModifiers.x == 0 )
 			return;
-		if ( Rand() <= sound.SkipFraction * Scaled( sound.SkipModifiers, scale ) )
+		if ( _random.Next() <= sound.SkipFraction * Scaled( sound.SkipModifiers, scale ) )
 			return;
 
 		var listener = Sandbox.Sound.Listener.Position / Units;
