@@ -1,6 +1,6 @@
 using System;
 
-namespace Halo;
+namespace HaloShared;
 
 // Halo's 30 Hz tick, on the frame clock: each frame advances it by the ticks whose time has come, so a tick happens exactly when
 // frame time reaches it and the drawn fraction between ticks never stalls. Sandbox's 50 Hz fixed steps can't carry it:
@@ -33,7 +33,7 @@ public sealed class HaloTickSystem : GameObjectSystem<HaloTickSystem> {
 
 	internal long TickCount { get; private set; }
 	internal int TickAdvanced { get; private set; }
-	internal float TickFraction => (float)Math.Clamp( _accumulated / HaloUnits.TickInterval, 0, 1 );
+	internal float TickFraction => (float)Math.Clamp( _accumulated / WorldUnits.TickInterval, 0, 1 );
 
 	void Count() {
 		var now = Time.NowDouble;
@@ -42,8 +42,8 @@ public sealed class HaloTickSystem : GameObjectSystem<HaloTickSystem> {
 
 		_accumulated += Math.Clamp( Time.Delta, 0, 0.25 );
 		TickAdvanced = 0;
-		while ( _accumulated >= HaloUnits.TickInterval ) {
-			_accumulated -= HaloUnits.TickInterval;
+		while ( _accumulated >= WorldUnits.TickInterval ) {
+			_accumulated -= WorldUnits.TickInterval;
 			TickCount++;
 			TickAdvanced++;
 		}
@@ -53,7 +53,7 @@ public sealed class HaloTickSystem : GameObjectSystem<HaloTickSystem> {
 	// This matches how Halo releases an effect's delayed events.
 	public static void After( Scene scene, float seconds, Action action ) {
 		if ( scene is null || Get( scene ) is not { } system ) return;
-		var ticks = Math.Max( 1, (long)Math.Ceiling( seconds * HaloUnits.TicksPerSecond - 0.0001 ) );
+		var ticks = Math.Max( 1, (long)Math.Ceiling( seconds * WorldUnits.TicksPerSecond - 0.0001 ) );
 		system._due.Enqueue( action, system.TickCount + ticks );
 	}
 

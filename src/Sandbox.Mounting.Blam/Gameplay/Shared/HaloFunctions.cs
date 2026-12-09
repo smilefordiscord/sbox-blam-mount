@@ -1,7 +1,6 @@
-using Halo2.Data;
 using System;
 
-namespace Halo2.Combat;
+namespace HaloShared;
 
 // Halo's transition and periodic functions, as 1024-entry byte tables read with linear interpolation.
 // The bytes carry Halo's 1/255 quantization.

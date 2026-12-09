@@ -1,6 +1,7 @@
 using System;
 using Halo2.Data;
 using Halo2.Combat;
+using HaloShared;
 
 namespace Halo2.Combat;
 
@@ -73,7 +74,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	static float RatePerTick( float seconds ) => seconds * HaloUnits.TicksPerSecond >= 1 ? 1 / (seconds * HaloUnits.TicksPerSecond) : 0;
 
 	public Projectile Spawn( ProjectileLaunch launch, bool authoritative, RewindContext rewind ) {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "Projectiles.Spawn" );
+		using var perf = HaloPerf.Measure( "Projectiles.Spawn" );
 		var tag = HaloDataStore.Game?.Projectile( launch.Projectile );
 		if ( tag is null ) return null;
 
@@ -129,7 +130,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	}
 
 	void Step() {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "Projectiles.Step" );
+		using var perf = HaloPerf.Measure( "Projectiles.Step" );
 		var dt = HaloUnits.TickInterval;
 		_listener = Halo2Unit.Local is { IsAlive: true } local ? local : null;
 		for ( var i = _projectiles.Count - 1; i >= 0; i-- ) {
@@ -145,7 +146,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	}
 
 	void UpdateVisuals() {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "Projectiles.Visuals" );
+		using var perf = HaloPerf.Measure( "Projectiles.Visuals" );
 		var alpha = HaloTick.Fraction;
 		foreach ( var p in _projectiles )
 			p.UpdateVisual( alpha );
@@ -356,20 +357,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		if ( string.IsNullOrEmpty( sound ) || listener is null || p.Launch.Hidden ) return false;
 		if ( listener == p.Owner && !p.HitAnything ) return false;
 
-		var lengthSquared = movement.LengthSquared;
-		if ( lengthSquared < 1e-6f ) return false;
-
-		var maximumDistance = HaloSounds.MaximumDistance( sound );
-		if ( maximumDistance <= 0 ) return false;
-
-		var toListener = listener.Center - start;
-		var along = Vector3.Dot( toListener, movement );
-		if ( along < 0 || along >= lengthSquared ) return false;
-
-		var nearest = start + movement * (along / lengthSquared);
-		var perpendicularWu = HaloUnits.ToWorldUnits( (start + toListener).Distance( nearest ) );
-		if ( perpendicularWu >= maximumDistance ) return false;
-
+		if ( ProjectileDrawing.FlybyPoint( start, movement, listener.Center, sound, HaloSounds.MaximumDistance ) is not { } nearest ) return false;
 		HaloSounds.Play( sound, nearest );
 		return true;
 	}
@@ -649,22 +637,6 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		// A body that can't be posed right now leaves it where it was.
 	}
 
-	// Null without a posed body.
-	static (string Name, Transform Frame)? NearestBone( SkinnedModelRenderer renderer, Vector3 point ) {
-		if ( !renderer.IsValid() || renderer.Model is null ) return null;
-
-		(string Name, Transform Frame)? best = null;
-		var bestDistance = float.MaxValue;
-		foreach ( var bone in renderer.Model.Bones.AllBones ) {
-			if ( !renderer.TryGetBoneTransform( bone, out var frame ) ) continue;
-			var distance = frame.Position.DistanceSquared( point );
-			if ( distance >= bestDistance ) continue;
-			bestDistance = distance;
-			best = (bone.Name, frame);
-		}
-		return best;
-	}
-
 	// Sticks to the nearest bone and rides the body's animation.
 	// The host hit where the shooter saw the unit, so the point is moved onto the body as it is now.
 	// Stuck, a "detonation maximum time if attached" timer runs at its upper bound's rate, keeping its progress.
@@ -683,7 +655,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		p.Velocity = Vector3.Zero;
 		p.SpinRate = 0;
 
-		if ( NearestBone( target.Renderer, p.Position ) is { } bone ) {
+		if ( ProjectileDrawing.NearestBone( target.Renderer, p.Position ) is { } bone ) {
 			p.AttachBone = bone.Name;
 			p.AttachLocal = new Transform( bone.Frame.PointToLocal( p.Position ), bone.Frame.Rotation.Inverse * p.Orientation );
 		}
@@ -717,7 +689,7 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	// A projectile that attaches to a corpse rides its nearest bone as one stuck in its Spartan before death would.
 	// Without its Spartan, or a posed body, it sticks where it hit.
 	void AttachToCorpse( Projectile p, SpartanCorpse corpse, Vector3 point, Vector3 normal ) {
-		if ( Halo2Unit.Find( corpse.Owner ) is not { } owner || NearestBone( corpse.Renderer, p.Position ) is not { } bone ) {
+		if ( Halo2Unit.Find( corpse.Owner ) is not { } owner || ProjectileDrawing.NearestBone( corpse.Renderer, p.Position ) is not { } bone ) {
 			StickToWorld( p, point, normal );
 			return;
 		}
@@ -914,7 +886,7 @@ public sealed class Projectile {
 	public SpartanCorpse IgnoreCorpse;
 
 	GameObject _visual;
-	bool _behindViewModel;
+	readonly ProjectileDrawing _drawing = new();
 
 	// The prefab's root renderer, or ours.
 	ModelRenderer _model;
@@ -922,12 +894,6 @@ public sealed class Projectile {
 	// Its attachments' parts and lights, scaled by its object functions.
 	ObjectAttachments _attachments;
 	ObjectFunctions _functions;
-
-	// Effects carried along, like "detonation started", with their offsets on the projectile.
-	readonly List<(GameObject Effect, Vector3 Offset, Rotation Rotation)> _carried = new();
-
-	// The view model's reach from the camera: one world unit, where Halo's sit within about 0.3.
-	static readonly float ViewModelReach = HaloUnits.ToInches( 1 );
 
 	public void CreateVisual( Scene scene ) {
 		// "__projectile" is the whole projectile; "__attachments" is the same without the model.
@@ -941,21 +907,16 @@ public sealed class Projectile {
 		// Halo draws nothing for a projectile without a model or attachments.
 		if ( whole is null && model is null && attachments is null ) return;
 
-		_visual = scene.CreateLocalObject( "projectile" );
+		_visual = scene.CreateLocalObject( "projectile", stayBehind: false );
 		_visual.Tags.Add( "projectile" );
 		_visual.WorldTransform = new Transform( Drawn( Position ), Orientation );
-		_behindViewModel = LocalPlayerOwner is not null && SpartanView.LocalViewModelShown;
+		_drawing.BehindViewModel = LocalPlayerOwner is not null && SpartanView.LocalViewModelShown;
 
 		if ( whole is not null || attachments is not null ) {
 			// Reuse the in-hand grenade so its glow and hum carry on, as Halo's is the same object.
 			var go = Launch.HeldVisual;
 			if ( go.IsValid() ) {
-				go.SetParent( _visual, false );
-				go.LocalPosition = Vector3.Zero;
-				go.LocalRotation = Rotation.Identity;
-				// Thrown during the tick, so it must leave the hand at once rather than ease over.
-				go.Transform.ClearInterpolation();
-				go.GetComponent<Halo2HiddenRenderers>()?.Show();
+				ProjectileDrawing.TakeFromHand( go, _visual );
 			}
 			else {
 				go = SpawnPrefab( whole ?? attachments, Position, Orientation, _visual, this );
@@ -976,21 +937,13 @@ public sealed class Projectile {
 			_model = renderer;
 		}
 
-		ShowRenderers( !_behindViewModel );
+		_drawing.ShowRenderers( _visual, !_drawing.BehindViewModel );
 	}
 
 	// Spawns a projectile prefab with Halo's sound limits and no shadow.
 	// Its contrails are removed because CreateContrails draws them as Halo does.
 	static GameObject SpawnPrefab( PrefabFile prefab, Vector3 position, Rotation rotation, GameObject parent, object source ) {
-		var go = HaloEffects.SpawnPrefab( prefab, position, rotation.Forward, parent, source );
-		if ( !go.IsValid() ) return null;
-
-		go.WorldRotation = rotation;
-		go.Transform.ClearInterpolation();
-		ContrailAttachments.Strip( go );
-		if ( go.GetComponent<ModelRenderer>() is { } model )
-			model.RenderType = ModelRenderer.ShadowRenderType.Off;
-		return go;
+		return ProjectileDrawing.Prepare( HaloEffects.SpawnPrefab( prefab, position, rotation.Forward, parent, source ), rotation );
 	}
 
 	// The grenade on the "left_hand" marker during a throw, its glow, light and hum already going.
@@ -1006,13 +959,7 @@ public sealed class Projectile {
 		if ( !go.IsValid() ) return null;
 		ObjectAttachments.ForPrefab( go, projectile, lights: true );
 
-		if ( FirstPersonUnit( thrower ) ) {
-			var hidden = go.AddComponent<Halo2HiddenRenderers>();
-			foreach ( var renderer in go.GetComponentsInChildren<Renderer>( true ).Where( x => x.Enabled ).ToList() ) {
-				renderer.Enabled = false;
-				hidden.Renderers.Add( renderer );
-			}
-		}
+		if ( FirstPersonUnit( thrower ) ) ProjectileDrawing.HideInHand( go );
 		return go;
 	}
 
@@ -1020,43 +967,8 @@ public sealed class Projectile {
 	static bool FirstPersonUnit( Halo2Unit unit ) =>
 		unit.IsValid() && unit.IsLocalPlayer && unit.IsAlive && !SpartanView.ThirdPerson;
 
-	// Toggles renderers only; lights and sounds keep going.
-	void ShowRenderers( bool show ) {
-		if ( show ) {
-			foreach ( var renderer in _hidden )
-				if ( renderer.IsValid() ) renderer.Enabled = true;
-			_hidden.Clear();
-			return;
-		}
-
-		if ( !_visual.IsValid() ) return;
-		foreach ( var renderer in _visual.GetComponentsInChildren<Renderer>( true ) ) {
-			if ( !renderer.Enabled ) continue;
-			renderer.Enabled = false;
-			_hidden.Add( renderer );
-		}
-	}
-
-	readonly List<Renderer> _hidden = new();
-
 	// Keeps an effect at its current offset on the projectile until the projectile is gone.
-	public void Carry( GameObject effect ) {
-		if ( !effect.IsValid() ) return;
-		var inverse = Orientation.Inverse;
-		_carried.Add( (effect, inverse * (effect.WorldPosition - Position), inverse * effect.WorldRotation) );
-	}
-
-	void UpdateCarried( Vector3 position, Rotation orientation ) {
-		for ( var i = _carried.Count - 1; i >= 0; i-- ) {
-			var (effect, offset, rotation) = _carried[i];
-			if ( !effect.IsValid() ) {
-				_carried.RemoveAt( i );
-				continue;
-			}
-			effect.WorldPosition = position + orientation * offset;
-			effect.WorldRotation = orientation * rotation;
-		}
-	}
+	public void Carry( GameObject effect ) => _drawing.Carry( effect, Position, Orientation );
 
 	// Each contrail starts where it was fired from. Non-tracer shots skip the tracer.
 	void CreateContrails( Scene scene, PrefabFile prefab ) {
@@ -1065,10 +977,10 @@ public sealed class Projectile {
 
 		foreach ( var attachment in ContrailAttachments.For( Launch.Projectile, prefab ) ) {
 			if ( attachment.Tracer && !Launch.Tracer ) continue;
-			var contrail = system.Create( ContrailDefinition.Get( attachment.Contrail ), ContrailMarker( attachment, Drawn( Position ) ), ContrailOrientation, Velocity );
-			if ( contrail is not null ) _contrails.Add( (contrail, attachment) );
+			var contrail = system.Create( ContrailDefinitions.Get( attachment.Contrail ), ProjectileDrawing.ContrailMarker( attachment.Position, Drawn( Position ), Velocity ), ProjectileDrawing.ContrailOrientation( Velocity ), Velocity );
+			if ( contrail is not null ) _drawing.Contrails.Add( (contrail, attachment.Position, attachment.Tracer) );
 		}
-		_contrailAge = Age;
+		_drawing.ContrailAge = Age;
 	}
 
 	// The shooting hand's first person barrel, or the held weapon's while zoomed or in third person.
@@ -1085,47 +997,20 @@ public sealed class Projectile {
 
 		var range = HaloUnits.ToInches( Tag.MaximumRange > 0 ? Tag.MaximumRange : 1000 );
 		var level = ProjectileSimulation.Get( scene )?.WorldTrace( Position, Position + Velocity.Normal * range );
-		_drawnFrom = Position;
-		_drawnOffset = barrel - Position;
-		_drawnReach = level is { Hit: true, StartedSolid: false } hit ? hit.Distance : range;
+		_drawing.DrawFrom( Position, barrel, level is { Hit: true, StartedSolid: false } hit ? hit.Distance : range );
 	}
 
-	Vector3 _drawnFrom;
-	Vector3 _drawnOffset;
-	float _drawnReach;
-
-	Vector3 Drawn( Vector3 position ) {
-		if ( _drawnReach <= 0 || HitMaterial >= 0 || Stuck || AttachedTo is not null ) return position;
-		return position + _drawnOffset * MathF.Max( 0, 1 - position.Distance( _drawnFrom ) / _drawnReach );
-	}
-
-	readonly List<(Contrail Contrail, ContrailAttachment Attachment)> _contrails = new();
-	float _contrailAge;
-
-	Rotation ContrailOrientation => Velocity.LengthSquared > 1 ? Rotation.LookAt( Velocity.Normal ) : Rotation.Identity;
-
-	Vector3 ContrailMarker( ContrailAttachment attachment, Vector3 position ) => position + ContrailOrientation * attachment.Position;
-
-	// Lays contrail points due since the last update, up to where the projectile is drawn now.
-	void AdvanceContrails( float alpha, Vector3 position ) {
-		var age = Age - (1 - alpha) * HaloUnits.TickInterval;
-		var dt = age - _contrailAge;
-		if ( dt <= 0 ) return;
-		_contrailAge = age;
-
-		foreach ( var (contrail, attachment) in _contrails )
-			contrail.Advance( dt, ContrailMarker( attachment, Drawn( position ) ), ContrailOrientation, Velocity );
-	}
+	Vector3 Drawn( Vector3 position ) => _drawing.Drawn( position, HitMaterial >= 0 || Stuck || AttachedTo is not null );
 
 	// A hit in its last update lays the tracer's points due by then, up to the hit, so the trail reaches it.
 	// Then the contrails are orphaned and stay until their points expire.
 	void ReleaseContrails() {
-		foreach ( var (contrail, attachment) in _contrails ) {
-			if ( attachment.Tracer && CollisionTime is { } time )
-				contrail.OwnerCollision( time, ContrailMarker( attachment, Drawn( Position ) ), ContrailOrientation, Velocity );
+		foreach ( var (contrail, attachment, tracer) in _drawing.Contrails ) {
+			if ( tracer && CollisionTime is { } time )
+				contrail.OwnerCollision( time, ProjectileDrawing.ContrailMarker( attachment, Drawn( Position ), Velocity ), ProjectileDrawing.ContrailOrientation( Velocity ), Velocity );
 			contrail.Orphan();
 		}
-		_contrails.Clear();
+		_drawing.Contrails.Clear();
 	}
 
 	// Draws it alpha of the way through the last tick, as Spartans are drawn.
@@ -1142,33 +1027,17 @@ public sealed class Projectile {
 		var position = PreviousPosition.LerpTo( Position, alpha );
 		var orientation = Rotation.Slerp( PreviousOrientation, Orientation, alpha );
 
-		AdvanceContrails( alpha, position );
-		UpdateCarried( position, orientation );
+		_drawing.AdvanceContrails( Age - (1 - alpha) * HaloUnits.TickInterval, Drawn( position ), Velocity );
+		_drawing.UpdateCarried( position, orientation );
 		if ( !_visual.IsValid() ) return;
 		_attachments?.Update( _functions );
 		ShaderFunctions.Apply( _visual, HaloResources.ModelPath( Tag.Model ), _functions );
 
-		// Thrown or stuck projectiles use their orientation; the rest point along their flight.
-		_visual.WorldPosition = Drawn( position );
-		if ( Launch.Thrown || Stuck || AttachedTo is not null || Velocity.LengthSquared <= 1 )
-			_visual.WorldRotation = orientation;
-		else
-			_visual.WorldRotation = Rotation.LookAt( Velocity.Normal );
-
-		// Halo draws the view model over the world, so our own shots stay hidden behind it until clear of it.
-		// Here they're depth tested, so we hide their renderers instead while lights and sounds keep going.
-		// Once it hits, sticks or stops it's in front of the gun and shows however near it is.
-		if ( _behindViewModel ) {
-			var camera = _visual.Scene.Camera;
-			var leftTheEye = HitMaterial >= 0 || Stuck || AttachedTo is not null || Velocity.LengthSquared < 1;
-			if ( leftTheEye || !SpartanView.LocalViewModelShown || !camera.IsValid() || position.Distance( camera.WorldPosition ) > ViewModelReach ) {
-				_behindViewModel = false;
-				ShowRenderers( true );
-			}
-		}
+		ProjectileDrawing.Place( _visual, Drawn( position ), orientation, Velocity, Launch.Thrown || Stuck || AttachedTo is not null );
+		_drawing.LeaveViewModel( _visual, position, HitMaterial >= 0 || Stuck || AttachedTo is not null || Velocity.LengthSquared < 1, SpartanView.LocalViewModelShown );
 
 		// Stuck to the first person local player, the model is hidden as Halo hides it; glow, light and sound go on.
-		if ( _model.IsValid() && !_behindViewModel )
+		if ( _model.IsValid() && !_drawing.BehindViewModel )
 			_model.Enabled = !(AttachedTo is { } carrier && !SawDeath && FirstPersonUnit( carrier ));
 	}
 
@@ -1184,20 +1053,8 @@ public sealed class Projectile {
 	// Contrails are left to fade out over their points' lifetimes.
 	public void DestroyVisual() {
 		ReleaseContrails();
-		_carried.Clear();
+		_drawing.ClearCarried();
 		if ( _visual.IsValid() ) _visual.Destroy();
 		_visual = null;
-	}
-}
-
-// A held grenade's renderers hidden in first person, shown again once it's thrown.
-public sealed class Halo2HiddenRenderers : Component {
-	public List<Renderer> Renderers { get; } = new();
-
-	public void Show() {
-		foreach ( var renderer in Renderers )
-			if ( renderer.IsValid() ) renderer.Enabled = true;
-		Renderers.Clear();
-		Destroy();
 	}
 }

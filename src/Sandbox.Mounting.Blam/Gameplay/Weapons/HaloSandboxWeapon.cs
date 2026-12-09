@@ -1,12 +1,27 @@
+using System;
+using HaloShared;
+
 namespace HaloWeapons;
 
-// What our Halo weapons need beyond the engine's weapon, as Sandbox's own weapons have it: a model shown while lying in the world, a throw when dropped and the holder's look slowed while zoomed.
+// What our Halo weapons share beyond the engine's weapon: a model shown while lying in the world, a throw when dropped, the holder's look slowed while zoomed, the buttons, the ammo panel, the held model and the holder's posed body.
+// Each game's weapon keeps its combat state, its networked state and its RPCs; this only reaches them through the abstract members.
 public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEvents
 {
 	[Property, Feature( "WorldModel" )] public GameObject DroppedGameObject { get; set; }
 
+	// Where the third person model sits on the holder's hold bone.
+	[Property, Feature( "WorldModel" )] public Vector3 HoldOffset { get; set; }
+	[Property, Feature( "WorldModel" )] public Angles HoldAngles { get; set; }
+
 	[Sync( SyncFlags.FromHost ), Change( nameof( OnIsDroppedChanged ) )]
 	public bool IsDropped { get; set; } = true;
+
+	protected HaloSandboxWeapon()
+	{
+		UsesAmmo = true;
+		DeployTime = 0;
+		PrimaryAutomatic = false;
+	}
 
 	// Public: the type library only lists this assembly's public members, and [Change] finds its callback there.
 	public void OnIsDroppedChanged( bool oldValue, bool newValue )
@@ -14,19 +29,116 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		if ( DroppedGameObject.IsValid() ) DroppedGameObject.Enabled = newValue;
 	}
 
-	// Scales the holder's look input this frame.
-	public virtual void OnCameraMove( PlayerController player, ref Angles angles ) { }
+	// The weapon's tag path, its model, and whether its tag reads.
+	protected abstract string WeaponPath { get; }
+	protected abstract Model HaloModel { get; }
+	protected abstract bool HasTag { get; }
 
-	void PlayerController.IEvents.OnEyeAngles( ref Angles angles )
+	// The magazine size, null without a magazine, and the synced rounds loaded, in reserve and the battery's age.
+	protected abstract int? MagazineSize { get; }
+	protected abstract (int Loaded, int Reserve, float Age) Ammo { get; }
+
+	// The zoom's magnification, 1 unzoomed.
+	public abstract float Magnification { get; }
+
+	public Vector3 EyePosition => Owner?.EyeTransform.Position ?? WorldPosition;
+	public Angles EyeAngles => Owner?.Controller?.EyeAngles ?? WorldRotation.Angles();
+
+	protected override void OnAwake()
 	{
-		if ( IsActive && !IsProxy && Owner is { } owner ) OnCameraMove( owner, ref angles );
+		base.OnAwake();
+		HoldType = HoldTypeOfTag();
+		SetUpAmmo();
+		if ( string.IsNullOrEmpty( DisplayName ) ) DisplayName = WorldModelName();
+		if ( HaloModel is { } model ) SetUpDropped( model );
+	}
+
+	// Sandbox's hold type for the weapon's animation.
+	protected abstract string HoldTypeOfTag();
+
+	// Sandbox's ammo panel shows the Halo magazine (GetReserveAmmo); set on every wake and equip so no saved or hot-reloaded weapon misses it.
+	protected void SetUpAmmo()
+	{
+		var size = MagazineSize;
+		UsesAmmo = true;
+		UsesClips = size is > 0;
+		ClipMaxSize = size ?? 0;
+		if ( UsesClips && Networking.IsHost && Ammo.Loaded >= 0 ) Clip1 = Ammo.Loaded;
+	}
+
+	string WorldModelName()
+	{
+		var name = WeaponPath?.Replace( '\\', '/' ) ?? "";
+		name = name[(name.LastIndexOf( '/' ) + 1)..];
+		var dot = name.LastIndexOf( '.' );
+		return dot > 0 ? name[..dot] : name;
+	}
+
+	// The model lying in the world, made once; each game adds its collision.
+	void SetUpDropped( Model model )
+	{
+		if ( !DroppedGameObject.IsValid() )
+		{
+			DroppedGameObject = new GameObject( GameObject, true, "dropped" );
+			DroppedGameObject.Flags |= GameObjectFlags.NotNetworked;
+			var renderer = DroppedGameObject.AddComponent<ModelRenderer>();
+			renderer.Model = model;
+		}
+		SetUpDroppedCollision( model );
+	}
+
+	protected abstract void SetUpDroppedCollision( Model model );
+
+	protected override void OnUpdate()
+	{
+		base.OnUpdate();
+		TickCombat();
+		if ( !IsProxy && IsActive && Owner is not null ) UpdateOwned();
+		if ( GetComponent<BoxCollider>( true ) is { } box ) box.Enabled = IsDropped;
+		// The dropped model can be made after the weapon was already picked up, which Sandbox's dropped state change never hides.
+		if ( DroppedGameObject.IsValid() ) DroppedGameObject.Enabled = IsDropped;
+		PoseBody();
+	}
+
+	// The owner's frame: the HUD, the zoom sounds and the game's zoom easing.
+	protected abstract void UpdateOwned();
+
+	protected override void OnDisabled()
+	{
+		ReleaseBody();
+		base.OnDisabled();
 	}
 
 	protected override void OnAdded( BaseInventoryComponent inventory )
 	{
 		IsDropped = false;
 		base.OnAdded( inventory );
+		if ( Ammo.Loaded < 0 ) FirstPickedUp();
 	}
+
+	// Host: the starting rounds of a gun picked up for the first time.
+	protected abstract void FirstPickedUp();
+
+	// Equipping readies it again, as Halo readies a weapon switched to.
+	protected override void OnEquipped()
+	{
+		Ready();
+		SetUpAmmo();
+		base.OnEquipped();
+	}
+
+	// Clears the combat state for a fresh ready.
+	protected abstract void Ready();
+
+	protected override void OnHolstered()
+	{
+		ReleaseBody();
+		PutAway();
+		base.OnHolstered();
+	}
+
+	// Puts the weapon away in the combat state and publishes what's left in it.
+	protected abstract void PutAway();
 
 	protected override void DestroyWorldModel()
 	{
@@ -54,5 +166,251 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 			body.AngularVelocity = Vector3.Random * 8;
 		}
 		return true;
+	}
+
+	// first person
+
+	// Sandbox's third person camera, or any camera that leaves out first person objects (a camera entity's view), as the engine's weapons decide.
+	public static bool SeenFromOutside( PlayerController controller, Scene scene ) =>
+		(controller?.ThirdPerson ?? false) || (scene.Camera.IsValid() && scene.Camera.RenderExcludeTags.Has( "firstperson" ));
+
+	// Halo slows the look by the zoom level's magnification at once, not by the eased view.
+	public virtual void OnCameraMove( PlayerController player, ref Angles angles )
+	{
+		var magnification = Magnification;
+		if ( magnification > 1 ) angles /= magnification;
+	}
+
+	void PlayerController.IEvents.OnEyeAngles( ref Angles angles )
+	{
+		if ( IsActive && !IsProxy && Owner is { } owner ) OnCameraMove( owner, ref angles );
+	}
+
+	// Halo's camera never rolls (Sandbox tilts it when strafing), and the firing and damage shakes go in camera space on top of the final camera.
+	protected static void SteadyAndShake( ref CameraView view, (Rotation Rotation, Vector3 Offset) shake )
+	{
+		view.Rotation = view.Rotation.Angles().WithRoll( 0 ).ToRotation();
+		view.Position += view.Rotation * shake.Offset;
+		view.Rotation *= shake.Rotation;
+	}
+
+	// third person
+
+	// The name of the held model's object.
+	protected abstract string WorldModelObjectName { get; }
+
+	protected override void CreateWorldModel()
+	{
+		var renderer = GetComponentInParent<PlayerController>()?.Renderer;
+		var model = HaloModel;
+		if ( renderer is null || model is null ) return;
+
+		if ( Networking.IsHost ) IsDropped = false;
+
+		// Placed every frame on the posed hand (PoseBody).
+		var go = new GameObject( renderer.GameObject, true, WorldModelObjectName );
+		go.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+		// The engine's first person body copies everything under the body except what's under the hold bones or tagged this; it still casts its shadow.
+		go.Tags.Add( "firstperson-hidden" );
+		var held = go.AddComponent<ModelRenderer>();
+		held.Model = model;
+		held.CreateAttachments = true;
+		WorldModel = go;
+		PlaceOnHoldBone( renderer );
+	}
+
+	// The Spartan runs at about 2.25 world units a second in both games; the body's throttle is the holder's speed over that.
+	const float RunSpeed = 2.25f * WorldUnits.WorldScale;
+
+	HaloBodyPose _body;
+	bool _bodyTried;
+	SkinnedModelRenderer _bodyPosed;
+
+	// The holder's Halo body, null until posed or when the game's Spartan can't be loaded.
+	protected HaloBodyPose Body => _body;
+
+	protected abstract HaloBodyPose CreateBody();
+
+	// Whether the weapon goes on Sandbox's hold bone each frame when the game's Spartan can't be loaded.
+	protected virtual bool HoldsWithoutBody => false;
+
+	// The holder in third person, as everyone sees them: Halo's Spartan animation on their body with the weapon on its hand, or Sandbox's own animation when it can't.
+	void PoseBody()
+	{
+		var owner = Owner;
+		var controller = owner?.Controller;
+		var renderer = controller?.Renderer;
+		if ( renderer is null || IsDropped || owner.IsSeated || !Active )
+		{
+			ReleaseBody();
+			return;
+		}
+
+		if ( !_bodyTried )
+		{
+			_bodyTried = true;
+			_body = CreateBody();
+		}
+		if ( _body is null )
+		{
+			if ( HoldsWithoutBody ) PlaceOnHoldBone( renderer );
+			return;
+		}
+		if ( renderer != _bodyPosed ) ReleaseBody();
+
+		// Halo aims and moves relative to the body, which Sandbox turns after the view.
+		var root = renderer.WorldTransform;
+		var yaw = ((controller.EyeAngles.yaw - root.Rotation.Yaw()) % 360 + 540) % 360 - 180;
+		var local = root.Rotation.Inverse * controller.Velocity;
+		var throttle = new Vector2( local.x, local.y ) / RunSpeed;
+		if ( throttle.Length > 1 ) throttle = throttle.Normal;
+
+		if ( !ApplyBody( renderer, root, controller, throttle, yaw, local ) )
+		{
+			PlaceOnHoldBone( renderer );
+			return;
+		}
+		_bodyPosed = renderer;
+		PlaceOnHand( renderer );
+	}
+
+	// Steps and draws the game's Spartan animation on the renderer; false if the model can't take it.
+	protected abstract bool ApplyBody( SkinnedModelRenderer renderer, Transform root, PlayerController controller, Vector2 throttle, float yaw, Vector3 local );
+
+	// Places the held model on the posed body's hand.
+	protected abstract void PlaceOnHand( SkinnedModelRenderer renderer );
+
+	// A model the pose can't take holds the weapon on Sandbox's hold bone.
+	protected void PlaceOnHoldBone( SkinnedModelRenderer renderer )
+	{
+		if ( WorldModel.IsValid() && renderer.TryGetBoneTransform( HoldBone, out var hold ) )
+			WorldModel.WorldTransform = hold.ToWorld( new Transform( HoldOffset, HoldAngles.ToRotation() ) ).WithScale( 1 );
+	}
+
+	// Hands the body back to Sandbox's own animation.
+	void ReleaseBody()
+	{
+		if ( _bodyPosed.IsValid() ) _bodyPosed.ClearPhysicsBones();
+		_bodyPosed = null;
+		_body?.Reset();
+	}
+
+	// input and the combat step
+
+	ushort _pressed;
+
+	// Read every frame on the owner; presses wait for the next Halo tick so none are lost between ticks.
+	protected override void OnControl()
+	{
+		_pressed |= Buttons();
+	}
+
+	// The game's combat buttons, which the keys and halo_hold are kept to.
+	protected abstract ushort ButtonMask { get; }
+
+	static ushort _held;
+	static RealTimeUntil _heldFor;
+
+	// Holds Halo buttons (1 fire, 2 zoom, 4 melee, 8 grenade, 16 reload, the same bits in both games) as if pressed, for testing without a keyboard.
+#if DEBUG
+	[ConCmd( "halo_hold" )]
+#endif
+	public static void Hold( int buttons, float seconds )
+	{
+		_held = (ushort)buttons;
+		_heldFor = seconds;
+	}
+
+	// The buttons halo_hold is holding, 0 when none.
+	public static ushort TestButtons => _heldFor > 0 ? _held : (ushort)0;
+
+	ushort Buttons()
+	{
+		ushort b = TestButtons;
+		if ( Input.Down( "attack1" ) ) b |= HaloButtons.Fire;
+		if ( Input.Down( "attack2" ) ) b |= HaloButtons.Zoom;
+		if ( Input.Down( "reload" ) ) b |= HaloButtons.Reload;
+		if ( Input.Keyboard.Down( "mouse5" ) ) b |= HaloButtons.Melee;
+		if ( Input.Keyboard.Down( "mouse3" ) ) b |= HaloButtons.Grenade;
+		return (ushort)(b & ButtonMask);
+	}
+
+	// This tick's buttons: the presses since the last tick and what's held, without the grenade ones while grenades are off.
+	protected ushort TakeButtons()
+	{
+		var buttons = (ushort)(_pressed | Buttons());
+		if ( !HaloGrenades.Throwable ) buttons &= unchecked((ushort)~(HaloButtons.Grenade | HaloButtons.SwitchGrenade));
+		_pressed = 0;
+		return buttons;
+	}
+
+	// One combat step per Halo tick, on the frame clock (HaloTick).
+	void TickCombat()
+	{
+		if ( IsProxy || !IsActive || Owner is null || !HasTag ) return;
+		for ( var i = 0; i < HaloTick.Advanced; i++ ) Step();
+	}
+
+	protected abstract void Step();
+
+	// The holder's grenades into the combat state, the selection moved off a type that ran out; null without a holder's grenades.
+	protected HaloGrenades TakeGrenades( ref int frags, ref int plasmas, ref int selected )
+	{
+		var grenades = HaloGrenades.For( Owner );
+		if ( grenades is not null ) (frags, plasmas) = (grenades.Frags, grenades.Plasmas);
+		if ( selected == 0 && frags == 0 && plasmas > 0 ) selected = 1;
+		else if ( selected == 1 && plasmas == 0 && frags > 0 ) selected = 0;
+		return grenades;
+	}
+
+	// The combat state's grenades back to the holder's, when they changed.
+	protected static void GiveGrenades( HaloGrenades grenades, int frags, int plasmas )
+	{
+		if ( grenades is not null && (grenades.Frags != frags || grenades.Plasmas != plasmas) )
+			grenades.Set( frags, plasmas );
+	}
+
+	// Sandbox's ammo panel shows the magazine as the clip and the rounds in reserve, or the battery's charge in percent.
+	protected override int GetReserveAmmo( BaseAmmoResource ammoType )
+	{
+		var ammo = Ammo;
+		return UsesClips ? Math.Max( 0, ammo.Reserve ) : (int)MathF.Round( Math.Clamp( 1 - ammo.Age, 0, 1 ) * 100 );
+	}
+
+	// The loaded rounds as Sandbox's clip, set by the host.
+	protected void PublishClip( int loaded )
+	{
+		if ( UsesClips && Clip1 != loaded )
+		{
+			if ( Networking.IsHost ) Clip1 = loaded;
+			else SendClip( loaded );
+		}
+	}
+
+	// Asks the host to set the clip, through the game's own RPC.
+	protected abstract void SendClip( int loaded );
+
+	// shots
+
+	// Projectile keys and shot seeds tell shooters apart by their connection.
+	protected int Shooter => Math.Abs( (Network.Owner?.Id ?? Guid.Empty).GetHashCode() ) % 4096;
+
+	// The first shot of a burst keeps its contrail, then one after every "between" shots; the seed's low bit says which, so everyone draws the same.
+	protected static bool IsTracer( int between, int shotCount ) => shotCount <= 1 || (shotCount - 1) % (Math.Max( 0, between ) + 1) == 0;
+	protected static int TracerSeed( int seed, bool tracer ) => (seed & ~1) | (tracer ? 1 : 0);
+
+	// HUD
+
+	// The plain crosshair that stands in when the mount's HUD data can't be read: a circle widening with the spread error.
+	protected static void DrawPlainCrosshair( Painter painter, Vector2 center, float error )
+	{
+		using var scope = painter.Scope();
+		painter.BlendMode = BlendMode.Lighten;
+		var color = new Color( 0.45f, 0.75f, 1f, 0.9f );
+		painter.Stroke = Stroke.Solid( color, 2 );
+		var radius = 10 + MathF.Max( 0, error ) * 24;
+		painter.Circle( center, radius );
+		painter.Fill = Fill.Solid( color );
+		painter.Circle( center, 1.5f );
 	}
 }

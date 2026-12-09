@@ -1,12 +1,15 @@
 using Halo2.Combat;
 using System;
+using HaloShared;
 
 namespace Halo2.Data;
 
-// Loads the gameplay data the Blam mount exports from the MCC install, once.
+// The gameplay data the Blam mount exports from the MCC install, parsed once (MountData).
 // The resources are mount://halo2/game.json, maps/<map>.json and tags/<tag>.json.
 // A failed read isn't retried until the mount's state changes.
-public static class HaloDataStore {
+public sealed class HaloDataStore : MountData<Halo2Game> {
+	HaloDataStore() { }
+
 	static HaloGameData _game;
 	static int _gameFailedState = -1;
 	static readonly Dictionary<string, (HaloMapData Data, int State)> _maps = new();
@@ -52,42 +55,7 @@ public static class HaloDataStore {
 		}
 	}
 
-	public static HaloMapData Map( string mapName ) {
-		var state = HaloMountCheck.MountState;
-		if ( _maps.TryGetValue( mapName, out var cached ) && (cached.Data is not null || cached.State == state) )
-			return cached.Data;
-
-		var data = Parse<HaloMapData>( ReadMount( $"maps/{mapName}.json" ) );
-		_maps[mapName] = (data, state);
-		return data;
-	}
-
-	// One tag from the mount's export, e.g. Tag<EffectDefinitionTag>( "effects/impact/.../airborne_detonation.effe" ).
-	public static T Tag<T>( string tagPath ) where T : class => Parse<T>( ReadMount( $"tags/{tagPath}.json" ) );
-
-	// A text resource from the mount's data export.
-	// Its loader is synchronous, so the task has already finished.
-	public static string ReadMount( string path ) {
-		try {
-			var loader = HaloMountCheck.Mount?.GetByPath( $"mount://{HaloMountCheck.Ident}/{path}" );
-			return loader?.GetOrCreate().Result as string;
-		}
-		catch ( Exception e ) {
-			Log.Warning( $"Couldn't read mount://{HaloMountCheck.Ident}/{path}: {e.Message}" );
-			return null;
-		}
-	}
-
-	static T Parse<T>( string json ) where T : class {
-		if ( string.IsNullOrEmpty( json ) ) return null;
-		try {
-			return Json.Deserialize<T>( json );
-		}
-		catch ( Exception e ) {
-			Log.Warning( $"Couldn't read Halo data ({typeof( T ).Name}): {e.Message}" );
-			return null;
-		}
-	}
+	public static HaloMapData Map( string mapName ) => ReadMap( _maps, mapName );
 
 	// The multiplayer Spartan's biped and model tags.
 	public static BipedTag SpartanBiped => Game?.SpartanBiped;

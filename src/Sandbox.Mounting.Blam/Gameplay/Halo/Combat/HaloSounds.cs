@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Halo.Data;
+using HaloShared;
 
 namespace Halo.Combat;
 
@@ -19,21 +20,17 @@ public static class HaloSounds {
 		_ => "",
 	};
 
-	static readonly Dictionary<string, SoundEvent> Loaded = new();
-	static readonly Dictionary<string, Task<SoundEvent>> Loading = new();
-	static readonly HashSet<string> Missing = new();
+	// The mount's sound events, loaded on demand.
+	static readonly SoundEvents Events = new();
 
-	// Seconds a sound may start late after being asked for while still loading.
-	const float MaxLateStart = 0.3f;
-
-	public static int LoadedCount => Loaded.Count;
+	public static int LoadedCount => Events.LoadedCount;
 
 	// A looping sound tag gives its first track. Null while loading or if the mount lacks it.
 	public static SoundEvent Get( string soundTag ) {
 		var path = PathOf( soundTag );
 		if ( path is null ) return null;
-		if ( TryLoaded( path, out var e ) ) return e;
-		Request( path );
+		if ( Events.TryLoaded( path, out var e ) ) return e;
+		Events.Request( path );
 		return null;
 	}
 
@@ -43,39 +40,6 @@ public static class HaloSounds {
 		if ( soundTag.EndsWith( ".lsnd" ) )
 			return HaloResources.SoundPath( $"{HaloEffects.WithoutExtension( soundTag )}__track0{LoopSuffix( part )}" );
 		return HaloResources.SoundPath( soundTag );
-	}
-
-	// Joining a game resets the resource library and destroys cached events, so dead ones are dropped and reloaded.
-	static bool TryLoaded( string path, out SoundEvent e ) {
-		if ( !Loaded.TryGetValue( path, out e ) ) return false;
-		if ( e.IsValid() ) return true;
-		Loaded.Remove( path );
-		e = null;
-		return false;
-	}
-
-	static Task<SoundEvent> Request( string path ) {
-		if ( Loading.TryGetValue( path, out var task ) ) return task;
-		if ( Missing.Contains( path ) ) return Task.FromResult<SoundEvent>( null );
-
-		task = LoadAsync( path );
-		Loading[path] = task;
-		return task;
-	}
-
-	static async Task<SoundEvent> LoadAsync( string path ) {
-		SoundEvent e = null;
-		try {
-			e = await ResourceLibrary.LoadAsync<SoundEvent>( path );
-		}
-		catch ( Exception ex ) {
-			Log.Warning( $"Couldn't load {path}: {ex.Message}" );
-		}
-
-		Loading.Remove( path );
-		if ( e is null ) Missing.Add( path );
-		else Loaded[path] = e;
-		return e;
 	}
 
 	// Null unless it started right away: still loading, over Halo's copy limits, or skipped at this scale.
@@ -107,10 +71,10 @@ public static class HaloSounds {
 		var loopTrack = soundTag.EndsWith( ".lsnd" );
 		var fadeIn = fadeInOverride ?? (HaloDataStore.Game?.LoopTrack( soundTag ) is { } track ? LoopFadeIn( track, part ) : 0);
 
-		if ( TryLoaded( path, out var e ) )
+		if ( Events.TryLoaded( path, out var e ) )
 			return Start( e, definition, position, volume, pitch, local, source, loopTrack, fadeIn );
 
-		if ( loopTrack ) Request( path );
+		if ( loopTrack ) Events.Request( path );
 		else _ = PlayWhenLoaded( path, definition, position, volume, pitch, local, source, started );
 		return null;
 	}
@@ -131,7 +95,7 @@ public static class HaloSounds {
 	// Loads a looping sound part ahead so it can start at once.
 	public static void Preload( string soundTag, LoopPart part ) {
 		var path = PathOf( soundTag, part );
-		if ( path is not null && !TryLoaded( path, out _ ) ) Request( path );
+		if ( path is not null && !Events.TryLoaded( path, out _ ) ) Events.Request( path );
 	}
 
 	public static bool HasAlternateLoop( string soundTag ) => !string.IsNullOrEmpty( HaloDataStore.Game?.LoopTrack( soundTag )?.AlternateLoop );
@@ -206,9 +170,7 @@ public static class HaloSounds {
 		HaloDataStore.Game?.LoopTrack( soundTag ) is { } track && track.Flags.Contains( "fade out at stop" ) ? track.FadeOutDuration : 0;
 
 	static async Task PlayWhenLoaded( string path, string definition, Vector3 position, float volume, float pitch, bool local, object source, Action<SoundHandle> started ) {
-		var asked = RealTime.Now;
-		var e = await Request( path );
-		if ( e is null || RealTime.Now - asked > MaxLateStart ) return;
+		if ( await Events.LoadedInTime( path ) is not { } e ) return;
 		if ( Start( e, definition, position, volume, pitch, local, source, false, 0 ) is { } handle ) started?.Invoke( handle );
 	}
 
@@ -236,7 +198,7 @@ public static class HaloSounds {
 	// Halo's limits on copies of a sound
 
 	// Every Halo sound playing, tracked on Halo's channels for its copy limits.
-	static readonly SoundChannels Channels = new();
+	static readonly SoundChannels Channels = new( SoundStealing.Nearest );
 
 	// A canonical sound tag key: no extension, forward slashes, a looping sound as its loop's tag. Null if none.
 	static string DefinitionOf( string soundTag ) {
@@ -328,30 +290,6 @@ public static class HaloSounds {
 		? mouth[Math.Clamp( (int)(speech.Time * MouthSamplesPerSecond), 0, mouth.Length - 1 )] / 255f
 		: null;
 
-	static float ListenerDistanceSquared( Vector3 position ) {
-		var wu = HaloUnits.ToWorldUnits( position.Distance( Sound.Listener.Position ) );
-		return wu * wu;
-	}
-
-	sealed class HandleSound( SoundHandle handle, bool local, byte[] mouth ) : IChannelSound {
-		public byte[] Mouth => mouth;
-		public float Time => handle.Time;
-		public bool IsPlaying => handle.IsValid && !handle.IsStopped && !handle.Finished;
-		public float DistanceSquared => local ? 0 : ListenerDistanceSquared( handle.Position );
-		public void Stop() => handle.Stop( 0 );
-	}
-
-	// Counts as playing for a moment after assignment, since it only starts when its effect is enabled.
-	sealed class ComponentSound( BaseSoundComponent sound ) : IChannelSound {
-		readonly RealTimeSince _assigned = 0;
-
-		public bool IsPlaying => sound.IsValid() && (_assigned < 0.25f || ((Component.ITemporaryEffect)sound).IsActive);
-		public float DistanceSquared => !sound.IsValid() || sound.Force2d ? 0 : ListenerDistanceSquared( sound.WorldPosition );
-		public void Stop() {
-			if ( sound.IsValid() ) sound.StopSound();
-		}
-	}
-
 	// Call before enabling the effect. Removes sounds Halo's copy limits wouldn't play and takes channels for the rest.
 	// The local player's own sounds in unspatialized classes are played 2D instead.
 	public static void LimitEffectSounds( GameObject effect, object source, bool own = false ) {
@@ -367,7 +305,7 @@ public static class HaloSounds {
 				continue;
 			}
 			var limits = LimitsOf( definition );
-			var distance = sound.Force2d ? 0 : ListenerDistanceSquared( sound.WorldPosition );
+			var distance = sound.Force2d ? 0 : SoundEvents.ListenerDistanceSquared( sound.WorldPosition );
 			// An attachment's looping sound, like a plasma grenade's hum, is admitted by MCC's looping track rule.
 			var loopTrack = sound.GameObject.Tags.Has( "halo_looping_sound" );
 			var channel = Channels.Admit( definition, limits, source, distance, loopTrack, RealTime.Now );
@@ -385,15 +323,7 @@ public static class HaloSounds {
 
 	// "mount://haloce/sound/sfx/x.sound" becomes "sound/sfx/x". A track event maps to the sound tag it loops.
 	static string DefinitionOfEvent( string resourcePath ) {
-		if ( string.IsNullOrEmpty( resourcePath ) ) return null;
-		var path = resourcePath.Replace( '\\', '/' );
-		var root = path.IndexOf( "://" );
-		if ( root >= 0 ) {
-			path = path[(root + 3)..];
-			var slash = path.IndexOf( '/' );
-			path = slash >= 0 ? path[(slash + 1)..] : path;
-		}
-		var definition = HaloEffects.WithoutExtension( path )?.ToLowerInvariant();
+		var definition = SoundEvents.DefinitionOfEvent( resourcePath );
 		return TrackLoop( definition ) ?? definition;
 	}
 
@@ -454,11 +384,11 @@ public static class HaloSounds {
 	static SoundHandle Start( SoundEvent e, string definition, Vector3 position, float volume, float pitch, bool local, object source, bool loopTrack, float fadeIn ) {
 		if ( Application.IsHeadless ) return null;
 		var limits = LimitsOf( definition );
-		var channel = Channels.Admit( definition, limits, source, local ? 0 : ListenerDistanceSquared( position ), loopTrack, RealTime.Now );
+		var channel = Channels.Admit( definition, limits, source, local ? 0 : SoundEvents.ListenerDistanceSquared( position ), loopTrack, RealTime.Now );
 		if ( channel < 0 ) return null;
 
-		var file = NextPermutation( e, definition );
-		var handle = PlayPermutation( e, file, fadeIn );
+		var file = Events.NextPermutation( e, TagOf( definition )?.PitchRanges is { Count: 1 } ranges ? ranges[0].Permutations : null, p => p.SkipFraction );
+		var handle = SoundEvents.PlayPermutation( e, file, fadeIn );
 		if ( handle is null ) return null;
 		if ( !local ) handle.Position = position;
 		var mouth = limits?.Speech == true ? MouthData( definition, e.Sounds.IndexOf( file ) ) : null;
@@ -483,66 +413,7 @@ public static class HaloSounds {
 		return stereo ? 1 : 0.5f;
 	}
 
-	// Halo's choice of permutation
-
-	// Permutations played since the event last ran through them all.
-	sealed class PermutationHistory {
-		public ulong Played;
-		public int Previous = -1;
-	}
-
-	static readonly Dictionary<SoundEvent, PermutationHistory> Histories = new();
-
-	// How many unplayed permutations Halo tries against their skip fractions before playing one anyway.
-	const int MaxSkippedPermutations = 16;
-
-	// Walks from a random permutation to the first unplayed one, so nothing repeats until all have played.
-	// The last one played doesn't start the next round. An unplayed one can still be skipped by its skip fraction.
-	static SoundFile NextPermutation( SoundEvent e, string definition ) {
-		var count = e.Sounds?.Count ?? 0;
-		if ( count <= 1 ) return e.Sounds?.FirstOrDefault();
-
-		if ( !Histories.TryGetValue( e, out var history ) )
-			Histories[e] = history = new PermutationHistory();
-
-		var permutations = TagOf( definition )?.PitchRanges is { Count: 1 } ranges ? ranges[0].Permutations : null;
-		var all = count >= 64 ? ulong.MaxValue : (1UL << count) - 1;
-		var index = Game.Random.Int( 0, count - 1 );
-		var attempts = 0;
-		while ( true ) {
-			if ( (~history.Played & all) == 0 )
-				history.Played = history.Previous >= 0 ? 1UL << history.Previous : 0;
-
-			var bit = 1UL << index;
-			if ( (history.Played & bit) == 0 ) {
-				history.Played |= bit;
-				if ( attempts++ == MaxSkippedPermutations ) break;
-				var skip = index < permutations?.Count ? permutations[index].SkipFraction : 0;
-				if ( Game.Random.Float( 0, 1 ) >= skip ) break;
-			}
-			index = (index + 1) % count;
-		}
-
-		history.Previous = index;
-		return e.Sounds[index];
-	}
-
-	// Plays a chosen file with the event's own settings.
-	static SoundHandle PlayPermutation( SoundEvent e, SoundFile file, float fadeIn ) {
-		if ( file is null ) return null;
-		var handle = Sound.PlayFile( file, e.Volume.GetValue(), e.Pitch.GetValue(), 0, fadeIn );
-		if ( handle is null || !handle.IsValid ) return null;
-		handle.Distance = e.Distance;
-		handle.Falloff = e.Falloff;
-		handle.TargetMixer = e.DefaultMixer.Get();
-		handle.DistanceAttenuation = e.DistanceAttenuation;
-		handle.AirAbsorption = e.AirAbsorption;
-		handle.OcclusionEnabled = e.OcclusionEnabled;
-		handle.ReverbEnabled = e.ReverbEnabled;
-		return handle;
-	}
-
-	// Loads every sound the game data uses, a few at a time so decoding doesn't stall a frame.
+	// Loads every sound the game data uses.
 	public static async Task PreloadAll() {
 		var game = HaloDataStore.Game;
 		if ( game is null ) return;
@@ -577,20 +448,6 @@ public static class HaloSounds {
 		foreach ( var m in game.Globals?.Materials ?? new() )
 			tags.Add( m?.MeleeHitSound );
 
-		var paths = tags.Select( x => PathOf( x ) ).Where( x => x is not null ).Distinct().ToList();
-		var started = RealTime.Now;
-
-		// The sounds you hear first go first.
-		paths = paths.OrderBy( x => x.Contains( "footsteps" ) || x.Contains( "/ui/" ) || x.Contains( "weapons/" ) ? 0 : 1 ).ToList();
-
-		const int parallel = 4;
-		for ( var i = 0; i < paths.Count; i += parallel ) {
-			// Task.WhenAll isn't on the s&box whitelist.
-			var batch = paths.Skip( i ).Take( parallel ).Where( x => !TryLoaded( x, out _ ) ).Select( Request ).ToList();
-			foreach ( var task in batch )
-				await task;
-		}
-
-		Log.Info( $"Halo sounds: {Loaded.Count} loaded, {Missing.Count} missing, in {RealTime.Now - started:0.0}s" );
+		await Events.LoadAll( tags.Select( x => PathOf( x ) ).Where( x => x is not null ).Distinct().ToList() );
 	}
 }

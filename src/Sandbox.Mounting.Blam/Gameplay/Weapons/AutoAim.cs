@@ -2,6 +2,7 @@ using System;
 using Halo;
 using Halo.Combat;
 using Halo.Data;
+using HaloShared;
 
 namespace HaloWeapons;
 
@@ -37,12 +38,7 @@ public static class AutoAim {
 		if ( !Search( scene, shooter, parameters, origin, aim, out var target ) || target.Level <= 0 ) return null;
 
 		level = target.Level;
-		var toTarget = (target.Point - origin).Normal;
-		var dir = Vector3.Lerp( aim, toTarget, target.Level ).Normal;
-		var angle = MathF.Acos( Math.Clamp( Vector3.Dot( dir, aim ), -1, 1 ) ).RadianToDegree();
-		if ( angle > parameters.DeviationAngle && angle > 0 )
-			dir = Vector3.Lerp( aim, dir, parameters.DeviationAngle / angle ).Normal;
-		deflected = dir;
+		deflected = AimAssist.Deflect( origin, aim, target.Point, target.Level, parameters.DeviationAngle );
 		return target.Unit;
 	}
 
@@ -83,18 +79,9 @@ public static class AutoAim {
 		if ( unit is null || !unit.IsValid() || !unit.IsAlive || unit.GameObject == shooter?.GameObject ) return;
 		var (a, b) = Pill( unit );
 
-		var point = ClosestOnSegment( a, b, position, direction );
-		var offset = point - position;
-		var perpendicular = offset - direction * Vector3.Dot( offset, direction );
-		if ( perpendicular.Length > width ) perpendicular = perpendicular.Normal * width;
-		point -= perpendicular;
+		if ( !AimAssist.PillPoint( a, b, width, position, direction, out var point, out var distance, out var angle ) ) return;
 
-		var to = point - position;
-		var distance = to.Length;
-		if ( distance <= 0 ) return;
-		var angle = MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, direction ), -1, 1 ) ).RadianToDegree();
-
-		var level = Atten( distance, parameters.AutoaimRange ) * Atten( angle, parameters.AutoaimAngle );
+		var level = AimAssist.Atten( distance, parameters.AutoaimRange ) * AimAssist.Atten( angle, parameters.AutoaimAngle );
 		if ( level > 0 ) _targets.Add( new Target( unit, point, distance, angle, level ) );
 	}
 
@@ -105,26 +92,5 @@ public static class AutoAim {
 			return (pelvis.Position, head.Position);
 		var root = unit.Root.Position;
 		return (root + Vector3.Up * HaloUnits.ToInches( 0.2f ), unit.Head);
-	}
-
-	// 1 up to half the maximum, then linear down to 0 at the maximum.
-	static float Atten( float value, float max ) {
-		if ( max <= 0 ) return 0;
-		if ( value <= max * 0.5f ) return 1;
-		return Math.Clamp( 1 - (value - max * 0.5f) / (max * 0.5f), 0, 1 );
-	}
-
-	// The point on segment ab closest to the ray.
-	static Vector3 ClosestOnSegment( Vector3 a, Vector3 b, Vector3 origin, Vector3 dir ) {
-		var u = b - a;
-		var w = a - origin;
-		var aa = Vector3.Dot( u, u );
-		var bb = Vector3.Dot( u, dir );
-		var cc = Vector3.Dot( dir, dir );
-		var dd = Vector3.Dot( u, w );
-		var ee = Vector3.Dot( dir, w );
-		var denom = aa * cc - bb * bb;
-		var s = denom > 1e-6f ? Math.Clamp( (bb * ee - cc * dd) / denom, 0, 1 ) : 0;
-		return a + u * s;
 	}
 }

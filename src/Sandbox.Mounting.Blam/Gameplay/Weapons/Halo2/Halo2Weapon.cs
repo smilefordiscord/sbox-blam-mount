@@ -1,6 +1,7 @@
 using System;
 using Halo2.Combat;
 using Halo2.Data;
+using HaloShared;
 
 namespace HaloWeapons;
 
@@ -12,10 +13,6 @@ namespace HaloWeapons;
 public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHalo2Hands {
 	// The weapon tag, e.g. "objects/weapons/rifle/battle_rifle/battle_rifle.weap".
 	[Property] public string WeaponTag { get; set; } = "objects/weapons/rifle/battle_rifle/battle_rifle.weap";
-
-	// Where the third person model sits on the holder's hold bone.
-	[Property, Feature( "WorldModel" )] public Vector3 HoldOffset { get; set; }
-	[Property, Feature( "WorldModel" )] public Angles HoldAngles { get; set; }
 
 	public WeaponTag Tag => HaloDataStore.Game?.Weapon( WeaponTag );
 
@@ -29,36 +26,22 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	readonly CombatSim _sim = new() { Data = GameCombatData.Instance };
 	readonly FiringEffectCycle[] _firingEffects = { new(), new() };
 	SpartanView _view;
-	ushort _pressed;
 	TimeSince _sinceFired = 100;
 	TimeSince _sinceReadied;
 	int _lastBarrel;
 	int _soundedZoom = -1;
 
-	public Halo2Weapon() {
-		UsesAmmo = true;
-		DeployTime = 0;
-		PrimaryAutomatic = false;
-	}
-
-	protected override void OnAwake() {
-		base.OnAwake();
-		HoldType = HoldTypeOf( Tag );
-		SetUpAmmo();
-		if ( string.IsNullOrEmpty( DisplayName ) ) DisplayName = WorldModelName();
-		SetUpDropped();
-	}
-
-	void SetUpAmmo() {
-		var magazine = Tag?.Magazine( 0 );
-		UsesAmmo = true;
-		UsesClips = magazine is { RoundsLoadedMaximum: > 0 };
-		ClipMaxSize = magazine?.RoundsLoadedMaximum ?? 0;
-		if ( UsesClips && Networking.IsHost && Loaded >= 0 ) Clip1 = Loaded;
-	}
+	protected override string WeaponPath => WeaponTag;
+	protected override Model HaloModel => HaloResources.LoadModel( Tag?.Model );
+	protected override bool HasTag => Tag is not null;
+	protected override int? MagazineSize => Tag?.Magazine( 0 )?.RoundsLoadedMaximum;
+	protected override (int Loaded, int Reserve, float Age) Ammo => (Loaded, Reserve, Age);
+	protected override string WorldModelObjectName => "halo 2 world model";
+	protected override ushort ButtonMask => CombatButtons.All;
 
 	// Pistols and the sword in one hand, the heavy weapons on the shoulder, by the tag's folder.
-	string HoldTypeOf( WeaponTag tag ) {
+	protected override string HoldTypeOfTag() {
+		var tag = Tag;
 		var path = WeaponTag?.Replace( '\\', '/' ) ?? "";
 		if ( path.Contains( "/pistol/" ) || (tag?.MeleeOnly ?? false) ) return "Pistol";
 		if ( path.Contains( "/support_" ) ) return "RPG";
@@ -66,25 +49,8 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		return "Rifle";
 	}
 
-	string WorldModelName() {
-		var name = WeaponTag?.Replace( '\\', '/' ) ?? "";
-		name = name[(name.LastIndexOf( '/' ) + 1)..];
-		var dot = name.LastIndexOf( '.' );
-		return dot > 0 ? name[..dot] : name;
-	}
-
 	// Lying in the world it's the Halo 2 model with a box around it to land on.
-	void SetUpDropped() {
-		var model = HaloResources.LoadModel( Tag?.Model );
-		if ( model is null ) return;
-
-		if ( !DroppedGameObject.IsValid() ) {
-			DroppedGameObject = new GameObject( GameObject, true, "dropped" );
-			DroppedGameObject.Flags |= GameObjectFlags.NotNetworked;
-			var renderer = DroppedGameObject.AddComponent<ModelRenderer>();
-			renderer.Model = model;
-		}
-
+	protected override void SetUpDroppedCollision( Model model ) {
 		var box = GetOrAddComponent<BoxCollider>();
 		var bounds = model.Bounds;
 		box.Center = bounds.Center;
@@ -92,28 +58,13 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		GetOrAddComponent<Rigidbody>();
 	}
 
-	protected override void OnUpdate() {
-		base.OnUpdate();
-		TickCombat();
-		if ( GetComponent<BoxCollider>( true ) is { } box ) box.Enabled = IsDropped;
-		if ( !IsProxy && IsActive && Owner is not null ) {
-			Halo2.UI.Halo2WeaponHud.Ensure( Scene );
-			ZoomSounds();
-		}
-		// The dropped model can be made after the weapon was already picked up, which Sandbox's dropped state change never hides.
-		if ( DroppedGameObject.IsValid() ) DroppedGameObject.Enabled = IsDropped;
-		PoseBody();
+	protected override void UpdateOwned() {
+		Halo2.UI.Halo2WeaponHud.Ensure( Scene );
+		ZoomSounds();
 	}
 
-	protected override void OnDisabled() {
-		ReleaseBody();
-		base.OnDisabled();
-	}
-
-	// Host: a gun picked up for the first time comes with Halo 2's starting rounds.
-	protected override void OnAdded( BaseInventoryComponent inventory ) {
-		base.OnAdded( inventory );
-		if ( Loaded >= 0 ) return;
+	// A gun picked up for the first time comes with Halo 2's starting rounds.
+	protected override void FirstPickedUp() {
 		var magazine = Tag?.Magazine( 0 );
 		if ( magazine is null ) {
 			Loaded = Reserve = 0;
@@ -123,20 +74,15 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		Reserve = Math.Min( magazine.RoundsTotalInitial - Loaded, magazine.RoundsInventoryMaximum );
 	}
 
-	// Equipping readies it again, as Halo 2 readies a weapon switched to.
-	protected override void OnEquipped() {
+	protected override void Ready() {
 		_state = CombatState.Empty;
-		SetUpAmmo();
-		base.OnEquipped();
 	}
 
-	protected override void OnHolstered() {
-		ReleaseBody();
+	protected override void PutAway() {
 		if ( !string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
 			_sim.PutAway( ref _state, 0 );
 			Publish();
 		}
-		base.OnHolstered();
 	}
 
 	// first person
@@ -156,7 +102,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	}
 
 	protected override void PlaceViewModel( CameraComponent camera, in CameraView view ) {
-		var thirdPerson = HaloWeapon.SeenFromOutside( Owner?.Controller, Scene );
+		var thirdPerson = SeenFromOutside( Owner?.Controller, Scene );
 		SpartanView.ThirdPerson = thirdPerson;
 
 		// The weapon stays at the camera before camera_control moved it, as halo2sbox draws it; posing it at the moved camera fed the node's pose back into itself.
@@ -176,31 +122,20 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		float.IsFinite( t.Position.x ) && float.IsFinite( t.Position.y ) && float.IsFinite( t.Position.z ) && t.Position.Length < 100
 		&& float.IsFinite( t.Rotation.x ) && float.IsFinite( t.Rotation.y ) && float.IsFinite( t.Rotation.z ) && float.IsFinite( t.Rotation.w );
 
-	public float Magnification => Zoom.Of( Tag, _state.ZoomLevel );
+	public override float Magnification => Zoom.Of( Tag, _state.ZoomLevel );
 
 	protected override void ModifyCamera( CameraComponent camera, ref CameraView view ) {
-		// Halo's camera never rolls.
-		view.Rotation = view.Rotation.Angles().WithRoll( 0 ).ToRotation();
-
-		// The firing and damage shakes, in camera space on top of the final camera.
-		var (shakeRotation, shakeOffset) = CameraShake.Sample();
-		view.Position += view.Rotation * shakeOffset;
-		view.Rotation *= shakeRotation;
+		SteadyAndShake( ref view, CameraShake.Sample() );
 
 		// Halo 2's first person camera follows the weapon's camera_control node.
 		_cameraControl = null;
-		if ( _view?.CameraControl is { } control && Usable( control ) && !HaloWeapon.SeenFromOutside( Owner?.Controller, Scene ) ) {
+		if ( _view?.CameraControl is { } control && Usable( control ) && !SeenFromOutside( Owner?.Controller, Scene ) ) {
 			view.Position += view.Rotation * control.Position;
 			view.Rotation *= control.Rotation;
 			_cameraControl = control;
 		}
 
 		view.FieldOfView = ZoomedVerticalFov( view.FieldOfView, Magnification );
-	}
-
-	public override void OnCameraMove( PlayerController player, ref Angles angles ) {
-		var magnification = Magnification;
-		if ( magnification > 1 ) angles /= magnification;
 	}
 
 	// Every zoom change plays the zoom in sound, scaled by depth, or the zoom out sound; a weapon without a zoom uses the binoculars'.
@@ -219,91 +154,45 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 
 	// third person
 
-	protected override void CreateWorldModel() {
-		var renderer = GetComponentInParent<PlayerController>()?.Renderer;
-		var model = HaloResources.LoadModel( Tag?.Model );
-		if ( renderer is null || model is null ) return;
-
-		if ( Networking.IsHost ) IsDropped = false;
-
-		// Placed every frame on the posed hand (PoseBody).
-		var go = new GameObject( renderer.GameObject, true, "halo 2 world model" );
-		go.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-		// The engine's first person body copies everything under the body except what's under the hold bones or tagged this; it still casts its shadow.
-		go.Tags.Add( "firstperson-hidden" );
-		var held = go.AddComponent<ModelRenderer>();
-		held.Model = model;
-		held.CreateAttachments = true;
-		WorldModel = go;
-		PlaceOnHoldBone( renderer );
-	}
-
 	// The held model's muzzle.
 	public Vector3? HeldMuzzle => WorldModel.IsValid() && WorldModel.GetComponent<ModelRenderer>()?.GetAttachmentObject( "primary_trigger" ) is { } m && m.IsValid() ? m.WorldPosition : null;
 
-	// input and the combat step
-
-	protected override void OnControl() {
-		_pressed |= Buttons();
-	}
-
-	// halo_hold holds buttons for testing; it presses Halo CE's bits, which are the same for fire, zoom, melee, grenade and reload.
-	static ushort Buttons() {
-		ushort b = HaloWeapon.TestButtons;
-		if ( Input.Down( "attack1" ) ) b |= CombatButtons.Fire;
-		if ( Input.Down( "attack2" ) ) b |= CombatButtons.Zoom;
-		if ( Input.Down( "reload" ) ) b |= CombatButtons.Reload;
-		if ( Input.Keyboard.Down( "mouse5" ) ) b |= CombatButtons.Melee;
-		if ( Input.Keyboard.Down( "mouse3" ) ) b |= CombatButtons.Grenade;
-		return (ushort)(b & CombatButtons.All);
-	}
-
-	void TickCombat() {
-		if ( IsProxy || !IsActive || Owner is null || Tag is null ) return;
-		for ( var i = 0; i < Halo2.Combat.HaloTick.Advanced; i++ ) Step();
-	}
+	// the combat step
 
 	// A melee scores half its damage range running forward over 0.9 of the run speed, and all of it airborne more than 7 ticks.
 	int _airborneTicks;
 
-	void Step() {
+	protected override void Step() {
 		if ( string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
 			_state.Slot0 = WeaponSlotState.For( WeaponTag, Math.Max( 0, Loaded ), Math.Max( 0, Reserve ), Age );
 			_state.Slot0.Heat = Heat;
 			_state.ActiveSlot = _state.DesiredSlot = 0;
 		}
 
-		var grenades = HaloGrenades.For( Owner );
-		if ( grenades is not null ) (_state.Frags, _state.Plasmas) = (grenades.Frags, grenades.Plasmas);
-		if ( _state.SelectedGrenade == 0 && _state.Frags == 0 && _state.Plasmas > 0 ) _state.SelectedGrenade = 1;
-		else if ( _state.SelectedGrenade == 1 && _state.Plasmas == 0 && _state.Frags > 0 ) _state.SelectedGrenade = 0;
+		var grenades = TakeGrenades( ref _state.Frags, ref _state.Plasmas, ref _state.SelectedGrenade );
 
 		_airborneTicks = IsAirborne ? _airborneTicks + 1 : 0;
 		var runForward = HaloDataStore.Game?.Globals?.Player?.RunForward ?? 2.25f;
 		var forward = Halo2.Combat.HaloUnits.ToWorldUnits( Vector3.Dot( Owner.Controller?.Velocity ?? default, EyeAngles.Forward ) ) / runForward;
 		var environment = new CombatEnvironment {
-			CommandTick = (int)Halo2.Combat.HaloTick.Count,
+			CommandTick = (int)HaloTick.Count,
 			Airborne = _airborneTicks > 0,
 			MeleeEta = -1,
 			MeleeScale = _airborneTicks > 7 ? 1 : forward > 0.9f ? 127f / 255f : 0,
 		};
 
-		var buttons = (ushort)(_pressed | Buttons());
-		if ( !HaloGrenades.Throwable ) buttons &= unchecked((ushort)~(CombatButtons.Grenade | CombatButtons.SwitchGrenade));
-		_pressed = 0;
+		var buttons = TakeButtons();
 		_frame = Frame;
 		_ticking = true;
 		_sim.Tick( ref _state, buttons, environment, this );
 		_ticking = false;
 		_view?.Tick();
 
-		if ( grenades is not null && (grenades.Frags != _state.Frags || grenades.Plasmas != _state.Plasmas) )
-			grenades.Set( _state.Frags, _state.Plasmas );
+		GiveGrenades( grenades, _state.Frags, _state.Plasmas );
 		Publish();
 	}
 
-	protected override int GetReserveAmmo( BaseAmmoResource ammoType ) =>
-		UsesClips ? Math.Max( 0, Reserve ) : (int)MathF.Round( Math.Clamp( 1 - Age, 0, 1 ) * 100 );
+	protected override void SendClip( int loaded ) => HostSetClip( loaded );
 
 	[Rpc.Host]
 	void HostSetClip( int loaded ) {
@@ -311,10 +200,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	}
 
 	void Publish() {
-		if ( UsesClips && Clip1 != _state.Slot0.Loaded ) {
-			if ( Networking.IsHost ) Clip1 = _state.Slot0.Loaded;
-			else HostSetClip( _state.Slot0.Loaded );
-		}
+		PublishClip( _state.Slot0.Loaded );
 		Loaded = _state.Slot0.Loaded;
 		Reserve = _state.Slot0.Reserve;
 		Age = _state.Slot0.Age;
@@ -335,8 +221,6 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	bool IHalo2Hands.IsLocalPlayer => !IsProxy && Owner is not null;
 	public bool IsAlive => Owner is { Health: > 0 };
 	public bool IsAirborne => !(Owner?.Controller?.IsOnGround ?? true);
-	public Vector3 EyePosition => Owner?.EyeTransform.Position ?? WorldPosition;
-	public Angles EyeAngles => Owner?.Controller?.EyeAngles ?? WorldRotation.Angles();
 	public Vector2 Throttle => IsProxy ? Vector2.Zero : new Vector2( Input.AnalogMove.x, Input.AnalogMove.y );
 	public bool Simulated => !IsProxy;
 	public int ZoomLevel => Shown.ZoomLevel;
@@ -396,9 +280,6 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 
 	// shots
 
-	// Projectile keys and shot seeds tell shooters apart by their connection.
-	int Shooter => Math.Abs( (Network.Owner?.Id ?? Guid.Empty).GetHashCode() ) % 4096;
-
 	void ICombatEvents.Fired( Hand hand, int slot, int barrelIndex, int shotCount, float error, float dual, float recoil ) {
 		var path = _sim.Current.SlotWeapon( slot );
 		var tag = HaloDataStore.Game?.Weapon( path );
@@ -409,7 +290,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		var aim = EyeAngles.ToRotation();
 		var origin = MuzzleOrigin( barrel, aim, _frame.Eye );
 		var target = Halo2.Combat.AutoAim.FindTarget( OwnerUnit, tag, _sim.Current.ZoomLevel, origin, aim.Forward, RewindContext.None, out var deflected );
-		var tick = (int)Halo2.Combat.HaloTick.Count;
+		var tick = (int)HaloTick.Count;
 		var seed = TracerSeed( CombatSim.ShotSeed( tick, Shooter, (int)hand * 2 + barrelIndex ), IsTracer( barrel, shotCount ) );
 		var targetId = barrel.HasFlag( "tracks fired projectile" ) ? target?.GameObject.Id ?? Guid.Empty : Guid.Empty;
 
@@ -473,9 +354,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		return origin;
 	}
 
-	// The first shot of a burst keeps its contrail, then one after every "rounds between tracers" shots; the seed's low bit says which.
-	static bool IsTracer( BarrelTag barrel, int shotCount ) => shotCount <= 1 || (shotCount - 1) % (Math.Max( 0, barrel.RoundsBetweenTracers ) + 1) == 0;
-	static int TracerSeed( int seed, bool tracer ) => (seed & ~1) | (tracer ? 1 : 0);
+	static bool IsTracer( BarrelTag barrel, int shotCount ) => IsTracer( barrel.RoundsBetweenTracers, shotCount );
 
 	bool OwnSounds => !IsProxy;
 
@@ -630,7 +509,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 			origin = blocked.HitPosition + blocked.Normal * ProjectileSimulation.SurfaceSkin;
 
 		var speed = Halo2.Combat.HaloUnits.PerSecondToInchesPerSecond( HaloDataStore.SpartanBiped?.GrenadeVelocity ?? 10 );
-		var tick = (int)Halo2.Combat.HaloTick.Count;
+		var tick = (int)HaloTick.Count;
 		Throw( type, origin, aim.Forward * speed, tick );
 		BroadcastThrow( type, origin, aim.Forward * speed, tick );
 	}
@@ -664,13 +543,6 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	public override void DrawCrosshair( Painter painter, Vector2 center ) {
 		if ( Halo2.UI.Halo2WeaponHud.DrawsCrosshair ) return;
 		if ( _state.ZoomLevel >= 0 && (Tag?.MagnificationLevels ?? 0) > 0 ) return;
-		using var scope = painter.Scope();
-		painter.BlendMode = BlendMode.Lighten;
-		var color = new Color( 0.45f, 0.75f, 1f, 0.9f );
-		painter.Stroke = Stroke.Solid( color, 2 );
-		var radius = 10 + MathF.Max( 0, _state.Slot0.Barrel0.Error ) * 24;
-		painter.Circle( center, radius );
-		painter.Fill = Fill.Solid( color );
-		painter.Circle( center, 1.5f );
+		DrawPlainCrosshair( painter, center, _state.Slot0.Barrel0.Error );
 	}
 }

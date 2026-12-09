@@ -1,5 +1,6 @@
 using System;
 using Sandbox.Rendering;
+using HaloShared;
 
 namespace Halo.UI;
 
@@ -121,7 +122,7 @@ public sealed class HaloScreenEffect : Component {
 
 	// A frame the HUD didn't submit draws nothing.
 	protected override void OnPreRender() {
-		using var perf = Halo.HaloPerf.Measure( "ScreenEffect.PreRender" );
+		using var perf = HaloPerf.Measure( "ScreenEffect.PreRender" );
 		if ( _recorded && _submitted != Time.Now )
 			Clear();
 	}

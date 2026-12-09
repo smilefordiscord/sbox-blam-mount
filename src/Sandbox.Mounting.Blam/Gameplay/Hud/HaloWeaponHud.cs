@@ -2,6 +2,7 @@ using System;
 using Halo;
 using Halo.Combat;
 using HaloWeapons;
+using HaloShared;
 
 namespace Halo.UI;
 
@@ -46,7 +47,7 @@ public sealed partial class HaloWeaponHud : Component {
 
 		_data = HaloHudDataStore.Hud;
 		var camera = Scene.Camera;
-		if ( _data is null || camera is null || weapon is null || weapon.Tag is null || HaloWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) ) {
+		if ( _data is null || camera is null || weapon is null || weapon.Tag is null || HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) ) {
 			_screenEffect?.Clear();
 			_renderer?.Clear();
 			return;
