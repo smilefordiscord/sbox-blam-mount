@@ -56,7 +56,8 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		var models = new Dictionary<string, (string MapPath, uint Id, int Variants)>( StringComparer.OrdinalIgnoreCase );
 		var modelFunctions = new Dictionary<string, IReadOnlyList<string>>( StringComparer.OrdinalIgnoreCase );
 		var physicsModels = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
-		FindModels( shared, models, modelFunctions, physicsModels );
+		var meshHullModels = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		FindModels( shared, models, modelFunctions, physicsModels, meshHullModels );
 		var overlays = new ModelOverlayMaterials();
 		overlays.Find( shared );
 		var animationData = new Halo2AnimationData();
@@ -84,7 +85,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 			{
 				using var cache = CacheFile.Open( mapPath, shared );
 				RegisterBitmaps( context, cache, registeredTextures );
-				FindModels( cache, models, modelFunctions, physicsModels );
+				FindModels( cache, models, modelFunctions, physicsModels, meshHullModels );
 				overlays.Find( cache );
 				animationData.Collect( cache );
 				firstPerson.Collect( cache );
@@ -109,7 +110,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		{
 			if ( modelFunctions.TryGetValue( path, out var functions ) )
 				DrivenParameters.RegisterSlots( context, path, functions );
-			context.Add( ResourceType.Model, path, new RenderModelLoader( mapPath, id ) );
+			context.Add( ResourceType.Model, path, new RenderModelLoader( mapPath, id, meshHulls: meshHullModels.Contains( path ) ) );
 			context.Add( ResourceType.Model, CamoModelLoader.ResourceName( path ), new CamoModelLoader( mapPath, id ) );
 			if ( physicsModels.Contains( path ) )
 				context.Add( ResourceType.Model, PhysicsModelName( path ), new RenderModelLoader( mapPath, id, physics: true ) );
@@ -216,14 +217,24 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 	}
 
 	static void FindModels( CacheFile cache, Dictionary<string, (string MapPath, uint Id, int Variants)> models, Dictionary<string, IReadOnlyList<string>> functions,
-		HashSet<string> physicsModels )
+		HashSet<string> physicsModels, HashSet<string> meshHullModels )
 	{
 		var bipeds = cache.Type is CacheType.Shared or CacheType.Multiplayer;
 		foreach ( var tag in cache.Tags )
 		{
-			if ( (tag.Class == CrateClass || (bipeds && tag.Class == BipedClass)) && tag.Cache == cache && ObjectTag.IsObject( tag )
-				&& new ObjectTag( tag ).Model is { Address: not 0 } physicsModel )
-				physicsModels.Add( ResourcePath( physicsModel.Path ) );
+			if ( tag.Cache == cache && ObjectTag.IsObject( tag ) && new ObjectTag( tag ).Model is { Address: not 0 } objectModel )
+			{
+				if ( tag.Class == CrateClass || (bipeds && tag.Class == BipedClass) )
+					physicsModels.Add( ResourcePath( objectModel.Path ) );
+				else if ( tag.Class == WeaponClass && objectModel.Class == ModelTag.Class )
+				{
+					var hlmt = new ModelTag( objectModel );
+					if ( PhysicsModelTag.IsPhysicsModel( hlmt.PhysicsModel ) )
+						physicsModels.Add( ResourcePath( objectModel.Path ) );
+					else if ( !CollisionModelTag.IsCollisionModel( hlmt.CollisionModel ) )
+						meshHullModels.Add( ResourcePath( objectModel.Path ) );
+				}
+			}
 
 			if ( tag.Class != ModelTag.Class || string.IsNullOrEmpty( tag.Path ) || tag.Cache != cache || tag.Address == 0 )
 				continue;
@@ -250,8 +261,9 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 
 	static readonly global::Blam.TagClass CrateClass = new( "bloc" );
 	static readonly global::Blam.TagClass BipedClass = new( "bipd" );
+	static readonly global::Blam.TagClass WeaponClass = new( "weap" );
 
-	// A crate's or biped's model with Halo's physics (PhysicsModelBodies), by its model's resource name, and its resource path.
+	// A crate's, biped's or weapon's model with Halo's physics (PhysicsModelBodies), by its model's resource name, and its resource path.
 	internal static string PhysicsModelName( string modelResource ) => $"{modelResource}_physics";
 
 	internal static string PhysicsModelPath( string tagPath ) => $"mount://halo2/{PhysicsModelName( ResourcePath( tagPath ) )}.vmdl";

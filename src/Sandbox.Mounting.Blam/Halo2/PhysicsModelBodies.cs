@@ -91,7 +91,9 @@ static class PhysicsModelBodies
 				break;
 
 			case PhysicsModelShapeKind.Hull:
-				body.AddHull( shape.Points.Select( p => toBody.PointToWorld( (Vector3)p * scale ) ).ToArray() );
+			case PhysicsModelShapeKind.Triangle:
+				if ( shape.Points.Count >= 3 )
+					body.AddHull( shape.Points.Select( p => toBody.PointToWorld( (Vector3)p * scale ) ).ToArray() );
 				break;
 		}
 	}

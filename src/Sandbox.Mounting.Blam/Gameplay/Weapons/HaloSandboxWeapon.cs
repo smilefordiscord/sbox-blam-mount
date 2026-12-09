@@ -50,7 +50,7 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		HoldType = HoldTypeOfTag();
 		SetUpAmmo();
 		if ( string.IsNullOrEmpty( DisplayName ) ) DisplayName = WorldModelName();
-		if ( HaloModel is { } model ) SetUpDropped( model );
+		if ( (DroppedModel ?? HaloModel) is { } model ) SetUpDropped( model );
 	}
 
 	// Sandbox's hold type for the weapon's animation.
@@ -74,7 +74,13 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		return dot > 0 ? name[..dot] : name;
 	}
 
-	// The model lying in the world, made once; each game adds its collision.
+	// The model lying in the world; games with a physics model override this to return it.
+	protected virtual Model DroppedModel => HaloModel;
+
+	// Multiplayer's on-ground item scale for the dropped weapon; 0 or less means 1.
+	protected virtual float DroppedScale => 1;
+
+	// The model lying in the world, made once, colliding with its physics shapes at DroppedScale or a box around its bounds without any.
 	void SetUpDropped( Model model )
 	{
 		if ( !DroppedGameObject.IsValid() )
@@ -84,10 +90,35 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 			var renderer = DroppedGameObject.AddComponent<ModelRenderer>();
 			renderer.Model = model;
 		}
-		SetUpDroppedCollision( model );
+
+		var scale = DroppedScale is > 0 and var s ? s : 1;
+		DroppedGameObject.LocalScale = scale;
+		var body = GetOrAddComponent<Rigidbody>();
+
+		if ( model.Physics is { Parts.Count: > 0 } )
+		{
+			GetComponent<BoxCollider>( true )?.Destroy();
+			DroppedGameObject.GetOrAddComponent<ModelCollider>().Model = model;
+			ConfigureDroppedBody( body, model, scale );
+			return;
+		}
+
+		var box = GetOrAddComponent<BoxCollider>();
+		var bounds = model.Bounds;
+		box.Center = bounds.Center * scale;
+		box.Scale = Vector3.Max( bounds.Size * scale, 2 );
+		ConfigureDroppedBody( body, model, scale );
 	}
 
-	protected abstract void SetUpDroppedCollision( Model model );
+	// Carries the model's authored mass and damping onto the rigidbody so Rigidbody.UpdateBody keeps them.
+	protected virtual void ConfigureDroppedBody( Rigidbody body, Model model, float scale )
+	{
+		if ( model.Physics is not { Parts.Count: > 0 } physics ) return;
+		var mass = physics.Parts.Sum( p => MathF.Max( 0, p.Mass ) );
+		if ( mass > 0 ) body.MassOverride = mass;
+		if ( physics.Parts[0].LinearDamping > 0 ) body.LinearDamping = physics.Parts[0].LinearDamping;
+		if ( physics.Parts[0].AngularDamping > 0 ) body.AngularDamping = physics.Parts[0].AngularDamping;
+	}
 
 	protected override void OnUpdate()
 	{

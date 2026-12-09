@@ -44,4 +44,14 @@ public sealed class CollisionModelTag
 	}
 
 	public static bool IsCollisionModel( TagEntry tag ) => tag is { Address: not 0 } && tag.Class == Class;
+
+	// The collision model's global material names, indexed by each BSP surface's Material.
+	public IReadOnlyList<string> ReadMaterials()
+	{
+		var cache = Tag.Cache;
+		var data = cache.TagData;
+		var l = TagLayouts.CollisionModel;
+		var material = l.Element( "materials" );
+		return data.Elements( Tag.Address + l["materials"], material.Size ).Select( m => cache.GetString( data.U32( m + material["name"] ) ) ?? "" ).ToList();
+	}
 }

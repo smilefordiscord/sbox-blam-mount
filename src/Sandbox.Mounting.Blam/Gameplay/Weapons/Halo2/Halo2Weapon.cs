@@ -49,13 +49,38 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		return "Rifle";
 	}
 
-	// Lying in the world it's the Halo 2 model with a box around it to land on.
-	protected override void SetUpDroppedCollision( Model model ) {
-		var box = GetOrAddComponent<BoxCollider>();
-		var bounds = model.Bounds;
-		box.Center = bounds.Center;
-		box.Scale = Vector3.Max( bounds.Size, 2 );
-		GetOrAddComponent<Rigidbody>();
+	protected override float DroppedScale => Tag?.MultiplayerOnGroundScale is > 0 and var s ? s : 1;
+
+	// Prefers the weapon's physics model (_physics.vmdl) when its hlmt has a phmo, otherwise its collision-hull model.
+	protected override Model DroppedModel {
+		get {
+			if ( Tag?.Physics?.Model is { Length: > 0 } path ) {
+				var physics = Model.Load( path );
+				if ( physics is not null && !physics.IsError ) return physics;
+			}
+			return HaloModel;
+		}
+	}
+
+	// Applies the physics model's combined centre of mass onto the rigidbody when the weapon has a phmo.
+	protected override void ConfigureDroppedBody( Rigidbody body, Model model, float scale ) {
+		base.ConfigureDroppedBody( body, model, scale );
+		if ( Tag?.Physics is not { Bodies.Count: > 0 } physics ) return;
+		var totalMass = 0f;
+		var weightedCenter = Vector3.Zero;
+		foreach ( var part in physics.Bodies ) {
+			if ( part.CenterOfMass is not { Length: >= 3 } com ) continue;
+			var pos = part.Position is { Length: >= 3 } p ? new Vector3( p[0], p[1], p[2] ) : Vector3.Zero;
+			var rot = part.Rotation is { Length: >= 4 } r ? new Rotation( r[0], r[1], r[2], r[3] ) : Rotation.Identity;
+			var center = pos + rot * new Vector3( com[0], com[1], com[2] );
+			var weight = part.Mass > 0 ? part.Mass : 1;
+			weightedCenter += center * weight;
+			totalMass += weight;
+		}
+		if ( totalMass > 0 ) {
+			body.OverrideMassCenter = true;
+			body.MassCenterOverride = weightedCenter / totalMass * scale;
+		}
 	}
 
 	protected override void UpdateOwned() {

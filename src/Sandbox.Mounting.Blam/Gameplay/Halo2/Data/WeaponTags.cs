@@ -12,6 +12,8 @@ public sealed class WeaponTag {
 	public float AccelerationScale { get; set; }
 
 	public string Model { get; set; }
+	// Its model's physics model when it has one (ball, assault bomb), in s&box units.
+	public CratePhysicsTag Physics { get; set; }
 	// The marker a hand holds the weapon by; empty for its origin.
 	public string HandleNode { get; set; }
 	public string[] WeaponFlags { get; set; } = Array.Empty<string>();
