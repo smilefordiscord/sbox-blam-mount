@@ -121,7 +121,7 @@ static class DrivenParameters
 			rgba.AsSpan( 0, width * height * 4 ).CopyTo( atlas.AsSpan( i * width * height * 4 ) );
 		}
 
-		var levels = global::Blam.Halo1.SpriteCrop.MipChain( atlas, width, height * images.Count );
+		var levels = global::Blam.RgbaPixels.MipChain( atlas, width, height * images.Count );
 		levels = levels.Take( Math.Min( levels.Count, Num.BitOperations.Log2( (uint)Math.Min( width, height ) ) + 1 ) ).ToList();
 
 		return TextureUploads.Create( global::Blam.TextureUpload.Rgba( levels, width, height * images.Count ), $"{Halo2Mount.ResourcePath( bitmap.Path )}_frames" );

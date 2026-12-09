@@ -99,7 +99,7 @@ static class Halo2ObjectAnimations
 	/// A unit's idle for graphs without the unarmed label: the shortest named <c>...:idle</c> base animation.
 	/// </summary>
 	static RenderModelAnimation Idle( ModelAnimationSet set ) => set.Animations
-		.Where( a => a.Animation.Type == global::Blam.Halo1.Tags.AnimationType.Base && a.Name.EndsWith( ":idle", StringComparison.OrdinalIgnoreCase ) )
+		.Where( a => a.Animation.Type == global::Blam.AnimationType.Base && a.Name.EndsWith( ":idle", StringComparison.OrdinalIgnoreCase ) )
 		.OrderBy( a => a.Name.Length ).ThenBy( a => a.Name, StringComparer.OrdinalIgnoreCase )
 		.FirstOrDefault();
 }

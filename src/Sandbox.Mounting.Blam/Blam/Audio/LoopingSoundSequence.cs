@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace Blam.Halo1;
+namespace Blam.Audio;
 
 /// <summary>
 /// One piece of decoded audio: interleaved 16 bit samples.

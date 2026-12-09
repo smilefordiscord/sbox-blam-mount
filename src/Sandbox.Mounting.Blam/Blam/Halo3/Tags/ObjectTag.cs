@@ -162,7 +162,7 @@ public sealed class ObjectTag
 				sum += p.Weight;
 				if ( p == candidates[^1] || sum >= target )
 				{
-					colors[i] = Vector3.Clamp( Blam.Halo2.Tags.ObjectTag.LerpHsv( p.Lower, p.Upper, t ), Vector3.Zero, Vector3.One );
+					colors[i] = Vector3.Clamp( HsvColor.Lerp( p.Lower, p.Upper, t ), Vector3.Zero, Vector3.One );
 					break;
 				}
 			}

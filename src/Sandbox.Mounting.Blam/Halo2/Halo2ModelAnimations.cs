@@ -65,7 +65,7 @@ static class Halo2ModelAnimations
 			global::Blam.Halo1.Tags.NodePose[][] frames;
 			try
 			{
-				var under = entry.Animation.Type == global::Blam.Halo1.Tags.AnimationType.Base ? null : basePose?.Invoke( entry );
+				var under = entry.Animation.Type == global::Blam.AnimationType.Base ? null : basePose?.Invoke( entry );
 				frames = new global::Blam.Halo1.Tags.NodePose[entry.Animation.FrameCount][];
 				for ( var f = 0; f < frames.Length; f++ )
 					frames[f] = set.LocalPose( entry, f, under );

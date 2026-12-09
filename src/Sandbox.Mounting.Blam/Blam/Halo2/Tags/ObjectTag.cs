@@ -143,7 +143,7 @@ public sealed class ObjectTag
 					sum += p.Weight;
 					if ( p == candidates[^1] || sum >= target )
 					{
-						color = LerpHsv( p.Lower, p.Upper, t );
+						color = HsvColor.Lerp( p.Lower, p.Upper, t );
 						break;
 					}
 				}
@@ -159,61 +159,6 @@ public sealed class ObjectTag
 	static float Fraction( float v ) => MathF.Abs( v ) % 1f;
 
 	/// <summary>
-	/// Halo's colour interpolation through hue, saturation and value, the hue taking the shorter way round
-	/// (as MCC blends change colour bounds).
-	/// </summary>
-	public static System.Numerics.Vector3 LerpHsv( System.Numerics.Vector3 a, System.Numerics.Vector3 b, float t )
-	{
-		var (h0, s0, v0) = ToHsv( a );
-		var (h1, s1, v1) = ToHsv( b );
-		if ( Math.Abs( h0 - h1 ) > 0.5f )
-		{
-			if ( h1 > h0 )
-				h0 += 1;
-			else
-				h1 += 1;
-		}
-
-		var h = h0 * (1 - t) + h1 * t;
-		if ( h > 1 )
-			h -= 1;
-		var s = s0 * (1 - t) + s1 * t;
-		var v = v0 * (1 - t) + v1 * t;
-		if ( s == 0 )
-			return new System.Numerics.Vector3( v );
-
-		h *= 6;
-		var sector = (int)MathF.Floor( h );
-		var f = h - sector;
-		var p = v * (1 - s);
-		var q = v * (1 - s * f);
-		var u = v * (1 - s * (1 - f));
-		return sector switch
-		{
-			0 => new( v, u, p ),
-			1 => new( q, v, p ),
-			2 => new( p, v, u ),
-			3 => new( p, q, v ),
-			4 => new( u, p, v ),
-			_ => new( v, p, q ),
-		};
-	}
-
-	static (float H, float S, float V) ToHsv( System.Numerics.Vector3 c )
-	{
-		var max = Math.Max( c.X, Math.Max( c.Y, c.Z ) );
-		var min = Math.Min( c.X, Math.Min( c.Y, c.Z ) );
-		var d = max - min;
-		var s = max == 0 ? 0 : d / max;
-		if ( s == 0 )
-			return (0, 0, max);
-
-		var h = c.X == max ? (c.Y - c.Z) / d : c.Y == max ? (c.Z - c.X) / d + 2 : (c.X - c.Y) / d + 4;
-		h /= 6;
-		return (h < 0 ? h + 1 : h, s, max);
-	}
-
-	/// <summary>
 	/// Whether a tag is an object: one of <c>obje</c>'s children.
 	/// </summary>
 	public static bool IsObject( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Is( Class );
@@ -222,7 +167,7 @@ public sealed class ObjectTag
 /// <summary>
 /// One way an object's change colour can start out: picked by <paramref name="Weight"/> among those for the model
 /// variant (an empty <paramref name="Variant"/> fits any), then a colour between the bounds, blended through hue,
-/// saturation and value (<see cref="ObjectTag.LerpHsv"/>).
+/// saturation and value (<see cref="HsvColor.Lerp"/>).
 /// </summary>
 public sealed record ChangeColorPermutation( float Weight, System.Numerics.Vector3 Lower, System.Numerics.Vector3 Upper, string Variant );
 

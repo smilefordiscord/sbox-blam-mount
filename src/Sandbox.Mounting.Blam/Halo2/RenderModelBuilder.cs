@@ -172,7 +172,7 @@ static class RenderModelBuilder
 		Transform[] pose = DefaultPose( model, scale );
 		if ( skinned )
 		{
-			bones = global::Blam.Halo1.TagData.AnimationSkeleton.UniqueNames( model.Nodes.Select( n => n.Name ) );
+			bones = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 			AddBones( builder, model.Nodes, bones, pose, allVertices );
 			Halo2ModelAnimations.Add( builder, model, hlmt, scale );
 		}

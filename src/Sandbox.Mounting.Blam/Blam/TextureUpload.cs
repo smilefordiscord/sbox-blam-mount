@@ -100,6 +100,6 @@ public sealed record TextureUpload( UploadShape Shape, UploadFormat Format, int 
 	// An RGBA8888 image (a sprite cut from its page), with a mip chain made from it when its page had mips.
 	public static TextureUpload Rgba( byte[] rgba, int width, int height, bool mips )
 	{
-		return Rgba( mips ? Halo1.SpriteCrop.MipChain( rgba, width, height ) : [rgba], width, height );
+		return Rgba( mips ? RgbaPixels.MipChain( rgba, width, height ) : [rgba], width, height );
 	}
 }

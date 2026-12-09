@@ -230,7 +230,7 @@ static class RenderModelBuilder
 		string[] bones = null;
 		if ( skinned )
 		{
-			bones = global::Blam.Halo1.TagData.AnimationSkeleton.UniqueNames( model.Nodes.Select( n => n.Name ) );
+			bones = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 			AddBones( builder, model, bones, pose, allVertices );
 			Halo3ModelAnimations.Add( builder, model, hlmt, scale );
 		}

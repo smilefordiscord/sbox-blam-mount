@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Blam.Halo1;
 using Blam.Halo1.Tags;
+using Blam.Audio;
 
 namespace Sandbox.Mounting.Blam;
 

@@ -28,7 +28,7 @@ static class FirstPersonModel
 		for ( var lod = 1; lod < 8; lod++ )
 			builder.WithLodDistance( lod, RenderModelBuilder.NeverSwitchDistance );
 
-		var names = global::Blam.Halo1.TagData.AnimationSkeleton.UniqueNames( skeleton.Nodes.Select( n => n.Name ) );
+		var names = global::Blam.UniqueBoneNames.Of( skeleton.Nodes.Select( n => n.Name ) );
 		var bind = skeleton.Bind.Select( b => new Transform( (Vector3)b.Translation * scale, new Rotation( b.Rotation.X, b.Rotation.Y, b.Rotation.Z, b.Rotation.W ) ) ).ToArray();
 		RenderModelBuilder.AddBones( builder, skeleton.Nodes, names, bind, vertices );
 

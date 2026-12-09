@@ -1,5 +1,5 @@
 using Blam.Halo2.Tags;
-using SpriteCrop = Blam.Halo1.SpriteCrop;
+using Blam;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -11,7 +11,7 @@ sealed class SpriteFrameLoader( BitmapData page, (int X, int Y, int Width, int H
 
 	protected override object Load()
 	{
-		var crop = SpriteCrop.Cut( BitmapTextureLoader.TopLevelRgba( page ), page.Width, rect );
+		var crop = RgbaPixels.Cut( BitmapTextureLoader.TopLevelRgba( page ), page.Width, rect );
 		return TextureUploads.Create( global::Blam.TextureUpload.Rgba( crop, rect.Width, rect.Height, page.MipmapCount > 0 ), Path );
 	}
 }

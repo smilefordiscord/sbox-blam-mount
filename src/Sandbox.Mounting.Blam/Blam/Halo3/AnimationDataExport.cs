@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using AnimationFrameInfoType = Blam.Halo1.Tags.AnimationFrameInfoType;
-using AnimationType = Blam.Halo1.Tags.AnimationType;
 using Blam.Halo3.Tags;
 
 namespace Blam.Halo3;
@@ -74,7 +73,7 @@ public static class AnimationDataExport
 		var data = animation.Decode();
 		var overlay = animation.Type == AnimationType.Overlay;
 		var model = set.Model;
-		var names = Blam.Halo1.TagData.AnimationSkeleton.UniqueNames( model.Nodes.Select( n => n.Name ) );
+		var names = UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 
 		// The animation nodes on bones, in bone order.
 		var driven = Enumerable.Range( 0, Math.Min( data.NodeCount, entry.NodeOfAnimationNode.Length ) )
@@ -160,7 +159,7 @@ public static class AnimationDataExport
 	public static byte[] Graph( TagEntry hlmt, ModelAnimationSet set )
 	{
 		var model = set.Model;
-		var names = Blam.Halo1.TagData.AnimationSkeleton.UniqueNames( model.Nodes.Select( n => n.Name ) );
+		var names = UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 		var resources = AnimationResources( hlmt, set );
 		return Write( json =>
 		{

@@ -133,7 +133,7 @@ public sealed record BitmapSprite( int BitmapIndex, float Left, float Right, flo
 	/// The sprite's rectangle in pixels of the full size <paramref name="bitmap"/>, at least one pixel.
 	/// </summary>
 	public (int X, int Y, int Width, int Height) GetPixelRect( BitmapData bitmap ) =>
-		SpriteCrop.PixelRect( Left, Right, Top, Bottom, bitmap.Width, bitmap.Height );
+		RgbaPixels.PixelRect( Left, Right, Top, Bottom, bitmap.Width, bitmap.Height );
 }
 
 /// <summary>

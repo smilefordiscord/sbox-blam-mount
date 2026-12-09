@@ -1,7 +1,7 @@
 using Blam.Halo2;
 using Blam.Halo2.Tags;
 using CeLoopingSoundDetail = global::Blam.Halo1.Tags.LoopingSoundDetail;
-using PcmClip = global::Blam.Halo1.PcmClip;
+using PcmClip = global::Blam.Audio.PcmClip;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 

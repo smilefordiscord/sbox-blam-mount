@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using AnimationType = Blam.Halo1.Tags.AnimationType;
 using Blam.Halo3.Tags;
 
 namespace Blam.Halo3;

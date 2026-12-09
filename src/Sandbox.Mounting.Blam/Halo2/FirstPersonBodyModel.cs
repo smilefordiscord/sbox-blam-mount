@@ -37,7 +37,7 @@ static class FirstPersonBodyModel
 
 		RenderModelBuilder.AddVariantColors( builder, model, body.UnitModel, materials, parts.Used, materialBase, ModelLighting.Object, camouflaged, parts.Functions );
 
-		var bones = global::Blam.Halo1.TagData.AnimationSkeleton.UniqueNames( body.Skeleton.Nodes.Select( n => n.Name ) );
+		var bones = global::Blam.UniqueBoneNames.Of( body.Skeleton.Nodes.Select( n => n.Name ) );
 		var bind = RenderModelBuilder.DefaultPose( model, scale );
 		RenderModelBuilder.AddBones( builder, body.Skeleton.Nodes, bones, bind, vertices );
 		RenderModelBuilder.AddMarkers( builder, model, bones, bind, scale );

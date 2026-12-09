@@ -127,7 +127,7 @@ public static class AnimationDataExport
 		var overlay = animation.Type == AnimationType.Overlay;
 		var replacement = animation.Type == AnimationType.Replacement;
 		var partial = overlay || replacement;
-		var names = Halo1.TagData.AnimationSkeleton.UniqueNames( set.Nodes.Select( n => n.Name ) );
+		var names = UniqueBoneNames.Of( set.Nodes.Select( n => n.Name ) );
 
 		// The animation nodes on bones, in bone order: an overlay's or a replacement's only where it sets something.
 		var driven = Enumerable.Range( 0, animation.NodeCount )
@@ -284,7 +284,7 @@ public static class AnimationDataExport
 
 	static byte[] Graph( ModelAnimationSet set, string[] resources, Action<Utf8JsonWriter> header )
 	{
-		var names = Halo1.TagData.AnimationSkeleton.UniqueNames( set.Nodes.Select( n => n.Name ) );
+		var names = UniqueBoneNames.Of( set.Nodes.Select( n => n.Name ) );
 		return Write( json =>
 		{
 			json.WriteStartObject();
