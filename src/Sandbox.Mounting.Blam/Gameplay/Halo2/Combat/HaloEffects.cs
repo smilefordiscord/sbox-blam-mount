@@ -8,29 +8,10 @@ namespace Halo2.Combat;
 // Objects' effects go by role, "<object tag>__<role>.prefab", and the rest by effect tag, "<effect tag>.prefab".
 // Damage parts are applied by the host in HaloCombat, never here.
 public static class HaloEffects {
-	static readonly Dictionary<string, PrefabFile> Prefabs = new();
+	static readonly MountPrefabs Prefabs = new( () => HaloMountCheck.Mount, HaloMountCheck.Ident, waitsForMount: true );
 
-	// A mount prefab by path without extension, or null. Cached, including misses once the mount is up.
-	// Joining a game resets the resource library and destroys cached prefabs, which then break on every clone.
-	// So a cached prefab is reused only while still valid, and reloaded otherwise.
-	public static PrefabFile Prefab( string pathWithoutExtension ) {
-		if ( string.IsNullOrEmpty( pathWithoutExtension ) ) return null;
-		if ( Prefabs.TryGetValue( pathWithoutExtension, out var cached ) && (cached is null || cached.IsValid) ) return cached;
-
-		var path = $"mount://{HaloMountCheck.Ident}/{pathWithoutExtension.Replace( '\\', '/' )}.prefab";
-		PrefabFile prefab = null;
-		try {
-			var exists = HaloMountCheck.Mount?.GetByPath( path ) is not null;
-			if ( exists ) prefab = PrefabFile.Load( path );
-		}
-		catch ( Exception e ) {
-			Log.Warning( $"Couldn't load {path}: {e.Message}" );
-			return null;
-		}
-
-		if ( prefab is not null || HaloMountCheck.MountState == 2 ) Prefabs[pathWithoutExtension] = prefab;
-		return prefab;
-	}
+	// A mount prefab by path without extension, or null.
+	public static PrefabFile Prefab( string pathWithoutExtension ) => Prefabs.Get( pathWithoutExtension );
 
 	public static string WithoutExtension( string tagPath ) => TagPaths.WithoutExtension( tagPath );
 
@@ -147,88 +128,16 @@ public static class HaloEffects {
 		return spawned;
 	}
 
-	// Aims the prefab's named location children, whose +X is the direction. The root stays along the surface normal.
-	static void AimLocations( GameObject effect, Vector3 normal, Vector3 velocity ) {
-		foreach ( var location in effect.Children ) {
-			if ( !location.Tags.Has( "halo_effect_location" ) ) continue;
+	static void AimLocations( GameObject effect, Vector3 normal, Vector3 velocity ) => EffectLocations.Aim( effect, normal, velocity );
 
-			if ( ShotDirection( location.Name, normal, velocity ) is { } d && d.LengthSquared > 0.01f ) {
-				location.WorldRotation = Rotation.LookAt( d );
-				// Impacts play during fixed update, so the first burst must leave the way it's aimed.
-				location.Transform.ClearInterpolation();
-			}
-		}
-	}
+	public static void PlaceLocations( GameObject effect, Func<string, GameObject> marker ) => EffectLocations.Place( effect, marker, '_' );
 
-	// Moves each location onto the object's marker of the same name, since the prefab has them all at the root.
-	// A marker repeated on the model, like the plasma rifle's "vent", "vent_1"..., gets a copy of the location at each.
-	// Placed once; the locations ride with the root.
-	public static void PlaceLocations( GameObject effect, Func<string, GameObject> marker ) {
-		if ( !effect.IsValid() || marker is null ) return;
-
-		foreach ( var location in effect.Children.ToList() ) {
-			if ( !location.Tags.Has( "halo_effect_location" ) ) continue;
-			if ( marker( location.Name ) is not { } m || !m.IsValid() ) continue;
-
-			for ( var instance = 1; instance < 32 && marker( $"{location.Name}_{instance}" ) is { } more && more.IsValid(); instance++ ) {
-				var copy = location.Clone( new Transform(), location.Parent, false, location.Name );
-				if ( !copy.IsValid() ) break;
-				copy.WorldPosition = more.WorldPosition;
-				copy.WorldRotation = more.WorldRotation;
-				copy.Enabled = true;
-			}
-
-			location.WorldPosition = m.WorldPosition;
-			location.WorldRotation = m.WorldRotation;
-			// Shots fire during the fixed update, so the first burst must leave from the marker.
-			location.Transform.ClearInterpolation();
-		}
-	}
-
-	// Moves an effect's locations onto their markers again, each instance onto its own, as PlaceLocations laid them out.
-	public static void FollowLocations( GameObject effect, Func<string, GameObject> marker ) {
-		if ( !effect.IsValid() || marker is null ) return;
-		foreach ( var group in effect.Children.Where( x => x.Tags.Has( "halo_effect_location" ) ).GroupBy( x => x.Name ) ) {
-			var instance = 0;
-			foreach ( var location in group ) {
-				var m = marker( instance == 0 ? group.Key : $"{group.Key}_{instance}" );
-				instance++;
-				if ( m is null || !m.IsValid() ) continue;
-				location.WorldPosition = m.WorldPosition;
-				location.WorldRotation = m.WorldRotation;
-			}
-		}
-	}
-
-	// "gravity" points down. With a shot, "incident" points back along it and "negative incident" along it.
-	// "reflection" is the shot mirrored off the surface. Other names return null and sit at the "normal" marker.
-	static Vector3? ShotDirection( string name, Vector3 normal, Vector3 velocity ) => name switch {
-		"gravity" => Vector3.Down,
-		"incident" when velocity.LengthSquared > 1 => -velocity.Normal,
-		"negative incident" when velocity.LengthSquared > 1 => velocity.Normal,
-		"reflection" when velocity.LengthSquared > 1 && normal.LengthSquared > 0.01f
-			=> (velocity - 2 * Vector3.Dot( velocity, normal.Normal ) * normal.Normal).Normal,
-		_ => null,
-	};
+	public static void FollowLocations( GameObject effect, Func<string, GameObject> marker ) => EffectLocations.Follow( effect, marker, '_' );
 
 	static readonly Dictionary<string, EffectDefinitionTag> Definitions = new();
 
-	// One pass of a looping effect's events, each a random delay plus a random duration, at least a tick.
-	// Weapon overheat effects are one 0.05 s event, so they emit 20 times a second until stopped.
-	public static float LoopPeriod( string effectPath ) {
-		var period = 0f;
-		foreach ( var e in Definition( effectPath )?.Events ?? new() ) {
-			if ( e is null || (e.SkipFraction > 0 && Game.Random.Float() < e.SkipFraction) ) continue;
-			period += RandomInBounds( e.DelayBounds ) + RandomInBounds( e.DurationBounds );
-		}
-		return MathF.Max( period, HaloUnits.TickInterval );
-	}
-
-	static float RandomInBounds( float[] bounds ) => bounds switch {
-		{ Length: >= 2 } => Game.Random.Float( bounds[0], MathF.Max( bounds[0], bounds[1] ) ),
-		{ Length: 1 } => bounds[0],
-		_ => 0,
-	};
+	// One pass of a looping effect's events.
+	public static float LoopPeriod( string effectPath ) => EffectEvent.LoopPeriod( Definition( effectPath )?.Events );
 
 	// The effect tag's own export, with its events' timing. Null if the mount lacks it.
 	static EffectDefinitionTag Definition( string effectPath ) {
@@ -245,19 +154,9 @@ public static class HaloEffects {
 	public static DamageEffectTag FiringDamage( BarrelTag barrel, int shotCount ) =>
 		HaloDataStore.Game?.DamageEffect( FiringEffects( barrel, shotCount )?.FiringDamage );
 
-	static FiringEffectTag FiringEffects( BarrelTag barrel, int shotCount ) {
-		if ( barrel?.FiringEffects is not { Count: > 0 } effects ) return null;
-
-		foreach ( var e in effects ) {
-			if ( shotCount >= e.ShotCountLowerBound && (e.ShotCountUpperBound <= 0 || shotCount <= e.ShotCountUpperBound) )
-				return e;
-		}
-		return effects[^1];
-	}
+	static FiringEffectTag FiringEffects( BarrelTag barrel, int shotCount ) => FiringEffectEntry.ForShot( barrel?.FiringEffects, shotCount );
 }
 
-// The firing effect rotation, one per barrel. Each entry plays for a random shot count, then the next takes over,
-// and every entry plays once before any repeats.
 // One-shot effects riding an object that gets hidden, such as the first person weapon while zoomed.
 // The mount plays an effect again when its root is turned off and on, so they're left in place before the object hides.
 // Their locations ride the object's markers as it animates, as Halo moves an effect's locations with its object's markers.
@@ -284,46 +183,13 @@ public sealed class CarriedEffects {
 	}
 }
 
+// The firing effect rotation, one per barrel (FiringEffectRotation).
 public sealed class FiringEffectCycle {
-	BarrelTag _barrel;
-	int _index;
-	int _remaining;
-	int _used;
+	readonly FiringEffectRotation _rotation = new();
 
 	// The barrel's firing effect entry for the next shot, -1 if it has none.
-	public int Next( BarrelTag barrel ) {
-		if ( barrel?.FiringEffects is not { Count: > 0 } effects ) return -1;
-		var count = Math.Min( effects.Count, 30 );
-
-		// Reset on a new barrel, or a weapon with fewer firing effects would never find an unused one.
-		if ( barrel != _barrel ) {
-			_barrel = barrel;
-			_index = 0;
-			_remaining = 0;
-			_used = 0;
-		}
-
-		if ( _remaining <= 0 ) {
-			var start = Math.Clamp( _index, 0, count - 1 );
-			var index = start;
-			do {
-				if ( _used == (1 << count) - 1 ) _used = 0;
-				do {
-					index = index + 1 >= count ? 0 : index + 1;
-				}
-				while ( (_used & (1 << index)) != 0 );
-
-				_index = index;
-				_used |= 1 << index;
-				var e = effects[index];
-				_remaining = Game.Random.Int( e.ShotCountLowerBound, Math.Max( e.ShotCountLowerBound, e.ShotCountUpperBound ) );
-			}
-			while ( _remaining <= 0 && index != start );
-		}
-
-		_remaining--;
-		return Math.Clamp( _index, 0, count - 1 );
-	}
+	public int Next( BarrelTag barrel ) =>
+		barrel?.FiringEffects is { Count: > 0 } effects ? _rotation.Next( barrel, effects, randomStart: false ) : -1;
 }
 
 // Plays the sounds of an effect the game spawned by Halo's sound rules (HaloSounds), not the mount's.

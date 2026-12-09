@@ -1,4 +1,5 @@
 using System;
+using HaloShared;
 using System.Text.Json.Serialization;
 
 namespace Halo.Data;
@@ -340,10 +341,7 @@ public sealed class EffectLocationTag {
 	public string MarkerName { get; set; }
 }
 
-public sealed class EffectEventTag {
-	public float SkipFraction { get; set; }
-	public float[] DelayBounds { get; set; }
-	public float[] DurationBounds { get; set; }
+public sealed class EffectEventTag : EffectEvent {
 	public List<EffectPartDefinitionTag> Parts { get; set; } = new();
 }
 

@@ -1,4 +1,5 @@
 using System;
+using HaloShared;
 
 namespace Halo.Data;
 
@@ -144,13 +145,7 @@ public sealed class TriggerTag {
 	}
 }
 
-public sealed class FiringEffectTag {
-	public int ShotCountLowerBound { get; set; }
-	public int ShotCountUpperBound { get; set; }
-	public string FiringEffect { get; set; }
+public sealed class FiringEffectTag : FiringEffectEntry {
 	public string MisfireEffect { get; set; }
-	public string EmptyEffect { get; set; }
-	// Applied to the firer for camera shake and rumble only, no damage.
-	public string FiringDamage { get; set; }
 	public string MisfireDamage { get; set; }
 }

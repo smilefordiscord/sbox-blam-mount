@@ -1,5 +1,6 @@
 using Halo2.Combat;
 using System;
+using HaloShared;
 
 namespace Halo2.Data;
 
@@ -272,11 +273,7 @@ public sealed class EffectDefinitionTag {
 	public List<EffectEventTag> Events { get; set; } = new();
 }
 
-public sealed class EffectEventTag {
-	public float SkipFraction { get; set; }
-	public float[] DelayBounds { get; set; }
-	public float[] DurationBounds { get; set; }
-}
+public sealed class EffectEventTag : EffectEvent { }
 
 public sealed class EquipmentTag {
 	// The scale multiplayer draws the item at on the ground; 0 means 1.
