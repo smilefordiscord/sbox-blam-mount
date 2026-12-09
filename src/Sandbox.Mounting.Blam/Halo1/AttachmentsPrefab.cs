@@ -149,7 +149,7 @@ sealed class AttachmentsPrefabLoader( string mapPath, uint objectTagId, bool wit
 					case AttachmentKind.Contrail:
 						var speed = tag.Class == ProjectileTag.Class ? new ProjectileTag( cache, tag ).InitialVelocity : 0;
 						var contrail = new ContrailTag( cache, type );
-						EffectBuilder.AddContrail( contrail, EffectPlan.IsAdditive( contrail.BlendFunction ), go, _contrails.GetValueOrDefault( type.Id ), speed );
+						Contrails.Add( contrail, EffectPlan.IsAdditive( contrail.BlendFunction ), go, _contrails.GetValueOrDefault( type.Id ), speed );
 						break;
 
 					case AttachmentKind.LoopingSound:

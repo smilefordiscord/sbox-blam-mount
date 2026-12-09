@@ -237,7 +237,7 @@ static class LensFlares
 
 			// A reflection's bitmap index wraps around the bitmap's images (the Scorpion's headlight asks
 			// for image 2 of one).
-			material.Set( "g_tFlare", MaterialTextures.LoadPermutation( host, material, cache, bitmap, key.Index ) ?? MaterialTextures.White );
+			material.Set( "g_tFlare", MaterialTextures.LoadPermutation( host, material, cache, bitmap, key.Index ) ?? SolidTextures.White );
 
 			var indices = new List<int>( vertices.Count / 4 * 6 );
 			for ( var i = 0; i < vertices.Count; i += 4 )

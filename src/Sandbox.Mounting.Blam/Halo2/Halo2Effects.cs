@@ -173,7 +173,7 @@ static class Halo2Effects
 /// </summary>
 sealed class Halo2ParticleMaterialLoader( string mapPath, uint tagId ) : Halo2Loader
 {
-	public const string ShaderPath = "shaders/halo1_sprite.shader";
+	public const string ShaderPath = SharedShaders.Sprite;
 
 	protected override object Load()
 	{

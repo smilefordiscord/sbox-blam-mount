@@ -19,7 +19,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </remarks>
 static class LensFlareModels
 {
-	public const string ShaderPath = "shaders/halo2_lens_flare.shader";
+	public const string ShaderPath = SharedShaders.LensFlare;
 
 	public static string ResourceName( string tagPath ) => $"{Halo2Mount.ResourcePath( tagPath )}__lens_flare";
 

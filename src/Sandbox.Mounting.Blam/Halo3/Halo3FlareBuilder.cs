@@ -9,7 +9,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Each frame the shader tests the occlusion box against the depth buffer (Halo 2's frame-to-frame visibility, FlareVisibility, belongs to its own scene upkeep and isn't used). Flares farther than SunDistance (world units from the origin) are drawn as suns: in their direction at the far plane, at their angular size.
 static class Halo3FlareBuilder
 {
-	const string ShaderPath = "shaders/halo2_lens_flare.shader";
+	const string ShaderPath = SharedShaders.LensFlare;
 	const float SunDistance = 300;
 
 	[StructLayout( LayoutKind.Sequential )]

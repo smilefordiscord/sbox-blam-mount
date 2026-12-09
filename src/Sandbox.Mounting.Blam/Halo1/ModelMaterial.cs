@@ -53,13 +53,13 @@ static class ModelMaterial
 		if ( camouflaged )
 			ActiveCamouflageMaterial.SetGlobals( host, material, cache );
 
-		var detailDefault = shader.DetailFunction == DetailMapFunction.Multiply ? MaterialTextures.White : MaterialTextures.Grey;
+		var detailDefault = shader.DetailFunction == DetailMapFunction.Multiply ? SolidTextures.White : SolidTextures.Grey;
 
 		// Without a multipurpose map every mask is fully on: shaders without one still glow
 		// (a10's siren and lock lights) and reflect (b40's metal scenery).
-		material.SetParam( "g_tBaseMap", SkinTexture( host, skin?.Diffuse ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.BaseMap, permutation ) ?? MaterialTextures.White );
+		material.SetParam( "g_tBaseMap", SkinTexture( host, skin?.Diffuse ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.BaseMap, permutation ) ?? SolidTextures.White );
 		material.SetParam( "g_tDetailMap", MaterialTextures.LoadPermutation( host, material, cache, shader.DetailMap, permutation ) ?? detailDefault );
-		material.SetParam( "g_tMultipurposeMap", SkinTexture( host, skin?.Multipurpose ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.MultipurposeMap, permutation ) ?? MaterialTextures.White );
+		material.SetParam( "g_tMultipurposeMap", SkinTexture( host, skin?.Multipurpose ) ?? MaterialTextures.LoadPermutation( host, material, cache, shader.MultipurposeMap, permutation ) ?? SolidTextures.White );
 
 		material.SetParam( "g_vMapScale", (Vector2)shader.MapScale );
 		material.SetParam( "g_vDetailScale", new Vector2( shader.DetailMapScale, shader.DetailMapScale * shader.DetailMapVScale ) );
@@ -104,10 +104,10 @@ static class ModelMaterial
 	/// </summary>
 	static void SetSkin( HaloCeMount host, Material material, CacheFile cache, ShaderModelTag shader, WeaponSkinMaps skin, TagEntry fallbackCubeMap )
 	{
-		material.SetParam( "g_tSkinNormal", SkinTexture( host, skin.Normal ) ?? MaterialTextures.FlatNormal );
-		material.SetParam( "g_tSkinMetallic", SkinTexture( host, skin.Metallic ) ?? MaterialTextures.Transparent );
-		material.SetParam( "g_tSkinRoughness", SkinTexture( host, skin.Roughness ) ?? MaterialTextures.Grey );
-		material.SetParam( "g_tSkinEmissive", SkinTexture( host, skin.Emissive ) ?? MaterialTextures.Transparent );
+		material.SetParam( "g_tSkinNormal", SkinTexture( host, skin.Normal ) ?? SolidTextures.FlatNormal );
+		material.SetParam( "g_tSkinMetallic", SkinTexture( host, skin.Metallic ) ?? SolidTextures.Transparent );
+		material.SetParam( "g_tSkinRoughness", SkinTexture( host, skin.Roughness ) ?? SolidTextures.Grey );
+		material.SetParam( "g_tSkinEmissive", SkinTexture( host, skin.Emissive ) ?? SolidTextures.Transparent );
 
 		var cubeMap = shader.ReflectionCubeMap ?? fallbackCubeMap;
 		SetCube( material, "g_flReflectionCube", MaterialTextures.Load( host, material, cubeMap, 0 ) );

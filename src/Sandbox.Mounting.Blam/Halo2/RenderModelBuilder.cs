@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Blam.Halo2;
 using Blam.Halo2.Tags;
-using HaloVertex = Sandbox.Mounting.Blam.Halo1.HaloVertex;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 

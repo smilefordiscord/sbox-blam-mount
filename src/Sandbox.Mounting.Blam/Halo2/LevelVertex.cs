@@ -4,7 +4,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 
 /// <summary>
 /// The vertex format of Halo 2 level geometry (halo2_opaque.shader): Halo CE's level vertex
-/// (<see cref="Halo1.HaloVertex"/>) plus the lightmap colour of geometry lit per vertex.
+/// (<see cref="HaloVertex"/>) plus the lightmap colour of geometry lit per vertex.
 /// </summary>
 [StructLayout( LayoutKind.Sequential )]
 struct LevelVertex
@@ -42,5 +42,5 @@ struct LevelVertex
 	/// <summary>
 	/// Packs Halo's tangent and binormal into a tangent plus handedness sign.
 	/// </summary>
-	public static Vector4 Tangent4( Vector3 normal, Vector3 tangent, Vector3 binormal ) => Halo1.HaloVertex.Tangent4( normal, tangent, binormal );
+	public static Vector4 Tangent4( Vector3 normal, Vector3 tangent, Vector3 binormal ) => HaloVertex.Tangent4( normal, tangent, binormal );
 }

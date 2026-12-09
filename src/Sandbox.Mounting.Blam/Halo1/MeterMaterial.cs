@@ -42,7 +42,7 @@ static class MeterMaterial
 		material.Set( "g_flMeterFlashSource", (float)shader.FlashBrightnessSource );
 		material.Set( "g_vMeterBrightness", new Vector2( brightness, flashBrightness ) );
 
-		material.Set( "g_tMeterMap", MaterialTextures.Load( host, material, shader.Map, 0 ) ?? MaterialTextures.White );
+		material.Set( "g_tMeterMap", MaterialTextures.Load( host, material, shader.Map, 0 ) ?? SolidTextures.White );
 		material.Set( "g_flMeterUnfiltered", shader.Flags.HasFlag( MeterShaderFlags.Unfiltered ) ? 1f : 0f );
 		material.Set( "g_flMeterDecal", shader.Flags.HasFlag( MeterShaderFlags.Decal ) ? 1f : 0f );
 		material.Set( "g_vMeterGradientMin", (Vector3)shader.GradientMinColor );

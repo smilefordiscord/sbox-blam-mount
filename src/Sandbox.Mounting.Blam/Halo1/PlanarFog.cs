@@ -336,7 +336,7 @@ static class PlanarFog
 		material.Set( "g_flFogPass", screen ? 2f : volume.HasScreen ? 1f : 0f );
 
 		// No water until a BSP with some comes along (UpdateWater).
-		material.Set( "g_tPlanarFogWaterMask", MaterialTextures.Transparent );
+		material.Set( "g_tPlanarFogWaterMask", SolidTextures.Transparent );
 		material.Set( "g_vPlanarFogWater", new Vector4( 2, 0, 0, 0 ) );
 		if ( !screen )
 			volume.Material = material;

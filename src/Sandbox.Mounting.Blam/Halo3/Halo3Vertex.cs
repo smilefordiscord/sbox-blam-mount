@@ -20,5 +20,5 @@ struct Halo3Vertex
 	[VertexLayout.TexCoord( 8 )] public Vector4 DecalTexCoords;
 	[VertexLayout.TexCoord( 9 )] public Vector2 DecalTexCoord2;
 
-	public static Vector4 Tangent4( Vector3 normal, Vector3 tangent, Vector3 binormal ) => Halo1.HaloVertex.Tangent4( normal, tangent, binormal );
+	public static Vector4 Tangent4( Vector3 normal, Vector3 tangent, Vector3 binormal ) => HaloVertex.Tangent4( normal, tangent, binormal );
 }

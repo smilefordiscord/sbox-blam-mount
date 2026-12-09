@@ -147,7 +147,7 @@ static class DetailObjectModel
 		if ( material is null )
 			return null;
 
-		material.Set( "g_tSpritePlate", MaterialTextures.Load( host, material, collection.SpritePlate, bitmapIndex ) ?? MaterialTextures.Transparent );
+		material.Set( "g_tSpritePlate", MaterialTextures.Load( host, material, collection.SpritePlate, bitmapIndex ) ?? SolidTextures.Transparent );
 		material.Set( "g_flNearFade", type.NearFadeDistance * HaloCeMount.WorldScale );
 		material.Set( "g_flFarFade", type.FarFadeDistance * HaloCeMount.WorldScale );
 		material.Set( "g_flFacing", collection.Facing == DetailObjectFacing.ScreenFacing ? 0f : 1f );

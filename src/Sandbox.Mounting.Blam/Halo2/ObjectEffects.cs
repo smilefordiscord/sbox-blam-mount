@@ -110,7 +110,7 @@ static class ObjectEffects
 						var contrail = new ContrailTag( attachment.Type );
 						var path = ContrailMaterials.FullPath( attachment.Type.Path );
 						var material = Halo2Effects.Exists( path ) ? Material.Load( path ) : null;
-						Halo1.EffectBuilder.AddContrail( contrail, contrail.IsAdditive, at, material, Speed( objectEntry ) );
+						Contrails.Add( contrail, contrail.IsAdditive, at, material, Speed( objectEntry ) );
 						at.Tags.Add( "halo_contrail" );
 						OffAtRest( at, attachment );
 					}

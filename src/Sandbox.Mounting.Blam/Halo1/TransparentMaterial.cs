@@ -57,7 +57,7 @@ static class TransparentMaterial
 			if ( map is not null && texture is null )
 				texture = MaterialTextures.Load( host, material, map.Map, bitmaps[i].Count > 0 ? permutation % bitmaps[i].Count : 0 );
 
-			material.Set( $"g_tMap{i}", texture ?? MaterialTextures.White );
+			material.Set( $"g_tMap{i}", texture ?? SolidTextures.White );
 			material.Set( $"g_vMap{i}Transform", map is null ? new Vector4( 1, 1, 0, 0 ) : new Vector4( map.Scale.X, map.Scale.Y, map.Offset.X, map.Offset.Y ) );
 			material.Set( $"g_vMap{i}AnimU", Animation( map?.UAnimation ) );
 			material.Set( $"g_vMap{i}AnimV", Animation( map?.VAnimation ) );
@@ -85,7 +85,7 @@ static class TransparentMaterial
 			_changeColors.GetValue( cache, ObjectChangeColors.SteadyColorsByShader ).TryGetValue( shaderTag.Id, out changeColors );
 		var functions = onObject ? ObjectFunctions.RestValuesForShader( cache, shaderTag ) : null;
 		var stages = StageTexture( shader, functions );
-		material.Set( "g_tStages", stages ?? MaterialTextures.Transparent );
+		material.Set( "g_tStages", stages ?? SolidTextures.Transparent );
 		for ( var i = 0; i < 4; i++ )
 			material.Set( $"g_vChangeColor{(char)('A' + i)}", changeColors is not null && i < changeColors.Length ? (Vector3)changeColors[i] : Vector3.One );
 		material.Set( "g_flStageCount", stages is null ? 0f : stages.Height );
@@ -129,9 +129,9 @@ static class TransparentMaterial
 		if ( material is null )
 			return null;
 
-		material.Set( "g_tMap0", MaterialTextures.Load( host, material, decal.Map, bitmapIndex ) ?? MaterialTextures.White );
+		material.Set( "g_tMap0", MaterialTextures.Load( host, material, decal.Map, bitmapIndex ) ?? SolidTextures.White );
 		for ( var i = 1; i < MaxMaps; i++ )
-			material.Set( $"g_tMap{i}", MaterialTextures.White );
+			material.Set( $"g_tMap{i}", SolidTextures.White );
 
 		for ( var i = 0; i < MaxMaps; i++ )
 		{
@@ -145,7 +145,7 @@ static class TransparentMaterial
 		material.Set( "g_flMapCount", 1f );
 		material.Set( "g_vMapFrames", Vector4.Zero );
 		SetNumeric( material, 0, 0, 0 );
-		material.Set( "g_tStages", MaterialTextures.Transparent );
+		material.Set( "g_tStages", SolidTextures.Transparent );
 		material.Set( "g_flStageCount", 0f );
 		material.Set( "g_flFadeMode", 0f );
 		material.Set( "g_vTint", (Vector3)decal.Color );

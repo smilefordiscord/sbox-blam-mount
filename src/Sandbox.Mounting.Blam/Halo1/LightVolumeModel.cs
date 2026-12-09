@@ -65,7 +65,7 @@ static class LightVolumeModel
 		var scale = HaloCeMount.WorldScale;
 		var frame = volume.Frames[0];
 		var map = volume.Map ?? GlowBitmap( cache );
-		material.Set( "g_tLightVolume", MaterialTextures.Load( host, material, map, BitmapIndex( cache, map, volume.SequenceIndex ) ) ?? MaterialTextures.White );
+		material.Set( "g_tLightVolume", MaterialTextures.Load( host, material, map, BitmapIndex( cache, map, volume.SequenceIndex ) ) ?? SolidTextures.White );
 		material.Set( "g_vLightVolumeBrightness", new Vector3( volume.PerpendicularBrightnessScale, volume.ParallelBrightnessScale, MathF.Min( brightness, 1 ) ) );
 		material.Set( "g_vLightVolumeFade", new Vector2( volume.NearFadeDistance, volume.FarFadeDistance ) * scale );
 		material.Set( "g_vLightVolumeOffset", new Vector4( frame.OffsetFromMarker * scale, frame.OffsetExponent, frame.Length * scale, Math.Min( volume.Count, MaximumSprites ) ) );

@@ -234,75 +234,6 @@ static class EffectBuilder
 	}
 
 	/// <summary>
-	/// A contrail (Halo CE's or Halo 2's) as a trail renderer, with the contrail's material
-	/// (<see cref="ContrailMaterial"/>, loaded from <paramref name="material"/>, or none if that isn't
-	/// given): its points' widths and colors over their life (<see cref="ContrailDefinition.PointKeys"/>),
-	/// <paramref name="additive"/> if it adds light, Halo's gamma space colors as
-	/// they are (the material does the conversion). The trail is in the world; its object can move
-	/// every frame.
-	/// </summary>
-	/// <remarks>
-	/// The newest and oldest points are faded out unless the contrail's flags say otherwise. The
-	/// texture repeats u times per Halo point and scrolls by its animation rate. Halo drops points
-	/// at a rate, so with the carrier's <paramref name="speed"/> (world units per second) a repeat
-	/// is a fixed distance along the trail, which stays put as the trail grows; without it the
-	/// repeats are spread over the trail's length. Points don't drift (Halo's point velocity and
-	/// physics aren't applied).
-	/// </remarks>
-	public static void AddContrail( ContrailDefinition contrail, bool additive, GameObject go, Material material = null, float speed = 0 )
-	{
-		var keys = contrail.PointKeys();
-		if ( keys.Count == 0 )
-			return;
-
-		var life = contrail.PointLife();
-		var width = new Curve();
-		var color = new Gradient();
-		var fadeIn = contrail.PointRate > 0 ? Math.Clamp( 1 / contrail.PointRate / life, 0.01f, 0.5f ) : 0.01f;
-		foreach ( var (age, w, c) in keys )
-		{
-			var t = Math.Clamp( age / life, 0, 1 );
-			width.AddPoint( LinearFrame( t, w * WorldScale ) );
-			color.AddColor( t, new Color( Math.Clamp( c.X, 0, 1 ), Math.Clamp( c.Y, 0, 1 ), Math.Clamp( c.Z, 0, 1 ) ) );
-			if ( t >= fadeIn || contrail.FirstPointUnfaded )
-				color.AddAlpha( t, Math.Clamp( c.W, 0, 1 ) );
-		}
-
-		if ( !contrail.FirstPointUnfaded )
-		{
-			color.AddAlpha( 0, 0 );
-			color.AddAlpha( fadeIn, Math.Clamp( contrail.ColorAt( fadeIn * life ).W, 0, 1 ) );
-		}
-		if ( !contrail.LastPointUnfaded )
-			color.AddAlpha( 1, 0 );
-
-		var trail = go.AddComponent<TrailRenderer>();
-		trail.LifeTime = life;
-		trail.MaxPoints = Math.Clamp( (int)MathF.Ceiling( life * 144 ) + 2, 8, 512 );
-		trail.PointDistance = 4;
-		trail.Width = width;
-		trail.Color = color;
-		trail.Opaque = false;
-		trail.CastShadows = false;
-		trail.BlendMode = additive ? BlendMode.Lighten : BlendMode.Normal;
-		trail.Face = contrail.RenderType == ContrailRenderType.ViewerFacing ? SceneLineObject.FaceMode.Camera : SceneLineObject.FaceMode.Normal;
-		if ( material is not null )
-		{
-			var repeats = contrail.TextureRepeats.X == 0 ? 1 : contrail.TextureRepeats.X;
-			var worldSpace = speed > 0 && contrail.PointRate > 0;
-			trail.Texturing = trail.Texturing with
-			{
-				Material = material,
-				WorldSpace = worldSpace,
-				UnitsPerTexture = worldSpace ? MathF.Max( speed / contrail.PointRate / MathF.Abs( repeats ) * WorldScale, 0.01f ) : 10,
-				Scale = worldSpace ? 1 : -contrail.RepeatsAlongTrail(),
-				Scroll = contrail.TextureAnimation.X,
-				TextureAddressMode = Sandbox.Rendering.TextureAddressMode.Wrap,
-			};
-		}
-	}
-
-	/// <summary>
 	/// A light volume (<see cref="LightVolumeModel"/>) at its marker: a model renderer with the light
 	/// volume's model, loaded from <paramref name="model"/>.
 	/// </summary>
@@ -354,8 +285,6 @@ static class EffectBuilder
 		if ( go is not null && modifier > 0 && modifier != 1 )
 			go.LocalScale = modifier;
 	}
-
-	static Curve.Frame LinearFrame( float time, float value ) => new( time, value ) { Mode = Curve.HandleMode.Linear };
 
 	static float Average( System.Numerics.Vector2 range ) => (range.X + range.Y) * 0.5f;
 }
