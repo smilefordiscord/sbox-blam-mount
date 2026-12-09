@@ -6,20 +6,8 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// <summary>
 /// Halo 2 (classic graphics), from <c>halo2/h2_maps_win64_dx11</c> in MCC.
 /// </summary>
-public sealed class Halo2Mount : MccMount
+public sealed class Halo2Mount : MccMount<Halo2Mount>
 {
-	/// <summary>
-	/// s&amp;box units per Halo world unit: the same as the Halo CE mount (Halo 2 keeps CE's units; the Master
-	/// Chief is about 0.7 world units tall in both), so levels of both games match a player of the same size.
-	/// </summary>
-	public const float WorldScale = Halo1.HaloCeMount.WorldScale;
-
-	/// <summary>
-	/// The mounted instance. Loaders reach the mount through this rather than through
-	/// <see cref="ResourceLoader{T}.Host"/>, which is the development reload stub during development.
-	/// </summary>
-	internal static Halo2Mount Current { get; private set; }
-
 	public override string Ident => "halo2";
 	public override string Title => "Halo 2";
 	protected override string GameFolder => "halo2";
@@ -38,12 +26,12 @@ public sealed class Halo2Mount : MccMount
 	internal Halo2Sounds Sounds { get; private set; }
 
 	string _sharedPath;
-	readonly Dictionary<string, Lazy<CacheFile>> _caches = new( StringComparer.OrdinalIgnoreCase );
+	readonly CacheFiles<CacheFile> _caches;
+
+	public Halo2Mount() => _caches = new( this );
 
 	protected override Task MountGame( MountContext context )
 	{
-		Current = this;
-
 		var mapsDirectory = System.IO.Path.Combine( GameDirectory, "h2_maps_win64_dx11" );
 		var sharedPath = System.IO.Path.Combine( mapsDirectory, "shared.map" );
 		var texturesPath = System.IO.Path.Combine( mapsDirectory, "textures.dat" );
@@ -269,21 +257,6 @@ public sealed class Halo2Mount : MccMount
 	internal static string PhysicsModelPath( string tagPath ) => $"mount://halo2/{PhysicsModelName( ResourcePath( tagPath ) )}.vmdl";
 
 	/// <summary>
-	/// A tag path as a resource path.
-	/// </summary>
-	internal static string ResourcePath( string tagPath ) => tagPath.Replace( '\\', '/' );
-
-	/// <summary>
-	/// The resource name of one bitmap in a bitmap tag; the ones after the first get an index suffix (as in the CE mount).
-	/// </summary>
-	internal static string TextureName( string tagPath, int index ) =>
-		index == 0 ? ResourcePath( tagPath ) : $"{ResourcePath( tagPath )}_{index}";
-
-	// The resource name of a frame of a bitmap's sequence, <tag path>/<sequence>_<frame>, as in the Halo CE mount.
-	// A sprite sequence's frame is its sprite, cropped to its own texture; another's is its bitmap (first bitmap + frame).
-	internal static string FrameTextureName( string tagPath, int sequence, int frame ) => $"{ResourcePath( tagPath )}/{sequence}_{frame}";
-
-	/// <summary>
 	/// The cache file of a map by name (lockout), or null if there's none.
 	/// </summary>
 	internal CacheFile GetMap( string name )
@@ -295,37 +268,17 @@ public sealed class Halo2Mount : MccMount
 	/// <summary>
 	/// An opened cache file, kept open for loaders. Multiplayer maps open with shared.map.
 	/// </summary>
-	internal CacheFile GetCache( string mapPath )
-	{
-		Lazy<CacheFile> cache;
-		lock ( _caches )
-		{
-			if ( !_caches.TryGetValue( mapPath, out cache ) )
-			{
-				var isShared = string.Equals( mapPath, _sharedPath, StringComparison.OrdinalIgnoreCase );
-				_caches[mapPath] = cache = new Lazy<CacheFile>( () => CacheFile.Open( mapPath, isShared ? null : GetCache( _sharedPath ) ) );
-			}
-		}
+	internal CacheFile GetCache( string mapPath ) => _caches.Get( mapPath, path =>
+		CacheFile.Open( path, string.Equals( path, _sharedPath, StringComparison.OrdinalIgnoreCase ) ? null : GetCache( _sharedPath ) ) );
 
-		return cache.Value;
-	}
+	protected override void ShutdownGame() => Halo2ParticleLibrary.Clear();
 
-	protected override void ShutdownGame()
+	protected override void CloseFiles()
 	{
-		Halo2ParticleLibrary.Clear();
 		Textures?.Dispose();
 		Textures = null;
 		Sounds?.Dispose();
 		Sounds = null;
-
-		lock ( _caches )
-		{
-			foreach ( var cache in _caches.Values.Where( c => c.IsValueCreated ) )
-				cache.Value.Dispose();
-			_caches.Clear();
-		}
-
-		if ( Current == this )
-			Current = null;
+		_caches.Close();
 	}
 }

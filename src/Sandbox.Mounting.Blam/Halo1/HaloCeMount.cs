@@ -7,16 +7,8 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// <summary>
 /// Halo: Combat Evolved, from <c>halo1/maps</c> in MCC.
 /// </summary>
-public sealed class HaloCeMount : MccMount
+public sealed class HaloCeMount : MccMount<HaloCeMount>
 {
-	// s&box units per Halo world unit (WorldUnits).
-	public const float WorldScale = global::Blam.WorldUnits.SboxScale;
-
-	/// <summary>
-	/// The mounted instance. Loaders reach the mount through this.
-	/// </summary>
-	internal static HaloCeMount Current { get; private set; }
-
 	public override string Ident => "haloce";
 	public override string Title => "Halo: Combat Evolved";
 	protected override string GameFolder => "halo1";
@@ -26,8 +18,14 @@ public sealed class HaloCeMount : MccMount
 	/// </summary>
 	static readonly HashSet<string> ResourceMapNames = new( StringComparer.OrdinalIgnoreCase ) { "bitmaps", "sounds", "loc" };
 
-	readonly Dictionary<string, RawFile> _mapFiles = new( StringComparer.OrdinalIgnoreCase );
-	readonly Dictionary<string, Lazy<CacheFile>> _caches = new( StringComparer.OrdinalIgnoreCase );
+	readonly CacheFiles<RawFile> _mapFiles;
+	readonly CacheFiles<CacheFile> _caches;
+
+	public HaloCeMount()
+	{
+		_mapFiles = new( this );
+		_caches = new( this );
+	}
 
 	internal ResourceMap Bitmaps { get; private set; }
 
@@ -43,8 +41,6 @@ public sealed class HaloCeMount : MccMount
 
 	protected override Task MountGame( MountContext context )
 	{
-		Current = this;
-
 		var mapsDirectory = System.IO.Path.Combine( GameDirectory, "maps" );
 		var bitmapsPath = System.IO.Path.Combine( mapsDirectory, "bitmaps.map" );
 		if ( !File.Exists( bitmapsPath ) )
@@ -144,7 +140,7 @@ public sealed class HaloCeMount : MccMount
 	}
 
 	/// <summary>
-	/// Registers every sequence frame on its own (<see cref="FrameTextureName"/>): each sprite of a
+	/// Registers every sequence frame on its own (<see cref="MccMount.FrameTextureName"/>): each sprite of a
 	/// sprite tag cropped out of its page, and each bitmap of a 2D or interface bitmap tag's
 	/// sequences as the bitmap's texture. The HUD and menus pick images by bitmap tag, sequence and
 	/// frame, so this gives a game one name for all of them. Nothing is decoded until it's loaded.
@@ -338,46 +334,13 @@ public sealed class HaloCeMount : MccMount
 	/// Opens a map for reading tags, or returns it if it's already open. Opening reads the map's
 	/// whole tag data, so maps stay open once something has needed them.
 	/// </summary>
-	internal CacheFile GetCache( string mapPath )
-	{
-		Lazy<CacheFile> cache;
-		lock ( _caches )
-		{
-			if ( !_caches.TryGetValue( mapPath, out cache ) )
-				_caches[mapPath] = cache = new Lazy<CacheFile>( () => CacheFile.Open( mapPath, Bitmaps ) );
-		}
-
-		return cache.Value;
-	}
-
-	/// <summary>
-	/// Tag paths use backslashes, e.g. <c>levels\test\bloodgulch\bitmaps\grass</c>.
-	/// </summary>
-	internal static string ResourcePath( string tagPath ) => tagPath.Replace( '\\', '/' );
-
-	/// <summary>
-	/// The resource name of one bitmap in a bitmap tag. Sprite sheets, animated textures and
-	/// lightmaps hold several bitmaps in one tag, and the ones after the first get an index suffix.
-	/// </summary>
-	internal static string TextureName( string tagPath, int index ) =>
-		index == 0 ? ResourcePath( tagPath ) : $"{ResourcePath( tagPath )}_{index}";
+	internal CacheFile GetCache( string mapPath ) => _caches.Get( mapPath, path => CacheFile.Open( path, Bitmaps ) );
 
 	/// <summary>
 	/// Full path to load a bitmap's texture with.
 	/// </summary>
 	internal static string TexturePath( string ident, string tagPath, int index ) =>
 		$"mount://{ident}/{TextureName( tagPath, index )}.vtex";
-
-	/// <summary>
-	/// The resource name of one frame of a bitmap tag's sequence: <c>&lt;tag path&gt;/&lt;sequence&gt;_&lt;frame&gt;</c>,
-	/// both indices from 0. For sprite tags the frame is the sequence's sprite, cropped to its own
-	/// texture; for 2D and interface bitmap tags it's the sequence's bitmap (first bitmap + frame).
-	/// The tag path becomes a folder, so these can't collide with the whole bitmap names
-	/// (<see cref="TextureName"/>), and the game computes them from what HUD tags store: a bitmap
-	/// reference, a sequence index and a frame.
-	/// </summary>
-	internal static string FrameTextureName( string tagPath, int sequence, int frame ) =>
-		$"{ResourcePath( tagPath )}/{sequence}_{frame}";
 
 	/// <summary>
 	/// The resource name of a font's glyph page: <c>&lt;font tag path&gt;/page</c>.
@@ -388,37 +351,14 @@ public sealed class HaloCeMount : MccMount
 	/// Reads raw bytes from a map file. Handles stay open until shutdown, since loaders read from
 	/// the same few maps over and over.
 	/// </summary>
-	internal byte[] ReadMap( string mapPath, long offset, int length )
+	internal byte[] ReadMap( string mapPath, long offset, int length ) => _mapFiles.Get( mapPath, path => new RawFile( path ) ).Read( offset, length );
+
+	protected override void ShutdownGame() => HaloEffectLibrary.Clear();
+
+	protected override void CloseFiles()
 	{
-		RawFile file;
-		lock ( _mapFiles )
-		{
-			if ( !_mapFiles.TryGetValue( mapPath, out file ) )
-				_mapFiles[mapPath] = file = new RawFile( mapPath );
-		}
-
-		return file.Read( offset, length );
-	}
-
-	protected override void ShutdownGame()
-	{
-		HaloEffectLibrary.Clear();
-
-		lock ( _mapFiles )
-		{
-			foreach ( var file in _mapFiles.Values )
-				file.Dispose();
-
-			_mapFiles.Clear();
-		}
-
-		lock ( _caches )
-		{
-			foreach ( var cache in _caches.Values.Where( x => x.IsValueCreated ) )
-				cache.Value.Dispose();
-
-			_caches.Clear();
-		}
+		_mapFiles.Close();
+		_caches.Close();
 
 		Bitmaps?.Dispose();
 		Bitmaps = null;
@@ -428,8 +368,5 @@ public sealed class HaloCeMount : MccMount
 
 		WeaponSkins?.Dispose();
 		WeaponSkins = null;
-
-		if ( Current == this )
-			Current = null;
 	}
 }

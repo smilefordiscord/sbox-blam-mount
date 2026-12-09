@@ -756,20 +756,7 @@ static class RenderModelBuilder
 // Loads a model tag (hlmt) as mount://halo3/<hlmt path>.vmdl, from the first of its maps whose render model geometry isn't stripped. Builds on the main thread, like the other mounts' models.
 sealed class RenderModelLoader( IReadOnlyList<(string MapPath, uint TagId)> sources ) : Halo3Loader
 {
-	protected override Task<object> LoadAsync()
-	{
-		// On the main thread, build right here: awaiting would make a blocking caller pump the main thread queue in the middle of whatever it's doing.
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected override object Load()
 	{

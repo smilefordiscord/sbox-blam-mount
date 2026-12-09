@@ -73,11 +73,8 @@ sealed class Halo3AnimationData
 	{
 		protected override object Load()
 		{
-			return Host.Read( () =>
-			{
-				var (tag, set) = resources.Get( Host.GetCache( mapPath ), mapPath, id );
-				return set is null ? null : Encoding.UTF8.GetString( AnimationDataExport.Graph( tag, set ) );
-			} );
+			var (tag, set) = resources.Get( Host.GetCache( mapPath ), mapPath, id );
+			return set is null ? null : Encoding.UTF8.GetString( AnimationDataExport.Graph( tag, set ) );
 		}
 	}
 
@@ -87,14 +84,11 @@ sealed class Halo3AnimationData
 		{
 			try
 			{
-				return Host.Read( () =>
-				{
-					var (tag, set) = resources.Get( Host.GetCache( mapPath ), mapPath, id );
-					if ( set is null || index >= set.Animations.Count )
-						return null;
-					lock ( set )
-						return Encoding.UTF8.GetString( AnimationDataExport.Animation( tag, set, index, Halo3Mount.WorldScale ) );
-				} );
+				var (tag, set) = resources.Get( Host.GetCache( mapPath ), mapPath, id );
+				if ( set is null || index >= set.Animations.Count )
+					return null;
+				lock ( set )
+					return Encoding.UTF8.GetString( AnimationDataExport.Animation( tag, set, index, Halo3Mount.WorldScale ) );
 			}
 			catch ( Exception e )
 			{

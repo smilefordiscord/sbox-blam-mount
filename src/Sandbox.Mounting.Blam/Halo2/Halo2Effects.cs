@@ -375,19 +375,7 @@ abstract class Halo2PrefabLoader : Halo2Loader
 
 	protected abstract void Build( CacheFile cache, GameObject root );
 
-	protected override Task<object> LoadAsync()
-	{
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected sealed override object Load()
 	{

@@ -175,19 +175,7 @@ sealed class FirstPersonViews
 // Loads a weapon's first person view model, on the main thread like the other models.
 sealed class FirstPersonModelLoader( string mapPath, uint weaponId, bool camouflaged ) : Halo2Loader
 {
-	protected override Task<object> LoadAsync()
-	{
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected override object Load()
 	{

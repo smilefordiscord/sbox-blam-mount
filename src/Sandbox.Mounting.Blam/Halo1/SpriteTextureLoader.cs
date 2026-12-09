@@ -5,7 +5,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 
 /// <summary>
 /// One sprite of a sprite page as its own texture, cropped to its rectangle when it's first loaded.
-/// Registered as <c>&lt;tag path&gt;/&lt;sequence&gt;_&lt;sprite&gt;</c> (see <see cref="HaloCeMount.FrameTextureName"/>).
+/// Registered as <c>&lt;tag path&gt;/&lt;sequence&gt;_&lt;sprite&gt;</c> (see <see cref="MccMount.FrameTextureName"/>).
 /// </summary>
 /// <remarks>
 /// Decoded to RGBA8888, so DXT pages don't need sprites on 4x4 block boundaries. Pages with mips get

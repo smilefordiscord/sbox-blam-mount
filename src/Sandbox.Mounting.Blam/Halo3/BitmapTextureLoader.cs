@@ -19,13 +19,9 @@ sealed class BitmapTextureLoader( string mapPath, uint tagId, int index, BitmapT
 	{
 		try
 		{
-			var pixels = Host.Read( () =>
-			{
-				var cache = Host.GetCache( mapPath );
-				var tag = cache.GetTag( tagId ) ?? throw new InvalidDataException( $"No tag 0x{tagId:X8} in {cache.Name}" );
-				return BitmapPixels.Read( new BitmapTag( tag ).Images[index] );
-			} );
-			return Create( pixels, kind, slice, Path );
+			var cache = Host.GetCache( mapPath );
+			var tag = cache.GetTag( tagId ) ?? throw new InvalidDataException( $"No tag 0x{tagId:X8} in {cache.Name}" );
+			return Create( BitmapPixels.Read( new BitmapTag( tag ).Images[index] ), kind, slice, Path );
 		}
 		catch ( Exception e )
 		{

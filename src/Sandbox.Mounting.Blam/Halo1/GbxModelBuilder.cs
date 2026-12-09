@@ -538,21 +538,7 @@ sealed class GbxModelLoader( string mapPath, uint tagId, bool aimPoses = false, 
 	/// </summary>
 	public static string AimResourceName( string modelTagPath ) => $"{HaloCeMount.ResourcePath( modelTagPath )}_aim";
 
-	protected override Task<object> LoadAsync()
-	{
-		// On the main thread, build right here: awaiting would make a blocking caller pump the
-		// main thread queue in the middle of whatever it's doing (see HaloSounds).
-		if ( ThreadSafe.IsMainThread )
-			return Task.FromResult( Load() );
-
-		return LoadOnMainThread();
-	}
-
-	async Task<object> LoadOnMainThread()
-	{
-		await GameTask.MainThread();
-		return Load();
-	}
+	protected override bool BuildsOnMainThread => true;
 
 	protected override object Load()
 	{
