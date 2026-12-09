@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 /// <summary>
@@ -12,8 +14,8 @@ public sealed record ItemCollectionEntry( TagEntry Item, float Weight );
 /// picks from, each time it spawns one.
 /// </summary>
 /// <remarks>
-/// Offsets: permutations block 0x0 (84 bytes each: weight 0x20, item reference 0x24), spawn time
-/// 0xC (seconds, int16; 0 means the game's default of 30).
+/// Offsets come from TagLayouts.ItemCollection. The spawn time is in seconds (0 means the game's
+/// default of 30).
 /// </remarks>
 public sealed class ItemCollectionTag
 {
@@ -29,14 +31,15 @@ public sealed class ItemCollectionTag
 		var data = cache.TagData;
 
 		var items = new List<ItemCollectionEntry>();
-		foreach ( var entry in data.Block( tag.Address, 0x54 ) )
+		var permutation = TagLayouts.ItemCollection.Element( "permutations" );
+		foreach ( var entry in data.Block( tag.Address + TagLayouts.ItemCollection["permutations"], permutation.Size ) )
 		{
-			var item = cache.GetTagReference( data, entry + 0x24 );
+			var item = cache.GetTagReference( data, entry + permutation["item"] );
 			if ( item is not null )
-				items.Add( new ItemCollectionEntry( item, data.F32( entry + 0x20 ) ) );
+				items.Add( new ItemCollectionEntry( item, data.F32( entry + permutation["weight"] ) ) );
 		}
 		Items = items;
-		SpawnTime = data.I16( tag.Address + 0xC );
+		SpawnTime = data.I16( tag.Address + TagLayouts.ItemCollection["default spawn time"] );
 	}
 
 	/// <summary>

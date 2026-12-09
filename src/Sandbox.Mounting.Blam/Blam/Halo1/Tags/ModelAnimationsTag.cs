@@ -2,6 +2,8 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global types when this compiles into the mount.
@@ -256,9 +258,7 @@ public sealed class ModelAnimation
 /// radians, yaw positive to the left, pitch positive up, relative to the unit's facing.
 /// </summary>
 /// <remarks>
-/// 24 bytes: negative/positive yaw per frame 0x0/0x4, negative/positive yaw frame count 0x8/0xA,
-/// negative/positive pitch per frame 0xC/0x10, negative/positive pitch frame count 0x14/0x16.
-/// The game reads the overlay at the unit's aim relative to its facing, bilinearly between the four
+/// Offsets come from the layout's screen bounds, whose right and down are the negative sides. The game reads the overlay at the unit's aim relative to its facing, bilinearly between the four
 /// surrounding frames, held at the grid's edge.
 /// </remarks>
 public readonly record struct AimingScreenBounds( float NegativeYawDelta, float PositiveYawDelta, int NegativeYawFrames, int PositiveYawFrames,
@@ -273,9 +273,13 @@ public readonly record struct AimingScreenBounds( float NegativeYawDelta, float 
 	public float MinPitch => -NegativePitchFrames * NegativePitchDelta;
 	public float MaxPitch => PositivePitchFrames * PositivePitchDelta;
 
-	public static AimingScreenBounds Read( Blam.IO.MemoryRegion data, uint address ) => new(
-		data.F32( address ), data.F32( address + 0x4 ), data.I16( address + 0x8 ), data.I16( address + 0xA ),
-		data.F32( address + 0xC ), data.F32( address + 0x10 ), data.I16( address + 0x14 ), data.I16( address + 0x16 ) );
+	public static AimingScreenBounds Read( Blam.IO.MemoryRegion data, uint address )
+	{
+		var l = TagLayouts.ModelAnimations.Element( "units" ).Element( "looking screen bounds" );
+		return new(
+			data.F32( address + l["right yaw per frame"] ), data.F32( address + l["left yaw per frame"] ), data.I16( address + l["right frame count"] ), data.I16( address + l["left frame count"] ),
+			data.F32( address + l["down pitch per frame"] ), data.F32( address + l["up pitch per frame"] ), data.I16( address + l["down pitch frame count"] ), data.I16( address + l["up pitch frame count"] ) );
+	}
 
 	/// <summary>
 	/// Where an aim falls on the grid: the four frames around it and the fractions between them,
@@ -328,10 +332,7 @@ public sealed record UnitWeaponClass( string Label, AimingScreenBounds AimingScr
 /// One unit seat of an animation graph ("stand", "crouch", a vehicle seat).
 /// </summary>
 /// <remarks>
-/// Unit seats are the graph's block at 0xC (100 bytes: label, looking screen bounds 0x20,
-/// animations 0x40, ik points 0x4C, weapon classes 0x58). Weapon classes are 188 bytes: label,
-/// grip marker 0x20, hand marker 0x40, aiming screen bounds 0x60, animations 0x98 (an int16 animation
-/// index per slot of <see cref="WeaponClassSlots"/>), ik points 0xA4, weapon types 0xB0.
+/// Unit seats are the graph's "units" block and their weapon classes its "weapons" block; a weapon class's animations hold an int16 animation index per slot of <see cref="WeaponClassSlots"/>.
 /// </remarks>
 public sealed record UnitSeat( string Label, AimingScreenBounds LookingScreen, IReadOnlyList<int> Animations, IReadOnlyList<UnitWeaponClass> WeaponClasses )
 {
@@ -362,19 +363,12 @@ public sealed record ObjectAnimationEntry( int AnimationIndex, int Function, boo
 /// Reader for <c>antr</c> (model_animations) tags: a model's animation graph.
 /// </summary>
 /// <remarks>
-/// Offsets: object animations 0x0 (20 bytes: animation index, function, function controls),
-/// units 0xC (100 bytes: label, animations 0x40), weapons 0x18, vehicles 0x24 (116 bytes:
-/// animations 0x5C), devices 0x30 (96 bytes: animations 0x54), unit damage 0x3C, first person
-/// weapons 0x48 (28 bytes: animations 0x10, an animation index per slot), sound references 0x54
-/// (20 bytes: sound reference), flags 0x64, nodes 0x68 (64 bytes: name, next sibling 0x20, first
-/// child 0x22, parent 0x24), animations 0x74 (180 bytes).
-///
-/// Animations: name, type 0x20, frame count 0x22, frame size 0x24, frame info type 0x26, frame
-/// info 0x48, node count 0x2C, loop frame 0x2E, key frames 0x34 and 0x36, next animation 0x38,
-/// flags 0x3A, sound 0x3C, sound frame 0x3E, left and right foot frames 0x40 and 0x41 (int8), and
-/// three 64 bit node masks for the nodes whose translation (0x5C), rotation (0x6C) and scale
-/// (0x7C) change over the animation. Default data (0x8C) and frame data (0xA0) are data
-/// references (size, flags, file offset, pointer) into the tag data.
+/// Offsets come from TagLayouts.ModelAnimations. The ones it leaves out are the constants below:
+/// first person weapons (28 bytes: animations 0x10, an animation index per slot) and nodes (64
+/// bytes: name, next sibling 0x20, first child 0x22, parent 0x24), and an animation's frame info,
+/// its three 64 bit masks of the nodes whose translation, rotation and scale change, its compressed
+/// data offset, and its default and frame data. Data references are size, flags, file offset,
+/// pointer, into the tag data.
 ///
 /// Uncompressed frame data, verified against every unit quaternion in the maps: each frame
 /// stores, node by node, the rotation (four int16, scaled by 32767), translation (three floats,
@@ -383,12 +377,22 @@ public sealed record ObjectAnimationEntry( int AnimationIndex, int Function, boo
 /// stored conjugated, as are the model's default node rotations: the parent-relative rotation
 /// is the conjugate of the stored quaternion (checked against the model's inverse node matrices).
 /// Compressed animations (flag 0x1, keyframed; only the cinematics use them) are decoded by
-/// <see cref="CompressedAnimation"/>, from the frame data at the compressed data offset (0x88).
-/// Frame info (0x48, a data reference, type at 0x26) holds the root motion: per frame dx, dy
+/// <see cref="CompressedAnimation"/>, from the frame data at the compressed data offset.
+/// Frame info (a data reference, its type in "frame info type") holds the root motion: per frame dx, dy
 /// (8 bytes), dx, dy, dyaw (12) or dx, dy, dz, dyaw (16), all floats.
 /// </remarks>
 public sealed class ModelAnimationsTag
 {
+	const uint FirstPersonWeaponsOffset = 0x48;
+	const uint NodesOffset = 0x68;
+	const uint FrameInfoOffset = 0x48;
+	const uint TranslationFlagsOffset = 0x5C;
+	const uint RotationFlagsOffset = 0x6C;
+	const uint ScaleFlagsOffset = 0x7C;
+	const uint CompressedDataOffsetOffset = 0x88;
+	const uint DefaultDataOffset = 0x8C;
+	const uint FrameDataOffset = 0xA0;
+
 	public TagEntry Tag { get; }
 	public IReadOnlyList<string> NodeNames { get; }
 
@@ -432,17 +436,24 @@ public sealed class ModelAnimationsTag
 		Tag = tag;
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.ModelAnimations;
+		var overlay = l.Element( "objects" );
+		var device = l.Element( "devices" );
+		var seatLayout = l.Element( "units" );
+		var weaponClassLayout = seatLayout.Element( "weapons" );
+		var sound = l.Element( "sound references" );
+		var animation = l.Element( "animations" );
 
 		var objects = new List<ObjectAnimationEntry>();
-		foreach ( var entry in data.Block( a, 0x14 ) )
-			objects.Add( new ObjectAnimationEntry( data.I16( entry ), data.U16( entry + 0x2 ), data.U16( entry + 0x4 ) == 0 ) );
+		foreach ( var entry in data.Block( a + l["objects"], overlay.Size ) )
+			objects.Add( new ObjectAnimationEntry( data.I16( entry + overlay["animation"] ), data.U16( entry + overlay["function"] ), data.U16( entry + overlay["function controls"] ) == 0 ) );
 		ObjectAnimations = objects;
 
 		var devices = new List<IReadOnlyList<int>>();
-		foreach ( var entry in data.Block( a + 0x30, 0x60 ) )
+		foreach ( var entry in data.Block( a + l["devices"], device.Size ) )
 		{
 			var indices = new List<int>();
-			foreach ( var index in data.Block( entry + 0x54, 2 ) )
+			foreach ( var index in data.Block( entry + device["animations"], 2 ) )
 				indices.Add( data.I16( index ) );
 			devices.Add( indices );
 		}
@@ -450,7 +461,7 @@ public sealed class ModelAnimationsTag
 
 		// Only the first entry is used.
 		var firstPerson = new List<int>();
-		foreach ( var entry in data.Block( a + 0x48, 0x1C ) )
+		foreach ( var entry in data.Block( a + FirstPersonWeaponsOffset, 0x1C ) )
 		{
 			foreach ( var index in data.Block( entry + 0x10, 2 ) )
 				firstPerson.Add( data.I16( index ) );
@@ -467,23 +478,23 @@ public sealed class ModelAnimationsTag
 		}
 
 		var seats = new List<UnitSeat>();
-		foreach ( var seat in data.Block( a + 0xC, 0x64 ) )
+		foreach ( var seat in data.Block( a + l["units"], seatLayout.Size ) )
 		{
 			var classes = new List<UnitWeaponClass>();
-			foreach ( var weaponClass in data.Block( seat + 0x58, 0xBC ) )
-				classes.Add( new UnitWeaponClass( data.CString( weaponClass, 32 ), AimingScreenBounds.Read( data, weaponClass + 0x60 ), Indices( data, weaponClass + 0x98 ) ) );
-			seats.Add( new UnitSeat( data.CString( seat, 32 ), AimingScreenBounds.Read( data, seat + 0x20 ), Indices( data, seat + 0x40 ), classes ) );
+			foreach ( var weaponClass in data.Block( seat + seatLayout["weapons"], weaponClassLayout.Size ) )
+				classes.Add( new UnitWeaponClass( data.CString( weaponClass + weaponClassLayout["name"], 32 ), AimingScreenBounds.Read( data, weaponClass + weaponClassLayout["aiming screen bounds"] ), Indices( data, weaponClass + weaponClassLayout["animations"] ) ) );
+			seats.Add( new UnitSeat( data.CString( seat + seatLayout["label"], 32 ), AimingScreenBounds.Read( data, seat + seatLayout["looking screen bounds"] ), Indices( data, seat + seatLayout["animations"] ), classes ) );
 		}
 		UnitSeats = seats;
 
 		var sounds = new List<TagEntry>();
-		foreach ( var entry in data.Block( a + 0x54, 0x14 ) )
-			sounds.Add( cache.GetTagReference( data, entry ) );
+		foreach ( var entry in data.Block( a + l["sound references"], sound.Size ) )
+			sounds.Add( cache.GetTagReference( data, entry + sound["sound"] ) );
 		SoundReferences = sounds;
 
 		var nodes = new List<string>();
 		var parents = new List<int>();
-		foreach ( var node in data.Block( a + 0x68, 0x40 ) )
+		foreach ( var node in data.Block( a + NodesOffset, 0x40 ) )
 		{
 			nodes.Add( data.CString( node, 32 ) );
 			// The first node is the root whatever its parent says (first person graphs give it 0).
@@ -493,33 +504,33 @@ public sealed class ModelAnimationsTag
 		NodeParents = parents;
 
 		var animations = new List<ModelAnimation>();
-		foreach ( var x in data.Block( a + 0x74, 0xB4 ) )
+		foreach ( var x in data.Block( a + l["animations"], animation.Size ) )
 		{
 			animations.Add( new ModelAnimation
 			{
 				Index = animations.Count,
-				Name = data.CString( x, 32 ),
-				Type = (AnimationType)data.U16( x + 0x20 ),
-				FrameCount = data.I16( x + 0x22 ),
-				FrameSize = data.I16( x + 0x24 ),
-				NodeCount = data.I16( x + 0x2C ),
-				LoopFrameIndex = data.I16( x + 0x2E ),
-				NextAnimationIndex = data.I16( x + 0x38 ),
-				Flags = (AnimationFlags)data.U16( x + 0x3A ),
-				KeyFrameIndex = data.I16( x + 0x34 ),
-				SecondKeyFrameIndex = data.I16( x + 0x36 ),
-				SoundIndex = data.I16( x + 0x3C ),
-				SoundFrameIndex = data.I16( x + 0x3E ),
-				LeftFootFrameIndex = (sbyte)data.U8( x + 0x40 ),
-				RightFootFrameIndex = (sbyte)data.U8( x + 0x41 ),
-				FrameInfoType = (AnimationFrameInfoType)data.U16( x + 0x26 ),
-				CompressedDataOffset = data.I32( x + 0x88 ),
-				LazyFrameInfo = new Lazy<byte[]>( () => ReadData( data, x + 0x48 ) ),
-				TranslationFlags = data.U32( x + 0x5C ) | (ulong)data.U32( x + 0x60 ) << 32,
-				RotationFlags = data.U32( x + 0x6C ) | (ulong)data.U32( x + 0x70 ) << 32,
-				ScaleFlags = data.U32( x + 0x7C ) | (ulong)data.U32( x + 0x80 ) << 32,
-				LazyDefaultData = new Lazy<byte[]>( () => ReadData( data, x + 0x8C ) ),
-				LazyFrameData = new Lazy<byte[]>( () => ReadData( data, x + 0xA0 ) ),
+				Name = data.CString( x + animation["name"], 32 ),
+				Type = (AnimationType)data.U16( x + animation["type"] ),
+				FrameCount = data.I16( x + animation["frame count"] ),
+				FrameSize = data.I16( x + animation["frame size"] ),
+				NodeCount = data.I16( x + animation["node count"] ),
+				LoopFrameIndex = data.I16( x + animation["loop frame index"] ),
+				NextAnimationIndex = data.I16( x + animation["next animation"] ),
+				Flags = (AnimationFlags)data.U16( x + animation["flags"] ),
+				KeyFrameIndex = data.I16( x + animation["key frame index"] ),
+				SecondKeyFrameIndex = data.I16( x + animation["second key frame index"] ),
+				SoundIndex = data.I16( x + animation["sound"] ),
+				SoundFrameIndex = data.I16( x + animation["sound frame index"] ),
+				LeftFootFrameIndex = (sbyte)data.U8( x + animation["left foot frame index"] ),
+				RightFootFrameIndex = (sbyte)data.U8( x + animation["right foot frame index"] ),
+				FrameInfoType = (AnimationFrameInfoType)data.U16( x + animation["frame info type"] ),
+				CompressedDataOffset = data.I32( x + CompressedDataOffsetOffset ),
+				LazyFrameInfo = new Lazy<byte[]>( () => ReadData( data, x + FrameInfoOffset ) ),
+				TranslationFlags = data.U32( x + TranslationFlagsOffset ) | (ulong)data.U32( x + TranslationFlagsOffset + 4 ) << 32,
+				RotationFlags = data.U32( x + RotationFlagsOffset ) | (ulong)data.U32( x + RotationFlagsOffset + 4 ) << 32,
+				ScaleFlags = data.U32( x + ScaleFlagsOffset ) | (ulong)data.U32( x + ScaleFlagsOffset + 4 ) << 32,
+				LazyDefaultData = new Lazy<byte[]>( () => ReadData( data, x + DefaultDataOffset ) ),
+				LazyFrameData = new Lazy<byte[]>( () => ReadData( data, x + FrameDataOffset ) ),
 			} );
 		}
 		Animations = animations;
@@ -528,7 +539,7 @@ public sealed class ModelAnimationsTag
 	/// <summary>
 	/// The number of animations in a graph, without reading them.
 	/// </summary>
-	public static int CountAnimations( CacheFile cache, TagEntry tag ) => cache.TagData.I32( tag.Address + 0x74 );
+	public static int CountAnimations( CacheFile cache, TagEntry tag ) => cache.TagData.I32( tag.Address + TagLayouts.ModelAnimations["animations"] );
 
 	/// <summary>
 	/// Reads a data reference's bytes from the tag data, or null if it points elsewhere.
@@ -536,7 +547,7 @@ public sealed class ModelAnimationsTag
 	static byte[] ReadData( Blam.IO.MemoryRegion data, uint address )
 	{
 		var size = data.I32( address );
-		var pointer = data.U32( address + 0xC );
+		var pointer = data.U32( address + (uint)TagFormat.Halo1.DataPointerOffset );
 		if ( size <= 0 || !data.Contains( pointer, size ) )
 			return size == 0 ? [] : null;
 

@@ -166,7 +166,7 @@ public static partial class TagLayouts
 	static void WriteNodeBsps( Utf8JsonWriter json, TagJsonWriter writer, uint node )
 	{
 		json.WriteStartArray( "Bsps" );
-		foreach ( var address in writer.BlockElements( node + 0x34, Tags.CollisionBsp.Size ) )
+		foreach ( var address in writer.BlockElements( node + Tags.CollisionModelTag.NodeBspsOffset, Tags.CollisionBsp.Size ) )
 		{
 			var bsp = new Tags.CollisionBsp( ((MemoryTagSource)writer.Data).Region, address );
 			json.WriteStartObject();

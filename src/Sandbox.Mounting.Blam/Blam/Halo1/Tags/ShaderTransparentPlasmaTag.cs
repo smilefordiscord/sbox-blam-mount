@@ -1,5 +1,7 @@
 using System;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -10,8 +12,7 @@ using Vector3 = System.Numerics.Vector3;
 /// characters' shields (elites, cyborgs, the monitor, sentinels).
 /// </summary>
 /// <remarks>
-/// Offsets: intensity source 0x2C and exponent 0x30, offset source 0x34, amount 0x38 (world units
-/// the shell is pushed out along the normals) and exponent 0x3C, perpendicular brightness and
+/// The intensity and offset fields take their offsets from TagLayouts.ShaderTransparentPlasma (the offset amount is world units the shell is pushed out along the normals); the rest the layout leaves out: perpendicular brightness and
 /// tint 0x60/0x64, parallel brightness and tint 0x70/0x74, tint color source 0x80, primary noise
 /// map animation period 0xC0, direction 0xC4, scale 0xD0 and map 0xD4, secondary noise map the
 /// same at 0x108/0x10C/0x118/0x11C. 332 bytes. Exponents of 0 mean 1.
@@ -58,11 +59,12 @@ public sealed class ShaderTransparentPlasmaTag
 		var data = cache.TagData;
 		var a = tag.Address;
 
-		IntensitySource = (ChangeColorSource)data.U16( a + 0x2C );
-		IntensityExponent = DefaultOne( data.F32( a + 0x30 ) );
-		OffsetSource = (ChangeColorSource)data.U16( a + 0x34 );
-		OffsetAmount = data.F32( a + 0x38 );
-		OffsetExponent = DefaultOne( data.F32( a + 0x3C ) );
+		var l = TagLayouts.ShaderTransparentPlasma;
+		IntensitySource = (ChangeColorSource)data.U16( a + l["intensity source"] );
+		IntensityExponent = DefaultOne( data.F32( a + l["intensity exponent"] ) );
+		OffsetSource = (ChangeColorSource)data.U16( a + l["offset source"] );
+		OffsetAmount = data.F32( a + l["offset amount"] );
+		OffsetExponent = DefaultOne( data.F32( a + l["offset exponent"] ) );
 		PerpendicularBrightness = data.F32( a + 0x60 );
 		PerpendicularTint = data.Vec3( a + 0x64 );
 		ParallelBrightness = data.F32( a + 0x70 );

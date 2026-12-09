@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2 when this compiles into the mount.
@@ -62,17 +64,15 @@ public sealed record ObjectFunction( uint Flags, float Period, int ScalePeriodBy
 /// where they sit at rest: an undamaged, unoccupied object that isn't moving or firing.
 /// </summary>
 /// <remarks>
-/// Inputs: the shared object definition's at 0x108 (4 x 16 bit: 1 body vitality, 2 shield vitality,
-/// 5 random constant, 18 alive, 19 compass, others damage), then the type's own, which win where
-/// set: unit 0x198, biped 0x30C, vehicle 0x31C (motion, all 0 at rest), weapon 0x330 (1 heat,
-/// 2/3 ammunition, 6 ready...).
+/// Offsets come from TagLayouts (object, unit, biped, vehicle and weapon). Inputs: the shared object
+/// definition's A-D in (1 body vitality, 2 shield vitality, 5 random constant, 18 alive, 19 compass,
+/// others damage), then the type's own, which win where set: unit, biped, vehicle (motion, all 0 at
+/// rest), weapon (1 heat, 2/3 ammunition, 6 ready...).
 ///
-/// Functions are a block at 0x158 (360 bytes): flags 0x0 (0x1 invert), function shape 0xA,
-/// scale function by 0xC, wobble magnitude 0x14, square wave threshold 0x18, step count 0x1C,
-/// map to (transition) 0x1E, add 0x22, scale result by 0x24, bounds mode 0x26 (clip, clip and
-/// normalize, scale to fit), bounds 0x28/0x2C, scale by 0x38, inverse sawtooth/step 0x13C/0x140
-/// (computed when the map was built), usage name 0x148. Function references are 1-4 A-D in and
-/// 5-8 A-D out.
+/// Functions: flags (0x1 invert), function shape, scale function by, square wave threshold, step
+/// count, add, scale result by, bounds mode (clip, clip and normalize, scale to fit), bounds, scale
+/// by, and the inverse sawtooth/step at 0x13C/0x140 that the map build computes (not in the layout).
+/// Function references are 1-4 A-D in and 5-8 A-D out.
 /// </remarks>
 public static class ObjectFunctions
 {
@@ -80,17 +80,18 @@ public static class ObjectFunctions
 	{
 		var data = cache.TagData;
 		var list = new List<ObjectFunction>();
-		foreach ( var f in data.Block( objectTag.Address + 0x158, 0x168 ) )
+		var function = TagLayouts.ObjectDefinition.Element( "functions" );
+		foreach ( var f in data.Block( objectTag.Address + TagLayouts.ObjectDefinition["functions"], function.Size ) )
 		{
 			list.Add( new ObjectFunction(
-				Flags: data.U32( f ),
-				Period: data.F32( f + 0x4 ),
-				ScalePeriodBy: data.U16( f + 0x8 ),
-				Wave: (AnimationFunction)data.U16( f + 0xA ),
-				ScaleFunctionBy: data.U16( f + 0xC ),
-				BoundsMode: data.U16( f + 0x26 ),
-				Bounds: data.Vec2( f + 0x28 ),
-				Usage: data.CString( f + 0x148, 32 ) ) );
+				Flags: data.U32( f + function["flags"] ),
+				Period: data.F32( f + function["period"] ),
+				ScalePeriodBy: data.U16( f + function["scale period by"] ),
+				Wave: (AnimationFunction)data.U16( f + function["function"] ),
+				ScaleFunctionBy: data.U16( f + function["scale function by"] ),
+				BoundsMode: data.U16( f + function["bounds mode"] ),
+				Bounds: data.Vec2( f + function["bounds"] ),
+				Usage: data.CString( f + function["usage"], 32 ) ) );
 		}
 
 		return list;
@@ -109,11 +110,13 @@ public static class ObjectFunctions
 	{
 		var data = cache.TagData;
 		var a = objectTag.Address;
+		var layout = TagLayouts.ObjectDefinition;
+		var function = layout.Element( "functions" );
 
 		var inputs = new float[4];
 		for ( var i = 0; i < 4; i++ )
 		{
-			inputs[i] = data.U16( a + 0x108 + (uint)(i * 2) ) switch
+			inputs[i] = data.U16( a + layout["a in"] + (uint)(i * 2) ) switch
 			{
 				1 or 2 or 18 => 1,      // body/shield vitality, alive
 				5 or 19 => 0.5f,        // random constant, compass
@@ -123,14 +126,14 @@ public static class ObjectFunctions
 
 		var typeInputs = objectTag.Class.ToString() switch
 		{
-			"bipd" => 0x30Cu,
-			"vehi" => 0x31Cu,
-			"weap" => 0x330u,
+			"bipd" => TagLayouts.Biped["biped a in"],
+			"vehi" => TagLayouts.Vehicle["vehicle a in"],
+			"weap" => TagLayouts.Weapon["weapon a in"],
 			_ => 0u,
 		};
 
 		if ( objectTag.Parent.ToString() == "unit" )
-			ExportType( data, a + 0x198, inputs, _ => 0 );
+			ExportType( data, a + TagLayouts.Unit["unit a in"], inputs, _ => 0 );
 
 		if ( typeInputs != 0 )
 		{
@@ -144,7 +147,7 @@ public static class ObjectFunctions
 		var active = new bool[4];
 		var turnOffWith = new int[4];
 		var index = 0;
-		foreach ( var f in data.Block( a + 0x158, 0x168 ) )
+		foreach ( var f in data.Block( a + layout["functions"], function.Size ) )
 		{
 			if ( index >= 4 )
 				break;
@@ -157,25 +160,25 @@ public static class ObjectFunctions
 			};
 
 			// Shapes that move average out to the middle, as do wobbles.
-			var value = (AnimationFunction)data.U16( f + 0xA ) switch
+			var value = (AnimationFunction)data.U16( f + function["function"] ) switch
 			{
 				AnimationFunction.One => 1f,
 				AnimationFunction.Zero => 0f,
 				_ => 0.5f,
 			};
 
-			var scaleFunctionBy = data.U16( f + 0xC );
+			var scaleFunctionBy = data.U16( f + function["scale function by"] );
 			if ( scaleFunctionBy != 0 )
 				value *= Get( scaleFunctionBy );
 
-			if ( (data.U32( f ) & 0x1) != 0 )
+			if ( (data.U32( f + function["flags"] ) & 0x1) != 0 )
 				value = 1 - value;
 
-			var squareWave = data.F32( f + 0x18 );
+			var squareWave = data.F32( f + function["square wave threshold"] );
 			if ( squareWave != 0 )
 				value = value > squareWave ? 1 : 0;
 
-			var steps = data.I16( f + 0x1C );
+			var steps = data.I16( f + function["step count"] );
 			if ( steps > 1 )
 				value = MathF.Floor( steps * value ) * data.F32( f + 0x140 );
 
@@ -183,29 +186,29 @@ public static class ObjectFunctions
 			if ( sawtooth > 0 )
 				value %= sawtooth;
 
-			var add = data.U16( f + 0x22 );
+			var add = data.U16( f + function["add"] );
 			if ( add != 0 )
 				value = MathF.Min( value + Get( add ), 1 );
 
-			var scaleResultBy = data.U16( f + 0x24 );
+			var scaleResultBy = data.U16( f + function["scale result by"] );
 			if ( scaleResultBy != 0 )
 				value *= Get( scaleResultBy );
 
 			// The transition curves only bend the middle of the range; 0 and 1 stay put.
 			var output = Math.Clamp( value, 0, 1 );
 
-			var scaleBy = data.F32( f + 0x38 );
+			var scaleBy = data.F32( f + function["scale by"] );
 			if ( scaleBy > 0 )
 				output *= scaleBy;
 
-			var mode = data.U16( f + 0x26 );
-			var lower = data.F32( f + 0x28 );
-			var upper = data.F32( f + 0x2C );
+			var mode = data.U16( f + function["bounds mode"] );
+			var lower = data.F32( f + function["bounds"] );
+			var upper = data.F32( f + function["bounds"] + 4 );
 			if ( mode == 2 )
 				output = lower + output * (upper - lower);
 
 			// At (or under) the lower bound, before normalizing: inactive, unless flagged otherwise.
-			active[index] = output > lower + 1e-6f || (data.U32( f ) & 0x4) != 0;
+			active[index] = output > lower + 1e-6f || (data.U32( f + function["flags"] ) & 0x4) != 0;
 
 			if ( mode != 2 )
 			{
@@ -214,7 +217,7 @@ public static class ObjectFunctions
 					output = upper > lower ? (output - lower) / (upper - lower) : 0;
 			}
 
-			turnOffWith[index] = data.I16( f + 0x36 );
+			turnOffWith[index] = data.I16( f + function["turn off with"] );
 			outputs[index++] = output;
 		}
 
@@ -253,12 +256,12 @@ public static class ObjectFunctions
 			if ( modelTag is null || modelTag.Class != TagClasses.GbxModel )
 				continue;
 
-			var hasFunctions = cache.TagData.I32( tag.Address + 0x158 ) > 0;
+			var hasFunctions = cache.TagData.I32( tag.Address + TagLayouts.ObjectDefinition["functions"] ) > 0;
 			float[] values = null;
 
 			// Halo draws a weapon's first person model with the weapon's function values.
 			var shaders = new GbxModelTag( cache, modelTag ).Shaders.AsEnumerable();
-			if ( tag.Class == FirstPersonWeapon.WeaponClass && cache.GetTagReference( cache.TagData, tag.Address + 0x45C ) is { } firstPerson && firstPerson.Class == TagClasses.GbxModel )
+			if ( tag.Class == FirstPersonWeapon.WeaponClass && cache.GetTagReference( cache.TagData, tag.Address + TagLayouts.Weapon["first person model"] ) is { } firstPerson && firstPerson.Class == TagClasses.GbxModel )
 				shaders = shaders.Concat( new GbxModelTag( cache, firstPerson ).Shaders );
 
 			foreach ( var shader in shaders )

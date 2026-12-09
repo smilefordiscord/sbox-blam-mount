@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -26,9 +28,9 @@ public sealed record ChangeColor( int DarkenBy, int ScaleBy, bool BlendInHsv, bo
 /// tint parts of the object with, e.g. Covenant purple or the Warthog's paint.
 /// </summary>
 /// <remarks>
-/// The block is at 0x164 of the shared object definition (44 bytes each: darken by and scale by
-/// object functions, flags 0x4 with 0x1 blend in HSV and 0x2 more colors, lower and upper bound
-/// 0x8/0x14, permutations 0x20). Permutations are 28 bytes: weight, lower and upper bound.
+/// The block is in the shared object definition (TagLayouts.ObjectDefinition: darken by and scale by
+/// object functions, flags with 0x1 blend in HSV and 0x2 more colors, lower and upper bound,
+/// permutations of weight, lower and upper bound).
 ///
 /// When an object is created the game picks a permutation by weight and a random point between
 /// its bounds, for each change color. Scenario placements don't store colors; single player
@@ -41,14 +43,16 @@ public static class ObjectChangeColors
 		var data = cache.TagData;
 		var colors = new List<ChangeColor>();
 
-		foreach ( var entry in data.Block( objectTag.Address + 0x164, 0x2C ) )
+		var color = TagLayouts.ObjectDefinition.Element( "change colors" );
+		var permutation = color.Element( "permutations" );
+		foreach ( var entry in data.Block( objectTag.Address + TagLayouts.ObjectDefinition["change colors"], color.Size ) )
 		{
 			var permutations = new List<ChangeColorPermutation>();
-			foreach ( var permutation in data.Block( entry + 0x20, 0x1C ) )
-				permutations.Add( new ChangeColorPermutation( data.F32( permutation ), data.Vec3( permutation + 0x4 ), data.Vec3( permutation + 0x10 ) ) );
+			foreach ( var p in data.Block( entry + color["permutations"], permutation.Size ) )
+				permutations.Add( new ChangeColorPermutation( data.F32( p + permutation["weight"] ), data.Vec3( p + permutation["color lower bound"] ), data.Vec3( p + permutation["color upper bound"] ) ) );
 
-			var flags = data.U32( entry + 0x4 );
-			colors.Add( new ChangeColor( data.U16( entry ), data.U16( entry + 0x2 ), (flags & 0x1) != 0, (flags & 0x2) != 0, data.Vec3( entry + 0x8 ), data.Vec3( entry + 0x14 ), permutations ) );
+			var flags = data.U32( entry + color["flags"] );
+			colors.Add( new ChangeColor( data.U16( entry + color["darken by"] ), data.U16( entry + color["scale by"] ), (flags & 0x1) != 0, (flags & 0x2) != 0, data.Vec3( entry + color["color lower bound"] ), data.Vec3( entry + color["color upper bound"] ), permutations ) );
 		}
 
 		return colors;

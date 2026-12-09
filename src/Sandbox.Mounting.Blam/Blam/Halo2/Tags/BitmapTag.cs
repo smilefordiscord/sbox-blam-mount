@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using Blam.Halo2.TagData;
+
 namespace Blam.Halo2.Tags;
 
 public enum BitmapType : ushort
@@ -128,11 +130,9 @@ public sealed class BitmapTag
 {
 	public static readonly TagClass Class = new( "bitm" );
 
-	const int SequencesBlock = 0x3C;
-	const int BitmapsBlock = 0x44;
-	const int SequenceSize = 0x3C;
-	const int SpriteSize = 0x20;
-	const int BitmapSize = 0xA8;
+	// Where a bitmap's pixels are in textures.dat and their stored size, which the layout leaves out.
+	const uint PixelDataOffsetOffset = 0x38;
+	const uint StoredSizeOffset = 0x50;
 
 	public TagEntry Tag { get; }
 	public IReadOnlyList<BitmapData> Bitmaps { get; }
@@ -146,34 +146,36 @@ public sealed class BitmapTag
 	{
 		Tag = tag;
 		var data = tag.Cache.TagData;
+		var l = TagLayouts.Bitmap;
+		var bitmap = l.Element( "bitmaps" );
+		var sequence = l.Element( "sequences" );
+		var sprite = sequence.Element( "sprites" );
 		var bitmaps = new List<BitmapData>();
 
 		var index = 0;
-		foreach ( var e in data.Elements( tag.Address + BitmapsBlock, BitmapSize ) )
+		foreach ( var e in data.Elements( tag.Address + l["bitmaps"], bitmap.Size ) )
 		{
 			bitmaps.Add( new BitmapData(
 				Index: index++,
-				Width: data.I16( e + 0x4 ),
-				Height: data.I16( e + 0x6 ),
-				Depth: data.U8( e + 0x8 ),
-				Type: (BitmapType)data.U16( e + 0xA ),
-				Format: (BitmapFormat)data.U16( e + 0xC ),
-				MipmapCount: data.I16( e + 0x14 ),
-				PixelDataOffset: data.U32( e + 0x38 ),
-				StoredSize: data.I32( e + 0x50 ) ) );
+				Width: data.I16( e + bitmap["width"] ),
+				Height: data.I16( e + bitmap["height"] ),
+				Depth: data.U8( e + bitmap["depth"] ),
+				Type: (BitmapType)data.U16( e + bitmap["type"] ),
+				Format: (BitmapFormat)data.U16( e + bitmap["format"] ),
+				MipmapCount: data.I16( e + bitmap["mipmap count"] ),
+				PixelDataOffset: data.U32( e + PixelDataOffsetOffset ),
+				StoredSize: data.I32( e + StoredSizeOffset ) ) );
 		}
 
 		Bitmaps = bitmaps;
 
-		// Sequence: name 0x0 (32 chars), first bitmap 0x20, bitmap count 0x22, sprites 0x34. Sprite: bitmap 0x0,
-		// left 0x8, right 0xC, top 0x10, bottom 0x14, registration point 0x18.
 		var sequences = new List<BitmapSequence>();
-		foreach ( var e in data.Elements( tag.Address + SequencesBlock, SequenceSize ) )
+		foreach ( var e in data.Elements( tag.Address + l["sequences"], sequence.Size ) )
 		{
 			var sprites = new List<BitmapSprite>();
-			foreach ( var s in data.Elements( e + 0x34, SpriteSize ) )
-				sprites.Add( new BitmapSprite( data.I16( s ), data.F32( s + 0x8 ), data.F32( s + 0xC ), data.F32( s + 0x10 ), data.F32( s + 0x14 ), data.F32( s + 0x18 ), data.F32( s + 0x1C ) ) );
-			sequences.Add( new BitmapSequence( data.CString( e, 32 ), data.I16( e + 0x20 ), data.I16( e + 0x22 ), sprites ) );
+			foreach ( var s in data.Elements( e + sequence["sprites"], sprite.Size ) )
+				sprites.Add( new BitmapSprite( data.I16( s + sprite["bitmap index"] ), data.F32( s + sprite["left"] ), data.F32( s + sprite["right"] ), data.F32( s + sprite["top"] ), data.F32( s + sprite["bottom"] ), data.F32( s + sprite["registration point"] ), data.F32( s + sprite["registration point"] + 4 ) ) );
+			sequences.Add( new BitmapSequence( data.CString( e + sequence["name"], 32 ), data.I16( e + sequence["first bitmap index"] ), data.I16( e + sequence["bitmap count"] ), sprites ) );
 		}
 
 		Sequences = sequences;

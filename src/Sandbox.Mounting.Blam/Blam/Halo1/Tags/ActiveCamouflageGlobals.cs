@@ -1,5 +1,7 @@
 using System.Linq;
 
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global types when this compiles into the mount.
@@ -10,7 +12,7 @@ using Vector3 = System.Numerics.Vector3;
 /// the scene behind it.
 /// </summary>
 /// <remarks>
-/// The globals' rasterizer data is a block at matg 0x134 (0x1AC bytes, one entry). Active camouflage
+/// The globals' rasterizer data block (one entry) comes from TagLayouts.Globals, the fields below from here as the layout leaves them out. Active camouflage
 /// distortion bitmap 0x50 (a cube map whose texels perturb the screen lookup), flags 0x170 (0x1 tint
 /// edge density), refraction amount 0x174, distance falloff 0x178, tint color 0x17C, and the same
 /// three for hyper stealth at 0x188/0x18C/0x190. Halo blends the normal and hyper stealth values by
@@ -26,7 +28,7 @@ public sealed record ActiveCamouflageGlobals( TagEntry Distortion, bool TintEdge
 			return null;
 
 		var data = cache.TagData;
-		var entry = data.Block( globals.Address + 0x134, 0x1AC ).FirstOrDefault();
+		var entry = data.Block( globals.Address + TagLayouts.Globals["rasterizer data"], TagLayouts.Globals.Element( "rasterizer data" ).Size ).FirstOrDefault();
 		if ( entry == 0 )
 			return null;
 

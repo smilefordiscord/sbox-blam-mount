@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Blam.Halo2.TagData;
+
 namespace Blam.Halo2.Tags;
 
 // Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
@@ -65,13 +67,13 @@ public sealed class ObjectTag
 	public bool SearchesCardinalDirections => (Flags & 2) != 0;
 
 	/// <summary>
-	/// The change colours (primary to quaternary, +0xAC, 0x10 each) the shaders' change colour masks tint with:
+	/// The change colours (primary to quaternary) the shaders' change colour masks tint with:
 	/// each one's initial permutations. Their functions (colours driven by object functions) aren't read.
 	/// </summary>
 	public IReadOnlyList<IReadOnlyList<ChangeColorPermutation>> ChangeColors { get; }
 
 	/// <summary>
-	/// A unit's (biped's, vehicle's) weapons (+0x1C0), which MCC creates with it: the Banshee's gun, the Warthog's horn.
+	/// A unit's (biped's, vehicle's) weapons, which MCC creates with it: the Banshee's gun, the Warthog's horn.
 	/// Empty for other objects.
 	/// </summary>
 	public IReadOnlyList<TagEntry> UnitWeapons { get; }
@@ -82,23 +84,26 @@ public sealed class ObjectTag
 		var cache = tag.Cache;
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.ObjectDefinition;
+		var changeColor = l.Element( "change colors" );
+		var permutation = changeColor.Element( "initial permutations" );
 
-		Type = (ObjectType)data.I16( a );
-		Flags = data.U16( a + 2 );
-		BoundingRadius = data.F32( a + 4 );
-		BoundingOffset = data.Vec3( a + 8 );
-		DefaultVariant = cache.GetString( data.U32( a + 0x30 ) );
-		Model = cache.GetTagReference( a + 0x34 );
+		Type = (ObjectType)data.I16( a + l["object type"] );
+		Flags = data.U16( a + l["flags"] );
+		BoundingRadius = data.F32( a + l["bounding radius"] );
+		BoundingOffset = data.Vec3( a + l["bounding offset"] );
+		DefaultVariant = cache.GetString( data.U32( a + l["default model variant"] ) );
+		Model = cache.GetTagReference( a + l["model"] );
 
-		// Initial permutations (0x20): weight, lower bound, upper bound (RGB floats), variant name.
-		ChangeColors = data.Elements( a + 0xAC, 0x10 )
-			.Select( e => (IReadOnlyList<ChangeColorPermutation>)data.Elements( e, 0x20 )
-				.Select( p => new ChangeColorPermutation( data.F32( p ), data.Vec3( p + 4 ), data.Vec3( p + 0x10 ), cache.GetString( data.U32( p + 0x1C ) ) ) )
+		ChangeColors = data.Elements( a + l["change colors"], changeColor.Size )
+			.Select( e => (IReadOnlyList<ChangeColorPermutation>)data.Elements( e + changeColor["initial permutations"], permutation.Size )
+				.Select( p => new ChangeColorPermutation( data.F32( p + permutation["weight"] ), data.Vec3( p + permutation["color lower bound"] ), data.Vec3( p + permutation["color upper bound"] ), cache.GetString( data.U32( p + permutation["variant name"] ) ) ) )
 				.ToList() )
 			.ToList();
 
+		var weapon = TagLayouts.Unit.Element( "weapons" );
 		UnitWeapons = Type is ObjectType.Biped or ObjectType.Vehicle
-			? data.Elements( a + 0x1C0, 8 ).Select( cache.GetTagReference ).Where( w => w is not null ).ToList()
+			? data.Elements( a + TagLayouts.Unit["weapons"], weapon.Size ).Select( w => cache.GetTagReference( w + weapon["weapon"] ) ).Where( w => w is not null ).ToList()
 			: [];
 	}
 
@@ -253,12 +258,6 @@ public sealed class ModelTag
 {
 	public static readonly TagClass Class = new( "hlmt" );
 
-	const uint VariantsBlock = 0x50;
-	const int VariantSize = 0x38;
-	const int VariantRegionSize = 0x14;
-	const int VariantPermutationSize = 0x20;
-	const int VariantObjectSize = 0x10;
-
 	public TagEntry Tag { get; }
 	public TagEntry RenderModel { get; }
 	public TagEntry CollisionModel { get; }
@@ -267,18 +266,16 @@ public sealed class ModelTag
 	public IReadOnlyList<ModelVariant> Variants { get; }
 
 	/// <summary>
-	/// Whether the model has damage info (+0x60, "new damage info"): MCC treats scenery with it as dynamic and creates
+	/// Whether the model has damage info ("new damage info"): MCC treats scenery with it as dynamic and creates
 	/// it with the scenario's other dynamic objects (<see cref="ObjectCreationOrder"/>).
 	/// </summary>
 	public bool HasDamageInfo { get; }
 
-	/// <summary>The shader a camouflaged object draws with (+0x94, opaque\active_camo_opaque on the chief and elites).</summary>
+	/// <summary>The shader a camouflaged object draws with (opaque\active_camo_opaque on the chief and elites).</summary>
 	public TagEntry ActiveCamoShader { get; }
 
 	/// <summary>
-	/// The damage info's shield and overshield shaders, drawn over the whole model (+0x60 element: +0x7C shield
-	/// damaged first person shader, +0x84 shield damaged shader, +0xE8 overshield first person shader, +0xF0
-	/// overshield shader); null where there's none.
+	/// The first damage info's shield and overshield shaders, drawn over the whole model; null where there's none.
 	/// </summary>
 	public TagEntry ShieldShader { get; }
 	public TagEntry ShieldFirstPersonShader { get; }
@@ -291,32 +288,38 @@ public sealed class ModelTag
 		var cache = tag.Cache;
 		var data = cache.TagData;
 		var a = tag.Address;
+		var l = TagLayouts.Model;
+		var damageInfo = l.Element( "new damage info" );
+		var variant = l.Element( "variants" );
+		var region = variant.Element( "regions" );
+		var permutation = region.Element( "permutations" );
+		var variantObject = variant.Element( "objects" );
 
-		RenderModel = cache.GetTagReference( a );
-		CollisionModel = cache.GetTagReference( a + 0x8 );
-		Animations = cache.GetTagReference( a + 0x10 );
-		PhysicsModel = cache.GetTagReference( a + 0x20 );
-		HasDamageInfo = data.I32( a + 0x60 ) > 0;
-		ActiveCamoShader = cache.GetTagReference( a + 0x94 );
+		RenderModel = cache.GetTagReference( a + l["render model"] );
+		CollisionModel = cache.GetTagReference( a + l["collision model"] );
+		Animations = cache.GetTagReference( a + l["animation"] );
+		PhysicsModel = cache.GetTagReference( a + l["physics model"] );
+		HasDamageInfo = data.I32( a + l["new damage info"] ) > 0;
+		ActiveCamoShader = cache.GetTagReference( a + l["active camo shader"] );
 
-		var damage = data.Elements( a + 0x60, 0x100 ).FirstOrDefault();
+		var damage = data.Elements( a + l["new damage info"], damageInfo.Size ).FirstOrDefault();
 		if ( damage != 0 )
 		{
-			ShieldFirstPersonShader = cache.GetTagReference( damage + 0x7C );
-			ShieldShader = cache.GetTagReference( damage + 0x84 );
-			OvershieldFirstPersonShader = cache.GetTagReference( damage + 0xE8 );
-			OvershieldShader = cache.GetTagReference( damage + 0xF0 );
+			ShieldFirstPersonShader = cache.GetTagReference( damage + damageInfo["shield damaged first person shader"] );
+			ShieldShader = cache.GetTagReference( damage + damageInfo["shield damaged shader"] );
+			OvershieldFirstPersonShader = cache.GetTagReference( damage + damageInfo["overshield first person shader"] );
+			OvershieldShader = cache.GetTagReference( damage + damageInfo["overshield shader"] );
 		}
 
-		Variants = data.Elements( a + VariantsBlock, VariantSize ).Select( v => new ModelVariant(
-			cache.GetString( data.U32( v ) ),
-			data.Elements( v + 0x14, VariantRegionSize ).Select( r => new ModelVariantRegion(
-				cache.GetString( data.U32( r ) ),
-				data.Elements( r + 8, VariantPermutationSize )
-					.Select( p => new ModelVariantPermutation( cache.GetString( data.U32( p ) ), data.F32( p + 8 ) ) )
+		Variants = data.Elements( a + l["variants"], variant.Size ).Select( v => new ModelVariant(
+			cache.GetString( data.U32( v + variant["name"] ) ),
+			data.Elements( v + variant["regions"], region.Size ).Select( r => new ModelVariantRegion(
+				cache.GetString( data.U32( r + region["region name"] ) ),
+				data.Elements( r + region["permutations"], permutation.Size )
+					.Select( p => new ModelVariantPermutation( cache.GetString( data.U32( p + permutation["permutation name"] ) ), data.F32( p + permutation["probability"] ) ) )
 					.ToList() ) ).ToList(),
-			data.Elements( v + 0x1C, VariantObjectSize )
-				.Select( o => new ModelVariantObject( cache.GetString( data.U32( o ) ), cache.GetString( data.U32( o + 4 ) ), cache.GetTagReference( o + 8 ) ) )
+			data.Elements( v + variant["objects"], variantObject.Size )
+				.Select( o => new ModelVariantObject( cache.GetString( data.U32( o + variantObject["parent marker"] ) ), cache.GetString( data.U32( o + variantObject["child marker"] ) ), cache.GetTagReference( o + variantObject["child object"] ) ) )
 				.Where( o => o.Object is not null )
 				.ToList() ) ).ToList();
 	}
@@ -324,7 +327,7 @@ public sealed class ModelTag
 	/// <summary>
 	/// How many variants a model tag has, without reading them.
 	/// </summary>
-	public static int VariantCount( TagEntry tag ) => tag.Cache.TagData.I32( tag.Address + VariantsBlock );
+	public static int VariantCount( TagEntry tag ) => tag.Cache.TagData.I32( tag.Address + TagLayouts.Model["variants"] );
 
 	/// <summary>
 	/// The variant an object shows: the one named (a placement's variant, else the object's default), else

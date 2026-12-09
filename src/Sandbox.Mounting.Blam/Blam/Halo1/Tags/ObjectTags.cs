@@ -1,3 +1,5 @@
+using Blam.Halo1.TagData;
+
 namespace Blam.Halo1.Tags;
 
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
@@ -13,49 +15,48 @@ public static class ObjectTags
 {
 	/// <summary>
 	/// The model of any object tag (scenery, vehicle, weapon, biped...). Every object type starts
-	/// with the shared object definition, which has the model reference at 0x28.
+	/// with the shared object definition, which has the model reference.
 	/// </summary>
 	public static TagEntry GetObjectModel( CacheFile cache, TagEntry objectTag ) =>
-		cache.GetTagReference( cache.TagData, objectTag.Address + 0x28 );
+		cache.GetTagReference( cache.TagData, objectTag.Address + TagLayouts.ObjectDefinition["model"] );
 
 	/// <summary>
-	/// The animation graph (<c>antr</c>) of any object tag, at 0x38 after the model reference.
+	/// The animation graph (<c>antr</c>) of any object tag.
 	/// </summary>
 	public static TagEntry GetObjectAnimations( CacheFile cache, TagEntry objectTag ) =>
-		cache.GetTagReference( cache.TagData, objectTag.Address + 0x38 );
+		cache.GetTagReference( cache.TagData, objectTag.Address + TagLayouts.ObjectDefinition["animation graph"] );
 
 	/// <summary>
-	/// The collision model (<c>coll</c>) of any object tag, at 0x70, or null for objects nothing
+	/// The collision model (<c>coll</c>) of any object tag, or null for objects nothing
 	/// collides with.
 	/// </summary>
 	public static TagEntry GetObjectCollisionModel( CacheFile cache, TagEntry objectTag ) =>
-		cache.GetTagReference( cache.TagData, objectTag.Address + 0x70 );
+		cache.GetTagReference( cache.TagData, objectTag.Address + TagLayouts.ObjectDefinition["collision model"] );
 
 	/// <summary>
-	/// The physics (<c>phys</c>) of any object tag, at 0x80: the mass points vehicles are simulated with.
+	/// The physics (<c>phys</c>) of any object tag: the mass points vehicles are simulated with.
 	/// </summary>
 	public static TagEntry GetObjectPhysics( CacheFile cache, TagEntry objectTag ) =>
-		cache.GetTagReference( cache.TagData, objectTag.Address + 0x80 );
+		cache.GetTagReference( cache.TagData, objectTag.Address + TagLayouts.ObjectDefinition["physics"] );
 
 	/// <summary>
 	/// Whether an object's transparent parts hide its own farther surfaces ("transparent self
-	/// occlusion", bit 0x2 of the object flags at 0x2): Cortana's eyelids cover her eyes.
+	/// occlusion", bit 0x2 of the object flags): Cortana's eyelids cover her eyes.
 	/// </summary>
 	public static bool TransparencySelfOccludes( CacheFile cache, TagEntry objectTag ) =>
-		(cache.TagData.U16( objectTag.Address + 0x2 ) & 0x2) != 0;
+		(cache.TagData.U16( objectTag.Address + TagLayouts.ObjectDefinition["flags"] ) & 0x2) != 0;
 
 	/// <summary>
-	/// Whether an object never casts a shadow ("does not cast shadow", bit 0x1 of the object flags at 0x2).
+	/// Whether an object never casts a shadow ("does not cast shadow", bit 0x1 of the object flags).
 	/// </summary>
 	public static bool DoesNotCastShadow( CacheFile cache, TagEntry objectTag ) =>
-		(cache.TagData.U16( objectTag.Address + 0x2 ) & 0x1) != 0;
+		(cache.TagData.U16( objectTag.Address + TagLayouts.ObjectDefinition["flags"] ) & 0x1) != 0;
 
 	static readonly TagClass ActorVariant = new( "actv" );
 
 	/// <summary>
 	/// Every model some object or actor variant draws with a forced shader permutation, and that
-	/// permutation: the object definition's at 0x13E, and an actor variant's at 0x20C for its unit
-	/// (at 0x14). Every part of the model then draws that image of its shader's bitmaps in place
+	/// permutation: the object definition's, and an actor variant's for its unit. Every part of the model then draws that image of its shader's bitmaps in place
 	/// of its own permutation's (the elite ranks' colored reflections). Zero forces none.
 	/// </summary>
 	public static IEnumerable<(TagEntry Model, int Permutation)> ForcedShaderPermutations( CacheFile cache )
@@ -68,12 +69,12 @@ public static class ObjectTags
 			if ( tag.Is( TagClasses.Object ) )
 			{
 				objectTag = tag;
-				permutation = data.I16( tag.Address + 0x13E );
+				permutation = data.I16( tag.Address + TagLayouts.ObjectDefinition["forced shader permutation index"] );
 			}
 			else if ( tag.Class == ActorVariant )
 			{
-				objectTag = cache.GetTagReference( data, tag.Address + 0x14 );
-				permutation = data.I16( tag.Address + 0x20C );
+				objectTag = cache.GetTagReference( data, tag.Address + TagLayouts.ActorVariant["unit"] );
+				permutation = data.I16( tag.Address + TagLayouts.ActorVariant["forced shader permutation"] );
 			}
 			else
 				continue;
