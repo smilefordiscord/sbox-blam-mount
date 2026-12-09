@@ -1,4 +1,3 @@
-using System.Reflection;
 using Sandbox.Internal;
 
 namespace Sandbox.Mounting.Blam.Halo3;
@@ -206,75 +205,8 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		}
 	}
 
-	// Watching for scenes with Halo 3 effects (as Halo 2's runtime does).
+	// Watching for scenes with Halo 3 effects.
+	static readonly SceneFeature Feature = SceneFeature.Of<Halo3ParticleWorld>( "halo 3 particles", typeof( Halo3Mount ), scene => scene.FindAllWithTag( Halo3ParticleEffects.RootTag ).Any(), "Couldn't add Halo 3 particles", prefabScenes: false );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	const string ObjectName = "halo 3 particles";
-
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	// Looks for live scenes with Halo 3 effects twice a second. Safe to call more than once.
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene is PrefabScene || scene.Children.Any( g => g.Name == ObjectName ) || !scene.FindAllWithTag( Halo3ParticleEffects.RootTag ).Any() )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't add Halo 3 particles: {e.Message}" );
-		}
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, ObjectName );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// As in MirrorReflections: the game's type library doesn't know mount types.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var world = go.Components.Create<Halo3ParticleWorld>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			world.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			world.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

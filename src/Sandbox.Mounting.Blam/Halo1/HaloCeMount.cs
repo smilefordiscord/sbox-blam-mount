@@ -41,12 +41,7 @@ public sealed class HaloCeMount : MccMount
 	/// </summary>
 	internal WeaponSkins WeaponSkins { get; private set; }
 
-	/// <summary>
-	/// The mount's logger, for loaders to report problems with.
-	/// </summary>
-	internal Sandbox.Diagnostics.Logger Logger => Log;
-
-	protected override Task Mount( MountContext context )
+	protected override Task MountGame( MountContext context )
 	{
 		Current = this;
 
@@ -405,18 +400,9 @@ public sealed class HaloCeMount : MccMount
 		return file.Read( offset, length );
 	}
 
-	protected override void Shutdown()
+	protected override void ShutdownGame()
 	{
-		MirrorReflections.StopWatching();
-		PlanarFogFrame.StopWatching();
-		FrameCopyReaders.StopWatching();
-		MovingObjectLights.StopWatching();
-		ModelDetailLevels.StopWatching();
-		ObjectShadowVolumes.StopWatching();
-		ClusterVisibility.StopWatching();
-		HaloParticleWorld.StopWatching();
 		HaloEffectLibrary.Clear();
-		ParticleSprites.StopWatching();
 
 		lock ( _mapFiles )
 		{

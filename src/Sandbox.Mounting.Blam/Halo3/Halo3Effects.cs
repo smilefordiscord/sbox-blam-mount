@@ -42,7 +42,6 @@ static class Halo3Effects
 
 	public static void Shutdown()
 	{
-		Halo3ParticleWorld.StopWatching();
 		Halo3ParticleLibrary.Clear();
 		LevelEffects.Clear();
 	}

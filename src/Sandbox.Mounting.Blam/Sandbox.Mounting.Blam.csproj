@@ -44,6 +44,28 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    The mount reaches a few non-public s&box members by name (EngineHooks.cs). tools/EngineHookCheck checks each one against the installed s&box's
+    assemblies, so an s&box update that breaks one fails the build, naming it. It runs again only when the hooks, the tool or s&box's assemblies change.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\tools\EngineHookCheck\EngineHookCheck.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <Target Name="EngineHookCheck" BeforeTargets="CoreCompile" Inputs="@(EngineHookCheckInput)" Outputs="$(IntermediateOutputPath)enginehooks.stamp" DependsOnTargets="EngineHookCheckInputs" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="dotnet &quot;$(EngineHookCheckTool)&quot; &quot;$(SboxManagedDir)&quot; &quot;$(IntermediateOutputPath)enginehooks.stamp&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+
+  <Target Name="EngineHookCheckInputs">
+    <PropertyGroup>
+      <EngineHookCheckTool>$(MSBuildThisFileDirectory)..\..\tools\EngineHookCheck\bin\$(Configuration)\EngineHookCheck.dll</EngineHookCheckTool>
+    </PropertyGroup>
+    <ItemGroup>
+      <EngineHookCheckInput Include="EngineHooks.cs;$(EngineHookCheckTool)" />
+      <EngineHookCheckInput Include="$(SboxManagedDir)\Sandbox.*.dll" />
+    </ItemGroup>
+  </Target>
+
   <!-- Shader sources and other files s&box loads from mounts/blam/Assets; the build output's Assets folder is what gets deployed: these, plus the shader variants. -->
   <ItemGroup>
     <MountAsset Include="Assets\**\*" Exclude="Assets\**\*.meta" />

@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Sandbox.Internal;
 using Blam.Halo1;
@@ -305,73 +304,10 @@ sealed class ModelDetailLevels : Component, Component.ExecuteInEditor, IPreRende
 		return levels == None ? null : levels;
 	}
 
-	// Watching for scenes with such models (see MirrorReflections).
+	// Watching for game scenes with such models.
+	static readonly SceneFeature Feature = SceneFeature.Of<ModelDetailLevels>( "halo model detail levels", typeof( HaloCeMount ),
+		scene => !scene.Components.GetAll<ModelDetailLevels>( FindMode.EverythingInSelfAndDescendants ).Any() && scene.GetAllComponents<ModelRenderer>().Any( r => r.IsValid() && r.Model is { } model && LevelsOf( model ) is not null ),
+		"Couldn't add Halo model detail levels", editorScenes: false );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	/// <summary>Starts looking for live scenes with such models, twice a second. Safe to call more than once.</summary>
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene.IsEditor || scene.Components.GetAll<ModelDetailLevels>( FindMode.EverythingInSelfAndDescendants ).Any() || !scene.GetAllComponents<ModelRenderer>().Any( r => r.IsValid() && r.Model is { } model && LevelsOf( model ) is not null ) )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Couldn't add Halo model detail levels: {e.Message}" );
-		}
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, "halo model detail levels" );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// As in MirrorReflections: the game's type library doesn't know mount types.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var levels = go.Components.Create<ModelDetailLevels>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			levels.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			levels.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

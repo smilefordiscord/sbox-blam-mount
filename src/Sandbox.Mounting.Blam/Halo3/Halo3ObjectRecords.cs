@@ -1,4 +1,3 @@
-using System.Reflection;
 using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
@@ -128,7 +127,7 @@ sealed class Halo3ObjectRecords
 	// Renderer.OnSceneObjectCreated makes every renderer's scene object an empty attribute set, which alone keeps it off the resident list: drop it while nothing has been set in it.
 	public void DropEmptyAttributes()
 	{
-		if ( AttributesField is null || NotifyChanged is null || IsEmpty is null || AttributesChange is null || _checks++ % 16 != 0 )
+		if ( !EngineInternals.CanDropEmptyAttributes || _checks++ % 16 != 0 )
 			return;
 		if ( !KeepResident )
 		{
@@ -141,12 +140,8 @@ sealed class Halo3ObjectRecords
 		}
 		foreach ( var renderer in _rowOf.Keys )
 		{
-			if ( !renderer.IsValid() || renderer.SceneObject is not { } sceneObject )
-				continue;
-			if ( AttributesField.GetValue( sceneObject ) is not RenderAttributes attributes || IsEmpty.GetValue( attributes ) is not true )
-				continue;
-			AttributesField.SetValue( sceneObject, null );
-			NotifyChanged.Invoke( sceneObject, AttributesChange );
+			if ( renderer.IsValid() && renderer.SceneObject is { } sceneObject )
+				EngineInternals.DropEmptyAttributes( sceneObject );
 		}
 	}
 
@@ -157,10 +152,4 @@ sealed class Halo3ObjectRecords
 		row[texel * 4 + 2] = value.z;
 		row[texel * 4 + 3] = value.w;
 	}
-
-	const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-	static readonly FieldInfo AttributesField = typeof( SceneObject ).GetField( "_attributes", Private );
-	static readonly PropertyInfo IsEmpty = typeof( RenderAttributes ).GetProperty( "IsEmpty", Private );
-	static readonly MethodInfo NotifyChanged = typeof( SceneObject ).GetMethod( "NotifyChanged", Private );
-	static readonly object[] AttributesChange = NotifyChanged?.GetParameters() is [{ ParameterType: { IsEnum: true } kind }] ? [Enum.Parse( kind, "Attributes" )] : null;
 }

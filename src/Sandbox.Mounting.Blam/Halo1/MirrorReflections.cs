@@ -1,4 +1,3 @@
-using System.Reflection;
 using Sandbox.Internal;
 using Sandbox.Rendering;
 
@@ -314,96 +313,8 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 		mirror.Shown = texture is not null;
 	}
 
-	// Watching for scenes with mirrors.
+	// Watching for scenes with mirror planes.
+	static readonly SceneFeature Feature = SceneFeature.Of<MirrorReflections>( "halo mirrors", typeof( HaloCeMount ), scene => scene.FindAllWithTag( MirrorPlanes.PlaneTag ).Any(), "Couldn't add Halo mirrors" );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	/// <summary>
-	/// The engine's set of every live scene, editor scenes included (<see cref="Scene.All"/> leaves
-	/// those out). Private; without it only game scenes get mirrors.
-	/// </summary>
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	/// <summary>
-	/// Starts looking for live scenes with mirror planes, twice a second, adding the mirrors to
-	/// each one found. Safe to call more than once.
-	/// </summary>
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	/// <summary>
-	/// The hidden object holding a scene's mirrors. Looked for by name: the component is on a hidden object,
-	/// which a component search leaves out, and Halo 2's development loader loads its own copy of this assembly,
-	/// whose component is another type; one is enough.
-	/// </summary>
-	const string MirrorsObjectName = "halo mirrors";
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			foreach ( var scene in LiveScenes() )
-			{
-				if ( !scene.IsValid() || scene.Children.Any( g => g.Name == MirrorsObjectName )
-					|| !scene.FindAllWithTag( MirrorPlanes.PlaneTag ).Any() )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Couldn't add Halo mirrors: {e.Message}" );
-		}
-	}
-
-	static List<Scene> LiveScenes()
-	{
-		if ( AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all )
-			return all.OfType<Scene>().ToList();
-
-		return Scene.All.ToList();
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, MirrorsObjectName );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// The type library is the game's, which doesn't know mount types: a new component looks
-			// its type up there for required components and warns, unless it's being deserialized.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var mirrors = go.Components.Create<MirrorReflections>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			mirrors.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			mirrors.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

@@ -11,6 +11,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{07C2787E
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GameplayCodeGen", "tools\GameplayCodeGen\GameplayCodeGen.csproj", "{D55D23CD-6AD8-46F9-83B3-95E3BF4CE4F3}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EngineHookCheck", "tools\EngineHookCheck\EngineHookCheck.csproj", "{00BA762E-B6AE-46D0-AB75-0A851350EE5C}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -45,6 +47,18 @@ Global
 		{D55D23CD-6AD8-46F9-83B3-95E3BF4CE4F3}.Release|x64.Build.0 = Release|x64
 		{D55D23CD-6AD8-46F9-83B3-95E3BF4CE4F3}.Release|x86.ActiveCfg = Release|x86
 		{D55D23CD-6AD8-46F9-83B3-95E3BF4CE4F3}.Release|x86.Build.0 = Release|x86
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Debug|x64.Build.0 = Debug|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Debug|x86.Build.0 = Debug|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Release|x64.ActiveCfg = Release|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Release|x64.Build.0 = Release|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Release|x86.ActiveCfg = Release|Any CPU
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -52,5 +66,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{7D2C4285-3627-422A-9F74-B14CAEBCD678} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{D55D23CD-6AD8-46F9-83B3-95E3BF4CE4F3} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
+		{00BA762E-B6AE-46D0-AB75-0A851350EE5C} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 EndGlobal

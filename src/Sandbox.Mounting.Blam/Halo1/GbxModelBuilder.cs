@@ -1,4 +1,3 @@
-using System.Reflection;
 using Blam.Halo1;
 using Blam.Halo1.Tags;
 using Blam.Halo1.TagData;
@@ -152,14 +151,6 @@ static class GbxModelBuilder
 
 	public const int AllLods = 0xFF;
 
-	static readonly Func<ModelBuilder, Mesh, int, ulong, ModelBuilder> AddMeshToLods = typeof( ModelBuilder )
-		.GetMethod( "AddMesh", BindingFlags.NonPublic | BindingFlags.Instance, [typeof( Mesh ), typeof( int ), typeof( ulong )] )
-		.CreateDelegate<Func<ModelBuilder, Mesh, int, ulong, ModelBuilder>>();
-
-	static readonly Func<ModelBuilder, string, int, int> GroupChoiceIndex = typeof( ModelBuilder )
-		.GetMethod( "EnsureGroupChoice", BindingFlags.NonPublic | BindingFlags.Instance, [typeof( string ), typeof( int )] )
-		.CreateDelegate<Func<ModelBuilder, string, int, int>>();
-
 	/// <summary>
 	/// Adds a mesh to some of a model's LODs, for every body group or for one choice of one. The
 	/// builder's own calls put a body group choice's mesh in one LOD only, and adding the same mesh
@@ -168,8 +159,17 @@ static class GbxModelBuilder
 	/// <param name="lods">The LODs to draw it at, one bit per LOD.</param>
 	public static void AddMesh( ModelBuilder builder, Mesh mesh, int lods, string group = null, int choice = 0 )
 	{
-		var groups = group is null ? ulong.MaxValue : 1UL << GroupChoiceIndex( builder, group, choice );
-		AddMeshToLods( builder, mesh, lods, groups );
+		if ( EngineInternals.AddMesh( builder, mesh, lods, group, choice ) )
+			return;
+
+		// Without the engine's own call, only the public ones: every LOD, or else just the first in the mask, since adding the mesh once per LOD skins it to the wrong bones.
+		var first = System.Numerics.BitOperations.TrailingZeroCount( lods & AllLods );
+		if ( group is null && (lods & AllLods) == AllLods )
+			builder.AddMesh( mesh );
+		else if ( group is null )
+			builder.AddMesh( mesh, Math.Min( first, 7 ) );
+		else
+			builder.AddMesh( mesh, Math.Min( first, 7 ), group, choice );
 	}
 
 	/// <summary>

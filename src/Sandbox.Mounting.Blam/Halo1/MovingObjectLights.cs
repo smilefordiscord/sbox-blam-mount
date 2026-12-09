@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Sandbox.Internal;
 using Blam.Halo1;
@@ -742,79 +741,10 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	static bool NeedsLighting( ModelRenderer renderer ) =>
 		renderer.IsValid() && renderer.Model is { } model && ShapeOf( model ) is { } shape && (shape.Follows || !ObjectLightingTable.IsRow( renderer.Tint ));
 
-	// Watching for scenes with Halo models a game put there (see MirrorReflections).
+	// Watching for scenes with Halo models a game put there, while a level's lighting is known.
+	static readonly SceneFeature Feature = SceneFeature.Of<MovingObjectLights>( "halo moving object lights", typeof( HaloCeMount ),
+		scene => Level is not null && !scene.GetAllComponents<MovingObjectLights>().Any() && scene.GetAllComponents<ModelRenderer>().Any( NeedsLighting ),
+		"Couldn't add Halo object lighting" );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	/// <summary>
-	/// Starts looking for live scenes with Halo models to light, twice a second. Safe to call more
-	/// than once.
-	/// </summary>
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		if ( Level is null )
-			return;
-
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene.GetAllComponents<MovingObjectLights>().Any() || !scene.GetAllComponents<ModelRenderer>().Any( NeedsLighting ) )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Couldn't add Halo object lighting: {e.Message}" );
-		}
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, "halo moving object lights" );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// As in MirrorReflections: the game's type library doesn't know mount types.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var lights = go.Components.Create<MovingObjectLights>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			lights.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			lights.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

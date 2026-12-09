@@ -40,9 +40,7 @@ public sealed class Halo2Mount : MccMount
 	string _sharedPath;
 	readonly Dictionary<string, Lazy<CacheFile>> _caches = new( StringComparer.OrdinalIgnoreCase );
 
-	internal Sandbox.Diagnostics.Logger Logger => Log;
-
-	protected override Task Mount( MountContext context )
+	protected override Task MountGame( MountContext context )
 	{
 		Current = this;
 
@@ -312,11 +310,8 @@ public sealed class Halo2Mount : MccMount
 		return cache.Value;
 	}
 
-	protected override void Shutdown()
+	protected override void ShutdownGame()
 	{
-		SceneUpkeep.StopWatching();
-		FrameCopyReaders.StopWatching();
-		Halo2ParticleWorld.StopWatching();
 		Halo2ParticleLibrary.Clear();
 		Textures?.Dispose();
 		Textures = null;
@@ -329,5 +324,8 @@ public sealed class Halo2Mount : MccMount
 				cache.Value.Dispose();
 			_caches.Clear();
 		}
+
+		if ( Current == this )
+			Current = null;
 	}
 }

@@ -1,4 +1,3 @@
-using System.Reflection;
 using Sandbox.Internal;
 using Blam.Halo1;
 
@@ -143,75 +142,8 @@ sealed class ObjectShadowVolumes : Component, Component.ExecuteInEditor, IPreRen
 		}
 	}
 
-	// Watching for scenes of a Halo CE level (see MirrorReflections).
+	// Watching for scenes of a Halo CE level.
+	static readonly SceneFeature Feature = SceneFeature.Of<ObjectShadowVolumes>( "halo object shadow volumes", typeof( HaloCeMount ), scene => MovingObjectLights.MapOf( scene ) is not null, "Couldn't add Halo object shadow volumes" );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	// The hidden object holding a scene's shadow volumes, looked for by name (see MirrorReflections).
-	const string ObjectName = "halo object shadow volumes";
-
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene.Children.Any( g => g.Name == ObjectName ) || MovingObjectLights.MapOf( scene ) is null )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Couldn't add Halo object shadow volumes: {e.Message}" );
-		}
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, ObjectName );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// As in MirrorReflections: the game's type library doesn't know mount types.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var volumes = go.Components.Create<ObjectShadowVolumes>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			volumes.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			volumes.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

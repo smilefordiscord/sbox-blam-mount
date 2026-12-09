@@ -22,9 +22,7 @@ public sealed class Halo3Mount : MccMount
 
 	internal string MapsDirectory => System.IO.Path.Combine( GameDirectory, "maps" );
 	internal string FmodDirectory => System.IO.Path.Combine( GameDirectory, "fmod", "pc" );
-	internal Sandbox.Diagnostics.Logger Logger => Log;
-
-	protected override Task Mount( MountContext context )
+	protected override Task MountGame( MountContext context )
 	{
 		Current = this;
 		Volatile.Write( ref _closed, 0 );
@@ -144,18 +142,22 @@ public sealed class Halo3Mount : MccMount
 		return File.Exists( path ) ? GetCache( path ) : null;
 	}
 
-	protected override void Shutdown()
+	protected override void ShutdownGame()
 	{
 		Interlocked.Exchange( ref _closed, 1 );
-		Halo3SceneUpkeep.StopWatching();
-		FrameCopyReaders.StopWatching();
 		Halo3Sounds.Shutdown();
 		Halo3Materials.Clear();
 		Halo3Effects.Shutdown(); // h3-effects
 		ScenarioSceneLoader.Clear();
 
 		// A load still reading the maps would crash on unmapped memory: leaking the mappings beats that.
-		if ( !SpinWait.SpinUntil( () => Volatile.Read( ref _readers ) == 0, 10_000 ) )
+		var readersDone = SpinWait.SpinUntil( () => Volatile.Read( ref _readers ) == 0, 10_000 );
+
+		// Loaders reach the mount through Current, so it goes only once they're done or given up on.
+		if ( Current == this )
+			Current = null;
+
+		if ( !readersDone )
 		{
 			Log.Warning( "Halo 3 loads were still reading the maps at shutdown; their files stay mapped" );
 			return;

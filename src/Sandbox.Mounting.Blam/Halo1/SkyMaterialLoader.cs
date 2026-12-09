@@ -102,7 +102,8 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 		// A game loading the map's scene file can still be deserializing it then (resource loads
 		// pump the main thread queue), with a callback batch open. Objects created inside one
 		// are woken when the batch ends, under the loading scene instead of the sky's own scene.
-		for ( var frame = 0; frame < 600 && IsCallbackBatchOpen(); frame++ )
+		// While the engine collects GameObject callbacks into a batch (a scene file being deserialized), see notes.md.
+		for ( var frame = 0; frame < 600 && EngineInternals.IsCallbackBatchOpen(); frame++ )
 			await GameTask.Yield();
 
 		try
@@ -113,21 +114,6 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 		{
 			Host.Logger.Warning( e, $"Couldn't render the sky for {Path}: {e.Message}" );
 		}
-	}
-
-	static readonly System.Reflection.PropertyInfo CurrentCallbackBatch = typeof( Scene ).Assembly
-		.GetType( "Sandbox.CallbackBatch" )?
-		.GetProperty( "Current", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public );
-
-	/// <summary>
-	/// Whether the engine is collecting GameObject callbacks into a batch (e.g. while a scene file
-	/// is being deserialized). There's no public way to ask, so this peeks at the engine's
-	/// internal state, and says no if that ever changes.
-	/// </summary>
-	static bool IsCallbackBatchOpen()
-	{
-		try { return CurrentCallbackBatch?.GetValue( null ) is not null; }
-		catch { return false; }
 	}
 
 	// Renders the six faces into the atlas, returning each face's average color.

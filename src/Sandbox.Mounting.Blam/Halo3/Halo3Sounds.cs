@@ -104,7 +104,7 @@ static class Halo3Sounds
 				return false;
 			}
 
-			global::Blam.Audio.Fsb5Vorbis.OggDecoder ??= EngineOggDecoder.Get();
+			global::Blam.Audio.Fsb5Vorbis.OggDecoder ??= EngineInternals.DecodeOgg;
 			if ( global::Blam.Audio.Fsb5Vorbis.OggDecoder is null )
 			{
 				mount.Logger.Warning( "This s&box build has no Ogg Vorbis decoder the mount can call (Sandbox.SoundData.FromOGG), Halo 3 sounds won't be available" );

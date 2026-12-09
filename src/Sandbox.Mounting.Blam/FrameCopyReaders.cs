@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Sandbox.Internal;
 
@@ -102,76 +101,8 @@ sealed class FrameCopyReaders : Component, Component.ExecuteInEditor, IPreRender
 		}
 	}
 
-	// Watching for scenes with reader renderers (see PlanarFogFrame).
+	// Shared by the mounts: materials from any of them can read the frame.
+	static readonly SceneFeature Feature = SceneFeature.Of<FrameCopyReaders>( "halo frame copy readers", null, AnyReader, "Couldn't add the frame copy readers" );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	// The hidden object holding a scene's component, looked for by name.
-	const string ObjectName = "halo frame copy readers";
-
-	// Started by the first registered material; safe to call more than once.
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene.Children.Any( g => g.Name == ObjectName ) || !AnyReader( scene ) )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			Log.Warning( e, $"Couldn't add the frame copy readers: {e.Message}" );
-		}
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, ObjectName );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// As in MirrorReflections: the game's type library doesn't know mount types.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var readers = go.Components.Create<FrameCopyReaders>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			readers.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			readers.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

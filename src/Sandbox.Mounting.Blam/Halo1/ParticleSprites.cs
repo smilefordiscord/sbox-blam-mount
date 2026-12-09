@@ -1,4 +1,3 @@
-using System.Reflection;
 using Sandbox.Internal;
 
 namespace Sandbox.Mounting.Blam.Halo1;
@@ -883,80 +882,11 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 		return clip;
 	}
 
-	// Watching for scenes with Halo sprites (see MirrorReflections).
+	// Watching for scenes with Halo sprites; shared, since the Halo 2 mount's particles can draw here too.
+	// By component too: one drawer per scene draws every Halo sprite.
+	static readonly SceneFeature Feature = SceneFeature.Of<ParticleSprites>( "halo sprites", null,
+		scene => !scene.GetAllComponents<ParticleSprites>().Any() && scene.FindAllWithTag( Tag ).Any(),
+		"Couldn't add Halo sprites", prefabScenes: false );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	const string ObjectName = "halo sprites";
-
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	/// <summary>
-	/// Starts looking for live scenes with Halo sprites, twice a second. Safe to call more than once.
-	/// </summary>
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				// By name too: the Halo CE and Halo 2 mounts can run from two copies of this assembly, each with its own
-				// ParticleSprites type, and one drawer per scene draws every Halo sprite.
-				if ( !scene.IsValid() || scene is PrefabScene || scene.GetAllComponents<ParticleSprites>().Any()
-					|| scene.Children.Any( g => g.Name == ObjectName ) || !scene.FindAllWithTag( Tag ).Any() )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Couldn't add Halo sprites: {e.Message}" );
-		}
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, ObjectName );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// As in MirrorReflections: the game's type library doesn't know mount types.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var sprites = go.Components.Create<ParticleSprites>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			sprites.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			sprites.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

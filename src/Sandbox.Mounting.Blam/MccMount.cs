@@ -20,8 +20,13 @@ public abstract class MccMount : BaseGameMount
 	/// </summary>
 	protected string GameDirectory { get; private set; }
 
+	// The mount's logger, for loaders to report problems with.
+	internal Sandbox.Diagnostics.Logger Logger => Log;
+
 	protected override void Initialize( InitializeContext context )
 	{
+		EngineInternals.Report( Log );
+
 		if ( !context.IsAppInstalled( MccAppId ) )
 			return;
 
@@ -38,6 +43,24 @@ public abstract class MccMount : BaseGameMount
 		IsInstalled = true;
 	}
 
+	// Every mount's scene features are watched from here until it shuts down (see SceneWatcher).
+	protected sealed override Task Mount( MountContext context )
+	{
+		SceneWatcher.Hold( this );
+		return MountGame( context );
+	}
+
+	protected abstract Task MountGame( MountContext context );
+
+	// Stops the mount's scene features first, as nothing should be added to a scene while its game closes.
+	protected sealed override void Shutdown()
+	{
+		SceneWatcher.Release( this );
+		ShutdownGame();
+	}
+
+	protected abstract void ShutdownGame();
+
 	// Mounts get their game as a read-only file system without its path, but the map readers open its files on disk, so the path is read from the folder under it.
 	static string InstallPath( BaseFileSystem files )
 	{
@@ -48,8 +71,7 @@ public abstract class MccMount : BaseGameMount
 		if ( !string.IsNullOrEmpty( path ) )
 			return path;
 
-		var inner = typeof( BaseFileSystem ).GetField( "system", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic )?.GetValue( files ) as Zio.IFileSystem;
-		return inner?.ConvertPathToInternal( Zio.UPath.Root );
+		return EngineInternals.InnerFileSystem( files )?.ConvertPathToInternal( Zio.UPath.Root );
 	}
 
 	// Leaves only these models (resource names) in spawn menus, which list every model that isn't DeveloperOnly; the variants games use (camouflaged, first person, in parts) stay in the asset browser.

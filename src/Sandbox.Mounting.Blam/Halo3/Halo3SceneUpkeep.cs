@@ -1,4 +1,3 @@
-using System.Reflection;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
 using Sandbox.Internal;
@@ -464,9 +463,6 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		Scene.RenderAttributes.Set( Halo3PostFx.StateAttribute, on && _postFx.State is { } state ? (float)state.Index : -1f );
 	}
 
-	// The scene the engine's Skybox3D builds from its scene file, which has no public accessor.
-	static readonly FieldInfo SkyboxSceneField = typeof( Skybox3D ).GetField( "skyboxScene", BindingFlags.Instance | BindingFlags.NonPublic );
-
 	// The 3D skybox's draws see neither this scene's attributes nor their own scene's, only their renderers': without these the sky tone maps itself and the post-processing tone maps it again (Valhalla's sky washed out to white, its ring and far mountains gone).
 	void ShareHdrWithSky()
 	{
@@ -475,7 +471,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var probe = SkyProbe();
 		foreach ( var skybox in Scene.GetAllComponents<Skybox3D>() )
 		{
-			if ( SkyboxSceneField?.GetValue( skybox ) is not Scene sky || !sky.IsValid() )
+			// The scene the engine's Skybox3D builds from its scene file, which has no public accessor.
+			if ( EngineInternals.SkyboxScene( skybox ) is not { } sky || !sky.IsValid() )
 				continue;
 			foreach ( var renderer in sky.GetAllComponents<ModelRenderer>() )
 			{
@@ -566,72 +563,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		? main
 		: Scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
 
-	// Watching for Halo 3 scenes.
+	// Watching for scenes with the marker.
+	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", typeof( Halo3Mount ), scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );
 
-	// The hidden object holding a scene's upkeep, looked for by name: a component search leaves hidden objects out.
-	const string ObjectName = "halo3 scene upkeep";
-
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	// The engine's set of every live scene, editor scenes included (Scene.All leaves those out).
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	// Looks for live scenes with the marker twice a second. Safe to call more than once.
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene.Children.Any( g => g.Name == ObjectName ) || !scene.FindAllWithTag( MarkerTag ).Any() )
-					continue;
-
-				using ( scene.Push() )
-				{
-					var go = new GameObject( true, ObjectName );
-					go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-					// The type library is the game's, which doesn't know mount types: a new component looks its type up there for required components and warns, unless it's being deserialized.
-					go.Flags |= GameObjectFlags.Deserializing;
-					var upkeep = go.Components.Create<Halo3SceneUpkeep>( false );
-					go.Flags &= ~GameObjectFlags.Deserializing;
-					upkeep.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-					upkeep.Enabled = true;
-				}
-			}
-		}
-		catch ( Exception e )
-		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't add the Halo 3 scene upkeep: {e.Message}" );
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

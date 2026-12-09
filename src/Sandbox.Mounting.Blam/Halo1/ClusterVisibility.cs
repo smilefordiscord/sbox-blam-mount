@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Blam.Halo1;
 using Blam.Halo1.Tags;
@@ -695,82 +694,15 @@ sealed class ClusterVisibility : Component, Component.ExecuteInEditor, IPreRende
 		Watch();
 	}
 
-	// Watching for scenes with such models (see MirrorReflections).
-
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	// The hidden object holding a scene's visibility, looked for by name (see MirrorReflections).
-	const string ObjectName = "halo cluster visibility";
-
-	public static void Watch()
-	{
-		lock ( WatchLock )
+	// Watching for scenes with such models.
+	static readonly SceneFeature Feature = new( "halo cluster visibility", typeof( HaloCeMount ),
+		scene => scene.GetAllComponents<ModelRenderer>().Any( r => r.IsValid() && r.Model is { } model && (MaterialSurfaces.TryGetValue( model, out _ ) || ClusterModels.TryGetValue( model, out _ )) ),
+		go =>
 		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
+			SceneWatcher.AddHidden<ClusterVisibility>( go );
+			SceneWatcher.AddHidden<OneBspShown>( go );
+		},
+		"Couldn't add Halo cluster visibility" );
 
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene.Children.Any( g => g.Name == ObjectName )
-					|| !scene.GetAllComponents<ModelRenderer>().Any( r => r.IsValid() && r.Model is { } model && (MaterialSurfaces.TryGetValue( model, out _ ) || ClusterModels.TryGetValue( model, out _ )) ) )
-					continue;
-
-				AddTo( scene );
-			}
-		}
-		catch ( Exception e )
-		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Couldn't add Halo cluster visibility: {e.Message}" );
-		}
-	}
-
-	static void AddTo( Scene scene )
-	{
-		using ( scene.Push() )
-		{
-			var go = new GameObject( true, ObjectName );
-			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-			// As in MirrorReflections: the game's type library doesn't know mount types.
-			go.Flags |= GameObjectFlags.Deserializing;
-			var visibility = go.Components.Create<ClusterVisibility>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			visibility.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			visibility.Enabled = true;
-
-			go.Flags |= GameObjectFlags.Deserializing;
-			var oneBsp = go.Components.Create<OneBspShown>( false );
-			go.Flags &= ~GameObjectFlags.Deserializing;
-			oneBsp.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-			oneBsp.Enabled = true;
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }

@@ -1,6 +1,5 @@
-using System.Reflection;
-using Blam.Visibility;
 using Sandbox.Internal;
+using Blam.Visibility;
 
 namespace Sandbox.Mounting.Blam;
 
@@ -71,67 +70,15 @@ static class SourceVisibility
 		Watch();
 	}
 
-	// Watching for scenes with a marker and no loader yet (see ClusterVisibility).
+	// Watching for game scenes with a marker and no loader yet; editor scenes never network, and every mount's levels have one.
+	static readonly SceneFeature Feature = SceneFeature.Of<VisibilityMapLoader>( "halo world visibility map", null, scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add Halo world visibility", editorScenes: false );
 
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-	const string LoaderName = "halo world visibility map";
-
-	static void Watch()
-	{
-		lock ( WatchLock )
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				// Editor scenes never network.
-				if ( !scene.IsValid() || scene.IsEditor || scene.Children.Any( g => g.Name == LoaderName ) || !scene.FindAllWithTag( MarkerTag ).Any() )
-					continue;
-
-				using ( scene.Push() )
-				{
-					var go = new GameObject( true, LoaderName );
-					go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-					// As in ClusterVisibility: the game's type library doesn't know mount types.
-					go.Flags |= GameObjectFlags.Deserializing;
-					var loader = go.Components.Create<VisibilityMapLoader>( false );
-					go.Flags &= ~GameObjectFlags.Deserializing;
-					loader.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-					loader.Enabled = true;
-				}
-			}
-		}
-		catch ( Exception e )
-		{
-			GlobalGameNamespace.Log.Warning( e, $"Couldn't add Halo world visibility: {e.Message}" );
-		}
-	}
+	static void Watch() => SceneWatcher.Watch( Feature );
 }
 
 // Puts the visibility map a scene's marker names on a MapInstance, the only place s&box's network culling (Scene.IsBBoxVisibleToConnection) reads map visibility from; gone with the marker.
 sealed class VisibilityMapLoader : Component, IPreRenderSubscriber, IUpdateSubscriber
 {
-	// MapInstance only loads a map itself together with its physics and map scene, which these maps don't have (a warning each), so the map is handed to it as the engine's own MapVisibilityTests do.
-	static readonly FieldInfo LoadedMapField = typeof( MapInstance ).GetField( "loadedMap", BindingFlags.NonPublic | BindingFlags.Instance );
-	static readonly PropertyInfo VisibilityProperty = typeof( SceneMap ).GetProperty( "Visibility", BindingFlags.NonPublic | BindingFlags.Instance );
-
 	MapInstance _instance;
 	string _loaded;
 	RealTimeSince _checked;
@@ -176,8 +123,9 @@ sealed class VisibilityMapLoader : Component, IPreRenderSubscriber, IUpdateSubsc
 			return;
 
 		var log = GlobalGameNamespace.Log;
+		// MapInstance only loads a map itself together with its physics and map scene, which these maps don't have (a warning each), so the map is handed to it as the engine's own MapVisibilityTests do.
 		SceneMap map = null;
-		if ( LoadedMapField is not null )
+		if ( EngineInternals.CanGiveMapToInstance )
 		{
 			map = new SceneMap( Scene.SceneWorld, mapPath );
 			if ( !map.IsValid )
@@ -198,21 +146,10 @@ sealed class VisibilityMapLoader : Component, IPreRenderSubscriber, IUpdateSubsc
 			return;
 		}
 
-		LoadedMapField.SetValue( _instance, map );
+		EngineInternals.GiveMapToInstance( _instance, map );
 		_instance.Enabled = true;
 
-		// What the engine read, so the log shows it took the map; four of its clusters are its own (everywhere, outside, sky, sun).
-		var clusters = "?";
-		try
-		{
-			if ( VisibilityProperty?.GetValue( map ) is { } visibility && visibility.GetType().GetProperty( "ClusterCount" )?.GetValue( visibility ) is int count )
-				clusters = (count - 4).ToString();
-			else if ( VisibilityProperty is not null )
-				clusters = "no";
-		}
-		catch ( TargetInvocationException )
-		{
-		}
-		log.Info( $"Halo network visibility: {mapPath}, {clusters} clusters" );
+		// What the engine read, so the log shows it took the map.
+		log.Info( $"Halo network visibility: {mapPath}, {EngineInternals.ClusterCount( map )} clusters" );
 	}
 }

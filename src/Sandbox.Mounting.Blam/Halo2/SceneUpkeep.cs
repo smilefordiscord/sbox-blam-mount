@@ -1,4 +1,3 @@
-using System.Reflection;
 using Blam.Halo2.Tags;
 using Sandbox.Internal;
 using Sandbox.Rendering;
@@ -453,15 +452,12 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	// Borealis's occlusion culling must never drop a sky layer drawn by the world (its bounds hold the camera, so it likely never would): the internal NoOcclusionCulling flag, set once per object.
 	static void KeepFromOcclusionCulling( SceneObject sceneObject )
 	{
-		if ( SetFlagMethod is null || NoOcclusionCulling is null || !sceneObject.IsValid() || OcclusionKept.TryGetValue( sceneObject, out _ ) )
+		if ( !sceneObject.IsValid() || OcclusionKept.TryGetValue( sceneObject, out _ ) || !EngineInternals.KeepFromOcclusionCulling( sceneObject ) )
 			return;
 
-		SetFlagMethod.Invoke( sceneObject.Flags, [NoOcclusionCulling, true] );
 		OcclusionKept.AddOrUpdate( sceneObject, OcclusionKept );
 	}
 
-	static readonly MethodInfo SetFlagMethod = typeof( SceneObject.SceneObjectFlagAccessor ).GetMethod( "SetFlag", BindingFlags.NonPublic | BindingFlags.Instance );
-	static readonly object NoOcclusionCulling = SetFlagMethod?.GetParameters()[0].ParameterType is { } flagType ? Enum.ToObject( flagType, 0x0000040000000000UL ) : null;
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SceneObject, object> OcclusionKept = new();
 
 	// How far ahead the decals effects leave start sorting (world units, at most nearly the far plane): their layers sort between this and the water's distance, so before the weather.
@@ -565,80 +561,10 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		}
 	}
 
-	// Watching for Halo 2 scenes.
+	// Watching for scenes with a Halo 2 level, light probes or a sky layer.
+	static readonly SceneFeature Feature = SceneFeature.Of<SceneUpkeep>( "halo2 scene upkeep", typeof( Halo2Mount ),
+		scene => scene.FindAllWithTag( MapTag ).Any() || scene.FindAllWithTag( ProbeTag ).Any() || scene.FindAllWithTag( SkyLayerTag ).Any(),
+		"Couldn't add the Halo 2 scene upkeep" );
 
-	/// <summary>
-	/// The hidden object holding a scene's upkeep. Looked for by name: a component search leaves hidden objects out.
-	/// </summary>
-	const string ObjectName = "halo2 scene upkeep";
-
-	static readonly object WatchLock = new();
-	static System.Threading.Timer _watchTimer;
-	static int _scanQueued;
-
-	/// <summary>
-	/// The engine's set of every live scene, editor scenes included (<see cref="Scene.All"/> leaves those out).
-	/// </summary>
-	static readonly PropertyInfo AllScenesProperty = typeof( Scene ).GetProperty( "_all", BindingFlags.NonPublic | BindingFlags.Static );
-
-	/// <summary>
-	/// Starts looking for live scenes with a sky layer or open water, twice a second. Safe to call more than once.
-	/// </summary>
-	public static void Watch()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer ??= new System.Threading.Timer( _ => QueueScan(), null, 0, 500 );
-		}
-	}
-
-	public static void StopWatching()
-	{
-		lock ( WatchLock )
-		{
-			_watchTimer?.Dispose();
-			_watchTimer = null;
-		}
-	}
-
-	static void QueueScan()
-	{
-		if ( System.Threading.Interlocked.Exchange( ref _scanQueued, 1 ) == 1 )
-			return;
-
-		MainThread.Queue( Scan );
-	}
-
-	static void Scan()
-	{
-		_scanQueued = 0;
-		try
-		{
-			var scenes = AllScenesProperty?.GetValue( null ) is System.Collections.IEnumerable all ? all.OfType<Scene>().ToList() : Scene.All.ToList();
-			foreach ( var scene in scenes )
-			{
-				if ( !scene.IsValid() || scene.Children.Any( g => g.Name == ObjectName )
-					|| (!scene.FindAllWithTag( MapTag ).Any() && !scene.FindAllWithTag( ProbeTag ).Any() && !scene.FindAllWithTag( SkyLayerTag ).Any()) )
-					continue;
-
-				using ( scene.Push() )
-				{
-					var go = new GameObject( true, ObjectName );
-					go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-
-					// The type library is the game's, which doesn't know mount types: a new component looks its type
-					// up there for required components and warns, unless it's being deserialized.
-					go.Flags |= GameObjectFlags.Deserializing;
-					var upkeep = go.Components.Create<SceneUpkeep>( false );
-					go.Flags &= ~GameObjectFlags.Deserializing;
-					upkeep.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
-					upkeep.Enabled = true;
-				}
-			}
-		}
-		catch ( Exception e )
-		{
-			Halo2Mount.Current?.Logger.Warning( e, $"Couldn't add the Halo 2 scene upkeep: {e.Message}" );
-		}
-	}
+	public static void Watch() => SceneWatcher.Watch( Feature );
 }
