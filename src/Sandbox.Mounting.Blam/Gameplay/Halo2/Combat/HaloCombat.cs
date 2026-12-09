@@ -105,7 +105,7 @@ public static class HaloCombat {
 				var reach = ray.Length;
 				var dir = ray / reach;
 				var wall = scene.Trace.Ray( origin, origin + ray )
-					.WithoutTags( Halo2Unit.NotLevel )
+					.WithoutTags( Halo2Unit.NotStruck )
 					.Run();
 				var limit = wall.Hit ? wall.Distance : reach;
 
