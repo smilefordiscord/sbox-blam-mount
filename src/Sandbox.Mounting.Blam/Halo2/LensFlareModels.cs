@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Blam.Halo2;
 using Blam.Halo2.Tags;
 
@@ -75,18 +74,6 @@ static class LensFlareModels
 	/// </summary>
 	public static System.Numerics.Vector3 LightColor( TagEntry light ) => light.Cache.TagData.Vec3( light.Address + 0x64 );
 
-	[StructLayout( LayoutKind.Sequential )]
-	struct FlareVertex
-	{
-		[VertexLayout.Position] public Vector3 Position;
-		[VertexLayout.TexCoord( 0 )] public Vector4 Corner;
-		[VertexLayout.TexCoord( 1 )] public Vector4 Sprite;
-		[VertexLayout.TexCoord( 2 )] public Vector4 Axis;
-		[VertexLayout.TexCoord( 3 )] public Vector4 Fade;
-		[VertexLayout.TexCoord( 4 )] public Vector4 Color;
-		[VertexLayout.TexCoord( 5 )] public Vector4 Extra;
-	}
-
 	/// <summary>
 	/// One flare to build: the lens, where (model space; the direction for a sun) and which way its marker faces, and the
 	/// colour of the light it's on (null: white), which tints every reflection that doesn't ignore it.
@@ -96,7 +83,7 @@ static class LensFlareModels
 	public static Model Build( string name, IEnumerable<Flare> flares )
 	{
 		var scale = Halo2Mount.WorldScale;
-		var meshes = new Dictionary<(string Bitmap, int Index), (List<FlareVertex> Vertices, BBox Bounds)>();
+		var meshes = new LensFlareMeshes();
 		var list = flares.ToList();
 		for ( var f = 0; f < list.Count; f++ )
 		{
@@ -124,7 +111,7 @@ static class LensFlareModels
 				if ( corona.X <= 0 ) corona.X = 1;
 				if ( corona.Y <= 0 ) corona.Y = 1;
 
-				var vertex = new FlareVertex
+				var vertex = new LensFlareMeshes.Vertex
 				{
 					Position = flare.Position,
 					Corner = new Vector4( 0, 0, reflection.Position, reflection.RotationOffset.DegreeToRadian() ),
@@ -139,17 +126,7 @@ static class LensFlareModels
 				// size reaches far); the sun is everywhere.
 				var reach = fixedSize ? 4000 : radius * scale * MathF.Max( corona.X, corona.Y ) * 2 + 1;
 				var box = sun ? BBox.FromPositionAndSize( 0, 10_000_000 ) : BBox.FromPositionAndSize( flare.Position, reach );
-				var key = (bitmapPath, ((reflection.BitmapIndex % images) + images) % images);
-				if ( !meshes.TryGetValue( key, out var mesh ) )
-					mesh = (new List<FlareVertex>(), box);
-
-				foreach ( var (x, y) in new[] { (-1f, 1f), (1f, 1f), (1f, -1f), (-1f, -1f) } )
-				{
-					vertex.Corner = new Vector4( x, y, vertex.Corner.z, vertex.Corner.w );
-					mesh.Vertices.Add( vertex );
-				}
-
-				meshes[key] = (mesh.Vertices, mesh.Bounds.AddBBox( box ));
+				meshes.Add( bitmapPath, reflection.BitmapIndex, images, vertex, box );
 			}
 		}
 
@@ -157,12 +134,11 @@ static class LensFlareModels
 			return null;
 
 		var animated = flares.Select( f => f.Lens ).Distinct().Count() == 1 ? Animation( flares.First().Lens ) : default;
-		var builder = Model.Builder.WithName( name );
-		foreach ( var ((bitmapPath, index), (vertices, bounds)) in meshes )
+		var model = meshes.Build( name, ( bitmapPath, index ) =>
 		{
 			var material = Material.Create( $"{name}/{Halo2Mount.ResourcePath( bitmapPath )}_{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
-				continue;
+				return null;
 
 			if ( animated.Texture is not null )
 			{
@@ -171,19 +147,9 @@ static class LensFlareModels
 			}
 
 			material.Set( "g_tFlare", Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( bitmapPath, index )}.vtex" ) is { IsError: false } map ? map : Texture.White );
+			return material;
+		} );
 
-			var indices = new List<int>( vertices.Count / 4 * 6 );
-			for ( var i = 0; i < vertices.Count; i += 4 )
-				indices.AddRange( [i, i + 1, i + 2, i, i + 2, i + 3] );
-
-			var mesh = new Mesh( material );
-			mesh.CreateVertexBuffer( vertices.Count, vertices );
-			mesh.CreateIndexBuffer( indices.Count, indices );
-			mesh.Bounds = bounds;
-			builder.AddMesh( mesh );
-		}
-
-		var model = builder.Create();
 		if ( model is not null )
 			Built.AddOrUpdate( model, list );
 		return model;

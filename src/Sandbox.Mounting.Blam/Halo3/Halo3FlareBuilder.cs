@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
 
@@ -11,18 +10,6 @@ static class Halo3FlareBuilder
 {
 	const string ShaderPath = SharedShaders.LensFlare;
 	const float SunDistance = 300;
-
-	[StructLayout( LayoutKind.Sequential )]
-	struct FlareVertex
-	{
-		[VertexLayout.Position] public Vector3 Position;
-		[VertexLayout.TexCoord( 0 )] public Vector4 Corner;
-		[VertexLayout.TexCoord( 1 )] public Vector4 Sprite;
-		[VertexLayout.TexCoord( 2 )] public Vector4 Axis;
-		[VertexLayout.TexCoord( 3 )] public Vector4 Fade;
-		[VertexLayout.TexCoord( 4 )] public Vector4 Color;
-		[VertexLayout.TexCoord( 5 )] public Vector4 Extra;
-	}
 
 	// The scenario's static flares in the scene under a "lens flares" object; models keeps the models built in code. Light volumes are drawn by the effect runtime (LevelEffects, Halo3ParticleWorld.LightVolumes).
 	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models )
@@ -58,7 +45,7 @@ static class Halo3FlareBuilder
 	public static Model Build( string name, IReadOnlyList<StaticFlare> flares )
 	{
 		var scale = Halo3Mount.WorldScale;
-		var meshes = new Dictionary<(string Bitmap, int Index), (List<FlareVertex> Vertices, BBox Bounds)>();
+		var meshes = new LensFlareMeshes();
 		for ( var f = 0; f < flares.Count; f++ )
 		{
 			var flare = flares[f];
@@ -84,7 +71,7 @@ static class Halo3FlareBuilder
 				var direction = System.Numerics.Vector3.Normalize( flare.Position );
 				var noAngleFade = MathF.Abs( lens.FalloffAngle - lens.CutoffAngle ) < 1e-4f;
 				var noDistanceFade = lens.FarFadeDistance <= 0;
-				var vertex = new FlareVertex
+				var vertex = new LensFlareMeshes.Vertex
 				{
 					Position = sun ? (Vector3)direction : (Vector3)flare.Position * scale,
 					Corner = new Vector4( 0, 0, reflection.AxisOffset, reflection.RotationOffset.DegreeToRadian() ),
@@ -100,43 +87,20 @@ static class Halo3FlareBuilder
 
 				var reach = radius * scale * MathF.Max( vertex.Axis.w, vertex.Extra.x ) * 2 + 1;
 				var box = sun ? BBox.FromPositionAndSize( 0, 10_000_000 ) : BBox.FromPositionAndSize( vertex.Position, reach );
-				var key = (bitmap.Path, ((reflection.BitmapIndex % images) + images) % images);
-				if ( !meshes.TryGetValue( key, out var mesh ) )
-					mesh = (new List<FlareVertex>(), box);
-				foreach ( var (x, y) in new[] { (-1f, 1f), (1f, 1f), (1f, -1f), (-1f, -1f) } )
-				{
-					vertex.Corner = new Vector4( x, y, vertex.Corner.z, vertex.Corner.w );
-					mesh.Vertices.Add( vertex );
-				}
-				meshes[key] = (mesh.Vertices, mesh.Bounds.AddBBox( box ));
+				meshes.Add( bitmap.Path, reflection.BitmapIndex, images, vertex, box );
 			}
 		}
 
-		if ( meshes.Count == 0 )
-			return null;
-
-		var builder = Model.Builder.WithName( name );
-		foreach ( var ((bitmapPath, index), (vertices, bounds)) in meshes )
+		return meshes.Build( name, ( bitmapPath, index ) =>
 		{
 			var material = Material.Create( $"{name}/{Halo3Mount.ResourcePath( bitmapPath )}_{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
-				continue;
+				return null;
 
 			// Halo 3 has no flare grab, so its flares add in gamma space over Borealis's frame copy.
 			FrameCopyReaders.Register( material );
 			material.Set( "g_tFlare", Texture.Load( Halo3Mount.TexturePath( bitmapPath, index ) ) is { IsError: false } map ? map : Texture.White );
-
-			var indices = new List<int>( vertices.Count / 4 * 6 );
-			for ( var i = 0; i < vertices.Count; i += 4 )
-				indices.AddRange( [i, i + 1, i + 2, i, i + 2, i + 3] );
-
-			var mesh = new Mesh( material );
-			mesh.CreateVertexBuffer( vertices.Count, vertices );
-			mesh.CreateIndexBuffer( indices.Count, indices );
-			mesh.Bounds = bounds;
-			builder.AddMesh( mesh );
-		}
-
-		return builder.Create();
+			return material;
+		} );
 	}
 }

@@ -31,13 +31,6 @@ sealed class MovingObjectLights
 	const string IndirectAttribute = "HaloObjectIndirect";
 	const string ToIndirectAttribute = "HaloObjectToIndirect";
 
-	// halo1_model's: its main and bounce lights and its reflection tint.
-	const string Light0Attribute = "HaloObjectLight0";
-	const string ToLight0Attribute = "HaloObjectToLight0";
-	const string Light1Attribute = "HaloObjectLight1";
-	const string ToLight1Attribute = "HaloObjectToLight1";
-	const string ReflectionAttribute = "HaloObjectReflection";
-
 	/// <summary>
 	/// Halo 2's tick, in which its sampling intervals are counted. It moves an object's light once per frame drawn,
 	/// taken here as one per tick.
@@ -365,17 +358,7 @@ sealed class MovingObjectLights
 		var ambient = Saturate( 2 * light.Ambient );
 		var direct = Saturate( 2 * light.Direct );
 		var indirect = Saturate( 2 * light.Indirect );
-		var ground = Saturate( (ambient + direct - new System.Numerics.Vector3( 0.03f )) / 1.4f );
-		var luminance = System.Numerics.Vector3.Dot( ground, new System.Numerics.Vector3( 0.299f, 0.587f, 0.114f ) );
-		var reflection = Saturate( 2 * ground + new System.Numerics.Vector3( 0.25f ) ) * Math.Clamp( 1.5f * luminance + 0.25f, 0, 1 );
-
-		var attributes = renderer.Attributes;
-		attributes.Set( AmbientAttribute, new Vector4( (Vector3)ambient, 1 ) );
-		attributes.Set( Light0Attribute, (Vector3)direct );
-		attributes.Set( ToLight0Attribute, (Vector3)light.ToDirect );
-		attributes.Set( Light1Attribute, (Vector3)indirect );
-		attributes.Set( ToLight1Attribute, (Vector3)light.ToIndirect );
-		attributes.Set( ReflectionAttribute, (Vector3)reflection );
+		CeModelLighting.Apply( renderer.Attributes, new global::Blam.Halo1.ObjectLight( ambient, direct, light.ToDirect, indirect, light.ToIndirect, CeModelLighting.GroundReflection( ambient, direct ) ) );
 	}
 
 	static System.Numerics.Vector3 Saturate( System.Numerics.Vector3 v ) => System.Numerics.Vector3.Clamp( v, System.Numerics.Vector3.Zero, System.Numerics.Vector3.One );
