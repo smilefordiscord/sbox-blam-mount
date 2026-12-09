@@ -69,6 +69,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	double _lastTime = -1;
 
 	readonly Halo3PostFx _postFx = new();
+	// Halo CE models a game puts on the map (Sandbox's CE weapons), lit by it.
+	readonly Halo3CeObjectLights _ceObjectLights = new();
 	CommandList _post;
 	CameraComponent _postCamera;
 	Halo3MotionVectors _motionVectors;
@@ -323,6 +325,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 		Halo3ObjectLighting.ApplyOnce( Scene, _cache );
 		Halo3ObjectLighting.Keep( Scene );
+		_ceObjectLights.Update( Scene, _cache, camera );
 		UploadShadowCasters( eye );
 
 		if ( now >= _nextLocate )
