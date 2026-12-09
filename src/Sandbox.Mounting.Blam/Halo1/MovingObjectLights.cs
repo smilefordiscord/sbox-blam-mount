@@ -709,6 +709,20 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		return shape;
 	}
 
+	// A model's object shape, or for a first person model (<weapon>_fp, HaloViewModel's) its weapon's, which Halo lights it as part of the unit holding it.
+	internal static ObjectLightingShape LightingShapeOf( Model model )
+	{
+		if ( ShapeOf( model ) is { } shape )
+			return shape;
+		if ( string.IsNullOrEmpty( model.Name ) )
+			return null;
+		var name = NormalizedName( model.Name );
+		if ( !name.EndsWith( "_fp", StringComparison.OrdinalIgnoreCase ) )
+			return null;
+		lock ( ShapesByName )
+			return ShapesByName.GetValueOrDefault( name[..^3] );
+	}
+
 	internal static string NormalizedName( string name )
 	{
 		name = name.Replace( '\\', '/' );

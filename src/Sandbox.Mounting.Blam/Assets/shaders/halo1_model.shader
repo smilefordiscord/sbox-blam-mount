@@ -313,6 +313,8 @@ PS
 	float3 g_vHaloObjectLight1 < Attribute( "HaloObjectLight1" ); Default3( 0.0, 0.0, 0.0 ); >;
 	float3 g_vHaloObjectToLight1 < Attribute( "HaloObjectToLight1" ); Default3( 0.0, 0.0, -1.0 ); >;
 	float3 g_vHaloObjectReflection < Attribute( "HaloObjectReflection" ); Default3( 0.5, 0.5, 0.5 ); >;
+	// How much brighter than Halo CE's range (1) the object's light is, multiplying its lit diffuse after the gamma: another game's map lights past 1 (Halo3CeObjectLights hands the lights over divided by it).
+	float g_flHaloObjectLightScale < Attribute( "HaloObjectLightScale" ); Default( 1.0 ); >;
 	float g_flHaloPointLightReflection < Attribute( "HaloPointLightReflection" ); Default( 0.0 ); >;
 	float4 g_vHaloModelReflectionTint < Attribute( "HaloModelReflectionTint" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 
@@ -774,7 +776,7 @@ PS
 		float3 vSpecular = lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb;
 		if ( haloLit )
 		{
-			vDiffuse = HaloToLinear( colorGamma * haloLightGamma );
+			vDiffuse = HaloToLinear( colorGamma * haloLightGamma ) * g_flHaloObjectLightScale;
 			vSpecular = specularLinear;
 		}
 

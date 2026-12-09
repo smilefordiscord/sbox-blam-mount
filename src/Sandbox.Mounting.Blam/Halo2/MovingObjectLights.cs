@@ -116,7 +116,7 @@ sealed class MovingObjectLights
 
 			var group = renderer.Attributes.GetFloat( GroupAttribute, 0 );
 			var objectTag = level.ObjectOf( model );
-			var halo1Shape = objectTag is null ? Halo1.MovingObjectLights.ShapeOf( model ) : null;
+			var halo1Shape = objectTag is null ? Halo1.MovingObjectLights.LightingShapeOf( model ) : null;
 			if ( group < 1 && objectTag is null && halo1Shape is null )
 				continue;
 
@@ -170,7 +170,7 @@ sealed class MovingObjectLights
 			var applied = _applied.TryGetValue( renderer, out var a ) && a.Lit == lit && a.Version == lit.Version;
 			if ( !applied )
 			{
-				if ( Halo1.MovingObjectLights.ShapeOf( renderer.Model ) is not null && level.ObjectOf( renderer.Model ) is null )
+				if ( Halo1.MovingObjectLights.LightingShapeOf( renderer.Model ) is not null && level.ObjectOf( renderer.Model ) is null )
 					ApplyHalo1( renderer, lit.Light );
 				else
 					Apply( renderer, lit.Light );

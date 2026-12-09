@@ -15,6 +15,7 @@ sealed class Halo3CeObjectLights
 	const string Light1Attribute = "HaloObjectLight1";
 	const string ToLight1Attribute = "HaloObjectToLight1";
 	const string ReflectionAttribute = "HaloObjectReflection";
+	const string ScaleAttribute = "HaloObjectLightScale";
 
 	// World units an object moves before it's sampled again, and past which in one frame it has jumped and takes its new light at once.
 	const float ResampleDistance = 0.05f;
@@ -32,6 +33,11 @@ sealed class Halo3CeObjectLights
 		public CeLight Target;
 		public CeLight Light;
 		public CeLight? Applied;
+
+		// How far past Halo CE's range of 1 the light goes (the shader's HaloObjectLightScale): the lights are handed over divided by it.
+		public float TargetScale = 1;
+		public float Scale = 1;
+		public float AppliedScale = -1;
 	}
 
 	readonly Dictionary<ModelRenderer, Lit> _lit = new();
@@ -70,7 +76,7 @@ sealed class Halo3CeObjectLights
 
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
 		{
-			if ( !renderer.IsValid() || !renderer.Active || renderer.Model is not { } model || Halo1.MovingObjectLights.ShapeOf( model ) is not { } shape )
+			if ( !renderer.IsValid() || !renderer.Active || renderer.Model is not { } model || Halo1.MovingObjectLights.LightingShapeOf( model ) is not { } shape )
 				continue;
 
 			if ( !_lit.TryGetValue( renderer, out var lit ) || lit.Shape != shape )
@@ -91,7 +97,10 @@ sealed class Halo3CeObjectLights
 		{
 			_lit.Remove( renderer );
 			if ( renderer.IsValid() )
+			{
 				renderer.Attributes.Set( AmbientAttribute, Vector4.Zero );
+				renderer.Attributes.Set( ScaleAttribute, 1f );
+			}
 		}
 		_gone.Clear();
 	}
@@ -104,9 +113,10 @@ sealed class Halo3CeObjectLights
 
 		if ( jumped || System.Numerics.Vector3.Distance( center, lit.SampledAt ) >= ResampleDistance )
 		{
-			if ( Sample( center, lit.Shape.Radius ) is { } target )
+			if ( Sample( center, lit.Shape.Radius ) is var (target, scale) )
 			{
 				lit.Target = target;
+				lit.TargetScale = scale;
 				lit.HasTarget = true;
 			}
 			lit.SampledAt = center;
@@ -122,15 +132,22 @@ sealed class Halo3CeObjectLights
 
 		// Halo CE moves the light toward a new sample only while the object moves and stays drawn; otherwise it takes it at once.
 		if ( jumped || !lit.Visible )
+		{
 			lit.Light = lit.Target;
+			lit.Scale = lit.TargetScale;
+		}
 		else if ( moved > 1e-4f )
-			lit.Light = CeLighting.Step( lit.Light, lit.Target, CeLighting.MaximumChangePerSecond * seconds );
+		{
+			var step = CeLighting.MaximumChangePerSecond * seconds;
+			lit.Light = CeLighting.Step( lit.Light, lit.Target, step );
+			lit.Scale += Math.Clamp( lit.TargetScale - lit.Scale, -step * lit.Scale, step * lit.Scale );
+		}
 
 		lit.Built = true;
 		lit.Center = center;
 		lit.Visible = visible;
 
-		if ( lit.Applied is { } applied && CeLighting.Difference( applied, lit.Light ) < 1e-5f )
+		if ( lit.Applied is { } applied && CeLighting.Difference( applied, lit.Light ) < 1e-5f && MathF.Abs( lit.AppliedScale - lit.Scale ) < 1e-5f )
 			return;
 
 		var light = lit.Light;
@@ -141,17 +158,19 @@ sealed class Halo3CeObjectLights
 		attributes.Set( Light1Attribute, (Vector3)light.Light1 );
 		attributes.Set( ToLight1Attribute, (Vector3)light.ToLight1 );
 		attributes.Set( ReflectionAttribute, (Vector3)light.Reflection );
+		attributes.Set( ScaleAttribute, lit.Scale );
 		lit.Applied = light;
+		lit.AppliedScale = lit.Scale;
 	}
 
-	CeLight? Sample( System.Numerics.Vector3 center, float radius )
+	(CeLight Light, float Scale)? Sample( System.Numerics.Vector3 center, float radius )
 	{
 		var probe = _sampler?.SampleObject( center, radius )?.ToProbe() ?? _sky;
 		return probe is null ? null : ToCe( probe.Coefficients, probe.DominantDirection, _scale );
 	}
 
-	// Halo CE's object light for an L2 probe: the main light along the dominant direction and the bounce light opposite, each the probe's light that way above its light from the sides (the ambient), all in Halo CE's gamma space, since halo1_model adds them there and lights albedo x light as a whole.
-	static CeLight ToCe( System.Numerics.Vector3[] coefficients, System.Numerics.Vector3 dominant, float scale )
+	// Halo CE's object light for an L2 probe: the main light along the dominant direction and the bounce light opposite, each the probe's light that way above its light from the sides (the ambient), all in Halo CE's gamma space, since halo1_model adds them there and lights albedo x light as a whole. Light past 1 (Halo 3's sun at the map's exposure) is handed over divided by its brightest channel, which comes back as the scale.
+	static (CeLight Light, float Scale) ToCe( System.Numerics.Vector3[] coefficients, System.Numerics.Vector3 dominant, float scale )
 	{
 		var d = dominant.LengthSquared() > 1e-6f ? System.Numerics.Vector3.Normalize( dominant ) : System.Numerics.Vector3.UnitZ;
 		var u = System.Numerics.Vector3.Normalize( System.Numerics.Vector3.Cross( d, MathF.Abs( d.Z ) < 0.9f ? System.Numerics.Vector3.UnitZ : System.Numerics.Vector3.UnitX ) );
@@ -159,17 +178,24 @@ sealed class Halo3CeObjectLights
 
 		System.Numerics.Vector3 Toward( System.Numerics.Vector3 n ) => System.Numerics.Vector3.Max( LightmapSample.IrradianceToward( coefficients, n ), System.Numerics.Vector3.Zero ) * scale;
 
-		var ambient = Gamma( (Toward( u ) + Toward( -u ) + Toward( v ) + Toward( -v )) * 0.25f );
-		var light0 = System.Numerics.Vector3.Max( Gamma( Toward( d ) ) - ambient, System.Numerics.Vector3.Zero );
-		var light1 = System.Numerics.Vector3.Max( Gamma( Toward( -d ) ) - ambient, System.Numerics.Vector3.Zero );
+		var sides = (Toward( u ) + Toward( -u ) + Toward( v ) + Toward( -v )) * 0.25f;
+		var main = Toward( d );
+		var bounce = Toward( -d );
+		var peak = MathF.Max( 1, MathF.Max( Max( sides ), MathF.Max( Max( main ), Max( bounce ) ) ) );
+
+		var ambient = Gamma( sides / peak );
+		var light0 = System.Numerics.Vector3.Max( Gamma( main / peak ) - ambient, System.Numerics.Vector3.Zero );
+		var light1 = System.Numerics.Vector3.Max( Gamma( bounce / peak ) - ambient, System.Numerics.Vector3.Zero );
 
 		// Halo CE's reflection tint for the ground light C that gives this ambient and main light (0.4 C + 0.03 and C), the ground's colour taken as white (as Halo2.MovingObjectLights does).
 		var ground = Saturate( (ambient + light0 - new System.Numerics.Vector3( 0.03f )) / 1.4f );
 		var luminance = System.Numerics.Vector3.Dot( ground, new System.Numerics.Vector3( 0.299f, 0.587f, 0.114f ) );
 		var reflection = Saturate( 2 * ground + new System.Numerics.Vector3( 0.25f ) ) * Math.Clamp( 1.5f * luminance + 0.25f, 0, 1 );
 
-		return new CeLight( ambient, light0, d, light1, -d, reflection );
+		return (new CeLight( ambient, light0, d, light1, -d, reflection ), peak);
 	}
+
+	static float Max( System.Numerics.Vector3 v ) => MathF.Max( v.X, MathF.Max( v.Y, v.Z ) );
 
 	// Linear light to halo1_model's gamma space (its LinearToHalo), clamped to 1 as it clamps the light.
 	static System.Numerics.Vector3 Gamma( System.Numerics.Vector3 c ) => new( Gamma( c.X ), Gamma( c.Y ), Gamma( c.Z ) );
