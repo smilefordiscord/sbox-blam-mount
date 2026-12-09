@@ -9,7 +9,7 @@ namespace Halo2.UI;
 // Ammo and health stay on Sandbox's own HUD, as with the Halo CE weapons.
 [Title( "Halo 2 Weapon HUD" ), Icon( "my_location" )]
 public sealed class Halo2WeaponHud : Component {
-	// MCC scales its HUD with the window height, 1 at 960 lines; the reticle bitmap draws at half that.
+	// MCC draws centre widgets at the window height over 960 pixels per unit, whatever the aspect ratio; the reticle bitmap draws at half that.
 	const float ReferenceHeight = 960;
 	const string ReticleBitmap = "ui/hud/bitmaps/new_hud/crosshairs/hud_reticles.bitm";
 
@@ -220,17 +220,14 @@ public sealed class Halo2WeaponHud : Component {
 		var constants = Constants( shader, template, inputs );
 		var (scale, theta, effectOffset) = Effect( widget, inputs );
 		var frame = new Vector2( (int)(texture.Width * scale.x), (int)(texture.Height * scale.y) );
-		var s = _crosshairScale * (widget.Bitmap == ReticleBitmap ? 0.5f : 1) * (widget.IsScope ? 1 : _fovFactor);
+		var s = _crosshairScale * (widget.Bitmap == ReticleBitmap ? 0.5f : 1) * (ScopeOverlay( widget ) ? 1 : _fovFactor);
 
 		var mirrorX = widget.HasFlag( "scope mirror horizontally" );
 		var mirrorY = widget.HasFlag( "scope mirror vertically" );
-		// A mirrored mask meets its mirror image at the centred crosshair.
-		var registration = widget.RegistrationPoint;
-		if ( mirrorX ) registration.x = 1;
-		if ( mirrorY ) registration.y = 1;
 
+		// Halo uses the tag's registration point as is, so the binoculars' 1.25 puts their mirror line a quarter frame above the crosshair.
 		var center = new Vector2( MathF.Floor( _screen.x / 2 ), MathF.Floor( _screen.y / 2 ) );
-		var position = center + s * (widget.Offset + effectOffset - registration * frame);
+		var position = center + s * (widget.Offset + effectOffset - widget.RegistrationPoint * frame);
 		Vector2 uv0 = Vector2.Zero, uv1 = Vector2.One;
 		if ( widget.HasFlag( "flip horizontally" ) ) (uv0.x, uv1.x) = (uv1.x, uv0.x);
 		if ( widget.HasFlag( "flip vertically" ) ) (uv0.y, uv1.y) = (uv1.y, uv0.y);
@@ -248,6 +245,9 @@ public sealed class Halo2WeaponHud : Component {
 		if ( mirrorY ) _renderer.Quad( template, texture, constants, position + new Vector2( 0, size.y ), size, new Vector2( uv0.x, uv1.y ), new Vector2( uv1.x, uv0.y ), theta );
 		if ( mirrorX && mirrorY ) _renderer.Quad( template, texture, constants, position + size, size, uv1, uv0, theta );
 	}
+
+	// A scope mask and the widgets drawn only while zoomed (its crosshair lines, range ticks, magnification, zoomed ammo) are screen art laid out around the mask, so they keep Halo's scale; only reticles follow the field of view.
+	static bool ScopeOverlay( Halo2HudBitmapWidget widget ) => widget.IsScope || Array.IndexOf( widget.NoUnitFlags, "unit is unzoomed" ) >= 0;
 
 	// A widget's effect: scale, rotation in radians, and an offset in HUD units.
 	static (Vector2 Scale, float Theta, Vector2 Offset) Effect( Halo2HudBitmapWidget widget, float[] inputs ) {
