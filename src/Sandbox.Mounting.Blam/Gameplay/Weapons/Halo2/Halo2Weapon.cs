@@ -76,9 +76,11 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 
 	protected override void Ready() {
 		_state = CombatState.Empty;
+		StopMelee();
 	}
 
 	protected override void PutAway() {
+		StopMelee();
 		if ( !string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
 			_sim.PutAway( ref _state, 0 );
 			Publish();
@@ -172,20 +174,24 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		var grenades = TakeGrenades( ref _state.Frags, ref _state.Plasmas, ref _state.SelectedGrenade );
 
 		_airborneTicks = IsAirborne ? _airborneTicks + 1 : 0;
+		MoveMelee();
+
 		var runForward = HaloDataStore.Game?.Globals?.Player?.RunForward ?? 2.25f;
 		var forward = Halo2.Combat.HaloUnits.ToWorldUnits( Vector3.Dot( Owner.Controller?.Velocity ?? default, EyeAngles.Forward ) ) / runForward;
+		var buttons = TakeButtons();
+		_frame = Frame;
 		var environment = new CombatEnvironment {
 			CommandTick = (int)HaloTick.Count,
 			Airborne = _airborneTicks > 0,
-			MeleeEta = -1,
+			MeleeEta = _melee.CombatEta,
 			MeleeScale = _airborneTicks > 7 ? 1 : forward > 0.9f ? 127f / 255f : 0,
 		};
+		FindMeleeTargets( ref environment, buttons );
 
-		var buttons = TakeButtons();
-		_frame = Frame;
 		_ticking = true;
 		_sim.Tick( ref _state, buttons, environment, this );
 		_ticking = false;
+		_melee.Follow( _state );
 		_view?.Tick();
 
 		GiveGrenades( grenades, _state.Frags, _state.Plasmas );
@@ -432,6 +438,44 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 
 	// melee
 
+	// Halo 2's melee movement: a strike's magnetism toward the enemy in its cone, the sword's dash and lunge toward the one in its aim assist.
+	MeleeMovement _melee;
+
+	// The targets are only looked for while a melee could start: the melee key, or a trigger that melees, is down.
+	void FindMeleeTargets( ref CombatEnvironment environment, ushort buttons ) {
+		var tag = Tag;
+		var unit = OwnerUnit;
+		if ( tag is null || unit is null ) return;
+		var trigger = (buttons & CombatButtons.Fire) != 0;
+		var key = (buttons & CombatButtons.Melee) != 0;
+		if ( !key && !(trigger && (tag.MeleeOnly || tag.HasFlag( "primary trigger melee attacks" ))) ) return;
+		var aim = EyeAngles.ToRotation();
+		environment.StrikeTarget = Halo2.Combat.MeleeTargets.Id( HaloCombat.StrikeTarget( unit, tag, _frame.Eye, aim, RewindContext.None ) );
+		if ( tag.MeleeOnly && trigger )
+			environment.DashTarget = Halo2.Combat.MeleeTargets.Id( Halo2.Combat.AutoAim.DashTarget( unit, tag, _state.ZoomLevel, _frame.Eye, _frame.Feet, aim.Forward, RewindContext.None ) );
+	}
+
+	// One tick of the movement, which holds the holder's controller at its velocity while it lasts.
+	void MoveMelee() {
+		var controller = Owner?.Controller;
+		var move = controller is null ? null : HaloDrivenMove.For( controller );
+		if ( move is null ) return;
+		if ( !_melee.Active ) {
+			move.Velocity = null;
+			return;
+		}
+		var biped = HaloDataStore.SpartanBiped;
+		var target = Halo2.Combat.MeleeTargets.Find( Scene, _melee.Target ) is { } unit ? Halo2.Combat.MeleeTargets.Body( unit ) : (MeleeBody?)null;
+		var velocity = _melee.Tick( Owner.WorldPosition, controller.Velocity, biped?.Radius ?? 0.175f, biped?.HeightStanding ?? 0.725f, EyeAngles.Forward, target );
+		move.Velocity = _melee.Active ? velocity : null;
+	}
+
+	// Leaving the hand ends the movement.
+	void StopMelee() {
+		_melee = default;
+		if ( Owner?.Controller is { } controller && controller.GetComponent<HaloDrivenMove>( true ) is { } move ) move.Velocity = null;
+	}
+
 	static string MeleeLabel( MeleeAnimation animation, int strike, bool airborne ) => animation switch {
 		MeleeAnimation.Dash => airborne ? "melee_dash_airborne" : "melee_dash",
 		MeleeAnimation.Lunge => airborne ? "melee_lunge_airborne" : "melee_lunge",
@@ -451,15 +495,20 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		return (animation == MeleeAnimation.Lunge ? tag?.LungeMeleeDamage : tag?.FirstHitMeleeDamage) ?? tag?.PlayerMeleeDamage ?? HaloDataStore.SpartanBiped?.MeleeDamage;
 	}
 
-	// The keyframe: the host deals the damage, the owner hears its own hit at once.
+	// A strike's response is the weapon's first hit response and a lunge's its lunge response, else its player melee response.
+	string MeleeResponse( MeleeAnimation animation ) {
+		var tag = Tag;
+		return (animation == MeleeAnimation.Lunge ? tag?.LungeMeleeResponse : tag?.FirstHitMeleeResponse) ?? tag?.PlayerMeleeResponse;
+	}
+
+	// The keyframe: the host deals the damage, the owner hears and feels its own hit at once.
 	void ICombatEvents.MeleeStruck( MeleeAnimation animation ) {
 		var unit = OwnerUnit;
 		if ( unit is null ) return;
-		var damage = MeleeDamageEffect( animation );
 		var aim = EyeAngles.Forward;
 		if ( !Networking.IsHost ) {
 			var seen = HaloCombat.MeleeTrace( unit, Tag, _frame.Eye, aim, RewindContext.None );
-			HaloCombat.MeleeSound( unit, seen.Material, damage );
+			MeleeHitFeedback( unit, seen.Material, animation, aim );
 		}
 		HostMelee( _frame.Eye, _frame.Feet, _frame.Velocity, aim, (int)animation, _sim.Current.MeleeScale );
 	}
@@ -471,13 +520,23 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		if ( unit is null ) return;
 		var damage = MeleeDamageEffect( (MeleeAnimation)animation );
 		var hit = HaloCombat.Melee( unit, Tag, new ShotFrame( eye, feet, velocity, 0, -1 ), aim, RewindContext.None, damage, scale );
-		if ( hit.Material >= 0 ) MeleeSoundEveryone( hit.Material, animation );
+		if ( hit.Material >= 0 ) MeleeHitEveryone( hit.Material, animation, aim );
 	}
 
+	// Everyone but an owner who already played its own hit.
 	[Rpc.Broadcast( NetFlags.Unreliable )]
-	void MeleeSoundEveryone( int material, int animation ) {
+	void MeleeHitEveryone( int material, int animation, Vector3 aim ) {
 		if ( Owner is not { } owner || (!owner.IsProxy && !Networking.IsHost) || OwnerUnit is not { } unit ) return;
-		HaloCombat.MeleeSound( unit, material, MeleeDamageEffect( (MeleeAnimation)animation ) );
+		MeleeHitFeedback( unit, material, (MeleeAnimation)animation, aim );
+	}
+
+	// A melee that hit anything plays its sounds, and shakes its owner's camera by the weapon's melee response.
+	void MeleeHitFeedback( Halo2Unit unit, int material, MeleeAnimation animation, Vector3 aim ) {
+		if ( material < 0 ) return;
+		HaloCombat.MeleeSound( unit, material, MeleeDamageEffect( animation ) );
+		if ( IsProxy || HaloDataStore.Game?.DamageEffect( MeleeResponse( animation ) ) is not { } response ) return;
+		CameraShake.Impulse( response, -aim, EyeAngles.yaw );
+		CameraShake.Apply( response );
 	}
 
 	// grenades

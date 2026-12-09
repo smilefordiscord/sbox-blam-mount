@@ -63,7 +63,7 @@ public static class HaloCombat {
 	}
 
 	static bool Visible( Scene scene, Vector3 from, Vector3 to ) {
-		var tr = scene.Trace.Ray( from, to ).WithoutTags( "player", "trigger", "projectile", "debris", "ragdoll" ).Run();
+		var tr = scene.Trace.Ray( from, to ).WithoutTags( Halo2Unit.NotLevel ).Run();
 		return !tr.Hit || tr.Fraction > 0.98f;
 	}
 
@@ -105,7 +105,7 @@ public static class HaloCombat {
 				var reach = ray.Length;
 				var dir = ray / reach;
 				var wall = scene.Trace.Ray( origin, origin + ray )
-					.WithoutTags( "player", "trigger", "projectile", "debris", "ragdoll" )
+					.WithoutTags( Halo2Unit.NotLevel )
 					.Run();
 				var limit = wall.Hit ? wall.Distance : reach;
 
@@ -215,7 +215,7 @@ public static class HaloCombat {
 		var (low, high) = StrikeSpine( bestPose, biped, radius );
 		for ( var i = 0; i < 3; i++ ) {
 			var point = bestPose.WithZ( low + (high - low) * i * 0.5f );
-			if ( !attacker.Scene.Trace.Ray( eye, point ).WithoutTags( "player", "trigger", "projectile", "debris", "ragdoll" ).Run().Hit ) return best;
+			if ( !attacker.Scene.Trace.Ray( eye, point ).WithoutTags( Halo2Unit.NotLevel ).Run().Hit ) return best;
 		}
 		return null;
 	}

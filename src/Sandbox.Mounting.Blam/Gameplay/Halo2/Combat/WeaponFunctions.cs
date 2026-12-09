@@ -42,13 +42,20 @@ public static class WeaponFunctions {
 			"age" => age,
 			// A held weapon is ready, and turned on once its turn on time has passed since it was readied.
 			"ready" => 1,
-			"turned_on" => weapons.HandSinceReadied( hand ) >= tag.TurnOnTime && age < 1 ? 1 : 0,
+			"turned_on" => TurnedOn( tag, true, weapons.HandSinceReadied( hand ), age ),
 			"primary_charged" => weapons.HandChargeLevel( hand ),
 			"primary_firing" => weapons.HandPrimaryFiring( hand ),
 			"overheated" => weapons.HandOverheated( hand ) && tag.HeatRecoveryThreshold < 1 ? (heat - tag.HeatRecoveryThreshold) / (1 - tag.HeatRecoveryThreshold) : 0,
 			"illumination" => Illumination( weapons, hand, tag ),
 			_ => Ammunition( tag, rounds, name ),
 		};
+	}
+
+	// A held weapon turns on once its turn on time has passed since it was readied, and off for good at its maximum age.
+	public static float TurnedOn( WeaponTag tag, bool held, float sinceReadied, float age ) {
+		if ( age >= 1 ) return 0;
+		if ( !held ) return 1;
+		return sinceReadied >= tag.TurnOnTime ? 1 : 0;
 	}
 
 	// The ammunition inputs from the first magazine's loaded rounds, 0 without a magazine; null for unknown rounds or another name.

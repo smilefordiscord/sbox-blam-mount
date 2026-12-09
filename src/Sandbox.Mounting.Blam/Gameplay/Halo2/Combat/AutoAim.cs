@@ -65,7 +65,7 @@ public static class AutoAim {
 			a.Angle.CompareTo( b.Angle ) );
 
 		foreach ( var candidate in _targets ) {
-			var tr = scene.Trace.Ray( position, candidate.Point ).WithoutTags( "player", "trigger", "projectile", "debris" ).Run();
+			var tr = scene.Trace.Ray( position, candidate.Point ).WithoutTags( Halo2Unit.NotLevel ).Run();
 			if ( tr.Hit && tr.Fraction < 0.98f ) continue;
 			target = candidate;
 			_targets.Clear();
