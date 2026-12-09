@@ -101,7 +101,7 @@
     <ItemGroup>
       <BuiltMountAsset Include="$(MountAssetsDir)\**\*" />
     </ItemGroup>
-    <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(SboxDir)\mounts\blam\Assets\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(SboxDir)\mounts\blam\Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFiles="$(SboxDir)\mounts\blam\blam.dll" />
     <Copy SourceFiles="ThirdPartyNotices.txt" DestinationFolder="$(SboxDir)\mounts\blam" SkipUnchangedFiles="true" />
     <!-- s&box only searches the Assets subfolders that exist when it starts, and SourceVisibility writes each level's network visibility map here at run time. -->
