@@ -6,8 +6,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 
 // Renders the magnified centre view for Halo 2's texture_camera\scope shaders (the sniper rifle's scope screen).
 // Uses a small RenderToTexture view with first-person viewmodels excluded so the weapon never clips into its own scope.
-sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubscriber
-{
+sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubscriber {
 	public const string FrameAttribute = "HaloScopeFrame";
 	public const string HasFrameAttribute = "HaloHasScopeFrame";
 	public const string SizeAttribute = "HaloScopeSize";
@@ -23,8 +22,7 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 	static readonly object Yes = new(), No = new();
 
 	// Marks a material whose shader draws texture_camera\scope.
-	public static void Register( Material material )
-	{
+	public static void Register( Material material ) {
 		if ( material is null )
 			return;
 
@@ -34,8 +32,7 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 
 	static bool UsesScope( Material material ) => material is not null && Materials.TryGetValue( material, out _ );
 
-	static bool UsesScope( Model model )
-	{
+	static bool UsesScope( Model model ) {
 		if ( model is null || model.IsError )
 			return false;
 
@@ -43,10 +40,8 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 			return known == Yes;
 
 		var uses = false;
-		foreach ( var material in model.Materials )
-		{
-			if ( UsesScope( material ) )
-			{
+		foreach ( var material in model.Materials ) {
+			if ( UsesScope( material ) ) {
 				uses = true;
 				break;
 			}
@@ -56,8 +51,7 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 		return uses;
 	}
 
-	static bool UsesScope( ModelRenderer renderer )
-	{
+	static bool UsesScope( ModelRenderer renderer ) {
 		if ( !renderer.IsValid() )
 			return false;
 
@@ -68,8 +62,7 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 			return true;
 
 		var materials = renderer.Materials;
-		for ( var i = 0; i < materials.Count; i++ )
-		{
+		for ( var i = 0; i < materials.Count; i++ ) {
 			if ( materials.HasOverride( i ) && UsesScope( materials.GetOverride( i ) ) )
 				return true;
 		}
@@ -85,28 +78,23 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 
 	protected override void OnDisabled() => ClearAttributes();
 
-	protected override void OnDestroy()
-	{
+	protected override void OnDestroy() {
 		ClearAttributes();
 		_target?.Dispose();
 		_target = null;
 	}
 
-	void ClearAttributes()
-	{
-		for ( var i = 0; i < _renderers.Count; i++ )
-		{
+	void ClearAttributes() {
+		for ( var i = 0; i < _renderers.Count; i++ ) {
 			var renderer = _renderers[i];
 			if ( renderer.IsValid() )
 				renderer.Attributes.Set( HasFrameAttribute, 0f );
 		}
 	}
 
-	void Refresh()
-	{
+	void Refresh() {
 		_renderers.Clear();
-		foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() )
-		{
+		foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() ) {
 			if ( UsesScope( renderer ) )
 				_renderers.Add( renderer );
 		}
@@ -114,17 +102,14 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 		_framesUntilRefresh = _renderers.Count > 0 ? 10 : 5;
 	}
 
-	protected override void OnPreRender()
-	{
+	protected override void OnPreRender() {
 		if ( --_framesUntilRefresh <= 0 )
 			Refresh();
 
 		var anyActive = false;
-		for ( var i = 0; i < _renderers.Count; i++ )
-		{
+		for ( var i = 0; i < _renderers.Count; i++ ) {
 			var renderer = _renderers[i];
-			if ( renderer.IsValid() && renderer.Enabled && renderer.GameObject.Active && renderer.SceneObject is { } so && so.IsValid() && so.RenderingEnabled )
-			{
+			if ( renderer.IsValid() && renderer.Enabled && renderer.GameObject.Active && renderer.SceneObject is { } so && so.IsValid() && so.RenderingEnabled ) {
 				anyActive = true;
 				break;
 			}
@@ -148,8 +133,7 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 		projection.M11 /= scopeW;
 		projection.M22 /= scopeH;
 
-		var rendered = camera.RenderToTexture( _target, new ViewSetup
-		{
+		var rendered = camera.RenderToTexture( _target, new ViewSetup {
 			Transform = camera.WorldTransform,
 			ProjectionMatrix = projection,
 			ExcludeTags = ExcludeViewModels,
@@ -158,8 +142,7 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 			EnableDebugOverlays = false,
 		} );
 
-		for ( var i = 0; i < _renderers.Count; i++ )
-		{
+		for ( var i = 0; i < _renderers.Count; i++ ) {
 			var renderer = _renderers[i];
 			if ( !renderer.IsValid() )
 				continue;
