@@ -43,7 +43,7 @@ public sealed class Halo2WeaponHud : Component {
 		var weapon = LocalWeapon();
 		var hud = Halo2HudData.Current;
 		var camera = Scene.Camera;
-		if ( hud is null || camera is null || weapon is null || weapon.Tag is null || HaloWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) ) {
+		if ( hud is null || camera is null || weapon is null || weapon.Tag is null || HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) ) {
 			_renderer.Clear();
 			return;
 		}
