@@ -341,8 +341,8 @@ public sealed class ViewPose {
 	// The renderer never gave its animated pose, so the layer is off.
 	public bool Failed { get; private set; }
 
-	// Call after the renderer's animation updates.
-	public void Apply( FirstPersonSway sway, int roundsLoaded ) {
+	// Call after the renderer's animation updates; state is the state animation drawn between its frames drawFrom and drawTo.
+	public void Apply( FirstPersonSway sway, int roundsLoaded, AnimationClip state = null, int drawFrom = -1, int drawTo = 0 ) {
 		if ( !_renderer.IsValid() ) return;
 
 		if ( Failed ) return;
@@ -377,12 +377,20 @@ public sealed class ViewPose {
 		var movingFrame = !_movingActive ? -1 : _movingDrawFrom < 0 ? _movingFrame : _movingDrawFrom + fraction;
 		var ammoFrame = _ammunition is not null ? Math.Clamp( roundsLoaded, 0, _ammunition.FrameCount - 1 ) : -1;
 		var interpolate = _interpolationCount > 0 ? MathF.Min( 1, (_interpolationIndex + fraction) / _interpolationCount ) : 1;
+		var stateFrames = HasFrames( state, drawFrom, drawTo );
+		var lastFrames = HasFrames( _lastState, _lastFrom, _lastTo );
 
 		for ( var i = 0; i < _bones.Count; i++ ) {
 			var (bone, go, parent) = _bones[i];
 			var parentWorld = parent >= 0 ? _animatedWorld[parent] : root;
 			var local = parentWorld.ToLocal( _animatedWorld[i] );
 			var name = bone.Name;
+
+			// MCC draws a node that turns too far over a tick at the new tick's pose instead of blending it (the rocket launcher's tubes snapping back a half turn).
+			// The renderer's pose is a frame behind the sequence time, so a node that snapped on last frame's ticks comes from the clip too.
+			if ( stateFrames && state.Tracks.TryGetValue( name, out var track )
+				&& (Snaps( track, drawFrom, drawTo ) || lastFrames && _lastState.Tracks.TryGetValue( name, out var lastTrack ) && Snaps( lastTrack, _lastFrom, _lastTo )) )
+				local = ClipPose( track, drawFrom, drawTo, fraction, local.Scale );
 
 			if ( ammoFrame >= 0 ) local = ClipOverlay.Apply( local, _ammunition, name, ammoFrame, 1 );
 			if ( movingFrame >= 0 ) local = OverlaySmooth( local, _moving, name, movingFrame );
@@ -412,6 +420,23 @@ public sealed class ViewPose {
 			go.LocalTransform = local;
 		}
 		_primed = true;
+		_lastState = state;
+		_lastFrom = drawFrom;
+		_lastTo = drawTo;
+	}
+
+	AnimationClip _lastState;
+	int _lastFrom = -1;
+	int _lastTo;
+
+	static bool HasFrames( AnimationClip clip, int from, int to ) => clip is { IsOverlay: false } && from < clip.FrameCount && to >= 0 && to < clip.FrameCount;
+
+	static bool Snaps( AnimationClip.Track track, int from, int to ) => from >= 0 && SnapsBetweenTicks( track.Rotation[from], track.Rotation[to] );
+
+	// A base animation's node between two ticks' frames by MCC's rule.
+	static Transform ClipPose( AnimationClip.Track track, int from, int to, float t, Vector3 scale ) {
+		if ( Snaps( track, from, to ) || from < 0 ) return new Transform( track.Position[to], track.Rotation[to], scale );
+		return new Transform( track.Position[from].LerpTo( track.Position[to], t ), UnitAnimation.Nlerp( track.Rotation[from], track.Rotation[to], t ), scale );
 	}
 
 	Transform _drawnRenderer;
@@ -431,6 +456,12 @@ public sealed class ViewPose {
 		return new Transform( _drawnRenderer.PointToWorld( model.Position ), _drawnRenderer.Rotation * model.Rotation );
 	}
 
+	// MCC blends first person nodes between ticks unless they turned more than 135 degrees, which it draws at the new tick.
+	internal static bool SnapsBetweenTicks( Rotation a, Rotation b ) {
+		var dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+		return 2 * dot * dot - 1 < -0.70711f;
+	}
+
 	// A looping overlay at full strength, blended between its 30 Hz frames.
 	static Transform OverlaySmooth( Transform local, AnimationClip clip, string bone, float frame ) {
 		if ( !clip.Tracks.TryGetValue( bone, out var track ) ) return local;
@@ -439,7 +470,7 @@ public sealed class ViewPose {
 		var t = frame - MathF.Floor( frame );
 		return new Transform(
 			local.Position + track.Position[a].LerpTo( track.Position[b], t ),
-			local.Rotation * Rotation.Slerp( track.Rotation[a], track.Rotation[b], t ),
+			local.Rotation * (SnapsBetweenTicks( track.Rotation[a], track.Rotation[b] ) ? track.Rotation[b] : Rotation.Slerp( track.Rotation[a], track.Rotation[b], t )),
 			local.Scale * track.Scale[a].LerpTo( track.Scale[b], t ) );
 	}
 }

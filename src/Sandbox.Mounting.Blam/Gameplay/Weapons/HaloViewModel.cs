@@ -20,6 +20,7 @@ public sealed class HaloViewModel {
 
 	string _slot;
 	string _animation;
+	AnimationClip _clip;
 	int _frame;
 	int _frames = 1;
 	int _drawFrom = -1;
@@ -202,6 +203,7 @@ public sealed class HaloViewModel {
 			_hold = false;
 
 			_animation = match;
+			_clip = AnimationClip.Load( _weapon.Tag?.FirstPersonAnimations, match );
 			_frame = 0;
 			_frames = FrameCount( match );
 			_drawFrom = -1;
@@ -323,7 +325,7 @@ public sealed class HaloViewModel {
 		_attachments?.Update( outputs );
 
 		if ( _pose is not null ) {
-			_pose.Apply( _sway, AmmunitionFrame );
+			_pose.Apply( _sway, AmmunitionFrame, _clip, _drawFrom, _frame );
 			if ( _pose.Failed ) _pose = null;
 		}
 		Reveal();
