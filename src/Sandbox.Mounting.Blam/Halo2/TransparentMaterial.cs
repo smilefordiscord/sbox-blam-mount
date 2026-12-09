@@ -35,7 +35,7 @@ static class TransparentMaterial
 	{
 		Generic, NoFog, Detail, Multichannel, OneAddIllum, OneAddIllumDetail, SelfIllumDetail, TwoPlusTwo,
 		DetailMaskedAdd, DetailMaskedAlpha, CloudsAlpha, CloudsAdd, SkyCloudsAdd, Waves, Meter, SkyEnvironment, SkyIllumDetail,
-		Overlay, DecalSimple, BumpedEnvironment, LitTwoChangeColor, Emblem, SelfIllum,
+		Overlay, DecalSimple, BumpedEnvironment, LitTwoChangeColor, Emblem, SelfIllum, Scope,
 	}
 
 	[Flags]
@@ -94,6 +94,9 @@ static class TransparentMaterial
 		// Passes following a first one.
 		[@"transparent\bumped_environment_additive"] = (Program.BumpedEnvironment, Variant.None),
 		[@"transparent\bumped_environment_masked"] = (Program.BumpedEnvironment, Variant.None),
+
+		// First person scope screen (sniper rifle), multiplying the cropped frame by the reticle overlay.
+		[@"texture_camera\scope"] = (Program.Scope, Variant.None),
 	};
 
 	// The stage holding the program's cube map, -1 for none.
@@ -185,6 +188,9 @@ static class TransparentMaterial
 			Emblems.Apply( material, shader );
 			ObjectLightingTable.Bind( material );
 		}
+
+		if ( program == Program.Scope )
+			ScopeCapture.Register( material );
 
 		return material;
 	}
