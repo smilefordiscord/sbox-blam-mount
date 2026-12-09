@@ -156,23 +156,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		_ => "Rifle",
 	};
 
-	// Lying in the world it's the Halo model at multiplayer's item scale, colliding with the weapon's collision model, or a box around it without one.
-	protected override void SetUpDroppedCollision( Model model ) {
-		var scale = Tag?.Scale is > 0 and var s ? s : 1;
-		DroppedGameObject.LocalScale = scale;
-		GetOrAddComponent<Rigidbody>();
-
-		if ( model.Physics is { Parts.Count: > 0 } ) {
-			GetComponent<BoxCollider>( true )?.Destroy();
-			DroppedGameObject.GetOrAddComponent<ModelCollider>().Model = model;
-			return;
-		}
-
-		var box = GetOrAddComponent<BoxCollider>();
-		var bounds = model.Bounds;
-		box.Center = bounds.Center * scale;
-		box.Scale = Vector3.Max( bounds.Size * scale, 2 );
-	}
+	protected override float DroppedScale => Tag?.Scale is > 0 and var s ? s : 1;
 
 	protected override void UpdateOwned() {
 		Halo.UI.HaloWeaponHud.Ensure( Scene );

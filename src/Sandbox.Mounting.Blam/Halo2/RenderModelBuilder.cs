@@ -108,7 +108,7 @@ static class RenderModelBuilder
 	/// <param name="physics">Halo's physics for the model (<see cref="PhysicsModelBodies"/>) in place of the drawn geometry's collision.</param>
 	public static Model Build( string name, RenderModelTag model, ModelTag hlmt, float scale, ModelLighting lighting, bool collision = true,
 		SectionLighting baked = null, Dictionary<int, Material> materials = null, string materialBase = null, (int Region, int Material)? layer = null,
-		bool variantColors = false, bool camouflaged = false, PhysicsModelPlan physics = null )
+		bool variantColors = false, bool camouflaged = false, PhysicsModelPlan physics = null, bool meshHulls = false )
 	{
 		var builder = Model.Builder.WithName( name );
 		var skinned = HasSkeleton( model ) || Halo2ModelAnimations.NeedsSkeleton( model, hlmt );
@@ -188,6 +188,8 @@ static class RenderModelBuilder
 			var hulls = CollisionModelTag.IsCollisionModel( hlmt?.CollisionModel ) && AddCollisionHulls( builder, new CollisionModelTag( hlmt.CollisionModel ), model, pose, scale );
 			if ( !hulls && hlmt?.CollisionModel is { Address: not 0 } )
 				builder.AddCollisionMesh( collisionVertices, collisionIndices );
+			else if ( !hulls && meshHulls )
+				AddMeshHulls( builder, model, defaults, scale );
 			builder.AddTraceMesh( collisionVertices, collisionIndices );
 		}
 
@@ -195,28 +197,106 @@ static class RenderModelBuilder
 	}
 
 	// Halo's collision model as one body in model space, each region's first permutation's BSPs as hulls (CollisionHulls) where the render model's node of the same name is in its default pose, so the object can move as a prop.
-	// Returns false if it has no BSPs.
 	static bool AddCollisionHulls( ModelBuilder builder, CollisionModelTag collision, RenderModelTag model, Transform[] pose, float scale )
 	{
 		var bsps = collision.Regions.Select( r => r.Permutations.FirstOrDefault() ).Where( p => p is not null ).SelectMany( p => p.Bsps ).Where( b => b.Bsp.Surfaces.Count > 0 ).ToList();
 		if ( bsps.Count == 0 )
 			return false;
 
-		var body = builder.AddBody();
+		var materials = collision.ReadMaterials();
+		string MaterialOf( CollisionSurface surface ) => surface.Material >= 0 && surface.Material < materials.Count ? materials[surface.Material] : "";
+		var counts = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var (_, bsp) in bsps )
+		{
+			foreach ( var surface in bsp.Surfaces )
+			{
+				var material = MaterialOf( surface );
+				if ( !string.IsNullOrEmpty( material ) )
+					counts[material] = counts.GetValueOrDefault( material ) + 1;
+			}
+		}
+
+		var surfaceProperty = ThreadSafe.IsMainThread && counts.Count > 0 ? Halo2Surfaces.Get( counts.MaxBy( c => c.Value ).Key ) : null;
+		var body = builder.AddBody( surface: surfaceProperty );
+		var slots = new Dictionary<string, byte>( StringComparer.OrdinalIgnoreCase );
+		byte Slot( string material )
+		{
+			if ( !slots.TryGetValue( material, out var slot ) )
+			{
+				slots[material] = slot = (byte)Math.Min( slots.Count, 255 );
+				builder.AddSurface( ThreadSafe.IsMainThread ? Halo2Surfaces.Get( material ) : null );
+			}
+			return slot;
+		}
+
 		foreach ( var (node, bsp) in bsps )
 		{
 			var name = node >= 0 && node < collision.Nodes.Count ? collision.Nodes[node] : null;
 			var renderNode = model.Nodes.FirstOrDefault( n => string.Equals( n.Name, name, StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
-			var nodePose = renderNode >= 0 && renderNode < pose.Length ? pose[renderNode] : Transform.Zero;
+			var nodePose = renderNode >= 0 && renderNode < pose.Length ? pose[renderNode]
+				: collision.Nodes.Count == 1 && pose.Length == 1 ? pose[0] : Transform.Zero;
 			Vector3 ToBody( System.Numerics.Vector3 p ) => nodePose.PointToWorld( (Vector3)p * scale );
 			CollisionHulls.Add( body, bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
 			{
-				var indices = bsp.Triangles();
-				return (bsp.Vertices.Select( ToBody ).ToArray(), indices.Select( i => (uint)i ).ToArray(), []);
+				var indices = new List<uint>();
+				var triangleSurfaces = new List<byte>();
+				foreach ( var surface in bsp.Surfaces )
+				{
+					var material = MaterialOf( surface );
+					for ( var i = 1; i + 1 < surface.Corners.Length; i++ )
+					{
+						indices.AddRange( [(uint)surface.Corners[0], (uint)surface.Corners[i], (uint)surface.Corners[i + 1]] );
+						if ( counts.Count > 0 )
+							triangleSurfaces.Add( Slot( material ) );
+					}
+				}
+				return (bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
 			} );
 		}
 
 		return true;
+	}
+
+	// Fallback convex hulls from each drawn part of the default permutation, for weapons whose hlmt carries neither phmo nor coll (energy sword, brute plasma rifle).
+	static void AddMeshHulls( ModelBuilder builder, RenderModelTag model, int[] defaults, float scale )
+	{
+		var simplify = new PhysicsBodyBuilder.HullSimplify { Method = PhysicsBodyBuilder.SimplifyMethod.QEM, MaxVerts = 32, MaxEdges = 96 };
+		PhysicsBodyBuilder body = null;
+		for ( var r = 0; r < model.Regions.Count; r++ )
+		{
+			var region = model.Regions[r];
+			var shown = defaults?[r] ?? 0;
+			if ( shown < 0 || shown >= region.Permutations.Count )
+				continue;
+
+			var permutation = region.Permutations[shown];
+			if ( model.GetSection( permutation.HighestSection ) is not { IsEmpty: false } section )
+				continue;
+
+			foreach ( var part in section.Parts )
+			{
+				if ( !part.IsDrawn )
+					continue;
+
+				var used = new HashSet<int>();
+				foreach ( var (a, b, c) in section.Triangles( part ) )
+				{
+					used.Add( a );
+					used.Add( b );
+					used.Add( c );
+				}
+				if ( used.Count < 4 )
+					continue;
+
+				var points = used.Select( i => (Vector3)section.Positions[i] * scale ).ToArray();
+				var size = BBox.FromPoints( points ).Size;
+				if ( size.x < 0.05f || size.y < 0.05f || size.z < 0.05f )
+					continue;
+
+				body ??= builder.AddBody();
+				body.AddHull( points, simplify: simplify );
+			}
+		}
 	}
 
 	/// <summary>
@@ -643,8 +723,8 @@ sealed class ModelParts( ModelBuilder builder, string materialBase, ModelLightin
 /// Loads a model tag (<c>hlmt</c>) as a model resource, <c>mount://halo2/&lt;hlmt path&gt;.vmdl</c>. Models
 /// build on the main thread, like the Halo CE mount's.
 /// </summary>
-// Physics: the model with Halo's physics (PhysicsModelBodies), <hlmt path>_physics.vmdl for crates' and bipeds' models.
-sealed class RenderModelLoader( string mapPath, uint tagId, bool physics = false ) : Halo2Loader
+// Physics: the model with Halo's physics (PhysicsModelBodies), <hlmt path>_physics.vmdl for crates', bipeds' and phmo weapons' models.
+sealed class RenderModelLoader( string mapPath, uint tagId, bool physics = false, bool meshHulls = false ) : Halo2Loader
 {
 	protected override bool BuildsOnMainThread => true;
 
@@ -662,7 +742,7 @@ sealed class RenderModelLoader( string mapPath, uint tagId, bool physics = false
 		try
 		{
 			return RenderModelBuilder.Build( Path, new RenderModelTag( renderModel ), hlmt, Halo2Mount.WorldScale, ModelLighting.Object, variantColors: true,
-				physics: physics ? PhysicsModelPlan.For( hlmt ) : null );
+				physics: physics ? PhysicsModelPlan.For( hlmt ) : null, meshHulls: meshHulls );
 		}
 		catch ( Exception e )
 		{

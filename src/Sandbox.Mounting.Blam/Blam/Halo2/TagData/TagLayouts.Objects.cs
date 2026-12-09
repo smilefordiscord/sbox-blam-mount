@@ -225,7 +225,8 @@ public static partial class TagLayouts
 		.Float( 0xE0, "error deceleration rate" )
 		.Block( 0xE4, "firing effects", WeaponBarrelFiringEffect );
 
-	public static TagStruct Weapon => field ??= new TagStruct( "weapon", 0x31C, Item )
+	// Physics: its model's physics when it has a physics model (PhysicsExport).
+	public static TagStruct Weapon => field ??= new TagStruct( "weapon", 0x31C, Item ) { Extra = PhysicsExport.WriteObject }
 		.Flags32( 0x12C, "weapon flags", ["vertical heat display", "mutually exclusive triggers", "attacks automatically on bump", "must be readied", "doesn't count toward maximum", "aim assists only when zoomed", "prevents grenade throwing", "must be picked up", "holds triggers when dropped", "prevents melee attack", "detonates when dropped", "cannot fire at maximum age", "secondary trigger overrides grenades", "does not depower active camo in multiplayer", "enables integrated night vision", "ais use weapon melee damage", "forces no binoculars", "loop fp firing animation", "prevents sprinting", "cannot fire while boosting", "prevents driving", "prevents gunning", "can be dual wielded", "can only be dual wielded", "melee only", "can't fire if parent dead", "weapon ages with each kill", "weapon uses old dual fire error code", "primary trigger melee attacks", "cannot be used by player"] )
 		.Enum( 0x134, "secondary trigger mode", ["normal", "slaved to primary", "inhibits primary", "loads alternate ammunition", "loads multiple primary ammunition"] )
 		.Int16( 0x136, "maximum alternate shots loaded" )
