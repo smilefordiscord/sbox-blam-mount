@@ -1,7 +1,6 @@
 using Blam.Halo2;
 using Blam.Halo2.TagData;
 using Blam.Halo2.Tags;
-using LoopingSoundResources = Sandbox.Mounting.Blam.Halo1.LoopingSoundResources;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -117,7 +116,7 @@ static class ObjectEffects
 					}
 					else if ( LoopingSound( attachment.Type ) is { } sound )
 					{
-						LevelSounds.AddLoopingSound( at, sound, null, sounds++ );
+						LevelSoundPoints.AddLoopingSound( at, sound, null, sounds++ );
 						OffAtRest( at, attachment );
 					}
 					else if ( !EffectTag.IsEffect( attachment.Type ) )

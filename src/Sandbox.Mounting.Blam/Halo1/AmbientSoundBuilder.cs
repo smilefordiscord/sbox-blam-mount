@@ -80,15 +80,7 @@ static class AmbientSoundBuilder
 
 				var min = (Vector3)cluster.BoundsMin * HaloCeMount.WorldScale;
 				var max = (Vector3)cluster.BoundsMax * HaloCeMount.WorldScale;
-				var go = new GameObject( root, true, $"bsp {b} cluster {cluster.Cluster}" );
-				go.WorldPosition = (min + max) * 0.5f;
-				go.Tags.Add( "sound_cluster" );
-
-				var trigger = go.AddComponent<SoundscapeTrigger>();
-				trigger.Type = SoundscapeTrigger.TriggerType.Box;
-				// Half extents, despite the name.
-				trigger.BoxSize = (max - min) * 0.5f;
-				trigger.Soundscape = GameResource.Load<Soundscape>( background.Soundscape.Path );
+				LevelSoundPoints.AddSoundscapeBox( root, $"bsp {b} cluster {cluster.Cluster}", min, max, background.Soundscape.Path );
 			}
 		}
 	}
@@ -96,63 +88,6 @@ static class AmbientSoundBuilder
 	static List<ClusterBackgroundSound> ReadClusters( CacheFile cache, StructureBspReference bsp ) =>
 		SoundPlacements.ReadClusterBackgroundSounds( cache, bsp ).OrderBy( c => c.Cluster ).ToList();
 
-	/// <summary>
-	/// A sound point per track of a looping sound, and one per detail sound repeating at Halo's
-	/// random periods.
-	/// </summary>
-	/// <remarks>
-	/// Each fades with distance the way its sound event does: Halo fades a looping sound's tracks
-	/// and details by their own sounds' minimum and maximum distances. The looping sound's own
-	/// maximum distance only decides whether it plays at all.
-	/// </remarks>
-	public static void AddLoopingSound( GameObject go, LoopingSoundResources resources )
-	{
-		foreach ( var track in resources.Tracks )
-		{
-			var soundEvent = GameResource.Load<SoundEvent>( track.Event.Path );
-			if ( soundEvent is null )
-				continue;
-
-			// The gain and random pitch are in the event; overriding the volume would also fix the pitch.
-			var component = go.AddComponent<SoundPointComponent>();
-			component.SoundEvent = soundEvent;
-			component.PlayOnStart = true;
-		}
-
-		foreach ( var detail in resources.Details )
-		{
-			var soundEvent = GameResource.Load<SoundEvent>( detail.Event.Path );
-			if ( soundEvent is null )
-				continue;
-
-			// Halo plays a detail at a random offset from the looping sound each time. MCC's maps
-			// all have no offset (distance bounds 0); otherwise pick one offset per placement.
-			var target = go;
-			var offset = DetailOffset( detail.Detail );
-			if ( offset != Vector3.Zero )
-			{
-				target = new GameObject( go, true, $"detail {detail.Index}" );
-				target.LocalPosition = offset;
-			}
-
-			var component = target.AddComponent<SoundPointComponent>();
-			component.SoundEvent = soundEvent;
-			component.PlayOnStart = false;
-			component.Repeat = true;
-			component.MinRepeatTime = MathF.Max( 0.1f, detail.MinPeriod );
-			component.MaxRepeatTime = MathF.Max( component.MinRepeatTime, detail.MaxPeriod );
-		}
-	}
-
-	static Vector3 DetailOffset( LoopingSoundDetail detail )
-	{
-		if ( detail.DistanceMax <= 0 )
-			return Vector3.Zero;
-
-		var distance = Random.Shared.Float( detail.DistanceMin, MathF.Max( detail.DistanceMin, detail.DistanceMax ) );
-		var yaw = Random.Shared.Float( detail.YawMin, detail.YawMax );
-		var pitch = Random.Shared.Float( detail.PitchMin, detail.PitchMax );
-		var direction = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) );
-		return direction * distance * HaloCeMount.WorldScale;
-	}
+	// Halo fades a looping sound's tracks and details by their own sounds' minimum and maximum distances (the looping sound's own maximum only decides whether it plays at all); MCC's maps all have no detail offsets (distance bounds 0), otherwise each placement picks its own.
+	public static void AddLoopingSound( GameObject go, LoopingSoundResources resources ) => LevelSoundPoints.AddLoopingSound( go, resources, null, Random.Shared );
 }
