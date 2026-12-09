@@ -105,9 +105,7 @@ sealed class ModelDetailLevels : Component, Component.ExecuteInEditor, IPreRende
 			_framesUntilRefresh = RefreshFrames;
 		}
 
-		var camera = Scene.Camera is { } main && main.IsValid() && main.Enabled
-			? main
-			: Scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
+		var camera = SceneCameras.Main( Scene );
 		if ( camera is null )
 			return;
 

@@ -153,9 +153,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		_lastTimestamp = timestamp;
 		_frame++;
 
-		var camera = Scene.Camera is { } main && main.IsValid() && main.Enabled
-			? main
-			: Scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
+		var camera = SceneCameras.Main( Scene );
 		var frustum = camera?.GetFrustum();
 
 		if ( level is not null )
