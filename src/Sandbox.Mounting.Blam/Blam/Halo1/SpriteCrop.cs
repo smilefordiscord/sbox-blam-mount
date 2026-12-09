@@ -37,11 +37,15 @@ public static class SpriteCrop
 	{
 		var rgba = new byte[page.Width * page.Height * 4];
 		BitmapDecoder.DecodeImage( page.Format, pixels[..page.GetLevelSize( 0 )], rgba, page.Width, page.Height );
+		return Cut( rgba, page.Width, rect );
+	}
 
+	// The rectangle of a decoded RGBA8888 page of the given width.
+	public static byte[] Cut( byte[] rgba, int pageWidth, (int X, int Y, int Width, int Height) rect )
+	{
 		var crop = new byte[rect.Width * rect.Height * 4];
 		for ( var y = 0; y < rect.Height; y++ )
-			Array.Copy( rgba, ((rect.Y + y) * page.Width + rect.X) * 4, crop, y * rect.Width * 4, rect.Width * 4 );
-
+			Array.Copy( rgba, ((rect.Y + y) * pageWidth + rect.X) * 4, crop, y * rect.Width * 4, rect.Width * 4 );
 		return crop;
 	}
 

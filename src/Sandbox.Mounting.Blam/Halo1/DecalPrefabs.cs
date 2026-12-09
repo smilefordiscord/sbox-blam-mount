@@ -191,29 +191,7 @@ sealed class DecalDefinitionLoader( string mapPath, uint tagId, int index ) : Ha
 	/// </summary>
 	Texture CreateTexture( byte[] rgba, int width, int height )
 	{
-		var levels = new List<byte[]> { rgba };
-		int w = width, h = height;
-		while ( w > 1 || h > 1 )
-		{
-			var nw = Math.Max( 1, w / 2 );
-			var nh = Math.Max( 1, h / 2 );
-			var source = levels[^1];
-			var level = new byte[nw * nh * 4];
-			for ( var y = 0; y < nh; y++ )
-			for ( var x = 0; x < nw; x++ )
-			for ( var c = 0; c < 4; c++ )
-			{
-				int x0 = Math.Min( x * 2, w - 1 ), x1 = Math.Min( x * 2 + 1, w - 1 );
-				int y0 = Math.Min( y * 2, h - 1 ), y1 = Math.Min( y * 2 + 1, h - 1 );
-				var sum = source[(y0 * w + x0) * 4 + c] + source[(y0 * w + x1) * 4 + c] + source[(y1 * w + x0) * 4 + c] + source[(y1 * w + x1) * 4 + c];
-				level[(y * nw + x) * 4 + c] = (byte)((sum + 2) / 4);
-			}
-
-			levels.Add( level );
-			w = nw;
-			h = nh;
-		}
-
+		var levels = global::Blam.TextureUpload.BoxMipChain( rgba, width, height );
 		foreach ( var level in levels )
 		{
 			for ( var i = 0; i < level.Length; i++ )
@@ -223,14 +201,7 @@ sealed class DecalDefinitionLoader( string mapPath, uint tagId, int index ) : Ha
 			}
 		}
 
-		// s&box wants the smallest level first.
-		levels.Reverse();
-		return Texture.Create( width, height, ImageFormat.RGBA8888 )
-			.WithName( Path )
-			.WithData( levels.SelectMany( l => l ).ToArray() )
-			.WithMips( levels.Count )
-			.WithStaticUsage()
-			.Finish();
+		return TextureUploads.Create( global::Blam.TextureUpload.Rgba( levels, width, height ), Path );
 	}
 }
 

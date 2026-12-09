@@ -186,20 +186,7 @@ static class ParticleMaterial
 		if ( levels.Count == 0 )
 			return null;
 
-		// s&box wants the smallest level first.
-		var data = new byte[levels.Sum( l => l.Length )];
-		var destination = 0;
-		for ( var level = levels.Count - 1; level >= 0; level-- )
-		{
-			levels[level].CopyTo( data, destination );
-			destination += levels[level].Length;
-		}
-
-		return Texture.Create( first.Width, first.Height * pages.Count, ImageFormat.RGBA8888 )
-			.WithData( data )
-			.WithMips( levels.Count )
-			.WithStaticUsage()
-			.Finish();
+		return TextureUploads.Create( global::Blam.TextureUpload.Rgba( levels, first.Width, first.Height * pages.Count ), null );
 	}
 
 	static Texture FrameTexture( List<Vector4> frames )
