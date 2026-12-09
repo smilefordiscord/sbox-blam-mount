@@ -78,19 +78,10 @@ public static class AutoAim {
 
 	// The pill axis point closest to the aim, pulled toward the aim by at most the width, scored for both levels.
 	static void Consider( Halo2Unit unit, Vector3 a, Vector3 b, float width, in Parameters parameters, Vector3 position, Vector3 direction ) {
-		var point = ClosestOnSegment( a, b, position, direction );
-		var offset = point - position;
-		var perpendicular = offset - direction * Vector3.Dot( offset, direction );
-		if ( perpendicular.Length > width ) perpendicular = perpendicular.Normal * width;
-		point -= perpendicular;
+		if ( !AimAssist.PillPoint( a, b, width, position, direction, out var point, out var distance, out var angle ) ) return;
 
-		var to = point - position;
-		var distance = to.Length;
-		if ( distance <= 0 ) return;
-		var angle = MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, direction ), -1, 1 ) ).RadianToDegree();
-
-		var autoaim = Atten( distance, parameters.AutoaimRange ) * Atten( angle, parameters.AutoaimAngle );
-		var magnetism = Atten( distance, parameters.MagnetismRange ) * Atten( angle, parameters.MagnetismAngle );
+		var autoaim = AimAssist.Atten( distance, parameters.AutoaimRange ) * AimAssist.Atten( angle, parameters.AutoaimAngle );
+		var magnetism = AimAssist.Atten( distance, parameters.MagnetismRange ) * AimAssist.Atten( angle, parameters.MagnetismAngle );
 		if ( autoaim > 0 || magnetism > 0 )
 			_targets.Add( new Target( unit, point, distance, angle, autoaim, magnetism ) );
 	}
@@ -102,12 +93,7 @@ public static class AutoAim {
 		if ( !GetParameters( weapon, zoomLevel, out var parameters ) ) return null;
 		if ( !Search( shooter, parameters, origin, aim, rewind, false, out var target ) || target.AutoaimLevel <= 0 ) return null;
 
-		var toTarget = (target.Point - origin).Normal;
-		var dir = Vector3.Lerp( aim, toTarget, target.AutoaimLevel ).Normal;
-		var angle = MathF.Acos( Math.Clamp( Vector3.Dot( dir, aim ), -1, 1 ) ).RadianToDegree();
-		if ( angle > parameters.DeviationAngle && angle > 0 )
-			dir = Vector3.Lerp( aim, dir, parameters.DeviationAngle / angle ).Normal;
-		deflected = dir;
+		deflected = AimAssist.Deflect( origin, aim, target.Point, target.AutoaimLevel, parameters.DeviationAngle );
 		return target.Unit;
 	}
 
@@ -122,25 +108,4 @@ public static class AutoAim {
 	// 0 without a target; applies to keyboard and mouse too.
 	public static float AutoaimLevel( Halo2Unit shooter, WeaponTag weapon, int zoomLevel, Vector3 origin, Vector3 aim ) =>
 		GetParameters( weapon, zoomLevel, out var parameters ) && Search( shooter, parameters, origin, aim, out var target ) ? target.AutoaimLevel : 0;
-
-	// 1 up to half the maximum, then linear down to 0 at the maximum.
-	static float Atten( float value, float max ) {
-		if ( max <= 0 ) return 0;
-		if ( value <= max * 0.5f ) return 1;
-		return Math.Clamp( 1 - (value - max * 0.5f) / (max * 0.5f), 0, 1 );
-	}
-
-	// The point on segment ab closest to the ray.
-	static Vector3 ClosestOnSegment( Vector3 a, Vector3 b, Vector3 origin, Vector3 dir ) {
-		var u = b - a;
-		var w = a - origin;
-		var aa = Vector3.Dot( u, u );
-		var bb = Vector3.Dot( u, dir );
-		var cc = Vector3.Dot( dir, dir );
-		var dd = Vector3.Dot( u, w );
-		var ee = Vector3.Dot( dir, w );
-		var denom = aa * cc - bb * bb;
-		var s = denom > 1e-6f ? Math.Clamp( (bb * ee - cc * dd) / denom, 0, 1 ) : 0;
-		return a + u * s;
-	}
 }
