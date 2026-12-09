@@ -2,22 +2,29 @@ using System;
 
 namespace HaloWeapons;
 
-// Halo 2's zoom as halo2sbox's camera eases it: the field of view angle in Halo's 4:3 terms divided by the magnification, reached over 0.18 s on Halo's minimum jerk curve.
+// Halo 2's zoom: the field of view angle divided by the magnification, eased there over 0.18 s by the observer's quintic each frame, then rendered at 0.785 of its 4:3 vertical angle.
 public sealed partial class Halo2Weapon {
 	const float ZoomTransitionTime = 0.18f;
 
-	// Halo's field of view acceleration limit, 100000 rad/s², past which the transition snaps.
+	// The observer's field of view acceleration limit, 100000 rad/s², past which the transition snaps.
 	const float ZoomMaximumAcceleration = 100000f * 180f / MathF.PI;
 
-	// The eased field of view in Halo's 4:3 terms: value, target, velocity, acceleration and time remaining.
+	// MCC renders the vertical field of view at 0.785 of the 4:3 one.
+	const float RenderVerticalScale = 0.785f;
+
+	// The eased field of view angle in Halo's terms: value, target, velocity, acceleration and time remaining.
 	float _fov, _fovTarget = -1, _fovVelocity, _fovAcceleration, _fovTimer;
 	float _fovSteppedAt = -1;
 
-	// Halo's 4:3 horizontal field of view for a vertical one: 2 atan(tan(v / 2) / (0.75 x 0.85)).
+	// Halo's field of view angle that renders at this vertical field of view.
 	static float HaloFovFromVertical( float vertical ) =>
-		2 * MathF.Atan( MathF.Tan( vertical.DegreeToRadian() * 0.5f ) / (0.75f * 0.85f) ).RadianToDegree();
+		2 * MathF.Atan( MathF.Tan( vertical.DegreeToRadian() * 0.5f / RenderVerticalScale ) / 0.75f ).RadianToDegree();
 
-	// The camera's vertical field of view with the eased zoom; the tangent ratio of Halo's angles keeps every level's magnification exact.
+	// The vertical field of view MCC renders for Halo's field of view angle.
+	static float VerticalFromHaloFov( float fov ) =>
+		RenderVerticalScale * 2 * MathF.Atan( 0.75f * MathF.Tan( fov.DegreeToRadian() * 0.5f ) ).RadianToDegree();
+
+	// The camera's vertical field of view with the eased zoom.
 	float ZoomedVerticalFov( float baseVertical, float magnification ) {
 		var baseFov = HaloFovFromVertical( baseVertical );
 		var target = baseFov;
@@ -42,11 +49,10 @@ public sealed partial class Halo2Weapon {
 			PassZoomTime( Time.Delta );
 		}
 
-		var ratio = MathF.Tan( _fov.DegreeToRadian() * 0.5f ) / MathF.Tan( baseFov.DegreeToRadian() * 0.5f );
-		return 2 * MathF.Atan( MathF.Tan( baseVertical.DegreeToRadian() * 0.5f ) * ratio ).RadianToDegree();
+		return _fov == baseFov ? baseVertical : VerticalFromHaloFov( _fov );
 	}
 
-	// Halo's observer easing: a quintic from the current state to the target at rest, stepped each frame; from rest it's the minimum jerk curve.
+	// Halo's observer easing: a quintic from the current state to the target at rest, refitted each frame; from rest it's the minimum jerk curve.
 	void PassZoomTime( float dt ) {
 		if ( dt <= 0 ) return;
 
@@ -72,10 +78,11 @@ public sealed partial class Halo2Weapon {
 				_fovTimer = r;
 				return;
 			}
+			// Past the limit Halo keeps that acceleration and snaps.
 		}
+		else _fovAcceleration = 0;
 
-		// Done or out of bounds: snap onto the target.
-		_fovAcceleration = 0;
+		// Done or out of bounds: snap onto the target; Halo's velocity runs against the remaining time, so the snap's is -displacement / dt.
 		_fovVelocity = -displacement / dt;
 		_fov = _fovTarget;
 		_fovTimer = 0;
