@@ -195,9 +195,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 			_cameraControl = control;
 		}
 
-		var magnification = Magnification;
-		if ( magnification > 1 )
-			view.FieldOfView = 2 * MathF.Atan( MathF.Tan( view.FieldOfView.DegreeToRadian() / 2 ) / magnification ).RadianToDegree();
+		view.FieldOfView = ZoomedVerticalFov( view.FieldOfView, Magnification );
 	}
 
 	public override void OnCameraMove( PlayerController player, ref Angles angles ) {
