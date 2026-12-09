@@ -353,7 +353,11 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 	/// </summary>
 	internal byte[] ReadMap( string mapPath, long offset, int length ) => _mapFiles.Get( mapPath, path => new RawFile( path ) ).Read( offset, length );
 
-	protected override void ShutdownGame() => HaloEffectLibrary.Clear();
+	protected override void ShutdownGame()
+	{
+		HaloEffectLibrary.Clear();
+		ScenarioSceneLoader.ForgetModels();
+	}
 
 	protected override void CloseFiles()
 	{

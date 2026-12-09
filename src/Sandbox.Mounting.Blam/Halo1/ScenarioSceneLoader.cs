@@ -8,11 +8,8 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// Builds a scene for a Halo CE map: every structure BSP as a static model with collision, the
 /// sky, the objects placed in the level, and a spawn point at each player starting location.
 /// </summary>
-sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
+sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>( mapPath, MccMaps.Halo1 )
 {
-	// See HaloCeLoader.
-	new HaloCeMount Host => HaloCeMount.Current;
-
 	/// <summary>
 	/// Object kinds that are solid. Weapons and equipment lying around shouldn't trip you up.
 	/// </summary>
@@ -23,9 +20,6 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	/// Scenery, bipeds, vehicles and weapons cast unless their object tag says not to.
 	/// </summary>
 	static readonly HashSet<string> ShadowlessObjects = ["machine", "control", "light fixture", "equipment", "sound scenery"];
-
-	// Models built in code only exist while something holds on to them.
-	readonly List<Model> _models = new();
 
 	/// <summary>
 	/// The attachments (by index) of placed objects that ride on the object (see <see cref="MovingAttachments"/>),
@@ -90,7 +84,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			yield return steps.Current;
 		}
 
-		Host.Logger.Info( $"{System.IO.Path.GetFileNameWithoutExtension( mapPath )} scene built in {total:0} ms over {slices} slices: {string.Join( ", ", laps.Select( l => $"{l.Key} {l.Value:0}" ) )} (object models {_objectModelMilliseconds})" );
+		Host.Logger.Info( $"{System.IO.Path.GetFileNameWithoutExtension( MapPath )} scene built in {total:0} ms over {slices} slices: {string.Join( ", ", laps.Select( l => $"{l.Key} {l.Value:0}" ) )} (object models {_objectModelMilliseconds})" );
 	}
 
 	protected override void BuildScene()
@@ -107,7 +101,13 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	IEnumerator<float> Steps( BuildSlice slice )
 	{
 		slice.Part = "tags";
-		var cache = Host.GetCache( mapPath );
+		KeepModels();
+		_movingAttachments.Clear();
+		_carriedFlares.Clear();
+		_tintedFlares.Clear();
+		_permutationCollision.Clear();
+		_collisionTags.Clear();
+		var cache = Host.GetCache( MapPath );
 		var scenario = new ScenarioTag( cache, cache.Scenario );
 		var solo = cache.ScenarioType == ScenarioType.Singleplayer;
 		var bsps = LevelBsps( cache, scenario );
@@ -160,14 +160,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 		var visibility = Task.Run( () => BuildVisibility( cache, bsps, drawings ) );
 		while ( slice.Stepped && !visibility.IsCompleted )
 			yield return BspModelShare;
-		try
-		{
-			SourceVisibility.AddMarker( visibility.GetAwaiter().GetResult() );
-		}
-		catch ( Exception e )
-		{
-			Host.Logger.Warning( e, $"{cache.Name}: no Source visibility: {e.Message}" );
-		}
+		AddVisibility( visibility, cache.Name );
 
 		// The placed objects' models, so placing them finds each loaded.
 		slice.Part = "object models";
@@ -210,7 +203,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 
 		// Planar fog volumes; each BSP hands them its water and gets them for its glass and water.
 		slice.Part = "fog, water";
-		var fogVolumes = PlanarFog.Build( Host, cache, scenario, _models );
+		var fogVolumes = PlanarFog.Build( Host, cache, scenario, Models );
 		WaterVolumes.Build( Host, cache, scenario );
 		var detailObjectCollections = DetailObjectCollectionTag.ReadPalette( cache, cache.Scenario );
 		var built = BspModelShare + ObjectModelShare + LightingShare;
@@ -237,7 +230,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			if ( bspModels.GetValueOrDefault( name ) is not { } parts )
 				continue;
 
-			_models.Add( parts.Collision );
+			Models.Add( parts.Collision );
 			fogVolumes.ApplyTo( null, reference, bsp );
 
 			var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
@@ -246,7 +239,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			collider.Model = parts.Collision;
 			collider.Static = true;
 			if ( parts.OpenCollision is not null )
-				_models.Add( parts.OpenCollision );
+				Models.Add( parts.OpenCollision );
 			AcousticCollision.Add( go, parts.OpenCollision );
 
 			// The level's own shadows are baked into its lightmaps; only objects cast into the sun's
@@ -254,7 +247,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			for ( var m = 0; m < parts.Materials.Count; m++ )
 			{
 				var model = parts.Materials[m];
-				_models.Add( model );
+				Models.Add( model );
 				fogVolumes.ApplyTo( model, reference, null );
 				var bspRenderer = new GameObject( go, true, $"{go.Name} surfaces {m}" ).AddComponent<ModelRenderer>();
 				bspRenderer.Model = model;
@@ -264,7 +257,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 
 			foreach ( var (separate, mirrorPlane, breakable) in separateModels[name] )
 			{
-				_models.Add( separate );
+				Models.Add( separate );
 				fogVolumes.ApplyTo( separate, reference, null );
 				var renderer = new GameObject( true, $"{System.IO.Path.GetFileName( name )} {System.IO.Path.GetFileNameWithoutExtension( separate.Name )}" ).AddComponent<ModelRenderer>();
 				renderer.Model = separate;
@@ -283,7 +276,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 
 			foreach ( var (breakableCollision, breakable) in StructureBspModel.BuildBreakableCollision( $"haloce/{name}.vmdl", bsp ) )
 			{
-				_models.Add( breakableCollision );
+				Models.Add( breakableCollision );
 				var collisionObject = new GameObject( true, $"{System.IO.Path.GetFileName( name )} breakable {breakable}" );
 				var breakableCollider = collisionObject.AddComponent<ModelCollider>();
 				breakableCollider.Model = breakableCollision;
@@ -330,7 +323,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			var decals = DecalModel.Build( Host, $"haloce/{cache.Name}/decals.vmdl", cache, scenario.Decals, new SurfaceFinder( bspTags ), drawings );
 			for ( var d = 0; d < decals.Count; d++ )
 			{
-				_models.Add( decals[d] );
+				Models.Add( decals[d] );
 				var decalRenderer = new GameObject( true, $"decals {d}" ).AddComponent<ModelRenderer>();
 				decalRenderer.Model = decals[d];
 				decalRenderer.RenderType = ModelRenderer.ShadowRenderType.Off;
@@ -351,7 +344,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 		mapMarker.Tags.Add( $"{MovingObjectLights.MapTag}_{cache.Name.ToLowerInvariant()}" );
 
 		slice.Part = "permutations";
-		_objectGlass = new ObjectGlass( Host, _models );
+		_objectGlass = new ObjectGlass( Host, Models );
 		_permutations = null;
 		if ( solo && scenario.StructureBsps.Count > 0 )
 		{
@@ -383,7 +376,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 
 		// Lights, lens flares, weather and ambient particle effects.
 		slice.Part = "level effects";
-		_models.AddRange( LevelEffects.Build( Host, cache, scenario, _movingAttachments, _carriedFlares ) );
+		Models.AddRange( LevelEffects.Build( Host, cache, scenario, _movingAttachments, _carriedFlares ) );
 		yield return built + EffectShare / 3;
 
 		// Multiplayer markers. Making teleporters teleport, flags capturable and so on is up to the
@@ -438,25 +431,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			}
 		}
 
-		foreach ( var start in scenario.PlayerStartingLocations )
-		{
-			var go = new GameObject( true, "player start" );
-			go.WorldPosition = (Vector3)start.Position * HaloCeMount.WorldScale;
-			go.WorldRotation = Rotation.FromYaw( start.Facing.RadianToDegree() );
-			go.AddComponent<SpawnPoint>();
-		}
-
-		// s&box renders map thumbnails (mount_generatethumbs) from the object tagged map_preview,
-		// else from a spawn point, which is at floor level. Look out from the first player start
-		// at the Master Chief's eye height instead (see HaloCeMount.WorldScale).
+		LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
 		if ( scenario.PlayerStartingLocations.Count > 0 )
-		{
-			var start = scenario.PlayerStartingLocations[0];
-			var go = new GameObject( true, "map preview" );
-			go.WorldPosition = (Vector3)start.Position * HaloCeMount.WorldScale + Vector3.Up * 64;
-			go.WorldRotation = Rotation.From( 10, start.Facing.RadianToDegree(), 0 );
-			go.Tags.Add( "map_preview" );
-		}
+			LevelStarts.AddMapPreview( scenario.PlayerStartingLocations[0].Position, scenario.PlayerStartingLocations[0].Facing );
 		yield return built + EffectShare * 2 / 3;
 
 		// Ambient sound: sound scenery loops and the BSP clusters' background sounds.
@@ -493,12 +470,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	// The level's visibility map, all BSPs in one, built once per version of the map file.
 	string BuildVisibility( CacheFile cache, List<(string Name, StructureBspReference Reference, StructureBspTag Bsp)> bsps, List<BspDrawing> drawings )
 	{
-		var file = new FileInfo( cache.FilePath );
-		var identity = $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{string.Join( ',', bsps.Select( b => b.Reference.Index ) )}";
-		var name = $"{Host.Ident}_{cache.Name.ToLowerInvariant()}";
 		var data = drawings.Select( d => d.View.Data ).ToList();
-
-		return SourceVisibility.Package( name, identity, () => (global::Blam.Halo1.WorldVisibility.Build( data, HaloCeMount.WorldScale, out var stats ), stats), Host.Logger );
+		return PackageVisibility( $"{Host.Ident}_{cache.Name.ToLowerInvariant()}", bsps.Select( b => b.Reference.Index ),
+			() => (global::Blam.Halo1.WorldVisibility.Build( data, HaloCeMount.WorldScale, out var stats ), stats) );
 	}
 
 	static bool IsLit( StructureBspTag bsp ) => bsp.Lightmaps.Any( l => l.BitmapIndex >= 0 );
@@ -552,7 +526,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 		for ( var m = 0; m < models.Count; m++ )
 		{
 			var model = models[m];
-			_models.Add( model );
+			Models.Add( model );
 
 			var renderer = new GameObject( true, $"{System.IO.Path.GetFileName( bspName )} detail objects {m}" ).AddComponent<ModelRenderer>();
 			renderer.Model = model;
@@ -578,31 +552,6 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 	/// when it breaks (with the BSP's own tag beside it).
 	/// </summary>
 	static string BreakableTag( int breakable ) => $"breakable_{breakable}";
-
-	public override string Title => MccMaps.Halo1.Title( mapPath );
-
-	// The map's thumbnail: MCC's own picture of it, else the one s&box's mount_generatethumbs haloce rendered (written to mounts/blam/Mounts/haloce/thumbs/, which s&box itself only reads once compiled).
-	protected override Texture GetThumbnail()
-	{
-		if ( MccMaps.Halo1.Picture( mapPath ) is { } picture )
-			return picture;
-
-		// s&box's working directory is its install folder.
-		var path = System.IO.Path.Combine( Environment.CurrentDirectory, "mounts", "blam", "Mounts", base.Host.Ident, "thumbs", $"{RelativePath}.png" );
-		if ( !File.Exists( path ) )
-			return null;
-
-		try
-		{
-			using var bitmap = Bitmap.CreateFromBytes( File.ReadAllBytes( path ) );
-			return bitmap?.ToTexture();
-		}
-		catch ( Exception e )
-		{
-			Log.Warning( e, $"Couldn't load the thumbnail {path}: {e.Message}" );
-			return null;
-		}
-	}
 
 	static string NetgameFlagTag( NetgameFlagType type ) => type switch
 	{
@@ -815,7 +764,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 		model = LensFlares.ForLight( Host, $"haloce/{cache.Name}/lens_flares/{HaloCeMount.ResourcePath( light.Path )}_{color}.vmdl", cache, light, tint );
 		_tintedFlares[(light.Id, tint)] = model;
 		if ( model is not null )
-			_models.Add( model );
+			Models.Add( model );
 		return model;
 	}
 
@@ -939,7 +888,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : SceneLoader<BaseGameMount>
 			built = GbxModelBuilder.BuildCollision( $"haloce/{cache.Name}/collision/{HaloCeMount.ResourcePath( modelTag.Path )}_{key.Item3}.vmdl", cache, new GbxModelTag( cache, modelTag ), collision, permutations );
 			_permutationCollision[key] = built;
 			if ( built is not null )
-				_models.Add( built );
+				Models.Add( built );
 			return built;
 		}
 		catch ( Exception e )

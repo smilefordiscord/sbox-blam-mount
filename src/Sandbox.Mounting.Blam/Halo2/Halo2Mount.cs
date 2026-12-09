@@ -271,7 +271,11 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 	internal CacheFile GetCache( string mapPath ) => _caches.Get( mapPath, path =>
 		CacheFile.Open( path, string.Equals( path, _sharedPath, StringComparison.OrdinalIgnoreCase ) ? null : GetCache( _sharedPath ) ) );
 
-	protected override void ShutdownGame() => Halo2ParticleLibrary.Clear();
+	protected override void ShutdownGame()
+	{
+		Halo2ParticleLibrary.Clear();
+		ScenarioSceneLoader.ForgetModels();
+	}
 
 	protected override void CloseFiles()
 	{

@@ -91,7 +91,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		Halo3Sounds.Shutdown();
 		Halo3Materials.Clear();
 		Halo3Effects.Shutdown(); // h3-effects
-		ScenarioSceneLoader.Clear();
+		ScenarioSceneLoader.ForgetModels();
 	}
 
 	protected override void CloseFiles()
