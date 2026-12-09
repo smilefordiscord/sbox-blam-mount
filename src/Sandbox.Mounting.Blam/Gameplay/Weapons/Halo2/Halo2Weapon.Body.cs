@@ -8,49 +8,20 @@ namespace HaloWeapons;
 // (HaloBodyPose over halo2sbox's SpartanAnimation), the weapon on Halo 2's "right_hand" marker. Every machine runs it; the owner's reloads,
 // melees, throws, readies and overheats are broadcast, and shots play their fire overlay where every machine fires them.
 public sealed partial class Halo2Weapon {
-	// Halo 2's Spartan runs at about 2.25 world units a second; the throttle is the holder's speed over that.
-	const float RunSpeed = 2.25f * HaloUnits.WorldScale;
+	SpartanAnimation BodyAnimation => Body?.Halo2Animation;
 
-	HaloBodyPose _body;
-	bool _bodyTried;
-	SkinnedModelRenderer _bodyPosed;
+	protected override HaloBodyPose CreateBody() => HaloBodyPose.CreateHalo2();
 
-	SpartanAnimation BodyAnimation => _body?.Halo2Animation;
+	// Without the Spartan the weapon still follows Sandbox's hold bone.
+	protected override bool HoldsWithoutBody => true;
 
-	void PoseBody() {
-		var owner = Owner;
-		var controller = owner?.Controller;
-		var renderer = controller?.Renderer;
-		if ( renderer is null || IsDropped || owner.IsSeated || !Active ) {
-			ReleaseBody();
-			return;
-		}
-
-		if ( !_bodyTried ) {
-			_bodyTried = true;
-			_body = HaloBodyPose.CreateHalo2();
-		}
-		if ( _body is null ) {
-			PlaceOnHoldBone( renderer );
-			return;
-		}
-		if ( renderer != _bodyPosed ) ReleaseBody();
-
-		// Halo 2 aims and moves relative to the body, which Sandbox turns after the view.
-		var root = renderer.WorldTransform;
-		var eyes = controller.EyeAngles;
-		var yaw = ((eyes.yaw - root.Rotation.Yaw()) % 360 + 540) % 360 - 180;
-		var local = root.Rotation.Inverse * controller.Velocity;
-		var throttle = new Vector2( local.x, local.y ) / RunSpeed;
-		if ( throttle.Length > 1 ) throttle = throttle.Normal;
-		var input = new SpartanAnimation.Input( throttle, new Angles( eyes.pitch, yaw, 0 ), local / HaloUnits.WorldScale, !controller.IsOnGround,
+	protected override bool ApplyBody( SkinnedModelRenderer renderer, Transform root, PlayerController controller, Vector2 throttle, float yaw, Vector3 local ) {
+		var input = new SpartanAnimation.Input( throttle, new Angles( controller.EyeAngles.pitch, yaw, 0 ), local / HaloUnits.WorldScale, !controller.IsOnGround,
 			controller.IsDucking, Tag, HandOverheated( Hand.Right ), null, false );
+		return Body.Apply( renderer, root, input );
+	}
 
-		if ( !_body.Apply( renderer, root, input ) ) {
-			PlaceOnHoldBone( renderer );
-			return;
-		}
-		_bodyPosed = renderer;
+	protected override void PlaceOnHand( SkinnedModelRenderer renderer ) {
 		if ( HeldPlacement() is { } placed ) WorldModel.WorldTransform = placed;
 		else PlaceOnHoldBone( renderer );
 	}
@@ -61,24 +32,11 @@ public sealed partial class Halo2Weapon {
 		if ( !WorldModel.IsValid() || WorldModel.GetComponent<ModelRenderer>()?.Model is not { } weapon ) return null;
 		var biped = HaloDataStore.SpartanBiped;
 		var hand = string.IsNullOrEmpty( biped?.RightHandNode ) ? "right_hand" : biped.RightHandNode;
-		if ( _body.HandMarker( hand ) is not { } posed ) return null;
+		if ( Body.HandMarker( hand ) is not { } posed ) return null;
 		var preferred = biped?.PreferredGunNode;
 		var by = string.IsNullOrEmpty( preferred ) ? null : weapon.Attachments?.Get( preferred );
 		if ( by is null && !string.IsNullOrEmpty( Tag?.HandleNode ) ) by = weapon.Attachments?.Get( Tag.HandleNode );
 		return by is null ? posed.WithScale( 1 ) : posed.WithScale( 1 ).ToWorld( by.WorldTransform.ToLocal( global::Transform.Zero ) );
-	}
-
-	// A model the pose can't take holds the weapon on Sandbox's hold bone.
-	void PlaceOnHoldBone( SkinnedModelRenderer renderer ) {
-		if ( WorldModel.IsValid() && renderer.TryGetBoneTransform( HoldBone, out var hold ) )
-			WorldModel.WorldTransform = hold.ToWorld( new Transform( HoldOffset, HoldAngles.ToRotation() ) ).WithScale( 1 );
-	}
-
-	// Hands the body back to Sandbox's own animation.
-	void ReleaseBody() {
-		if ( _bodyPosed.IsValid() ) _bodyPosed.ClearPhysicsBones();
-		_bodyPosed = null;
-		BodyAnimation?.Reset();
 	}
 
 	// The body's weapon actions, as halo2sbox's SpartanBody plays them.

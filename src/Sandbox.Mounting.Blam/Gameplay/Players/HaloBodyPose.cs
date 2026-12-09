@@ -2,6 +2,7 @@ using System;
 using Halo;
 using Halo.Combat;
 using Halo.Data;
+using HaloShared;
 
 namespace HaloWeapons;
 
@@ -190,7 +191,7 @@ public sealed class HaloBodyPose {
 		_posed = null;
 		if ( _halo2 is null || RigFor( renderer, true ) is not { } rig ) return false;
 
-		for ( var i = 0; i < Halo2.Combat.HaloTick.Advanced; i++ ) _halo2.Tick( input );
+		for ( var i = 0; i < HaloTick.Advanced; i++ ) _halo2.Tick( input );
 		_halo2.Draw();
 		var drawn = _halo2.DrawnWorld;
 		if ( drawn.Length != _haloRest.Length ) return false;

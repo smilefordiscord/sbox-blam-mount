@@ -1,13 +1,14 @@
 using System;
 using System.Buffers.Binary;
+using HaloShared;
 
 namespace Halo.Combat;
 
 
 // The command bits for everything a Spartan does besides moving.
 public static class CombatButtons {
-	public const ushort Fire = 1, Zoom = 2, Melee = 4, Grenade = 8, Reload = 16, Switch = 32, SwitchGrenade = 64,
-		Use = 128, Flashlight = 256, SecondaryFire = 512;
+	public const ushort Fire = HaloButtons.Fire, Zoom = HaloButtons.Zoom, Melee = HaloButtons.Melee, Grenade = HaloButtons.Grenade, Reload = HaloButtons.Reload,
+		Switch = HaloButtons.Switch, SwitchGrenade = HaloButtons.SwitchGrenade, Use = HaloButtons.Use, Flashlight = 256, SecondaryFire = 512;
 
 	public const ushort All = 1023;
 }

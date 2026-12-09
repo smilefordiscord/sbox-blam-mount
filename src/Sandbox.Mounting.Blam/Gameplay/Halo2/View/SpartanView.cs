@@ -1,5 +1,6 @@
 using System;
 using Halo2.Data;
+using HaloShared;
 
 namespace Halo2.Combat;
 
@@ -75,7 +76,7 @@ public sealed partial class SpartanView {
 
 	// Each frame at the camera as Sandbox placed it (visible is false in third person): the view models, then their spread and overlays.
 	public void Place( Transform camera, bool visible ) {
-		using var perf = Halo2.Combat.HaloPerf.Measure( "View.Update" );
+		using var perf = HaloPerf.Measure( "View.Update" );
 		_weaponTicking = false;
 		_localRight = _localLeft = default;
 		if ( !Spartan.IsAlive ) {

@@ -1,5 +1,6 @@
 using Halo2.Combat;
 using System;
+using HaloShared;
 
 namespace Halo2.Data;
 
@@ -223,15 +224,7 @@ public sealed class BarrelTag {
 	}
 }
 
-public sealed class FiringEffectTag {
-	public int ShotCountLowerBound { get; set; }
-	public int ShotCountUpperBound { get; set; }
-	public string FiringEffect { get; set; }
-	// The dry fire click, which some weapons play as a sound tag rather than an effect.
-	public string EmptyEffect { get; set; }
-	// Applied to the firer for camera shake and rumble only, no damage.
-	public string FiringDamage { get; set; }
-}
+public sealed class FiringEffectTag : FiringEffectEntry { }
 
 // An object function: an engine input mapped through a function, then scaled and gated by others.
 public sealed class ObjectFunctionTag {

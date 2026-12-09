@@ -31,13 +31,33 @@
     <ProjectReference Include="..\..\tools\GameplayCodeGen\GameplayCodeGen.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
-  <Target Name="GameplayCodeGen" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+  <!-- What the code generator reads: the sources, the references, the build's symbols and the tool itself. The list file changes when a source is added or removed or the symbols change, so a deleted source's processed copy goes too. -->
+  <Target Name="GameplayCodeGenInputs" DependsOnTargets="ResolveAssemblyReferences" Condition="'$(DesignTimeBuild)' != 'true'">
     <PropertyGroup>
-      <GameplayCodeGenTool>$(MSBuildThisFileDirectory)..\..\tools\GameplayCodeGen\bin\$(Configuration)\GameplayCodeGen.dll</GameplayCodeGenTool>
+      <GameplayCodeGenToolDir>$(MSBuildThisFileDirectory)..\..\tools\GameplayCodeGen\bin\$(Configuration)\</GameplayCodeGenToolDir>
       <GameplayCodeGenReferences>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)gameplay.codegen.rsp</GameplayCodeGenReferences>
+      <GameplayCodeGenList>$(MSBuildProjectDirectory)\Gameplay\obj\codegen.inputs</GameplayCodeGenList>
+      <GameplayCodeGenStamp>$(MSBuildProjectDirectory)\Gameplay\obj\codegen.stamp</GameplayCodeGenStamp>
+      <!-- Generator diagnostic ids that are known noise for the mount, e.g. SB2000;SB0002. None so far. -->
+      <GameplayCodeGenNoWarn></GameplayCodeGenNoWarn>
     </PropertyGroup>
+    <ItemGroup>
+      <GameplayCodeGenSource Include="Gameplay\**\*.cs" Exclude="Gameplay\obj\**" />
+      <GameplayCodeGenTool Include="$(GameplayCodeGenToolDir)GameplayCodeGen.dll;$(GameplayCodeGenToolDir)Sandbox.Generator.dll" />
+    </ItemGroup>
     <WriteLinesToFile File="$(GameplayCodeGenReferences)" Lines="@(ReferencePath)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <Exec Command="dotnet &quot;$(GameplayCodeGenTool)&quot; Gameplay &quot;-define:$(DefineConstants)&quot; @&quot;$(GameplayCodeGenReferences)&quot; Assembly.cs" WorkingDirectory="$(MSBuildProjectDirectory)" StandardOutputImportance="low" />
+    <WriteLinesToFile File="$(GameplayCodeGenList)" Lines="$(DefineConstants);$(GameplayCodeGenNoWarn);@(GameplayCodeGenSource)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- Skipped when nothing it reads changed since the last run; the tool rewrites only the processed copies that change, so the compiler's own check still sees them as up to date. -->
+  <Target Name="GameplayCodeGenRun" DependsOnTargets="GameplayCodeGenInputs" Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="@(GameplayCodeGenSource);Assembly.cs;$(GameplayCodeGenReferences);$(GameplayCodeGenList);@(ReferencePath);@(GameplayCodeGenTool)"
+          Outputs="$(GameplayCodeGenStamp)">
+    <Exec Command="dotnet &quot;$(GameplayCodeGenToolDir)GameplayCodeGen.dll&quot; Gameplay &quot;-define:$(DefineConstants)&quot; &quot;-nowarn:$(GameplayCodeGenNoWarn)&quot; @&quot;$(GameplayCodeGenReferences)&quot; Assembly.cs" WorkingDirectory="$(MSBuildProjectDirectory)" StandardOutputImportance="low" />
+    <Touch Files="$(GameplayCodeGenStamp)" AlwaysCreate="true" />
+  </Target>
+
+  <Target Name="GameplayCodeGen" BeforeTargets="CoreCompile" DependsOnTargets="GameplayCodeGenRun" Condition="'$(DesignTimeBuild)' != 'true'">
     <ItemGroup>
       <Compile Remove="Gameplay\**\*.cs" />
       <Compile Include="Gameplay\obj\.generated\**\*.cs" />
@@ -103,7 +123,7 @@
     <ItemGroup>
       <BuiltMountAsset Include="$(MountAssetsDir)\**\*" />
     </ItemGroup>
-    <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(SboxDir)\mounts\blam\Assets\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(SboxDir)\mounts\blam\Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFiles="$(SboxDir)\mounts\blam\blam.dll" />
     <Copy SourceFiles="ThirdPartyNotices.txt" DestinationFolder="$(SboxDir)\mounts\blam" SkipUnchangedFiles="true" />
     <!-- s&box only searches the Assets subfolders that exist when it starts, and SourceVisibility writes each level's network visibility map here at run time. -->
