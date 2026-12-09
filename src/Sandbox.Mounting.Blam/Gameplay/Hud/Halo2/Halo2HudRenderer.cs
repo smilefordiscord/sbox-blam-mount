@@ -1,4 +1,5 @@
 using Sandbox.Rendering;
+using HaloShared;
 
 namespace Halo2.UI;
 
@@ -37,8 +38,7 @@ public sealed class Halo2HudRenderer : IDisposable {
 		Emblem = 8,
 	}
 
-	const string QuadShader = "shaders/halo2_hud.shader";
-	const string CompositeShader = "shaders/halo_hud_composite.shader";
+	static readonly HudMaterials Materials = new( "Halo 2 HUD", "shaders/halo2_hud.shader", warnOnce: false, catchErrors: false );
 
 	struct Draw {
 		public Template Template;
@@ -47,25 +47,18 @@ public sealed class Halo2HudRenderer : IDisposable {
 		public int First, Count;
 	}
 
-	static Material _quad, _composite;
-	static float _loadedAt = float.MinValue;
-
 	readonly List<Draw> _draws = new();
 	Vertex[] _vertices = new Vertex[256];
 	int _vertexCount;
 
-	// Rotated so a buffer being filled isn't one the GPU may still read; attributes likewise.
-	const int BufferCount = 3;
-	readonly GpuBuffer<Vertex>[] _buffers = new GpuBuffer<Vertex>[BufferCount];
+	// The vertex buffers in turn, and attributes kept per buffer likewise.
+	readonly HudVertexRing _ring = new( "Halo 2 HUD quads" );
+	readonly List<RenderAttributes>[] _attributes = { new(), new(), new() };
 	// The shader's motion sensor blips, unused here but bound.
 	GpuBuffer<Vector4> _blips;
-	int _bufferIndex, _capacity;
-	readonly List<RenderAttributes>[] _attributes = { new(), new(), new() };
 
-	CommandList _commands;
-	CameraComponent _camera;
+	readonly HudLayer _layer = new( "Halo 2 HUD" );
 	Vector2 _screen;
-	bool _recorded;
 
 	public void Begin( Vector2 screen ) {
 		_screen = screen;
@@ -89,7 +82,7 @@ public sealed class Halo2HudRenderer : IDisposable {
 		if ( _vertices.Length < _vertexCount + 6 ) Array.Resize( ref _vertices, _vertices.Length * 2 );
 		var cos = MathF.Cos( rotation );
 		var sin = MathF.Sin( rotation );
-		foreach ( var corner in Corners ) {
+		foreach ( var corner in HudVertexRing.Corners ) {
 			var dx = (corner.x - 0.5f) * size.x;
 			var dy = (corner.y - 0.5f) * size.y;
 			var x = center.x + dx * cos - dy * sin;
@@ -105,30 +98,23 @@ public sealed class Halo2HudRenderer : IDisposable {
 		_draws[^1] = draw;
 	}
 
-	static readonly Vector2[] Corners = { new( 0, 0 ), new( 1, 0 ), new( 1, 1 ), new( 0, 0 ), new( 1, 1 ), new( 0, 1 ) };
-
 	// Records this frame's draws on the camera; false when the shaders aren't available.
 	public bool Submit( CameraComponent camera ) {
-		if ( camera is null || !LoadMaterials() ) {
+		if ( camera is null || !Materials.Load() ) {
 			Clear();
 			return false;
 		}
 
-		Attach( camera );
-		_commands.Reset();
-		_recorded = true;
+		var commands = _layer.Record( camera );
 		if ( _vertexCount == 0 || _screen.x <= 0 || _screen.y <= 0 ) return true;
 
-		_bufferIndex = (_bufferIndex + 1) % BufferCount;
-		var buffer = VertexBuffer( _vertexCount );
+		var buffer = _ring.Next( _vertexCount );
 		buffer.SetData( _vertices.AsSpan( 0, _vertexCount ), 0 );
 		_blips ??= new GpuBuffer<Vector4>( 2, GpuBuffer.UsageFlags.Structured, "Halo 2 HUD blips" );
 
-		var layer = _commands.GetRenderTarget( "Halo2HudLayer", ImageFormat.RGBA16161616F, 1, 1 );
-		_commands.Clear( layer, Color.Transparent );
-		_commands.SetRenderTarget( layer );
+		var layer = _layer.BeginLayer( "Halo2HudLayer" );
 
-		var attributes = _attributes[_bufferIndex];
+		var attributes = _attributes[_ring.Index];
 		for ( var i = 0; i < _draws.Count; i++ ) {
 			var draw = _draws[i];
 			if ( i == attributes.Count ) attributes.Add( new RenderAttributes() );
@@ -139,79 +125,21 @@ public sealed class Halo2HudRenderer : IDisposable {
 			a.Set( "Halo2HudTexture3", Texture.Transparent );
 			for ( var r = 1; r <= 8; r++ ) a.Set( ConstantNames[r], draw.Constants[r] );
 			a.Set( "Halo2HudBlips", _blips );
-			_commands.Draw( buffer, _quad, draw.First, draw.Count, a, Graphics.PrimitiveType.Triangles );
+			commands.Draw( buffer, Materials.Quad, draw.First, draw.Count, a, Graphics.PrimitiveType.Triangles );
 		}
 
-		_commands.ClearRenderTarget();
-		_commands.Attributes.GrabFrameTexture( "ColorBuffer" );
-		_commands.Attributes.Set( "HaloHudLayer", layer.ColorTexture );
-		_commands.Blit( _composite );
-		_commands.ReleaseRenderTarget( layer );
+		_layer.Composite( layer, Materials.Composite );
 		return true;
 	}
 
 	static readonly string[] ConstantNames = { null, "Halo2HudC1", "Halo2HudC2", "Halo2HudC3", "Halo2HudC4", "Halo2HudC5", "Halo2HudC6", "Halo2HudC7", "Halo2HudC8" };
 
-	GpuBuffer<Vertex> VertexBuffer( int count ) {
-		if ( count > _capacity ) {
-			_capacity = Math.Max( count, Math.Max( 256, _capacity * 2 ) );
-			for ( var i = 0; i < BufferCount; i++ ) {
-				_buffers[i]?.Dispose();
-				_buffers[i] = null;
-			}
-		}
-		return _buffers[_bufferIndex] ??= new GpuBuffer<Vertex>( _capacity, GpuBuffer.UsageFlags.Vertex, "Halo 2 HUD quads" );
-	}
-
-	static bool LoadMaterials() {
-		if ( _quad is not null && _composite is not null ) return true;
-		// The shaders may still be compiling, so a failed load retries every 10 seconds.
-		if ( RealTime.Now - _loadedAt < 10 ) return false;
-		_loadedAt = RealTime.Now;
-
-		_quad ??= Load( QuadShader );
-		_composite ??= Load( CompositeShader );
-		if ( _quad is not null && _composite is not null ) return true;
-
-		Log.Warning( $"Halo 2 HUD: {(_quad is null ? QuadShader : CompositeShader)} isn't available; the HUD can't draw." );
-		return false;
-	}
-
-	static Material Load( string path ) {
-		var shader = Shader.Load( path );
-		if ( shader is null || !shader.IsValid || shader.IsError ) return null;
-		var material = Material.FromShader( shader );
-		return material is not null && material.IsValid && !material.IsError ? material : null;
-	}
-
-	public void Clear() {
-		if ( !_recorded ) return;
-		_commands?.Reset();
-		_recorded = false;
-	}
-
-	void Attach( CameraComponent camera ) {
-		_commands ??= new CommandList( "Halo 2 HUD" );
-		if ( _camera == camera ) return;
-		Detach();
-		_camera = camera;
-		// After post processing, as the CE HUD.
-		_camera.AddCommandList( _commands, Stage.AfterPostProcess, 10000 );
-	}
-
-	void Detach() {
-		if ( _camera.IsValid() && _commands is not null )
-			_camera.RemoveCommandList( _commands );
-		_camera = null;
-	}
+	public void Clear() => _layer.Clear();
 
 	public void Dispose() {
 		Clear();
-		Detach();
-		for ( var i = 0; i < BufferCount; i++ ) {
-			_buffers[i]?.Dispose();
-			_buffers[i] = null;
-		}
+		_layer.Detach();
+		_ring.Dispose();
 		_blips?.Dispose();
 		_blips = null;
 	}

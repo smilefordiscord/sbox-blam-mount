@@ -10,40 +10,7 @@ namespace Halo.UI;
 // If a shader fails to load, Submit returns false and the HUD draws nothing.
 [Title( "Halo HUD Renderer" ), Icon( "layers" )]
 public sealed class HaloHudRenderer : Component {
-	const string QuadShader = "shaders/halo_hud.shader";
-	const string CompositeShader = "shaders/halo_hud_composite.shader";
-
-	static Material _quad, _composite;
-	static float _loadedAt = float.MinValue;
-	static bool _warned;
-
-	static bool LoadMaterials() {
-		if ( _quad is not null && _composite is not null ) return true;
-		if ( RealTime.Now - _loadedAt < 10 ) return false;
-		_loadedAt = RealTime.Now;
-
-		_quad ??= Load( QuadShader );
-		_composite ??= Load( CompositeShader );
-		if ( _quad is not null && _composite is not null ) return true;
-
-		if ( !_warned ) {
-			_warned = true;
-			Log.Warning( $"Halo HUD: {(_quad is null ? QuadShader : CompositeShader)} isn't available; the HUD can't draw." );
-		}
-		return false;
-	}
-
-	static Material Load( string path ) {
-		try {
-			var shader = Shader.Load( path );
-			if ( shader is null || !shader.IsValid || shader.IsError ) return null;
-			var material = Material.FromShader( shader );
-			return material is not null && material.IsValid && !material.IsError ? material : null;
-		}
-		catch ( Exception ) {
-			return null;
-		}
-	}
+	static readonly HudMaterials Materials = new( "Halo HUD", "shaders/halo_hud.shader", warnOnce: true, catchErrors: true );
 
 	// A null texture draws a solid rectangle; rotation is degrees clockwise.
 	public readonly record struct Quad( Texture Texture, Rect Rect, Color Color, bool Additive, float Rotation ) {
@@ -75,31 +42,23 @@ public sealed class HaloHudRenderer : Component {
 		public Vector4 A, B, C, D, E;
 	}
 
-	// Rotates three vertex buffers so the one being filled isn't one the GPU may still be reading.
-	const int BufferCount = 3;
-	readonly GpuBuffer<Vertex>[] _buffers = new GpuBuffer<Vertex>[BufferCount];
-	int _bufferIndex;
-	int _capacity;
+	readonly HudVertexRing _ring = new( "Halo HUD quads" );
 	Vertex[] _vertices = Array.Empty<Vertex>();
 	readonly Dictionary<Texture, RenderAttributes> _attributes = new();
 
-	CommandList _commands;
-	CameraComponent _camera;
-	bool _recorded;
+	readonly HudLayer _layer = new( "Halo HUD" );
 	float _submitted = -1;
 
 	// Draws quads in order this frame.
 	// False, drawing nothing, when the shaders aren't available.
 	public bool Submit( CameraComponent camera, IReadOnlyList<Quad> quads ) {
 		using var perf = HaloPerf.Measure( "HUD.Renderer.Submit" );
-		if ( camera is null || !LoadMaterials() ) {
+		if ( camera is null || !Materials.Load() ) {
 			Clear();
 			return false;
 		}
 
-		Attach( camera );
-		_commands.Reset();
-		_recorded = true;
+		var commands = _layer.Record( camera );
 		_submitted = Time.Now;
 		if ( quads.Count == 0 ) return true;
 
@@ -107,14 +66,13 @@ public sealed class HaloHudRenderer : Component {
 		if ( screen.x <= 0 || screen.y <= 0 ) return true;
 
 		var count = quads.Count * 6;
-		var buffer = Buffer( count );
+		var buffer = _ring.Next( count );
+		if ( _vertices.Length < _ring.Capacity ) _vertices = new Vertex[_ring.Capacity];
 		for ( var i = 0; i < quads.Count; i++ )
 			WriteQuad( i * 6, quads[i], screen );
 		buffer.SetData( _vertices.AsSpan( 0, count ), 0 );
 
-		var layer = _commands.GetRenderTarget( "HaloHudLayer", ImageFormat.RGBA16161616F, 1, 1 );
-		_commands.Clear( layer, Color.Transparent );
-		_commands.SetRenderTarget( layer );
+		var layer = _layer.BeginLayer( "HaloHudLayer" );
 
 		// One draw per run of bitmap quads sharing a texture, and one per generated quad.
 		_effectSet ^= 1;
@@ -129,7 +87,7 @@ public sealed class HaloHudRenderer : Component {
 				if ( effectCount == effects.Count ) effects.Add( new RenderAttributes() );
 				var attributes = effects[effectCount++];
 				SetEffect( attributes, texture, quad.Effect );
-				_commands.Draw( buffer, _quad, start * 6, 6, attributes, Graphics.PrimitiveType.Triangles );
+				commands.Draw( buffer, Materials.Quad, start * 6, 6, attributes, Graphics.PrimitiveType.Triangles );
 				start = end;
 				continue;
 			}
@@ -137,15 +95,11 @@ public sealed class HaloHudRenderer : Component {
 			while ( end < quads.Count && quads[end].Effect.Kind == QuadKind.Bitmap && Source( quads[end] ) == texture )
 				end++;
 
-			_commands.Draw( buffer, _quad, start * 6, (end - start) * 6, Attributes( texture ), Graphics.PrimitiveType.Triangles );
+			commands.Draw( buffer, Materials.Quad, start * 6, (end - start) * 6, Attributes( texture ), Graphics.PrimitiveType.Triangles );
 			start = end;
 		}
 
-		_commands.ClearRenderTarget();
-		_commands.Attributes.GrabFrameTexture( "ColorBuffer" );
-		_commands.Attributes.Set( "HaloHudLayer", layer.ColorTexture );
-		_commands.Blit( _composite );
-		_commands.ReleaseRenderTarget( layer );
+		_layer.Composite( layer, Materials.Composite );
 		return true;
 	}
 
@@ -185,22 +139,6 @@ public sealed class HaloHudRenderer : Component {
 		attributes.Set( "HaloHudE", effect.E );
 	}
 
-	GpuBuffer<Vertex> Buffer( int count ) {
-		if ( count > _capacity ) {
-			_capacity = Math.Max( count, Math.Max( 256, _capacity * 2 ) );
-			for ( var i = 0; i < BufferCount; i++ ) {
-				_buffers[i]?.Dispose();
-				_buffers[i] = null;
-			}
-			_vertices = new Vertex[_capacity];
-		}
-
-		_bufferIndex = (_bufferIndex + 1) % BufferCount;
-		return _buffers[_bufferIndex] ??= new GpuBuffer<Vertex>( _capacity, GpuBuffer.UsageFlags.Vertex, "Halo HUD quads" );
-	}
-
-	static readonly Vector2[] Corners = { new( 0, 0 ), new( 1, 0 ), new( 1, 1 ), new( 0, 0 ), new( 1, 1 ), new( 0, 1 ) };
-
 	// Two clip-space triangles, rotated about the rect's center.
 	void WriteQuad( int at, in Quad quad, Vector2 screen ) {
 		var rect = quad.Rect;
@@ -222,7 +160,7 @@ public sealed class HaloHudRenderer : Component {
 		}
 
 		for ( var i = 0; i < 6; i++ ) {
-			var corner = Corners[i];
+			var corner = HudVertexRing.Corners[i];
 			var dx = (corner.x - 0.5f) * rect.Width;
 			var dy = (corner.y - 0.5f) * rect.Height;
 			var x = center.x + dx * cos - dy * sin;
@@ -238,45 +176,22 @@ public sealed class HaloHudRenderer : Component {
 		}
 	}
 
-	public void Clear() {
-		if ( !_recorded ) return;
-		_commands?.Reset();
-		_recorded = false;
-	}
+	public void Clear() => _layer.Clear();
 
 	// A frame the HUD didn't submit, such as while dead, draws nothing.
 	protected override void OnPreRender() {
-		if ( _recorded && _submitted != Time.Now )
+		if ( _layer.Recorded && _submitted != Time.Now )
 			Clear();
-	}
-
-	void Attach( CameraComponent camera ) {
-		_commands ??= new CommandList( "Halo HUD" );
-		if ( _camera == camera ) return;
-
-		Detach();
-		_camera = camera;
-		// After post processing, and after the scope screen effect at -10000.
-		_camera.AddCommandList( _commands, Stage.AfterPostProcess, 10000 );
-	}
-
-	void Detach() {
-		if ( _camera.IsValid() && _commands is not null )
-			_camera.RemoveCommandList( _commands );
-		_camera = null;
 	}
 
 	protected override void OnDisabled() {
 		Clear();
-		Detach();
+		_layer.Detach();
 	}
 
 	protected override void OnDestroy() {
 		Clear();
-		Detach();
-		for ( var i = 0; i < BufferCount; i++ ) {
-			_buffers[i]?.Dispose();
-			_buffers[i] = null;
-		}
+		_layer.Detach();
+		_ring.Dispose();
 	}
 }
