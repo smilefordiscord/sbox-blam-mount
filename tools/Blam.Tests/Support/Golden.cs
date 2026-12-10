@@ -37,7 +37,7 @@ public static class Golden
 			var all = kept.Concat( lines ).Order( StringComparer.Ordinal ).ToList();
 			var text = new StringBuilder();
 			text.Append( "# Hashes of what the Blam readers decode from an installed MCC, one line per game/map and section: items, items that threw, hash.\n" );
-			text.Append( "# Regenerate with BLAM_REGENERATE_GOLDEN=1 dotnet test tests/Blam.Tests --filter Category=Mcc (see docs/testing.md). Hashes only, no game data.\n" );
+			text.Append( "# Regenerate with BLAM_REGENERATE_GOLDEN=1 dotnet test tools/Blam.Tests --filter Category=Mcc (see docs/testing.md). Hashes only, no game data.\n" );
 			foreach ( var line in all )
 				text.Append( line ).Append( '\n' );
 			Directory.CreateDirectory( Path.GetDirectoryName( FilePath ) );
