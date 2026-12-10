@@ -597,9 +597,9 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	// We can't check leaves, so it always applies; otherwise a grenade sliding down a steep face can trace through it.
 	public static readonly float SurfaceSkin = HaloUnits.ToInches( 1f / 4096f );
 
-	// Skips players, triggers, projectiles and debris; Sandbox's ragdolls are struck as Halo 2's dead bipeds block shots.
+	// Skips units (players' and NPCs' hulls, which the unit trace strikes instead), triggers, projectiles and debris; Sandbox's ragdolls are struck as Halo 2's dead bipeds block shots.
 	public SceneTraceResult WorldTrace( Vector3 start, Vector3 end ) => Scene.Trace.Ray( start, end )
-		.WithoutTags( "player", "trigger", "projectile", "debris" )
+		.WithoutTags( "player", "npc", "trigger", "projectile", "debris" )
 		.Run();
 
 	// Keeps a stuck projectile on its bone.
