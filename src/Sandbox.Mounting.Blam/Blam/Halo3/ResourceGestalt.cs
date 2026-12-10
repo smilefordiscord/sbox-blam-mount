@@ -109,7 +109,7 @@ public sealed class ResourceGestalt
 	readonly Segment[] _segments;
 	readonly string[] _sharedFiles;
 	readonly byte[] _control;
-	Dictionary<int, int[]> _sliceStarts;
+	volatile Dictionary<int, int[]> _sliceStarts;
 
 	public IReadOnlyList<ResourceEntry> Entries => _entries;
 
@@ -187,21 +187,29 @@ public sealed class ResourceGestalt
 
 	int SliceEnd( int page, int offset, int pageSize )
 	{
-		if ( _sliceStarts is null )
+		var sliceStarts = _sliceStarts;
+		if ( sliceStarts is null )
 		{
-			var starts = new Dictionary<int, SortedSet<int>>();
-			foreach ( var entry in _entries )
+			lock ( _entries )
 			{
-				if ( entry.Salt == 0xFFFF || entry.SegmentIndex < 0 || entry.SegmentIndex >= _segments.Length )
-					continue;
-				var s = _segments[entry.SegmentIndex];
-				if ( s.PrimaryPage >= 0 ) (starts.TryGetValue( s.PrimaryPage, out var a ) ? a : starts[s.PrimaryPage] = new()).Add( s.PrimaryOffset );
-				if ( s.SecondaryPage >= 0 ) (starts.TryGetValue( s.SecondaryPage, out var b ) ? b : starts[s.SecondaryPage] = new()).Add( s.SecondaryOffset );
+				sliceStarts = _sliceStarts;
+				if ( sliceStarts is null )
+				{
+					var starts = new Dictionary<int, SortedSet<int>>();
+					foreach ( var entry in _entries )
+					{
+						if ( entry.Salt == 0xFFFF || entry.SegmentIndex < 0 || entry.SegmentIndex >= _segments.Length )
+							continue;
+						var s = _segments[entry.SegmentIndex];
+						if ( s.PrimaryPage >= 0 ) (starts.TryGetValue( s.PrimaryPage, out var a ) ? a : starts[s.PrimaryPage] = new()).Add( s.PrimaryOffset );
+						if ( s.SecondaryPage >= 0 ) (starts.TryGetValue( s.SecondaryPage, out var b ) ? b : starts[s.SecondaryPage] = new()).Add( s.SecondaryOffset );
+					}
+					_sliceStarts = sliceStarts = starts.ToDictionary( kv => kv.Key, kv => kv.Value.ToArray() );
+				}
 			}
-			_sliceStarts = starts.ToDictionary( kv => kv.Key, kv => kv.Value.ToArray() );
 		}
 
-		if ( !_sliceStarts.TryGetValue( page, out var list ) )
+		if ( !sliceStarts.TryGetValue( page, out var list ) )
 			return pageSize;
 		var index = Array.BinarySearch( list, offset + 1 );
 		if ( index < 0 ) index = ~index;

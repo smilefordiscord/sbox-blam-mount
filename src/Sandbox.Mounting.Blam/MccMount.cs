@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading;
 
 namespace Sandbox.Mounting.Blam;
@@ -140,13 +141,32 @@ public abstract class MccMount : BaseGameMount
 		return EngineInternals.InnerFileSystem( files )?.ConvertPathToInternal( Zio.UPath.Root );
 	}
 
+	// The mount registered with the engine, where resource loaders live.
+	internal BaseGameMount RegisteredMount => Directory.Get( Ident ) ?? this;
+
+	// Looks up a registered loader by its full mount:// resource path.
+	internal static ResourceLoader FindLoaderByPath( string path )
+	{
+		const string prefix = "mount://";
+		if ( string.IsNullOrEmpty( path ) || !path.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) )
+			return null;
+
+		var slash = path.IndexOf( '/', prefix.Length );
+		if ( slash <= prefix.Length )
+			return null;
+
+		return Directory.Get( path[prefix.Length..slash] )?.GetByPath( path );
+	}
+
+	// Prepares and loads a mounted model off the main thread when its loader supports it.
+	internal static Task<object> LoadPreparedModelAsync( string path ) =>
+		FindLoaderByPath( path ) is IPreparedLoader { CanPrepare: true } loader ? loader.LoadPreparedAsync() : Task.FromResult<object>( null );
+
 	// Leaves only these models (resource names) in spawn menus, which list every model that isn't DeveloperOnly; the variants games use (camouflaged, first person, in parts) stay in the asset browser.
 	protected void ShowInSpawnMenus( IEnumerable<string> models )
 	{
 		var shown = models.Select( x => $"mount://{Ident}/{x.Replace( '\\', '/' ).Trim( '/' )}" ).Select( x => x.EndsWith( ".vmdl" ) ? x : $"{x}.vmdl" ).ToHashSet( StringComparer.OrdinalIgnoreCase );
-		// Resources register with the mount the engine knows, the dev loader's when this build runs under it.
-		var registered = Directory.Get( Ident ) ?? this;
-		foreach ( var model in registered.GetAll( ResourceType.Model ) )
+		foreach ( var model in RegisteredMount.GetAll( ResourceType.Model ) )
 		{
 			if ( !shown.Contains( model.Path ) )
 				model.Flags |= ResourceFlags.DeveloperOnly;
@@ -211,12 +231,147 @@ sealed class CacheFiles<T>( MccMount mount ) where T : class, IDisposable
 	}
 }
 
+// Non-generic handle for loaders that can prepare data off the main thread.
+internal interface IPreparedLoader
+{
+	bool CanPrepare { get; }
+	bool IsBuilt { get; }
+	Task<object> LoadPreparedAsync();
+	Task<object> RunPrepareOnWorker();
+	void ReleasePrepared( Task<object> pending );
+}
+
+// Runs Prepare on workers with bounded concurrency for a batch of model paths and releases unclaimed results when finished.
+sealed class ModelPrewarm : IDisposable
+{
+	public const int MaxConcurrency = 4;
+
+	readonly List<IPreparedLoader> _loaders;
+	readonly CancellationTokenSource _cancel = new();
+	readonly Task _workers;
+	readonly ConcurrentBag<(IPreparedLoader Loader, Task<object> Task)> _started = new();
+	readonly long _startStamp;
+	long _endStamp;
+	int _nextIndex = -1;
+	int _prepared;
+	int _finished;
+
+	public int Queued => _loaders.Count;
+	public int Prepared => Volatile.Read( ref _prepared );
+
+	public double ElapsedMilliseconds
+	{
+		get
+		{
+			var end = Volatile.Read( ref _endStamp );
+			return System.Diagnostics.Stopwatch.GetElapsedTime( _startStamp, end != 0 ? end : System.Diagnostics.Stopwatch.GetTimestamp() ).TotalMilliseconds;
+		}
+	}
+
+	ModelPrewarm( List<IPreparedLoader> loaders )
+	{
+		_loaders = loaders;
+		_startStamp = System.Diagnostics.Stopwatch.GetTimestamp();
+
+		var workerCount = Math.Min( MaxConcurrency, loaders.Count );
+		var tasks = new Task[workerCount];
+		var token = _cancel.Token;
+		for ( var i = 0; i < workerCount; i++ )
+			tasks[i] = Task.Run( () => RunWorker( token ) );
+
+		_workers = Task.WhenAll( tasks ).ContinueWith( static ( _, state ) =>
+		{
+			var self = (ModelPrewarm)state;
+			Interlocked.CompareExchange( ref self._endStamp, System.Diagnostics.Stopwatch.GetTimestamp(), 0 );
+		}, this, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
+	}
+
+	public static ModelPrewarm Start( BaseGameMount mount, IEnumerable<string> paths )
+	{
+		if ( mount is null || paths is null )
+			return null;
+
+		var loaders = new List<IPreparedLoader>();
+		var seen = new HashSet<IPreparedLoader>( ReferenceEqualityComparer.Instance );
+		foreach ( var path in paths )
+		{
+			if ( string.IsNullOrEmpty( path ) )
+				continue;
+
+			if ( mount.GetByPath( path ) is IPreparedLoader loader && loader.CanPrepare && !loader.IsBuilt && seen.Add( loader ) )
+				loaders.Add( loader );
+		}
+
+		return loaders.Count == 0 ? null : new ModelPrewarm( loaders );
+	}
+
+	public static ModelPrewarm Start( IEnumerable<string> paths )
+	{
+		if ( paths is null )
+			return null;
+
+		var loaders = new List<IPreparedLoader>();
+		var seen = new HashSet<IPreparedLoader>( ReferenceEqualityComparer.Instance );
+		foreach ( var path in paths )
+		{
+			if ( MccMount.FindLoaderByPath( path ) is IPreparedLoader loader && loader.CanPrepare && !loader.IsBuilt && seen.Add( loader ) )
+				loaders.Add( loader );
+		}
+
+		return loaders.Count == 0 ? null : new ModelPrewarm( loaders );
+	}
+
+	void RunWorker( CancellationToken token )
+	{
+		while ( !token.IsCancellationRequested )
+		{
+			var index = Interlocked.Increment( ref _nextIndex );
+			if ( index >= _loaders.Count )
+				return;
+
+			var loader = _loaders[index];
+			var task = loader.RunPrepareOnWorker();
+			if ( task is null )
+				continue;
+
+			_started.Add( (loader, task) );
+			if ( task.IsCompletedSuccessfully )
+				Interlocked.Increment( ref _prepared );
+		}
+	}
+
+	// Stops queuing further models, observes any faulted tasks and releases unclaimed prepared payloads.
+	public void Finish()
+	{
+		if ( Interlocked.Exchange( ref _finished, 1 ) != 0 )
+			return;
+
+		Interlocked.CompareExchange( ref _endStamp, System.Diagnostics.Stopwatch.GetTimestamp(), 0 );
+		_cancel.Cancel();
+		_ = _workers.ContinueWith( static ( task, state ) =>
+		{
+			_ = task.Exception;
+			var self = (ModelPrewarm)state;
+			while ( self._started.TryTake( out var entry ) )
+			{
+				_ = entry.Task.Exception;
+				entry.Loader.ReleasePrepared( entry.Task );
+			}
+
+			self._cancel.Dispose();
+		}, this, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
+	}
+
+	public void Dispose() => Finish();
+}
+
 // Base for every mount's resource loaders: Host is the mounted game, and each load counts as a read of its files, which shutdown waits for.
-abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount> where TMount : MccMount<TMount>
+abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount>, IPreparedLoader where TMount : MccMount<TMount>
 {
 	readonly object _prepareLock = new();
 	Task<object> _prepared;
 	volatile WeakReference<object> _built;
+	int _building;
 	int _shutdown;
 
 	public new TMount Host => MccMount<TMount>.Current;
@@ -233,32 +388,53 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount> where TMount : 
 	// Creates the engine resource on the main thread from what Prepare returned.
 	protected virtual object Build( object prepared ) => null;
 
+	bool CanPrepare => PreparesOffMainThread && Volatile.Read( ref _shutdown ) == 0 && Host is { IsClosed: false };
+	bool IsBuilt => _built?.TryGetTarget( out var cached ) == true && (cached is not IValid valid || valid.IsValid);
+
+	bool IPreparedLoader.CanPrepare => CanPrepare;
+	bool IPreparedLoader.IsBuilt => IsBuilt;
+
 	// Prepares off the main thread before loading on the main thread, so async callers avoid stalling the main thread on tag reads and decoding.
 	internal async Task<object> LoadPreparedAsync()
 	{
 		if ( Volatile.Read( ref _shutdown ) != 0 || Host is not { IsClosed: false } )
 			return null;
 
-		if ( !PreparesOffMainThread )
-			return await GetOrCreate();
-
-		if ( _built?.TryGetTarget( out var cached ) == true && (cached is not IValid valid || valid.IsValid) )
-			return await GetOrCreate();
+		if ( !PreparesOffMainThread || IsBuilt )
+			return await LoadResourceAsync();
 
 		var pending = StartPrepare();
 		try
 		{
-			await pending.ConfigureAwait( false );
+			if ( await pending.ConfigureAwait( false ) is null )
+				return null;
+
 			if ( Volatile.Read( ref _shutdown ) != 0 || Host is not { IsClosed: false } )
 				return null;
 
-			await GameTask.MainThread();
-			return Volatile.Read( ref _shutdown ) != 0 || Host is not { IsClosed: false } ? null : await GetOrCreate();
+			return await LoadResourceAsync();
 		}
 		finally
 		{
 			ClearPrepared( pending );
 		}
+	}
+
+	Task<object> IPreparedLoader.LoadPreparedAsync() => LoadPreparedAsync();
+
+	// Loads through the engine resource path for models so shutdown invalidation and OnMounted hooks run.
+	async Task<object> LoadResourceAsync()
+	{
+		if ( !ThreadSafe.IsMainThread )
+			await GameTask.MainThread();
+
+		if ( Volatile.Read( ref _shutdown ) != 0 || Host is not { IsClosed: false } )
+			return null;
+
+		if ( Type == ResourceType.Model )
+			return await Model.LoadAsync( Path );
+
+		return await GetOrCreate();
 	}
 
 	protected override Task<object> LoadAsync()
@@ -268,9 +444,17 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount> where TMount : 
 			// On the main thread, build right here: awaiting would make a blocking caller pump the main thread queue in the middle of whatever it's doing.
 			if ( ThreadSafe.IsMainThread )
 			{
-				var pending = TakePrepared();
-				var prepared = pending is not null ? pending.GetAwaiter().GetResult() : Read( Prepare );
-				return Task.FromResult( prepared is null ? null : BuildAndRemember( prepared ) );
+				Interlocked.Increment( ref _building );
+				try
+				{
+					var pending = TakePrepared();
+					var prepared = pending is not null ? pending.GetAwaiter().GetResult() : Read( Prepare );
+					return Task.FromResult( prepared is null ? null : BuildAndRemember( prepared ) );
+				}
+				finally
+				{
+					Interlocked.Decrement( ref _building );
+				}
 			}
 
 			return LoadPreparedOffMainThread();
@@ -306,6 +490,36 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount> where TMount : 
 			return _prepared ??= Task.Run( () => Read( Prepare ) );
 	}
 
+	// Runs Prepare on the calling worker thread, publishing its task so a concurrent main-thread load joins it.
+	Task<object> IPreparedLoader.RunPrepareOnWorker()
+	{
+		if ( !CanPrepare || IsBuilt || Volatile.Read( ref _building ) != 0 )
+			return null;
+
+		TaskCompletionSource<object> source;
+		lock ( _prepareLock )
+		{
+			if ( _prepared is not null || Volatile.Read( ref _shutdown ) != 0 || Volatile.Read( ref _building ) != 0 || IsBuilt )
+				return null;
+
+			source = new TaskCompletionSource<object>( TaskCreationOptions.RunContinuationsAsynchronously );
+			_prepared = source.Task;
+		}
+
+		try
+		{
+			source.TrySetResult( Read( Prepare ) );
+		}
+		catch ( Exception e )
+		{
+			source.TrySetException( e );
+		}
+
+		return source.Task;
+	}
+
+	void IPreparedLoader.ReleasePrepared( Task<object> pending ) => ClearPrepared( pending );
+
 	Task<object> TakePrepared()
 	{
 		lock ( _prepareLock )
@@ -338,8 +552,31 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount> where TMount : 
 	protected override void Shutdown()
 	{
 		Volatile.Write( ref _shutdown, 1 );
+		Task<object> pending;
 		lock ( _prepareLock )
+		{
+			pending = _prepared;
 			_prepared = null;
+		}
+
+		Observe( pending );
 		_built = null;
+	}
+
+	static void Observe( Task task )
+	{
+		if ( task is null )
+			return;
+
+		if ( task.IsFaulted )
+		{
+			_ = task.Exception;
+			return;
+		}
+
+		if ( !task.IsCompleted )
+		{
+			_ = task.ContinueWith( static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
+		}
 	}
 }
