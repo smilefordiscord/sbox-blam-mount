@@ -1,513 +1,153 @@
-/* C# port of the decoder side of libcelt 0.11.0 (modes.c, rate.c: compute_pulse_cache).
-
-   Copyright (c) 2007-2008 CSIRO
-   Copyright (c) 2007-2009 Xiph.Org Foundation
-   Copyright (c) 2008 Gregory Maxwell
-   Written by Jean-Marc Valin and Gregory Maxwell
-
-   Redistribution and use in source and binary forms, with or without
-   modification, are permitted provided that the following conditions
-   are met:
-
-   - Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-
-   - Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-
-   - Neither the name of the Xiph.org Foundation nor the names of its
-   contributors may be used to endorse or promote products derived from
-   this software without specific prior written permission.
-
-   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-   ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-   LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-   A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION OR
-   CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-   EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-   PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-   PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-   LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-
 using System;
-using System.Collections.Generic;
 
 namespace Blam.Audio.Celt;
 
-/// <summary>
-/// A CELT "custom mode": the band layout, bit allocation tables, window and pulse cache for one
-/// sample rate and frame size. Everything here is derived from those two numbers, so encoder and
-/// decoder agree without transmitting any of it.
-/// </summary>
-sealed class CeltMode
+// The one CELT 0.11 custom mode FMOD encodes with: 44.1 kHz, 512 sample frames of four 128 sample short MDCTs, 22 bands.
+// libcelt derives these tables from the rate and frame size at run time; they're written out here for this mode.
+static class CeltMode
 {
-	public const int MaxPseudo = 40;
-	public const int LogMaxPseudo = 6;
-	public const int MaxPulses = 128;
+	public const int SampleRate = 44100;
+	public const int FrameSize = 512;
+	public const int ShortSize = 128;
+	public const int Overlap = 128;
+	public const int Bands = 22;
+	// Frames are 2^LM short MDCTs long.
+	public const int LM = 2;
+	public const int Blocks = 1 << LM;
+
 	public const int MaxFineBits = 8;
 	public const int FineOffset = 21;
-	public const int QThetaOffset = 4;
-	public const int QThetaOffsetTwoPhase = 16;
+	public const int ThetaOffset = 4;
+	public const int ThetaOffsetTwoPhase = 16;
 
-	const int BitRes = RangeDecoder.BitRes;
+	// Band edges in short MDCT bins.
+	public static readonly short[] Edges = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 22, 26, 32, 38, 46, 56, 70, 90, 116];
 
-	static readonly short[] EBand5Ms =
+	// log2 of each band's width in 1/8 bits.
+	public static readonly short[] LogWidth = [0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 16, 16, 21, 21, 24, 27, 31, 35, 38];
+
+	public const int AllocLevels = 11;
+
+	// Bits per band at each quality level, in 1/32 bit per bin, interpolated from CELT's 2.5 ms table onto these bands.
+	public static readonly byte[] Allocation =
 	[
-		0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 34, 40, 48, 60, 78, 100
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		90, 81, 76, 71, 66, 60, 54, 48, 40, 32, 27, 19, 18, 11, 2, 0, 0, 0, 0, 0, 0, 0,
+		110, 101, 92, 86, 81, 75, 69, 64, 58, 49, 43, 38, 32, 27, 21, 15, 1, 0, 0, 0, 0, 0,
+		118, 111, 104, 97, 89, 84, 79, 74, 70, 63, 57, 52, 47, 41, 33, 26, 15, 6, 0, 0, 0, 0,
+		126, 119, 113, 107, 99, 93, 87, 82, 78, 70, 64, 59, 54, 48, 41, 34, 25, 18, 12, 0, 0, 0,
+		134, 127, 121, 116, 109, 101, 95, 90, 85, 76, 70, 65, 60, 55, 48, 43, 35, 30, 23, 15, 9, 1,
+		144, 137, 131, 126, 119, 111, 105, 100, 95, 86, 80, 75, 70, 65, 58, 53, 45, 40, 33, 25, 14, 1,
+		152, 145, 139, 134, 127, 121, 115, 110, 105, 96, 90, 85, 80, 75, 68, 63, 55, 50, 43, 35, 19, 1,
+		162, 155, 149, 144, 137, 131, 125, 120, 115, 106, 100, 95, 90, 85, 78, 73, 65, 60, 53, 45, 29, 1,
+		172, 165, 159, 154, 147, 141, 135, 130, 125, 116, 110, 105, 100, 95, 88, 83, 75, 70, 63, 55, 44, 20,
+		200, 200, 200, 200, 200, 200, 200, 200, 200, 196, 192, 187, 183, 179, 174, 170, 163, 159, 153, 147, 128, 104,
 	];
 
-	const int BitAllocSize = 11;
-
-	/// <summary>
-	/// Bit allocation table in units of 1/32 bit/sample, one row per quality level.
-	/// </summary>
-	static readonly byte[] BandAllocation =
+	// Per band, the most bits it can usefully take at LM 2 (mono, stereo), before scaling by its size.
+	public static readonly byte[][] Caps =
 	[
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		90, 80, 75, 69, 63, 56, 49, 40, 34, 29, 20, 18, 10, 0, 0, 0, 0, 0, 0, 0, 0,
-		110, 100, 90, 84, 78, 71, 65, 58, 51, 45, 39, 32, 26, 20, 12, 0, 0, 0, 0, 0, 0,
-		118, 110, 103, 93, 86, 80, 75, 70, 65, 59, 53, 47, 40, 31, 23, 15, 4, 0, 0, 0, 0,
-		126, 119, 112, 104, 95, 89, 83, 78, 72, 66, 60, 54, 47, 39, 32, 25, 17, 12, 1, 0, 0,
-		134, 127, 120, 114, 103, 97, 91, 85, 78, 72, 66, 60, 54, 47, 41, 35, 29, 23, 16, 10, 1,
-		144, 137, 130, 124, 113, 107, 101, 95, 88, 82, 76, 70, 64, 57, 51, 45, 39, 33, 26, 15, 1,
-		152, 145, 138, 132, 123, 117, 111, 105, 98, 92, 86, 80, 74, 67, 61, 55, 49, 43, 36, 20, 1,
-		162, 155, 148, 142, 133, 127, 121, 115, 108, 102, 96, 90, 84, 77, 71, 65, 59, 53, 46, 30, 1,
-		172, 165, 158, 152, 143, 137, 131, 125, 118, 112, 106, 100, 94, 87, 81, 75, 69, 63, 56, 45, 20,
-		200, 200, 200, 200, 200, 200, 200, 200, 198, 193, 188, 183, 178, 173, 168, 163, 158, 153, 148, 129, 104,
+		[185, 185, 185, 185, 185, 185, 185, 185, 193, 193, 193, 193, 193, 193, 193, 183, 183, 172, 163, 107, 52, 23],
+		[207, 207, 207, 207, 207, 207, 207, 207, 204, 204, 204, 204, 204, 201, 201, 188, 188, 176, 166, 109, 53, 24],
 	];
 
-	/// <summary>
-	/// Bark scale critical band edges in Hz, for laying out bands at other rates.
-	/// </summary>
-	static readonly short[] BarkFreq =
+	// Where each band's pulse cost row starts in PulseCost, per split depth (LM -1 to 2).
+	static readonly short[] PulseCostRow =
 	[
-		0, 100, 200, 300, 400, 510, 630, 770, 920, 1080, 1270, 1480, 1720, 2000, 2320,
-		2700, 3150, 3700, 4400, 5300, 6400, 7700, 9500, 12000, 15500, 20000
+		-1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 41, 41, 82, 82, 123, 164, 205, 235, 255,
+		0, 0, 0, 0, 0, 0, 0, 0, 41, 41, 41, 41, 41, 123, 123, 271, 271, 307, 235, 333, 347, 358,
+		41, 41, 41, 41, 41, 41, 41, 41, 123, 123, 123, 123, 123, 307, 307, 367, 367, 384, 347, 397, 406, 414,
+		123, 123, 123, 123, 123, 123, 123, 123, 307, 307, 307, 307, 307, 384, 384, 421, 421, 431, 406, 439, 446, 452,
 	];
 
-	public int SampleRate { get; }
-	public int Overlap { get; }
-	public int NbEBands { get; }
-	public int EffEBands { get; }
-	public float[] Preemph { get; } = new float[4];
-	public short[] EBands { get; }
-	public int NbAllocVectors { get; }
-	public byte[] AllocVectors { get; }
-	public float[] Window { get; }
-	public int MaxLM { get; }
-	public int NbShortMdcts { get; }
-	public int ShortMdctSize { get; }
-	public short[] LogN { get; }
-	public Mdct Mdct { get; }
+	// One row per vector size: the highest pulse level, then the cost in 1/8 bits minus one of each level's codebook.
+	static readonly byte[] PulseCost =
+	[
+		40, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+		40, 15, 23, 28, 31, 34, 36, 38, 39, 41, 42, 43, 44, 45, 46, 47, 47, 49, 50, 51, 52, 53, 54, 55, 55, 57, 58, 59, 60, 61, 62, 63, 63, 65, 66, 67, 68, 69, 70, 71, 71,
+		40, 20, 33, 41, 48, 53, 57, 61, 64, 66, 69, 71, 73, 75, 76, 78, 80, 82, 85, 87, 89, 91, 92, 94, 96, 98, 101, 103, 105, 107, 108, 110, 112, 114, 117, 119, 121, 123, 124, 126, 128,
+		40, 23, 39, 51, 60, 67, 73, 79, 83, 87, 91, 94, 97, 100, 102, 105, 107, 111, 115, 118, 121, 124, 126, 129, 131, 135, 139, 142, 145, 148, 150, 153, 155, 159, 163, 166, 169, 172, 174, 177, 179,
+		40, 26, 45, 59, 70, 79, 87, 94, 100, 105, 110, 114, 118, 122, 125, 128, 131, 136, 141, 146, 150, 153, 157, 160, 163, 168, 173, 178, 182, 185, 189, 192, 195, 200, 205, 210, 214, 217, 221, 224, 227,
+		29, 30, 52, 70, 85, 98, 109, 118, 126, 134, 141, 147, 153, 158, 163, 168, 172, 180, 188, 194, 200, 205, 211, 215, 220, 228, 235, 242, 248, 253,
+		19, 34, 61, 83, 101, 118, 132, 145, 157, 167, 177, 186, 194, 202, 209, 216, 222, 234, 245, 254,
+		15, 37, 67, 92, 113, 133, 150, 165, 180, 193, 205, 216, 227, 237, 246, 254,
+		35, 28, 49, 65, 78, 89, 99, 107, 114, 120, 126, 132, 136, 141, 145, 149, 153, 159, 165, 171, 176, 180, 185, 189, 192, 199, 205, 211, 216, 220, 225, 229, 232, 239, 245, 251,
+		25, 31, 55, 75, 91, 105, 117, 128, 138, 146, 154, 161, 168, 174, 180, 185, 190, 200, 208, 215, 222, 229, 235, 240, 245, 255,
+		13, 38, 68, 94, 117, 137, 155, 171, 186, 200, 213, 225, 236, 247,
+		10, 42, 77, 107, 133, 157, 179, 200, 219, 236, 253,
+		8, 45, 83, 116, 145, 172, 197, 221, 242,
+		16, 36, 65, 89, 110, 128, 144, 159, 173, 185, 196, 207, 217, 226, 234, 242, 250,
+		12, 39, 71, 99, 123, 144, 164, 182, 198, 214, 228, 241, 253,
+		8, 46, 84, 118, 149, 177, 202, 227, 249,
+		7, 50, 93, 131, 165, 197, 227, 255,
+		6, 53, 99, 140, 177, 212, 245,
+		9, 44, 81, 113, 142, 168, 192, 214, 235, 255,
+		7, 47, 87, 123, 155, 184, 212, 237,
+		6, 54, 100, 142, 181, 217, 250,
+		5, 58, 109, 155, 197, 237,
+		5, 61, 115, 164, 209, 252,
+	];
 
-	public short[] CacheIndex { get; private set; }
-	public byte[] CacheBits { get; private set; }
-	public byte[] CacheCaps { get; private set; }
+	// Mean log2 energy of each band, which the coded energies are relative to.
+	public static readonly float[] MeanEnergy =
+	[
+		6.437500f, 6.250000f, 5.750000f, 5.312500f, 5.062500f, 4.812500f, 4.500000f, 4.375000f, 4.875000f, 4.687500f, 4.562500f,
+		4.437500f, 4.875000f, 4.625000f, 4.312500f, 4.500000f, 4.375000f, 4.625000f, 4.750000f, 4.437500f, 3.750000f, 3.750000f,
+	];
 
-	public CeltMode( int sampleRate, int frameSize )
+	// Coarse energy Laplace models for 480 sample frames (inter, intra): per band the probability of zero and the decay, both Q8.
+	public static readonly byte[][] EnergyModel =
+	[
+		[61, 90, 93, 60, 105, 42, 107, 41, 110, 45, 116, 38, 113, 38, 112, 38, 124, 26, 132, 27, 136, 19, 140, 20, 155, 14, 159, 16, 158, 18, 170, 13, 177, 10, 187, 8, 192, 6, 175, 9, 159, 10],
+		[21, 178, 59, 110, 71, 86, 75, 85, 84, 83, 91, 66, 88, 73, 87, 72, 92, 75, 98, 72, 105, 58, 107, 54, 115, 52, 114, 55, 112, 56, 129, 51, 132, 40, 150, 33, 140, 29, 98, 35, 77, 42],
+	];
+
+	// The MDCT window, a power complementary sine of a sine over the overlap.
+	public static readonly float[] Window = MakeWindow();
+
+	static float[] MakeWindow()
 	{
-		if ( sampleRate < 8000 || sampleRate > 96000 || frameSize < 40 || frameSize > 1024 || frameSize % 2 != 0 || frameSize * 1000 < sampleRate )
-			throw new ArgumentException( $"Unsupported CELT mode {sampleRate} Hz / {frameSize}" );
-
-		int lm;
-		if ( frameSize * 75 >= sampleRate && frameSize % 16 == 0 ) lm = 3;
-		else if ( frameSize * 150 >= sampleRate && frameSize % 8 == 0 ) lm = 2;
-		else if ( frameSize * 300 >= sampleRate && frameSize % 4 == 0 ) lm = 1;
-		else lm = 0;
-
-		if ( (frameSize >> lm) * 300 > sampleRate )
-			throw new ArgumentException( $"Unsupported CELT mode {sampleRate} Hz / {frameSize}" );
-
-		SampleRate = sampleRate;
-
-		// Pre/de-emphasis approximating 1 - 0.85 z^-1 at 48 kHz.
-		if ( sampleRate < 12000 ) Preemph = [0.3500061035f, -0.1799926758f, 0.2719968125f, 3.6765136719f];
-		else if ( sampleRate < 24000 ) Preemph = [0.6000061035f, -0.1799926758f, 0.4424998650f, 2.2598876953f];
-		else if ( sampleRate < 40000 ) Preemph = [0.7799987793f, -0.1000061035f, 0.7499771125f, 1.3333740234f];
-		else Preemph = [0.8500061035f, 0.0f, 1.0f, 1.0f];
-
-		MaxLM = lm;
-		NbShortMdcts = 1 << lm;
-		ShortMdctSize = frameSize / NbShortMdcts;
-		var res = (sampleRate + ShortMdctSize) / (2 * ShortMdctSize);
-
-		EBands = ComputeEBands( sampleRate, ShortMdctSize, res, out var nbEBands );
-		NbEBands = nbEBands;
-		EffEBands = NbEBands;
-		while ( EBands[EffEBands] > ShortMdctSize )
-			EffEBands--;
-
-		Overlap = (ShortMdctSize >> 2) << 2;
-
-		NbAllocVectors = BitAllocSize;
-		AllocVectors = ComputeAllocationTable();
-
-		Window = new float[Overlap];
+		var window = new float[Overlap];
 		for ( var i = 0; i < Overlap; i++ )
 		{
 			var s = Math.Sin( 0.5 * Math.PI * (i + 0.5) / Overlap );
-			Window[i] = (float)Math.Sin( 0.5 * Math.PI * s * s );
+			window[i] = (float)Math.Sin( 0.5 * Math.PI * s * s );
 		}
 
-		LogN = new short[NbEBands];
-		for ( var i = 0; i < NbEBands; i++ )
-			LogN[i] = (short)Log2Frac( (uint)(EBands[i + 1] - EBands[i]), BitRes );
-
-		ComputePulseCache( MaxLM );
-		Mdct = new Mdct( 2 * ShortMdctSize * NbShortMdcts, MaxLM );
+		return window;
 	}
 
-	static short[] ComputeEBands( int fs, int frameSize, int res, out int nbEBands )
+	public static int Width( int band ) => Edges[band + 1] - Edges[band];
+
+	// Pulse levels 0-7 are 0-7 pulses, then the count grows by an eighth of an octave per level.
+	public static int PulsesAt( int level ) => level < 8 ? level : (8 + (level & 7)) << ((level >> 3) - 1);
+
+	// The cost of the highest pulse level of a band split down to lm, past which it splits again.
+	public static int MaxLevelCost( int band, int lm )
 	{
-		// All modes with 2.5 ms short blocks use the standard layout.
-		if ( fs == 400 * frameSize )
-		{
-			nbEBands = EBand5Ms.Length - 1;
-			return (short[])EBand5Ms.Clone();
-		}
-
-		int nBark;
-		for ( nBark = 1; nBark < BarkFreq.Length - 1; nBark++ )
-		{
-			if ( BarkFreq[nBark + 1] * 2 >= fs )
-				break;
-		}
-
-		// Where the linear part ends, i.e. where the spacing is more than the minimum width.
-		int lin;
-		for ( lin = 0; lin < nBark; lin++ )
-		{
-			if ( BarkFreq[lin + 1] - BarkFreq[lin] >= res )
-				break;
-		}
-
-		var low = (BarkFreq[lin] + res / 2) / res;
-		var high = nBark - lin;
-		nbEBands = low + high;
-		var eBands = new short[nbEBands + 2];
-
-		for ( var i = 0; i < low; i++ )
-			eBands[i] = (short)i;
-
-		var offset = 0;
-		if ( low > 0 )
-			offset = eBands[low - 1] * res - BarkFreq[lin - 1];
-
-		for ( var i = 0; i < high; i++ )
-		{
-			int target = BarkFreq[lin + i];
-			eBands[i + low] = (short)((target + offset / 2 + res) / (2 * res) * 2);
-			offset = eBands[i + low] * res - target;
-		}
-
-		for ( var i = 0; i < nbEBands; i++ )
-		{
-			if ( eBands[i] < i )
-				eBands[i] = (short)i;
-		}
-
-		eBands[nbEBands] = (short)((BarkFreq[nBark] + res) / (2 * res) * 2);
-		if ( eBands[nbEBands] > frameSize )
-			eBands[nbEBands] = (short)frameSize;
-
-		for ( var i = 1; i < nbEBands - 1; i++ )
-		{
-			if ( eBands[i + 1] - eBands[i] < eBands[i] - eBands[i - 1] )
-				eBands[i] -= (short)((2 * eBands[i] - eBands[i - 1] - eBands[i + 1]) / 2);
-		}
-
-		// Remove empty bands.
-		var j = 0;
-		for ( var i = 0; i < nbEBands; i++ )
-		{
-			if ( eBands[i + 1] > eBands[j] )
-				eBands[++j] = eBands[i + 1];
-		}
-
-		nbEBands = j;
-		return eBands;
+		var row = PulseCostRow[(lm + 1) * Bands + band];
+		return PulseCost[row + PulseCost[row]];
 	}
 
-	byte[] ComputeAllocationTable()
+	// The pulse level whose cost is closest to bits, ties going to the lower one.
+	public static int LevelForBits( int band, int lm, int bits )
 	{
-		var maxBands = EBand5Ms.Length - 1;
-		var allocVectors = new byte[BitAllocSize * NbEBands];
-
-		if ( SampleRate == 400 * ShortMdctSize )
-		{
-			Array.Copy( BandAllocation, allocVectors, allocVectors.Length );
-			return allocVectors;
-		}
-
-		// Interpolate the per-critical-band table onto this mode's bands.
-		for ( var i = 0; i < BitAllocSize; i++ )
-		{
-			for ( var j = 0; j < NbEBands; j++ )
-			{
-				int k;
-				for ( k = 0; k < maxBands; k++ )
-				{
-					if ( 400 * EBand5Ms[k] > EBands[j] * SampleRate / ShortMdctSize )
-						break;
-				}
-
-				if ( k > NbEBands - 1 )
-				{
-					allocVectors[i * NbEBands + j] = BandAllocation[i * maxBands + maxBands - 1];
-				}
-				else
-				{
-					var a1 = EBands[j] * SampleRate / ShortMdctSize - 400 * EBand5Ms[k - 1];
-					var a0 = 400 * EBand5Ms[k] - EBands[j] * SampleRate / ShortMdctSize;
-					allocVectors[i * NbEBands + j] = (byte)((a0 * BandAllocation[i * maxBands + k - 1] + a1 * BandAllocation[i * maxBands + k]) / (a0 + a1));
-				}
-			}
-		}
-
-		return allocVectors;
-	}
-
-	/// <summary>
-	/// Determines if V(N,K) fits in a 32-bit unsigned integer.
-	/// </summary>
-	static bool FitsIn32( int n, int k )
-	{
-		ReadOnlySpan<short> maxN = [32767, 32767, 32767, 1476, 283, 109, 60, 40, 29, 24, 20, 18, 16, 14, 13];
-		ReadOnlySpan<short> maxK = [32767, 32767, 32767, 32767, 1172, 238, 95, 53, 36, 27, 22, 18, 16, 15, 13];
-		if ( n >= 14 )
-			return k < 14 && n <= maxN[k];
-
-		return k <= maxK[n];
-	}
-
-	public static int GetPulses( int i ) => i < 8 ? i : (8 + (i & 7)) << ((i >> 3) - 1);
-
-	/// <summary>
-	/// Caches the pulse count to bit cost mapping of every band size, and the maximum useful rate
-	/// of each band.
-	/// </summary>
-	void ComputePulseCache( int lm )
-	{
-		var curr = 0;
-		var entryN = new List<int>();
-		var entryK = new List<int>();
-		var entryI = new List<int>();
-
-		var cindex = new short[NbEBands * (lm + 2)];
-		CacheIndex = cindex;
-
-		// Scan for all unique band sizes.
-		for ( var i = 0; i <= lm + 1; i++ )
-		{
-			for ( var j = 0; j < NbEBands; j++ )
-			{
-				var n = (EBands[j + 1] - EBands[j]) << i >> 1;
-				cindex[i * NbEBands + j] = -1;
-
-				// Find other bands that have the same size.
-				for ( var k = 0; k <= i; k++ )
-				{
-					for ( var m = 0; m < NbEBands && (k != i || m < j); m++ )
-					{
-						if ( n == (EBands[m + 1] - EBands[m]) << k >> 1 )
-						{
-							cindex[i * NbEBands + j] = cindex[k * NbEBands + m];
-							break;
-						}
-					}
-				}
-
-				if ( cindex[i * NbEBands + j] == -1 && n != 0 )
-				{
-					var kk = 0;
-					while ( FitsIn32( n, GetPulses( kk + 1 ) ) && kk < MaxPseudo )
-						kk++;
-
-					entryN.Add( n );
-					entryK.Add( kk );
-					entryI.Add( curr );
-					cindex[i * NbEBands + j] = (short)curr;
-					curr += kk + 1;
-				}
-			}
-		}
-
-		var bits = new byte[curr];
-		CacheBits = bits;
-
-		// Compute the cache for all unique sizes.
-		var tmp = new short[MaxPulses + 1];
-		for ( var i = 0; i < entryN.Count; i++ )
-		{
-			var ptr = entryI[i];
-			GetRequiredBits( tmp, entryN[i], GetPulses( entryK[i] ), BitRes );
-			for ( var j = 1; j <= entryK[i]; j++ )
-				bits[ptr + j] = (byte)(tmp[GetPulses( j )] - 1);
-
-			bits[ptr] = (byte)entryK[i];
-		}
-
-		// The maximum rate for each band at which we'll reliably use as many bits as we ask for.
-		var caps = new byte[(lm + 1) * 2 * NbEBands];
-		CacheCaps = caps;
-		var capIndex = 0;
-		for ( var i = 0; i <= lm; i++ )
-		{
-			for ( var c = 1; c <= 2; c++ )
-			{
-				for ( var j = 0; j < NbEBands; j++ )
-				{
-					var n0 = EBands[j + 1] - EBands[j];
-					int maxBits;
-
-					// N=1 bands only have a sign bit and fine bits.
-					if ( n0 << i == 1 )
-					{
-						maxBits = c * (1 + MaxFineBits) << BitRes;
-					}
-					else
-					{
-						var lm0 = 0;
-
-						// Even-sized bands bigger than N=2 can be split one more time.
-						if ( n0 > 2 && (n0 & 1) == 0 )
-						{
-							n0 >>= 1;
-							lm0--;
-						}
-						// N0=1 bands can't be split down to N<2.
-						else if ( n0 <= 1 )
-						{
-							lm0 = Math.Min( i, 1 );
-							n0 <<= lm0;
-						}
-
-						// The cost of the lowest-level PVQ of a fully split band.
-						var pcache = cindex[(lm0 + 1) * NbEBands + j];
-						maxBits = bits[pcache + bits[pcache]] + 1;
-
-						// Add in the cost of coding regular splits.
-						var n = n0;
-						int offset, num, den, qb;
-						for ( var k = 0; k < i - lm0; k++ )
-						{
-							maxBits <<= 1;
-							offset = ((LogN[j] + ((lm0 + k) << BitRes)) >> 1) - QThetaOffset;
-							num = 459 * ((2 * n - 1) * offset + maxBits);
-							den = ((2 * n - 1) << 9) - 459;
-							qb = Math.Min( (num + (den >> 1)) / den, 57 );
-							maxBits += qb;
-							n <<= 1;
-						}
-
-						// Add in the cost of a stereo split, if necessary.
-						if ( c == 2 )
-						{
-							maxBits <<= 1;
-							offset = ((LogN[j] + (i << BitRes)) >> 1) - (n == 2 ? QThetaOffsetTwoPhase : QThetaOffset);
-							var ndof2 = 2 * n - 1 - (n == 2 ? 1 : 0);
-							num = (n == 2 ? 512 : 487) * (maxBits + ndof2 * offset);
-							den = (ndof2 << 9) - (n == 2 ? 512 : 487);
-							qb = Math.Min( (num + (den >> 1)) / den, n == 2 ? 64 : 61 );
-							maxBits += qb;
-						}
-
-						// Add the fine bits we'll use, compensating for the extra DoF in stereo.
-						var ndof = c * n + ((c == 2 && n > 2) ? 1 : 0);
-						offset = ((LogN[j] + (i << BitRes)) >> 1) - FineOffset;
-						if ( n == 2 )
-							offset += (1 << BitRes) >> 2;
-
-						num = maxBits + ndof * offset;
-						den = (ndof - 1) << BitRes;
-						qb = Math.Min( (num + (den >> 1)) / den, MaxFineBits );
-						maxBits += c * qb << BitRes;
-					}
-
-					maxBits = (4 * maxBits / (c * ((EBands[j + 1] - EBands[j]) << i))) - 64;
-					caps[capIndex++] = (byte)maxBits;
-				}
-			}
-		}
-	}
-
-	/// <summary>
-	/// A conservatively large estimate of log2( <paramref name="val"/> ) with <paramref name="frac"/>
-	/// fractional bits.
-	/// </summary>
-	public static int Log2Frac( uint val, int frac )
-	{
-		var l = RangeDecoder.ILog( val );
-		if ( (val & (val - 1)) != 0 )
-		{
-			// This is (val >> l-16), but guaranteed to round up.
-			if ( l > 16 ) val = (val >> (l - 16)) + (((val & ((1u << (l - 16)) - 1)) + (1u << (l - 16)) - 1) >> (l - 16));
-			else val <<= 16 - l;
-
-			l = (l - 1) << frac;
-			do
-			{
-				var b = (int)(val >> 16);
-				l += b << frac;
-				val = (val + (uint)b) >> b;
-				val = (val * val + 0x7FFF) >> 15;
-			}
-			while ( frac-- > 0 );
-
-			return l + (val > 0x8000 ? 1 : 0);
-		}
-
-		// Exact powers of two require no rounding.
-		return (l - 1) << frac;
-	}
-
-	static void GetRequiredBits( short[] bits, int n, int maxK, int frac )
-	{
-		bits[0] = 0;
-		if ( n == 1 )
-		{
-			for ( var k = 1; k <= maxK; k++ )
-				bits[k] = (short)(1 << frac);
-		}
-		else
-		{
-			var u = new uint[maxK + 2];
-			Cwrs.NcwrsURow( n, maxK, u );
-			for ( var k = 1; k <= maxK; k++ )
-				bits[k] = (short)Log2Frac( u[k] + u[k + 1], frac );
-		}
-	}
-
-	/// <summary>
-	/// The largest pulse count index whose cost is closest to <paramref name="bits"/>.
-	/// </summary>
-	public int BitsToPulses( int band, int lm, int bits )
-	{
-		lm++;
-		var cache = CacheIndex[lm * NbEBands + band];
+		var row = PulseCostRow[(lm + 1) * Bands + band];
 		var lo = 0;
-		int hi = CacheBits[cache];
+		int hi = PulseCost[row];
 		bits--;
-		for ( var i = 0; i < LogMaxPseudo; i++ )
+		for ( var i = 0; i < 6; i++ )
 		{
 			var mid = (lo + hi + 1) >> 1;
-			if ( CacheBits[cache + mid] >= bits )
+			if ( PulseCost[row + mid] >= bits )
 				hi = mid;
 			else
 				lo = mid;
 		}
 
-		return bits - (lo == 0 ? -1 : CacheBits[cache + lo]) <= CacheBits[cache + hi] - bits ? lo : hi;
+		var below = lo == 0 ? -1 : PulseCost[row + lo];
+		return bits - below <= PulseCost[row + hi] - bits ? lo : hi;
 	}
 
-	public int PulsesToBits( int band, int lm, int pulses )
-	{
-		lm++;
-		var cache = CacheIndex[lm * NbEBands + band];
-		return pulses == 0 ? 0 : CacheBits[cache + pulses] + 1;
-	}
+	public static int BitsForLevel( int band, int lm, int level ) => level == 0 ? 0 : PulseCost[PulseCostRow[(lm + 1) * Bands + band] + level] + 1;
 }
