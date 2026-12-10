@@ -16,6 +16,7 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
 | **Halo: Reach** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Halo 4** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Destiny 2** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| **Marathon** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
 <sub>✅ Supported &nbsp;·&nbsp; 🚧 Work in progress &nbsp;·&nbsp; ⬜ Not started yet</sub>
 
