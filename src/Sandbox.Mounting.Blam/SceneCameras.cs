@@ -8,6 +8,18 @@ static class SceneCameras
 	public static CameraComponent Main( Scene scene ) => scene.Camera is { } main && main.IsValid() && main.Enabled
 		? main
 		: scene.GetAllComponents<CameraComponent>().FirstOrDefault( c => c.IsValid() && c.Enabled );
+
+	// The field of view the camera renders this frame, with its modifiers' zoom; FieldOfView is only the unzoomed base.
+	public static float ViewFieldOfView( this CameraComponent camera ) =>
+		camera.View.FieldOfView is var fov && fov > 0 && float.IsFinite( fov ) ? fov : camera.FieldOfView;
+
+	// That field of view as a vertical angle in degrees.
+	public static float ViewVerticalFieldOfView( this CameraComponent camera )
+	{
+		var fov = camera.ViewFieldOfView();
+		return camera.FovAxis == CameraComponent.Axis.Vertical ? fov
+			: 2 * MathF.Atan( MathF.Tan( fov.DegreeToRadian() / 2 ) * Screen.Height / MathF.Max( 1, Screen.Width ) ).RadianToDegree();
+	}
 }
 
 // Command lists a scene keeps on one camera at a time (which the editor's view runs too): added once to the camera, taken off it again when the camera or what's on it changes.

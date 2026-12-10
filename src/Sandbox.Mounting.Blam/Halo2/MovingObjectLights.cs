@@ -288,7 +288,7 @@ sealed class MovingObjectLights
 
 		var eye = camera.WorldPosition / Halo2Mount.WorldScale;
 		var depth = MathF.Max( MathF.Abs( Vector3.Dot( (Vector3)center - eye, camera.WorldRotation.Forward ) ), 0.1f );
-		var pixelsPerUnit = Screen.Width * 0.5f / MathF.Tan( camera.FieldOfView.DegreeToRadian() * 0.5f );
+		var pixelsPerUnit = Screen.Width * 0.5f / MathF.Tan( camera.ViewFieldOfView().DegreeToRadian() * 0.5f );
 		return radius / depth * pixelsPerUnit;
 	}
 

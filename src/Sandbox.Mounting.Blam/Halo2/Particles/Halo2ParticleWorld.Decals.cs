@@ -111,7 +111,7 @@ sealed partial class Halo2ParticleWorld
 		if ( Scene.Camera is not { } camera )
 			return 70f.DegreeToRadian();
 
-		var fov = camera.FieldOfView.DegreeToRadian();
+		var fov = camera.ViewFieldOfView().DegreeToRadian();
 		if ( camera.FovAxis == CameraComponent.Axis.Vertical )
 			fov = 2 * MathF.Atan( MathF.Tan( fov / 2 ) * Screen.Aspect );
 		return fov;

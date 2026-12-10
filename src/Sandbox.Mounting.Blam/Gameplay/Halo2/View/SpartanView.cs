@@ -1,6 +1,7 @@
 using System;
 using Halo2.Data;
 using HaloShared;
+using Sandbox.Mounting.Blam;
 
 namespace Halo2.Combat;
 
@@ -44,8 +45,7 @@ public sealed partial class SpartanView {
 		get {
 			var camera = Game.ActiveScene?.Camera;
 			if ( camera is null ) return 1;
-			var vertical = camera.FovAxis == CameraComponent.Axis.Vertical ? camera.FieldOfView
-				: 2 * MathF.Atan( MathF.Tan( camera.FieldOfView.DegreeToRadian() / 2 ) * Screen.Height / MathF.Max( 1, Screen.Width ) ).RadianToDegree();
+			var vertical = camera.ViewVerticalFieldOfView();
 			var k = MathF.Tan( vertical.DegreeToRadian() / 2 ) / MathF.Tan( ViewModelVerticalFov.DegreeToRadian() / 2 );
 			return float.IsFinite( k ) && k > 0 ? k : 1;
 		}
