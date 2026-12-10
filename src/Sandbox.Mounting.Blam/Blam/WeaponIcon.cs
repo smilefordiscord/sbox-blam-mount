@@ -1,9 +1,8 @@
 using System;
-using System.Linq;
 
 namespace Blam;
 
-// A weapon glyph made into a Sandbox inventory icon, drawn as Sandbox's icon tool draws its own: 512x256, the weapon centred with a tenth to spare around the longer fit, facing left, white with only alpha (the HUD tints it), with an outline around the silhouette.
+// A weapon glyph made into a Sandbox inventory icon, drawn as Sandbox's icon tool draws its own: 512x256, the weapon centred with a tenth to spare around the longer fit, facing left, white with only alpha (the HUD tints it), with an outline around the silhouette and no fill (stock icons are dark inside).
 // The glyph is redrawn at that size from its strokes and its silhouette, each picked out at the glyph's own resolution, so edges stay crisp and strokes stay solid when the HUD draws it small (its glow comes from solid pixels).
 public static class WeaponIcon
 {
@@ -17,22 +16,18 @@ public static class WeaponIcon
 
 	public static (byte[] Rgba, int Width, int Height) Frame( byte[] glyph, int width, int height )
 	{
-		// Halo's glyphs are bright strokes over a fainter fill; the fill keeps its own opacity.
+		// Halo's glyphs are bright strokes over a fainter fill; only the strokes are kept.
 		var max = 0;
 		for ( var i = 3; i < glyph.Length; i += 4 )
 			max = Math.Max( max, glyph[i] );
 		var silhouette = new float[width * height];
 		var strokes = new float[width * height];
-		var fills = new int[256];
 		for ( var i = 0; i < silhouette.Length; i++ )
 		{
 			var a = glyph[i * 4 + 3];
 			silhouette[i] = a > max * 0.1f ? 1 : 0;
 			strokes[i] = a > max * 0.5f ? 1 : 0;
-			if ( a > max * 0.1f && a <= max * 0.5f )
-				fills[a]++;
 		}
-		var fill = Array.IndexOf( fills, fills.Max() ) / 255f;
 
 		var scale = Height / (Math.Max( height, width / 2f ) * Padding);
 		var left = (Width - width * scale) / 2;
@@ -48,7 +43,7 @@ public static class WeaponIcon
 				var v = (y + 0.5f - top) / scale - 0.5f;
 				var i = y * Width + x;
 				inside[i] = Crisp( Sample( silhouette, width, height, u, v ) );
-				alpha[i] = Math.Max( Crisp( Sample( strokes, width, height, u, v ) ), inside[i] * fill );
+				alpha[i] = Crisp( Sample( strokes, width, height, u, v ) );
 			}
 		}
 
