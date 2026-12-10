@@ -112,11 +112,14 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 
 	protected override void BuildScene()
 	{
+		var buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		KeepModels();
 		var cache = Host.GetCache( MapPath );
 		var mapName = System.IO.Path.GetFileNameWithoutExtension( MapPath );
 		var probes = StartProbes( cancel => ObjectLightProbes.Prepare( Host, cache, mapName, cancel ) );
 		Task<string> visibility = null;
+		// Decode placed objects' models on workers while BSP geometry, decals and visibility build.
+		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache ) );
 		try
 		{
 			var scenario = new ScenarioTag( cache.Scenario );
@@ -127,6 +130,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			var visibilityBsps = scenario.StructureBsps.Where( r => r.Bsp is not null ).Select( r => (r.Index, Bsp: new StructureBspTag( r.Bsp )) ).ToList();
 			visibility = Task.Run( () => BuildVisibility( cache, visibilityBsps ) );
 
+			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			foreach ( var reference in scenario.StructureBsps )
 			{
 				if ( reference.Bsp is null )
@@ -173,18 +177,25 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 
 				AddDecalsAndDecorators( System.IO.Path.GetFileName( name ), $"halo2/{name}.vmdl", bsp, scenario, decoratorSets );
 			}
+			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			AddVisibility( visibility, cache.Name );
+			var visibilityMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Objects, multiplayer spawns and flags, and the sky (Halo2/ScenarioObjectsBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			ScenarioObjectsBuilder.Build( Host, cache, scenario, Models, globals?.TeleporterRechargeTime ?? 0 );
+			var objectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// The sky's suns' lens flares (Halo2/LensFlareModels.cs).
 			if ( LensFlareModels.AddSuns( $"halo2/{cache.Name}/sun_flares.vmdl", scenario ) is { } suns )
 				Models.Add( suns );
 
 			// Sound scenery, objects' looping sounds, cluster background sounds (Halo2/LevelSounds.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			LevelSounds.Build( Host, cache, scenario );
+			var soundsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// The sky's and the open water's draw order, the water's reflection, the weather.
 			SceneUpkeep.Mark( MapPath );
@@ -195,13 +206,22 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			if ( scenario.PlayerStartingLocations.Count > 0 )
 				LevelStarts.AddMapPreview( scenario.PlayerStartingLocations[0].Position, scenario.PlayerStartingLocations[0].Facing );
 
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			AddProbes( probes, ObjectLightProbes.ObjectName, $"halo2/{mapName}/light_probes", cache.Name );
+			var probesMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
+
+			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;
+			Host.Logger.Info( $"{mapName} scene built in {totalMs:0} ms: bsp {bspMs:0}, visibility {visibilityMs:0}, objects {objectsMs:0}, sounds {soundsMs:0}, probes {probesMs:0} ({FormatPrewarm( prewarm )})" );
 		}
 		catch
 		{
 			CancelProbes( probes );
 			_ = visibility?.ContinueWith( static task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted );
 			throw;
+		}
+		finally
+		{
+			prewarm?.Finish();
 		}
 	}
 }

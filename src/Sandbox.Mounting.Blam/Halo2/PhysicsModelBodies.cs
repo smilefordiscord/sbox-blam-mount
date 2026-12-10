@@ -9,7 +9,17 @@ namespace Sandbox.Mounting.Blam.Halo2;
 // Halo's convex radius isn't added: the multiplayer maps' crates have none.
 static class PhysicsModelBodies
 {
+	// Precomputed trace mesh geometry from a collision model.
+	public sealed record PreparedTraceMesh( List<Vector3> Vertices, List<int> Indices );
+
 	public static void Add( ModelBuilder builder, PhysicsModelPlan plan, ModelTag hlmt, RenderModelTag render, string[] bones, Transform[] pose, float scale )
+	{
+		var trace = CollisionModelTag.IsCollisionModel( hlmt.CollisionModel ) ? PrepareTraceMesh( new CollisionModelTag( hlmt.CollisionModel ), render, pose, scale ) : null;
+		AddPrepared( builder, plan, bones, scale, trace );
+	}
+
+	// Adds a prepared physics plan and collision trace mesh to a ModelBuilder on the main thread.
+	public static void AddPrepared( ModelBuilder builder, PhysicsModelPlan plan, string[] bones, float scale, PreparedTraceMesh trace )
 	{
 		var bindPoses = new Transform[plan.Bodies.Count];
 		var boned = new bool[plan.Bodies.Count];
@@ -70,8 +80,8 @@ static class PhysicsModelBodies
 			}
 		}
 
-		if ( CollisionModelTag.IsCollisionModel( hlmt.CollisionModel ) )
-			AddTraceMesh( builder, new CollisionModelTag( hlmt.CollisionModel ), render, pose, scale );
+		if ( trace is { Indices.Count: > 0 } )
+			builder.AddTraceMesh( trace.Vertices, trace.Indices );
 	}
 
 	static void AddShape( PhysicsBodyBuilder body, PhysicsModelShape shape, Transform toBody, float scale )
@@ -98,8 +108,8 @@ static class PhysicsModelBodies
 		}
 	}
 
-	// Every region's first permutation, each node's BSP where the render model's node of the same name is in its default pose.
-	static void AddTraceMesh( ModelBuilder builder, CollisionModelTag collision, RenderModelTag render, Transform[] pose, float scale )
+	// Reads every region's first permutation collision BSP into a trace mesh off the main thread.
+	public static PreparedTraceMesh PrepareTraceMesh( CollisionModelTag collision, RenderModelTag render, Transform[] pose, float scale )
 	{
 		var vertices = new List<Vector3>();
 		var indices = new List<int>();
@@ -119,8 +129,7 @@ static class PhysicsModelBodies
 			}
 		}
 
-		if ( indices.Count > 0 )
-			builder.AddTraceMesh( vertices, indices );
+		return new PreparedTraceMesh( vertices, indices );
 	}
 
 	static Rotation ToRotation( System.Numerics.Quaternion q ) => new( q.X, q.Y, q.Z, q.W );

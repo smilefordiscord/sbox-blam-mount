@@ -52,7 +52,15 @@ static class AimPoses
 	/// <returns>The number of sequences added.</returns>
 	public static int Add( ModelBuilder builder, ModelAnimationsTag graph, int[] map, Transform[] bindPose, float scale, Sandbox.Diagnostics.Logger log )
 	{
-		var added = 0;
+		var prepared = Prepare( graph, map, bindPose, scale, log );
+		GbxSkeleton.AddAnimations( builder, prepared );
+		return prepared.Count;
+	}
+
+	// Decodes the aim sequences for a graph's unit seats into plain frame arrays off the main thread.
+	public static List<GbxSkeleton.PreparedAnimation> Prepare( ModelAnimationsTag graph, int[] map, Transform[] bindPose, float scale, Sandbox.Diagnostics.Logger log )
+	{
+		var result = new List<GbxSkeleton.PreparedAnimation>();
 		var frames = 0;
 		var decoded = new Dictionary<int, NodePose[]>();
 
@@ -93,21 +101,20 @@ static class AimPoses
 					if ( animation is null || animation.Type != AnimationType.Base || Frames( animation ) is not { } basePoses )
 						return;
 
+					var overlayPoses = Frames( overlay );
 					foreach ( var pitch in pitches )
 					foreach ( var yaw in yawAngles )
 					{
 						var name = Name( seat.Label, weaponClass.Label, slot, pitch, yaw );
-						var output = builder.AddAnimation( name, animation.FrameRate / frameStep );
-						output.WithLooping( true );
-
 						var cell = grid.Locate( yaw * MathF.PI / 180, pitch * MathF.PI / 180 );
+						var baked = new List<Transform[]>( (animation.FrameCount + frameStep - 1) / frameStep );
 						for ( var f = 0; f < animation.FrameCount; f += frameStep )
 						{
-							output.AddFrame( Pose( animation, basePoses, f, overlay, Frames( overlay ), cell, map, bindPose, scale ).AsSpan() );
+							baked.Add( Pose( animation, basePoses, f, overlay, overlayPoses, cell, map, bindPose, scale ) );
 							frames++;
 						}
 
-						added++;
+						result.Add( new GbxSkeleton.PreparedAnimation( name, animation.FrameRate / frameStep, true, baked.ToArray() ) );
 					}
 				}
 
@@ -118,10 +125,10 @@ static class AimPoses
 			}
 		}
 
-		if ( added > 0 )
-			log.Info( $"{graph.Tag}: baked {added} aim sequences ({frames} frames)" );
+		if ( result.Count > 0 )
+			log.Info( $"{graph.Tag}: baked {result.Count} aim sequences ({frames} frames)" );
 
-		return added;
+		return result;
 	}
 
 	/// <summary>

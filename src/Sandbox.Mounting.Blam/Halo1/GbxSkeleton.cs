@@ -67,6 +67,11 @@ static class GbxSkeleton
 		return skinned;
 	}
 
+	// Precomputed bone and animation data ready to commit to a ModelBuilder on the main thread.
+	public readonly record struct PreparedBone( string Name, string Parent, Vector3 Position, Rotation Rotation, BBox Bounds );
+	public sealed record PreparedAnimation( string Name, float FrameRate, bool Looping, Transform[][] Frames );
+	public sealed record PreparedSkeleton( PreparedBone[] Bones, List<PreparedAnimation> Animations );
+
 	/// <summary>
 	/// Adds the model's nodes as bones, and the animations of every graph in <paramref name="graphs"/>
 	/// (named by <see cref="AnimationName"/>).
@@ -79,14 +84,22 @@ static class GbxSkeleton
 	/// <returns>The number of animations added.</returns>
 	public static int Build( ModelBuilder builder, GbxModelTag model, IReadOnlyList<HaloSkinnedVertex> vertices, IReadOnlyList<ModelAnimationsTag> graphs, float scale, Sandbox.Diagnostics.Logger log, float boundsPadding = 0, bool aimPoses = false )
 	{
+		var prepared = Prepare( model, vertices, graphs, scale, log, boundsPadding, aimPoses );
+		Apply( builder, prepared );
+		return prepared.Animations.Count;
+	}
+
+	// Computes bone bounds and decodes all animation frames off the main thread.
+	public static PreparedSkeleton Prepare( GbxModelTag model, IReadOnlyList<HaloSkinnedVertex> vertices, IReadOnlyList<ModelAnimationsTag> graphs, float scale, Sandbox.Diagnostics.Logger log, float boundsPadding = 0, bool aimPoses = false )
+	{
 		var nodes = model.Nodes;
 		var names = BoneNames( nodes.Select( n => n.Name ) );
 		var local = nodes.Select( n => new Transform( (Vector3)n.Translation * scale, ToRotation( n.Rotation ) ) ).ToArray();
 		var world = DefaultPose( model, scale );
 
-		AddBones( builder, names, nodes.Select( n => n.ParentIndex ).ToArray(), world, vertices, boundsPadding );
+		var bones = PrepareBones( names, nodes.Select( n => n.ParentIndex ).ToArray(), world, vertices, boundsPadding );
+		var animations = new List<PreparedAnimation>();
 
-		var added = 0;
 		for ( var g = 0; g < graphs.Count; g++ )
 		{
 			var graph = graphs[g];
@@ -100,19 +113,40 @@ static class GbxSkeleton
 					continue;
 
 				var name = AnimationName( graph.Tag, animation.Name, g == 0 );
-				if ( AddAnimation( builder, name, animation, map, local, local, scale, true, graph.Tag, log ) )
-					added++;
+				if ( PrepareAnimation( name, animation, map, local, local, scale, true, graph.Tag, log ) is { } decoded )
+					animations.Add( decoded );
 
 				// A device whose position loops plays its last frame into frame 0 (see WrappedSuffix).
-				if ( positions.Contains( i ) && AddAnimation( builder, name + WrappedSuffix, animation, map, local, local, scale, true, graph.Tag, log, wrap: true ) )
-					added++;
+				if ( positions.Contains( i ) && PrepareAnimation( name + WrappedSuffix, animation, map, local, local, scale, true, graph.Tag, log, wrap: true ) is { } wrapped )
+					animations.Add( wrapped );
 			}
 		}
 
 		if ( aimPoses && graphs.Count > 0 )
-			added += AimPoses.Add( builder, graphs[0], MapNodes( model, graphs[0], names ), local, scale, log );
+			animations.AddRange( AimPoses.Prepare( graphs[0], MapNodes( model, graphs[0], names ), local, scale, log ) );
 
-		return added;
+		return new PreparedSkeleton( bones, animations );
+	}
+
+	// Commits prepared bones and animations to a ModelBuilder on the main thread.
+	public static void Apply( ModelBuilder builder, PreparedSkeleton skeleton )
+	{
+		foreach ( var bone in skeleton.Bones )
+			builder.AddBone( bone.Name, bone.Position, bone.Rotation, bone.Bounds, bone.Parent );
+
+		AddAnimations( builder, skeleton.Animations );
+	}
+
+	// Adds decoded animation sequences to a ModelBuilder.
+	public static void AddAnimations( ModelBuilder builder, IReadOnlyList<PreparedAnimation> animations )
+	{
+		foreach ( var animation in animations )
+		{
+			var output = builder.AddAnimation( animation.Name, animation.FrameRate );
+			output.WithLooping( animation.Looping );
+			foreach ( var frame in animation.Frames )
+				output.AddFrame( frame.AsSpan() );
+		}
 	}
 
 	/// <summary>
@@ -140,6 +174,13 @@ static class GbxSkeleton
 	/// <param name="boundsPadding">Grows every bone's bounds by this much (see ObjectGlass).</param>
 	public static void AddBones( ModelBuilder builder, IReadOnlyList<string> names, IReadOnlyList<int> parents, Transform[] world, IReadOnlyList<HaloSkinnedVertex> vertices, float boundsPadding = 0 )
 	{
+		foreach ( var bone in PrepareBones( names, parents, world, vertices, boundsPadding ) )
+			builder.AddBone( bone.Name, bone.Position, bone.Rotation, bone.Bounds, bone.Parent );
+	}
+
+	// Computes each bone's model-space bounds from its weighted vertices without touching ModelBuilder.
+	public static PreparedBone[] PrepareBones( IReadOnlyList<string> names, IReadOnlyList<int> parents, Transform[] world, IReadOnlyList<HaloSkinnedVertex> vertices, float boundsPadding = 0 )
+	{
 		// A skinned model's render bounds are its bones' bounds in their current pose, which
 		// default to the bone's origin, so each bone gets the box of the vertices it moves.
 		var bounds = new BBox?[names.Count];
@@ -158,12 +199,15 @@ static class GbxSkeleton
 			bounds[bone] = bounds[bone] is { } box ? box.AddPoint( point ) : new BBox( point, point );
 		}
 
+		var result = new PreparedBone[names.Count];
 		for ( var i = 0; i < names.Count; i++ )
 		{
 			var parent = parents[i] < 0 ? null : names[parents[i]];
 			var box = bounds[i] ?? new BBox( Vector3.Zero, Vector3.Zero );
-			builder.AddBone( names[i], world[i].Position, world[i].Rotation, new BBox( box.Mins - boundsPadding, box.Maxs + boundsPadding ), parent );
+			result[i] = new PreparedBone( names[i], parent, world[i].Position, world[i].Rotation, new BBox( box.Mins - boundsPadding, box.Maxs + boundsPadding ) );
 		}
+
+		return result;
 	}
 
 	/// <summary>
@@ -212,6 +256,16 @@ static class GbxSkeleton
 	/// instead of jumping back from it.</param>
 	public static bool AddAnimation( ModelBuilder builder, string name, ModelAnimation animation, int[] map, Transform[] bindPose, Transform[] overlayBase, float scale, bool looping, TagEntry graph, Sandbox.Diagnostics.Logger log, bool wrap = false )
 	{
+		if ( PrepareAnimation( name, animation, map, bindPose, overlayBase, scale, looping, graph, log, wrap ) is not { } prepared )
+			return false;
+
+		AddAnimations( builder, [prepared] );
+		return true;
+	}
+
+	// Decodes one animation's frames into plain bone-transform arrays off the main thread.
+	public static PreparedAnimation PrepareAnimation( string name, ModelAnimation animation, int[] map, Transform[] bindPose, Transform[] overlayBase, float scale, bool looping, TagEntry graph, Sandbox.Diagnostics.Logger log, bool wrap = false )
+	{
 		NodePose[] poses;
 		try
 		{
@@ -220,18 +274,17 @@ static class GbxSkeleton
 		catch ( Exception e )
 		{
 			log.Warning( $"{graph}: couldn't read animation {animation.Name}: {e.Message}" );
-			return false;
+			return null;
 		}
 
 		var nodeCount = animation.NodeCount;
-		var frame = new Transform[bindPose.Length];
+		var frameCount = animation.FrameCount + (wrap ? 1 : 0);
+		var frames = new Transform[frameCount][];
 
-		var output = builder.AddAnimation( name, animation.FrameRate );
-		output.WithLooping( looping );
-
-		for ( var i = 0; i < animation.FrameCount + (wrap ? 1 : 0); i++ )
+		for ( var i = 0; i < frameCount; i++ )
 		{
 			var f = i % animation.FrameCount;
+			var frame = new Transform[bindPose.Length];
 			bindPose.CopyTo( frame, 0 );
 
 			for ( var n = 0; n < nodeCount; n++ )
@@ -257,10 +310,10 @@ static class GbxSkeleton
 				}
 			}
 
-			output.AddFrame( frame.AsSpan() );
+			frames[i] = frame;
 		}
 
-		return true;
+		return new PreparedAnimation( name, animation.FrameRate, looping, frames );
 	}
 
 	/// <summary>

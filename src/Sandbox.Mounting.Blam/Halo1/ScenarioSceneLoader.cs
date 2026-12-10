@@ -31,6 +31,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 
 	// Time spent loading placed objects' models (BuildScene's timing log).
 	long _objectModelMilliseconds;
+	ModelPrewarm _prewarm;
 
 	// Placed objects' lighting and change colors, for their renderers' tints.
 	ObjectAppearance _appearance;
@@ -63,6 +64,8 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		var laps = new Dictionary<string, double>();
 		var slices = 0;
 		var total = 0.0;
+		_objectModelMilliseconds = 0;
+		_prewarm = null;
 
 		using var steps = Steps( slice, keep: target is null );
 		try
@@ -92,7 +95,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			ClearBuildState();
 		}
 
-		Host.Logger.Info( $"{System.IO.Path.GetFileNameWithoutExtension( MapPath )} scene built in {total:0} ms over {slices} slices: {string.Join( ", ", laps.Select( l => $"{l.Key} {l.Value:0}" ) )} (object models {_objectModelMilliseconds})" );
+		Host.Logger.Info( $"{System.IO.Path.GetFileNameWithoutExtension( MapPath )} scene built in {total:0} ms over {slices} slices: {string.Join( ", ", laps.Select( l => $"{l.Key} {l.Value:0}" ) )} (object models {_objectModelMilliseconds}, {FormatPrewarm( _prewarm )})" );
 	}
 
 	protected override void BuildScene()
@@ -143,11 +146,33 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		var bsps = LevelBsps( cache, scenario );
 		var netgameItems = NetgameItems( cache, scenario );
 		var netgamePlacements = netgameItems.Select( x => x.Placement ).ToList();
-		var modelPaths = scenario.Objects.Where( p => solo || !p.NotAutomatically ).Concat( netgamePlacements )
-			.Select( p => ObjectTags.GetObjectModel( cache, p.Object ) )
-			.Where( m => m is not null && m.Class == TagClasses.GbxModel )
-			.Select( m => HaloCeMount.ModelPath( Host.Ident, m.Path ) )
-			.Distinct().ToList();
+		var placements = scenario.Objects.Where( p => solo || !p.NotAutomatically ).Concat( netgamePlacements ).ToList();
+		var modelPaths = new List<string>();
+		var seenModels = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		var prewarmPaths = new List<string>();
+		var seenPrewarm = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var placement in placements )
+		{
+			var model = ObjectTags.GetObjectModel( cache, placement.Object );
+			if ( model is null || model.Class != TagClasses.GbxModel )
+				continue;
+
+			var modelPath = HaloCeMount.ModelPath( Host.Ident, model.Path );
+			if ( seenModels.Add( modelPath ) )
+				modelPaths.Add( modelPath );
+			if ( seenPrewarm.Add( modelPath ) )
+				prewarmPaths.Add( modelPath );
+			if ( ObjectTags.TransparencySelfOccludes( cache, placement.Object ) )
+			{
+				var prepassPath = $"mount://{Host.Ident}/{ObjectSelfOcclusion.PrepassResourceName( model.Path )}.vmdl";
+				if ( seenPrewarm.Add( prepassPath ) )
+					prewarmPaths.Add( prepassPath );
+			}
+		}
+
+		// Decode placed objects' models on workers while BSP models and visibility build.
+		using var prewarm = StartModelPrewarm( prewarmPaths );
+		_prewarm = prewarm;
 		yield return 0.01f;
 
 		// The BSPs' models, the biggest pieces, each built a few surfaces at a time.

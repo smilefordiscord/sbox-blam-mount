@@ -35,11 +35,22 @@ static class Halo2ModelAnimations
 		}
 	}
 
+	// Decoded animation sequence ready to commit to a ModelBuilder on the main thread.
+	public sealed record PreparedAnimation( string Name, float FrameRate, Transform[][] Frames );
+
 	/// <summary>
 	/// Adds the animations to a model whose bones are <paramref name="model"/>'s nodes, in order.
 	/// </summary>
 	/// <returns>The number of animations added.</returns>
 	public static int Add( ModelBuilder builder, RenderModelTag model, ModelTag hlmt, float scale )
+	{
+		var prepared = Prepare( model, hlmt, scale );
+		Apply( builder, prepared );
+		return prepared.Count;
+	}
+
+	// Decodes a model's animation graph into plain bone-transform arrays off the main thread.
+	public static List<PreparedAnimation> Prepare( RenderModelTag model, ModelTag hlmt, float scale )
 	{
 		ModelAnimationSet set;
 		try
@@ -48,49 +59,66 @@ static class Halo2ModelAnimations
 		}
 		catch ( Exception )
 		{
-			return 0;
+			return [];
 		}
 
-		return set is null ? 0 : Add( builder, set, scale );
+		return set is null ? [] : Prepare( set, scale );
 	}
 
 	// Adds a set's animations to a model whose bones are the set's nodes, in order.
 	// basePose gives the pose an overlay or replacement is baked over (null: the default pose).
 	public static int Add( ModelBuilder builder, ModelAnimationSet set, float scale, Func<RenderModelAnimation, IReadOnlyList<global::Blam.Halo1.Tags.NodePose>> basePose = null )
 	{
-		var added = 0;
-		var frame = new Transform[set.Nodes.Count];
+		var prepared = Prepare( set, scale, basePose );
+		Apply( builder, prepared );
+		return prepared.Count;
+	}
+
+	// Decodes an animation set's frames into plain bone-transform arrays off the main thread.
+	public static List<PreparedAnimation> Prepare( ModelAnimationSet set, float scale, Func<RenderModelAnimation, IReadOnlyList<global::Blam.Halo1.Tags.NodePose>> basePose = null )
+	{
+		var result = new List<PreparedAnimation>();
+		var nodeCount = set.Nodes.Count;
 		foreach ( var entry in set.Animations )
 		{
-			global::Blam.Halo1.Tags.NodePose[][] frames;
+			Transform[][] frames;
 			try
 			{
 				var under = entry.Animation.Type == global::Blam.AnimationType.Base ? null : basePose?.Invoke( entry );
-				frames = new global::Blam.Halo1.Tags.NodePose[entry.Animation.FrameCount][];
+				frames = new Transform[entry.Animation.FrameCount][];
 				for ( var f = 0; f < frames.Length; f++ )
-					frames[f] = set.LocalPose( entry, f, under );
+				{
+					var pose = set.LocalPose( entry, f, under );
+					var frame = new Transform[nodeCount];
+					for ( var i = 0; i < nodeCount; i++ )
+					{
+						var p = pose[i];
+						frame[i] = new Transform( (Vector3)p.Translation * scale, new Rotation( p.Rotation.X, p.Rotation.Y, p.Rotation.Z, p.Rotation.W ), p.Scale );
+					}
+
+					frames[f] = frame;
+				}
 			}
 			catch ( Exception )
 			{
 				continue;
 			}
 
-			var output = builder.AddAnimation( entry.Name, entry.Animation.FrameRate );
-			output.WithLooping( true );
-			foreach ( var pose in frames )
-			{
-				for ( var i = 0; i < frame.Length; i++ )
-				{
-					var p = pose[i];
-					frame[i] = new Transform( (Vector3)p.Translation * scale, new Rotation( p.Rotation.X, p.Rotation.Y, p.Rotation.Z, p.Rotation.W ), p.Scale );
-				}
-
-				output.AddFrame( frame.AsSpan() );
-			}
-
-			added++;
+			result.Add( new PreparedAnimation( entry.Name, entry.Animation.FrameRate, frames ) );
 		}
 
-		return added;
+		return result;
+	}
+
+	// Commits prepared animations to a ModelBuilder on the main thread.
+	public static void Apply( ModelBuilder builder, IReadOnlyList<PreparedAnimation> animations )
+	{
+		foreach ( var animation in animations )
+		{
+			var output = builder.AddAnimation( animation.Name, animation.FrameRate );
+			output.WithLooping( true );
+			foreach ( var frame in animation.Frames )
+				output.AddFrame( frame.AsSpan() );
+		}
 	}
 }

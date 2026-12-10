@@ -193,7 +193,7 @@ public sealed record TagField( string Name, int Offset, FieldKind Kind, int Widt
 public sealed class TagStruct
 {
 	readonly List<TagField> _fields = new();
-	Dictionary<string, TagField> _byName;
+	volatile Dictionary<string, TagField> _byName;
 
 	/// <summary>
 	/// What the structure is, for messages ("weapon", "weapon trigger").

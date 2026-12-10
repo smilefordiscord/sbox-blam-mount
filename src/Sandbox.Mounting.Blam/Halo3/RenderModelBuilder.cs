@@ -41,23 +41,184 @@ static class RenderModelBuilder
 	// LOD switch distance no view reaches: body group choices only go to LOD 0.
 	const float NeverSwitchDistance = 1e7f;
 
-	// skyScale > 0 builds a sky for a 3D skybox drawn that many times larger: meshes with a vertex colour stream (slot 2, the sky's baked light: MCC draws them with static_per_vertex_color) are lit by it (Halo3Lighting.VertexColor, colour in Sh0), and the fog measures distances that many times larger.
-	// A sky's translucent layers come back in skyLayers as models of their own, the returned model holds the rest: s&box sorts translucent objects, not a model's meshes, by the camera's distance to their bounds, so each layer sorts by where it is (Valhalla's ring, an arc thousands of units out, draws before the cloud layers around the camera, as in MCC).
-	public static Model Build( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0, List<Model> skyLayers = null )
+	// Precomputed geometry, decals, skeleton, animations, markers and collision ready to commit on the main thread.
+	public sealed class Prepared
+	{
+		public string Name;
+		public string MaterialBase;
+		public RenderModelTag Model;
+		public bool Skinned;
+		public float SkyScale;
+		public List<PreparedRegion> Regions;
+		public string[] Bones;
+		public Transform[] Pose;
+		public List<Halo3ModelAnimations.PreparedAnimation> Animations;
+		public List<PreparedMarker> Markers;
+		public CollisionHulls.Prepared Collision;
+		public bool HasCollisionModel;
+	}
+
+	public sealed record PreparedRegion( string Name, bool Hideable, List<PreparedChoice> Choices );
+	public sealed record PreparedChoice( int Index, string Name, List<PreparedMaterialPart> Parts );
+	public enum PreparedDecalKind { None, Albedo, Surface }
+	public sealed record PreparedAlbedoPiece( int Surface, List<Halo3SkinnedVertex> Vertices, List<Halo3Vertex> Unskinned, List<int> Indices, BBox Bounds );
+	public sealed record PreparedSurfacePiece( int Surface, List<int> Indices, BBox Bounds );
+	public sealed record PreparedMaterialPart( int MaterialIndex, Halo3Lighting Lighting, List<Halo3SkinnedVertex> Vertices, List<Halo3Vertex> Unskinned, List<int> Indices, BBox Bounds, PreparedDecalKind DecalKind, List<PreparedAlbedoPiece> AlbedoPieces, List<PreparedSurfacePiece> SurfacePieces );
+	public readonly record struct PreparedMarker( string Name, Vector3 Position, Rotation Rotation, string Bone );
+
+	// Decodes a Halo 3 render model, its decal splits, animations, markers and collision hulls off the main thread.
+	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0 )
 	{
 		var geometry = model.Geometry();
 		if ( !geometry.Load() )
 			return null;
 
-		var builder = Model.Builder.WithName( name );
 		var skinned = HasSkeleton( model ) || Halo3ModelAnimations.NeedsSkeleton( model, hlmt );
 		var materialBase = System.IO.Path.ChangeExtension( name, null );
+		var compression = geometry.Compression.Count > 0 ? geometry.Compression[0] : GeometryCompression.Identity;
+		var pose = DefaultPose( model, scale );
+		var surfaces = skyScale > 0 ? null : SurfaceTriangles( model, geometry, compression, scale );
+		var hideable = HideableRegions( hlmt );
+		var perRegion = ChoicesPerRegion( model, hideable );
+
+		var regions = new List<PreparedRegion>( model.Regions.Count );
+		var hasAnyPart = false;
+		foreach ( var region in model.Regions )
+		{
+			var choiceCount = Math.Min( region.Permutations.Count, perRegion );
+			var choices = new List<PreparedChoice>( choiceCount );
+			for ( var choice = 0; choice < choiceCount; choice++ )
+			{
+				var permutation = region.Permutations[choice];
+				var choiceName = ChoiceName( region, choice );
+				var preparedParts = new List<PreparedMaterialPart>();
+
+				for ( var m = Math.Max( 0, permutation.Mesh ); permutation.Mesh >= 0 && m < permutation.Mesh + permutation.MeshCount && m < geometry.Meshes.Count; m++ )
+				{
+					var mesh = geometry.Meshes[m];
+					if ( geometry.Vertices( mesh, compression ) is not { Count: > 0 } source )
+						continue;
+
+					List<Halo3SkinnedVertex> vertices = null;
+					List<Halo3Vertex> unskinned = null;
+					var colors = skyScale > 0 ? VertexColors( geometry, mesh, source.Count ) : null;
+					var lighting = colors is null ? Halo3Lighting.Probe : Halo3Lighting.VertexColor;
+
+					foreach ( var parts in mesh.Parts.Where( p => p.IsDrawn ).GroupBy( p => p.Material ) )
+					{
+						var indices = new List<int>();
+						foreach ( var part in parts )
+						{
+							foreach ( var (a, b, c) in geometry.Triangles( mesh, part ) )
+							{
+								if ( a >= source.Count || b >= source.Count || c >= source.Count )
+									continue;
+								indices.Add( a );
+								indices.Add( b );
+								indices.Add( c );
+							}
+						}
+
+						if ( indices.Count == 0 )
+							continue;
+
+						if ( vertices is null )
+						{
+							vertices = ReadVertices( geometry, mesh, source, model.Nodes.Count, scale );
+							var prt = AmbientPrt( geometry, mesh, source.Count );
+							for ( var v = 0; (colors is not null || prt is not null) && v < vertices.Count; v++ )
+							{
+								var vertex = vertices[v];
+								if ( colors is not null )
+									vertex.Sh0 = new Vector4( colors[v].X, colors[v].Y, colors[v].Z, 0 );
+								if ( prt is not null )
+									vertex.Sh1.w = 1 - prt[v];
+								vertices[v] = vertex;
+							}
+
+							if ( !skinned )
+								unskinned = vertices.Select( v => v.Unskinned ).ToList();
+						}
+
+						var decalKind = PreparedDecalKind.None;
+						List<PreparedAlbedoPiece> albedoPieces = null;
+						List<PreparedSurfacePiece> surfacePieces = null;
+						var partBounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
+
+						if ( surfaces is not null && IsAlbedoDecal( model, parts.Key ) )
+						{
+							decalKind = PreparedDecalKind.Albedo;
+							albedoPieces = new List<PreparedAlbedoPiece>();
+							foreach ( var (surface, piece) in AlbedoPieces( indices, vertices, surfaces ) )
+							{
+								var pieceIndices = Enumerable.Range( 0, piece.Count ).ToList();
+								var pieceUnskinned = skinned ? null : piece.Select( v => v.Unskinned ).ToList();
+								var pieceBounds = BBox.FromPoints( piece.Select( v => v.Position ) );
+								albedoPieces.Add( new PreparedAlbedoPiece( surface, piece, pieceUnskinned, pieceIndices, pieceBounds ) );
+							}
+						}
+						else if ( surfaces is not null && IsSurfaceDecal( model, parts.Key ) )
+						{
+							decalKind = PreparedDecalKind.Surface;
+							surfacePieces = new List<PreparedSurfacePiece>();
+							foreach ( var (surface, pieceIndices) in SplitBySurface( indices, vertices, surfaces ) )
+								surfacePieces.Add( new PreparedSurfacePiece( surface, pieceIndices, BBox.FromPoints( pieceIndices.Select( i => vertices[i].Position ) ) ) );
+						}
+
+						preparedParts.Add( new PreparedMaterialPart( parts.Key, lighting, vertices, unskinned, indices, partBounds, decalKind, albedoPieces, surfacePieces ) );
+						hasAnyPart = true;
+					}
+				}
+
+				choices.Add( new PreparedChoice( choice, choiceName, preparedParts ) );
+			}
+
+			regions.Add( new PreparedRegion( region.Name, hideable.Contains( region.Index ), choices ) );
+		}
+
+		if ( !hasAnyPart )
+			return null;
+
+		string[] bones = null;
+		List<Halo3ModelAnimations.PreparedAnimation> animations = null;
+		if ( skinned )
+		{
+			bones = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
+			animations = Halo3ModelAnimations.Prepare( model, hlmt, scale );
+		}
+
+		var markers = PrepareMarkers( model, bones, pose, scale );
+
+		CollisionHulls.Prepared preparedCollision = null;
+		if ( hlmt?.CollisionModel is { } collisionTag && CollisionBsps( new CollisionModelTag( collisionTag ), model, hlmt ) is { Count: > 0 } bsps )
+			preparedCollision = PrepareCollisionBodies( model, bsps, bones, pose, scale, BodyPhysics( hlmt, bones is not null ) );
+
+		return new Prepared
+		{
+			Name = name,
+			MaterialBase = materialBase,
+			Model = model,
+			Skinned = skinned,
+			SkyScale = skyScale,
+			Regions = regions,
+			Bones = bones,
+			Pose = pose,
+			Animations = animations,
+			Markers = markers,
+			Collision = preparedCollision,
+			HasCollisionModel = hlmt?.CollisionModel is not null,
+		};
+	}
+
+	// Creates materials, meshes, physics bodies and the final s&box Model on the main thread from prepared data.
+	public static Model BuildPrepared( Prepared prepared, List<Model> skyLayers = null )
+	{
+		var model = prepared.Model;
+		var builder = Model.Builder.WithName( prepared.Name );
 		var materials = new Dictionary<(int, Halo3Lighting, int), Material>();
 		var allVertices = new List<Halo3SkinnedVertex>();
 		var collisionVertices = new List<Vector3>();
 		var collisionIndices = new List<int>();
-		var compression = geometry.Compression.Count > 0 ? geometry.Compression[0] : GeometryCompression.Identity;
-		var pose = DefaultPose( model, scale );
 		Material placeholder = null;
 		var meshCount = 0;
 
@@ -79,14 +240,11 @@ static class RenderModelBuilder
 				var suffix = lighting == Halo3Lighting.Probe ? "" : $"_{lighting.ToString().ToLowerInvariant()}";
 				if ( under is not null )
 					suffix += $"_on_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( under.Path ) )}";
-				material = same.Value ?? Halo3Materials.Create( $"{materialBase}/{Halo3Mount.ResourcePath( shader.Path )}{suffix}.vmat", shader, lighting, skyScale: skyScale, surface: under );
+				material = same.Value ?? Halo3Materials.Create( $"{prepared.MaterialBase}/{Halo3Mount.ResourcePath( shader.Path )}{suffix}.vmat", shader, lighting, skyScale: prepared.SkyScale, surface: under );
 			}
 
 			return materials[(index, lighting, surface)] = material;
 		}
-
-		// The opaque triangles decals lie on, when the model has decals drawn with the surface under them.
-		var surfaces = skyScale > 0 ? null : SurfaceTriangles( model, geometry, compression, scale );
 
 		// A surface's material with a multiply decal in its albedo, the decal's uv in the second uv set.
 		var albedoMaterials = new Dictionary<(int, int), Material>();
@@ -95,110 +253,72 @@ static class RenderModelBuilder
 			if ( albedoMaterials.TryGetValue( (decal, surface), out var material ) )
 				return material;
 			var under = model.Materials[surface];
-			var name = $"{materialBase}/{Halo3Mount.ResourcePath( under.Path )}";
-			material = under is { Address: not 0 } ? Halo3Materials.Create( $"{name}_with_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( model.Materials[decal].Path ) )}.vmat", under, Halo3Lighting.Probe, albedoDecal: model.Materials[decal] ) : null;
+			var baseName = $"{prepared.MaterialBase}/{Halo3Mount.ResourcePath( under.Path )}";
+			material = under is { Address: not 0 } ? Halo3Materials.Create( $"{baseName}_with_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( model.Materials[decal].Path ) )}.vmat", under, Halo3Lighting.Probe, albedoDecal: model.Materials[decal] ) : null;
 			return albedoMaterials[(decal, surface)] = material;
 		}
 
-		// s&box allows 64 body group choices in all: models with more (the multiplayer armour sets) keep each region's first permutations, as many as fit.
-		// Regions some variant hides (mp_spawn_point's "invisible") get a last choice "none" with nothing in it.
-		var hideable = HideableRegions( hlmt );
-		var perRegion = ChoicesPerRegion( model, hideable );
-		foreach ( var region in model.Regions )
+		foreach ( var region in prepared.Regions )
 		{
-			for ( var choice = 0; choice < Math.Min( region.Permutations.Count, perRegion ); choice++ )
+			foreach ( var choice in region.Choices )
 			{
-				var permutation = region.Permutations[choice];
-				var choiceName = ChoiceName( region, choice );
 				var added = 0;
-				for ( var m = Math.Max( 0, permutation.Mesh ); permutation.Mesh >= 0 && m < permutation.Mesh + permutation.MeshCount && m < geometry.Meshes.Count; m++ )
+				foreach ( var part in choice.Parts )
 				{
-					var mesh = geometry.Meshes[m];
-					if ( geometry.Vertices( mesh, compression ) is not { Count: > 0 } source )
+					if ( MaterialFor( part.MaterialIndex, part.Lighting ) is not { } partMaterial )
 						continue;
 
-					List<Halo3SkinnedVertex> vertices = null;
-					foreach ( var parts in mesh.Parts.Where( p => p.IsDrawn ).GroupBy( p => p.Material ) )
+					void AddPiece( Material material, List<Halo3SkinnedVertex> pieceVertices, List<Halo3Vertex> pieceUnskinned, List<int> pieceIndices, BBox pieceBounds )
 					{
-						// Halo 3 winds front faces counter-clockwise, as s&box does.
-						var indices = new List<int>();
-						foreach ( var part in parts )
-						{
-							foreach ( var (a, b, c) in geometry.Triangles( mesh, part ) )
-							{
-								if ( a >= source.Count || b >= source.Count || c >= source.Count )
-									continue;
-								indices.Add( a );
-								indices.Add( b );
-								indices.Add( c );
-							}
-						}
-
-						var colors = skyScale > 0 ? VertexColors( geometry, mesh, source.Count ) : null;
-						var lighting = colors is null ? Halo3Lighting.Probe : Halo3Lighting.VertexColor;
-						if ( indices.Count == 0 || MaterialFor( parts.Key, lighting ) is not { } partMaterial )
-							continue;
-
-						if ( vertices is null )
-						{
-							vertices = ReadVertices( geometry, mesh, source, model.Nodes.Count, scale );
-							var prt = AmbientPrt( geometry, mesh, source.Count );
-							for ( var v = 0; ( colors is not null || prt is not null ) && v < vertices.Count; v++ )
-							{
-								var vertex = vertices[v];
-								if ( colors is not null )
-									vertex.Sh0 = new Vector4( colors[v].X, colors[v].Y, colors[v].Z, 0 );
-								if ( prt is not null )
-									vertex.Sh1.w = 1 - prt[v];
-								vertices[v] = vertex;
-							}
-						}
-
-						// Decals over the model's own surfaces, by the surface under each triangle: multiply ones as that surface with the decal in its albedo, other pre-lighting ones lit with its terms.
-						var pieces = new List<(Material Material, List<Halo3SkinnedVertex> Vertices, List<int> Indices)>();
-						if ( surfaces is not null && IsAlbedoDecal( model, parts.Key ) )
-						{
-							foreach ( var (surface, piece) in AlbedoPieces( indices, vertices, surfaces ) )
-							{
-								var albedo = surface >= 0 ? AlbedoMaterial( parts.Key, surface ) : null;
-								pieces.Add( albedo is null ? (partMaterial, vertices, indices) : (albedo, piece, Enumerable.Range( 0, piece.Count ).ToList()) );
-								if ( albedo is null )
-									break;
-							}
-						}
-						else if ( surfaces is not null && IsSurfaceDecal( model, parts.Key ) )
-						{
-							foreach ( var (surface, pieceIndices) in SplitBySurface( indices, vertices, surfaces ) )
-								pieces.Add( (surface < 0 ? partMaterial : MaterialFor( parts.Key, lighting, surface ) ?? partMaterial, vertices, pieceIndices) );
-						}
+						var drawn = new Mesh( choice.Name, material );
+						if ( prepared.Skinned )
+							drawn.CreateVertexBuffer( pieceVertices.Count, pieceVertices );
 						else
-							pieces.Add( (partMaterial, vertices, indices) );
+							drawn.CreateVertexBuffer( pieceUnskinned.Count, pieceUnskinned );
+						drawn.CreateIndexBuffer( pieceIndices.Count, pieceIndices );
+						drawn.Bounds = pieceBounds;
+						if ( skyLayers is not null && material.Shader?.ResourcePath is Halo3Materials.TransparentShaderPath or Halo3Materials.WaterShaderPath )
+							skyMeshes.Add( drawn );
+						else
+							builder.AddMesh( drawn, region.Name, choice.Index );
+						added++;
+						meshCount++;
+					}
 
-						foreach ( var (material, pieceVertices, pieceIndices) in pieces )
+					if ( part.DecalKind == PreparedDecalKind.Albedo )
+					{
+						foreach ( var piece in part.AlbedoPieces )
 						{
-							var drawn = new Mesh( choiceName, material );
-							if ( skinned )
-								drawn.CreateVertexBuffer( pieceVertices.Count, pieceVertices );
-							else
-								drawn.CreateVertexBuffer( pieceVertices.Count, pieceVertices.Select( v => v.Unskinned ).ToList() );
-							drawn.CreateIndexBuffer( pieceIndices.Count, pieceIndices );
-							drawn.Bounds = BBox.FromPoints( pieceIndices.Select( i => pieceVertices[i].Position ) );
-							if ( skyLayers is not null && material.Shader?.ResourcePath is Halo3Materials.TransparentShaderPath or Halo3Materials.WaterShaderPath )
-								skyMeshes.Add( drawn );
-							else
-								builder.AddMesh( drawn, region.Name, choice );
-							added++;
-							meshCount++;
-						}
+							var albedo = piece.Surface >= 0 ? AlbedoMaterial( part.MaterialIndex, piece.Surface ) : null;
+							if ( albedo is null )
+							{
+								AddPiece( partMaterial, part.Vertices, part.Unskinned, part.Indices, part.Bounds );
+								break;
+							}
 
-						if ( choice == 0 )
-						{
-							if ( skinned )
-								allVertices.AddRange( vertices );
-							var first = collisionVertices.Count;
-							collisionVertices.AddRange( vertices.Select( v => v.Position ) );
-							collisionIndices.AddRange( indices.Select( i => first + i ) );
+							AddPiece( albedo, piece.Vertices, piece.Unskinned, piece.Indices, piece.Bounds );
 						}
+					}
+					else if ( part.DecalKind == PreparedDecalKind.Surface )
+					{
+						foreach ( var piece in part.SurfacePieces )
+						{
+							var material = piece.Surface < 0 ? partMaterial : MaterialFor( part.MaterialIndex, part.Lighting, piece.Surface ) ?? partMaterial;
+							AddPiece( material, part.Vertices, part.Unskinned, piece.Indices, piece.Bounds );
+						}
+					}
+					else
+					{
+						AddPiece( partMaterial, part.Vertices, part.Unskinned, part.Indices, part.Bounds );
+					}
+
+					if ( choice.Index == 0 )
+					{
+						if ( prepared.Skinned )
+							allVertices.AddRange( part.Vertices );
+						var first = collisionVertices.Count;
+						collisionVertices.AddRange( part.Vertices.Select( v => v.Position ) );
+						collisionIndices.AddRange( part.Indices.Select( i => first + i ) );
 					}
 				}
 
@@ -206,20 +326,20 @@ static class RenderModelBuilder
 				if ( added == 0 )
 				{
 					placeholder ??= Material.Load( "materials/dev/reflectivity_30.vmat" );
-					builder.AddMesh( EmptyMesh( choiceName, placeholder ), region.Name, choice );
+					builder.AddMesh( EmptyMesh( choice.Name, placeholder ), region.Name, choice.Index );
 				}
 			}
 
 			// After the permutations: s&box shows a group's first choice by default.
-			if ( hideable.Contains( region.Index ) )
+			if ( region.Hideable )
 			{
 				placeholder ??= Material.Load( "materials/dev/reflectivity_30.vmat" );
-				builder.AddMesh( EmptyMesh( NoChoice, placeholder ), region.Name, Math.Min( region.Permutations.Count, perRegion ) );
+				builder.AddMesh( EmptyMesh( NoChoice, placeholder ), region.Name, region.Choices.Count );
 			}
 		}
 
 		foreach ( var mesh in skyMeshes )
-			skyLayers.Add( Model.Builder.WithName( $"{materialBase}_layer{skyLayers.Count}.vmdl" ).AddMesh( mesh ).Create() );
+			skyLayers.Add( Model.Builder.WithName( $"{prepared.MaterialBase}_layer{skyLayers.Count}.vmdl" ).AddMesh( mesh ).Create() );
 
 		if ( meshCount == 0 )
 			return null;
@@ -227,21 +347,17 @@ static class RenderModelBuilder
 		for ( var lod = 1; lod < 8; lod++ )
 			builder.WithLodDistance( lod, NeverSwitchDistance );
 
-		string[] bones = null;
-		if ( skinned )
+		if ( prepared.Skinned )
 		{
-			bones = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
-			AddBones( builder, model, bones, pose, allVertices );
-			Halo3ModelAnimations.Add( builder, model, hlmt, scale );
+			AddBones( builder, model, prepared.Bones, prepared.Pose, allVertices );
+			Halo3ModelAnimations.Apply( builder, prepared.Animations );
 		}
 
-		AddMarkers( builder, model, bones, pose, scale );
+		ApplyMarkers( builder, prepared.Markers );
 
-		// Physics from Halo's collision model (its BSPs as hulls in their nodes' default pose, surfaces per global material), else the drawn geometry of the default choices when the hlmt has one; traces hit the drawn geometry.
-		// With a skeleton each node's BSPs are a body on its bone, so ModelPhysics can move them with the animation (Zanzibar's wheel blades); ModelCollider puts them at their default pose.
-		if ( hlmt?.CollisionModel is { } collisionTag && CollisionBsps( new CollisionModelTag( collisionTag ), model, hlmt ) is { Count: > 0 } bsps )
-			AddCollisionBodies( builder, model, bsps, bones, pose, scale, BodyPhysics( hlmt, bones is not null ) );
-		else if ( hlmt?.CollisionModel is not null && collisionIndices.Count > 0 )
+		if ( prepared.Collision is not null )
+			CollisionHulls.Apply( builder, prepared.Collision, Halo3Surfaces.Get );
+		else if ( prepared.HasCollisionModel && collisionIndices.Count > 0 )
 			builder.AddCollisionMesh( collisionVertices, collisionIndices );
 
 		if ( collisionIndices.Count > 0 )
@@ -250,24 +366,19 @@ static class RenderModelBuilder
 		return builder.Create();
 	}
 
+	// skyScale > 0 builds a sky for a 3D skybox drawn that many times larger: meshes with a vertex colour stream (slot 2, the sky's baked light: MCC draws them with static_per_vertex_color) are lit by it (Halo3Lighting.VertexColor, colour in Sh0), and the fog measures distances that many times larger.
+	// A sky's translucent layers come back in skyLayers as models of their own, the returned model holds the rest: s&box sorts translucent objects, not a model's meshes, by the camera's distance to their bounds, so each layer sorts by where it is (Valhalla's ring, an arc thousands of units out, draws before the cloud layers around the camera, as in MCC).
+	public static Model Build( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0, List<Model> skyLayers = null ) =>
+		Prepare( name, model, hlmt, scale, skyScale ) is { } prepared ? BuildPrepared( prepared, skyLayers ) : null;
+
 	// A collision BSP to build, the node it moves with (-1 for none) and each of its surfaces' global material name (null for none).
 	sealed record NodeCollision( int Node, CollisionBsp Bsp, string[] Materials );
 
-	// One body per node with collision (one in model space without a skeleton), on its bone at the node's default pose, its BSPs as hulls (CollisionHulls) in the bone's space.
-	// A body's surface is the global material with the most area on it; a mesh fallback keeps one per triangle. Bodies on different bones are held together as in the default pose (JoinBodies).
-	static void AddCollisionBodies( ModelBuilder builder, RenderModelTag model, List<NodeCollision> bsps, string[] bones, Transform[] pose, float scale, Dictionary<int, PhysicsRigidBody> physics )
+	// Decodes per-node collision BSP convex pieces, fallback meshes, surface areas and joint frames off the main thread.
+	static CollisionHulls.Prepared PrepareCollisionBodies( RenderModelTag model, List<NodeCollision> bsps, string[] bones, Transform[] pose, float scale, Dictionary<int, PhysicsRigidBody> physics )
 	{
-		var slots = new Dictionary<string, byte>();
-		byte Slot( string material )
-		{
-			if ( !slots.TryGetValue( material ?? "", out var slot ) )
-			{
-				slots[material ?? ""] = slot = (byte)Math.Min( slots.Count, 255 );
-				builder.AddSurface( Halo3Surfaces.Get( material ) );
-			}
-			return slot;
-		}
-
+		var surfaces = new CollisionHulls.SurfaceSlots( StringComparer.Ordinal );
+		var preparedBodies = new List<CollisionHulls.PreparedBody>();
 		var bodies = new Dictionary<int, int>();
 		foreach ( var node in bsps.GroupBy( b => bones is null ? -1 : Math.Max( b.Node, 0 ) ) )
 		{
@@ -282,22 +393,16 @@ static class RenderModelBuilder
 				}
 			}
 
-			var body = builder.AddBody( surface: areas.Count > 0 ? Halo3Surfaces.Get( areas.MaxBy( a => a.Value ).Key ) : null, boneName: node.Key >= 0 ? bones[node.Key] : null );
-			if ( node.Key >= 0 )
-				body.SetBindPose( bindPose );
-			if ( physics.TryGetValue( node.Key, out var rigid ) )
-			{
-				body.Mass = rigid.Mass;
-				body.LinearDamping = rigid.LinearDamping;
-				body.AngularDamping = rigid.AngularDamping;
-			}
+			var mainMaterial = areas.Count > 0 ? areas.MaxBy( a => a.Value ).Key : null;
+			CollisionHulls.BodyMass? rigid = physics.TryGetValue( node.Key, out var r ) ? new CollisionHulls.BodyMass( r.Mass, r.LinearDamping, r.AngularDamping ) : null;
 			bodies[node.Key] = bodies.Count;
 
+			var shapes = new List<CollisionHulls.PreparedShape>();
 			foreach ( var bsp in node )
 			{
 				var nodePose = bsp.Node >= 0 ? pose[bsp.Node] : Transform.Zero;
 				Vector3 ToBody( System.Numerics.Vector3 p ) => bindPose.PointToLocal( nodePose.PointToWorld( (Vector3)p * scale ) );
-				CollisionHulls.Add( body, bsp.Bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
+				shapes.Add( CollisionHulls.PrepareShape( bsp.Bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
 				{
 					var indices = new List<uint>();
 					var triangleSurfaces = new List<byte>();
@@ -307,16 +412,18 @@ static class RenderModelBuilder
 						for ( var i = 1; i + 1 < corners.Length; i++ )
 						{
 							indices.AddRange( [(uint)corners[0], (uint)corners[i], (uint)corners[i + 1]] );
-							triangleSurfaces.Add( Slot( bsp.Materials[s] ) );
+							triangleSurfaces.Add( surfaces.Add( bsp.Materials[s] ) );
 						}
 					}
 					return (bsp.Bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
-				} );
+				} ) );
 			}
+
+			preparedBodies.Add( new CollisionHulls.PreparedBody( node.Key >= 0 ? bones[node.Key] : null, node.Key >= 0 ? bindPose : null, mainMaterial, shapes, rigid ) );
 		}
 
-		if ( bones is not null )
-			CollisionHulls.JoinBodies( builder, n => model.Nodes[n].Parent, model.Nodes.Count, bodies, pose );
+		var joints = bones is not null ? CollisionHulls.PlanJoints( n => model.Nodes[n].Parent, model.Nodes.Count, bodies, pose ) : [];
+		return new CollisionHulls.Prepared( preparedBodies, surfaces.Materials, joints );
 	}
 
 	// The physics model's mass and damping for each node's body, keyed as AddCollisionBodies groups them (-1 without a skeleton): of each region the first permutation's rigid bodies, as CollisionBsps builds the first permutation's collision.
@@ -699,11 +806,12 @@ static class RenderModelBuilder
 		}
 	}
 
-	// Markers as attachments on their node's bone (or placed by the node's default pose without a skeleton); repeated names get _1, _2...
-	static void AddMarkers( ModelBuilder builder, RenderModelTag model, string[] bones, Transform[] pose, float scale )
+	// Collects attachment names and transforms from a render model without touching ModelBuilder.
+	static List<PreparedMarker> PrepareMarkers( RenderModelTag model, string[] bones, Transform[] pose, float scale )
 	{
 		var taken = new HashSet<string>( bones ?? [], StringComparer.OrdinalIgnoreCase );
 		var counts = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
+		var markers = new List<PreparedMarker>();
 		foreach ( var marker in model.Markers )
 		{
 			if ( string.IsNullOrEmpty( marker.Name ) )
@@ -718,25 +826,76 @@ static class RenderModelBuilder
 			var node = marker.Node >= 0 && marker.Node < pose.Length ? marker.Node : 0;
 			var local = new Transform( (Vector3)marker.Translation * scale, new Rotation( marker.Rotation.X, marker.Rotation.Y, marker.Rotation.Z, marker.Rotation.W ) );
 			if ( bones is not null )
-				builder.AddAttachment( name, local.Position, local.Rotation, bones[node] );
+				markers.Add( new PreparedMarker( name, local.Position, local.Rotation, bones[node] ) );
 			else
 			{
 				var world = pose.Length > 0 ? pose[node].ToWorld( local ) : local;
-				builder.AddAttachment( name, world.Position, world.Rotation );
+				markers.Add( new PreparedMarker( name, world.Position, world.Rotation, null ) );
 			}
+		}
+
+		return markers;
+	}
+
+	static void ApplyMarkers( ModelBuilder builder, IReadOnlyList<PreparedMarker> markers )
+	{
+		foreach ( var marker in markers )
+		{
+			if ( marker.Bone is not null )
+				builder.AddAttachment( marker.Name, marker.Position, marker.Rotation, marker.Bone );
+			else
+				builder.AddAttachment( marker.Name, marker.Position, marker.Rotation );
 		}
 	}
 }
 
-// Loads a model tag (hlmt) as mount://halo3/<hlmt path>.vmdl, from the first of its maps whose render model geometry isn't stripped. Builds on the main thread, like the other mounts' models.
+// Loads a model tag (hlmt) as mount://halo3/<hlmt path>.vmdl, preparing geometry and animations off the main thread from the first of its maps whose render model geometry isn't stripped.
 sealed class RenderModelLoader( IReadOnlyList<(string MapPath, uint TagId)> sources ) : Halo3Loader
 {
-	protected override bool BuildsOnMainThread => true;
+	protected override bool PreparesOffMainThread => true;
 
-	protected override object Load()
+	sealed record State( int Index, TagEntry Tag, RenderModelBuilder.Prepared Model );
+
+	protected override object Prepare()
 	{
-		foreach ( var (mapPath, tagId) in sources )
+		for ( var i = 0; i < sources.Count; i++ )
 		{
+			var (mapPath, tagId) = sources[i];
+			var tag = Host.GetCache( mapPath ).GetTag( tagId );
+			if ( tag is null || new ModelTag( tag ).RenderModel is not { } renderModel )
+				continue;
+
+			try
+			{
+				if ( RenderModelBuilder.Prepare( Path, new RenderModelTag( renderModel ), new ModelTag( tag ), Halo3Mount.WorldScale ) is { } prepared )
+					return new State( i, tag, prepared );
+			}
+			catch ( Exception e )
+			{
+				Host.Logger.Warning( e, $"Couldn't build {tag}: {e.Message}" );
+			}
+		}
+
+		return null;
+	}
+
+	protected override object Build( object prepared )
+	{
+		var state = (State)prepared;
+		try
+		{
+			if ( RenderModelBuilder.BuildPrepared( state.Model ) is { } model )
+				return model;
+		}
+		catch ( Exception e )
+		{
+			Host.Logger.Warning( e, $"Couldn't build {state.Tag}: {e.Message}" );
+		}
+
+		// If the prepared source had no supported materials or failed during build, fall back to any remaining maps.
+		for ( var i = state.Index + 1; i < sources.Count; i++ )
+		{
+			var (mapPath, tagId) = sources[i];
 			var tag = Host.GetCache( mapPath ).GetTag( tagId );
 			if ( tag is null || new ModelTag( tag ).RenderModel is not { } renderModel )
 				continue;

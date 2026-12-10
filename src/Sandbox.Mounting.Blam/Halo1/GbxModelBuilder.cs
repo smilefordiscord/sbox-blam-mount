@@ -30,6 +30,341 @@ static class GbxModelBuilder
 		DepthPrepass,
 	}
 
+	// Precomputed geometry, skeleton, animations, markers and collision ready to commit on the main thread.
+	public sealed class Prepared
+	{
+		public string Name;
+		public CacheFile Cache;
+		public GbxModelTag Model;
+		public Parts Parts;
+		public bool Camouflaged;
+		public bool GammaAdd;
+		public bool Levels;
+		public bool AllLevels;
+		public List<PreparedBatch> Batches;
+		public List<Vector3> CollisionVertices;
+		public List<int> CollisionIndices;
+		public List<FlagCloth.PreparedFlag> Flags;
+		public GbxSkeleton.PreparedSkeleton Skeleton;
+		public List<ModelMarkers.PreparedMarker> Markers;
+		public ModelCollision.PreparedCollision Collision;
+		public ObjectLightingShape LightingShape;
+	}
+
+	// One decoded mesh batch grouped by shader, permutation, glass pass, body group choice and LOD mask.
+	public sealed class PreparedBatch
+	{
+		public TagEntry Shader;
+		public int Permutation;
+		public int GlassPass;
+		public string Group;
+		public int Choice;
+		public int Lods;
+		public readonly List<HaloVertex> Vertices = new();
+		public readonly List<HaloSkinnedVertex> Skinned = new();
+		public readonly List<int> Indices = new();
+		public BBox Bounds;
+	}
+
+	const float NeverSwitchDistance = 1e7f;
+
+	// Decodes a gbxmodel and its animations, markers, cloth and collision into plain data off the main thread.
+	public static Prepared Prepare( string name, CacheFile cache, GbxModelTag model, Sandbox.Diagnostics.Logger log, float scale = HaloCeMount.WorldScale, bool collision = true, bool animated = false, int? region = null, BBox? meshBounds = null, Parts parts = Parts.All, bool aimPoses = false, bool camouflaged = false, int forcedShaderPermutation = 0, bool gammaAdd = true )
+	{
+		var skinned = animated && AnimationSkeleton.HasSkeleton( cache, model );
+		var selfOccluding = parts is Parts.All or Parts.AllButGlass && ObjectTags.ModelSelfOccludes( cache, model.Tag );
+		var levels = scale == HaloCeMount.WorldScale;
+		var glassPass = parts switch { Parts.GlassTint => 1, Parts.GlassReflection => 2, _ => 0 };
+		var drawOnly = glassPass > 0 || parts == Parts.DepthPrepass;
+		var boundsPadding = glassPass > 0 ? glassPass : selfOccluding ? 1 : 0;
+		var wholeBounds = drawOnly || selfOccluding;
+		var collectCollision = collision && !drawOnly;
+		var nodeBones = skinned ? Enumerable.Range( 0, model.Nodes.Count ).ToArray() : null;
+
+		var batches = new List<PreparedBatch>();
+		var batchesByKey = new Dictionary<(uint Shader, int Permutation, int Pass, string Group, int Choice, int Lods), PreparedBatch>();
+		var allPositions = new List<Vector3>();
+		var collisionVertices = new List<Vector3>();
+		var collisionIndices = new List<int>();
+		var skinnedVertices = new List<HaloSkinnedVertex>();
+		var allSkinnedVertices = new List<HaloSkinnedVertex>();
+
+		void AddToBatch( TagEntry shader, int permutation, int pass, string group, int choice, int lods, List<HaloVertex> vertices, List<HaloSkinnedVertex> weighted, List<int> indices )
+		{
+			var key = parts == Parts.DepthPrepass ? (0u, 0, 0, group, choice, lods) : (shader.Id, permutation, pass, group, choice, lods);
+			if ( !batchesByKey.TryGetValue( key, out var batch ) )
+			{
+				batch = new PreparedBatch { Shader = shader, Permutation = permutation, GlassPass = pass, Group = group, Choice = choice, Lods = lods };
+				batchesByKey[key] = batch;
+				batches.Add( batch );
+			}
+
+			var first = batch.Vertices.Count;
+			if ( weighted is not null )
+				batch.Skinned.AddRange( weighted );
+			batch.Vertices.AddRange( vertices );
+			foreach ( var index in indices )
+				batch.Indices.Add( first + index );
+		}
+
+		for ( var regionIndex = 0; regionIndex < model.Regions.Count; regionIndex++ )
+		{
+			var modelRegion = model.Regions[regionIndex];
+			if ( modelRegion.Permutations.Count == 0 || (region is not null && region != regionIndex) )
+				continue;
+
+			var choices = modelRegion.Permutations.Count > 1 && !drawOnly ? modelRegion.Permutations.Count : 1;
+			var group = choices > 1 ? modelRegion.Name : null;
+
+			for ( var choice = 0; choice < choices; choice++ )
+			{
+				var permutation = modelRegion.Permutations[choice];
+				foreach ( var (geometry, lods) in Geometries( model, permutation, levels ) )
+				{
+					if ( geometry < 0 || geometry >= model.Geometries.Count )
+						continue;
+
+					var main = choice == 0 && geometry == permutation.DrawnGeometry;
+					foreach ( var part in model.Geometries[geometry] )
+					{
+						var modelShader = part.ShaderIndex >= 0 && part.ShaderIndex < model.Shaders.Count ? model.Shaders[part.ShaderIndex] : null;
+						var shader = modelShader?.Shader;
+						var shaderPermutation = forcedShaderPermutation > 0 ? forcedShaderPermutation : Math.Max( modelShader?.Permutation ?? 0, 0 );
+						if ( shader is null || !HaloMaterials.IsSupportedOnObject( shader.Class ) )
+							continue;
+
+						var isGlass = shader.Class == TagClasses.ShaderGlass;
+						var drawn = parts switch
+						{
+							Parts.All => !isGlass || !camouflaged,
+							Parts.AllButGlass => !isGlass,
+							Parts.DepthPrepass => ObjectSelfOcclusion.Occludes( cache, shader ),
+							_ => isGlass,
+						};
+						if ( !drawn && !main )
+							continue;
+
+						var source = model.ReadVertices( cache, part );
+						var vertices = new List<HaloVertex>( source.Length );
+						foreach ( var v in source )
+						{
+							var normal = (Vector3)v.Normal;
+							vertices.Add( new HaloVertex
+							{
+								Position = (Vector3)v.Position * scale,
+								Normal = normal,
+								Tangent = HaloVertex.Tangent4( normal, v.Tangent, v.Binormal ),
+								TexCoord = v.TexCoord,
+							} );
+						}
+
+						var triangles = GbxModelTag.ReadTriangles( cache, part );
+						var indices = new List<int>( triangles.Count );
+						for ( var i = 0; i < triangles.Count; i += 3 )
+						{
+							indices.Add( triangles[i + 2] );
+							indices.Add( triangles[i + 1] );
+							indices.Add( triangles[i] );
+						}
+
+						if ( indices.Count == 0 )
+							continue;
+
+						if ( collectCollision && main && HaloMaterials.IsSolid( shader.Class ) )
+						{
+							var collisionBase = collisionVertices.Count;
+							collisionVertices.AddRange( vertices.Select( x => x.Position ) );
+							collisionIndices.AddRange( indices.Select( x => collisionBase + x ) );
+						}
+
+						var weighted = nodeBones is not null ? GbxSkeleton.Skin( vertices, source, nodeBones ) : null;
+						if ( main )
+						{
+							allPositions.AddRange( vertices.Select( x => x.Position ) );
+							if ( weighted is not null )
+								allSkinnedVertices.AddRange( weighted );
+						}
+
+						if ( !drawn )
+							continue;
+
+						if ( weighted is not null && main )
+							skinnedVertices.AddRange( weighted );
+
+						if ( parts == Parts.All && isGlass )
+						{
+							AddToBatch( shader, shaderPermutation, 1, group, choice, lods, vertices, weighted, indices );
+							AddToBatch( shader, shaderPermutation, 2, group, choice, lods, vertices, weighted, indices );
+							continue;
+						}
+
+						AddToBatch( shader, shaderPermutation, glassPass, group, choice, lods, vertices, weighted, indices );
+					}
+				}
+			}
+		}
+
+		if ( batches.Count == 0 )
+			return null;
+
+		BBox? whole = null;
+		if ( wholeBounds && meshBounds is null && allPositions.Count > 0 )
+		{
+			var bounds = BBox.FromPoints( allPositions );
+			whole = new BBox( bounds.Mins - boundsPadding, bounds.Maxs + boundsPadding );
+		}
+
+		foreach ( var batch in batches )
+			batch.Bounds = whole ?? meshBounds ?? BBox.FromPoints( batch.Vertices.Select( x => x.Position ) );
+
+		var flags = parts == Parts.All && region is null && !skinned ? FlagCloth.PrepareFor( name, cache, model, scale, log ) : null;
+
+		var bones = skinned ? GbxSkeleton.BoneNames( model.Nodes.Select( n => n.Name ) ) : null;
+		GbxSkeleton.PreparedSkeleton skeleton = null;
+		if ( skinned )
+		{
+			var graphs = drawOnly
+				? new List<ModelAnimationsTag>()
+				: GbxSkeleton.FindAnimations( cache, model.Tag ).Select( g => new ModelAnimationsTag( cache, g ) ).ToList();
+			skeleton = GbxSkeleton.Prepare( model, drawOnly ? allSkinnedVertices : skinnedVertices, graphs, scale, log, boundsPadding, aimPoses );
+		}
+
+		List<ModelMarkers.PreparedMarker> markers = null;
+		ModelCollision.PreparedCollision preparedCollision = null;
+		if ( !drawOnly )
+		{
+			var pose = GbxSkeleton.DefaultPose( model, scale );
+			markers = ModelMarkers.Prepare( model, bones, pose, scale, new HashSet<string>( bones ?? [], StringComparer.OrdinalIgnoreCase ) );
+
+			var collisionTag = collision ? ObjectTags.FindCollisionModel( cache, model.Tag ) : null;
+			var character = collision && skinned && RagdollPlan.IsBipedModel( cache, model.Tag );
+			if ( collisionTag is not null || character )
+			{
+				try
+				{
+					var collisionModel = collisionTag is not null ? new CollisionModelTag( cache, collisionTag ) : null;
+					var ragdoll = character ? RagdollPlan.Build( cache, model, collisionModel, scale * 0.0254f ) : null;
+					if ( collisionModel is not null || ragdoll is not null )
+						preparedCollision = ModelCollision.Prepare( model, collisionModel, bones, pose, scale, ragdoll );
+				}
+				catch ( Exception e )
+				{
+					log.Warning( $"{name}: couldn't build the collision of {collisionTag?.ToString() ?? "its ragdoll"}: {e.Message}" );
+				}
+			}
+		}
+
+		var shape = levels ? ObjectLightingShape.ForModel( cache, model.Tag ) : null;
+		return new Prepared
+		{
+			Name = name,
+			Cache = cache,
+			Model = model,
+			Parts = parts,
+			Camouflaged = camouflaged,
+			GammaAdd = gammaAdd,
+			Levels = levels,
+			AllLevels = levels,
+			Batches = batches,
+			CollisionVertices = collisionVertices,
+			CollisionIndices = collisionIndices,
+			Flags = flags,
+			Skeleton = skeleton,
+			Markers = markers,
+			Collision = preparedCollision,
+			LightingShape = shape,
+		};
+	}
+
+	// Creates materials, meshes, physics bodies and the final s&box Model on the main thread from prepared data.
+	public static Model BuildPrepared( HaloCeMount host, Prepared prepared )
+	{
+		var builder = Model.Builder.WithName( prepared.Name );
+		var materials = new Dictionary<(uint Shader, int Permutation, int Pass), Material>();
+		Material prepassMaterial = null;
+
+		Material GetMaterial( PreparedBatch batch )
+		{
+			if ( prepared.Parts == Parts.DepthPrepass )
+				return prepassMaterial ??= Material.Create( $"{prepared.Name}/depth_prepass.vmat", ObjectSelfOcclusion.PrepassShaderPath ).AsTranslucent();
+
+			var key = (batch.Shader.Id, batch.Permutation, batch.GlassPass);
+			if ( materials.TryGetValue( key, out var material ) )
+				return material;
+
+			var materialName = $"{prepared.Name}/{batch.Shader.Path.Replace( '\\', '/' )}{(batch.Permutation > 0 ? $"_perm{batch.Permutation}" : "")}{(batch.GlassPass > 0 ? $"_pass{batch.GlassPass}" : "")}.vmat";
+			material = batch.GlassPass > 0
+				? GlassWaterMaterial.CreateGlass( host, materialName, prepared.Cache, batch.Shader, null, batch.GlassPass )
+				: prepared.Camouflaged && batch.Shader.Class == TagClasses.ShaderModel
+					? ModelMaterial.Create( host, materialName, prepared.Cache, batch.Shader, batch.Permutation, camouflaged: true )
+					: HaloMaterials.Create( host, materialName, prepared.Cache, batch.Shader, onObject: true, permutation: batch.Permutation, gammaAdd: prepared.GammaAdd );
+			return materials[key] = material;
+		}
+
+		foreach ( var batch in prepared.Batches )
+		{
+			var mesh = new Mesh( GetMaterial( batch ) );
+			if ( batch.Skinned.Count > 0 )
+				mesh.CreateVertexBuffer( batch.Skinned.Count, batch.Skinned );
+			else
+				mesh.CreateVertexBuffer( batch.Vertices.Count, batch.Vertices );
+			mesh.CreateIndexBuffer( batch.Indices.Count, batch.Indices );
+			mesh.Bounds = batch.Bounds;
+			AddMesh( builder, mesh, batch.Lods, batch.Group, batch.Choice );
+		}
+
+		if ( prepared.AllLevels )
+		{
+			for ( var lod = 1; lod < 8; lod++ )
+				builder.WithLodDistance( lod, NeverSwitchDistance );
+		}
+
+		if ( prepared.CollisionIndices.Count > 0 )
+			builder.AddTraceMesh( prepared.CollisionVertices, prepared.CollisionIndices );
+
+		if ( prepared.Flags is { Count: > 0 } )
+			FlagCloth.AddPrepared( host, prepared.Name, prepared.Cache, prepared.Flags, builder );
+
+		if ( prepared.Skeleton is not null )
+			GbxSkeleton.Apply( builder, prepared.Skeleton );
+
+		if ( prepared.Markers is not null )
+			ModelMarkers.Apply( builder, prepared.Markers );
+
+		if ( prepared.Collision is not null )
+			ModelCollision.Apply( builder, prepared.Collision );
+
+		var built = builder.Create();
+
+		// Which object it belongs to, for lighting it where a game puts it (see MovingObjectLights),
+		// and for picking its level of detail (see ModelDetailLevels).
+		if ( prepared.Levels )
+		{
+			MovingObjectLights.Register( built, prepared.Name, prepared.LightingShape );
+			ModelDetailLevels.Register( built, prepared.Name, prepared.Model, prepared.LightingShape );
+		}
+
+		return built;
+	}
+
+	static List<(int Geometry, int Lods)> Geometries( GbxModelTag model, ModelPermutation permutation, bool allLevels )
+	{
+		if ( !allLevels )
+			return [(permutation.DrawnGeometry, AllLods)];
+
+		var geometries = new List<(int Geometry, int Lods)>();
+		for ( var lod = 0; lod < permutation.Lods.Length; lod++ )
+		{
+			var geometry = permutation.Lods[ModelDetailLevels.Level( lod, model.DrawnLevel )];
+			var index = geometries.FindIndex( g => g.Geometry == geometry );
+			if ( index < 0 )
+				geometries.Add( (geometry, 1 << lod) );
+			else
+				geometries[index] = (geometry, geometries[index].Lods | 1 << lod);
+		}
+		return geometries;
+	}
+
 	/// <param name="scale">s&amp;box units per world unit.</param>
 	/// <param name="collision">Whether to give the model collision: physics and hitboxes from the
 	/// collision model of the objects using it, and a trace mesh of its solid parts.</param>
@@ -45,74 +380,10 @@ static class GbxModelBuilder
 	/// <param name="aimPoses">Also bake the unit's aiming into sequences (the <c>_aim</c> variant, see <see cref="AimPoses"/>).</param>
 	/// <param name="camouflaged">The variant for a camouflaged object (the <c>_camo</c> models, see <see cref="Meshes.Camouflaged"/>).</param>
 	/// <param name="forcedShaderPermutation">The variant for an object that forces a shader permutation (the <c>_perm</c> models, see <see cref="Meshes.ForcedShaderPermutation"/>).</param>
-	public static Model Build( HaloCeMount host, string name, CacheFile cache, GbxModelTag model, float scale = HaloCeMount.WorldScale, bool collision = true, bool animated = false, int? region = null, BBox? meshBounds = null, Parts parts = Parts.All, bool aimPoses = false, bool camouflaged = false, int forcedShaderPermutation = 0, bool gammaAdd = true )
-	{
-		var builder = Model.Builder.WithName( name );
-		var skinned = animated && AnimationSkeleton.HasSkeleton( cache, model );
-		var selfOccluding = parts is Parts.All or Parts.AllButGlass && ObjectTags.ModelSelfOccludes( cache, model.Tag );
-		var levels = scale == HaloCeMount.WorldScale;
-		var meshes = new Meshes( host, name, cache, builder, scale, collision, meshBounds, parts ) { Camouflaged = camouflaged, ForcedShaderPermutation = forcedShaderPermutation, SelfOccluding = selfOccluding, AllLevels = levels, GammaAdd = gammaAdd };
-		meshes.Add( model, region, skinned ? Enumerable.Range( 0, model.Nodes.Count ).ToArray() : null );
-
-		if ( meshes.Count == 0 )
-			return null;
-
-		// Objects collide with their collision model, like Halo's; objects without one don't
-		// collide at all (flag bases, shrubs), so the render geometry is only a trace mesh.
-		var collisionTag = collision && !meshes.DrawOnly ? ObjectTags.FindCollisionModel( cache, model.Tag ) : null;
-		meshes.Finish( collisionMesh: false );
-
-		// The CTF flag's cloth, in a body group per team.
-		if ( parts == Parts.All && region is null && !skinned )
-			FlagCloth.AddTo( host, name, cache, model, builder, scale );
-
-		var bones = skinned ? GbxSkeleton.BoneNames( model.Nodes.Select( n => n.Name ) ) : null;
-		if ( skinned )
-		{
-			var graphs = meshes.DrawOnly
-				? new List<ModelAnimationsTag>()
-				: GbxSkeleton.FindAnimations( cache, model.Tag ).Select( g => new ModelAnimationsTag( cache, g ) ).ToList();
-			GbxSkeleton.Build( builder, model, meshes.DrawOnly ? meshes.AllSkinnedVertices : meshes.SkinnedVertices, graphs, scale, host.Logger, meshes.BoundsPadding, aimPoses );
-		}
-
-		// The glass and depth prepass models are bone merged onto the rest, which has the markers and collision.
-		if ( !meshes.DrawOnly )
-		{
-			var pose = GbxSkeleton.DefaultPose( model, scale );
-			ModelMarkers.Add( builder, model, bones, pose, scale, new HashSet<string>( bones ?? [], StringComparer.OrdinalIgnoreCase ) );
-
-			// Characters' bodies make a ragdoll (bipeds' models, and their _aim and _camo variants),
-			// of capsules alone for the few without a collision model (cutscene pilots).
-			var character = collision && skinned && RagdollPlan.IsBipedModel( cache, model.Tag );
-			if ( collisionTag is not null || character )
-			{
-				try
-				{
-					var collisionModel = collisionTag is not null ? new CollisionModelTag( cache, collisionTag ) : null;
-					var ragdoll = character ? RagdollPlan.Build( cache, model, collisionModel, scale * 0.0254f ) : null;
-					if ( collisionModel is not null || ragdoll is not null )
-						ModelCollision.Add( builder, model, collisionModel, bones, pose, scale, ragdoll );
-				}
-				catch ( Exception e )
-				{
-					host.Logger.Warning( $"{name}: couldn't build the collision of {collisionTag?.ToString() ?? "its ragdoll"}: {e.Message}" );
-				}
-			}
-		}
-
-		var built = builder.Create();
-
-		// Which object it belongs to, for lighting it where a game puts it (see MovingObjectLights),
-		// and for picking its level of detail (see ModelDetailLevels).
-		if ( levels )
-		{
-			var shape = ObjectLightingShape.ForModel( cache, model.Tag );
-			MovingObjectLights.Register( built, name, shape );
-			ModelDetailLevels.Register( built, name, model, shape );
-		}
-
-		return built;
-	}
+	public static Model Build( HaloCeMount host, string name, CacheFile cache, GbxModelTag model, float scale = HaloCeMount.WorldScale, bool collision = true, bool animated = false, int? region = null, BBox? meshBounds = null, Parts parts = Parts.All, bool aimPoses = false, bool camouflaged = false, int forcedShaderPermutation = 0, bool gammaAdd = true ) =>
+		Prepare( name, cache, model, host.Logger, scale, collision, animated, region, meshBounds, parts, aimPoses, camouflaged, forcedShaderPermutation, gammaAdd ) is { } prepared
+			? BuildPrepared( host, prepared )
+			: null;
 
 	// A collision-only model for an object showing other region permutations than the first, with the model's skeleton so it stands in for the model's own physics.
 	public static Model BuildCollision( string name, CacheFile cache, GbxModelTag model, CollisionModelTag collision, IReadOnlyList<int> regionPermutations, float scale = HaloCeMount.WorldScale )
@@ -555,12 +826,14 @@ sealed class GbxModelLoader( string mapPath, uint tagId, bool aimPoses = false, 
 	/// </summary>
 	public static string AimResourceName( string modelTagPath ) => $"{HaloCeMount.ResourcePath( modelTagPath )}_aim";
 
-	protected override bool BuildsOnMainThread => true;
+	protected override bool PreparesOffMainThread => true;
 
-	protected override object Load()
+	protected override object Prepare()
 	{
 		var cache = Host.GetCache( mapPath );
 		var tag = cache.GetTag( tagId );
-		return tag is null ? null : GbxModelBuilder.Build( Host, Path, cache, new GbxModelTag( cache, tag ), animated: true, parts: parts, aimPoses: aimPoses, camouflaged: camouflaged, forcedShaderPermutation: forcedShaderPermutation );
+		return tag is null ? null : GbxModelBuilder.Prepare( Path, cache, new GbxModelTag( cache, tag ), Host.Logger, animated: true, parts: parts, aimPoses: aimPoses, camouflaged: camouflaged, forcedShaderPermutation: forcedShaderPermutation );
 	}
+
+	protected override object Build( object prepared ) => GbxModelBuilder.BuildPrepared( Host, (GbxModelBuilder.Prepared)prepared );
 }
