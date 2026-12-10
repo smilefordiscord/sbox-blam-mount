@@ -272,7 +272,7 @@ public sealed class ObjectAttachments {
 					e.Light.Enabled = on && l.Dynamic && lit;
 				}
 				if ( change is not null && e.Flare is not null )
-					e.Flare.Attributes.Set( "HaloLightColor", new Vector3( color.r, color.g, color.b ) / MathF.PI );
+					e.Flare.Attributes.Set( "HaloLightColor", new Vector3( color.r, color.g, color.b ) );
 				on = on && lit;
 			}
 
@@ -315,13 +315,13 @@ public sealed class ObjectAttachments {
 		var color = Lerp( l.ColorAtZero, l.ColorAtOne, value );
 		if ( change is not { } c ) return color;
 		if ( l.ColorAlpha is { Length: 2 } alpha && (alpha[0] > 1e-6f || alpha[1] > 1e-6f) ) {
-			var share = MathF.PI * (1 - alpha[0].LerpTo( alpha[1], value ));
+			var share = 1 - alpha[0].LerpTo( alpha[1], value );
 			color = new Color( color.r + (c.r - 1) * share, color.g + (c.g - 1) * share, color.b + (c.b - 1) * share );
 		}
 		else {
 			color = new Color( color.r * c.r, color.g * c.g, color.b * c.b );
 		}
-		return new Color( Math.Clamp( color.r, 0, MathF.PI ), Math.Clamp( color.g, 0, MathF.PI ), Math.Clamp( color.b, 0, MathF.PI ) );
+		return new Color( Math.Clamp( color.r, 0, 1 ), Math.Clamp( color.g, 0, 1 ), Math.Clamp( color.b, 0, 1 ) );
 	}
 
 	// A gel as a spot light cookie, and the cone half angle in degrees it fills.

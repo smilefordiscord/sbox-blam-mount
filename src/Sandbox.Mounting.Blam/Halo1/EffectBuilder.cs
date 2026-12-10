@@ -21,11 +21,6 @@ static class EffectBuilder
 	const float WorldScale = HaloCeMount.WorldScale;
 
 	/// <summary>
-	/// s&amp;box divides diffuse light by pi and Halo didn't (as for object lights).
-	/// </summary>
-	const float LightBrightness = MathF.PI;
-
-	/// <summary>
 	/// Builds the effect's locations, sounds and decals under <paramref name="root"/>, whose +X is
 	/// the effect's forward.
 	/// </summary>
@@ -152,7 +147,7 @@ static class EffectBuilder
 	/// <param name="tint">The object's change color the light is multiplied by (<see cref="LensFlares.ChangeColorTint"/>);
 	/// the flare model carries its own.</param>
 	/// <remarks>
-	/// A game drives it by the value v (0-1): the light's <c>LightColor</c> = <see cref="LightTag.ColorAt"/>(v) x pi,
+	/// A game drives it by the value v (0-1): the light's <c>LightColor</c> = <see cref="LightTag.ColorAt"/>(v),
 	/// its radius <see cref="LightTag.RadiusAt"/>(v) in s&amp;box units, enabled while the color isn't black; the
 	/// flare's renderer attribute <c>HaloFunctionScale</c> = v (or its tint = (v, v, v)).
 	/// </remarks>
@@ -161,7 +156,7 @@ static class EffectBuilder
 		var light = new LightTag( cache, tag );
 		if ( withLight && light.IsDynamic && light.Radius > 0 )
 		{
-			var color = light.ColorAt( value ) * (tint ?? System.Numerics.Vector3.One) * LightBrightness;
+			var color = light.ColorAt( value ) * (tint ?? System.Numerics.Vector3.One);
 			var radius = MathF.Max( light.RadiusAt( value ), 0.01f ) * WorldScale;
 			Light component;
 			if ( light.IsSpot )

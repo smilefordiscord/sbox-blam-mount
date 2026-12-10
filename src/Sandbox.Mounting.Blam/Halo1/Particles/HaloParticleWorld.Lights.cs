@@ -28,9 +28,6 @@ sealed partial class HaloParticleWorld
 
 	readonly List<LightInstance> _lights = new();
 
-	// s&box divides diffuse light by pi and Halo didn't (as for object lights).
-	const float LightBrightness = MathF.PI;
-
 	// An effect's light and lens flare, fading by its falloff function over its duration.
 	void StartLight( HaloEffectLight definition, GameObject location, float scale )
 	{
@@ -121,7 +118,7 @@ sealed partial class HaloParticleWorld
 
 		if ( instance.Light is { } component )
 		{
-			var color = System.Numerics.Vector3.Lerp( light.ColorLower, light.ColorUpper, intensity ) * LightBrightness;
+			var color = System.Numerics.Vector3.Lerp( light.ColorLower, light.ColorUpper, intensity );
 			var radius = light.RadiusAt( intensity );
 			component.LightColor = new Color( color.X, color.Y, color.Z );
 			if ( component is PointLight point )

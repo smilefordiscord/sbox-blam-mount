@@ -566,9 +566,7 @@ PS
 			sum += HaloPointLight( DynamicLightConstantByIndex( first ), positionWs, normalWs );
 		if ( count > 1 )
 			sum += HaloPointLight( DynamicLightConstantByIndex( second ), positionWs, normalWs );
-
-		// The mount scales Halo's light colors up by pi for s&box's lighting.
-		return sum / 3.14159265;
+		return sum;
 	}
 
 	#if HALO1_MODEL_SKIN

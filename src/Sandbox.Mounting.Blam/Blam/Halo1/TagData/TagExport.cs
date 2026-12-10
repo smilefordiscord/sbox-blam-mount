@@ -87,7 +87,7 @@ public static partial class TagExport
 	/// RestValue, OnAtRest, Tags, Light, LensFlare, Sounds }] }</c>. Position is in world units on the
 	/// model at its default pose, Rotation i, j, k, w. Scales are "a".."d" (A-D out) or "none".
 	/// <c>Light</c> (lights, and lens flares, whose light it is): <c>Type</c> point or spot, <c>Dynamic</c>,
-	/// <c>ColorAtZero</c> and <c>ColorAtOne</c> (s&amp;box LightColor, Halo's color x pi, with white as the
+	/// <c>ColorAtZero</c> and <c>ColorAtOne</c> (s&amp;box LightColor, Halo's color, with white as the
 	/// change color) and <c>RadiusAtZero</c>/<c>RadiusAtOne</c> (s&amp;box units): for a scale value v the
 	/// light is lerp(at zero, at one, v), off while its color is black. <c>ColorAlpha</c> is the color
 	/// bounds' alphas (see <see cref="LightTag.ColorAlpha"/>): a game that knows the object's
@@ -132,8 +132,8 @@ public static partial class TagExport
 			if ( (child.Kind is AttachmentKind.Light or AttachmentKind.LensFlare) && child.Type.Class == EffectTagClasses.Light )
 			{
 				var light = new LightTag( cache, child.Type );
-				var zero = light.ColorAt( 0 ) * MathF.PI;
-				var one = light.ColorAt( 1 ) * MathF.PI;
+				var zero = light.ColorAt( 0 );
+				var one = light.ColorAt( 1 );
 				json.WriteStartObject( "Light" );
 				json.WriteString( "Type", light.IsSpot ? "spot" : "point" );
 				json.WriteBoolean( "Dynamic", light.IsDynamic );
