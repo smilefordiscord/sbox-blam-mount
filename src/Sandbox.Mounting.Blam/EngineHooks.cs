@@ -71,6 +71,12 @@ static class EngineHooks
 	public static readonly EngineHook SoundChannels = new( Engine, "Sandbox.SoundData", HookKind.Property, "Channels", Fallback: SoundFromOgg.Fallback );
 	public static readonly EngineHook SoundBitsPerSample = new( Engine, "Sandbox.SoundData", HookKind.Property, "BitsPerSample", Fallback: SoundFromOgg.Fallback );
 
+	public static readonly EngineHook OpusOpen = new( Engine, "NativeEngine.OpusDecoder", HookKind.Method, "Open", Static: true, Parameters: ["System.Int32", "System.Int32"], Returns: "NativeEngine.OpusDecoder",
+		Fallback: "Halo 2 Opus sounds (most of them, all dialog) are silent" );
+	public static readonly EngineHook OpusDecode = new( Engine, "NativeEngine.OpusDecoder", HookKind.Method, "Decode", Parameters: ["System.IntPtr", "System.Int32", "System.IntPtr", "System.Int32"], Returns: "System.Int32", Fallback: OpusOpen.Fallback );
+	public static readonly EngineHook OpusClose = new( Engine, "NativeEngine.OpusDecoder", HookKind.Method, "Close", Parameters: [], Fallback: OpusOpen.Fallback );
+	public static readonly EngineHook OpusPointer = new( Engine, "NativeEngine.OpusDecoder", HookKind.Field, "self", Returns: "System.IntPtr", Fallback: OpusOpen.Fallback );
+
 	public static readonly EngineHook FileSystemInner = new( "Sandbox.Filesystem", "Sandbox.BaseFileSystem", HookKind.Field, "system", Returns: "Zio.IFileSystem",
 		Fallback: "MCC's folder is found only when its file system reports a full path" );
 
@@ -108,6 +114,7 @@ static class EngineHooks
 	[
 		AllScenes,
 		SoundFromOgg, SoundPcmData, SoundChannels, SoundBitsPerSample,
+		OpusOpen, OpusDecode, OpusClose, OpusPointer,
 		FileSystemInner,
 		MapInstanceLoadedMap, SceneMapVisibility, VisibilityClusterCount,
 		ModelBuilderAddMesh, ModelBuilderGroupChoice,

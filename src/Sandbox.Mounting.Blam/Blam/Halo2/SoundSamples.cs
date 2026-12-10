@@ -25,9 +25,15 @@ public sealed class SoundSamples : IDisposable
 	const int MaxOpusFrame = 5760;
 
 	readonly string _directory;
+	readonly Func<int, IOpusStream> _openOpus;
 	readonly Dictionary<string, RawFile> _files = new( StringComparer.OrdinalIgnoreCase );
 
-	public SoundSamples( string mapsDirectory ) => _directory = mapsDirectory;
+	// openOpus opens an Opus stream of the given channel count at 48 kHz; Opus sounds can't be decoded without one.
+	public SoundSamples( string mapsDirectory, Func<int, IOpusStream> openOpus )
+	{
+		_directory = mapsDirectory;
+		_openOpus = openOpus;
+	}
 
 	/// <summary>
 	/// The name of the sample file a sound's chunks are in (<c>neutral</c>, <c>en</c>...), or null for a language MCC
@@ -59,9 +65,9 @@ public sealed class SoundSamples : IDisposable
 	/// <summary>
 	/// Whether samples stored this way can be decoded.
 	/// </summary>
-	public static bool CanDecode( SoundCompression compression, int channels ) => compression switch
+	public bool CanDecode( SoundCompression compression, int channels ) => compression switch
 	{
-		SoundCompression.Opus => channels is 1 or 2,
+		SoundCompression.Opus => _openOpus is not null && channels is 1 or 2,
 		SoundCompression.XboxAdpcm => channels is 1 or 2,
 		SoundCompression.PcmLittleEndian or SoundCompression.PcmBigEndian => true,
 		_ => false,
@@ -81,7 +87,7 @@ public sealed class SoundSamples : IDisposable
 		var written = 0;
 
 		// The chunks are one stream: Opus carries its decoder state from one chunk into the next.
-		var opus = compression == SoundCompression.Opus ? new Concentus.Structs.OpusDecoder( 48000, channels ) : null;
+		using var opus = compression == SoundCompression.Opus ? _openOpus?.Invoke( channels ) ?? throw new NotSupportedException( "No Opus decoder" ) : null;
 		var frame = opus is null ? null : new short[MaxOpusFrame * channels];
 
 		foreach ( var chunk in chunks )
@@ -106,7 +112,7 @@ public sealed class SoundSamples : IDisposable
 	/// <summary>
 	/// Decodes one chunk of Opus packets, each a 16 bit length and the packet, the last one's length negated.
 	/// </summary>
-	static int DecodeOpus( Concentus.Structs.OpusDecoder decoder, ReadOnlySpan<byte> data, int channels, short[] frame, Span<short> output )
+	static int DecodeOpus( IOpusStream decoder, ReadOnlySpan<byte> data, int channels, short[] frame, Span<short> output )
 	{
 		var written = 0;
 		for ( var p = 0; p + 2 <= data.Length; )
@@ -116,7 +122,7 @@ public sealed class SoundSamples : IDisposable
 			if ( size == 0 || p + 2 + size > data.Length )
 				break;
 
-			var samples = decoder.Decode( data.Slice( p + 2, size ), frame, MaxOpusFrame ) * channels;
+			var samples = decoder.Decode( data.Slice( p + 2, size ), frame ) * channels;
 			var copied = Math.Min( samples, output.Length - written );
 			frame.AsSpan( 0, copied ).CopyTo( output[written..] );
 			written += copied;

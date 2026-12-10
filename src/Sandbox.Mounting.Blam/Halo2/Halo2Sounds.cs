@@ -30,7 +30,7 @@ sealed class Halo2Sounds : IDisposable
 			return null;
 		}
 
-		return new Halo2Sounds( new SoundSamples( mapsDirectory ) );
+		return new Halo2Sounds( new SoundSamples( mapsDirectory, EngineInternals.OpenOpus ) );
 	}
 
 	/// <summary>
@@ -88,7 +88,7 @@ sealed class Halo2Sounds : IDisposable
 	void Register( MountContext context, TagEntry tag, SoundClassesTag classes )
 	{
 		var sound = new SoundTag( tag, Language );
-		if ( sound.IsRemasteredOnly || !SoundSamples.CanDecode( sound.Compression, sound.Channels ) )
+		if ( sound.IsRemasteredOnly || !_samples.CanDecode( sound.Compression, sound.Channels ) )
 			return;
 
 		var soundClass = classes?.Get( sound.SoundClass );

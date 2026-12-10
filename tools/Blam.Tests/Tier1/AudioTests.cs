@@ -1,20 +1,19 @@
-extern alias ConcentusPackage;
-
 using System.Buffers.Binary;
 using System.Text;
 using Blam.Audio;
 using Blam.Audio.Celt;
 using Blam.Tests.Support;
 using Xunit;
-using PackageEncoder = ConcentusPackage::Concentus.Structs.OpusEncoder;
-using PackageDecoder = ConcentusPackage::Concentus.Structs.OpusDecoder;
-using PackageApplication = ConcentusPackage::Concentus.Enums.OpusApplication;
-using PackageMode = ConcentusPackage::Concentus.Enums.OpusMode;
-using PackageBandwidth = ConcentusPackage::Concentus.Enums.OpusBandwidth;
+using Blam.Halo2;
+using Blam.Halo2.Tags;
+using PackageEncoder = Concentus.Structs.OpusEncoder;
+using PackageApplication = Concentus.Enums.OpusApplication;
+using PackageMode = Concentus.Enums.OpusMode;
+using PackageBandwidth = Concentus.Enums.OpusBandwidth;
 
 namespace Blam.Tests.Tier1;
 
-// The audio decoders on synthetic data: round trips through an encoder written here (IMA ADPCM) or the full Concentus package (Opus), FSB5 banks built in memory, and pinned hashes where no encoder exists (CELT 0.11).
+// The audio decoders on synthetic data: round trips through an encoder written here (IMA ADPCM) or the Concentus package (Halo 2's Opus chunk framing; the mount decodes Opus with s&box's libopus), FSB5 banks built in memory, and pinned hashes where no encoder exists (CELT 0.11).
 public sealed class AudioTests
 {
 	static short[] Sine( int frames, int channels, int rate, float frequency, float amplitude = 12000 )
@@ -129,49 +128,68 @@ public sealed class AudioTests
 		Assert.Equal( 5221578125537488771UL, StableHasher.HashShorts( XboxAdpcm.Decode( data, 2, 40 * 64 ) ) );
 	}
 
-	// Opus through the full Concentus encoder: the vendored decoder must end each packet with the encoder's range coder state (the bit-exactness check of Opus conformance testing), and sound like the input.
+	// Halo 2's Opus chunks (packets after 16 bit lengths, the last length negated, zero padding to 0x80) through SoundSamples: one stream across chunks, the same samples as the packets decoded in a row.
 	[Theory]
-	[InlineData( "silk", 1 )]
-	[InlineData( "silk", 2 )]
-	[InlineData( "hybrid", 1 )]
-	[InlineData( "hybrid", 2 )]
-	[InlineData( "celt", 1 )]
-	[InlineData( "celt", 2 )]
-	public void OpusDecodesWhatTheEncoderEncoded( string mode, int channels )
+	[InlineData( 1 )]
+	[InlineData( 2 )]
+	public void HaloTwoOpusChunksDecodeAsOneStream( int channels )
 	{
-		const int rate = 48000, frame = 960;
-		// The managed codec on purpose: OpusCodecFactory would pick a native libopus where there is one.
+		const int frame = 240;
 #pragma warning disable CS0618
-		var encoder = new PackageEncoder( rate, channels, PackageApplication.OPUS_APPLICATION_AUDIO );
-		encoder.ForceMode = mode switch { "silk" => PackageMode.MODE_SILK_ONLY, "hybrid" => PackageMode.MODE_HYBRID, _ => PackageMode.MODE_CELT_ONLY };
-		encoder.Bitrate = mode == "silk" ? 32000 : 96000;
-		encoder.Bandwidth = mode switch { "silk" => PackageBandwidth.OPUS_BANDWIDTH_WIDEBAND, "hybrid" => PackageBandwidth.OPUS_BANDWIDTH_FULLBAND, _ => PackageBandwidth.OPUS_BANDWIDTH_FULLBAND };
-
-		var decoder = new Concentus.Structs.OpusDecoder( rate, channels );
-		var reference = new PackageDecoder( rate, channels );
+		var encoder = new PackageEncoder( 48000, channels, PackageApplication.OPUS_APPLICATION_AUDIO );
 #pragma warning restore CS0618
-		var pcm = Sine( frame * 50, channels, rate, mode == "silk" ? 300 : 1000 );
-		var decoded = new short[pcm.Length];
-		var referenceDecoded = new short[pcm.Length];
-		var packet = new byte[4000];
-		for ( var f = 0; f < 50; f++ )
+		encoder.ForceMode = PackageMode.MODE_CELT_ONLY;
+		encoder.Bitrate = 64000;
+		encoder.Bandwidth = PackageBandwidth.OPUS_BANDWIDTH_FULLBAND;
+		var pcm = Sine( frame * 60, channels, 48000, 1000 );
+		var packets = new List<byte[]>();
+		var buffer = new byte[1500];
+		for ( var f = 0; f < 60; f++ )
 		{
-			var input = pcm.AsSpan( f * frame * channels, frame * channels );
-			var length = encoder.Encode( input, frame, packet, packet.Length );
-			Assert.True( length > 1 );
-			var samples = decoder.Decode( packet.AsSpan( 0, length ), decoded.AsSpan( f * frame * channels ), frame );
-			Assert.Equal( frame, samples );
-			Assert.Equal( encoder.FinalRange, decoder.FinalRange );
-			reference.Decode( packet.AsSpan( 0, length ), referenceDecoded.AsSpan( f * frame * channels ), frame );
+			var length = encoder.Encode( pcm.AsSpan( f * frame * channels, frame * channels ), frame, buffer, buffer.Length );
+			Assert.Equal( 29 << 3 | (channels - 1) << 2, buffer[0] );
+			packets.Add( buffer[..length] );
 		}
 
-		// Concentus' PARITY build differs from the package's by a few LSB at most.
-		var largest = decoded.Zip( referenceDecoded, ( a, b ) => Math.Abs( a - b ) ).Max();
-		Assert.True( largest <= 16, $"largest difference from the package's decoder: {largest}" );
-		// SILK and hybrid don't keep the waveform, so the check is that the level survives.
-		static double Rms( short[] pcm, int skip ) => Math.Sqrt( pcm.Skip( skip ).Average( v => (double)v * v ) );
-		var ratio = Rms( decoded, frame * channels * 5 ) / Rms( pcm, frame * channels * 5 );
-		Assert.True( ratio is > 0.5 and < 1.5, $"decoded level {ratio:0.00} of the input's" );
+		var directory = Directory.CreateTempSubdirectory( "blam-opus-" );
+		try
+		{
+			var file = new List<byte>();
+			var chunks = new List<SoundChunk>();
+			foreach ( var range in new[] { 0..25, 25..60 } )
+			{
+				var chunk = packets.Take( range ).ToList();
+				var offset = file.Count;
+				for ( var i = 0; i < chunk.Count; i++ )
+				{
+					var length = (short)(i == chunk.Count - 1 ? -chunk[i].Length : chunk[i].Length);
+					file.AddRange( BitConverter.GetBytes( length ) );
+					file.AddRange( chunk[i] );
+				}
+				var size = file.Count - offset;
+				while ( file.Count % 0x80 != 0 )
+					file.Add( 0 );
+				chunks.Add( new SoundChunk( offset, size, chunk.Count * frame * channels * 2 ) );
+			}
+			File.WriteAllBytes( Path.Combine( directory.FullName, "sounds_neutral.dat" ), file.ToArray() );
+
+			using var samples = new SoundSamples( directory.FullName, PackageOpusStream.Open );
+			Assert.True( samples.CanDecode( SoundCompression.Opus, channels ) );
+			var decoded = samples.Decode( "neutral", SoundCompression.Opus, channels, chunks );
+
+			using var reference = PackageOpusStream.Open( channels );
+			var expected = new short[pcm.Length];
+			for ( var f = 0; f < packets.Count; f++ )
+				Assert.Equal( frame, reference.Decode( packets[f], expected.AsSpan( f * frame * channels, frame * channels ) ) );
+			Assert.Equal( expected, decoded );
+		}
+		finally
+		{
+			directory.Delete( true );
+		}
+
+		using var silent = new SoundSamples( directory.FullName, null );
+		Assert.False( silent.CanDecode( SoundCompression.Opus, channels ) );
 	}
 
 	[Theory]

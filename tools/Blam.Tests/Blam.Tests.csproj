@@ -27,8 +27,8 @@
     <PackageReference Include="Xunit.SkippableFact" Version="1.5.23" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.3.0" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.1" />
-    <!-- The full Concentus (encoder included), aliased away from the vendored decoder in Blam/Audio/Concentus, to round-trip Opus. -->
-    <PackageReference Include="Concentus" Version="2.2.2" Aliases="ConcentusPackage" />
+    <!-- Concentus encodes and decodes Opus for the tests; the mount itself decodes Opus with s&amp;box's libopus. -->
+    <PackageReference Include="Concentus" Version="2.2.2" />
   </ItemGroup>
 
   <!-- Where the golden file lives, so REGENERATE can rewrite it in the source tree. -->

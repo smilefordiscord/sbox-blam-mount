@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -133,6 +134,96 @@ static class EngineInternals
 		for ( var i = 0; i < samples.Length; i++ )
 			output[i] = (short)Math.Clamp( MathF.Round( samples[i] * 32767f ), -32768f, 32767f );
 		return output;
+	}
+
+	sealed record OpusCalls( Func<int, int, IntPtr> Open, Func<IntPtr, IntPtr, int, IntPtr, int, int> Decode, Action<IntPtr> Close );
+
+	static readonly Lazy<OpusCalls> Opus = new( BindOpus );
+
+	// Opens a 48 kHz Opus stream on s&box's native libopus (NativeEngine.OpusDecoder, behind SoundFile.FromOpusPackets), safe off the main thread; null without the hooks.
+	public static Func<int, global::Blam.Audio.IOpusStream> OpenOpus => Opus.Value is { } calls ? channels => new OpusStream( calls, channels ) : null;
+
+	static OpusCalls BindOpus()
+	{
+		var open = Method( EngineHooks.OpusOpen );
+		var decode = Method( EngineHooks.OpusDecode );
+		var close = Method( EngineHooks.OpusClose );
+		var pointer = Field( EngineHooks.OpusPointer );
+		if ( open is null || decode is null || close is null || pointer is null )
+			return null;
+
+		try
+		{
+			// The decoder is a struct around its native pointer, so each call rebuilds it from the pointer.
+			var self = Expression.Parameter( typeof( IntPtr ) );
+			var decoder = Expression.MemberInit( Expression.New( open.ReturnType ), Expression.Bind( pointer, self ) );
+			var rate = Expression.Parameter( typeof( int ) );
+			var channels = Expression.Parameter( typeof( int ) );
+			var packet = Expression.Parameter( typeof( IntPtr ) );
+			var bytes = Expression.Parameter( typeof( int ) );
+			var pcm = Expression.Parameter( typeof( IntPtr ) );
+			var frames = Expression.Parameter( typeof( int ) );
+			return new OpusCalls(
+				Expression.Lambda<Func<int, int, IntPtr>>( Expression.Field( Expression.Call( open, rate, channels ), pointer ), rate, channels ).Compile(),
+				Expression.Lambda<Func<IntPtr, IntPtr, int, IntPtr, int, int>>( Expression.Call( decoder, decode, packet, bytes, pcm, frames ), self, packet, bytes, pcm, frames ).Compile(),
+				Expression.Lambda<Action<IntPtr>>( Expression.Call( decoder, close ), self ).Compile() );
+		}
+		catch ( Exception e ) when ( e is ArgumentException or InvalidOperationException )
+		{
+			return null;
+		}
+	}
+
+	// One native decoder with pinned packet and PCM buffers for the calls.
+	sealed class OpusStream : global::Blam.Audio.IOpusStream
+	{
+		const int MaxFrames = 5760;
+
+		readonly OpusCalls _calls;
+		readonly int _channels;
+		readonly byte[] _packet = new byte[short.MaxValue];
+		readonly short[] _pcm;
+		GCHandle _packetPin, _pcmPin;
+		IntPtr _decoder;
+
+		public OpusStream( OpusCalls calls, int channels )
+		{
+			_calls = calls;
+			_channels = channels;
+			_pcm = new short[MaxFrames * channels];
+			_decoder = calls.Open( 48000, channels );
+			if ( _decoder == IntPtr.Zero )
+				throw new InvalidOperationException( "s&box couldn't open an Opus decoder" );
+
+			_packetPin = GCHandle.Alloc( _packet, GCHandleType.Pinned );
+			_pcmPin = GCHandle.Alloc( _pcm, GCHandleType.Pinned );
+		}
+
+		public int Decode( ReadOnlySpan<byte> packet, Span<short> pcm )
+		{
+			ObjectDisposedException.ThrowIf( _decoder == IntPtr.Zero, this );
+			if ( packet.Length > _packet.Length )
+				throw new InvalidDataException( $"Opus packet of {packet.Length} bytes" );
+
+			packet.CopyTo( _packet );
+			var frames = _calls.Decode( _decoder, _packetPin.AddrOfPinnedObject(), packet.Length, _pcmPin.AddrOfPinnedObject(), Math.Min( MaxFrames, pcm.Length / _channels ) );
+			if ( frames < 0 )
+				throw new InvalidDataException( $"libopus error {frames}" );
+
+			_pcm.AsSpan( 0, frames * _channels ).CopyTo( pcm );
+			return frames;
+		}
+
+		public void Dispose()
+		{
+			if ( _decoder == IntPtr.Zero )
+				return;
+
+			_calls.Close( _decoder );
+			_decoder = IntPtr.Zero;
+			_packetPin.Free();
+			_pcmPin.Free();
+		}
 	}
 
 	// Models.

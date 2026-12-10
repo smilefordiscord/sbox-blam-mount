@@ -26,12 +26,11 @@ This mount contains no game content, and no code from other projects apart from 
 ## Third-party code
 
 - **CELT 0.11.0** (https://downloads.xiph.org/releases/celt/), by Jean-Marc Valin, Timothy B. Terriberry, Gregory Maxwell, CSIRO, and the Xiph.Org Foundation. BSD license. Floating-point decoder ported to C# in `src/Sandbox.Mounting.Blam/Blam/Audio/Celt`, keeping license and copyright notices (used for MCC Halo CE sound banks).
-- **Concentus** (https://github.com/lostromb/concentus), by Logan Stromberg — a C# port of libopus (Xiph.Org Foundation, Skype Limited, CSIRO, Microsoft Corporation, Jean-Marc Valin, Gregory Maxwell, Mark Borgerding, Timothy B. Terriberry, and the Opus contributors). Opus BSD license. Decoder included in `src/Sandbox.Mounting.Blam/Blam/Audio/Concentus` with license and copyright notices (used for MCC Halo 2 Opus sounds).
 
 ## Platform
 
 - **s&box** (https://github.com/Facepunch/sbox-public), by Facepunch Studios. MIT.
-  The mounting API and built-in mounts as structural examples for runtime models, bones, skinning weights, and animation frames. Halo 3's FMOD Vorbis sounds are decoded by s&box's own Ogg Vorbis decoder, after the mount wraps them in Ogg pages, and Halo 3's level scripts are compiled with the Roslyn compiler s&box ships.
+  The mounting API and built-in mounts as structural examples for runtime models, bones, skinning weights, and animation frames. Halo 2's Opus sounds are decoded by s&box's own libopus decoder, Halo 3's FMOD Vorbis sounds by its Ogg Vorbis decoder after the mount wraps them in Ogg pages, and Halo 3's level scripts are compiled with the Roslyn compiler s&box ships.
 - **sbox-mounts** (https://github.com/Facepunch/sbox-mounts), by Facepunch Studios.
   Reference for how a mount exposes weapons to Facepunch's Sandbox (weapon prefabs on the engine's combat weapon component).
 

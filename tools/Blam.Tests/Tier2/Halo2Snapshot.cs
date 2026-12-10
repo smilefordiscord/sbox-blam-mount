@@ -60,7 +60,7 @@ public sealed class Halo2Snapshot : IGameSnapshot
 		PeriodicTables.TryLoad( Path.Combine( gameDirectory, "halo2.dll" ) );
 		_shared = CacheFile.Open( Path.Combine( _maps, "shared.map" ) );
 		_textures = new TextureFile( Path.Combine( _maps, "textures.dat" ) );
-		_samples = new SoundSamples( _maps );
+		_samples = new SoundSamples( _maps, PackageOpusStream.Open );
 	}
 
 	public IReadOnlyList<string> MapPaths => System.IO.Directory.EnumerateFiles( _maps, "*.map" )
@@ -159,7 +159,7 @@ public sealed class Halo2Snapshot : IGameSnapshot
 	ulong Sound( TagEntry tag, SoundClassesTag classes )
 	{
 		var sound = new SoundTag( tag, SoundLanguage.English );
-		if ( sound.IsRemasteredOnly || !SoundSamples.CanDecode( sound.Compression, sound.Channels ) )
+		if ( sound.IsRemasteredOnly || !_samples.CanDecode( sound.Compression, sound.Channels ) )
 			return 1;
 		var fileName = SoundSamples.FileName( sound, classes?.Get( sound.SoundClass )?.Multilingual ?? false, SoundLanguage.English );
 		if ( fileName is null || !_samples.Exists( fileName ) )
