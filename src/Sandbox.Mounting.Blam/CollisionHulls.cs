@@ -48,23 +48,4 @@ static class CollisionHulls
 			builder.AddFixedJoint( bodies[parent], body, new Transform( frame.Position, frame.Rotation.Normal ), Transform.Zero );
 		}
 	}
-
-	// A placed object's collision that stays where the level puts it: static, or for one playing an animation keyframed to its bones, as Halo tests each collision BSP where its node is (Zanzibar's wheel blades, an open door).
-	public static void AddFixed( GameObject go, ModelRenderer renderer, Model model, bool world )
-	{
-		if ( renderer is SkinnedModelRenderer { Sequence.Name.Length: > 0 } animated )
-		{
-			var physics = go.AddComponent<ModelPhysics>();
-			physics.Model = model;
-			physics.Renderer = animated;
-			physics.MotionEnabled = false;
-			return;
-		}
-
-		if ( world )
-			go.Tags.Add( "world" );
-		var collider = go.AddComponent<ModelCollider>();
-		collider.Model = model;
-		collider.Static = true;
-	}
 }

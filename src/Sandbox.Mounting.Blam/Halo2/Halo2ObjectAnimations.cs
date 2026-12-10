@@ -16,9 +16,9 @@ static class Halo2ObjectAnimations
 	/// <summary>
 	/// Adds the renderer for a placed object: a skinned renderer playing its animation if it has one to play,
 	/// otherwise a plain renderer. Units (bipeds, vehicles) with animations get a skinned renderer either way, in their
-	/// rest pose for a game to pose.
+	/// rest pose for a game to pose. So do jointed crates (Zanzibar's crane), whose bodies move their bones.
 	/// </summary>
-	public static ModelRenderer AddRenderer( GameObject go, Model model, TagEntry objectEntry, ObjectTag objectTag, ModelTag hlmt )
+	public static ModelRenderer AddRenderer( GameObject go, Model model, TagEntry objectEntry, ObjectTag objectTag, ModelTag hlmt, bool jointed = false )
 	{
 		Choice? choice = null;
 		if ( model.AnimationCount > 0 )
@@ -34,7 +34,7 @@ static class Halo2ObjectAnimations
 		}
 
 		var unit = model.AnimationCount > 0 && objectTag.Type is ObjectType.Biped or ObjectType.Vehicle;
-		if ( choice is null && !unit )
+		if ( choice is null && !unit && !(jointed && model.BoneCount > 1) )
 		{
 			var renderer = go.AddComponent<ModelRenderer>();
 			renderer.Model = model;

@@ -318,10 +318,11 @@ static class ScenarioObjectsBuilder
 			return null;
 
 		go.Tags.Add( placement.Kind.Replace( ' ', '_' ) );
+		var simulated = physics?.Bodies.Any( b => b.Motion is not (PhysicsModelMotion.Keyframed or PhysicsModelMotion.Fixed) ) ?? false;
 		if ( physics is not null )
-			AddCrateCollider( go, placement, physics );
+			AddCrateCollider( go, placement, physics, simulated );
 		else if ( SolidKinds.Contains( placement.Kind ) )
-			AddCollider( go, world: placement.Kind == "scenery" );
+			ObjectColliders.Add( go, world: placement.Kind == "scenery" );
 
 		// Objects the variant attaches (the Warthog's turret), lit like the object they're on.
 		var attachedObjects = AttachedObjects.For( placement.Object, placement.Frame, placement.Variant );
@@ -335,7 +336,7 @@ static class ScenarioObjectsBuilder
 
 			child.Tags.Add( "attached" );
 			if ( SolidKinds.Contains( placement.Kind ) )
-				AddCollider( child, world: placement.Kind == "scenery" );
+				ObjectColliders.Add( child, simulated, attached: simulated, world: placement.Kind == "scenery" );
 		}
 
 		return go;
@@ -367,7 +368,7 @@ static class ScenarioObjectsBuilder
 		if ( frame.Scale != 1 )
 			go.WorldScale = frame.Scale;
 
-		var renderer = Halo2ObjectAnimations.AddRenderer( go, model, objectEntry, objectTag, new ModelTag( hlmtTag ) );
+		var renderer = Halo2ObjectAnimations.AddRenderer( go, model, objectEntry, objectTag, new ModelTag( hlmtTag ), jointed: physics && model.Physics?.Parts.Count > 1 );
 		if ( tint is { } t )
 			renderer.Tint = t;
 
@@ -385,20 +386,9 @@ static class ScenarioObjectsBuilder
 		return go;
 	}
 
-	// Collision for an object whose model has physics (a collision model, see RenderModelBuilder), fixed where the level puts it (CollisionHulls.AddFixed).
-	static void AddCollider( GameObject go, bool world = false )
-	{
-		var renderer = go.GetComponent<ModelRenderer>();
-		if ( renderer?.Model is not { Physics.Parts.Count: > 0 } model )
-			return;
-
-		CollisionHulls.AddFixed( go, renderer, model, world );
-	}
-
-	// A crate's collision is its model's Halo physics, which stays still: the game simulates crates itself and moves the object.
-	// A crate with a body that moves is keyframed, one whose bodies are all fixed (a gravity lift) static.
+	// A crate's collision is its model's Halo physics. One Halo simulates (barrels, boxes, cones) is a body that falls and can be pushed or picked up (ObjectColliders); one whose bodies only move by animation is keyframed, one whose bodies are all fixed (a gravity lift) static.
 	// It's tagged halo_crate and halo_object_<n>, n its index in the scenario's crates (maps/<map>.json's Crates).
-	static void AddCrateCollider( GameObject go, ObjectPlacement placement, PhysicsModelPlan physics )
+	static void AddCrateCollider( GameObject go, ObjectPlacement placement, PhysicsModelPlan physics, bool simulated )
 	{
 		go.Tags.Add( "halo_crate" );
 		go.Tags.Add( $"halo_object_{placement.Data.Index}" );
@@ -406,6 +396,16 @@ static class ScenarioObjectsBuilder
 		var model = go.GetComponent<ModelRenderer>()?.Model;
 		if ( model?.Physics is not { Parts.Count: > 0 } )
 			return;
+
+		if ( simulated )
+		{
+			// PhysicsModelBodies adds a part per planned body, in order.
+			var fixedBones = model.Physics.Parts.Count == physics.Bodies.Count
+				? physics.Bodies.Select( ( b, i ) => b.Motion == PhysicsModelMotion.Fixed ? model.Physics.Parts[i].BoneName : null ).Where( n => n is not null ).ToList()
+				: [];
+			ObjectColliders.Add( go, simulated: true, fixedBones: fixedBones );
+			return;
+		}
 
 		var collider = go.AddComponent<ModelCollider>();
 		collider.Model = model;
