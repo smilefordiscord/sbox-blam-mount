@@ -21,6 +21,8 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		UsesAmmo = true;
 		DeployTime = 0;
 		PrimaryAutomatic = false;
+		// Halo weapons need a player holder for now.
+		UsableByNpcs = false;
 	}
 
 	// Public: the type library only lists this assembly's public members, and [Change] finds its callback there.
@@ -50,6 +52,9 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		HoldType = HoldTypeOfTag();
 		SetUpAmmo();
 		if ( string.IsNullOrEmpty( DisplayName ) ) DisplayName = WorldModelName();
+		// Recover the thumbnail icon when a dedicated server spawned the weapon without one.
+		if ( !Application.IsDedicatedServer && DisplayIcon is null && GameObject.PrefabInstanceSource is { Length: > 0 } prefab )
+			DisplayIcon = Texture.Load( $"thumb:{prefab}" );
 		if ( (DroppedModel ?? HaloModel) is { } model ) SetUpDropped( model );
 	}
 

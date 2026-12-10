@@ -78,6 +78,8 @@ sealed class WeaponPrefabLoader( SandboxWeapons.Entry entry, string previewModel
 			if ( weapon is Halo2Weapon halo2Weapon ) halo2Weapon.WeaponTag = entry.Tag;
 			else ((HaloWeapon)weapon).WeaponTag = entry.Tag;
 			weapon.DisplayName = entry.Title;
+			// Use the prefab's own spawn-menu thumbnail for Sandbox's weapon bar and kill feed.
+			if ( !Application.IsDedicatedServer ) weapon.DisplayIcon = Texture.Load( $"thumb:{Path}" );
 			weapon.PreferredSlot = entry.Slot;
 			weapon.SlotOrder = entry.Order;
 			weapon.Value = entry.Value;
