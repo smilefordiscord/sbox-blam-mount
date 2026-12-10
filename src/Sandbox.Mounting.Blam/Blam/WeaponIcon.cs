@@ -2,8 +2,8 @@ using System;
 
 namespace Blam;
 
-// A weapon glyph made into a Sandbox inventory icon, drawn as Sandbox's icon tool draws its own: 512x256, the weapon centred with a tenth to spare around the longer fit, facing left, white with only alpha (the HUD tints it), with an outline around the silhouette and no fill (stock icons are dark inside).
-// The glyph is redrawn at that size from its strokes and its silhouette, each picked out at the glyph's own resolution, so edges stay crisp and strokes stay solid when the HUD draws it small (its glow comes from solid pixels).
+// A weapon glyph made into a Sandbox inventory icon, drawn as Sandbox's icon tool draws its own: 512x256, the weapon centred with a tenth to spare around the longer fit, facing left, white with only alpha (the HUD tints it), Halo's strokes only (no fill: stock icons are dark inside).
+// The strokes are the glyph's opacity above its fill's, scaled up bilinearly, so Halo's own antialiasing is kept.
 public static class WeaponIcon
 {
 	public const int Width = 512;
@@ -11,29 +11,30 @@ public static class WeaponIcon
 
 	const float Padding = 1.1f;
 
-	// Sandbox's highlight outline, in icon pixels.
-	const float Outline = 3.5f;
-
 	public static (byte[] Rgba, int Width, int Height) Frame( byte[] glyph, int width, int height )
 	{
-		// Halo's glyphs are bright strokes over a fainter fill; only the strokes are kept.
+		// Halo's glyphs are opaque strokes over one fainter fill (CE 59 of 230, Halo 2 119 of 255): the commonest opacity between a tenth and 60% of the strongest.
 		var max = 0;
+		var counts = new int[256];
 		for ( var i = 3; i < glyph.Length; i += 4 )
-			max = Math.Max( max, glyph[i] );
-		var silhouette = new float[width * height];
-		var strokes = new float[width * height];
-		for ( var i = 0; i < silhouette.Length; i++ )
 		{
-			var a = glyph[i * 4 + 3];
-			silhouette[i] = a > max * 0.1f ? 1 : 0;
-			strokes[i] = a > max * 0.5f ? 1 : 0;
+			max = Math.Max( max, glyph[i] );
+			counts[glyph[i]]++;
 		}
+		var fill = 0;
+		for ( var a = max / 10 + 1; a <= max * 6 / 10; a++ )
+		{
+			if ( counts[a] > counts[fill] || fill == 0 && counts[a] > 0 )
+				fill = a;
+		}
+		var strokes = new float[width * height];
+		for ( var i = 0; i < strokes.Length; i++ )
+			strokes[i] = max > fill ? Math.Clamp( (glyph[i * 4 + 3] - fill) / (float)(max - fill), 0, 1 ) : 0;
 
 		var scale = Height / (Math.Max( height, width / 2f ) * Padding);
 		var left = (Width - width * scale) / 2;
 		var top = (Height - height * scale) / 2;
 
-		var inside = new float[Width * Height];
 		var alpha = new float[Width * Height];
 		for ( var y = 0; y < Height; y++ )
 		{
@@ -42,12 +43,9 @@ public static class WeaponIcon
 				var u = (x + 0.5f - left) / scale - 0.5f;
 				var v = (y + 0.5f - top) / scale - 0.5f;
 				var i = y * Width + x;
-				inside[i] = Crisp( Sample( silhouette, width, height, u, v ) );
-				alpha[i] = Crisp( Sample( strokes, width, height, u, v ) );
+				alpha[i] = Sample( strokes, width, height, u, v );
 			}
 		}
-
-		AddOutline( inside, alpha );
 
 		// Mirrored: Halo's glyphs face right, Sandbox's icons left.
 		var rgba = new byte[Width * Height * 4];
@@ -64,38 +62,6 @@ public static class WeaponIcon
 		return (rgba, Width, Height);
 	}
 
-	// A ring of Outline pixels around the silhouette, antialiased by the distance to its nearest inside pixel.
-	static void AddOutline( float[] inside, float[] alpha )
-	{
-		var reach = (int)MathF.Ceiling( Outline + 1 );
-		for ( var y = 0; y < Height; y++ )
-		{
-			for ( var x = 0; x < Width; x++ )
-			{
-				var i = y * Width + x;
-				if ( inside[i] >= 0.5f )
-					continue;
-
-				var nearest = float.MaxValue;
-				for ( var dy = -reach; dy <= reach; dy++ )
-				{
-					var sy = y + dy;
-					if ( sy < 0 || sy >= Height )
-						continue;
-					for ( var dx = -reach; dx <= reach; dx++ )
-					{
-						var sx = x + dx;
-						if ( sx >= 0 && sx < Width && inside[sy * Width + sx] >= 0.5f )
-							nearest = Math.Min( nearest, dx * dx + dy * dy );
-					}
-				}
-
-				var coverage = Math.Clamp( Outline + 0.5f - MathF.Sqrt( nearest ), 0, 1 );
-				alpha[i] = Math.Max( alpha[i], coverage );
-			}
-		}
-	}
-
 	static float Sample( float[] map, int width, int height, float u, float v )
 	{
 		var x0 = (int)MathF.Floor( u );
@@ -104,12 +70,5 @@ public static class WeaponIcon
 		var fy = v - y0;
 		float At( int x, int y ) => x < 0 || y < 0 || x >= width || y >= height ? 0 : map[y * width + x];
 		return (At( x0, y0 ) * (1 - fx) + At( x0 + 1, y0 ) * fx) * (1 - fy) + (At( x0, y0 + 1 ) * (1 - fx) + At( x0 + 1, y0 + 1 ) * fx) * fy;
-	}
-
-	// The upscaled mask's edge, kept about a pixel wide.
-	static float Crisp( float value )
-	{
-		var t = Math.Clamp( (value - 0.4f) / 0.2f, 0, 1 );
-		return t * t * (3 - 2 * t);
 	}
 }
