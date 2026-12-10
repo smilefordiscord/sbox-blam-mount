@@ -1710,16 +1710,93 @@ PS
 		return falloff * cone;
 	}
 
-	// s&box's point and spot lights placed in a scene (a Halo 3 level bakes its own): lit as s&box's stock shaders light them (N.L diffuse times the albedo, a normalised Blinn-Phong highlight), in Halo's units so the exposure and tone curve after it give what a stock material shows. The sun stays Halo's (Halo3SunLight).
+	// How a material's highlight takes a light, as MCC's dynamic_light entry point has it: Model 0 none (diffuse_only, single_lobe_phong, foliage, glass, organism), 1 cook_torrance, 2 a phong lobe about the reflection (two_lobe_phong, terrain).
+	struct H3LightSpecular
+	{
+		int Model;
+		float3 Scale;
+		float3 F0;
+		float Roughness;
+		float Power;
+		bool FrontOnly;
+	};
+
+	// Cook-Torrance's exact dielectric fresnel from the reflectance at normal incidence, as MCC's cook_torrance computes it.
+	float3 H3FresnelFromF0( float3 f0, float c )
+	{
+		float3 sf = sqrt( clamp( f0, 0, 0.999 ) );
+		float3 n = ( 1 + sf ) / ( 1 - sf );
+		float3 g = sqrt( n * n + c * c - 1 );
+		float3 b = ( c * ( g + c ) - 1 ) / ( c * ( g - c ) + 1 );
+		return 0.5 * ( g - c ) * ( g - c ) / ( ( g + c ) * ( g + c ) + 1e-5 ) * ( 1 + b * b );
+	}
+
+	// A light's highlight per unit of its radiance, as MCC's dynamic_light: cook_torrance's Beckmann lobe, geometry and fresnel over pi N.V, capped at 2; the phong lobe (p + 1) / (2 pi) (R.L)^p.
+	float3 H3LightHighlight( H3Surface s, float3 l, H3LightSpecular spec )
+	{
+		float nl = dot( s.Normal, l );
+		float nv = dot( s.Normal, s.View );
+		if ( spec.Model == 1 )
+		{
+			if ( min( nl, nv ) <= 0 )
+				return 0;
+			float3 h = normalize( l + s.View );
+			float nh = dot( s.Normal, h );
+			float vh = dot( s.View, h );
+			float m2 = spec.Roughness * spec.Roughness;
+			float nh2 = nh * nh;
+			float g = saturate( 2 * nh * min( nl, nv ) / ( saturate( vh ) + 1e-5 ) );
+			float d = exp( ( nh2 - 1 ) / max( nh2 * m2, 1e-8 ) ) / ( m2 * nh2 * nh2 + 1e-5 );
+			float k = g * d / ( HaloPi * nv + 1e-5 );
+			return min( H3FresnelFromF0( spec.F0, vh ) * k, 2 ) * spec.Scale;
+		}
+		float rl = dot( 2 * nv * s.Normal - s.View, l );
+		if ( rl <= 0 || ( spec.FrontOnly && ( nv <= 0 || nl <= 0 ) ) )
+			return 0;
+		return pow( rl, spec.Power ) * ( spec.Power + 1 ) * 0.159155 * spec.Scale;
+	}
+
+	// The opaque shader's highlight for a light from its material model, as MCC's dynamic_light: cook_torrance's roughness and albedo blend from the material texture when it has one, its specular coefficient always the scalar; two_lobe_phong's power and tint by N.V as the static path's.
+	H3LightSpecular H3MaterialLightSpecular( H3Surface s )
+	{
+		H3LightSpecular spec = (H3LightSpecular)0;
+		int model = (int)round( g_flMaterialModel );
+		float scale = s.SpecularMask * g_flSpecularCoefficient * g_flAnalyticalSpecular;
+		if ( model == 1 )
+		{
+			float albedoBlend = g_flAlbedoBlend, roughness = g_flRoughness;
+			#if !HALO3_TERRAIN
+			if ( g_flUseMaterialTexture > 0.5 )
+			{
+				float4 m = SAMPLE( MaterialTexture, s.Uv );
+				albedoBlend = m.y;
+				roughness = m.a;
+			}
+			#endif
+			spec.Model = 1;
+			spec.Scale = g_vSpecularTint * scale;
+			spec.F0 = lerp( g_vFresnelColor, s.Albedo, albedoBlend );
+			spec.Roughness = max( roughness, 0.05 );
+		}
+		else if ( model == 2 )
+		{
+			float blend = pow( 1 - saturate( dot( s.View, s.Normal ) ), g_flFresnelCurveSteepness );
+			float3 tint = lerp( g_vNormalSpecularTint, g_vGlancingSpecularTint, blend );
+			spec.Model = 2;
+			spec.Scale = lerp( tint, s.Albedo, g_flAlbedoSpecularTintBlend ) * scale;
+			spec.Power = max( lerp( g_flNormalSpecularPower, g_flGlancingSpecularPower, blend ), 1e-3 );
+		}
+		return spec;
+	}
+
+	// s&box's point and spot lights placed in a scene (a Halo 3 level bakes its own): N.L diffuse times the albedo and the material's own highlight (H3LightHighlight) as MCC lights a dynamic light, in Halo's units so the exposure and tone curve after it give what a stock material shows. The sun stays Halo's (Halo3SunLight).
 	// Halo 3's effect lights (a negative linear falloff) are lit as Halo lights them instead: H3HaloLightMask, diffuse down to N.L 0.05, at the self-illumination exposure as MCC scales them (g_alt_exposure.x), their colour's fixed one taken back out so the live exposure applies.
-	float3 H3DynamicLights( H3Surface s, float3 positionWs, float4 positionSs, float diffuseScale, float specularScale, float roughness, float3 specularTint )
+	float3 H3DynamicLights( H3Surface s, float3 positionWs, float4 positionSs, float diffuseScale, H3LightSpecular spec )
 	{
 		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
 		if ( range.Count == 0 )
 			return 0;
 
-		float a = max( roughness * roughness, 0.002 );
-		float power = 2 / a - 2;
 		float haloExposure = exp2( H3SelfIllumStops( H3Stops() ) - H3SelfIllumStops( g_flSceneExposureStops ) );
 		float3 diffuse = 0;
 		float3 specular = 0;
@@ -1768,13 +1845,10 @@ PS
 
 			if ( data.IsDiffuseEnabled() )
 				diffuse += color * diffuseNl;
-			if ( data.IsSpecularEnabled() && nl > 0 )
-			{
-				float nh = saturate( dot( s.Normal, normalize( l + s.View ) ) );
-				specular += color * nl * ( power + 2 ) * 0.125 * pow( nh, power );
-			}
+			if ( data.IsSpecularEnabled() && spec.Model > 0 )
+				specular += color * H3LightHighlight( s, l, spec );
 		}
-		float3 lit = s.Albedo * diffuse * diffuseScale + specular * specularTint * ( s.SpecularMask * specularScale );
+		float3 lit = s.Albedo * diffuse * diffuseScale + specular;
 		return lit * H3WhitePoint * exp2( -H3Stops() );
 	}
 
@@ -2176,7 +2250,13 @@ PS
 			g_vDebugSpecular = specular;
 			g_vDebugEnv = env * tint * s.SpecularMask;
 			float3 color = ( diffuse * s.Albedo + specular ) * shadow;
-			color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, dot( w, g_vTerrainDiffuse ), wsum > 0 ? dot( sw, g_vTerrainAnalytical ) : 0, saturate( dot( w, max( 1.01 - 0.005 * g_vTerrainPower, 0.01 ) ) ), tint );
+			// Lights take the dominant light's phong lobe (MCC's terrain dynamic_light), only where the surface faces the light and the eye.
+			H3LightSpecular lightSpec = (H3LightSpecular)0;
+			lightSpec.Model = wsum > 0 ? 2 : 0;
+			lightSpec.Scale = tint * s.SpecularMask * dot( sw, g_vTerrainAnalytical );
+			lightSpec.Power = power;
+			lightSpec.FrontOnly = true;
+			color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, dot( w, g_vTerrainDiffuse ), lightSpec );
 			if ( g_vTerrainMaterials.y > 2.5 )
 				color += w.y * H3SelfIllumination( uv, s.Albedo );
 
@@ -2267,7 +2347,7 @@ PS
 			}
 			float3 color = g_flLightingMode > 3.5 ? s.Albedo * max( i.vSh0.rgb, 0 ) : H3Shade( s, light );
 			if ( (int)round( g_flMaterialModel ) != 5 )
-				color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, g_flSpecularCoefficient, g_flRoughness, g_vSpecularTint );
+				color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, H3MaterialLightSpecular( s ) );
 			color += H3SelfIllumination( uv, s.Albedo, float2( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ) ) );
 
 			// Halogram overlay: 1 additive, 2 additive detail, 3 multiply, 4 multiply and additive detail.
