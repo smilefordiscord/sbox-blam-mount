@@ -1,5 +1,5 @@
 # Hashes of what the Blam readers decode from an installed MCC, one line per game/map and section: items, items that threw, hash.
-# Regenerate with BLAM_REGENERATE_GOLDEN=1 dotnet test tests/Blam.Tests --filter Category=Mcc (see docs/testing.md). Hashes only, no game data.
+# Regenerate with BLAM_REGENERATE_GOLDEN=1 dotnet test tools/Blam.Tests --filter Category=Mcc (see docs/testing.md). Hashes only, no game data.
 halo2/00a_introduction bitmaps 732 0 79B65206D6F36AF9
 halo2/00a_introduction geometry:mode 74 0 50B2C0571471CA9C
 halo2/00a_introduction sounds 1226 0 AFAD67F7A779A9BC

@@ -83,18 +83,18 @@ A Debug build (without `-c Release`) adds developer console variables: `halo_per
 
 ### Tests
 
-`tests/Blam.Tests` compiles the engine-free `Blam/` sources with no s&box reference, so a `Blam/` file that reaches for s&box breaks its build.
+`tools/Blam.Tests` compiles the engine-free `Blam/` sources with no s&box reference, so a `Blam/` file that reaches for s&box breaks its build.
 
 - **Tier 1** needs nothing installed and runs in seconds: HaloScript translation and compilation, the audio decoders and FSB5 banks, on synthetic inputs.
 
   ```sh
-  dotnet test tests/Blam.Tests -m:1 --disable-build-servers -p:UseSharedCompilation=false
+  dotnet test tools/Blam.Tests -m:1 --disable-build-servers -p:UseSharedCompilation=false
   ```
 
-- **Tier 2** reads every map of the installed Halo CE, Halo 2 and Halo 3 and compares hashes of what the readers decode with `tests/Blam.Tests/Golden/mcc.txt`. It's heavy, so it skips unless `BLAM_MCC_TESTS=1`; it runs one map at a time on two threads. `BLAM_MAPS=a10,ascension` limits it to some maps, `BLAM_REGENERATE_GOLDEN=1` rewrites their golden lines.
+- **Tier 2** reads every map of the installed Halo CE, Halo 2 and Halo 3 and compares hashes of what the readers decode with `tools/Blam.Tests/Golden/mcc.txt`. It's heavy, so it skips unless `BLAM_MCC_TESTS=1`; it runs one map at a time on two threads. `BLAM_MAPS=a10,ascension` limits it to some maps, `BLAM_REGENERATE_GOLDEN=1` rewrites their golden lines.
 
   ```sh
-  BLAM_MCC_TESTS=1 dotnet test tests/Blam.Tests --filter Category=Mcc
+  BLAM_MCC_TESTS=1 dotnet test tools/Blam.Tests --filter Category=Mcc
   ```
 
 ### Settings
@@ -108,7 +108,7 @@ Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_ca
 - `src/Sandbox.Mounting.Blam/*.cs` — shared mount code: MCC install and map discovery, Borealis helpers, per-material parameter textures, ordered stage draws, and the levels' generated network visibility.
 - `src/Sandbox.Mounting.Blam/Gameplay/` — Sandbox weapons, Halo CE/Halo 2 combat simulation, HUD, and player pose components.
 - `src/Sandbox.Mounting.Blam/Assets/shaders/` — custom shaders for Halo CE, Halo 2, and Halo 3 rendering.
-- `tests/Blam.Tests/` — headless xUnit tests of `Blam/`: synthetic tier 1, opt-in tier 2 against the installed MCC.
+- `tools/Blam.Tests/` — headless xUnit tests of `Blam/`: synthetic tier 1, opt-in tier 2 against the installed MCC.
 - `tools/GameplayCodeGen/` — build-time wrapper around s&box's code generator so `[Sync]` and `[Rpc]` work in `Gameplay/`.
 - `tools/write-shader-variants.ps1` — writes the shader variants (a shader with a define of its own) during the build; s&box compiles the shader sources itself.
 
