@@ -21,6 +21,8 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		UsesAmmo = true;
 		DeployTime = 0;
 		PrimaryAutomatic = false;
+		// Halo weapons need a player holder for now.
+		UsableByNpcs = false;
 	}
 
 	// Public: the type library only lists this assembly's public members, and [Change] finds its callback there.
