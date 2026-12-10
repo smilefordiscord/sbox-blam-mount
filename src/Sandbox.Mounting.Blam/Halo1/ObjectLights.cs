@@ -70,8 +70,8 @@ static class ObjectLights
 			component.Shadows = false;
 			component.FogMode = Light.FogInfluence.Disabled;
 
-			// The transmissive contribution marks it as a light of the level's.
-			component.Contribution = Light.LightContribution.Diffuse | Light.LightContribution.Specular | Light.LightContribution.Transmissive;
+			// No transmissive contribution marks it as a light of the level's (stock lights have it).
+			component.Contribution = Light.LightContribution.Diffuse | Light.LightContribution.Specular;
 			if ( light.Flags.HasFlag( LightFlags.NoSpecular ) )
 				component.Contribution &= ~Light.LightContribution.Specular;
 

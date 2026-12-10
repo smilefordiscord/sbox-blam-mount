@@ -300,8 +300,8 @@ PS
 	#include "halo/stock_light.hlsl"
 
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
-	// objects, on top of the lightmap. ObjectLights marks them by enabling their transmissive
-	// contribution (IsHaloLight); the sun and Halo's other lights are already baked in. Any other
+	// objects, on top of the lightmap. ObjectLights marks them by turning their transmissive
+	// contribution off (IsHaloLight); the sun and Halo's other lights are already baked in. Any other
 	// light (Sandbox's flashlight) goes to stockLight as s&box lights it (StockLightColor), the sun skipped.
 	// Returns Halo's own (gamma space) light value, to add to the lightmap's.
 	float3 HaloDynamicLights( float3 positionWs, float3 normalWs, float3 vertexNormalWs, float4 positionSs, out float3 stockLight )

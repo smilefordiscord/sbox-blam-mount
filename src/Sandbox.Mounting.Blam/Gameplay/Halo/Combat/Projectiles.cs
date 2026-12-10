@@ -896,7 +896,7 @@ public sealed class Projectile {
 
 		// Halo's projectile lights only show lens flares; here they also light the level.
 		foreach ( var light in go.GetComponentsInChildren<Light>( true ) )
-			light.Contribution |= Light.LightContribution.Transmissive;
+			light.Contribution &= ~Light.LightContribution.Transmissive;
 		return go;
 	}
 

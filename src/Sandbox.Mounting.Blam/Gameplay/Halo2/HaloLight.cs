@@ -96,8 +96,8 @@ public sealed class Halo2Light : Component {
 		}
 		light._light.Shadows = false;
 		light._light.FogMode = Light.FogInfluence.Disabled;
-		// The transmissive contribution marks it as Halo's for the mount's Halo 2 shaders, which light it Halo's way (stock_light.hlsl).
-		light._light.Contribution = (tag.HasFlag( "no specular" ) ? Light.LightContribution.Diffuse : Light.LightContribution.Diffuse | Light.LightContribution.Specular) | Light.LightContribution.Transmissive;
+		// No transmissive contribution marks it as Halo's for the mount's Halo 2 shaders, which light it Halo's way (stock_light.hlsl).
+		light._light.Contribution = (tag.HasFlag( "no specular" ) ? Light.LightContribution.Diffuse : Light.LightContribution.Diffuse | Light.LightContribution.Specular);
 		light.Apply();
 		return light;
 	}

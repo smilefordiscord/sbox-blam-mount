@@ -1,13 +1,14 @@
 #ifndef HALO_STOCK_LIGHT_HLSL
 #define HALO_STOCK_LIGHT_HLSL
 
-// s&box lights on the Halo CE and Halo 2 shaders. The mount marks a Halo light it makes (Halo CE's dynamic lights, Halo 2's light tags) by its transmissive contribution, and those shaders light it Halo's way.
+// s&box lights on the Halo CE and Halo 2 shaders. The mount marks a Halo light it makes (Halo CE's dynamic lights, Halo 2's light tags) by turning its transmissive contribution off, and those shaders light it Halo's way.
+// s&box turns transmissive on for every light by default (Sandbox's flashlight has it), so it marks the lights that aren't Halo's; marked by having it, the flashlight was lit Halo's way at its full 12.7 colour.
 // Every other light (Sandbox's flashlight, a stock light a game places) is read as Borealis's lighting.slangh reads it: its colour by its distance falloff and spot cone, or by its cookie in place of the cone, shadowed by its shadow map.
 // Its light is linear, so it goes onto the gamma space Halo colour as s&box adds it to the frame (AddLinearLight), not added in gamma space, which brightened and widened it.
 
 bool IsHaloLight( BinnedLight data )
 {
-	return data.IsTransmissiveEnabled();
+	return !data.IsTransmissiveEnabled();
 }
 
 // A stock light's colour reaching a point, 0 outside its radius or cone, before N.L.

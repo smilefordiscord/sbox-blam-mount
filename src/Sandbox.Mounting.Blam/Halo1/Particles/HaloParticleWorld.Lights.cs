@@ -70,8 +70,8 @@ sealed partial class HaloParticleWorld
 				component.Shadows = false;
 				component.FogMode = Light.FogInfluence.Disabled;
 
-				// As ObjectLights: the transmissive contribution marks it as a light of the level's.
-				component.Contribution = Light.LightContribution.Diffuse | Light.LightContribution.Specular | Light.LightContribution.Transmissive;
+				// As ObjectLights: no transmissive contribution marks it as a light of the level's.
+				component.Contribution = Light.LightContribution.Diffuse | Light.LightContribution.Specular;
 				if ( light.Flags.HasFlag( LightFlags.NoSpecular ) )
 					component.Contribution &= ~Light.LightContribution.Specular;
 				go.Tags.Add( "halo_dynamic_light" );
