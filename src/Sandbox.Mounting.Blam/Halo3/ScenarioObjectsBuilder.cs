@@ -22,6 +22,7 @@ static class ScenarioObjectsBuilder
 
 		var lighting = Halo3ObjectLighting.For( plan );
 		var scripted = Halo3LevelScript.AnimatedObjects( cache );
+		var teleporterRechargeTime = plan.Scenario.IsMultiplayer ? ScenarioMultiplayer.TeleporterRechargeTime( cache ) : 0;
 		var root = new GameObject( true, "objects" );
 		GameObject multiplayerRoot = null;
 		var placed = 0;
@@ -48,7 +49,7 @@ static class ScenarioObjectsBuilder
 					lighting?.Light( go, placement );
 				go.Tags.Add( Halo3Tag( placement.Kind.ToString() ) );
 				if ( planned.Role is not null )
-					ScenarioMultiplayer.TagObject( go, placement, planned.Role );
+					ScenarioMultiplayer.TagObject( go, placement, planned.Role, teleporterRechargeTime );
 
 				placed++;
 			}

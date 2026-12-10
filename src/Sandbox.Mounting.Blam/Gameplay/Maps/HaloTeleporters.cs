@@ -1,0 +1,469 @@
+using System;
+using Halo.Vehicles;
+using HaloShared;
+
+namespace HaloWeapons;
+
+// Runs Halo CE, Halo 2 and Halo 3 multiplayer teleporters for loaded Halo scenes in play mode.
+public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
+	enum TeleporterGame { Halo1, Halo2, Halo3 }
+	enum BoundaryShape { Sphere = 1, Cylinder = 2, Box = 3 }
+
+	[Flags]
+	enum Passability : byte {
+		None = 0,
+		DisallowPlayers = 1 << 0,
+		LightLandVehicles = 1 << 1,
+		HeavyLandVehicles = 1 << 2,
+		FlyingVehicles = 1 << 3,
+		Projectiles = 1 << 4,
+	}
+
+	sealed class Node {
+		public GameObject Object;
+		public TeleporterGame Game;
+		public int Channel;
+		public bool IsSender;
+		public bool IsReceiver;
+		public BoundaryShape Shape;
+		public float Width;
+		public float Length;
+		public float PositiveHeight;
+		public float NegativeHeight;
+		public Passability Passability;
+		public float RechargeSeconds;
+		public TimeUntil ReadyAt;
+
+		public bool CanPassPlayers => (Passability & Passability.DisallowPlayers) == 0;
+		public bool AllowsAnyVehicle => (Passability & (Passability.LightLandVehicles | Passability.HeavyLandVehicles | Passability.FlyingVehicles)) != 0;
+
+		public bool CanPassVehicle( VehicleKind kind ) => kind switch {
+			VehicleKind.Jeep or VehicleKind.Scout => (Passability & Passability.LightLandVehicles) != 0,
+			VehicleKind.Tank => (Passability & Passability.HeavyLandVehicles) != 0,
+			VehicleKind.Fighter or VehicleKind.Plane => (Passability & Passability.FlyingVehicles) != 0,
+			_ => false,
+		};
+	}
+
+	sealed class PlayerState {
+		public bool JustTeleported;
+		public GameObject CeLatchedSender;
+		public Vector3 PendingArrivalPosition;
+		public float PendingArrivalUntil;
+	}
+
+	// Halo CE and Halo 2 use a 0.5 wu trigger sphere; CE keeps arrival latched until 1.0 wu away.
+	static readonly float CeH2Radius = WorldUnits.ToInches( 0.5f );
+	static readonly float CeClearRadius = WorldUnits.ToInches( 1.0f );
+	static readonly float HalfWu = WorldUnits.ToInches( 0.5f );
+	static readonly float OneWu = WorldUnits.ToInches( 1.0f );
+	static readonly float RemoteArrivalRadius = WorldUnits.ToInches( 2.0f );
+
+	// Small lift above exit flags and pads so feet or wheels never clip into sloped floors.
+	const float PlayerExitLift = 8f;
+	const float VehicleExitLift = 16f;
+	const float RemoteArrivalGraceSeconds = 0.5f;
+	const float ScanIntervalSeconds = 0.5f;
+
+	readonly List<Node> _senders = new();
+	readonly List<Node> _receivers = new();
+	readonly Dictionary<GameObject, Node> _byObject = new();
+	readonly Dictionary<PlayerController, PlayerState> _players = new();
+	readonly HashSet<HaloVehicle> _teleportedVehicles = new();
+	readonly List<Node> _candidates = new();
+	bool _anyVehicleSender;
+	TimeUntil _nextScan;
+
+	public HaloTeleporters( Scene scene ) : base( scene ) {
+		// Apply teleports after PlayerController finishes resolving movement during PhysicsStep.
+		Listen( Stage.FinishFixedUpdate, 0, Tick, "Halo.Teleporters" );
+	}
+
+	void Tick() {
+		if ( !Game.IsPlaying || Scene.IsEditor || !Networking.IsHost ) return;
+		if ( _nextScan <= 0 || NeedsRescan() ) {
+			_nextScan = ScanIntervalSeconds;
+			Scan();
+		}
+		if ( _senders.Count == 0 ) return;
+
+		UpdatePlayers();
+		if ( _anyVehicleSender ) UpdateVehicles();
+	}
+
+	bool NeedsRescan() {
+		for ( var i = 0; i < _senders.Count; i++ )
+			if ( !_senders[i].Object.IsValid() || !_senders[i].Object.Active ) return true;
+		for ( var i = 0; i < _receivers.Count; i++ )
+			if ( !_receivers[i].Object.IsValid() || !_receivers[i].Object.Active ) return true;
+		return false;
+	}
+
+	// Discovers CE, Halo 2 and Halo 3 teleporters in one pass while preserving active recharge timers.
+	void Scan() {
+		var previous = new Dictionary<GameObject, TimeUntil>( _byObject.Count );
+		foreach ( var (go, node) in _byObject )
+			if ( go.IsValid() && node.ReadyAt > 0 ) previous[go] = node.ReadyAt;
+
+		_senders.Clear();
+		_receivers.Clear();
+		_byObject.Clear();
+		_anyVehicleSender = false;
+
+		foreach ( var go in Scene.GetAllObjects( true ) ) {
+			if ( !go.IsValid() || !go.Active ) continue;
+			var node = TryParse( go );
+			if ( node is null ) continue;
+
+			if ( previous.TryGetValue( go, out var readyAt ) ) node.ReadyAt = readyAt;
+			_byObject[go] = node;
+			if ( node.IsSender ) {
+				_senders.Add( node );
+				if ( node.AllowsAnyVehicle ) _anyVehicleSender = true;
+			}
+			if ( node.IsReceiver ) _receivers.Add( node );
+		}
+	}
+
+	static Node TryParse( GameObject go ) {
+		if ( go.Tags.Has( "netgame_flag", false ) ) {
+			var ceFrom = go.Tags.Has( "teleport_from", false );
+			var ceTo = go.Tags.Has( "teleport_to", false );
+			if ( ceFrom || ceTo ) {
+				if ( IntTag( go, "channel_" ) is not int channel ) return null;
+				return new Node {
+					Object = go,
+					Game = TeleporterGame.Halo1,
+					Channel = channel,
+					IsSender = ceFrom,
+					IsReceiver = ceTo,
+					Shape = BoundaryShape.Sphere,
+					Width = CeH2Radius,
+				};
+			}
+
+			var h2Src = go.Tags.Has( "teleporter_source", false );
+			var h2Dst = go.Tags.Has( "teleporter_destination", false );
+			if ( h2Src || h2Dst ) {
+				if ( IntTag( go, "id_" ) is not int id ) return null;
+				return new Node {
+					Object = go,
+					Game = TeleporterGame.Halo2,
+					Channel = id,
+					IsSender = h2Src,
+					IsReceiver = h2Dst,
+					Shape = BoundaryShape.Sphere,
+					Width = CeH2Radius,
+					RechargeSeconds = (IntTag( go, "tp_cd_" ) ?? 0) * 0.001f,
+				};
+			}
+		}
+
+		if ( go.Tags.Has( "halo3_mp", false ) ) {
+			var twoWay = go.Tags.Has( "halo3_mp_teleporter_2way", false );
+			var sender = twoWay || go.Tags.Has( "halo3_mp_teleporter_sender", false );
+			var receiver = twoWay || go.Tags.Has( "halo3_mp_teleporter_receiver", false );
+			if ( !sender && !receiver ) return null;
+
+			var shape = go.Tags.Has( "shape_sphere", false ) ? BoundaryShape.Sphere
+				: go.Tags.Has( "shape_box", false ) ? BoundaryShape.Box
+				: BoundaryShape.Cylinder;
+
+			return new Node {
+				Object = go,
+				Game = TeleporterGame.Halo3,
+				Channel = IntTag( go, "channel_" ) ?? 0,
+				IsSender = sender,
+				IsReceiver = receiver,
+				Shape = shape,
+				Width = MilliWuToInches( go, "tp_w_", 0.4f ),
+				Length = MilliWuToInches( go, "tp_l_", 0f ),
+				PositiveHeight = MilliWuToInches( go, "tp_h_", 1.0f ),
+				NegativeHeight = MilliWuToInches( go, "tp_n_", 0.25f ),
+				Passability = (Passability)(IntTag( go, "tp_pass_" ) ?? 0),
+				RechargeSeconds = (IntTag( go, "tp_cd_" ) ?? 0) * 0.001f,
+			};
+		}
+
+		return null;
+	}
+
+	static int? IntTag( GameObject go, string prefix ) {
+		foreach ( var tag in go.Tags.TryGetAll() ) {
+			if ( tag.StartsWith( prefix, StringComparison.Ordinal ) && int.TryParse( tag[prefix.Length..], out var value ) )
+				return value;
+		}
+		return null;
+	}
+
+	static float MilliWuToInches( GameObject go, string prefix, float fallbackWu ) =>
+		WorldUnits.ToInches( IntTag( go, prefix ) is int milli ? milli * 0.001f : fallbackWu );
+
+	void UpdatePlayers() {
+		PrunePlayers();
+
+		foreach ( var player in Scene.GetAllComponents<PlayerController>() ) {
+			if ( !player.IsValid() || !player.Active || player.IsSeated || player.Health <= 0 ) continue;
+			var state = StateFor( player );
+
+			// Remote owners need a brief round-trip before their proxy position reflects the teleport.
+			if ( state.PendingArrivalUntil > 0 ) {
+				var arrived = player.WorldPosition.Distance( state.PendingArrivalPosition ) <= RemoteArrivalRadius;
+				if ( arrived || Time.Now >= state.PendingArrivalUntil ) state.PendingArrivalUntil = 0;
+				else continue;
+			}
+
+			if ( state.CeLatchedSender is { } latched ) {
+				if ( !latched.IsValid() || player.WorldPosition.Distance( latched.WorldPosition ) > CeClearRadius )
+					state.CeLatchedSender = null;
+			}
+
+			var inH2OrH3Zone = false;
+			for ( var i = 0; i < _senders.Count; i++ ) {
+				var s = _senders[i];
+				if ( s.Game == TeleporterGame.Halo1 ) continue;
+				if ( s.Game == TeleporterGame.Halo2 && s.ReadyAt > 0 ) continue;
+				if ( ContainsPlayer( s, player, expanded: s.Game == TeleporterGame.Halo3 ) ) {
+					inH2OrH3Zone = true;
+					break;
+				}
+			}
+			if ( !inH2OrH3Zone ) state.JustTeleported = false;
+
+			for ( var i = 0; i < _senders.Count; i++ ) {
+				var sender = _senders[i];
+				if ( !sender.CanPassPlayers || sender.ReadyAt > 0 ) continue;
+				if ( !ContainsPlayer( sender, player, expanded: false ) ) continue;
+
+				if ( sender.Game == TeleporterGame.Halo1 ) {
+					if ( sender.Object == state.CeLatchedSender ) continue;
+				}
+				else if ( state.JustTeleported ) continue;
+
+				var receiver = ChooseReceiver( sender, vehicleKind: null );
+				if ( receiver is null ) continue;
+
+				TeleportPlayer( sender, receiver, player, state );
+				break;
+			}
+		}
+	}
+
+	void TeleportPlayer( Node sender, Node receiver, PlayerController player, PlayerState state ) {
+		var exitPos = receiver.Object.WorldPosition;
+		var lift = sender.Game == TeleporterGame.Halo3
+			? MathF.Max( PlayerExitLift, MathF.Abs( player.WorldPosition.z - sender.Object.WorldPosition.z ) )
+			: PlayerExitLift;
+		var destination = exitPos + Vector3.Up * lift;
+
+		var absoluteFacing = sender.Game == TeleporterGame.Halo3;
+		Vector3 exitForward;
+		float yaw;
+		if ( absoluteFacing ) {
+			exitForward = receiver.Object.WorldRotation.Forward.Normal;
+			yaw = HorizontalYaw( exitForward );
+		}
+		else {
+			exitForward = Vector3.Forward;
+			yaw = receiver.Object.WorldRotation.Yaw() - sender.Object.WorldRotation.Yaw();
+		}
+
+		if ( sender.Game == TeleporterGame.Halo1 ) {
+			state.CeLatchedSender = FindCeSenderNear( destination );
+		}
+		else {
+			state.JustTeleported = true;
+		}
+
+		if ( player.IsProxy ) {
+			state.PendingArrivalPosition = destination;
+			state.PendingArrivalUntil = Time.Now + RemoteArrivalGraceSeconds;
+		}
+
+		if ( sender.RechargeSeconds > 0 ) sender.ReadyAt = sender.RechargeSeconds;
+
+		RelocatePlayer( player, destination, absoluteFacing, yaw, exitForward );
+	}
+
+	GameObject FindCeSenderNear( Vector3 position ) {
+		for ( var i = 0; i < _senders.Count; i++ ) {
+			var s = _senders[i];
+			if ( s.Game == TeleporterGame.Halo1 && s.Object.WorldPosition.Distance( position ) <= CeClearRadius )
+				return s.Object;
+		}
+		return null;
+	}
+
+	void UpdateVehicles() {
+		_teleportedVehicles.RemoveWhere( v => !v.IsValid() || !v.Active );
+
+		foreach ( var vehicle in Scene.GetAllComponents<HaloVehicle>() ) {
+			if ( !vehicle.IsValid() || !vehicle.Active ) continue;
+			var kind = vehicle.Definition?.Kind;
+			if ( kind is null or VehicleKind.Turret ) continue;
+
+			var inAnyZone = false;
+			for ( var i = 0; i < _senders.Count; i++ ) {
+				var s = _senders[i];
+				if ( s.Game == TeleporterGame.Halo3 && s.CanPassVehicle( kind.Value ) && ContainsPoint( s, vehicle.WorldPosition, expanded: true ) ) {
+					inAnyZone = true;
+					break;
+				}
+			}
+			if ( !inAnyZone ) _teleportedVehicles.Remove( vehicle );
+
+			if ( _teleportedVehicles.Contains( vehicle ) || vehicle.Frozen || !vehicle.Driver.IsValid() ) continue;
+
+			for ( var i = 0; i < _senders.Count; i++ ) {
+				var sender = _senders[i];
+				if ( sender.Game != TeleporterGame.Halo3 || sender.ReadyAt > 0 || !sender.CanPassVehicle( kind.Value ) ) continue;
+				if ( !ContainsPoint( sender, vehicle.WorldPosition, expanded: false ) ) continue;
+
+				var receiver = ChooseReceiver( sender, kind.Value );
+				if ( receiver is null ) continue;
+
+				TeleportVehicle( sender, receiver, vehicle );
+				break;
+			}
+		}
+	}
+
+	void TeleportVehicle( Node sender, Node receiver, HaloVehicle vehicle ) {
+		var exitRot = receiver.Object.WorldRotation;
+		var exitForward = exitRot.Forward.Normal;
+		var lift = MathF.Max( VehicleExitLift, MathF.Abs( vehicle.WorldPosition.z - sender.Object.WorldPosition.z ) );
+		var destination = receiver.Object.WorldPosition + Vector3.Up * lift;
+		var newVelocity = exitForward * vehicle.SimVelocity.Length;
+		var exitYaw = HorizontalYaw( exitForward );
+
+		_teleportedVehicles.Add( vehicle );
+		if ( sender.RechargeSeconds > 0 ) sender.ReadyAt = sender.RechargeSeconds;
+
+		vehicle.Teleport( destination, exitRot, newVelocity );
+
+		foreach ( var seat in vehicle.Seats ) {
+			if ( !seat.IsValid() || seat.GetOccupant() is not { IsValid: true } rider ) continue;
+			StateFor( rider ).JustTeleported = true;
+			TurnSeatedRider( rider, exitYaw );
+		}
+	}
+
+	Node ChooseReceiver( Node sender, VehicleKind? vehicleKind ) {
+		_candidates.Clear();
+		for ( var i = 0; i < _receivers.Count; i++ ) {
+			var r = _receivers[i];
+			if ( r.Game != sender.Game || r.Channel != sender.Channel || r.Object == sender.Object ) continue;
+			if ( vehicleKind is { } kind ? !r.CanPassVehicle( kind ) : !r.CanPassPlayers ) continue;
+			_candidates.Add( r );
+		}
+
+		if ( _candidates.Count == 0 ) return null;
+		// CE and Halo 2 take the first matching destination in scenario order; Halo 3 picks randomly.
+		return sender.Game == TeleporterGame.Halo3 ? Game.Random.FromList( _candidates ) : _candidates[0];
+	}
+
+	static bool ContainsPlayer( Node node, PlayerController player, bool expanded ) {
+		var feet = player.WorldPosition;
+		if ( ContainsPoint( node, feet, expanded ) ) return true;
+		return node.Game == TeleporterGame.Halo3
+			&& ContainsPoint( node, feet + Vector3.Up * (player.CurrentHeight * 0.5f), expanded );
+	}
+
+	static bool ContainsPoint( Node node, Vector3 point, bool expanded ) {
+		var local = node.Object.WorldTransform.WithScale( 1 ).PointToLocal( point );
+		var growRadius = expanded && node.Game == TeleporterGame.Halo3 ? HalfWu : 0f;
+		var growBox = expanded && node.Game == TeleporterGame.Halo3 ? OneWu : 0f;
+		var growHeight = expanded && node.Game == TeleporterGame.Halo3 ? HalfWu : 0f;
+
+		switch ( node.Shape ) {
+			case BoundaryShape.Sphere: {
+				var radius = node.Width + growRadius;
+				return radius > 0.01f && local.LengthSquared <= radius * radius;
+			}
+			case BoundaryShape.Cylinder: {
+				var radius = node.Width + growRadius;
+				var posH = node.PositiveHeight + growHeight;
+				var negH = node.NegativeHeight + growHeight;
+				return radius > 0.01f && posH + negH > 0.01f
+					&& local.z >= -negH && local.z <= posH
+					&& local.x * local.x + local.y * local.y <= radius * radius;
+			}
+			case BoundaryShape.Box: {
+				var width = node.Width + growBox;
+				var length = node.Length + growBox;
+				var posH = node.PositiveHeight + growHeight;
+				var negH = node.NegativeHeight + growHeight;
+				return width > 0.01f && length > 0.01f && posH + negH > 0.01f
+					&& MathF.Abs( local.x ) <= width * 0.5f
+					&& MathF.Abs( local.y ) <= length * 0.5f
+					&& local.z >= -negH && local.z <= posH;
+			}
+			default:
+				return false;
+		}
+	}
+
+	static float HorizontalYaw( Vector3 forward ) {
+		var flat = forward.WithZ( 0 );
+		return (flat.LengthSquared > 1e-6f ? flat.Normal : Vector3.Forward).EulerAngles.yaw;
+	}
+
+	PlayerState StateFor( PlayerController player ) {
+		if ( !_players.TryGetValue( player, out var state ) ) _players[player] = state = new PlayerState();
+		return state;
+	}
+
+	void PrunePlayers() {
+		if ( _players.Count == 0 ) return;
+		List<PlayerController> dead = null;
+		foreach ( var player in _players.Keys ) {
+			if ( !player.IsValid() ) (dead ??= new()).Add( player );
+		}
+		if ( dead is null ) return;
+		foreach ( var player in dead ) _players.Remove( player );
+	}
+
+	static void RelocatePlayer( PlayerController player, Vector3 position, bool absoluteFacing, float yaw, Vector3 exitForward ) {
+		if ( player.IsProxy && player.Network.Owner is { } owner ) {
+			using ( Rpc.FilterInclude( owner ) ) RemoteMovePlayer( player.GameObject, position, absoluteFacing, yaw, exitForward );
+		}
+		else {
+			MovePlayer( player, position, absoluteFacing, yaw, exitForward );
+		}
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	static void RemoteMovePlayer( GameObject actor, Vector3 position, bool absoluteFacing, float yaw, Vector3 exitForward ) {
+		if ( actor.IsValid() && !actor.IsProxy && actor.GetComponent<PlayerController>() is { IsValid: true } player )
+			MovePlayer( player, position, absoluteFacing, yaw, exitForward );
+	}
+
+	static void MovePlayer( PlayerController player, Vector3 position, bool absoluteFacing, float yaw, Vector3 exitForward ) {
+		player.WorldPosition = position;
+		player.EyeAngles = absoluteFacing
+			? player.EyeAngles.WithYaw( yaw )
+			: player.EyeAngles.WithYaw( player.EyeAngles.yaw + yaw );
+		player.PreventGrounding( MathF.Max( Time.Delta, player.Scene.FixedDelta ) );
+		if ( player.Body.IsValid() ) {
+			player.Body.Velocity = absoluteFacing
+				? exitForward * player.Body.Velocity.Length
+				: Rotation.FromYaw( yaw ) * player.Body.Velocity;
+		}
+		player.Transform.ClearInterpolation();
+	}
+
+	static void TurnSeatedRider( PlayerController rider, float yaw ) {
+		if ( rider.IsProxy && rider.Network.Owner is { } owner ) {
+			using ( Rpc.FilterInclude( owner ) ) RemoteTurnRider( rider.GameObject, yaw );
+		}
+		else {
+			rider.EyeAngles = rider.EyeAngles.WithYaw( yaw );
+		}
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	static void RemoteTurnRider( GameObject actor, float yaw ) {
+		if ( actor.IsValid() && !actor.IsProxy && actor.GetComponent<PlayerController>() is { IsValid: true } rider )
+			rider.EyeAngles = rider.EyeAngles.WithYaw( yaw );
+	}
+}

@@ -61,7 +61,7 @@ public static partial class TagLayouts
 	static TagStruct ObjectMultiplayer => field ??= new TagStruct( "object multiplayer", 0xC4 )
 		.Flags16( 0x0, "game engine flags", GameEngines )
 		.Enum8( 0x2, "type", ["ordinary", "weapon", "grenade", "projectile", "powerup", "equipment", "light land vehicle", "heavy land vehicle", "flying vehicle", "teleporter 2way", "teleporter sender", "teleporter receiver", "player spawn location", "player respawn zone", "oddball spawn location", "ctf flag spawn location", "target spawn location", "ctf flag return area", "koth hill area", "infection safe area", "territory area", "vip influence area", "vip destination zone", "juggernaut destination zone"] )
-		.Flags8( 0x3, "teleporter passability", ["disallowed", "ground vehicles", "flying vehicles", "living units", "dead units"] )
+		.Flags8( 0x3, "teleporter passability", ["disallow players", "light land vehicles", "heavy land vehicles", "flying vehicles", "projectiles"] )
 		.Flags16( 0x4, "flags", ["editor only", "valid initial player spawn"] )
 		.Enum8( 0x6, "boundary shape", ["unused", "sphere", "cylinder", "box"] )
 		.Enum8( 0x7, "spawn timer type", ["starts on death", "starts on disturbance"] )

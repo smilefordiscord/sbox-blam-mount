@@ -35,7 +35,7 @@ static class ScenarioObjectsBuilder
 	/// </summary>
 	static readonly HashSet<string> SolidKinds = ["scenery", "vehicle", "machine", "control", "light fixture", "crate"];
 
-	public static void Build( Halo2Mount host, CacheFile cache, ScenarioTag scenario, List<Model> models )
+	public static void Build( Halo2Mount host, CacheFile cache, ScenarioTag scenario, List<Model> models, float teleporterRechargeTime = 0 )
 	{
 		ScenarioObjects objects;
 		try
@@ -104,7 +104,7 @@ static class ScenarioObjectsBuilder
 			}
 		}
 
-		BuildNetgameFlags( objects );
+		BuildNetgameFlags( objects, teleporterRechargeTime );
 		BuildSky( host, scenario, models );
 	}
 
@@ -479,11 +479,12 @@ static class ScenarioObjectsBuilder
 	/// Multiplayer markers. Making teleporters teleport, flags capturable and so on is up to the game: each
 	/// marker is tagged "netgame_flag", its kind, "team_&lt;n&gt;" (8 = neutral) and "id_&lt;identifier&gt;".
 	/// </summary>
-	static void BuildNetgameFlags( ScenarioObjects objects )
+	static void BuildNetgameFlags( ScenarioObjects objects, float teleporterRechargeTime )
 	{
 		if ( objects.NetgameFlags.Count == 0 )
 			return;
 
+		var rechargeMs = teleporterRechargeTime > 0 ? (int)MathF.Round( teleporterRechargeTime * 1000 ) : 0;
 		var root = new GameObject( true, "netgame flags" );
 		foreach ( var flag in objects.NetgameFlags )
 		{
@@ -495,6 +496,8 @@ static class ScenarioObjectsBuilder
 			go.Tags.Add( kind );
 			go.Tags.Add( $"team_{flag.Team}" );
 			go.Tags.Add( $"id_{flag.Identifier}" );
+			if ( flag.Type == 7 && rechargeMs > 0 )
+				go.Tags.Add( $"tp_cd_{rechargeMs}" );
 		}
 	}
 
