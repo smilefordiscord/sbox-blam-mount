@@ -26,7 +26,7 @@
 // and what is frozen in time; the texture scrolling and self-illumination pulses that follow time curves are
 // evaluated here every frame (AnimatedTransform, AnimatedConstant).
 //
-// Dynamic lights (s&box's point and spot lights, Sandbox's flashlight among them) are added Halo's way (DynamicLights).
+// Dynamic lights (s&box's point and spot lights): Halo 2's own added Halo's way, any other (Sandbox's flashlight) as s&box lights it (DynamicLights).
 //
 // Not here: change colours (objects), bloom.
 //
@@ -885,9 +885,9 @@ PS
 
 	// Halo 2's dynamic lights, added as its light passes add them after the self-illumination.
 	// Per light: N.L times the albedo by the light's colour, plus the highlight of the shader's specular type (as the object pass has it, from the true eye vector) in its specular colours by the light's colour, masked by the gloss and min( 2 N.L, 1 ), clamped and attenuated.
-	// s&box's lights stand in for Halo's: their colour is Halo's, and a cookie is the light's gel.
-	// A point light falls off as Halo's sphere lights do (HaloLightFalloff); a spot light by 1 - d^2/r^2 and its cone.
-	// A light that casts shadows is shadowed by s&box's shadow maps in place of Halo's; diffuse contrast is left out.
+	// Halo 2's lights (Halo2Light, marked as IsHaloLight) stand in for Halo's: their colour is Halo's, and a cookie is the light's gel.
+	// A point light falls off as Halo's sphere lights do (HaloLightFalloff); a spot light by 1 - d^2/r^2 and its cone. Diffuse contrast and Halo's shadows are left out.
+	// Any other light reaches the point as s&box lights it (StockLightColor: its falloff, cone or cookie and shadow), with the same diffuse and highlight.
 	// Halo 2's sphere light falloff, rasterizer\distance_attenuation along an axis: its texels at d / R = (i + 0.5) / 16, filtered linearly, 0 at the edge.
 	static const float LightFalloff[16] = { 1.0, 0.9765, 0.9333, 0.8706, 0.7922, 0.7059, 0.6157, 0.5255, 0.4353, 0.3529, 0.2824, 0.2157, 0.1608, 0.1098, 0.0588, 0.0 };
 
@@ -900,6 +900,8 @@ PS
 		int i = min( (int)x, 14 );
 		return lerp( LightFalloff[i], LightFalloff[i + 1], saturate( x - i ) );
 	}
+
+	#include "halo/stock_light.hlsl"
 
 	float3 DynamicLights( float3 positionWs, float4 positionSs, float3 n, float3 tangentWs, float3 binormalWs, float3 normalWs, float3 albedo, float gloss )
 	{
@@ -921,21 +923,27 @@ PS
 
 			float3 ray = data.GetPosition() - positionWs;
 			float distanceSquared = dot( ray, ray );
-			float attenuation = data.IsSpotLight() ? saturate( 1 - distanceSquared / ( data.Radius * data.Radius ) ) : HaloLightFalloff( sqrt( distanceSquared ) / data.Radius );
-			if ( attenuation <= 0 )
-				continue;
-
 			float3 toLightWs = ray * rsqrt( max( distanceSquared, 1e-8 ) );
-			if ( data.IsSpotLight() )
-				attenuation *= saturate( ( dot( toLightWs, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z );
+			float attenuation = 1;
+			float3 color;
+			if ( IsHaloLight( data ) )
+			{
+				attenuation = data.IsSpotLight() ? saturate( 1 - distanceSquared / ( data.Radius * data.Radius ) ) : HaloLightFalloff( sqrt( distanceSquared ) / data.Radius );
+				if ( data.IsSpotLight() )
+					attenuation *= saturate( ( dot( toLightWs, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z );
+				if ( attenuation <= 0 )
+					continue;
 
-			float visibility = LightShadow::Visibility( data, positionWs, normalWs, positionSs.xy, 1, true );
-			if ( visibility <= 0 )
-				continue;
-
-			float3 color = data.Color * visibility;
-			if ( data.HasLightCookie() )
-				color *= data.SampleLightCookie( data.GetCookieUV( positionWs ) ).rgb;
+				color = data.Color;
+				if ( data.HasLightCookie() )
+					color *= data.SampleLightCookie( data.GetCookieUV( positionWs ) ).rgb;
+			}
+			else
+			{
+				color = StockLightColor( data, positionWs, normalWs, positionSs.xy );
+				if ( all( color <= 0 ) )
+					continue;
+			}
 
 			float3 l = normalize( float3( dot( tangentWs, toLightWs ), dot( binormalWs, toLightWs ), dot( normalWs, toLightWs ) ) );
 			float nl = dot( n, l );

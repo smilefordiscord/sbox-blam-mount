@@ -297,11 +297,14 @@ PS
 		return q * q;
 	}
 
+	#include "halo/stock_light.hlsl"
+
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
 	// objects, on top of the lightmap. ObjectLights marks them by enabling their transmissive
-	// contribution, which nothing else in a Halo level uses; the sun and the other lights are
-	// already baked in. Returns Halo's own (gamma space) light value, to add to the lightmap's.
-	float3 HaloDynamicLights( float3 positionWs, float3 normalWs, float4 positionSs )
+	// contribution (IsHaloLight); the sun and Halo's other lights are already baked in. Any other
+	// light (Sandbox's flashlight) is added as s&box lights it (StockLightColor), the sun skipped.
+	// Returns Halo's own (gamma space) light value, to add to the lightmap's.
+	float3 HaloDynamicLights( float3 positionWs, float3 normalWs, float3 vertexNormalWs, float4 positionSs )
 	{
 		float3 sum = 0;
 		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
@@ -310,14 +313,20 @@ PS
 		for ( uint n = 0; n < range.Count; n++ )
 		{
 			BinnedLight data = DynamicLightConstantByIndex( Cluster::LoadItem( range, n ) );
-			if ( data.Type == LightType::LightTypeDirectional || !data.IsTransmissiveEnabled() )
+			if ( data.Type == LightType::LightTypeDirectional )
 				continue;
 
-			Light light = {};
-			light.LightData = data;
 			float3 ray = data.GetPosition() - positionWs;
 			float distance = length( ray );
 			float3 toLight = ray / max( distance, 0.0001 );
+			if ( !IsHaloLight( data ) )
+			{
+				sum += StockLightColor( data, positionWs, vertexNormalWs, positionSs.xy ) * saturate( dot( normalWs, toLight ) );
+				continue;
+			}
+
+			Light light = {};
+			light.LightData = data;
 
 			// Halo's dynamic lights on the level: color times gel times its distance attenuation
 			// times N.L. A spot light with a gel (the flashlight) is cut off at its cone and
@@ -550,7 +559,7 @@ PS
 		}
 
 		if ( g_flHaloLevelLightsOff < 0.5 || g_flObjectLit > 0.5 )
-			light += HaloDynamicLights( positionWs, bumpedWs, i.vPositionSs );
+			light += HaloDynamicLights( positionWs, bumpedWs, normalWs, i.vPositionSs );
 
 		if ( g_flHasSelfIllum > 0.5 )
 		{
