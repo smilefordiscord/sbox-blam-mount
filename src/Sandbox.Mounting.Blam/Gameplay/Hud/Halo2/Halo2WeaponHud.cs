@@ -226,10 +226,13 @@ public sealed class Halo2WeaponHud : Component {
 		var mirrorX = widget.HasFlag( "scope mirror horizontally" );
 		var mirrorY = widget.HasFlag( "scope mirror vertically" );
 
-		// A mirrored mask meets its mirror image at the crosshair; MCC uses the tag's registration point, whose 1.25 on the binoculars was laid out for Halo 2's lowered crosshair and leaves the mask a quarter frame high around MCC's centred one.
+		// A full screen mask meets its mirror image at the crosshair; MCC uses the tag's registration point, whose 1.25 on the binoculars was laid out for Halo 2's lowered crosshair and leaves the mask a quarter frame high around MCC's centred one.
+		// Other mirrored widgets (the beam rifle's zoomed heat and battery arcs) keep the tag's, their mirror image below them.
 		var registration = widget.RegistrationPoint;
-		if ( mirrorX ) registration.x = 1;
-		if ( mirrorY ) registration.y = 1;
+		if ( widget.HasFlag( "scope stretch" ) ) {
+			if ( mirrorX ) registration.x = 1;
+			if ( mirrorY ) registration.y = 1;
+		}
 		var center = new Vector2( MathF.Floor( _screen.x / 2 ), MathF.Floor( _screen.y / 2 ) );
 		var position = center + s * (widget.Offset + effectOffset - registration * frame);
 		Vector2 uv0 = Vector2.Zero, uv1 = Vector2.One;
