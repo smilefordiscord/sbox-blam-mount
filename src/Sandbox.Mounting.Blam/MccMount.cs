@@ -214,16 +214,71 @@ sealed class CacheFiles<T>( MccMount mount ) where T : class, IDisposable
 // Base for every mount's resource loaders: Host is the mounted game, and each load counts as a read of its files, which shutdown waits for.
 abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount> where TMount : MccMount<TMount>
 {
+	readonly object _prepareLock = new();
+	Task<object> _prepared;
+	volatile WeakReference<object> _built;
+	int _shutdown;
+
 	public new TMount Host => MccMount<TMount>.Current;
 
 	// Loaders building scene objects (models, prefabs) build on the main thread.
-	protected virtual bool BuildsOnMainThread => false;
+	protected virtual bool BuildsOnMainThread => PreparesOffMainThread;
+
+	// True for loaders that decode off the main thread in Prepare and create engine objects on the main thread in Build.
+	protected virtual bool PreparesOffMainThread => false;
+
+	// Reads tags and decodes into plain data on any thread; returning null skips Build.
+	protected virtual object Prepare() => null;
+
+	// Creates the engine resource on the main thread from what Prepare returned.
+	protected virtual object Build( object prepared ) => null;
+
+	// Prepares off the main thread before loading on the main thread, so async callers avoid stalling the main thread on tag reads and decoding.
+	internal async Task<object> LoadPreparedAsync()
+	{
+		if ( Volatile.Read( ref _shutdown ) != 0 || Host is not { IsClosed: false } )
+			return null;
+
+		if ( !PreparesOffMainThread )
+			return await GetOrCreate();
+
+		if ( _built?.TryGetTarget( out var cached ) == true && (cached is not IValid valid || valid.IsValid) )
+			return await GetOrCreate();
+
+		var pending = StartPrepare();
+		try
+		{
+			await pending.ConfigureAwait( false );
+			if ( Volatile.Read( ref _shutdown ) != 0 || Host is not { IsClosed: false } )
+				return null;
+
+			await GameTask.MainThread();
+			return Volatile.Read( ref _shutdown ) != 0 || Host is not { IsClosed: false } ? null : await GetOrCreate();
+		}
+		finally
+		{
+			ClearPrepared( pending );
+		}
+	}
 
 	protected override Task<object> LoadAsync()
 	{
+		if ( PreparesOffMainThread )
+		{
+			// On the main thread, build right here: awaiting would make a blocking caller pump the main thread queue in the middle of whatever it's doing.
+			if ( ThreadSafe.IsMainThread )
+			{
+				var pending = TakePrepared();
+				var prepared = pending is not null ? pending.GetAwaiter().GetResult() : Read( Prepare );
+				return Task.FromResult( prepared is null ? null : BuildAndRemember( prepared ) );
+			}
+
+			return LoadPreparedOffMainThread();
+		}
+
 		// On the main thread, build right here: awaiting would make a blocking caller pump the main thread queue in the middle of whatever it's doing.
 		if ( !BuildsOnMainThread || ThreadSafe.IsMainThread )
-			return Task.FromResult( ReadLoad() );
+			return Task.FromResult( Read( Load ) );
 
 		return LoadOnMainThread();
 	}
@@ -231,8 +286,60 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount> where TMount : 
 	async Task<object> LoadOnMainThread()
 	{
 		await GameTask.MainThread();
-		return ReadLoad();
+		return Read( Load );
 	}
 
-	object ReadLoad() => Host is { } host ? host.Read( Load ) : throw new ObjectDisposedException( typeof( TMount ).Name );
+	async Task<object> LoadPreparedOffMainThread()
+	{
+		var pending = TakePrepared();
+		var prepared = pending is not null ? await pending.ConfigureAwait( false ) : Read( Prepare );
+		if ( prepared is null )
+			return null;
+
+		await GameTask.MainThread();
+		return BuildAndRemember( prepared );
+	}
+
+	Task<object> StartPrepare()
+	{
+		lock ( _prepareLock )
+			return _prepared ??= Task.Run( () => Read( Prepare ) );
+	}
+
+	Task<object> TakePrepared()
+	{
+		lock ( _prepareLock )
+		{
+			var pending = _prepared;
+			_prepared = null;
+			return pending;
+		}
+	}
+
+	void ClearPrepared( Task<object> pending )
+	{
+		lock ( _prepareLock )
+		{
+			if ( ReferenceEquals( _prepared, pending ) )
+				_prepared = null;
+		}
+	}
+
+	object BuildAndRemember( object prepared )
+	{
+		var result = Read( () => Build( prepared ) );
+		if ( result is not null )
+			_built = new WeakReference<object>( result );
+		return result;
+	}
+
+	T Read<T>( Func<T> read ) => Host is { } host ? host.Read( read ) : throw new ObjectDisposedException( typeof( TMount ).Name );
+
+	protected override void Shutdown()
+	{
+		Volatile.Write( ref _shutdown, 1 );
+		lock ( _prepareLock )
+			_prepared = null;
+		_built = null;
+	}
 }
