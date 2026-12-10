@@ -7,7 +7,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// <summary>
 /// What a Halo 2 scene needs done every frame: the order its sky's layers and open water draw in, what the open water
 /// reflects, its weather (<see cref="Weather"/>, drawn right after the water), the lighting of the objects a game moves in it
-/// (<see cref="MovingObjectLights"/>), the light probes for models Halo 2's shaders don't draw (<see cref="ObjectLightProbes"/>) and its bloom (<see cref="Bloom"/>, on the scene's camera).
+/// (<see cref="MovingObjectLights"/>) and its bloom (<see cref="Bloom"/>, on the scene's camera).
 /// </summary>
 /// <remarks>
 /// <para>Draw order: Halo draws the sky's layers one after another right after the opaque geometry, in its gamma space
@@ -121,7 +121,6 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 
 	readonly FlareVisibility _flareVisibility = new();
 	readonly MovingObjectLights _objectLights = new();
-	readonly ObjectLightProbes _lightProbes = new();
 
 	// The map's lifts and jump pads (PhantomVolumes), for the map MapOf finds, looked up again every PhantomMapInterval physics steps as a game can swap maps: a dedicated server never renders, so FollowMap's _map isn't set there.
 	readonly PhantomVolumes _phantoms = new();
@@ -141,7 +140,6 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 
 		DetachCamera();
 		_flareVisibility.Delete();
-		_lightProbes.Delete();
 		_weather?.Delete();
 		_beforeTransparents?.Delete();
 		_beforeTransparents = null;
@@ -261,7 +259,6 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		AnimatedPrt.Update( Scene );
 		_flareVisibility.Update( Scene );
 		_objectLights.Update( Scene, _map, Camera() );
-		_lightProbes.Keep( Scene, _map );
 
 		if ( Camera() is { } camera )
 		{

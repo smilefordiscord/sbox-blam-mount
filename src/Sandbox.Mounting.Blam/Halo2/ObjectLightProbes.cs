@@ -1,3 +1,4 @@
+using System.Threading;
 using Blam.Halo2;
 using Blam.Halo2.Tags;
 
@@ -5,50 +6,29 @@ namespace Sandbox.Mounting.Blam.Halo2;
 
 // Lights what Halo 2's shaders don't draw (a game's own models, such as Sandbox's view models, and s&box's primitives) with the map's baked light: a light probe volume (LightProbeGrid), each probe the light Halo 2 gives a biped standing there (ObjectLight from the lightmap under it).
 // Without it a Halo 2 map has no light for them at all (no sun or ambient light; the level's light is in its lightmaps), and they drew nearly black.
-sealed class ObjectLightProbes
+static class ObjectLightProbes
 {
-	const string ObjectName = "halo2 light probes";
+	public const string ObjectName = "halo2 light probes";
 
 	// Probe spacing (world units) and the most probes along each axis.
 	const float Spacing = 0.5f;
 	const int MaxCells = 160;
 	const int MaxLayers = 64;
 
-	GameObject _volume;
-	string _map;
-
-	// Keeps the volume of the scene's map in the scene, building it the first time the map's lighting is ready.
-	public void Keep( Scene scene, string map )
+	// Samples and packs the map's light probe volume off the main thread for ScenarioSceneLoader to upload.
+	public static LightProbeGrid.Prepared Prepare( Halo2Mount host, CacheFile cache, string map, CancellationToken cancel )
 	{
-		if ( _map is not null && string.Equals( map, _map, StringComparison.OrdinalIgnoreCase ) )
-			return;
-
-		Delete();
-		if ( map is null || MovingObjectLights.LevelOf( map ) is not { } level )
-			return;
-		_map = map;
+		if ( host is null || cache is null || MovingObjectLights.LevelOf( host, cache, map ) is not { } level )
+			return null;
 		if ( level.Sampler.Bounds is not { } bounds )
-			return;
+			return null;
 
-		try
+		var element = level.Lighting?.For( ObjectType.Biped );
+		return LightProbeGrid.Prepare( bounds.Min, bounds.Max, Halo2Mount.WorldScale, Spacing, MaxCells, MaxLayers, ( p, cell ) =>
 		{
-			var element = level.Lighting?.For( ObjectType.Biped );
-			_volume = LightProbeGrid.Build( scene, ObjectName, bounds.Min, bounds.Max, Halo2Mount.WorldScale, Spacing, MaxCells, MaxLayers,
-				( p, cell ) => SampleCell( level.Sampler, element, p, cell ),
-				message => Halo2Mount.Current?.Logger.Info( $"{map}: {message}" ) );
-		}
-		catch ( Exception e )
-		{
-			Halo2Mount.Current?.Logger.Warning( e, $"{map}: couldn't build the light probes: {e.Message}" );
-		}
-	}
-
-	public void Delete()
-	{
-		if ( _volume.IsValid() )
-			_volume.Destroy();
-		_volume = null;
-		_map = null;
+			host.ThrowIfClosed();
+			return SampleCell( level.Sampler, element, p, cell );
+		}, cancel );
 	}
 
 	// The light over a cell rather than at its centre (2 x 2 samples, those on the centre's floor), as Halo3ProbeVolume's: a point sample can land on a lit edge's few texels.

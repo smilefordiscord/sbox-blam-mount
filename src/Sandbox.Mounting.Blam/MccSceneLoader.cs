@@ -1,3 +1,5 @@
+using System.Threading;
+
 namespace Sandbox.Mounting.Blam;
 
 // Base for every mount's map scene loaders: the map's name and picture from MCC's menus, the code-built models owned by each scene loader, the level's Source visibility and its player starts.
@@ -35,8 +37,9 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 	// Loaders currently holding code-built models so mount shutdown can clear them all.
 	static readonly HashSet<MccSceneLoader<TMount>> Loaded = new();
 
-	// The code-built models of this scene, kept alive while its SceneFile registration lives.
+	// The code-built models and probe volume textures of this scene, kept alive while its SceneFile registration lives.
 	protected List<Model> Models { get; private set; } = new();
+	readonly HashSet<Texture> _probeTextures = new();
 
 	// Starts a fresh model list for this scene build, releasing any earlier build's models first.
 	protected void KeepModels()
@@ -47,12 +50,92 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 			Loaded.Add( this );
 	}
 
-	// Releases this scene's code-built models once its SceneFile registration is destroyed or fails to build.
+	// Releases this scene's code-built models and probe textures once its SceneFile registration is destroyed or fails to build.
 	protected override void OnSceneUnloaded()
 	{
 		Models = new List<Model>();
+		if ( _probeTextures.Count > 0 )
+		{
+			if ( ThreadSafe.IsMainThread && !LiveScenes.Any( scene => scene.IsValid() && scene.GetComponentsInChildren<LightProbeVolume>( true ).Any( UsesProbeTexture ) ) )
+			{
+				foreach ( var texture in _probeTextures )
+					texture.Dispose();
+			}
+			_probeTextures.Clear();
+		}
 		lock ( Loaded )
 			Loaded.Remove( this );
+	}
+
+	bool UsesProbeTexture( LightProbeVolume volume ) =>
+		_probeTextures.Contains( volume.Texture ) || _probeTextures.Contains( volume.IndicesTexture ) || _probeTextures.Contains( volume.ScalarsTexture );
+
+	// A background light probe grid build and its cancellation source.
+	protected sealed class ProbeBuild( Task<LightProbeGrid.Prepared> task, CancellationTokenSource cancel )
+	{
+		int _done;
+		internal Task<LightProbeGrid.Prepared> Task => task;
+		internal CancellationTokenSource CancelSource => cancel;
+		internal bool Claim() => Interlocked.Exchange( ref _done, 1 ) == 0;
+	}
+
+	// Starts light probe CPU sampling on a worker under the mount's read guard so shutdown waits for it.
+	protected ProbeBuild StartProbes( Func<CancellationToken, LightProbeGrid.Prepared> prepare )
+	{
+		if ( Application.IsHeadless || Host is not { } host )
+			return null;
+		var cancel = new CancellationTokenSource();
+		var token = cancel.Token;
+		var task = Task.Run( () => host.Read( () => prepare( token ) ), token );
+		return new ProbeBuild( task, cancel );
+	}
+
+	// Waits for the background probe build, uploads its volume textures on the main thread, and keeps them alive for this scene.
+	protected void AddProbes( ProbeBuild build, string objectName, string texturePrefix, string mapName )
+	{
+		if ( build is null || !build.Claim() )
+			return;
+		LightProbeGrid.Prepared prepared;
+		try
+		{
+			prepared = build.Task.GetAwaiter().GetResult();
+		}
+		catch ( OperationCanceledException )
+		{
+			if ( Host?.IsClosed == true )
+				throw;
+			return;
+		}
+		catch ( Exception e )
+		{
+			if ( Host?.IsClosed == true )
+				throw;
+			Host?.Logger.Warning( e, $"{mapName}: couldn't build the light probes: {e.Message}" );
+			return;
+		}
+		finally
+		{
+			build.CancelSource.Dispose();
+		}
+
+		if ( LightProbeGrid.Upload( prepared, objectName, texturePrefix, message => Host?.Logger.Info( $"{mapName}: {message}" ) ) is { } textures )
+		{
+			foreach ( var texture in textures )
+				_probeTextures.Add( texture );
+		}
+	}
+
+	// Cancels an in-flight probe build on scene failure and disposes its cancellation source once the worker exits.
+	protected static void CancelProbes( ProbeBuild build )
+	{
+		if ( build is null || !build.Claim() )
+			return;
+		build.CancelSource.Cancel();
+		_ = build.Task.ContinueWith( static ( task, state ) =>
+		{
+			_ = task.Exception;
+			((CancellationTokenSource)state).Dispose();
+		}, build.CancelSource, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
 	}
 
 	// Lets go of every loader's kept models when the mount shuts down.

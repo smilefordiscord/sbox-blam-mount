@@ -339,8 +339,8 @@ sealed class MovingObjectLights
 	}
 
 	// A map's lightmap sampler and global lighting (built once per map), for the light probes; null if the map can't be lit.
-	public static (ObjectLightingSampler Sampler, GlobalLightingTag Lighting)? LevelOf( string map ) =>
-		Level.Of( map ) is { } level ? (level.Sampler, level.Lighting) : null;
+	public static (ObjectLightingSampler Sampler, GlobalLightingTag Lighting)? LevelOf( Halo2Mount mount, CacheFile cache, string map ) =>
+		Level.Of( mount, cache, map ) is { } level ? (level.Sampler, level.Lighting) : null;
 
 	static void Apply( ModelRenderer renderer, ObjectLight light )
 	{
@@ -368,7 +368,7 @@ sealed class MovingObjectLights
 	/// </summary>
 	sealed class Level
 	{
-		static readonly Dictionary<string, Level> Levels = new( StringComparer.OrdinalIgnoreCase );
+		static readonly ConditionalWeakTable<CacheFile, Lazy<Level>> Levels = new();
 
 		public ObjectLightingSampler Sampler { get; private init; }
 		public GlobalLightingTag Lighting { get; private init; }
@@ -380,17 +380,19 @@ sealed class MovingObjectLights
 		// Built once a map's cache is open; a map that fails stays unlit.
 		public static Level Of( string map )
 		{
-			if ( map is null )
+			if ( map is null || Halo2Mount.Current is not { } mount || mount.GetMap( map ) is not { } cache )
 				return null;
 
-			if ( Levels.TryGetValue( map, out var level ) )
-				return level;
+			return Of( mount, cache, map );
+		}
 
-			if ( Halo2Mount.Current is not { } mount || mount.GetMap( map ) is not { } cache )
+		// Thread-safe per-cache lookup shared between the probe worker and live object lighting.
+		public static Level Of( Halo2Mount mount, CacheFile cache, string map )
+		{
+			if ( mount is null || cache is null )
 				return null;
 
-			Levels[map] = level = Build( mount, cache, map );
-			return level;
+			return Levels.GetValue( cache, c => new Lazy<Level>( () => Build( mount, c, map ) ) ).Value;
 		}
 
 		static Level Build( Halo2Mount mount, CacheFile cache, string map )
@@ -418,6 +420,8 @@ sealed class MovingObjectLights
 			}
 			catch ( Exception e )
 			{
+				if ( mount.IsClosed )
+					throw;
 				mount.Logger.Warning( e, $"{map}: couldn't light moving objects: {e.Message}" );
 				return null;
 			}

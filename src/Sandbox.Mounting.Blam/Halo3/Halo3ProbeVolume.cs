@@ -1,3 +1,4 @@
+using System.Threading;
 using Blam.Halo3;
 
 namespace Sandbox.Mounting.Blam.Halo3;
@@ -5,18 +6,18 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Lights what isn't drawn by halo3_shader (a game's own objects, s&box's primitives) with the map's baked light: an s&box light probe volume over the lightmapped BSPs (LightProbeGrid), each probe what Halo 3 lights an object with there (the lightmap under it, its dominant light included, LightmapSampler.ToProbe).
 static class Halo3ProbeVolume
 {
-	const string ObjectName = "halo3 light probes";
+	public const string ObjectName = "halo3 light probes";
 
 	// Probe spacing (world units) and the most probes along each axis.
 	const float Spacing = 0.5f;
 	const int MaxCells = 160;
 	const int MaxLayers = 64;
 
-	// Adds the volume to a live scene (once, from Halo3ObjectLighting.ApplyOnce).
-	public static void Build( Scene scene, CacheFile cache, LightmapSampler sampler )
+	// Samples and packs the map's light probe volume off the main thread for ScenarioSceneLoader to upload.
+	public static LightProbeGrid.Prepared Prepare( Halo3Mount host, CacheFile cache, CancellationToken cancel )
 	{
-		if ( scene is null || sampler is null || sampler.BspCount == 0 )
-			return;
+		if ( host is null || cache is null || LightmapSampler.For( cache ) is not { BspCount: > 0 } sampler )
+			return null;
 
 		// Halo's lit colour x is c * 2^stops / white point before its tone curve (halo3_shader's H3FinishColor); s&box's is albedo * light, so the light goes in at that scale.
 		var scale = MathF.Pow( 2, Halo3Materials.CameraExposure( cache ) ) / 1.4938016f;
@@ -29,8 +30,9 @@ static class Halo3ProbeVolume
 			max = System.Numerics.Vector3.Max( max, b );
 		}
 
-		LightProbeGrid.Build( scene, ObjectName, min, max, Halo3Mount.WorldScale, Spacing, MaxCells, MaxLayers, ( p, cell ) =>
+		return LightProbeGrid.Prepare( min, max, Halo3Mount.WorldScale, Spacing, MaxCells, MaxLayers, ( p, cell ) =>
 		{
+			host.ThrowIfClosed();
 			if ( SampleCell( sampler, p, cell, max.Z - min.Z + 1 ) is not var (c, floor) )
 				return null;
 			var faces = new Vector3[6];
@@ -40,7 +42,7 @@ static class Halo3ProbeVolume
 				faces[f] = new Vector3( MathF.Max( e.X, 0 ), MathF.Max( e.Y, 0 ), MathF.Max( e.Z, 0 ) ) * scale;
 			}
 			return new LightProbeGrid.Probe( faces, floor );
-		}, message => Halo3Mount.Current?.Logger.Info( $"{cache.Name}: {message}" ) );
+		}, cancel );
 	}
 
 	// The lightmap's light over a cell rather than at its centre (2 x 2 samples, those on the centre's floor): a point sample can land on a lit edge's few texels and give its whole column their light.

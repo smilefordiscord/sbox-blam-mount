@@ -29,30 +29,40 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		}
 
 		KeepModels();
+		var probes = StartProbes( cancel => Halo3ProbeVolume.Prepare( Host, cache, cancel ) );
+		try
+		{
+			// Level geometry and collision (StructureBspBuilder.cs).
+			StructureBspBuilder.Build( Host, cache, Models );
 
-		// Level geometry and collision (StructureBspBuilder.cs).
-		StructureBspBuilder.Build( Host, cache, Models );
+			// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
+			Halo3DecalBuilder.Build( Host, cache, Models );
 
-		// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
-		Halo3DecalBuilder.Build( Host, cache, Models );
+			// Objects, multiplayer spawns and objects, the sky (ScenarioObjectsBuilder.cs).
+			ScenarioObjectsBuilder.Build( Host, cache, Models );
 
-		// Objects, multiplayer spawns and objects, the sky (ScenarioObjectsBuilder.cs).
-		ScenarioObjectsBuilder.Build( Host, cache, Models );
+			// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
+			Halo3FlareBuilder.Build( Host, cache, Models );
 
-		// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
-		Halo3FlareBuilder.Build( Host, cache, Models );
+			// Sound scenery and cluster background sounds (LevelSounds.cs).
+			LevelSounds.Build( Host, cache );
 
-		// Sound scenery and cluster background sounds (LevelSounds.cs).
-		LevelSounds.Build( Host, cache );
+			// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
+			LevelEffects.Build( Host, cache, Models );
 
-		// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
-		LevelEffects.Build( Host, cache, Models );
+			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
+			Halo3SceneUpkeep.Mark( cache );
 
-		// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
-		Halo3SceneUpkeep.Mark( cache );
+			// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
+			AddVisibility( () => BuildVisibility( cache ), cache.Name );
 
-		// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
-		AddVisibility( () => BuildVisibility( cache ), cache.Name );
+			AddProbes( probes, Halo3ProbeVolume.ObjectName, $"halo3/{cache.Name}/light_probes", cache.Name );
+		}
+		catch
+		{
+			CancelProbes( probes );
+			throw;
+		}
 	}
 
 	string BuildVisibility( CacheFile cache )
