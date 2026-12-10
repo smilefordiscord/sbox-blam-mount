@@ -332,14 +332,25 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	// Halo draws a tracer contrail only every few rounds.
 	static bool IsTracer( TriggerTag trigger, int shotCount ) => IsTracer( trigger.ProjectilesBetweenContrails, shotCount );
 
-	// The firing effect from the drawn muzzle: the first person weapon's for the owner, the held model's for everyone else.
+	// The firing effect rides the drawn weapon as Halo's does, its locations on the weapon's markers: the first person weapon's view of it for the owner, the held model's for everyone else.
 	void PlayFiringEffect( string effect, Vector3 origin, Vector3 forward ) {
 		if ( effect is null ) return;
 		var own = !IsProxy;
-		var muzzle = own && !HaloView.ThirdPerson && HaloView.LocalMuzzle is { } m ? m.Position
-			: WorldModel.IsValid() && WorldModel.GetComponent<ModelRenderer>()?.GetAttachmentObject( "primary trigger" ) is { } held && held.IsValid() ? held.WorldPosition
-			: origin;
-		HaloEffects.Play( effect, muzzle, forward, source: this, own: own );
+		if ( own && !HaloView.ThirdPerson && _view?.Marker( "primary trigger" ) is { } muzzle
+			&& PlayOnMarker( effect, muzzle, forward, "__fp", _view.Marker, own ) ) return;
+
+		var held = WorldModel.IsValid() ? WorldModel.GetComponent<ModelRenderer>() : null;
+		GameObject HeldMarker( string name ) => held.IsValid() && held.GetAttachmentObject( name ) is { } m && m.IsValid() ? m : null;
+		if ( HeldMarker( "primary trigger" ) is { } trigger && PlayOnMarker( effect, trigger, forward, null, HeldMarker, own ) ) return;
+		HaloEffects.Play( effect, origin, forward, source: this, own: own );
+	}
+
+	// Sounds play on the weapon, so putting the view model away never cuts them off.
+	bool PlayOnMarker( string effect, GameObject muzzle, Vector3 forward, string variant, Func<string, GameObject> marker, bool own ) {
+		if ( HaloEffects.SpawnEffect( effect, muzzle.WorldPosition, forward, variant, muzzle, this, own ) is not { } fx ) return false;
+		HaloEffects.SoundsOn( fx, GameObject );
+		HaloEffects.PlaceLocations( fx, marker );
+		return true;
 	}
 
 	void PlayWeaponEffect( string effect ) {

@@ -334,6 +334,13 @@ public sealed class HaloViewModel {
 
 	bool _shown = true;
 
+	// A shown view model's marker, for first person effects to ride; null while hidden or missing.
+	public GameObject Marker( string name ) {
+		if ( !_shown || string.IsNullOrEmpty( name ) || !_renderer.IsValid() ) return null;
+		var marker = _renderer.GetAttachmentObject( name );
+		return marker.IsValid() ? marker : null;
+	}
+
 	// Halo reloads the needler's needles into view partway through its reload: 44 ticks in, the "ammunition" overlay
 	// counts up from the rounds loaded to those the reload brings (loaded plus reserve, up to a full magazine) over 5 ticks.
 	// Every other weapon's overlay frame is just the rounds loaded.
