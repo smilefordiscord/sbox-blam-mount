@@ -598,46 +598,80 @@ PS
 	#define g_vDrivenFrame3 H2Param( 122, float4( 1.0, 0.0, 0.0, 0.0 ) )
 	#define g_tDrivenTable H2Texture( 123, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
+	#define HALO2_DRIVEN_PREPARED
 	#include "halo/halo2_driven.hlsl"
 
-	// The scrolling one animation slot adds to a texture transform's offsets, if it targets that transform.
-	float2 UvAnimation( float role, float4 ua, float4 ub, float4 va, float4 vb, float target )
+	// Each scrolling slot's role and offsets, and each animated constant's target (w its period) and value at the current time, read and worked out once per pixel by AnimationPrepare (see DrivenPrepare).
+	static float s_flUvAnimRole[4];
+	static float2 s_vUvAnim[4];
+	static float4 s_vAnimConstTarget[6];
+	static float4 s_vAnimConst[6];
+
+	float2 UvAnimationValue( float4 ua, float4 ub, float4 va, float4 vb ) { return float2( AnimatedValue( ua, ub ), AnimatedValue( va, vb ) ); }
+	float4 AnimatedConstantValue( float4 a, float4 b, float4 lo, float4 hi ) { return a.y > 0 ? lerp( lo, hi, AnimatedFraction( a, b ) ) : 0; }
+
+	void AnimationPrepare()
 	{
-		if ( abs( target - role ) > 0.5 )
-			return float2( 0, 0 );
-		return float2( AnimatedValue( ua, ub ), AnimatedValue( va, vb ) );
+		DrivenPrepare();
+		s_flUvAnimRole[0] = g_flUvAnim0Role;
+		s_flUvAnimRole[1] = g_flUvAnim1Role;
+		s_flUvAnimRole[2] = g_flUvAnim2Role;
+		s_flUvAnimRole[3] = g_flUvAnim3Role;
+		s_vUvAnim[0] = UvAnimationValue( g_vUvAnim0UA, g_vUvAnim0UB, g_vUvAnim0VA, g_vUvAnim0VB );
+		s_vUvAnim[1] = UvAnimationValue( g_vUvAnim1UA, g_vUvAnim1UB, g_vUvAnim1VA, g_vUvAnim1VB );
+		s_vUvAnim[2] = UvAnimationValue( g_vUvAnim2UA, g_vUvAnim2UB, g_vUvAnim2VA, g_vUvAnim2VB );
+		s_vUvAnim[3] = UvAnimationValue( g_vUvAnim3UA, g_vUvAnim3UB, g_vUvAnim3VA, g_vUvAnim3VB );
+		s_vAnimConst[0] = AnimatedConstantValue( g_vAnimConst0A, g_vAnimConst0B, g_vAnimConst0Min, g_vAnimConst0Max );
+		s_vAnimConstTarget[0] = float4( g_vAnimConst0Target, g_vAnimConst0A.y );
+		s_vAnimConst[1] = AnimatedConstantValue( g_vAnimConst1A, g_vAnimConst1B, g_vAnimConst1Min, g_vAnimConst1Max );
+		s_vAnimConstTarget[1] = float4( g_vAnimConst1Target, g_vAnimConst1A.y );
+		s_vAnimConst[2] = AnimatedConstantValue( g_vAnimConst2A, g_vAnimConst2B, g_vAnimConst2Min, g_vAnimConst2Max );
+		s_vAnimConstTarget[2] = float4( g_vAnimConst2Target, g_vAnimConst2A.y );
+		s_vAnimConst[3] = AnimatedConstantValue( g_vAnimConst3A, g_vAnimConst3B, g_vAnimConst3Min, g_vAnimConst3Max );
+		s_vAnimConstTarget[3] = float4( g_vAnimConst3Target, g_vAnimConst3A.y );
+		s_vAnimConst[4] = AnimatedConstantValue( g_vAnimConst4A, g_vAnimConst4B, g_vAnimConst4Min, g_vAnimConst4Max );
+		s_vAnimConstTarget[4] = float4( g_vAnimConst4Target, g_vAnimConst4A.y );
+		s_vAnimConst[5] = AnimatedConstantValue( g_vAnimConst5A, g_vAnimConst5B, g_vAnimConst5Min, g_vAnimConst5Max );
+		s_vAnimConstTarget[5] = float4( g_vAnimConst5Target, g_vAnimConst5A.y );
+	}
+
+	// The scrolling one animation slot adds to a texture transform's offsets, if it targets that transform.
+	float2 UvAnimation( float role, int slot )
+	{
+		return abs( s_flUvAnimRole[slot] - role ) > 0.5 ? float2( 0, 0 ) : s_vUvAnim[slot];
 	}
 
 	// A texture transform (role as for g_flUvAnim0Role) with its scrolling.
 	float4 AnimatedTransform( float role, float4 t )
 	{
 		t = DrivenFrame( role, Driven( 1, role, t ) );
-		t.zw += UvAnimation( role, g_vUvAnim0UA, g_vUvAnim0UB, g_vUvAnim0VA, g_vUvAnim0VB, g_flUvAnim0Role );
-		t.zw += UvAnimation( role, g_vUvAnim1UA, g_vUvAnim1UB, g_vUvAnim1VA, g_vUvAnim1VB, g_flUvAnim1Role );
-		t.zw += UvAnimation( role, g_vUvAnim2UA, g_vUvAnim2UB, g_vUvAnim2VA, g_vUvAnim2VB, g_flUvAnim2Role );
-		t.zw += UvAnimation( role, g_vUvAnim3UA, g_vUvAnim3UB, g_vUvAnim3VA, g_vUvAnim3VB, g_flUvAnim3Role );
+		t.zw += UvAnimation( role, 0 );
+		t.zw += UvAnimation( role, 1 );
+		t.zw += UvAnimation( role, 2 );
+		t.zw += UvAnimation( role, 3 );
 		return t;
 	}
 
 	// One animated constant applied to a parameter, if it targets it.
-	float4 ApplyAnimatedConstant( float role, float4 value, float4 a, float4 b, float4 lo, float4 hi, float3 target )
+	float4 ApplyAnimatedConstant( float role, float4 value, int slot )
 	{
-		if ( target.z < 0.5 || a.y <= 0 || abs( target.x - role ) > 0.5 )
+		float4 target = s_vAnimConstTarget[slot];
+		if ( target.z < 0.5 || target.w <= 0 || abs( target.x - role ) > 0.5 )
 			return value;
 
-		return WithAnimatedComponent( value, lerp( lo, hi, AnimatedFraction( a, b ) ), (int)target.y );
+		return WithAnimatedComponent( value, s_vAnimConst[slot], (int)target.y );
 	}
 
 	// A self-illumination parameter (role as for g_vAnimConst0Target) with its time curves.
 	float4 AnimatedConstant( float role, float4 value )
 	{
 		value = Driven( 2, role, value );
-		value = ApplyAnimatedConstant( role, value, g_vAnimConst0A, g_vAnimConst0B, g_vAnimConst0Min, g_vAnimConst0Max, g_vAnimConst0Target );
-		value = ApplyAnimatedConstant( role, value, g_vAnimConst1A, g_vAnimConst1B, g_vAnimConst1Min, g_vAnimConst1Max, g_vAnimConst1Target );
-		value = ApplyAnimatedConstant( role, value, g_vAnimConst2A, g_vAnimConst2B, g_vAnimConst2Min, g_vAnimConst2Max, g_vAnimConst2Target );
-		value = ApplyAnimatedConstant( role, value, g_vAnimConst3A, g_vAnimConst3B, g_vAnimConst3Min, g_vAnimConst3Max, g_vAnimConst3Target );
-		value = ApplyAnimatedConstant( role, value, g_vAnimConst4A, g_vAnimConst4B, g_vAnimConst4Min, g_vAnimConst4Max, g_vAnimConst4Target );
-		value = ApplyAnimatedConstant( role, value, g_vAnimConst5A, g_vAnimConst5B, g_vAnimConst5Min, g_vAnimConst5Max, g_vAnimConst5Target );
+		value = ApplyAnimatedConstant( role, value, 0 );
+		value = ApplyAnimatedConstant( role, value, 1 );
+		value = ApplyAnimatedConstant( role, value, 2 );
+		value = ApplyAnimatedConstant( role, value, 3 );
+		value = ApplyAnimatedConstant( role, value, 4 );
+		value = ApplyAnimatedConstant( role, value, 5 );
 		return value;
 	}
 
@@ -1264,22 +1298,23 @@ PS
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{
+		AnimationPrepare();
 		#if S_MODE_DEPTH
 		return H2DepthPs( i );
 		#else
 
-		// Level geometry fading between its LODs shades with both (the fade is the same over a whole part).
+		// Level geometry fading between its LODs shades with both (the fade is the same over a whole part), LOD1 first; a loop keeps ShadeColor in the SPIR-V once.
 		float fade = i.vHaloLod;
 		float3 color = 0;
-		[branch] if ( fade > 0 )
+		[loop]
+		for ( int lod = 1; lod >= 0; lod-- )
 		{
-			UseLod( true );
-			color = ShadeColor( i );
-		}
-		[branch] if ( fade < 1 )
-		{
-			UseLod( false );
-			color = lerp( ShadeColor( i ), color, fade );
+			float weight = lod == 1 ? fade : 1 - fade;
+			[branch] if ( weight > 0 )
+			{
+				UseLod( lod == 1 );
+				color += weight * ShadeColor( i );
+			}
 		}
 
 		float3 normalWs = normalize( i.vNormalWs );

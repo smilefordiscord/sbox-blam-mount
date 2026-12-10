@@ -15,27 +15,74 @@ float ObjectFunction( float slot )
 	return g_flHaloFunction7;
 }
 
-float4 DrivenEntry( float4 entry, int row, float kind, float target, float4 value )
+// Row n of the table at entry n's function, and whether that function is set.
+float4 DrivenSampleNow( float4 entry, int row, out bool set )
 {
-	if ( entry.x < -0.5 || abs( entry.y - kind ) > 0.5 || abs( entry.z - target ) > 0.5 )
-		return value;
-
 	float f = ObjectFunction( entry.x );
-	if ( f < 0 )
-		return value;
-
+	set = f >= 0;
 	float x = saturate( f ) * 15;
 	int i = min( (int)x, 14 );
 	return lerp( g_tDrivenTable.Load( int3( i, row, 0 ) ), g_tDrivenTable.Load( int3( i + 1, row, 0 ) ), x - i );
 }
 
+// A shader that reads many parameters defines HALO2_DRIVEN_PREPARED and calls DrivenPrepare first, so each entry is read and sampled once per pixel instead of inlined again at every read.
+#ifdef HALO2_DRIVEN_PREPARED
+static float4 s_vDrivenEntry[4];
+static float4 s_vDrivenFrame[4];
+static float4 s_vDrivenSample[4];
+static bool s_bDrivenSet[4];
+
+#define DrivenEntryParam( n ) s_vDrivenEntry[n]
+#define DrivenFrameParam( n ) s_vDrivenFrame[n]
+
+void DrivenPrepareEntry( int n, float4 entry, float4 frame )
+{
+	bool set;
+	s_vDrivenEntry[n] = entry;
+	s_vDrivenFrame[n] = frame;
+	s_vDrivenSample[n] = DrivenSampleNow( entry, n, set );
+	s_bDrivenSet[n] = set;
+}
+
+void DrivenPrepare()
+{
+	DrivenPrepareEntry( 0, g_vDriven0, g_vDrivenFrame0 );
+	DrivenPrepareEntry( 1, g_vDriven1, g_vDrivenFrame1 );
+	DrivenPrepareEntry( 2, g_vDriven2, g_vDrivenFrame2 );
+	DrivenPrepareEntry( 3, g_vDriven3, g_vDrivenFrame3 );
+}
+#else
+#define DrivenEntryParam( n ) g_vDriven##n
+#define DrivenFrameParam( n ) g_vDrivenFrame##n
+#endif
+
+float4 DrivenSample( float4 entry, int row, out bool set )
+{
+	#ifdef HALO2_DRIVEN_PREPARED
+		set = s_bDrivenSet[row];
+		return s_vDrivenSample[row];
+	#else
+		return DrivenSampleNow( entry, row, set );
+	#endif
+}
+
+float4 DrivenEntry( float4 entry, int row, float kind, float target, float4 value )
+{
+	if ( entry.x < -0.5 || abs( entry.y - kind ) > 0.5 || abs( entry.z - target ) > 0.5 )
+		return value;
+
+	bool set;
+	float4 sampled = DrivenSample( entry, row, set );
+	return set ? sampled : value;
+}
+
 // A parameter of a kind and target with the object's functions applied, if any drives it.
 float4 Driven( float kind, float target, float4 value )
 {
-	value = DrivenEntry( g_vDriven0, 0, kind, target, value );
-	value = DrivenEntry( g_vDriven1, 1, kind, target, value );
-	value = DrivenEntry( g_vDriven2, 2, kind, target, value );
-	value = DrivenEntry( g_vDriven3, 3, kind, target, value );
+	value = DrivenEntry( DrivenEntryParam( 0 ), 0, kind, target, value );
+	value = DrivenEntry( DrivenEntryParam( 1 ), 1, kind, target, value );
+	value = DrivenEntry( DrivenEntryParam( 2 ), 2, kind, target, value );
+	value = DrivenEntry( DrivenEntryParam( 3 ), 3, kind, target, value );
 	return value;
 }
 
@@ -50,14 +97,10 @@ bool DrivesFrame( float4 entry, float target )
 float DrivenImage( float4 entry, float4 frame, int row )
 {
 	float image = frame.y;
-	float f = ObjectFunction( entry.x );
-	if ( f >= 0 )
-	{
-		float x = saturate( f ) * 15;
-		int i = min( (int)x, 14 );
-		float v = lerp( g_tDrivenTable.Load( int3( i, row, 0 ) ).x, g_tDrivenTable.Load( int3( i + 1, row, 0 ) ).x, x - i );
+	bool set;
+	float v = DrivenSample( entry, row, set ).x;
+	if ( set )
 		image = v < 0 ? 0 : floor( fmod( v + 0.001, frame.x ) );
-	}
 	return image;
 }
 
@@ -79,19 +122,19 @@ float2 FrameEntry( float4 entry, float4 frame, int row, int set, float2 uv )
 
 float4 DrivenFrame( float role, float4 t )
 {
-	t = FrameEntry( g_vDriven0, g_vDrivenFrame0, 0, role, t );
-	t = FrameEntry( g_vDriven1, g_vDrivenFrame1, 1, role, t );
-	t = FrameEntry( g_vDriven2, g_vDrivenFrame2, 2, role, t );
-	t = FrameEntry( g_vDriven3, g_vDrivenFrame3, 3, role, t );
+	t = FrameEntry( DrivenEntryParam( 0 ), DrivenFrameParam( 0 ), 0, role, t );
+	t = FrameEntry( DrivenEntryParam( 1 ), DrivenFrameParam( 1 ), 1, role, t );
+	t = FrameEntry( DrivenEntryParam( 2 ), DrivenFrameParam( 2 ), 2, role, t );
+	t = FrameEntry( DrivenEntryParam( 3 ), DrivenFrameParam( 3 ), 3, role, t );
 	return t;
 }
 
 float2 DrivenFrame( int set, float2 uv )
 {
-	uv = FrameEntry( g_vDriven0, g_vDrivenFrame0, 0, set, uv );
-	uv = FrameEntry( g_vDriven1, g_vDrivenFrame1, 1, set, uv );
-	uv = FrameEntry( g_vDriven2, g_vDrivenFrame2, 2, set, uv );
-	uv = FrameEntry( g_vDriven3, g_vDrivenFrame3, 3, set, uv );
+	uv = FrameEntry( DrivenEntryParam( 0 ), DrivenFrameParam( 0 ), 0, set, uv );
+	uv = FrameEntry( DrivenEntryParam( 1 ), DrivenFrameParam( 1 ), 1, set, uv );
+	uv = FrameEntry( DrivenEntryParam( 2 ), DrivenFrameParam( 2 ), 2, set, uv );
+	uv = FrameEntry( DrivenEntryParam( 3 ), DrivenFrameParam( 3 ), 3, set, uv );
 	return uv;
 }
 
