@@ -30,11 +30,11 @@ public sealed class CacheFile : IDisposable
 	readonly long _tagSectionSize;
 	readonly ulong _virtualBase;
 	readonly long _debugMask;
-	string[] _strings;
+	volatile string[] _strings;
 	int[] _namespaceStarts;
 	int _namespace0Size;
 	int _namespace0Rest;
-	ResourceGestalt _resources;
+	volatile ResourceGestalt _resources;
 
 	public MappedFile File { get; }
 	public string FilePath => File.Path;
@@ -206,8 +206,12 @@ public sealed class CacheFile : IDisposable
 		if ( id == 0xFFFFFFFF )
 			return null;
 
-		if ( _strings is null )
+		var strings = _strings;
+		if ( strings is null )
+		{
 			LoadStrings();
+			strings = _strings;
+		}
 
 		var index = (int)(id & 0x7FFFF);
 		var space = (int)(id >> 19 & 0xFF);
@@ -217,7 +221,7 @@ public sealed class CacheFile : IDisposable
 		else
 			slot = index < _namespace0Size ? index : index - _namespace0Size + _namespace0Rest;
 
-		return slot >= 0 && slot < _strings.Length ? _strings[slot] : null;
+		return slot >= 0 && slot < strings.Length ? strings[slot] : null;
 	}
 
 	void LoadStrings()
@@ -262,12 +266,13 @@ public sealed class CacheFile : IDisposable
 	{
 		get
 		{
-			if ( _resources is null )
+			var resources = _resources;
+			if ( resources is null )
 			{
 				lock ( _tags )
-					_resources ??= new ResourceGestalt( this );
+					resources = _resources ??= new ResourceGestalt( this );
 			}
-			return _resources;
+			return resources;
 		}
 	}
 

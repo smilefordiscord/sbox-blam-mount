@@ -60,7 +60,7 @@ public sealed class CacheFile : IDisposable
 	readonly uint _stringDataOffset;
 	readonly int _stringDataSize;
 	readonly uint _localeTablesOffset;
-	string[] _strings;
+	volatile string[] _strings;
 	readonly Dictionary<int, IReadOnlyList<(uint StringId, string Text)>> _localizedStrings = new();
 
 	public string FilePath => _file.Path;
@@ -235,22 +235,30 @@ public sealed class CacheFile : IDisposable
 	/// </summary>
 	public string GetString( uint stringId )
 	{
-		if ( _strings is null )
+		var strings = _strings;
+		if ( strings is null )
 		{
-			var index = _image.Read( _stringIndexOffset, _stringCount * 4 );
-			var data = _image.Read( _stringDataOffset, _stringDataSize );
-			var strings = new string[_stringCount];
-			for ( var i = 0; i < _stringCount; i++ )
+			lock ( _tags )
 			{
-				var offset = BinaryPrimitives.ReadInt32LittleEndian( index.AsSpan( i * 4 ) );
-				strings[i] = offset >= 0 ? ReadString( data.AsSpan( offset ) ) : null;
-			}
+				strings = _strings;
+				if ( strings is null )
+				{
+					var index = _image.Read( _stringIndexOffset, _stringCount * 4 );
+					var data = _image.Read( _stringDataOffset, _stringDataSize );
+					strings = new string[_stringCount];
+					for ( var i = 0; i < _stringCount; i++ )
+					{
+						var offset = BinaryPrimitives.ReadInt32LittleEndian( index.AsSpan( i * 4 ) );
+						strings[i] = offset >= 0 ? ReadString( data.AsSpan( offset ) ) : null;
+					}
 
-			_strings = strings;
+					_strings = strings;
+				}
+			}
 		}
 
 		var slot = (int)(stringId & 0xFFFFFF);
-		return slot < _strings.Length ? _strings[slot] : null;
+		return slot < strings.Length ? strings[slot] : null;
 	}
 
 	// The languages of the localized string tables, in Halo's order.

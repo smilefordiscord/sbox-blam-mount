@@ -183,13 +183,21 @@ sealed class ObjectGlassPrefabLoader( string mapPath, uint modelTagId ) : HaloPr
 		var tag = cache.GetTag( modelTagId );
 		_skinned = AnimationSkeleton.HasSkeleton( cache, new GbxModelTag( cache, tag ) );
 
+		var bodyName = ObjectGlass.BodyResourceName( tag.Path );
+		var tintName = ObjectGlass.TintResourceName( tag.Path );
+		var reflectionName = ObjectGlass.ReflectionResourceName( tag.Path );
+		string PathFor( string name ) => $"mount://{Host.Ident}/{name}.vmdl";
+
+		// Prepare the three part models in parallel on workers while the main thread commits each one.
+		using var prewarm = ModelPrewarm.Start( Host.RegisteredMount, [PathFor( bodyName ), PathFor( tintName ), PathFor( reflectionName )] );
+
 		Model Part( string name )
 		{
-			var model = Model.Load( $"mount://{Host.Ident}/{name}.vmdl" );
+			var model = Model.Load( PathFor( name ) );
 			return model is null || model.IsError ? throw new InvalidOperationException( $"{Path}: couldn't load {name}" ) : model;
 		}
 
-		_models = new ObjectGlass.Models( Part( ObjectGlass.BodyResourceName( tag.Path ) ), Part( ObjectGlass.TintResourceName( tag.Path ) ), Part( ObjectGlass.ReflectionResourceName( tag.Path ) ) );
+		_models = new ObjectGlass.Models( Part( bodyName ), Part( tintName ), Part( reflectionName ) );
 	}
 
 	protected override void Build( CacheFile cache, GameObject root )

@@ -159,6 +159,14 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 		return SourceVisibility.Package( name, identity, build, Host.Logger );
 	}
 
+	// Starts preparing the listed model paths on workers with bounded concurrency for this scene build.
+	protected ModelPrewarm StartModelPrewarm( IEnumerable<string> paths ) =>
+		Host is { } host ? ModelPrewarm.Start( host.RegisteredMount, paths ) : null;
+
+	// Formats a prewarm summary for scene build timing logs.
+	protected static string FormatPrewarm( ModelPrewarm prewarm ) =>
+		prewarm is null ? "prewarmed 0 models" : $"prewarmed {prewarm.Prepared}/{prewarm.Queued} models in {prewarm.ElapsedMilliseconds:0} ms";
+
 	// Names the level's visibility map for the scene, once its build (which may have run off the main thread) is done.
 	protected void AddVisibility( Task<string> visibility, string mapName ) => AddVisibility( () => visibility.GetAwaiter().GetResult(), mapName );
 

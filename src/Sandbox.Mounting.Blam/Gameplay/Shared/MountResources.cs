@@ -58,14 +58,18 @@ public abstract class MountResources<TGame> where TGame : IHaloGame {
 		if ( vmdlPath is null || !vmdlPath.EndsWith( ".vmdl" ) ) return null;
 		var stem = vmdlPath[..^".vmdl".Length];
 
-		if ( !MountHas( $"{stem}__body.vmdl" ) ) {
+		var bodyPath = $"{stem}__body.vmdl";
+		if ( !MountHas( bodyPath ) ) {
 			var model = Sandbox.Model.Load( vmdlPath );
 			if ( model is null || model.IsError ) return null;
 			renderer.Model = model;
 			return model;
 		}
 
-		var body = Sandbox.Model.Load( $"{stem}__body.vmdl" );
+		// Prepare the split body and glass parts in parallel on workers while the main thread builds each one.
+		using var prewarm = Sandbox.Mounting.Blam.ModelPrewarm.Start( [bodyPath, $"{stem}__glass_tint.vmdl", $"{stem}__glass_reflect.vmdl"] );
+
+		var body = Sandbox.Model.Load( bodyPath );
 		if ( body is null || body.IsError ) return null;
 		renderer.Model = body;
 

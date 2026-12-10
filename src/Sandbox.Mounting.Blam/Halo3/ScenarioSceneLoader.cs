@@ -24,44 +24,78 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		if ( sky )
 		{
 			KeepModels();
-			ScenarioObjectsBuilder.BuildSkyScene( Host, cache, Models );
+			var skyPrewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache, sky: true ) );
+			try
+			{
+				ScenarioObjectsBuilder.BuildSkyScene( Host, cache, Models );
+			}
+			finally
+			{
+				skyPrewarm?.Finish();
+			}
 			return;
 		}
 
+		var buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		KeepModels();
 		var probes = StartProbes( cancel => Halo3ProbeVolume.Prepare( Host, cache, cancel ) );
+		// Decode placed objects' models on workers while BSP geometry and decals build.
+		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache ) );
 		try
 		{
 			// Level geometry and collision (StructureBspBuilder.cs).
+			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			StructureBspBuilder.Build( Host, cache, Models );
+			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			Halo3DecalBuilder.Build( Host, cache, Models );
+			var decalsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Objects, multiplayer spawns and objects, the sky (ScenarioObjectsBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			ScenarioObjectsBuilder.Build( Host, cache, Models );
+			var objectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			Halo3FlareBuilder.Build( Host, cache, Models );
+			var flaresMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Sound scenery and cluster background sounds (LevelSounds.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			LevelSounds.Build( Host, cache );
+			var soundsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			LevelEffects.Build( Host, cache, Models );
+			var effectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
 			Halo3SceneUpkeep.Mark( cache );
 
 			// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			AddVisibility( () => BuildVisibility( cache ), cache.Name );
+			var visibilityMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			AddProbes( probes, Halo3ProbeVolume.ObjectName, $"halo3/{cache.Name}/light_probes", cache.Name );
+			var probesMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
+
+			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;
+			Host.Logger.Info( $"{cache.Name} scene built in {totalMs:0} ms: bsp {bspMs:0}, decals {decalsMs:0}, objects {objectsMs:0}, flares {flaresMs:0}, sounds {soundsMs:0}, effects {effectsMs:0}, visibility {visibilityMs:0}, probes {probesMs:0} ({FormatPrewarm( prewarm )})" );
 		}
 		catch
 		{
 			CancelProbes( probes );
 			throw;
+		}
+		finally
+		{
+			prewarm?.Finish();
 		}
 	}
 

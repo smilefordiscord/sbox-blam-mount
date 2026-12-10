@@ -12,51 +12,111 @@ namespace Sandbox.Mounting.Blam.Halo2;
 // Bones are bound in each model's own default pose, the way the vertices are stored.
 static class FirstPersonModel
 {
-	public static Model Build( string name, FirstPersonSkeleton skeleton, float scale, bool camouflaged )
+	// Precomputed first-person view geometry, skeleton, markers and animations ready to commit on the main thread.
+	public sealed class Prepared
 	{
-		var builder = Model.Builder.WithName( name );
-		var parts = new ModelParts( builder, System.IO.Path.ChangeExtension( name, null ), ModelLighting.Object, named: false, camouflaged, grouped: true )
+		public string Name;
+		public string MaterialBase;
+		public FirstPersonSkeleton Skeleton;
+		public bool Camouflaged;
+		public IReadOnlyList<string> Functions;
+		public List<RenderModelBuilder.PreparedChoice> HandsChoices;
+		public List<RenderModelBuilder.PreparedChoice> WeaponChoices;
+		public string[] Names;
+		public Transform[] Bind;
+		public List<RenderModelBuilder.PreparedMarker> Markers;
+		public List<Halo2ModelAnimations.PreparedAnimation> Animations;
+	}
+
+	// Decodes hands, weapon geometry, markers and first-person animations off the main thread.
+	public static Prepared Prepare( string name, FirstPersonSkeleton skeleton, float scale, bool camouflaged )
+	{
+		var functions = FirstPersonViews.Functions( skeleton );
+		var handsChoices = new List<RenderModelBuilder.PreparedChoice>();
+		var weaponChoices = new List<RenderModelBuilder.PreparedChoice>();
+		var hasAnyPart = false;
+		PrepareModel( handsChoices, skeleton.HandsModel, skeleton.HandsBones, scale, arms: true, () => hasAnyPart = true );
+		PrepareModel( weaponChoices, skeleton.WeaponModel, skeleton.WeaponBones, scale, arms: false, () => hasAnyPart = true );
+		if ( !hasAnyPart )
+			return null;
+
+		var names = global::Blam.UniqueBoneNames.Of( skeleton.Nodes.Select( n => n.Name ) );
+		var bind = skeleton.Bind.Select( b => new Transform( (Vector3)b.Translation * scale, new Rotation( b.Rotation.X, b.Rotation.Y, b.Rotation.Z, b.Rotation.W ) ) ).ToArray();
+
+		// The weapon's markers first ("primary_trigger", "left_hand" where the left hand holds it), then the hands' under names left.
+		var taken = new HashSet<string>( names, StringComparer.OrdinalIgnoreCase );
+		var markers = RenderModelBuilder.PrepareMarkers( skeleton.WeaponModel, skeleton.WeaponBones.Select( b => names[b] ).ToArray(), skeleton.WeaponBones.Select( b => bind[b] ).ToArray(), scale, taken );
+		markers.AddRange( RenderModelBuilder.PrepareMarkers( skeleton.HandsModel, skeleton.HandsBones.Select( b => names[b] ).ToArray(), skeleton.HandsBones.Select( b => bind[b] ).ToArray(), scale, taken ) );
+
+		var set = skeleton.Animations();
+		var animations = Halo2ModelAnimations.Prepare( set, scale, entry => skeleton.BasePose( set, entry ) );
+		return new Prepared
 		{
-			Functions = FirstPersonViews.Functions( skeleton ),
+			Name = name,
+			MaterialBase = System.IO.Path.ChangeExtension( name, null ),
+			Skeleton = skeleton,
+			Camouflaged = camouflaged,
+			Functions = functions,
+			HandsChoices = handsChoices,
+			WeaponChoices = weaponChoices,
+			Names = names,
+			Bind = bind,
+			Markers = markers,
+			Animations = animations,
+		};
+	}
+
+	// Creates materials, meshes and the final s&box Model on the main thread from prepared data.
+	public static Model BuildPrepared( Prepared prepared )
+	{
+		var builder = Model.Builder.WithName( prepared.Name );
+		var parts = new ModelParts( builder, prepared.MaterialBase, ModelLighting.Object, named: false, prepared.Camouflaged, grouped: true )
+		{
+			Functions = prepared.Functions,
 		};
 		var vertices = new List<Halo2SkinnedVertex>();
-		AddModel( parts, skeleton.HandsModel, skeleton.HandsBones, scale, vertices, arms: true );
-		AddModel( parts, skeleton.WeaponModel, skeleton.WeaponBones, scale, vertices, arms: false );
+
+		void Commit( List<RenderModelBuilder.PreparedChoice> choices )
+		{
+			var materials = new Dictionary<int, Material>();
+			foreach ( var choice in choices )
+			{
+				parts.AddPreparedChoice( materials, choice, skinned: true,
+					( index, drawnVertices, drawn ) =>
+					{
+						if ( index == 0 && drawn )
+							vertices.AddRange( drawnVertices );
+					} );
+			}
+		}
+
+		Commit( prepared.HandsChoices );
+		Commit( prepared.WeaponChoices );
 		if ( parts.Count == 0 )
 			return null;
 
 		for ( var lod = 1; lod < 8; lod++ )
 			builder.WithLodDistance( lod, RenderModelBuilder.NeverSwitchDistance );
 
-		var names = global::Blam.UniqueBoneNames.Of( skeleton.Nodes.Select( n => n.Name ) );
-		var bind = skeleton.Bind.Select( b => new Transform( (Vector3)b.Translation * scale, new Rotation( b.Rotation.X, b.Rotation.Y, b.Rotation.Z, b.Rotation.W ) ) ).ToArray();
-		RenderModelBuilder.AddBones( builder, skeleton.Nodes, names, bind, vertices );
-
-		// The weapon's markers first ("primary_trigger", "left_hand" where the left hand holds it), then the hands' under names left.
-		var taken = new HashSet<string>( names, StringComparer.OrdinalIgnoreCase );
-		RenderModelBuilder.AddMarkers( builder, skeleton.WeaponModel, skeleton.WeaponBones.Select( b => names[b] ).ToArray(), skeleton.WeaponBones.Select( b => bind[b] ).ToArray(), scale, taken );
-		RenderModelBuilder.AddMarkers( builder, skeleton.HandsModel, skeleton.HandsBones.Select( b => names[b] ).ToArray(), skeleton.HandsBones.Select( b => bind[b] ).ToArray(), scale, taken );
-
-		var set = skeleton.Animations();
-		Halo2ModelAnimations.Add( builder, set, scale, entry => skeleton.BasePose( set, entry ) );
+		RenderModelBuilder.AddBones( builder, prepared.Skeleton.Nodes, prepared.Names, prepared.Bind, vertices );
+		RenderModelBuilder.ApplyMarkers( builder, prepared.Markers );
+		Halo2ModelAnimations.Apply( builder, prepared.Animations );
 		return builder.Create();
 	}
 
+	public static Model Build( string name, FirstPersonSkeleton skeleton, float scale, bool camouflaged ) =>
+		Prepare( name, skeleton, scale, camouflaged ) is { } prepared ? BuildPrepared( prepared ) : null;
+
 	// A model's regions at their first permutation, skinned to the skeleton's bones.
 	// The hands' regions ("left" and "right", an arm each) are body groups that can show "none": the right arm alone is what a dual wielded weapon's own hand needs.
-	static void AddModel( ModelParts parts, RenderModelTag model, IReadOnlyList<int> bones, float scale, List<Halo2SkinnedVertex> all, bool arms )
+	static void PrepareModel( List<RenderModelBuilder.PreparedChoice> output, RenderModelTag model, IReadOnlyList<int> bones, float scale, bool arms, Action onPart )
 	{
-		var materials = new Dictionary<int, Material>();
 		foreach ( var region in model.Regions.Where( r => r.Permutations.Count > 0 ) )
 		{
 			var group = arms ? new RegionChoices( region.Index, region.Name, [0, -1] ) : null;
-			parts.AddRegion( model, materials, region, group?.Permutations ?? [0], group, skinned: true,
+			ModelParts.PrepareRegion( output, model, region, group?.Permutations ?? [0], group, skinned: true,
 				( permutation, section ) => OnBones( RenderModelBuilder.ReadVertices( section, model, scale, permutation.HighestSection, permutation.HighestLevel, default ), bones ),
-				drawn: ( choice, vertices, _, drawn ) =>
-				{
-					if ( choice == 0 && drawn )
-						all.AddRange( vertices );
-				} );
+				decoded: ( _, _, _ ) => onPart() );
 		}
 	}
 
@@ -172,17 +232,30 @@ sealed class FirstPersonViews
 	}
 }
 
-// Loads a weapon's first person view model, on the main thread like the other models.
+// Loads a weapon's first person view model, preparing geometry and animations off the main thread.
 sealed class FirstPersonModelLoader( string mapPath, uint weaponId, bool camouflaged ) : Halo2Loader
 {
-	protected override bool BuildsOnMainThread => true;
+	protected override bool PreparesOffMainThread => true;
 
-	protected override object Load()
+	protected override object Prepare()
 	{
 		try
 		{
 			var skeleton = FirstPersonViews.Skeleton( mapPath, weaponId );
-			return skeleton is null ? null : FirstPersonModel.Build( Path, skeleton, Halo2Mount.WorldScale, camouflaged );
+			return skeleton is null ? null : FirstPersonModel.Prepare( Path, skeleton, Halo2Mount.WorldScale, camouflaged );
+		}
+		catch ( Exception e )
+		{
+			Host.Logger.Warning( e, $"Couldn't build {Path}: {e.Message}" );
+			return null;
+		}
+	}
+
+	protected override object Build( object prepared )
+	{
+		try
+		{
+			return FirstPersonModel.BuildPrepared( (FirstPersonModel.Prepared)prepared );
 		}
 		catch ( Exception e )
 		{

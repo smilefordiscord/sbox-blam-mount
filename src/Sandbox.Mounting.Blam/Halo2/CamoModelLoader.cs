@@ -17,9 +17,11 @@ sealed class CamoModelLoader( string mapPath, uint tagId ) : Halo2Loader
 	/// <summary>The resource name of a model's camouflaged variant.</summary>
 	public static string ResourceName( string modelResource ) => $"{modelResource}_camo";
 
-	protected override bool BuildsOnMainThread => true;
+	protected override bool PreparesOffMainThread => true;
 
-	protected override object Load()
+	sealed record State( global::Blam.Halo2.TagEntry Tag, RenderModelBuilder.Prepared Model );
+
+	protected override object Prepare()
 	{
 		var cache = Host.GetCache( mapPath );
 		var tag = cache.GetTag( tagId );
@@ -32,11 +34,26 @@ sealed class CamoModelLoader( string mapPath, uint tagId ) : Halo2Loader
 
 		try
 		{
-			return RenderModelBuilder.Build( Path, new RenderModelTag( renderModel ), hlmt, Halo2Mount.WorldScale, ModelLighting.Object, variantColors: true, camouflaged: true );
+			var prepared = RenderModelBuilder.Prepare( Path, new RenderModelTag( renderModel ), hlmt, Halo2Mount.WorldScale, ModelLighting.Object, variantColors: true, camouflaged: true );
+			return prepared is null ? null : new State( tag, prepared );
 		}
 		catch ( Exception e )
 		{
 			Host.Logger.Warning( e, $"Couldn't build the camouflaged {tag}: {e.Message}" );
+			return null;
+		}
+	}
+
+	protected override object Build( object prepared )
+	{
+		var state = (State)prepared;
+		try
+		{
+			return RenderModelBuilder.BuildPrepared( state.Model );
+		}
+		catch ( Exception e )
+		{
+			Host.Logger.Warning( e, $"Couldn't build the camouflaged {state.Tag}: {e.Message}" );
 			return null;
 		}
 	}
