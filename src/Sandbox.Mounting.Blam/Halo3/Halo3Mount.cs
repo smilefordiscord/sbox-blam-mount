@@ -47,7 +47,8 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 				Halo3Surfaces.Register( context, cache, registered );
 				Halo3Effects.Register( context, cache, registered ); // h3-effects
 				context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath ) );
-				context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, sky: true ) );
+				// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
+				context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
 			}
 			catch ( Exception e )
 			{
@@ -59,21 +60,8 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		animationData.Register( context );
 		tagData.Register( context );
 		ShowInSpawnMenus( models.Paths );
-		HideSkyScenes();
 		IsMounted = true;
 		return Task.CompletedTask;
-	}
-
-	// Sky scenes are sub-scenes for Skybox3D; mark them DeveloperOnly so map pickers only list the playable maps.
-	void HideSkyScenes()
-	{
-		var prefix = $"mount://{Ident}/skies/";
-		var registered = Directory.Get( Ident ) ?? this;
-		foreach ( var scene in registered.GetAll( ResourceType.Scene ) )
-		{
-			if ( scene.Path.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) )
-				scene.Flags |= ResourceFlags.DeveloperOnly;
-		}
 	}
 
 	// The resource path of an object model (an hlmt's path).
