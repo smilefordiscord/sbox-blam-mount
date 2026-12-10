@@ -100,6 +100,13 @@ sealed class EffectCarrier
 			Time = now;
 		}
 	}
+
+	// What a game says the carrier moves at, until it has been seen moving: an effect's first particles come before a second measure.
+	public void Seed( Vector3 velocity )
+	{
+		if ( velocity.Length <= MaximumSpeed )
+			Velocity = velocity;
+	}
 }
 
 // The child a game drives an effect through: Halo's effect scales A and B in its local x and y.
@@ -125,6 +132,12 @@ static class EffectControls
 		var p = controls.LocalPosition;
 		return (Math.Clamp( p.x, 0, 1 ), Math.Clamp( p.y, 0, 1 ));
 	}
+
+	// The child through which a game gives what carries an effect its velocity as it spawns: world units per second in its local position.
+	public const string VelocityName = "halo velocity";
+
+	// Zero without one.
+	public static Vector3 Velocity( GameObject root ) => Find( root, VelocityName ) is { } v && v.IsValid() ? v.LocalPosition : Vector3.Zero;
 }
 
 // Index buffers of quads (two triangles over each four vertices), shared by every sprite and weather draw.

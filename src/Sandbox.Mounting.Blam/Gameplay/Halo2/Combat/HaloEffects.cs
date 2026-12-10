@@ -158,32 +158,6 @@ public static class HaloEffects {
 	static FiringEffectTag FiringEffects( BarrelTag barrel, int shotCount ) => FiringEffectEntry.ForShot( barrel?.FiringEffects, shotCount );
 }
 
-// One-shot effects riding an object that gets hidden, such as the first person weapon while zoomed.
-// The mount plays an effect again when its root is turned off and on, so they're left in place before the object hides.
-// Their locations ride the object's markers as it animates, as Halo moves an effect's locations with its object's markers.
-public sealed class CarriedEffects {
-	readonly List<(GameObject Effect, Func<string, GameObject> Marker)> _effects = new();
-
-	// marker finds the object's markers for Follow, null for effects that stay as placed.
-	public void Add( GameObject effect, Func<string, GameObject> marker = null ) {
-		_effects.RemoveAll( x => !x.Effect.IsValid() );
-		if ( effect.IsValid() ) _effects.Add( (effect, marker) );
-	}
-
-	// Puts each effect's locations on their markers where the object is now drawn.
-	public void Follow() {
-		foreach ( var (effect, marker) in _effects )
-			HaloEffects.FollowLocations( effect, marker );
-	}
-
-	// Each plays out where it is, no longer following the object.
-	public void Drop() {
-		foreach ( var (effect, _) in _effects )
-			if ( effect.IsValid() ) effect.SetParent( null, true );
-		_effects.Clear();
-	}
-}
-
 // The firing effect rotation, one per barrel (FiringEffectRotation).
 public sealed class FiringEffectCycle {
 	readonly FiringEffectRotation _rotation = new();

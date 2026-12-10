@@ -87,6 +87,7 @@ public sealed class HaloViewModel {
 		_sound.PutAway();
 		_attachments?.Destroy();
 		_attachments = null;
+		_effects.Drop();
 		if ( _viewModel.IsValid() ) _viewModel.Destroy();
 		_viewModel = null;
 		HaloView.LocalMuzzle = null;
@@ -327,6 +328,7 @@ public sealed class HaloViewModel {
 			if ( _pose.Failed ) _pose = null;
 			else SpreadMarkers();
 		}
+		_effects.Follow();
 
 		var muzzle = _renderer.GetAttachmentObject( "primary trigger" );
 		HaloView.LocalMuzzle = show && muzzle.IsValid() ? muzzle.WorldTransform : null;
@@ -346,6 +348,11 @@ public sealed class HaloViewModel {
 	}
 
 	bool _shown = true;
+
+	// The one-shot effects playing on the weapon, kept on its markers each frame as Halo 2's view models keep theirs.
+	readonly CarriedEffects _effects = new( ' ' );
+
+	public void Carry( GameObject effect ) => _effects.Add( effect, Marker );
 
 	// A shown view model's marker, for first person effects to ride; null while hidden or missing.
 	public GameObject Marker( string name ) {

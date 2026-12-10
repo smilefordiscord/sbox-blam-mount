@@ -78,6 +78,7 @@ sealed partial class HaloParticleWorld
 		(effect.Group, effect.FirstPersonGroup) = GroupsFor( root );
 		(effect.A, effect.B, effect.Color) = ReadControls( effect.Controls );
 		effect.Carrier.Measure( _now );
+		effect.Carrier.Seed( EffectControls.Velocity( root ) );
 
 		_effects.Add( effect );
 		_effectsByRoot[root] = effect;

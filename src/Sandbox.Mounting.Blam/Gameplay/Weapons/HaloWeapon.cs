@@ -305,7 +305,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 			sim?.Spawn( launch, Networking.IsHost );
 
 		Body?.Animation.Fired( triggerIndex );
-		PlayFiringEffect( _firingEffects[Math.Clamp( triggerIndex, 0, 1 )].Next( trigger ), origin, aim );
+		PlayFiringEffect( _firingEffects[Math.Clamp( triggerIndex, 0, 1 )].Next( trigger ), origin, aim, inherit );
 		if ( !IsProxy ) CameraShake.Apply( HaloEffects.FiringDamage( trigger, shotCount ) );
 		Owner?.Controller?.Renderer?.Animation.Parameters.TrySet( "b_attack", true );
 	}
@@ -333,24 +333,29 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	static bool IsTracer( TriggerTag trigger, int shotCount ) => IsTracer( trigger.ProjectilesBetweenContrails, shotCount );
 
 	// The firing effect rides the drawn weapon as Halo's does, its locations on the weapon's markers: the first person weapon's view of it for the owner, the held model's for everyone else.
-	void PlayFiringEffect( string effect, Vector3 origin, Vector3 forward ) {
+	// Its loose particles (smoke, casings) leave with the shooter's velocity.
+	void PlayFiringEffect( string effect, Vector3 origin, Vector3 forward, Vector3 velocity ) {
 		if ( effect is null ) return;
 		var own = !IsProxy;
 		if ( own && !HaloView.ThirdPerson && _view?.Marker( "primary trigger" ) is { } muzzle
-			&& PlayOnMarker( effect, muzzle, forward, "__fp", _view.Marker, own ) ) return;
+			&& PlayOnMarker( effect, muzzle, forward, velocity, "__fp", _view.Marker, own ) is { } fp ) {
+			_view.Carry( fp );
+			return;
+		}
 
 		var held = WorldModel.IsValid() ? WorldModel.GetComponent<ModelRenderer>() : null;
 		GameObject HeldMarker( string name ) => held.IsValid() && held.GetAttachmentObject( name ) is { } m && m.IsValid() ? m : null;
-		if ( HeldMarker( "primary trigger" ) is { } trigger && PlayOnMarker( effect, trigger, forward, null, HeldMarker, own ) ) return;
+		if ( HeldMarker( "primary trigger" ) is { } trigger && PlayOnMarker( effect, trigger, forward, velocity, null, HeldMarker, own ) is not null ) return;
 		HaloEffects.Play( effect, origin, forward, source: this, own: own );
 	}
 
-	// Sounds play on the weapon, so putting the view model away never cuts them off.
-	bool PlayOnMarker( string effect, GameObject muzzle, Vector3 forward, string variant, Func<string, GameObject> marker, bool own ) {
-		if ( HaloEffects.SpawnEffect( effect, muzzle.WorldPosition, forward, variant, muzzle, this, own ) is not { } fx ) return false;
+	// Sounds play on the weapon, so putting the view model away never cuts them off. Null when the mount has no prefab.
+	GameObject PlayOnMarker( string effect, GameObject muzzle, Vector3 forward, Vector3 velocity, string variant, Func<string, GameObject> marker, bool own ) {
+		if ( HaloEffects.SpawnEffect( effect, muzzle.WorldPosition, forward, variant, muzzle, this, own ) is not { } fx ) return null;
+		HaloEffects.SetCarrierVelocity( fx, velocity );
 		HaloEffects.SoundsOn( fx, GameObject );
 		HaloEffects.PlaceLocations( fx, marker );
-		return true;
+		return fx;
 	}
 
 	void PlayWeaponEffect( string effect ) {

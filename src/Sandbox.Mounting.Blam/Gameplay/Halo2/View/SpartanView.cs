@@ -135,9 +135,9 @@ public sealed partial class SpartanView {
 	public static bool LocalViewModelShown { get; private set; }
 
 	// The one-shot effects playing on each hand's view model.
-	static readonly Combat.CarriedEffects RightEffects = new(), LeftEffects = new();
+	static readonly CarriedEffects RightEffects = new( '_' ), LeftEffects = new( '_' );
 
-	public static Combat.CarriedEffects LocalViewEffects( Hand hand ) => hand == Hand.Left ? LeftEffects : RightEffects;
+	public static CarriedEffects LocalViewEffects( Hand hand ) => hand == Hand.Left ? LeftEffects : RightEffects;
 
 	// A hand's view model marker for first person effects, posed even while zoom hides it; null if missing.
 	// Halo 2 moves a weapon's markers onto the first person model of the state holding that weapon.

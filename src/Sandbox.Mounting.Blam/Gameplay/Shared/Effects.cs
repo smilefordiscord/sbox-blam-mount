@@ -97,6 +97,32 @@ public static class EffectLocations {
 	}
 }
 
+// One-shot effects riding an object that gets hidden, such as the first person weapon while zoomed.
+// The mount plays an effect again when its root is turned off and on, so they're left in place before the object hides.
+// Their locations ride the object's markers as it animates, as Halo moves an effect's locations with its object's markers; separator is the game's for repeated markers (EffectLocations.Place).
+public sealed class CarriedEffects( char separator ) {
+	readonly List<(GameObject Effect, Func<string, GameObject> Marker)> _effects = new();
+
+	// marker finds the object's markers for Follow, null for effects that stay as placed.
+	public void Add( GameObject effect, Func<string, GameObject> marker = null ) {
+		_effects.RemoveAll( x => !x.Effect.IsValid() );
+		if ( effect.IsValid() ) _effects.Add( (effect, marker) );
+	}
+
+	// Puts each effect's locations on their markers where the object is now drawn.
+	public void Follow() {
+		foreach ( var (effect, marker) in _effects )
+			EffectLocations.Follow( effect, marker, separator );
+	}
+
+	// Each plays out where it is, no longer following the object.
+	public void Drop() {
+		foreach ( var (effect, _) in _effects )
+			if ( effect.IsValid() ) effect.SetParent( null, true );
+		_effects.Clear();
+	}
+}
+
 // The timing of an effect tag's event, as both games export it.
 public class EffectEvent {
 	public float SkipFraction { get; set; }

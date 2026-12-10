@@ -75,6 +75,16 @@ public static class HaloEffects {
 		}
 	}
 
+	// The child through which the mount's particle runtime reads how fast an effect's carrier moves as it spawns, before it has seen it move.
+	const string VelocityName = "halo velocity";
+
+	// Halo passes the velocity of the object an effect is on to its loose particles; velocity is in inches per second.
+	public static void SetCarrierVelocity( GameObject effect, Vector3 velocity ) {
+		if ( !effect.IsValid() ) return;
+		var child = new GameObject( effect, true, VelocityName ) { NetworkMode = NetworkMode.Never };
+		child.LocalPosition = velocity / HaloUnits.WorldScale;
+	}
+
 	// Draws the effect's first person only particles with the view model, hidden only by it.
 	public static void DrawWithViewModel( GameObject effect ) {
 		if ( effect.IsValid() ) effect.Tags.Add( "halo_view_model" );
