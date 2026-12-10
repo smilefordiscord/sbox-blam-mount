@@ -23,10 +23,8 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		var cache = Host.GetCache( MapPath );
 		if ( sky )
 		{
-			// The sky's models are kept with the last map scene built (the map whose 3D skybox loads this scene).
-			var skyModels = new List<Model>();
-			ScenarioObjectsBuilder.BuildSkyScene( Host, cache, skyModels );
-			KeepWithLastScene( skyModels );
+			KeepModels();
+			ScenarioObjectsBuilder.BuildSkyScene( Host, cache, Models );
 			return;
 		}
 

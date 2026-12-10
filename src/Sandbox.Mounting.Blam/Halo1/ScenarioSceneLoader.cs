@@ -44,6 +44,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 	// Collision models of objects showing other region permutations than the first, by model, collision model and the BSP each node shows (see CollisionFor).
 	readonly Dictionary<(uint Model, uint Collision, string Bsps), Model> _permutationCollision = new();
 	readonly Dictionary<uint, CollisionModelTag> _collisionTags = new();
+	List<Model> _buildModels;
 
 	/// <summary>
 	/// Builds the scene a slice at a time: each <c>MoveNext</c> does about <see cref="BuildSlice.Milliseconds"/>
@@ -63,25 +64,32 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		var slices = 0;
 		var total = 0.0;
 
-		using var steps = Steps( slice );
-		while ( true )
+		using var steps = Steps( slice, keep: target is null );
+		try
 		{
-			slice.Restart();
-			var start = System.Diagnostics.Stopwatch.GetTimestamp();
-			bool more;
-			using ( target?.Push() )
-			using ( target?.BatchGroup() )
+			while ( true )
 			{
-				more = steps.MoveNext();
-			}
+				slice.Restart();
+				var start = System.Diagnostics.Stopwatch.GetTimestamp();
+				bool more;
+				using ( target?.Push() )
+				using ( target?.BatchGroup() )
+				{
+					more = steps.MoveNext();
+				}
 
-			var milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime( start ).TotalMilliseconds;
-			laps[slice.Part] = laps.GetValueOrDefault( slice.Part ) + milliseconds;
-			total += milliseconds;
-			slices++;
-			if ( !more )
-				break;
-			yield return steps.Current;
+				var milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime( start ).TotalMilliseconds;
+				laps[slice.Part] = laps.GetValueOrDefault( slice.Part ) + milliseconds;
+				total += milliseconds;
+				slices++;
+				if ( !more )
+					break;
+				yield return steps.Current;
+			}
+		}
+		finally
+		{
+			ClearBuildState();
 		}
 
 		Host.Logger.Info( $"{System.IO.Path.GetFileNameWithoutExtension( MapPath )} scene built in {total:0} ms over {slices} slices: {string.Join( ", ", laps.Select( l => $"{l.Key} {l.Value:0}" ) )} (object models {_objectModelMilliseconds})" );
@@ -95,13 +103,35 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		}
 	}
 
+	void ClearBuildState()
+	{
+		_movingAttachments.Clear();
+		_carriedFlares.Clear();
+		_tintedFlares.Clear();
+		_permutationCollision.Clear();
+		_collisionTags.Clear();
+		_appearance = null;
+		_objectGlass = null;
+		_permutations = null;
+		_buildModels = null;
+	}
+
 	// Shares of the progress, roughly as the parts take on b30 and c10.
 	const float BspModelShare = 0.3f, ObjectModelShare = 0.15f, LightingShare = 0.05f, BspShare = 0.15f, SkyShare = 0.05f, ObjectShare = 0.15f, EffectShare = 0.1f;
 
-	IEnumerator<float> Steps( BuildSlice slice )
+	IEnumerator<float> Steps( BuildSlice slice, bool keep )
 	{
 		slice.Part = "tags";
-		KeepModels();
+		if ( keep )
+		{
+			KeepModels();
+			_buildModels = Models;
+		}
+		else
+		{
+			// A stepped build populates a live target scene directly, so its components own the models without touching any cached SceneFile.
+			_buildModels = new List<Model>();
+		}
 		_movingAttachments.Clear();
 		_carriedFlares.Clear();
 		_tintedFlares.Clear();
@@ -203,7 +233,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 
 		// Planar fog volumes; each BSP hands them its water and gets them for its glass and water.
 		slice.Part = "fog, water";
-		var fogVolumes = PlanarFog.Build( Host, cache, scenario, Models );
+		var fogVolumes = PlanarFog.Build( Host, cache, scenario, _buildModels );
 		WaterVolumes.Build( Host, cache, scenario );
 		var detailObjectCollections = DetailObjectCollectionTag.ReadPalette( cache, cache.Scenario );
 		var built = BspModelShare + ObjectModelShare + LightingShare;
@@ -230,7 +260,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			if ( bspModels.GetValueOrDefault( name ) is not { } parts )
 				continue;
 
-			Models.Add( parts.Collision );
+			_buildModels.Add( parts.Collision );
 			fogVolumes.ApplyTo( null, reference, bsp );
 
 			var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
@@ -239,7 +269,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			collider.Model = parts.Collision;
 			collider.Static = true;
 			if ( parts.OpenCollision is not null )
-				Models.Add( parts.OpenCollision );
+				_buildModels.Add( parts.OpenCollision );
 			AcousticCollision.Add( go, parts.OpenCollision );
 
 			// The level's own shadows are baked into its lightmaps; only objects cast into the sun's
@@ -247,7 +277,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			for ( var m = 0; m < parts.Materials.Count; m++ )
 			{
 				var model = parts.Materials[m];
-				Models.Add( model );
+				_buildModels.Add( model );
 				fogVolumes.ApplyTo( model, reference, null );
 				var bspRenderer = new GameObject( go, true, $"{go.Name} surfaces {m}" ).AddComponent<ModelRenderer>();
 				bspRenderer.Model = model;
@@ -257,7 +287,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 
 			foreach ( var (separate, mirrorPlane, breakable) in separateModels[name] )
 			{
-				Models.Add( separate );
+				_buildModels.Add( separate );
 				fogVolumes.ApplyTo( separate, reference, null );
 				var renderer = new GameObject( true, $"{System.IO.Path.GetFileName( name )} {System.IO.Path.GetFileNameWithoutExtension( separate.Name )}" ).AddComponent<ModelRenderer>();
 				renderer.Model = separate;
@@ -276,7 +306,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 
 			foreach ( var (breakableCollision, breakable) in StructureBspModel.BuildBreakableCollision( $"haloce/{name}.vmdl", bsp ) )
 			{
-				Models.Add( breakableCollision );
+				_buildModels.Add( breakableCollision );
 				var collisionObject = new GameObject( true, $"{System.IO.Path.GetFileName( name )} breakable {breakable}" );
 				var breakableCollider = collisionObject.AddComponent<ModelCollider>();
 				breakableCollider.Model = breakableCollision;
@@ -323,7 +353,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			var decals = DecalModel.Build( Host, $"haloce/{cache.Name}/decals.vmdl", cache, scenario.Decals, new SurfaceFinder( bspTags ), drawings );
 			for ( var d = 0; d < decals.Count; d++ )
 			{
-				Models.Add( decals[d] );
+				_buildModels.Add( decals[d] );
 				var decalRenderer = new GameObject( true, $"decals {d}" ).AddComponent<ModelRenderer>();
 				decalRenderer.Model = decals[d];
 				decalRenderer.RenderType = ModelRenderer.ShadowRenderType.Off;
@@ -344,7 +374,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		mapMarker.Tags.Add( $"{MovingObjectLights.MapTag}_{cache.Name.ToLowerInvariant()}" );
 
 		slice.Part = "permutations";
-		_objectGlass = new ObjectGlass( Host, Models );
+		_objectGlass = new ObjectGlass( Host, _buildModels );
 		_permutations = null;
 		if ( solo && scenario.StructureBsps.Count > 0 )
 		{
@@ -376,7 +406,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 
 		// Lights, lens flares, weather and ambient particle effects.
 		slice.Part = "level effects";
-		Models.AddRange( LevelEffects.Build( Host, cache, scenario, _movingAttachments, _carriedFlares ) );
+		_buildModels.AddRange( LevelEffects.Build( Host, cache, scenario, _movingAttachments, _carriedFlares ) );
 		yield return built + EffectShare / 3;
 
 		// Multiplayer markers. Making teleporters teleport, flags capturable and so on is up to the
@@ -526,7 +556,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		for ( var m = 0; m < models.Count; m++ )
 		{
 			var model = models[m];
-			Models.Add( model );
+			_buildModels.Add( model );
 
 			var renderer = new GameObject( true, $"{System.IO.Path.GetFileName( bspName )} detail objects {m}" ).AddComponent<ModelRenderer>();
 			renderer.Model = model;
@@ -764,7 +794,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		model = LensFlares.ForLight( Host, $"haloce/{cache.Name}/lens_flares/{HaloCeMount.ResourcePath( light.Path )}_{color}.vmdl", cache, light, tint );
 		_tintedFlares[(light.Id, tint)] = model;
 		if ( model is not null )
-			Models.Add( model );
+			_buildModels.Add( model );
 		return model;
 	}
 
@@ -888,7 +918,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			built = GbxModelBuilder.BuildCollision( $"haloce/{cache.Name}/collision/{HaloCeMount.ResourcePath( modelTag.Path )}_{key.Item3}.vmdl", cache, new GbxModelTag( cache, modelTag ), collision, permutations );
 			_permutationCollision[key] = built;
 			if ( built is not null )
-				Models.Add( built );
+				_buildModels.Add( built );
 			return built;
 		}
 		catch ( Exception e )

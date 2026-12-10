@@ -1,6 +1,6 @@
 namespace Sandbox.Mounting.Blam;
 
-// Base for every mount's map scene loaders: the map's name and picture from MCC's menus, the models a build makes kept with the last scenes built, the level's Source visibility and its player starts.
+// Base for every mount's map scene loaders: the map's name and picture from MCC's menus, the code-built models owned by each scene loader, the level's Source visibility and its player starts.
 abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoader<BaseGameMount> where TMount : MccMount<TMount>
 {
 	public new TMount Host => MccMount<TMount>.Current;
@@ -32,42 +32,40 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 		}
 	}
 
-	// Models built in code only exist while something holds on to them: the last two scenes built of a game keep theirs, so a map's models are let go once two others were built since.
-	const int KeptScenes = 2;
-	static readonly Queue<List<Model>> Kept = new();
+	// Loaders currently holding code-built models so mount shutdown can clear them all.
+	static readonly HashSet<MccSceneLoader<TMount>> Loaded = new();
 
-	// The models of the scene being built.
+	// The code-built models of this scene, kept alive while its SceneFile registration lives.
 	protected List<Model> Models { get; private set; } = new();
 
-	// Starts a scene build's models, kept with the last scenes built.
+	// Starts a fresh model list for this scene build, releasing any earlier build's models first.
 	protected void KeepModels()
 	{
+		OnSceneUnloaded();
 		Models = new List<Model>();
-		lock ( Kept )
-		{
-			Kept.Enqueue( Models );
-			while ( Kept.Count > KeptScenes )
-				Kept.Dequeue();
-		}
+		lock ( Loaded )
+			Loaded.Add( this );
 	}
 
-	// Keeps the models of a scene that belongs to another (a map's sky scene) with the last scene built.
-	protected static void KeepWithLastScene( List<Model> models )
+	// Releases this scene's code-built models once its SceneFile registration is destroyed or fails to build.
+	protected override void OnSceneUnloaded()
 	{
-		lock ( Kept )
-		{
-			if ( Kept.Count > 0 )
-				Kept.Last().AddRange( models );
-			else
-				Kept.Enqueue( models );
-		}
+		Models = new List<Model>();
+		lock ( Loaded )
+			Loaded.Remove( this );
 	}
 
-	// Lets go of every kept model, when the mount shuts down.
+	// Lets go of every loader's kept models when the mount shuts down.
 	internal static void ForgetModels()
 	{
-		lock ( Kept )
-			Kept.Clear();
+		MccSceneLoader<TMount>[] loaders;
+		lock ( Loaded )
+		{
+			loaders = Loaded.ToArray();
+			Loaded.Clear();
+		}
+		foreach ( var loader in loaders )
+			loader.OnSceneUnloaded();
 	}
 
 	// The map path of the level's Source visibility (see SourceVisibility), built once per version of the map file and set of BSPs; null if it can't be built.
