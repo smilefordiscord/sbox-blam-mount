@@ -185,7 +185,7 @@ static class RenderModelBuilder
 		}
 		else if ( collisionIndices.Count > 0 )
 		{
-			var hulls = CollisionModelTag.IsCollisionModel( hlmt?.CollisionModel ) && AddCollisionHulls( builder, new CollisionModelTag( hlmt.CollisionModel ), model, pose, scale );
+			var hulls = CollisionModelTag.IsCollisionModel( hlmt?.CollisionModel ) && AddCollisionHulls( builder, new CollisionModelTag( hlmt.CollisionModel ), model, bones, pose, scale );
 			if ( !hulls && hlmt?.CollisionModel is { Address: not 0 } )
 				builder.AddCollisionMesh( collisionVertices, collisionIndices );
 			else if ( !hulls && meshHulls )
@@ -196,8 +196,8 @@ static class RenderModelBuilder
 		return builder.Create();
 	}
 
-	// Halo's collision model as one body in model space, each region's first permutation's BSPs as hulls (CollisionHulls) where the render model's node of the same name is in its default pose, so the object can move as a prop.
-	static bool AddCollisionHulls( ModelBuilder builder, CollisionModelTag collision, RenderModelTag model, Transform[] pose, float scale )
+	// Halo's collision model, each region's first permutation's BSPs as hulls (CollisionHulls) where the render model's node of the same name is in its default pose: one body per node on its bone (held together by CollisionHulls.JoinBodies) so an animation moves each part's collision, one body in model space without a skeleton, so the object can move as a prop.
+	static bool AddCollisionHulls( ModelBuilder builder, CollisionModelTag collision, RenderModelTag model, string[] bones, Transform[] pose, float scale )
 	{
 		var bsps = collision.Regions.Select( r => r.Permutations.FirstOrDefault() ).Where( p => p is not null ).SelectMany( p => p.Bsps ).Where( b => b.Bsp.Surfaces.Count > 0 ).ToList();
 		if ( bsps.Count == 0 )
@@ -205,20 +205,8 @@ static class RenderModelBuilder
 
 		var materials = collision.ReadMaterials();
 		string MaterialOf( CollisionSurface surface ) => surface.Material >= 0 && surface.Material < materials.Count ? materials[surface.Material] : "";
-		var counts = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
-		foreach ( var (_, bsp) in bsps )
-		{
-			foreach ( var surface in bsp.Surfaces )
-			{
-				var material = MaterialOf( surface );
-				if ( !string.IsNullOrEmpty( material ) )
-					counts[material] = counts.GetValueOrDefault( material ) + 1;
-			}
-		}
-
-		var surfaceProperty = ThreadSafe.IsMainThread && counts.Count > 0 ? Halo2Surfaces.Get( counts.MaxBy( c => c.Value ).Key ) : null;
-		var body = builder.AddBody( surface: surfaceProperty );
 		var slots = new Dictionary<string, byte>( StringComparer.OrdinalIgnoreCase );
+		var anyMaterial = bsps.Any( b => b.Bsp.Surfaces.Any( s => !string.IsNullOrEmpty( MaterialOf( s ) ) ) );
 		byte Slot( string material )
 		{
 			if ( !slots.TryGetValue( material, out var slot ) )
@@ -229,31 +217,61 @@ static class RenderModelBuilder
 			return slot;
 		}
 
-		foreach ( var (node, bsp) in bsps )
+		// The render node a collision node's BSP moves with, -1 if none matches by name.
+		int RenderNode( int node )
 		{
 			var name = node >= 0 && node < collision.Nodes.Count ? collision.Nodes[node] : null;
 			var renderNode = model.Nodes.FirstOrDefault( n => string.Equals( n.Name, name, StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
-			var nodePose = renderNode >= 0 && renderNode < pose.Length ? pose[renderNode]
-				: collision.Nodes.Count == 1 && pose.Length == 1 ? pose[0] : Transform.Zero;
-			Vector3 ToBody( System.Numerics.Vector3 p ) => nodePose.PointToWorld( (Vector3)p * scale );
-			CollisionHulls.Add( body, bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
+			return renderNode >= 0 && renderNode < pose.Length ? renderNode : collision.Nodes.Count == 1 && pose.Length == 1 ? 0 : -1;
+		}
+
+		var bodies = new Dictionary<int, int>();
+		foreach ( var group in bsps.GroupBy( b => bones is null ? -1 : Math.Max( RenderNode( b.Node ), 0 ) ) )
+		{
+			var counts = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
+			foreach ( var (_, bsp) in group )
 			{
-				var indices = new List<uint>();
-				var triangleSurfaces = new List<byte>();
 				foreach ( var surface in bsp.Surfaces )
 				{
 					var material = MaterialOf( surface );
-					for ( var i = 1; i + 1 < surface.Corners.Length; i++ )
-					{
-						indices.AddRange( [(uint)surface.Corners[0], (uint)surface.Corners[i], (uint)surface.Corners[i + 1]] );
-						if ( counts.Count > 0 )
-							triangleSurfaces.Add( Slot( material ) );
-					}
+					if ( !string.IsNullOrEmpty( material ) )
+						counts[material] = counts.GetValueOrDefault( material ) + 1;
 				}
-				return (bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
-			} );
+			}
+
+			var surfaceProperty = ThreadSafe.IsMainThread && counts.Count > 0 ? Halo2Surfaces.Get( counts.MaxBy( c => c.Value ).Key ) : null;
+			var body = builder.AddBody( surface: surfaceProperty, boneName: group.Key >= 0 ? bones[group.Key] : null );
+			var bindPose = group.Key >= 0 ? pose[group.Key] : Transform.Zero;
+			if ( group.Key >= 0 )
+				body.SetBindPose( bindPose );
+			bodies[group.Key] = bodies.Count;
+
+			foreach ( var (node, bsp) in group )
+			{
+				var renderNode = RenderNode( node );
+				var nodePose = renderNode >= 0 ? pose[renderNode] : Transform.Zero;
+				Vector3 ToBody( System.Numerics.Vector3 p ) => bindPose.PointToLocal( nodePose.PointToWorld( (Vector3)p * scale ) );
+				CollisionHulls.Add( body, bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
+				{
+					var indices = new List<uint>();
+					var triangleSurfaces = new List<byte>();
+					foreach ( var surface in bsp.Surfaces )
+					{
+						var material = MaterialOf( surface );
+						for ( var i = 1; i + 1 < surface.Corners.Length; i++ )
+						{
+							indices.AddRange( [(uint)surface.Corners[0], (uint)surface.Corners[i], (uint)surface.Corners[i + 1]] );
+							if ( anyMaterial )
+								triangleSurfaces.Add( Slot( material ) );
+						}
+					}
+					return (bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
+				} );
+			}
 		}
 
+		if ( bones is not null )
+			CollisionHulls.JoinBodies( builder, n => model.Nodes[n].Parent, model.Nodes.Count, bodies, pose );
 		return true;
 	}
 
