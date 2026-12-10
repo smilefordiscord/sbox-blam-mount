@@ -66,11 +66,18 @@ static class Halo2Surfaces
 		if ( shared.Globals is null )
 			return;
 
-		foreach ( var material in new GlobalsTag( shared.Globals ).Materials )
+		var materials = new GlobalsTag( shared.Globals ).Materials;
+		foreach ( var material in materials )
 		{
 			if ( !string.IsNullOrEmpty( material.Name ) )
 				Surfaces.Add( context, material.Name );
 		}
+
+		var parents = materials.Where( m => !string.IsNullOrEmpty( m.Name ) ).GroupBy( m => m.Name ).ToDictionary( g => g.Key, g => g.First().Parent );
+		if ( global::Blam.Halo2.TagData.TagExport.PlayerFootsteps( shared ) is { } footsteps )
+			Surfaces.Footsteps.Set( footsteps, parents, Halo2Sounds.EventPath );
+		else
+			Surfaces.Footsteps.Clear();
 	}
 
 	/// <summary>

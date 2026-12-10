@@ -393,6 +393,36 @@ public static partial class TagExport
 
 	static byte[] WriteTag( TagJsonWriter<TagEntry> writer, TagEntry tag ) => Write( json => writer.WriteTag( json, tag, TagLayouts.For( tag ) ) );
 
+	// The multiplayer biped's footstep sounds: for each kind (walk, run, slide, shuffle, jump, land), a sound tag path per material type name; null for none.
+	public static List<Dictionary<string, string>> PlayerFootsteps( CacheFile cache )
+	{
+		var globals = cache.Tags.FirstOrDefault( t => t.Class == new TagClass( "matg" ) );
+		var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) );
+		var unit = globals is null ? null : MultiplayerUnit( writer, globals );
+		var foot = unit is null ? null : writer.Reference( unit.Address + (uint)TagLayouts.Biped.Field( "footsteps" ).Offset );
+		if ( foot is null )
+			return null;
+
+		var effects = TagLayouts.MaterialEffects.Field( "effects" );
+		var materials = effects.Struct.Field( "materials" );
+		var sound = materials.Struct.Field( "sound" );
+		var kinds = new List<Dictionary<string, string>>();
+		foreach ( var effect in writer.BlockElements( foot.Address + (uint)effects.Offset, effects.Struct.Size ) )
+		{
+			var byType = new Dictionary<string, string>( StringComparer.Ordinal );
+			var type = 0;
+			foreach ( var material in writer.BlockElements( effect + (uint)materials.Offset, materials.Struct.Size ) )
+			{
+				if ( MaterialTypes.Name( type++ ) is { } name && writer.Reference( material + (uint)sound.Offset ) is { Path.Length: > 0 } tag )
+					byType[name] = tag.Path;
+			}
+
+			kinds.Add( byType );
+		}
+
+		return kinds;
+	}
+
 	/// <summary>
 	/// The multiplayer biped, from the globals' multiplayer information.
 	/// </summary>

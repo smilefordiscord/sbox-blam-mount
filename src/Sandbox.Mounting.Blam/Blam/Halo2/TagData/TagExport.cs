@@ -271,6 +271,22 @@ public static partial class TagExport
 	}
 
 	// The multiplayer biped, from the multiplayer globals' runtime block.
+	// The multiplayer biped's footstep sounds (see MaterialEffectSounds), from shared.map's globals, or null for none.
+	public static List<Dictionary<string, string>> PlayerFootsteps( CacheFile shared )
+	{
+		if ( shared.Globals is not { } globals )
+			return null;
+
+		var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( globals.Cache ) );
+		var mulg = writer.Reference( globals.Address + (uint)TagLayouts.Globals.Field( "multiplayer globals" ).Offset );
+		var unit = mulg is null ? null : MultiplayerUnit( new TagJsonWriter<TagEntry>( new CacheTagSource( mulg.Cache ) ), mulg );
+		var unitData = unit is null ? null : new CacheTagSource( unit.Cache );
+		if ( unitData?.Reference( unit.Address + (uint)TagLayouts.ObjectDefinition.Field( "material effects" ).Offset ) is not TagEntry { Address: not 0 } foot )
+			return null;
+
+		return MaterialEffectSounds.Read( new CacheTagSource( foot.Cache ), foot, TagLayouts.MaterialEffects );
+	}
+
 	static TagEntry MultiplayerUnit( TagJsonWriter<TagEntry> writer, TagEntry mulg )
 	{
 		var runtime = TagLayouts.MultiplayerGlobals.Field( "runtime" );

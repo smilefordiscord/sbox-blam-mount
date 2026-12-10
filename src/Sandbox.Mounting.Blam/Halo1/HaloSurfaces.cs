@@ -82,8 +82,13 @@ static class HaloSurfaces
 	/// </summary>
 	public static string SurfacePath( string ident, MaterialType type ) => $"mount://{ident}/surfaces/{ResourceName( type )}.surface";
 
+	// The multiplayer biped's footstep sounds on each material type, which the mount sets from the first map with them.
+	public static SurfaceFootsteps Footsteps { get; } = new();
+
 	public static void Register( MountContext context )
 	{
+		Footsteps.Clear();
+
 		for ( var i = 0; i < MaterialTypes.Count; i++ )
 		{
 			context.Add( ResourceType.GameResource, $"surfaces/{ResourceName( (MaterialType)i )}.surface", new SurfaceLoader( (MaterialType)i, false ) );
@@ -143,7 +148,7 @@ static class HaloSurfaces
 			var (friction, elasticity, density, audio, kind) = type is { } t ? Properties[(int)t] : (0.6f, 0.2f, 1000f, AudioSurface.Generic, "generic");
 			var plain = type is { } m ? ResourceName( m ) : "halo_none";
 			var description = type is { } d ? $"Halo material type \"{MaterialTypes.Name( d ).Replace( '_', ' ' )}\"" : "Halo surface without a material type";
-			return new Surface
+			var surface = new Surface
 			{
 				Description = climbable ? $"{description}, climbable" : description,
 				Friction = friction,
@@ -152,6 +157,10 @@ static class HaloSurfaces
 				AudioSurface = audio,
 				Tags = climbable ? $"halo {plain} {kind} climbable" : $"halo {plain} {kind}",
 			};
+
+			if ( type is { } footing )
+				Footsteps.Fill( surface, MaterialTypes.Name( footing ) );
+			return surface;
 		}
 	}
 }
