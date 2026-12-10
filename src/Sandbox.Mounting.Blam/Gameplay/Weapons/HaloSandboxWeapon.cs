@@ -52,9 +52,9 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		HoldType = HoldTypeOfTag();
 		SetUpAmmo();
 		if ( string.IsNullOrEmpty( DisplayName ) ) DisplayName = WorldModelName();
-		// Recover the thumbnail icon when a dedicated server spawned the weapon without one.
+		// Recover the icon when a dedicated server spawned the weapon without one.
 		if ( !Application.IsDedicatedServer && DisplayIcon is null && GameObject.PrefabInstanceSource is { Length: > 0 } prefab )
-			DisplayIcon = Texture.Load( $"thumb:{prefab}" );
+			DisplayIcon = SandboxWeapons.Icon( prefab );
 		if ( (DroppedModel ?? HaloModel) is { } model ) SetUpDropped( model );
 	}
 

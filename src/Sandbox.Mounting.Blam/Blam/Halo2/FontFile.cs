@@ -41,6 +41,7 @@ public sealed class FontFile
 	readonly byte[] _data;
 	readonly (int Offset, int Size)[] _pixels;
 	readonly int[] _glyphOf;
+	readonly int _missingGlyph;
 	readonly (int X, int Y)[] _pagePositions;
 	readonly (int Width, int Height)[] _sizes;
 
@@ -101,7 +102,7 @@ public sealed class FontFile
 				uses[g]++;
 		}
 
-		var missing = Array.IndexOf( uses, uses.Max() );
+		var missing = _missingGlyph = Array.IndexOf( uses, uses.Max() );
 		MissingCharacter = Character( -1, missing );
 		Characters = Enumerable.Range( 0, _glyphOf.Length )
 			.Where( c => _glyphOf[c] >= 0 && _glyphOf[c] != missing )
@@ -123,27 +124,47 @@ public sealed class FontFile
 
 		var pixels = new List<ushort>();
 		for ( var g = 0; g < _sizes.Length; g++ )
-		{
-			var (w, h) = _sizes[g];
-			var (offset, size) = _pixels[g];
-			if ( w == 0 || h == 0 || offset < 0 || offset + size > _data.Length )
-				continue;
-
-			pixels.Clear();
-			Decompress( _data.AsSpan( offset, size ), pixels );
-			var (x0, y0) = _pagePositions[g];
-			for ( var i = 0; i < Math.Min( pixels.Count, w * h ); i++ )
-			{
-				var p = pixels[i];
-				var o = ((y0 + i / w) * width + x0 + i % w) * 4;
-				rgba[o] = (byte)(((p >> 8) & 0xF) * 17);
-				rgba[o + 1] = (byte)(((p >> 4) & 0xF) * 17);
-				rgba[o + 2] = (byte)((p & 0xF) * 17);
-				rgba[o + 3] = (byte)((p >> 12) * 17);
-			}
-		}
+			DrawGlyph( g, rgba, width, _pagePositions[g], pixels );
 
 		return rgba;
+	}
+
+	// One character's glyph alone as RGBA8888 (straight alpha, empty space transparent white), or null when the font lacks it.
+	public (byte[] Rgba, int Width, int Height)? ReadGlyph( int codePoint )
+	{
+		if ( codePoint < 0 || codePoint >= _glyphOf.Length || _glyphOf[codePoint] < 0 || _glyphOf[codePoint] == _missingGlyph )
+			return null;
+
+		var g = _glyphOf[codePoint];
+		var (w, h) = _sizes[g];
+		if ( w == 0 || h == 0 )
+			return null;
+
+		var rgba = new byte[w * h * 4];
+		for ( var i = 0; i < rgba.Length; i += 4 )
+			rgba[i] = rgba[i + 1] = rgba[i + 2] = 255;
+		DrawGlyph( g, rgba, w, (0, 0), new List<ushort>() );
+		return (rgba, w, h);
+	}
+
+	void DrawGlyph( int g, byte[] rgba, int width, (int X, int Y) at, List<ushort> pixels )
+	{
+		var (w, h) = _sizes[g];
+		var (offset, size) = _pixels[g];
+		if ( w == 0 || h == 0 || offset < 0 || offset + size > _data.Length )
+			return;
+
+		pixels.Clear();
+		Decompress( _data.AsSpan( offset, size ), pixels );
+		for ( var i = 0; i < Math.Min( pixels.Count, w * h ); i++ )
+		{
+			var p = pixels[i];
+			var o = ((at.Y + i / w) * width + at.X + i % w) * 4;
+			rgba[o] = (byte)(((p >> 8) & 0xF) * 17);
+			rgba[o + 1] = (byte)(((p >> 4) & 0xF) * 17);
+			rgba[o + 2] = (byte)((p & 0xF) * 17);
+			rgba[o + 3] = (byte)((p >> 12) * 17);
+		}
 	}
 
 	// 3-bit alphas as Halo widens them to 4 bits.

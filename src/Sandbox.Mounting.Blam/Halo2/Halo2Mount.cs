@@ -28,6 +28,27 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 	string _sharedPath;
 	readonly CacheFiles<CacheFile> _caches;
 
+	// The font the weapon icons take their glyphs from (Halo2Fonts.WeaponGlyphFont), read on first use.
+	internal FontFile WeaponGlyphFont
+	{
+		get
+		{
+			lock ( _weaponGlyphFontLock )
+			{
+				if ( !_weaponGlyphFontRead )
+				{
+					_weaponGlyphFont = Halo2Fonts.WeaponGlyphFont( GameDirectory );
+					_weaponGlyphFontRead = true;
+				}
+				return _weaponGlyphFont;
+			}
+		}
+	}
+
+	readonly object _weaponGlyphFontLock = new();
+	FontFile _weaponGlyphFont;
+	bool _weaponGlyphFontRead;
+
 	public Halo2Mount() => _caches = new( this );
 
 	protected override Task MountGame( MountContext context )
@@ -212,7 +233,8 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 				continue;
 
 			registered.Add( entry.Tag );
-			HaloWeapons.SandboxWeapons.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", halo2: true );
+			var icon = WeaponGlyph.CodePoint( cache, tag ) is { } codePoint ? new WeaponIconLoader( codePoint ) : null;
+			HaloWeapons.SandboxWeapons.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", icon, halo2: true );
 		}
 	}
 
@@ -295,6 +317,11 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		Textures = null;
 		Sounds?.Dispose();
 		Sounds = null;
+		lock ( _weaponGlyphFontLock )
+		{
+			_weaponGlyphFont = null;
+			_weaponGlyphFontRead = false;
+		}
 		_caches.Close();
 	}
 }

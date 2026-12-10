@@ -52,12 +52,21 @@ static class SandboxWeapons
 	// A weapon outside the lists (a campaign weapon, the flag, the ball), for game code to spawn by its tag; not listed in spawn menus.
 	public static Entry Unlisted( string weaponTag ) => new( weaponTag, Name( weaponTag ).Replace( '_', ' ' ), 2, 99, 0 );
 
-	public static void Register( MountContext context, Entry entry, string previewModel, bool halo2, bool listed = true )
+	// The icon is Halo's own weapon glyph, registered beside the prefab; without one the weapon keeps its spawn menu thumbnail.
+	public static void Register( MountContext context, Entry entry, string previewModel, ResourceLoader<BaseGameMount> icon, bool halo2, bool listed = true )
 	{
 		var loader = new WeaponPrefabLoader( entry, previewModel, halo2 );
 		if ( listed ) loader.Tags.Add( "weapon" );
 		context.Add( ResourceType.PrefabFile, PrefabPath( entry.Tag ), loader );
+		if ( icon is not null ) context.Add( ResourceType.Texture, IconName( entry.Tag ), icon );
 	}
+
+	// entities/weapons/<the weapon tag's name>_icon
+	static string IconName( string weaponTag ) => $"entities/weapons/{Name( weaponTag )}_icon";
+
+	// Sandbox's weapon bar and kill feed icon for a weapon prefab: Halo's glyph for it, else the prefab's spawn menu thumbnail.
+	public static Texture Icon( string prefab ) =>
+		Texture.Load( $"{System.IO.Path.ChangeExtension( prefab, null )}_icon.vtex", false ) is { IsError: false } icon ? icon : Texture.Load( $"thumb:{prefab}" );
 }
 
 // One weapon's prefab: a networked object with the weapon component naming its tag; the component loads the rest from the mount's game data when it wakes.
@@ -105,8 +114,7 @@ sealed class WeaponPrefabLoader( SandboxWeapons.Entry entry, string previewModel
 			if ( weapon is Halo2Weapon halo2Weapon ) halo2Weapon.WeaponTag = entry.Tag;
 			else ((HaloWeapon)weapon).WeaponTag = entry.Tag;
 			weapon.DisplayName = entry.Title;
-			// Use the prefab's own spawn-menu thumbnail for Sandbox's weapon bar and kill feed.
-			if ( !Application.IsDedicatedServer ) weapon.DisplayIcon = Texture.Load( $"thumb:{Path}" );
+			if ( !Application.IsDedicatedServer ) weapon.DisplayIcon = SandboxWeapons.Icon( Path );
 			weapon.PreferredSlot = entry.Slot;
 			weapon.SlotOrder = entry.Order;
 			weapon.Value = entry.Value;

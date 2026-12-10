@@ -274,7 +274,8 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 			if ( !registered.Add( HaloWeapons.SandboxWeapons.PrefabPath( entry.Tag ) ) )
 				continue;
 
-			HaloWeapons.SandboxWeapons.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", halo2: false, isListed );
+			var icon = WeaponGlyph.Find( cache, tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph.Page, glyph.Rect ) : null;
+			HaloWeapons.SandboxWeapons.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", icon, halo2: false, isListed );
 		}
 	}
 

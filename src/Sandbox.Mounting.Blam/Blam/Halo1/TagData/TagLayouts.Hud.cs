@@ -255,7 +255,7 @@ public static partial class TagLayouts
 
 	/// <summary>
 	/// <c>wphi</c>, 0x17C bytes: a weapon's HUD. The child HUD is the HUD it chains to (Halo
-	/// draws that one too). Messaging icon fields are left out.
+	/// draws that one too). Of the messaging icon fields only the sequence (the weapon's picture in the HUD globals' icon bitmap) is read; the master HUDs hold garbage there.
 	/// </summary>
 	public static TagStruct WeaponHudInterface => field ??= new TagStruct( "weapon hud interface", 0x17C )
 		.Reference( 0x0, "child hud" )
@@ -272,7 +272,8 @@ public static partial class TagLayouts
 		.Block( 0x84, "crosshairs", Crosshair )
 		.Block( 0x90, "overlay elements", WeaponOverlayElement )
 		.Flags32( 0x9C, "crosshair types", CrosshairTypes )
-		.Block( 0xAC, "screen effect", WeaponScreenEffect );
+		.Block( 0xAC, "screen effect", WeaponScreenEffect )
+		.Index( 0x13C, "messaging sequence index" );
 
 	static TagStruct WaypointArrow => field ??= new TagStruct( "hud globals waypoint arrow", 0x68 )
 		.String( 0x0, "name" )

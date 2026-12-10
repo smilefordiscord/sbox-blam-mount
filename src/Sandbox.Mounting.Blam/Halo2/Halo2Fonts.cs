@@ -28,6 +28,14 @@ static class Halo2Fonts
 		}
 	}
 
+	// The font table's font with the largest weapon characters (MCC's high resolution ones), for the weapon icons; null without the fonts.
+	public static FontFile WeaponGlyphFont( string gameDirectory ) => Table( gameDirectory )
+		.Distinct( StringComparer.OrdinalIgnoreCase )
+		.Select( name => System.IO.Path.Combine( FontsDirectory( gameDirectory ), name ) )
+		.Where( File.Exists )
+		.Select( path => new FontFile( path ) )
+		.MaxBy( font => font.ReadGlyph( 0xE112 )?.Height ?? 0 );
+
 	static string FontsDirectory( string gameDirectory ) => System.IO.Path.Combine( gameDirectory, "h2_fonts" );
 
 	static string PageName( string name ) => $"fonts/{name}/page";
