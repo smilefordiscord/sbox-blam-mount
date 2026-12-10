@@ -19,6 +19,12 @@ public sealed class GlobalsTag
 
 	const uint MaterialsBlock = 0x150;
 	const int MaterialSize = 0xB4;
+	const uint MultiplayerGlobalsReference = 0x168;
+	const uint MultiplayerRuntimeBlock = 0x8;
+	const int MultiplayerRuntimeSize = 0x568;
+	const uint MultiplayerConstantsBlock = 0x530;
+	const int MultiplayerConstantsSize = 0x160;
+	const uint TeleporterRechargeTimeOffset = 0x4;
 
 	public TagEntry Tag { get; }
 
@@ -26,6 +32,9 @@ public sealed class GlobalsTag
 	/// The global materials (183 in every MCC map but the main menu and the intro, which have only the default).
 	/// </summary>
 	public IReadOnlyList<GlobalMaterial> Materials { get; }
+
+	// Per-teleporter recharge cooldown in seconds from multiplayer globals, or 0 when absent.
+	public float TeleporterRechargeTime { get; }
 
 	public GlobalsTag( TagEntry tag )
 	{
@@ -37,5 +46,26 @@ public sealed class GlobalsTag
 		Materials = data.Elements( tag.Address + MaterialsBlock, MaterialSize )
 			.Select( e => new GlobalMaterial( index++, cache.GetString( data.U32( e ) ) ?? "", cache.GetString( data.U32( e + 4 ) ) ?? "" ) )
 			.ToList();
+
+		TeleporterRechargeTime = ReadTeleporterRechargeTime( tag );
+	}
+
+	static float ReadTeleporterRechargeTime( TagEntry globalsTag )
+	{
+		var mulg = globalsTag.Cache.GetTagReference( globalsTag.Address + MultiplayerGlobalsReference );
+		if ( mulg is null || mulg.Address == 0 )
+			return 0;
+
+		var data = mulg.Cache.TagData;
+		var runtime = data.Elements( mulg.Address + MultiplayerRuntimeBlock, MultiplayerRuntimeSize ).FirstOrDefault();
+		if ( runtime == 0 )
+			return 0;
+
+		var constants = data.Elements( runtime + MultiplayerConstantsBlock, MultiplayerConstantsSize ).FirstOrDefault();
+		if ( constants == 0 )
+			return 0;
+
+		var seconds = data.F32( constants + TeleporterRechargeTimeOffset );
+		return float.IsFinite( seconds ) && seconds > 0 ? seconds : 0;
 	}
 }

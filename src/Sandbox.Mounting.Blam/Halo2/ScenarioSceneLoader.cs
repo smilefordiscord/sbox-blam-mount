@@ -171,7 +171,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 		AddVisibility( visibility, cache.Name );
 
 		// Objects, multiplayer spawns and flags, and the sky (Halo2/ScenarioObjectsBuilder.cs).
-		ScenarioObjectsBuilder.Build( Host, cache, scenario, Models );
+		ScenarioObjectsBuilder.Build( Host, cache, scenario, Models, globals?.TeleporterRechargeTime ?? 0 );
 
 		// The sky's suns' lens flares (Halo2/LensFlareModels.cs).
 		if ( LensFlareModels.AddSuns( $"halo2/{cache.Name}/sun_flares.vmdl", scenario ) is { } suns )

@@ -257,6 +257,41 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 	// Host: a change of velocity in world units a tick, as an explosion's push; it wakes the vehicle.
 	public void Accelerate( Vector3 acceleration ) => _sim?.Body.Accelerate( acceleration );
 
+	// Host: teleports the vehicle, resetting its simulation state and clearing interpolation on every machine.
+	public void Teleport( Vector3 position, Rotation rotation, Vector3 velocityInchesPerSecond ) {
+		if ( !Networking.IsHost ) return;
+		var target = new Transform( position, rotation, WorldScale );
+		_previous = _current = target;
+		WorldTransform = target;
+		if ( _sim is not null ) {
+			_sim.Body.SetOrigin( position / HaloUnits.WorldScale, rotation.Forward, rotation.Up );
+			_sim.Body.Velocity = velocityInchesPerSecond / (HaloUnits.WorldScale * HaloUnits.TicksPerSecond);
+			_sim.Body.AtRest = false;
+		}
+		SimVelocity = velocityInchesPerSecond;
+		ClearTeleportInterpolation();
+		if ( Networking.IsActive ) {
+			using ( Rpc.FilterExclude( Connection.Local ) ) RemoteClearTeleportInterpolation();
+		}
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly )]
+	void RemoteClearTeleportInterpolation() => ClearTeleportInterpolation();
+
+	void ClearTeleportInterpolation() {
+		Transform.ClearInterpolation();
+		if ( _model.IsValid() ) {
+			if ( Networking.IsHost ) _model.WorldTransform = _current;
+			else _model.LocalTransform = global::Transform.Zero;
+			_model.Transform.ClearInterpolation();
+		}
+		_observer.Clear();
+		foreach ( var seat in _seats ) {
+			if ( seat.IsValid() && seat.GetOccupant() is { IsValid: true } rider )
+				rider.Transform.ClearInterpolation();
+		}
+	}
+
 	// drawing
 
 	protected override void OnUpdate() {

@@ -1,3 +1,5 @@
+using Blam;
+using Blam.Halo3;
 using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
@@ -6,9 +8,29 @@ namespace Sandbox.Mounting.Blam.Halo3;
 static class ScenarioMultiplayer
 {
 	static readonly string[] Shapes = ["none", "sphere", "cylinder", "box"];
+	static readonly TagClass MultiplayerGlobalsClass = new( "mulg" );
 
-	// Tags halo3_mp, halo3_mp_<role> (halo3_mp_koth_hill_area, halo3_mp_teleporter_2way...), game_<engine> per game type it's in, and from the placement team_<n> (8 neutral), order_<n>, channel_<n>, respawn_<seconds>, shape_<boundary>.
-	public static void TagObject( GameObject go, ScenarioPlacement placement, MultiplayerObject role )
+	// Reads per-teleporter recharge time in seconds from the map's multiplayer globals, or 0 when absent.
+	public static float TeleporterRechargeTime( CacheFile cache )
+	{
+		var mulg = cache.Tags.FirstOrDefault( t => t.Class == MultiplayerGlobalsClass && t.Address != 0 );
+		if ( mulg is null )
+			return 0;
+
+		var runtime = mulg.Data.Block( 0xC, 0x12C );
+		if ( runtime.Count == 0 )
+			return 0;
+
+		var constants = runtime[0].Block( 0x120, 0x140 );
+		if ( constants.Count == 0 )
+			return 0;
+
+		var seconds = constants[0].F32( 0x13C );
+		return float.IsFinite( seconds ) && seconds > 0 ? seconds : 0;
+	}
+
+	// Tags halo3_mp, halo3_mp_<role> (halo3_mp_koth_hill_area, halo3_mp_teleporter_2way...), game_<engine> per game type it's in, and from the placement team_<n> (8 neutral), order_<n>, channel_<n>, respawn_<seconds>, shape_<boundary>, plus teleporter passability and boundary dimensions.
+	public static void TagObject( GameObject go, ScenarioPlacement placement, MultiplayerObject role, float teleporterRechargeTime = 0 )
 	{
 		go.Tags.Add( "halo3_mp" );
 		go.Tags.Add( RoleTag( role.Type ) );
@@ -18,22 +40,50 @@ static class ScenarioMultiplayer
 				go.Tags.Add( $"game_{engine.ToString().ToLowerInvariant()}" );
 		}
 
-		if ( placement.Multiplayer is not { } mp )
-			return;
+		var mp = placement.Multiplayer;
+		if ( mp is not null )
+		{
+			go.Tags.Add( $"team_{mp.Team}" );
+			if ( mp.SpawnOrder >= 0 && role.Type is MultiplayerObjectType.KothHillArea or MultiplayerObjectType.TerritoryArea or MultiplayerObjectType.OddballSpawnLocation )
+				go.Tags.Add( $"order_{mp.SpawnOrder}" );
 
-		go.Tags.Add( $"team_{mp.Team}" );
-		if ( mp.SpawnOrder >= 0 && role.Type is MultiplayerObjectType.KothHillArea or MultiplayerObjectType.TerritoryArea or MultiplayerObjectType.OddballSpawnLocation )
-			go.Tags.Add( $"order_{mp.SpawnOrder}" );
-		if ( role.IsTeleporter )
-			go.Tags.Add( $"channel_{mp.TeleporterChannel}" );
+			var respawn = mp.SpawnTime > 0 ? mp.SpawnTime : role.DefaultSpawnTime;
+			if ( role.Type is >= MultiplayerObjectType.Weapon and <= MultiplayerObjectType.FlyingVehicle && respawn > 0 )
+				go.Tags.Add( $"respawn_{respawn}" );
+		}
 
-		var respawn = mp.SpawnTime > 0 ? mp.SpawnTime : role.DefaultSpawnTime;
-		if ( role.Type is >= MultiplayerObjectType.Weapon and <= MultiplayerObjectType.FlyingVehicle && respawn > 0 )
-			go.Tags.Add( $"respawn_{respawn}" );
-
-		var shape = mp.BoundaryShape != 0 ? mp.BoundaryShape : role.BoundaryShape;
+		var shape = mp is { BoundaryShape: > 0 } ? mp.BoundaryShape : role.BoundaryShape;
 		if ( shape > 0 && shape < Shapes.Length )
 			go.Tags.Add( $"shape_{Shapes[shape]}" );
+
+		if ( !role.IsTeleporter )
+			return;
+
+		go.Tags.Add( $"channel_{mp?.TeleporterChannel ?? 0}" );
+		go.Tags.Add( $"tp_pass_{role.TeleporterPassability}" );
+
+		// Placement boundary dimensions override object defaults per component when greater than 0.001 wu.
+		var objDim = role.Boundary;
+		var plDim = mp?.Boundary ?? default;
+		var width = MathF.Abs( plDim.X ) > 0.001f ? plDim.X : objDim.X;
+		var length = MathF.Abs( plDim.Y ) > 0.001f ? plDim.Y : objDim.Y;
+		var posHeight = MathF.Abs( plDim.Z ) > 0.001f ? plDim.Z : objDim.Z;
+		var negHeight = MathF.Abs( plDim.W ) > 0.001f ? plDim.W : objDim.W;
+
+		AddMilliTag( go, "tp_w_", width );
+		AddMilliTag( go, "tp_l_", length );
+		AddMilliTag( go, "tp_h_", posHeight );
+		AddMilliTag( go, "tp_n_", negHeight );
+
+		if ( teleporterRechargeTime > 0 && role.Type is MultiplayerObjectType.Teleporter2Way or MultiplayerObjectType.TeleporterSender )
+			go.Tags.Add( $"tp_cd_{(int)MathF.Round( teleporterRechargeTime * 1000 )}" );
+	}
+
+	static void AddMilliTag( GameObject go, string prefix, float worldUnits )
+	{
+		var milli = (int)MathF.Round( MathF.Abs( worldUnits ) * 1000 );
+		if ( milli > 0 )
+			go.Tags.Add( $"{prefix}{milli}" );
 	}
 
 	// s&box tags are at most 32 characters: halo3_mp_juggernaut_destination_zone becomes halo3_mp_juggernaut_dest_zone.
