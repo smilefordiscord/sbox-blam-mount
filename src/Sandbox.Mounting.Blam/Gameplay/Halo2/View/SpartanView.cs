@@ -12,7 +12,7 @@ public sealed partial class SpartanView {
 	const float ViewModelVerticalFov = 49.5945f;
 
 	// Camera space in inches: +X forward, +Y left, +Z up; lowered and moved right so the weapon raised to the centred crosshair takes less of the screen.
-	static Vector3 ViewModelOffset => new( 0, -1, -1 );
+	static Vector3 ViewModelOffset => new( 0, -0.5f, -1 );
 
 	// The local player's camera is behind them, so the first person weapons are hidden.
 	public static bool ThirdPerson { get; set; }
