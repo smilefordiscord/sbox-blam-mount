@@ -164,6 +164,7 @@ static class StructureBspBuilder
 			var go = new GameObject( true, name );
 			if ( collision is not null )
 			{
+				go.Tags.Add( "world" );
 				models.Add( collision );
 				var collider = go.AddComponent<ModelCollider>();
 				collider.Model = collision;

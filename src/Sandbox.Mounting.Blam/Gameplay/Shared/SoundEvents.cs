@@ -121,6 +121,7 @@ public sealed class SoundEvents {
 		if ( handle is null || !handle.IsValid ) return null;
 		handle.Distance = e.Distance;
 		handle.Falloff = e.Falloff;
+		handle.FalloffMode = e.FalloffMode;
 		handle.TargetMixer = e.DefaultMixer.Get();
 		handle.DistanceAttenuation = e.DistanceAttenuation;
 		handle.AirAbsorption = e.AirAbsorption;

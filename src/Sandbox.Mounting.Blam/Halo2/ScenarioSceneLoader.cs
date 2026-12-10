@@ -149,6 +149,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 
 			var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
 			go.Tags.Add( LevelTag );
+			go.Tags.Add( "world" );
 			// The opaque level draws as aggregates, resident and culled per fragment on the GPU.
 			foreach ( var (model, fragments) in parts.Aggregates )
 			{

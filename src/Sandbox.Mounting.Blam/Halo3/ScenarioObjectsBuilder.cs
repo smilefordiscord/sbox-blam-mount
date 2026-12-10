@@ -82,8 +82,9 @@ static class ScenarioObjectsBuilder
 		SetTransform( go, placement );
 
 		var simulated = placement.Kind == PlacementKind.Crate && planned.Model?.PhysicsModel is { } phmo && PhysicsModelTag.For( phmo ) is { Simulated: true };
+		var world = planned.Role is null && placement.Kind == PlacementKind.Scenery;
 		if ( collide && ScenarioPlan.SolidKinds.Contains( placement.Kind ) )
-			AddCollider( go, simulated );
+			AddCollider( go, simulated, world: world );
 
 		// Objects the variant attaches at markers (a Warthog's chaingun, a Scorpion's turret), children of the object so they share its probe.
 		var frame = new ObjectFrame( placement.Position, placement.Orientation, placement.Scale );
@@ -101,7 +102,7 @@ static class ScenarioObjectsBuilder
 				child.WorldScale = attached.Frame.Scale;
 			child.Tags.Add( "attached" );
 			if ( collide && ScenarioPlan.SolidKinds.Contains( placement.Kind ) )
-				AddCollider( child, simulated, attached: true );
+				AddCollider( child, simulated, attached: true, world: world );
 		}
 
 		return go;
@@ -255,7 +256,7 @@ static class ScenarioObjectsBuilder
 
 	// Collision for an object whose model has physics: static, or for one playing an animation following its nodes, as Halo tests each collision BSP where its node is (Zanzibar's wheel blades, an open door).
 	// A crate whose physics model Halo simulates (cones, bins, boxes) falls and can be pushed, with the phmo's mass and damping the model's bodies carry; an object attached to it joins its body.
-	static void AddCollider( GameObject go, bool simulated = false, bool attached = false )
+	static void AddCollider( GameObject go, bool simulated = false, bool attached = false, bool world = false )
 	{
 		var renderer = go.GetComponent<ModelRenderer>();
 		var model = renderer?.Model;
@@ -277,6 +278,8 @@ static class ScenarioObjectsBuilder
 			return;
 		}
 
+		if ( world )
+			go.Tags.Add( "world" );
 		var collider = go.AddComponent<ModelCollider>();
 		collider.Model = model;
 		collider.Static = true;

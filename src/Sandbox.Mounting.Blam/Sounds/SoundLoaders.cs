@@ -315,6 +315,7 @@ sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnl
 		{
 			soundEvent.Distance = maximumDistance * MccMount.WorldScale;
 			soundEvent.Falloff = Falloff( Math.Clamp( minimumDistance / maximumDistance, 0, 1 ) );
+			soundEvent.FalloffMode = SoundFalloffMode.Curve;
 		}
 
 		return soundEvent;
