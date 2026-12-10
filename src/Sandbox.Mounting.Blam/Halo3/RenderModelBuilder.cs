@@ -316,7 +316,7 @@ static class RenderModelBuilder
 		}
 
 		if ( bones is not null )
-			JoinBodies( builder, model, bodies, pose );
+			CollisionHulls.JoinBodies( builder, n => model.Nodes[n].Parent, model.Nodes.Count, bodies, pose );
 	}
 
 	// The physics model's mass and damping for each node's body, keyed as AddCollisionBodies groups them (-1 without a skeleton): of each region the first permutation's rigid bodies, as CollisionBsps builds the first permutation's collision.
@@ -330,31 +330,6 @@ static class RenderModelBuilder
 		foreach ( var node in chosen.GroupBy( b => skeleton ? Math.Max( b.Node, 0 ) : -1 ) )
 			result[node.Key] = node.First() with { Mass = node.Sum( b => b.Mass ) };
 		return result;
-	}
-
-	// Holds a model's bodies together so ModelPhysics moves it as one rigid object (a prop spawned on its own): each body is fixed to its nearest ancestor's with one, else to the first body, as in the default pose.
-	static void JoinBodies( ModelBuilder builder, RenderModelTag model, Dictionary<int, int> bodies, Transform[] pose )
-	{
-		int? root = null;
-		foreach ( var (node, body) in bodies.OrderBy( b => b.Value ) )
-		{
-			var parent = model.Nodes[node].Parent;
-			for ( var guard = 0; parent >= 0 && parent < model.Nodes.Count && !bodies.ContainsKey( parent ) && guard < model.Nodes.Count; guard++ )
-				parent = model.Nodes[parent].Parent;
-
-			if ( !bodies.ContainsKey( parent ) )
-			{
-				if ( root is null )
-				{
-					root = node;
-					continue;
-				}
-				parent = root.Value;
-			}
-
-			var frame = pose[parent].ToLocal( pose[node] );
-			builder.AddFixedJoint( bodies[parent], body, new Transform( frame.Position, frame.Rotation.Normal ), Transform.Zero );
-		}
 	}
 
 	static float Area( CollisionBsp bsp, CollisionSurface surface )

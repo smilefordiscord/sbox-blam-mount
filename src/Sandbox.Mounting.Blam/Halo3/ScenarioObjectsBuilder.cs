@@ -255,7 +255,7 @@ static class ScenarioObjectsBuilder
 		return s.ToString();
 	}
 
-	// Collision for an object whose model has physics: static, or for one playing an animation following its nodes, as Halo tests each collision BSP where its node is (Zanzibar's wheel blades, an open door).
+	// Collision for an object whose model has physics: fixed where the level puts it (CollisionHulls.AddFixed).
 	// A crate whose physics model Halo simulates (cones, bins, boxes) falls and can be pushed, with the phmo's mass and damping the model's bodies carry; an object attached to it joins its body.
 	static void AddCollider( GameObject go, bool simulated = false, bool attached = false, bool world = false )
 	{
@@ -270,20 +270,7 @@ static class ScenarioObjectsBuilder
 			return;
 		}
 
-		if ( renderer is SkinnedModelRenderer { Sequence.Name.Length: > 0 } animated )
-		{
-			var physics = go.AddComponent<ModelPhysics>();
-			physics.Model = model;
-			physics.Renderer = animated;
-			physics.MotionEnabled = false;
-			return;
-		}
-
-		if ( world )
-			go.Tags.Add( "world" );
-		var collider = go.AddComponent<ModelCollider>();
-		collider.Model = model;
-		collider.Static = true;
+		CollisionHulls.AddFixed( go, renderer, model, world );
 	}
 
 	// As s&box's Prop: one body is a collider with a rigidbody, several (jointed as in their default pose) a ModelPhysics.

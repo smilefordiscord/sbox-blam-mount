@@ -385,20 +385,14 @@ static class ScenarioObjectsBuilder
 		return go;
 	}
 
-	/// <summary>
-	/// Static collision for an object whose model has physics (a collision model, see <see cref="RenderModelBuilder"/>).
-	/// </summary>
+	// Collision for an object whose model has physics (a collision model, see RenderModelBuilder), fixed where the level puts it (CollisionHulls.AddFixed).
 	static void AddCollider( GameObject go, bool world = false )
 	{
-		var model = go.GetComponent<ModelRenderer>()?.Model;
-		if ( model?.Physics is not { Parts.Count: > 0 } )
+		var renderer = go.GetComponent<ModelRenderer>();
+		if ( renderer?.Model is not { Physics.Parts.Count: > 0 } model )
 			return;
 
-		if ( world )
-			go.Tags.Add( "world" );
-		var collider = go.AddComponent<ModelCollider>();
-		collider.Model = model;
-		collider.Static = true;
+		CollisionHulls.AddFixed( go, renderer, model, world );
 	}
 
 	// A crate's collision is its model's Halo physics, which stays still: the game simulates crates itself and moves the object.
