@@ -116,7 +116,7 @@ static class RenderModelBuilder
 		public List<PreparedMarker> Markers;
 		public PhysicsModelPlan Physics;
 		public PhysicsModelBodies.PreparedTraceMesh PhysicsTrace;
-		public PreparedCollisionHulls CollisionHulls;
+		public CollisionHulls.Prepared CollisionHulls;
 		public bool FallbackCollisionMesh;
 		public List<Vector3[]> MeshHulls;
 		public float Scale;
@@ -127,8 +127,6 @@ static class RenderModelBuilder
 	public sealed record PreparedPart( int MaterialIndex, List<Halo2SkinnedVertex> Vertices, List<Halo2ModelVertex> Unskinned, List<int> Indices, BBox Bounds );
 	public readonly record struct PreparedMarker( string Name, Vector3 Position, Rotation Rotation, string Bone );
 	public sealed record PreparedVariantColors( HashSet<int> TintedIndices, System.Numerics.Vector3?[] DefaultColors, List<(string Name, string Key, System.Numerics.Vector3?[] Colors)> Variants );
-	public sealed record PreparedBspCollision( List<Vector3[]> Hulls, Vector3[] Vertices, uint[] Indices, string[] TriangleMaterials );
-	public sealed record PreparedCollisionHulls( string MainMaterial, bool HasMaterials, List<PreparedBspCollision> Bsps );
 
 	// Decodes a Halo 2 render model, its animations, markers, variant colours and collision into plain data off the main thread.
 	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, ModelLighting lighting, bool collision = true,
@@ -188,7 +186,7 @@ static class RenderModelBuilder
 		var markers = PrepareMarkers( model, bones, pose, scale );
 
 		PhysicsModelBodies.PreparedTraceMesh physicsTrace = null;
-		PreparedCollisionHulls collisionHulls = null;
+		CollisionHulls.Prepared collisionHulls = null;
 		var fallbackCollisionMesh = false;
 		List<Vector3[]> preparedMeshHulls = null;
 		if ( physics is not null )
@@ -199,7 +197,7 @@ static class RenderModelBuilder
 		else if ( collisionIndices.Count > 0 )
 		{
 			if ( CollisionModelTag.IsCollisionModel( hlmt?.CollisionModel ) )
-				collisionHulls = PrepareCollisionHulls( new CollisionModelTag( hlmt.CollisionModel ), model, pose, scale );
+				collisionHulls = PrepareCollisionHulls( new CollisionModelTag( hlmt.CollisionModel ), model, bones, pose, scale );
 
 			if ( collisionHulls is null && hlmt?.CollisionModel is { Address: not 0 } )
 				fallbackCollisionMesh = true;
@@ -283,7 +281,7 @@ static class RenderModelBuilder
 		else if ( prepared.CollisionIndices.Count > 0 )
 		{
 			if ( prepared.CollisionHulls is not null )
-				ApplyCollisionHulls( builder, prepared.CollisionHulls );
+				CollisionHulls.Apply( builder, prepared.CollisionHulls, m => ThreadSafe.IsMainThread ? Halo2Surfaces.Get( m ) : null );
 			else if ( prepared.FallbackCollisionMesh )
 				builder.AddCollisionMesh( prepared.CollisionVertices, prepared.CollisionIndices );
 			else if ( prepared.MeshHulls is not null )
@@ -313,8 +311,8 @@ static class RenderModelBuilder
 			? BuildPrepared( prepared, materials )
 			: null;
 
-	// Decodes collision BSP convex pieces and fallback meshes into plain arrays off the main thread.
-	static PreparedCollisionHulls PrepareCollisionHulls( CollisionModelTag collision, RenderModelTag model, Transform[] pose, float scale )
+	// Prepares Halo's collision model off the main thread as per-node bodies with fixed joints when skinned, or one model-space body without a skeleton.
+	static CollisionHulls.Prepared PrepareCollisionHulls( CollisionModelTag collision, RenderModelTag model, string[] bones, Transform[] pose, float scale )
 	{
 		var bsps = collision.Regions.Select( r => r.Permutations.FirstOrDefault() ).Where( p => p is not null ).SelectMany( p => p.Bsps ).Where( b => b.Bsp.Surfaces.Count > 0 ).ToList();
 		if ( bsps.Count == 0 )
@@ -322,82 +320,65 @@ static class RenderModelBuilder
 
 		var materials = collision.ReadMaterials();
 		string MaterialOf( CollisionSurface surface ) => surface.Material >= 0 && surface.Material < materials.Count ? materials[surface.Material] : "";
-		var counts = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
-		foreach ( var (_, bsp) in bsps )
-		{
-			foreach ( var surface in bsp.Surfaces )
-			{
-				var material = MaterialOf( surface );
-				if ( !string.IsNullOrEmpty( material ) )
-					counts[material] = counts.GetValueOrDefault( material ) + 1;
-			}
-		}
+		var surfaces = new CollisionHulls.SurfaceSlots( StringComparer.OrdinalIgnoreCase );
+		var anyMaterial = bsps.Any( b => b.Bsp.Surfaces.Any( s => !string.IsNullOrEmpty( MaterialOf( s ) ) ) );
 
-		var mainMaterial = counts.Count > 0 ? counts.MaxBy( c => c.Value ).Key : null;
-		var preparedBsps = new List<PreparedBspCollision>( bsps.Count );
-		foreach ( var (node, bsp) in bsps )
+		// The render node a collision node's BSP moves with, -1 if none matches by name.
+		int RenderNode( int node )
 		{
 			var name = node >= 0 && node < collision.Nodes.Count ? collision.Nodes[node] : null;
 			var renderNode = model.Nodes.FirstOrDefault( n => string.Equals( n.Name, name, StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
-			var nodePose = renderNode >= 0 && renderNode < pose.Length ? pose[renderNode]
-				: collision.Nodes.Count == 1 && pose.Length == 1 ? pose[0] : Transform.Zero;
-			Vector3 ToBody( System.Numerics.Vector3 p ) => nodePose.PointToWorld( (Vector3)p * scale );
+			return renderNode >= 0 && renderNode < pose.Length ? renderNode : collision.Nodes.Count == 1 && pose.Length == 1 ? 0 : -1;
+		}
 
-			var pieces = bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges );
-			if ( pieces.Count > 0 && pieces.Count <= Halo1.ModelCollision.MaximumHulls )
+		var preparedBodies = new List<CollisionHulls.PreparedBody>();
+		var bodies = new Dictionary<int, int>();
+		foreach ( var group in bsps.GroupBy( b => bones is null ? -1 : Math.Max( RenderNode( b.Node ), 0 ) ) )
+		{
+			var counts = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
+			foreach ( var (_, bsp) in group )
 			{
-				var hulls = pieces.Where( p => p.Length >= 4 ).Select( p => p.Select( ToBody ).ToArray() ).ToList();
-				preparedBsps.Add( new PreparedBspCollision( hulls, null, null, null ) );
-				continue;
-			}
-
-			var indices = new List<uint>();
-			var triangleMaterials = new List<string>();
-			foreach ( var surface in bsp.Surfaces )
-			{
-				var material = MaterialOf( surface );
-				for ( var i = 1; i + 1 < surface.Corners.Length; i++ )
+				foreach ( var surface in bsp.Surfaces )
 				{
-					indices.AddRange( [(uint)surface.Corners[0], (uint)surface.Corners[i], (uint)surface.Corners[i + 1]] );
-					if ( counts.Count > 0 )
-						triangleMaterials.Add( material );
+					var material = MaterialOf( surface );
+					if ( !string.IsNullOrEmpty( material ) )
+						counts[material] = counts.GetValueOrDefault( material ) + 1;
 				}
 			}
 
-			preparedBsps.Add( new PreparedBspCollision( null, bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleMaterials.ToArray() ) );
-		}
+			var mainMaterial = counts.Count > 0 ? counts.MaxBy( c => c.Value ).Key : null;
+			var bindPose = group.Key >= 0 ? pose[group.Key] : Transform.Zero;
+			bodies[group.Key] = bodies.Count;
 
-		return new PreparedCollisionHulls( mainMaterial, counts.Count > 0, preparedBsps );
-	}
-
-	// Commits prepared collision hulls and fallback meshes with resolved Halo 2 surfaces on the main thread.
-	static void ApplyCollisionHulls( ModelBuilder builder, PreparedCollisionHulls prepared )
-	{
-		var surfaceProperty = ThreadSafe.IsMainThread && prepared.HasMaterials ? Halo2Surfaces.Get( prepared.MainMaterial ) : null;
-		var body = builder.AddBody( surface: surfaceProperty );
-		var slots = new Dictionary<string, byte>( StringComparer.OrdinalIgnoreCase );
-		byte Slot( string material )
-		{
-			if ( !slots.TryGetValue( material, out var slot ) )
+			var shapes = new List<CollisionHulls.PreparedShape>();
+			foreach ( var (node, bsp) in group )
 			{
-				slots[material] = slot = (byte)Math.Min( slots.Count, 255 );
-				builder.AddSurface( ThreadSafe.IsMainThread ? Halo2Surfaces.Get( material ) : null );
-			}
-			return slot;
-		}
-
-		foreach ( var bsp in prepared.Bsps )
-		{
-			if ( bsp.Hulls is not null )
-			{
-				foreach ( var hull in bsp.Hulls )
-					body.AddHull( hull );
-				continue;
+				var renderNode = RenderNode( node );
+				var nodePose = renderNode >= 0 ? pose[renderNode] : Transform.Zero;
+				Vector3 ToBody( System.Numerics.Vector3 p ) => bindPose.PointToLocal( nodePose.PointToWorld( (Vector3)p * scale ) );
+				shapes.Add( CollisionHulls.PrepareShape( bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
+				{
+					var indices = new List<uint>();
+					var triangleSurfaces = new List<byte>();
+					foreach ( var surface in bsp.Surfaces )
+					{
+						var material = MaterialOf( surface );
+						for ( var i = 1; i + 1 < surface.Corners.Length; i++ )
+						{
+							indices.AddRange( [(uint)surface.Corners[0], (uint)surface.Corners[i], (uint)surface.Corners[i + 1]] );
+							if ( anyMaterial )
+								triangleSurfaces.Add( surfaces.Add( material ) );
+						}
+					}
+					return (bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
+				} ) );
 			}
 
-			if ( bsp.Vertices.Length >= 3 && bsp.Indices.Length >= 3 )
-				body.AddMesh( bsp.Vertices, bsp.Indices, bsp.TriangleMaterials.Select( Slot ).ToArray() );
+			preparedBodies.Add( new CollisionHulls.PreparedBody( group.Key >= 0 ? bones[group.Key] : null, group.Key >= 0 ? bindPose : null, mainMaterial, shapes ) );
 		}
+
+		var joints = bones is not null ? CollisionHulls.PlanJoints( n => model.Nodes[n].Parent, model.Nodes.Count, bodies, pose ) : [];
+		return new CollisionHulls.Prepared( preparedBodies, surfaces.Materials, joints );
 	}
 
 	// Collects fallback hull point clouds from each drawn default permutation part off the main thread.

@@ -51,6 +51,16 @@ public sealed partial class SpartanView {
 		}
 	}
 
+	// The tangent of the pitch that raises the weapon from Halo 2's lowered aim point to the centre, at the weapon's own field of view.
+	static float CrosshairLowering {
+		get {
+			var y = HaloDataStore.Game?.Globals?.PlayerControl?.FirstOrDefault()?.CrosshairLocation is { Length: >= 2 } c ? c[1] : DefaultCrosshairLowering;
+			return y * MathF.Tan( ViewModelVerticalFov.DegreeToRadian() / 2 );
+		}
+	}
+
+	const float DefaultCrosshairLowering = 0.165f;
+
 	// A view model marker as the scene shows it; the spread moves positions but not directions, so spread those here.
 	// Keeps world particles from weapon markers coming out of the drawn weapon.
 	public static Transform ViewModelToWorld( Transform t ) {

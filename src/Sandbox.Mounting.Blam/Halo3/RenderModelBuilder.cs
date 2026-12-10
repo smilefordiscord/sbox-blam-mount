@@ -54,7 +54,7 @@ static class RenderModelBuilder
 		public Transform[] Pose;
 		public List<Halo3ModelAnimations.PreparedAnimation> Animations;
 		public List<PreparedMarker> Markers;
-		public PreparedCollision Collision;
+		public CollisionHulls.Prepared Collision;
 		public bool HasCollisionModel;
 	}
 
@@ -65,10 +65,6 @@ static class RenderModelBuilder
 	public sealed record PreparedSurfacePiece( int Surface, List<int> Indices, BBox Bounds );
 	public sealed record PreparedMaterialPart( int MaterialIndex, Halo3Lighting Lighting, List<Halo3SkinnedVertex> Vertices, List<Halo3Vertex> Unskinned, List<int> Indices, BBox Bounds, PreparedDecalKind DecalKind, List<PreparedAlbedoPiece> AlbedoPieces, List<PreparedSurfacePiece> SurfacePieces );
 	public readonly record struct PreparedMarker( string Name, Vector3 Position, Rotation Rotation, string Bone );
-	public sealed record PreparedCollisionShape( List<Vector3[]> Hulls, Vector3[] Vertices, uint[] Indices, string[] TriangleMaterials );
-	public sealed record PreparedCollisionBody( string BoneName, Transform? BindPose, string MainMaterial, PhysicsRigidBody Rigid, List<PreparedCollisionShape> Shapes );
-	public sealed record PreparedJoint( int ParentBody, int ChildBody, Transform Frame );
-	public sealed record PreparedCollision( List<PreparedCollisionBody> Bodies, List<PreparedJoint> Joints );
 
 	// Decodes a Halo 3 render model, its decal splits, animations, markers and collision hulls off the main thread.
 	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0 )
@@ -193,7 +189,7 @@ static class RenderModelBuilder
 
 		var markers = PrepareMarkers( model, bones, pose, scale );
 
-		PreparedCollision preparedCollision = null;
+		CollisionHulls.Prepared preparedCollision = null;
 		if ( hlmt?.CollisionModel is { } collisionTag && CollisionBsps( new CollisionModelTag( collisionTag ), model, hlmt ) is { Count: > 0 } bsps )
 			preparedCollision = PrepareCollisionBodies( model, bsps, bones, pose, scale, BodyPhysics( hlmt, bones is not null ) );
 
@@ -360,7 +356,7 @@ static class RenderModelBuilder
 		ApplyMarkers( builder, prepared.Markers );
 
 		if ( prepared.Collision is not null )
-			ApplyCollisionBodies( builder, prepared.Collision );
+			CollisionHulls.Apply( builder, prepared.Collision, Halo3Surfaces.Get );
 		else if ( prepared.HasCollisionModel && collisionIndices.Count > 0 )
 			builder.AddCollisionMesh( collisionVertices, collisionIndices );
 
@@ -379,9 +375,10 @@ static class RenderModelBuilder
 	sealed record NodeCollision( int Node, CollisionBsp Bsp, string[] Materials );
 
 	// Decodes per-node collision BSP convex pieces, fallback meshes, surface areas and joint frames off the main thread.
-	static PreparedCollision PrepareCollisionBodies( RenderModelTag model, List<NodeCollision> bsps, string[] bones, Transform[] pose, float scale, Dictionary<int, PhysicsRigidBody> physics )
+	static CollisionHulls.Prepared PrepareCollisionBodies( RenderModelTag model, List<NodeCollision> bsps, string[] bones, Transform[] pose, float scale, Dictionary<int, PhysicsRigidBody> physics )
 	{
-		var preparedBodies = new List<PreparedCollisionBody>();
+		var surfaces = new CollisionHulls.SurfaceSlots( StringComparer.Ordinal );
+		var preparedBodies = new List<CollisionHulls.PreparedBody>();
 		var bodies = new Dictionary<int, int>();
 		foreach ( var node in bsps.GroupBy( b => bones is null ? -1 : Math.Max( b.Node, 0 ) ) )
 		{
@@ -397,110 +394,36 @@ static class RenderModelBuilder
 			}
 
 			var mainMaterial = areas.Count > 0 ? areas.MaxBy( a => a.Value ).Key : null;
-			PhysicsRigidBody rigid = physics.TryGetValue( node.Key, out var r ) ? r : null;
+			CollisionHulls.BodyMass? rigid = physics.TryGetValue( node.Key, out var r ) ? new CollisionHulls.BodyMass( r.Mass, r.LinearDamping, r.AngularDamping ) : null;
 			bodies[node.Key] = bodies.Count;
 
-			var shapes = new List<PreparedCollisionShape>();
+			var shapes = new List<CollisionHulls.PreparedShape>();
 			foreach ( var bsp in node )
 			{
 				var nodePose = bsp.Node >= 0 ? pose[bsp.Node] : Transform.Zero;
 				Vector3 ToBody( System.Numerics.Vector3 p ) => bindPose.PointToLocal( nodePose.PointToWorld( (Vector3)p * scale ) );
-				var pieces = bsp.Bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges );
-				if ( pieces.Count > 0 && pieces.Count <= Halo1.ModelCollision.MaximumHulls )
+				shapes.Add( CollisionHulls.PrepareShape( bsp.Bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
 				{
-					var hulls = pieces.Where( p => p.Length >= 4 ).Select( p => p.Select( ToBody ).ToArray() ).ToList();
-					shapes.Add( new PreparedCollisionShape( hulls, null, null, null ) );
-					continue;
-				}
-
-				var indices = new List<uint>();
-				var triangleMaterials = new List<string>();
-				for ( var s = 0; s < bsp.Bsp.Surfaces.Count; s++ )
-				{
-					var corners = bsp.Bsp.Surfaces[s].Corners;
-					for ( var i = 1; i + 1 < corners.Length; i++ )
+					var indices = new List<uint>();
+					var triangleSurfaces = new List<byte>();
+					for ( var s = 0; s < bsp.Bsp.Surfaces.Count; s++ )
 					{
-						indices.AddRange( [(uint)corners[0], (uint)corners[i], (uint)corners[i + 1]] );
-						triangleMaterials.Add( bsp.Materials[s] );
+						var corners = bsp.Bsp.Surfaces[s].Corners;
+						for ( var i = 1; i + 1 < corners.Length; i++ )
+						{
+							indices.AddRange( [(uint)corners[0], (uint)corners[i], (uint)corners[i + 1]] );
+							triangleSurfaces.Add( surfaces.Add( bsp.Materials[s] ) );
+						}
 					}
-				}
-
-				shapes.Add( new PreparedCollisionShape( null, bsp.Bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleMaterials.ToArray() ) );
+					return (bsp.Bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
+				} ) );
 			}
 
-			preparedBodies.Add( new PreparedCollisionBody( node.Key >= 0 ? bones[node.Key] : null, node.Key >= 0 ? bindPose : null, mainMaterial, rigid, shapes ) );
+			preparedBodies.Add( new CollisionHulls.PreparedBody( node.Key >= 0 ? bones[node.Key] : null, node.Key >= 0 ? bindPose : null, mainMaterial, shapes, rigid ) );
 		}
 
-		var joints = new List<PreparedJoint>();
-		if ( bones is not null )
-		{
-			int? root = null;
-			foreach ( var (node, body) in bodies.OrderBy( b => b.Value ) )
-			{
-				var parent = model.Nodes[node].Parent;
-				for ( var guard = 0; parent >= 0 && parent < model.Nodes.Count && !bodies.ContainsKey( parent ) && guard < model.Nodes.Count; guard++ )
-					parent = model.Nodes[parent].Parent;
-
-				if ( !bodies.ContainsKey( parent ) )
-				{
-					if ( root is null )
-					{
-						root = node;
-						continue;
-					}
-					parent = root.Value;
-				}
-
-				var frame = pose[parent].ToLocal( pose[node] );
-				joints.Add( new PreparedJoint( bodies[parent], body, new Transform( frame.Position, frame.Rotation.Normal ) ) );
-			}
-		}
-
-		return new PreparedCollision( preparedBodies, joints );
-	}
-
-	// Commits prepared collision bodies, surfaces, hulls, fallback meshes and fixed joints on the main thread.
-	static void ApplyCollisionBodies( ModelBuilder builder, PreparedCollision prepared )
-	{
-		var slots = new Dictionary<string, byte>();
-		byte Slot( string material )
-		{
-			if ( !slots.TryGetValue( material ?? "", out var slot ) )
-			{
-				slots[material ?? ""] = slot = (byte)Math.Min( slots.Count, 255 );
-				builder.AddSurface( Halo3Surfaces.Get( material ) );
-			}
-			return slot;
-		}
-
-		foreach ( var entry in prepared.Bodies )
-		{
-			var body = builder.AddBody( surface: entry.MainMaterial is not null ? Halo3Surfaces.Get( entry.MainMaterial ) : null, boneName: entry.BoneName );
-			if ( entry.BindPose is { } bindPose )
-				body.SetBindPose( bindPose );
-			if ( entry.Rigid is { } rigid )
-			{
-				body.Mass = rigid.Mass;
-				body.LinearDamping = rigid.LinearDamping;
-				body.AngularDamping = rigid.AngularDamping;
-			}
-
-			foreach ( var shape in entry.Shapes )
-			{
-				if ( shape.Hulls is not null )
-				{
-					foreach ( var hull in shape.Hulls )
-						body.AddHull( hull );
-					continue;
-				}
-
-				if ( shape.Vertices.Length >= 3 && shape.Indices.Length >= 3 )
-					body.AddMesh( shape.Vertices, shape.Indices, shape.TriangleMaterials.Select( Slot ).ToArray() );
-			}
-		}
-
-		foreach ( var joint in prepared.Joints )
-			builder.AddFixedJoint( joint.ParentBody, joint.ChildBody, joint.Frame, Transform.Zero );
+		var joints = bones is not null ? CollisionHulls.PlanJoints( n => model.Nodes[n].Parent, model.Nodes.Count, bodies, pose ) : [];
+		return new CollisionHulls.Prepared( preparedBodies, surfaces.Materials, joints );
 	}
 
 	// The physics model's mass and damping for each node's body, keyed as AddCollisionBodies groups them (-1 without a skeleton): of each region the first permutation's rigid bodies, as CollisionBsps builds the first permutation's collision.
