@@ -6,6 +6,45 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // The scenario's placed objects, multiplayer spawns and objects, and the sky; what goes in is ScenarioPlan's choice (Blam/Halo3/Tags/ScenarioTagPlan.cs).
 static class ScenarioObjectsBuilder
 {
+	// Collects the mounted model paths that Build (or BuildSkyScene) loads for this scenario's placed objects and attachments.
+	public static List<string> CollectModelPaths( CacheFile cache, bool sky = false )
+	{
+		var paths = new List<string>();
+		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+
+		void AddModel( TagEntry hlmtTag )
+		{
+			if ( hlmtTag is null )
+				return;
+
+			var path = Halo3Mount.ModelPath( hlmtTag.Path );
+			if ( seen.Add( path ) )
+				paths.Add( path );
+		}
+
+		try
+		{
+			var scenario = new ScenarioTag( cache.Scenario );
+			var plan = new ScenarioPlan( scenario, ShownBspMask( scenario ) );
+			foreach ( var planned in plan.Objects )
+			{
+				var placement = planned.Placement;
+				if ( (sky ? placement.Sky < 0 : placement.Sky >= 0) || planned.Marker )
+					continue;
+
+				AddModel( planned.Model?.Tag );
+				var frame = new ObjectFrame( placement.Position, placement.Orientation, placement.Scale );
+				foreach ( var attached in AttachedObjects.For( placement.Object, frame, placement.Variant ?? planned.Object.DefaultVariant ) )
+					AddModel( new ObjectTag( attached.Object ).Model );
+			}
+		}
+		catch ( Exception )
+		{
+		}
+
+		return paths;
+	}
+
 	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models )
 	{
 		ScenarioPlan plan;

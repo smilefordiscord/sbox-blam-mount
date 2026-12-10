@@ -112,81 +112,102 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 
 	protected override void BuildScene()
 	{
+		var buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		KeepModels();
 		var cache = Host.GetCache( MapPath );
-		var scenario = new ScenarioTag( cache.Scenario );
-		var globals = cache.Globals is null ? null : new GlobalsTag( cache.Globals );
-		var decoratorSets = scenario.DecoratorPalette.Select( t => t is null || t.Class != DecoratorSetTag.Class ? null : new DecoratorSetTag( t ) ).ToList();
-
-		// Source 2 visibility for the level, built off the main thread the first time while the rest builds.
-		var visibilityBsps = scenario.StructureBsps.Where( r => r.Bsp is not null ).Select( r => (r.Index, Bsp: new StructureBspTag( r.Bsp )) ).ToList();
-		var visibility = Task.Run( () => BuildVisibility( cache, visibilityBsps ) );
-
-		foreach ( var reference in scenario.StructureBsps )
+		// Decode placed objects' models on workers while BSP geometry, decals and visibility build.
+		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache ) );
+		try
 		{
-			if ( reference.Bsp is null )
-				continue;
+			var scenario = new ScenarioTag( cache.Scenario );
+			var globals = cache.Globals is null ? null : new GlobalsTag( cache.Globals );
+			var decoratorSets = scenario.DecoratorPalette.Select( t => t is null || t.Class != DecoratorSetTag.Class ? null : new DecoratorSetTag( t ) ).ToList();
 
-			var name = Halo2Mount.ResourcePath( reference.Bsp.Path );
-			var bsp = new StructureBspTag( reference.Bsp );
-			var lightmap = reference.Lightmap is null ? null : new LightmapTag( reference.Lightmap );
+			// Source 2 visibility for the level, built off the main thread the first time while the rest builds.
+			var visibilityBsps = scenario.StructureBsps.Where( r => r.Bsp is not null ).Select( r => (r.Index, Bsp: new StructureBspTag( r.Bsp )) ).ToList();
+			var visibility = Task.Run( () => BuildVisibility( cache, visibilityBsps ) );
 
-			// Transparent surfaces are objects of their own, so they sort with everything else (see BuildTransparent).
-			foreach ( var transparent in StructureBspModel.BuildTransparent( $"halo2/{name}.vmdl", bsp ) )
+			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			foreach ( var reference in scenario.StructureBsps )
 			{
-				Models.Add( transparent );
-				new GameObject( true, $"{System.IO.Path.GetFileName( name )} transparent" ).AddComponent<ModelRenderer>().Model = transparent;
+				if ( reference.Bsp is null )
+					continue;
+
+				var name = Halo2Mount.ResourcePath( reference.Bsp.Path );
+				var bsp = new StructureBspTag( reference.Bsp );
+				var lightmap = reference.Lightmap is null ? null : new LightmapTag( reference.Lightmap );
+
+				// Transparent surfaces are objects of their own, so they sort with everything else (see BuildTransparent).
+				foreach ( var transparent in StructureBspModel.BuildTransparent( $"halo2/{name}.vmdl", bsp ) )
+				{
+					Models.Add( transparent );
+					new GameObject( true, $"{System.IO.Path.GetFileName( name )} transparent" ).AddComponent<ModelRenderer>().Model = transparent;
+				}
+
+				var parts = StructureBspModel.Build( $"halo2/{name}.vmdl", bsp, lightmap, globals );
+				if ( parts is null )
+					continue;
+
+				if ( StructureBspModel.BuildOpenWater( $"halo2/{name}.vmdl", bsp, SkyClearColor( scenario ) ) is { } openWater )
+					AddOpenWater( System.IO.Path.GetFileName( name ), openWater, bsp.WaterDefinitions[0], parts.Bounds );
+
+				Models.Add( parts.Collision );
+
+				var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
+				go.Tags.Add( LevelTag );
+				// The opaque level draws as aggregates, resident and culled per fragment on the GPU.
+				foreach ( var (model, fragments) in parts.Aggregates )
+				{
+					Models.Add( model );
+					var aggregate = new GameObject( go, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) ).AddComponent<AggregateRenderer>();
+					aggregate.Model = model;
+					aggregate.Fragments = fragments;
+				}
+
+				var collider = go.AddComponent<ModelCollider>();
+				collider.Model = parts.Collision;
+				collider.Static = true;
+				if ( parts.OpenCollision is not null )
+					Models.Add( parts.OpenCollision );
+				AcousticCollision.Add( go, parts.OpenCollision );
+
+				AddDecalsAndDecorators( System.IO.Path.GetFileName( name ), $"halo2/{name}.vmdl", bsp, scenario, decoratorSets );
 			}
+			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-			var parts = StructureBspModel.Build( $"halo2/{name}.vmdl", bsp, lightmap, globals );
-			if ( parts is null )
-				continue;
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			AddVisibility( visibility, cache.Name );
+			var visibilityMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-			if ( StructureBspModel.BuildOpenWater( $"halo2/{name}.vmdl", bsp, SkyClearColor( scenario ) ) is { } openWater )
-				AddOpenWater( System.IO.Path.GetFileName( name ), openWater, bsp.WaterDefinitions[0], parts.Bounds );
+			// Objects, multiplayer spawns and flags, and the sky (Halo2/ScenarioObjectsBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			ScenarioObjectsBuilder.Build( Host, cache, scenario, Models );
+			var objectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-			Models.Add( parts.Collision );
+			// The sky's suns' lens flares (Halo2/LensFlareModels.cs).
+			if ( LensFlareModels.AddSuns( $"halo2/{cache.Name}/sun_flares.vmdl", scenario ) is { } suns )
+				Models.Add( suns );
 
-			var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
-			go.Tags.Add( LevelTag );
-			// The opaque level draws as aggregates, resident and culled per fragment on the GPU.
-			foreach ( var (model, fragments) in parts.Aggregates )
-			{
-				Models.Add( model );
-				var aggregate = new GameObject( go, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) ).AddComponent<AggregateRenderer>();
-				aggregate.Model = model;
-				aggregate.Fragments = fragments;
-			}
+			// Sound scenery, objects' looping sounds, cluster background sounds (Halo2/LevelSounds.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			LevelSounds.Build( Host, cache, scenario );
+			var soundsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-			var collider = go.AddComponent<ModelCollider>();
-			collider.Model = parts.Collision;
-			collider.Static = true;
-			if ( parts.OpenCollision is not null )
-				Models.Add( parts.OpenCollision );
-			AcousticCollision.Add( go, parts.OpenCollision );
+			// The sky's and the open water's draw order, the water's reflection, the weather.
+			SceneUpkeep.Mark( MapPath );
+			SceneUpkeep.Watch();
+			BuildFog( scenario );
 
-			AddDecalsAndDecorators( System.IO.Path.GetFileName( name ), $"halo2/{name}.vmdl", bsp, scenario, decoratorSets );
+			LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
+			if ( scenario.PlayerStartingLocations.Count > 0 )
+				LevelStarts.AddMapPreview( scenario.PlayerStartingLocations[0].Position, scenario.PlayerStartingLocations[0].Facing );
+
+			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;
+			Host.Logger.Info( $"{System.IO.Path.GetFileNameWithoutExtension( MapPath )} scene built in {totalMs:0} ms: bsp {bspMs:0}, visibility {visibilityMs:0}, objects {objectsMs:0}, sounds {soundsMs:0} ({FormatPrewarm( prewarm )})" );
 		}
-
-		AddVisibility( visibility, cache.Name );
-
-		// Objects, multiplayer spawns and flags, and the sky (Halo2/ScenarioObjectsBuilder.cs).
-		ScenarioObjectsBuilder.Build( Host, cache, scenario, Models );
-
-		// The sky's suns' lens flares (Halo2/LensFlareModels.cs).
-		if ( LensFlareModels.AddSuns( $"halo2/{cache.Name}/sun_flares.vmdl", scenario ) is { } suns )
-			Models.Add( suns );
-
-		// Sound scenery, objects' looping sounds, cluster background sounds (Halo2/LevelSounds.cs).
-		LevelSounds.Build( Host, cache, scenario );
-
-		// The sky's and the open water's draw order, the water's reflection, the weather.
-		SceneUpkeep.Mark( MapPath );
-		SceneUpkeep.Watch();
-		BuildFog( scenario );
-
-		LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
-		if ( scenario.PlayerStartingLocations.Count > 0 )
-			LevelStarts.AddMapPreview( scenario.PlayerStartingLocations[0].Position, scenario.PlayerStartingLocations[0].Facing );
+		finally
+		{
+			prewarm?.Finish();
+		}
 	}
 }

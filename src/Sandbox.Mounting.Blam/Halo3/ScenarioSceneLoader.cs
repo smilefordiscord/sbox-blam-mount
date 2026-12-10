@@ -24,37 +24,71 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		if ( sky )
 		{
 			// The sky's models are kept with the last map scene built (the map whose 3D skybox loads this scene).
-			var skyModels = new List<Model>();
-			ScenarioObjectsBuilder.BuildSkyScene( Host, cache, skyModels );
-			KeepWithLastScene( skyModels );
+			var skyPrewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache, sky: true ) );
+			try
+			{
+				var skyModels = new List<Model>();
+				ScenarioObjectsBuilder.BuildSkyScene( Host, cache, skyModels );
+				KeepWithLastScene( skyModels );
+			}
+			finally
+			{
+				skyPrewarm?.Finish();
+			}
 			return;
 		}
 
+		var buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		KeepModels();
+		// Decode placed objects' models on workers while BSP geometry and decals build.
+		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache ) );
+		try
+		{
+			// Level geometry and collision (StructureBspBuilder.cs).
+			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			StructureBspBuilder.Build( Host, cache, Models );
+			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-		// Level geometry and collision (StructureBspBuilder.cs).
-		StructureBspBuilder.Build( Host, cache, Models );
+			// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			Halo3DecalBuilder.Build( Host, cache, Models );
+			var decalsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-		// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
-		Halo3DecalBuilder.Build( Host, cache, Models );
+			// Objects, multiplayer spawns and objects, the sky (ScenarioObjectsBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			ScenarioObjectsBuilder.Build( Host, cache, Models );
+			var objectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-		// Objects, multiplayer spawns and objects, the sky (ScenarioObjectsBuilder.cs).
-		ScenarioObjectsBuilder.Build( Host, cache, Models );
+			// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			Halo3FlareBuilder.Build( Host, cache, Models );
+			var flaresMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-		// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
-		Halo3FlareBuilder.Build( Host, cache, Models );
+			// Sound scenery and cluster background sounds (LevelSounds.cs).
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			LevelSounds.Build( Host, cache );
+			var soundsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-		// Sound scenery and cluster background sounds (LevelSounds.cs).
-		LevelSounds.Build( Host, cache );
+			// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			LevelEffects.Build( Host, cache, Models );
+			var effectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-		// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
-		LevelEffects.Build( Host, cache, Models );
+			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
+			Halo3SceneUpkeep.Mark( cache );
 
-		// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
-		Halo3SceneUpkeep.Mark( cache );
+			// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
+			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			AddVisibility( () => BuildVisibility( cache ), cache.Name );
+			var visibilityMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-		// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
-		AddVisibility( () => BuildVisibility( cache ), cache.Name );
+			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;
+			Host.Logger.Info( $"{cache.Name} scene built in {totalMs:0} ms: bsp {bspMs:0}, decals {decalsMs:0}, objects {objectsMs:0}, flares {flaresMs:0}, sounds {soundsMs:0}, effects {effectsMs:0}, visibility {visibilityMs:0} ({FormatPrewarm( prewarm )})" );
+		}
+		finally
+		{
+			prewarm?.Finish();
+		}
 	}
 
 	string BuildVisibility( CacheFile cache )

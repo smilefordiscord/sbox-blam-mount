@@ -35,6 +35,46 @@ static class ScenarioObjectsBuilder
 	/// </summary>
 	static readonly HashSet<string> SolidKinds = ["scenery", "vehicle", "machine", "control", "light fixture", "crate"];
 
+	// Collects the mounted model paths that Build loads for this scenario's placed objects, spawns and attachments.
+	public static List<string> CollectModelPaths( CacheFile cache )
+	{
+		var paths = new List<string>();
+		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+
+		void AddObject( TagEntry objectEntry, bool crate )
+		{
+			if ( !ObjectTag.IsObject( objectEntry ) )
+				return;
+
+			var objectTag = new ObjectTag( objectEntry );
+			if ( objectTag.Model is not { Address: not 0 } hlmtTag || hlmtTag.Class != ModelTag.Class )
+				return;
+
+			var physics = crate && PhysicsModelPlan.For( new ModelTag( hlmtTag ) ) is not null;
+			var path = physics ? Halo2Mount.PhysicsModelPath( hlmtTag.Path ) : Halo2Mount.ModelPath( hlmtTag.Path );
+			if ( seen.Add( path ) )
+				paths.Add( path );
+		}
+
+		try
+		{
+			var objects = new ScenarioObjects( cache.Scenario );
+			var placements = objects.Objects.Where( p => PlacedKinds.Contains( p.Kind ) && !p.NotAutomatically )
+				.Concat( objects.NetgameEquipment.Select( s => s.Place() ).Where( p => p is not null ) );
+			foreach ( var placement in placements )
+			{
+				AddObject( placement.Object, placement.Kind == "crate" );
+				foreach ( var attached in AttachedObjects.For( placement.Object, placement.Frame, placement.Variant ) )
+					AddObject( attached.Object, crate: false );
+			}
+		}
+		catch ( Exception )
+		{
+		}
+
+		return paths;
+	}
+
 	public static void Build( Halo2Mount host, CacheFile cache, ScenarioTag scenario, List<Model> models )
 	{
 		ScenarioObjects objects;
