@@ -673,6 +673,11 @@ public sealed class CombatSim {
 	// The binocular zoom: in use while zoomed with a weapon that has no zoom of its own.
 	public static bool Binoculars( WeaponTag tag, int level ) => level >= 0 && (tag?.MagnificationLevels ?? 0) <= 0;
 
+	// A shot or a charge from either hand drops the zoom when the weapon in the right hand has none of its own, so firing ends a binocular zoom but not a scope.
+	void UnzoomBinoculars() {
+		if ( (CurrentTag?.MagnificationLevels ?? 0) <= 0 ) _s.DesiredZoom = -1;
+	}
+
 	// A switch puts the weapon in hand away for its first person "put_away", then readies the other.
 	// Only a throw holds it back; starting the put-away ends a melee and cancels both hands' reloads.
 	// Switching back during the put-away just ends it: no ready, and its block and the barrels' recovery stay.
@@ -898,7 +903,7 @@ public sealed class CombatSim {
 
 	static readonly string[] ModelLabels = { "idle", "fire_1", "fire_2", "chamber_1", "chamber_2", "reload_1", "reload_2", "charged_1", "charged_2", "ready", "put_away" };
 
-	// At the overheated threshold the weapon overheats.
+	// At the overheated threshold the weapon overheats, which drops any zoom.
 	// Heat falls every tick, at another rate once overheated and slower as the battery ages.
 	// Under the recovery threshold it recovers.
 	void HeatUpdate( int index, WeaponTag tag ) {
@@ -907,6 +912,7 @@ public sealed class CombatSim {
 
 		if ( slot.Heat >= tag.OverheatedThreshold && !slot.Overheated ) {
 			slot.Overheated = true;
+			_s.DesiredZoom = -1;
 			var superRecoil = slot.ChargedShot;
 			slot.ChargedShot = false;
 			if ( _s.HandOf( index ) is { } hand ) _events?.Overheated( hand, index, superRecoil );
@@ -1099,6 +1105,7 @@ public sealed class CombatSim {
 		if ( slot.Age >= 1 ) return;
 		t.Phase = TriggerPhase.Charging;
 		t.Timer = (short)Ticks( trigger.ChargingTime );
+		UnzoomBinoculars();
 	}
 
 	// The charged shot goes from the secondary barrel whatever its state.
@@ -1303,6 +1310,7 @@ public sealed class CombatSim {
 		b.TicksSinceShot = 0;
 		if ( index == _s.ActiveSlot ) _s.RightShotTicks = (byte)Ticks( DualShotSeconds );
 		else _s.LeftShotTicks = (byte)Ticks( DualShotSeconds );
+		UnzoomBinoculars();
 		return true;
 	}
 
