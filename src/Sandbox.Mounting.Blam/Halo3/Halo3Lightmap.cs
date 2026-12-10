@@ -341,15 +341,6 @@ sealed class Halo3ObjectLighting
 			go.Tags.Remove( tag );
 
 		records.Commit( scene );
-
-		try
-		{
-			Halo3ProbeVolume.Build( scene, cache, lighting._sampler );
-		}
-		catch ( Exception e )
-		{
-			Halo3Mount.Current?.Logger.Warning( e, $"{cache.Name}: couldn't build the light probe volume: {e.Message}" );
-		}
 	}
 
 	// Keeps a live scene's recorded renderers without render attributes (one enabled again gets an empty set).

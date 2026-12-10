@@ -1,6 +1,8 @@
+using System.Threading;
+
 namespace Sandbox.Mounting.Blam;
 
-// Base for every mount's map scene loaders: the map's name and picture from MCC's menus, the models a build makes kept with the last scenes built, the level's Source visibility and its player starts.
+// Base for every mount's map scene loaders: the map's name and picture from MCC's menus, the code-built models owned by each scene loader, the level's Source visibility and its player starts.
 abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoader<BaseGameMount> where TMount : MccMount<TMount>
 {
 	public new TMount Host => MccMount<TMount>.Current;
@@ -32,42 +34,121 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 		}
 	}
 
-	// Models built in code only exist while something holds on to them: the last two scenes built of a game keep theirs, so a map's models are let go once two others were built since.
-	const int KeptScenes = 2;
-	static readonly Queue<List<Model>> Kept = new();
+	// Loaders currently holding code-built models so mount shutdown can clear them all.
+	static readonly HashSet<MccSceneLoader<TMount>> Loaded = new();
 
-	// The models of the scene being built.
+	// The code-built models and probe volume textures of this scene, kept alive while its SceneFile registration lives.
 	protected List<Model> Models { get; private set; } = new();
+	readonly HashSet<Texture> _probeTextures = new();
 
-	// Starts a scene build's models, kept with the last scenes built.
+	// Starts a fresh model list for this scene build, releasing any earlier build's models first.
 	protected void KeepModels()
 	{
+		OnSceneUnloaded();
 		Models = new List<Model>();
-		lock ( Kept )
-		{
-			Kept.Enqueue( Models );
-			while ( Kept.Count > KeptScenes )
-				Kept.Dequeue();
-		}
+		lock ( Loaded )
+			Loaded.Add( this );
 	}
 
-	// Keeps the models of a scene that belongs to another (a map's sky scene) with the last scene built.
-	protected static void KeepWithLastScene( List<Model> models )
+	// Releases this scene's code-built models and probe textures once its SceneFile registration is destroyed or fails to build.
+	protected override void OnSceneUnloaded()
 	{
-		lock ( Kept )
+		Models = new List<Model>();
+		if ( _probeTextures.Count > 0 )
 		{
-			if ( Kept.Count > 0 )
-				Kept.Last().AddRange( models );
-			else
-				Kept.Enqueue( models );
+			if ( ThreadSafe.IsMainThread && !LiveScenes.Any( scene => scene.IsValid() && scene.GetComponentsInChildren<LightProbeVolume>( true ).Any( UsesProbeTexture ) ) )
+			{
+				foreach ( var texture in _probeTextures )
+					texture.Dispose();
+			}
+			_probeTextures.Clear();
+		}
+		lock ( Loaded )
+			Loaded.Remove( this );
+	}
+
+	bool UsesProbeTexture( LightProbeVolume volume ) =>
+		_probeTextures.Contains( volume.Texture ) || _probeTextures.Contains( volume.IndicesTexture ) || _probeTextures.Contains( volume.ScalarsTexture );
+
+	// A background light probe grid build and its cancellation source.
+	protected sealed class ProbeBuild( Task<LightProbeGrid.Prepared> task, CancellationTokenSource cancel )
+	{
+		int _done;
+		internal Task<LightProbeGrid.Prepared> Task => task;
+		internal CancellationTokenSource CancelSource => cancel;
+		internal bool Claim() => Interlocked.Exchange( ref _done, 1 ) == 0;
+	}
+
+	// Starts light probe CPU sampling on a worker under the mount's read guard so shutdown waits for it.
+	protected ProbeBuild StartProbes( Func<CancellationToken, LightProbeGrid.Prepared> prepare )
+	{
+		if ( Application.IsHeadless || Host is not { } host )
+			return null;
+		var cancel = new CancellationTokenSource();
+		var token = cancel.Token;
+		var task = Task.Run( () => host.Read( () => prepare( token ) ), token );
+		return new ProbeBuild( task, cancel );
+	}
+
+	// Waits for the background probe build, uploads its volume textures on the main thread, and keeps them alive for this scene.
+	protected void AddProbes( ProbeBuild build, string objectName, string texturePrefix, string mapName )
+	{
+		if ( build is null || !build.Claim() )
+			return;
+		LightProbeGrid.Prepared prepared;
+		try
+		{
+			prepared = build.Task.GetAwaiter().GetResult();
+		}
+		catch ( OperationCanceledException )
+		{
+			if ( Host?.IsClosed == true )
+				throw;
+			return;
+		}
+		catch ( Exception e )
+		{
+			if ( Host?.IsClosed == true )
+				throw;
+			Host?.Logger.Warning( e, $"{mapName}: couldn't build the light probes: {e.Message}" );
+			return;
+		}
+		finally
+		{
+			build.CancelSource.Dispose();
+		}
+
+		if ( LightProbeGrid.Upload( prepared, objectName, texturePrefix, message => Host?.Logger.Info( $"{mapName}: {message}" ) ) is { } textures )
+		{
+			foreach ( var texture in textures )
+				_probeTextures.Add( texture );
 		}
 	}
 
-	// Lets go of every kept model, when the mount shuts down.
+	// Cancels an in-flight probe build on scene failure and disposes its cancellation source once the worker exits.
+	protected static void CancelProbes( ProbeBuild build )
+	{
+		if ( build is null || !build.Claim() )
+			return;
+		build.CancelSource.Cancel();
+		_ = build.Task.ContinueWith( static ( task, state ) =>
+		{
+			_ = task.Exception;
+			((CancellationTokenSource)state).Dispose();
+		}, build.CancelSource, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
+	}
+
+	// Lets go of every loader's kept models when the mount shuts down.
 	internal static void ForgetModels()
 	{
-		lock ( Kept )
-			Kept.Clear();
+		MccSceneLoader<TMount>[] loaders;
+		lock ( Loaded )
+		{
+			loaders = Loaded.ToArray();
+			Loaded.Clear();
+		}
+		foreach ( var loader in loaders )
+			loader.OnSceneUnloaded();
 	}
 
 	// The map path of the level's Source visibility (see SourceVisibility), built once per version of the map file and set of BSPs; null if it can't be built.

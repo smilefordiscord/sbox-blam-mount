@@ -85,14 +85,14 @@ public readonly record struct LightmapSample( Vector3 C0, Vector3 C1, Vector3 C2
 // Every scene BSP's cluster meshes and per-pixel lit instances go in, binned by their XY footprint, so a ray straight down finds its surface quickly.
 public sealed class LightmapSampler
 {
-	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CacheFile, LightmapSampler> Cache = new();
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CacheFile, Lazy<LightmapSampler>> Cache = new();
 
 	// A map's sampler (built once, kept with the cache file); null for a map without lightmaps.
 	public static LightmapSampler For( CacheFile cache )
 	{
 		if ( cache is null || cache.Scenario is null )
 			return null;
-		var sampler = Cache.GetValue( cache, c => new LightmapSampler( c ) );
+		var sampler = Cache.GetValue( cache, c => new Lazy<LightmapSampler>( () => new LightmapSampler( c ) ) ).Value;
 		return sampler._bsps.Count == 0 ? null : sampler;
 	}
 

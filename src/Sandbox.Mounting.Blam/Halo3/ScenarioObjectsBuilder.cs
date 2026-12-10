@@ -369,7 +369,7 @@ static class ScenarioObjectsBuilder
 
 			// The opaque sky in one model, each translucent layer in its own (RenderModelBuilder.SkyLayer: s&box sorts objects, not meshes).
 			var layers = new List<Model>();
-			var model = RenderModelBuilder.Build( $"{Halo3Mount.ResourcePath( hlmt.Tag.Path )}__skybox.vmdl", new RenderModelTag( renderModel ), new ModelTag( hlmt.Tag ), Halo3Mount.WorldScale / SkyboxScale, SkyboxScale, layers );
+			var model = RenderModelBuilder.Build( $"halo3/{cache.Name}/{Halo3Mount.ResourcePath( hlmt.Tag.Path )}__skybox.vmdl", new RenderModelTag( renderModel ), new ModelTag( hlmt.Tag ), Halo3Mount.WorldScale / SkyboxScale, SkyboxScale, layers );
 			var root = new GameObject( true, System.IO.Path.GetFileName( sky.Object.Path ) );
 			root.Tags.Add( "sky" );
 			foreach ( var part in layers.Prepend( model ).Where( m => m is not null ) )
