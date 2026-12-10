@@ -111,7 +111,7 @@ sealed class ModelDetailLevels : Component, Component.ExecuteInEditor, IPreRende
 
 		var size = camera.ScreenRect.Size;
 		var halfSize = camera.FovAxis == CameraComponent.Axis.Vertical ? size.y * 0.5f : size.x * 0.5f;
-		_focal = halfSize / MathF.Tan( camera.FieldOfView.DegreeToRadian() * 0.5f );
+		_focal = halfSize / MathF.Tan( camera.ViewFieldOfView().DegreeToRadian() * 0.5f );
 		_eye = camera.WorldPosition;
 		_forward = camera.WorldRotation.Forward;
 		_viewed = true;
