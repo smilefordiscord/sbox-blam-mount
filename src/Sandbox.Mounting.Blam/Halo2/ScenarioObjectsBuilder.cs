@@ -450,10 +450,14 @@ static class ScenarioObjectsBuilder
 		if ( simulated )
 		{
 			// PhysicsModelBodies adds a part per planned body, in order.
-			var fixedBones = model.Physics.Parts.Count == physics.Bodies.Count
-				? physics.Bodies.Select( ( b, i ) => b.Motion == PhysicsModelMotion.Fixed ? model.Physics.Parts[i].BoneName : null ).Where( n => n is not null ).ToList()
-				: [];
-			ObjectColliders.Add( go, simulated: true, fixedBones: fixedBones );
+			List<string> fixedBones = [];
+			List<WorldJoint> worldJoints = [];
+			if ( model.Physics.Parts.Count == physics.Bodies.Count )
+			{
+				fixedBones.AddRange( physics.Bodies.Select( ( b, i ) => b.Motion == PhysicsModelMotion.Fixed ? model.Physics.Parts[i].BoneName : null ).Where( n => n is not null ) );
+				AddWorldJoints( physics, model, fixedBones, worldJoints );
+			}
+			ObjectColliders.Add( go, simulated: true, fixedBones: fixedBones, worldJoints: worldJoints );
 			return;
 		}
 
@@ -461,6 +465,59 @@ static class ScenarioObjectsBuilder
 		collider.Model = model;
 		collider.Static = physics.Bodies.All( b => b.Motion == PhysicsModelMotion.Fixed );
 	}
+
+	// Halo's constraints from a body to the object hold it to the world where the object is placed (Zanzibar's hanging lights, Headlong's hanging beam); a rigid one holds it still (the crane's arm), as rigid joints between bodies hold them as the default pose has them.
+	static void AddWorldJoints( PhysicsModelPlan physics, Model model, List<string> fixedBones, List<WorldJoint> worldJoints )
+	{
+		var scale = Halo2Mount.WorldScale;
+		foreach ( var joint in physics.Joints )
+		{
+			if ( joint.BodyB >= 0 )
+				continue;
+
+			var bone = model.Physics.Parts[joint.BodyA].BoneName;
+			if ( joint.Rigid && joint.Kind is PhysicsModelConstraintKind.Hinge or PhysicsModelConstraintKind.LimitedHinge or PhysicsModelConstraintKind.Ragdoll )
+			{
+				fixedBones.Add( bone );
+				continue;
+			}
+
+			// As PhysicsModelBodies joints two bodies.
+			var body = physics.Bodies[joint.BodyA];
+			var bindPose = new Transform( (Vector3)body.BindPosition * scale, ToRotation( body.BindRotation ) );
+			var held = new WorldJoint
+			{
+				Bone = bone,
+				Frame = bindPose.ToWorld( new Transform( (Vector3)joint.PositionA * scale, ToRotation( joint.RotationA ) ) ),
+				Anchor = new Transform( (Vector3)joint.PositionB * scale, ToRotation( joint.RotationB ) ),
+			};
+			switch ( joint.Kind )
+			{
+				case PhysicsModelConstraintKind.Hinge:
+					held.Hinge = true;
+					break;
+
+				case PhysicsModelConstraintKind.LimitedHinge:
+					held.Hinge = true;
+					held.TwistLimit = new Vector2( joint.Limit.X, joint.Limit.Y );
+					break;
+
+				case PhysicsModelConstraintKind.Ragdoll:
+					held.SwingLimit = MathF.Max( joint.Cone.X, joint.Cone.Y );
+					held.TwistLimit = new Vector2( joint.Limit.X, joint.Limit.Y );
+					break;
+
+				case PhysicsModelConstraintKind.BallAndSocket:
+					break;
+
+				default:
+					continue;
+			}
+			worldJoints.Add( held );
+		}
+	}
+
+	static Rotation ToRotation( System.Numerics.Quaternion q ) => new( q.X, q.Y, q.Z, q.W );
 
 	/// <summary>
 	/// The multiplayer game types, by Halo 2's ids, with the names their tags use.

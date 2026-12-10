@@ -4,15 +4,15 @@ namespace Sandbox.Mounting.Blam;
 static class ObjectColliders
 {
 	// Collision for an object whose model has physics: fixed where the level puts it, or for a crate whose physics model Halo simulates (cones, bins, boxes) a body that falls and can be pushed or picked up, with the mass and damping the model's bodies carry; an object attached to a crate joins its body.
-	// fixedBones: the bones of a simulated crate's bodies Halo keeps in place (FixedBodies).
-	public static void Add( GameObject go, bool simulated = false, bool attached = false, bool world = false, List<string> fixedBones = null )
+	// fixedBones and worldJoints: what holds a simulated crate's bodies to the world (HeldBodies).
+	public static void Add( GameObject go, bool simulated = false, bool attached = false, bool world = false, List<string> fixedBones = null, List<WorldJoint> worldJoints = null )
 	{
 		var renderer = go.GetComponent<ModelRenderer>();
 		if ( renderer?.Model is not { Physics.Parts.Count: > 0 } model )
 			return;
 
 		if ( simulated && renderer is not SkinnedModelRenderer { Sequence.Name.Length: > 0 } )
-			AddSimulated( go, renderer, model, attached, fixedBones );
+			AddSimulated( go, renderer, model, attached, fixedBones, worldJoints );
 		else
 			AddFixed( go, renderer, model, world );
 	}
@@ -38,15 +38,16 @@ static class ObjectColliders
 
 	// As s&box's Prop: one body is a collider with a rigidbody, several (jointed as in their default pose) a ModelPhysics.
 	// A single body with a fixed part stays where it is.
-	static void AddSimulated( GameObject go, ModelRenderer renderer, Model model, bool attached, List<string> fixedBones )
+	static void AddSimulated( GameObject go, ModelRenderer renderer, Model model, bool attached, List<string> fixedBones, List<WorldJoint> worldJoints )
 	{
+		var held = !attached && (fixedBones is { Count: > 0 } || worldJoints is { Count: > 0 });
 		if ( model.Physics.Parts.Count > 1 && !attached && renderer is SkinnedModelRenderer skinned )
 		{
 			var physics = go.AddComponent<ModelPhysics>();
 			physics.Model = model;
 			physics.Renderer = skinned;
-			if ( fixedBones is { Count: > 0 } )
-				go.AddComponent<FixedBodies>().Bones = fixedBones;
+			if ( held )
+				AddHeld( go, fixedBones, worldJoints );
 			return;
 		}
 
@@ -63,5 +64,14 @@ static class ObjectColliders
 		body.AngularDamping = part.AngularDamping;
 		if ( fixedBones is { Count: > 0 } )
 			body.MotionEnabled = false;
+		else if ( held )
+			AddHeld( go, null, worldJoints );
+	}
+
+	static void AddHeld( GameObject go, List<string> fixedBones, List<WorldJoint> worldJoints )
+	{
+		var held = go.AddComponent<HeldBodies>();
+		held.FixedBones = fixedBones ?? [];
+		held.Joints = worldJoints ?? [];
 	}
 }

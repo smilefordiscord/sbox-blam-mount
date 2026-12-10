@@ -5,7 +5,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 // Gives a model its object's Halo physics in place of its drawn geometry: a crate's, or a biped's ragdoll.
 // A node's rigid bodies (PhysicsModelPlan) are one body on its bone, with the node's default pose as its bind pose.
 // The collision model is the trace mesh, since Halo's physics pushes the phmo's shapes while shots hit the coll's.
-// Joints between bodies are added as Halo has them; the rest (motion type, inertia, joints to the world, flags) is in the JSON.
+// Joints between bodies are added as Halo has them, and joints to the world where the object is placed (HeldBodies); the rest (motion type, inertia, flags) is in the JSON.
 // Halo's convex radius isn't added: the multiplayer maps' crates have none.
 static class PhysicsModelBodies
 {
