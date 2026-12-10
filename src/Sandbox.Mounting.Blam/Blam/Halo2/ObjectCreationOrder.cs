@@ -165,7 +165,7 @@ public static class ObjectCreationOrder
 	/// <summary>
 	/// As Halo 2 decides it: never placed objects aren't; in multiplayer, scenery outside the game type isn't.
 	/// </summary>
-	static bool Allowed( ObjectPlacement placement, bool multiplayer, int gameEngine )
+	public static bool Allowed( ObjectPlacement placement, bool multiplayer, int gameEngine )
 	{
 		var data = placement.Data;
 		if ( (data.Flags & 0x40) != 0 )
@@ -188,7 +188,7 @@ public static class ObjectCreationOrder
 	/// <summary>
 	/// Whether an item spawn holds something in the game type (12 all, 13 all but CTF, 14 all but CTF and race).
 	/// </summary>
-	static bool SpawnsIn( NetgameEquipment spawn, int gameEngine ) => spawn.GameTypes.Any( t =>
+	public static bool SpawnsIn( NetgameEquipment spawn, int gameEngine ) => spawn.GameTypes.Any( t =>
 		t == gameEngine || t == 12 || (t == 13 && gameEngine != 1) || (t == 14 && gameEngine is not 1 and not 5) );
 
 	/// <summary>

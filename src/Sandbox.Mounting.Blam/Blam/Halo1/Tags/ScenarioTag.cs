@@ -26,8 +26,13 @@ public sealed record PlayerStartingLocation( Vector3 Position, float Facing, int
 /// <param name="Dead">A biped placed as a body.</param>
 /// <param name="InitiallyOpen">A device (machine or control) that starts at position 1, e.g. an open door.</param>
 /// <param name="Index">Its index in its kind's placement block, which script object names refer to.</param>
-public sealed record ObjectPlacement( string Kind, TagEntry Object, Vector3 Position, Vector3 Rotation, int DesiredPermutation, bool NotAutomatically, bool Dead = false, bool InitiallyOpen = false, int Index = -1 )
+/// <param name="MultiplayerSpawnFlags">A vehicle's multiplayer spawn flags (+0x5A): 0x1-0x8 slayer, CTF, king, oddball default, 0x100-0x800 the same allowed; 0 for other kinds.</param>
+public sealed record ObjectPlacement( string Kind, TagEntry Object, Vector3 Position, Vector3 Rotation, int DesiredPermutation, bool NotAutomatically, bool Dead = false, bool InitiallyOpen = false, int Index = -1,
+	int MultiplayerSpawnFlags = 0 )
 {
+	// In a multiplayer game of Slayer with the default vehicle set.
+	public bool SlayerDefault => (MultiplayerSpawnFlags & 0x1) != 0;
+
 	/// <summary>
 	/// The object's forward, from its angles the way Halo turns a placed object: about the world's
 	/// Z by the yaw, then about the world's Y by the pitch (positive raises the nose), then about
@@ -216,7 +221,8 @@ public sealed class ScenarioTag
 					NotAutomatically: (data.U16( entry + placement["not placed"] ) & 0x1) != 0,
 					Dead: kind == "biped" && (data.U32( entry + placement["flags"] ) & 0x1) != 0,
 					InitiallyOpen: kind is "machine" or "control" && (data.U32( entry + 0x2C ) & 0x1) != 0,
-					Index: placementIndex ) );
+					Index: placementIndex,
+					MultiplayerSpawnFlags: kind == "vehicle" ? data.U16( entry + placement["multiplayer spawn flags"] ) : 0 ) );
 			}
 		}
 		Objects = objects;

@@ -453,7 +453,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		// Multiplayer weapons and powerups. Picking them up and respawning them is up to the game:
 		// each is tagged "netgame_item", "netgame_item_<index>" for its entry in the scenario's netgame
 		// equipment, "game_<type>" for every game type it spawns in, and "respawn_<seconds>" (plus
-		// "at_rest" if Halo leaves it floating where it's placed).
+		// "at_rest" if Halo leaves it floating where it's placed). Those outside Slayer start off.
 		if ( netgameItems.Count > 0 )
 		{
 			var items = new GameObject( true, "netgame items" );
@@ -471,6 +471,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 						go.Tags.Add( $"game_{name}" );
 				}
 				go.Tags.Add( $"respawn_{respawnTime}" );
+				// Another game type's item: placed off, as in MCC's Slayer.
+				if ( !spawn.SpawnsIn( NetgameGameType.Slayer ) )
+					go.Enabled = false;
 
 				// Halo's multiplayer engine draws items that no unit holds at the item's own scale
 				// (pistol 2.25, rifles 1.8): weapons lying around are bigger than held ones.
@@ -914,7 +917,8 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			collider.Static = true;
 		}
 
-		if ( placement.NotAutomatically )
+		// A multiplayer map's vehicles outside Slayer's default set belong to other game types or vehicle sets: placed off, as MCC's Slayer leaves them out, for a game to turn on.
+		if ( placement.NotAutomatically || !solo && placement.Kind == "vehicle" && !placement.SlayerDefault )
 			go.Enabled = false;
 
 		return go;

@@ -90,7 +90,8 @@ static class ScenarioObjectsBuilder
 
 		// The handles MCC gives the objects (Slayer, the first BSP), for the random_constant their shaders read.
 		var spawns = objects.NetgameEquipment.Select( s => (Spawn: s, Placement: s.Place()) ).ToList();
-		var (createdPlacements, createdSpawns) = ObjectCreationOrder.Compute( objects.Objects, spawns, cache.Type == CacheType.Multiplayer );
+		var multiplayer = cache.Type == CacheType.Multiplayer;
+		var (createdPlacements, createdSpawns) = ObjectCreationOrder.Compute( objects.Objects, spawns, multiplayer );
 		var created = new Dictionary<ObjectPlacement, ObjectCreationOrder.Created>( ReferenceEqualityComparer.Instance );
 		for ( var i = 0; i < objects.Objects.Count; i++ )
 		{
@@ -135,8 +136,17 @@ static class ScenarioObjectsBuilder
 			try
 			{
 				var go = Place( placement, spawn is null ? root : items, tints?[i], objectModels, created.GetValueOrDefault( placement ) );
-				if ( go is not null && spawn is not null )
+				if ( go is null )
+					continue;
+
+				// What other game types place (flag bases, a CTF-only bridge, their item spawns) or Halo never places: placed off, as in MCC's Slayer, for a game to turn on.
+				if ( spawn is not null )
 					TagSpawn( go, placement, spawn );
+				else if ( multiplayer )
+					TagSceneryGames( go, placement );
+				var placed = spawn is not null ? ObjectCreationOrder.SpawnsIn( spawn, ObjectCreationOrder.Slayer ) : ObjectCreationOrder.Allowed( placement, multiplayer, ObjectCreationOrder.Slayer );
+				if ( !placed )
+					go.Enabled = false;
 			}
 			catch ( Exception e )
 			{
@@ -491,6 +501,23 @@ static class ScenarioObjectsBuilder
 
 		if ( spawn.Levitates )
 			go.Tags.Add( "at_rest" );
+	}
+
+	// The game engines whose bits a multiplayer scenery placement's games use, by bit; ones without a name aren't tagged.
+	static readonly string[] SceneryGames = ["ctf", "slayer", "oddball", "king", "juggernaut", "territories", "assault", null, null, null, "headhunter"];
+
+	// Scenery only some game types place gets "game_<type>" for each.
+	static void TagSceneryGames( GameObject go, ObjectPlacement placement )
+	{
+		var games = placement.Data?.MultiplayerGames ?? 0;
+		if ( placement.Data?.Type != (int)ObjectType.Scenery || games is 0 or 0x7FF )
+			return;
+
+		for ( var bit = 0; bit < SceneryGames.Length; bit++ )
+		{
+			if ( SceneryGames[bit] is { } name && (games >> bit & 1) != 0 )
+				go.Tags.Add( $"game_{name}" );
+		}
 	}
 
 	static string NetgameFlagTag( int type ) => type switch
