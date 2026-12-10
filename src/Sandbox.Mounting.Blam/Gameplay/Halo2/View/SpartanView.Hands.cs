@@ -84,12 +84,16 @@ public sealed partial class SpartanView {
 		// Halo 2 puts the model's origin at the camera, moved by the weapon's first person offset in camera axes.
 		// MCC's own offset moves the left hand's the other way across.
 		// The offset is part of the drawn weapon, so it spreads with it.
+		// MCC's centred crosshair pitches the weapon up about the camera so it points at the centre rather than Halo 2's lowered aim point.
+		// The spread scales after that pitch, so the model turns by the pitch as the spread shows it.
 		void Place( Transform camera, WeaponTag tag ) {
 			var k = ViewModelSpread;
 			_offset = WeaponOffset( tag ) + (_hand == Hand.Left ? ViewModelOffset.WithY( -ViewModelOffset.y ) : ViewModelOffset);
+			var lowered = CrosshairLowering;
+			var offset = Rotation.FromPitch( -MathF.Atan( lowered ).RadianToDegree() ) * _offset;
 			var rotation = camera.Rotation;
-			_viewModel.WorldPosition = camera.Position + rotation * new Vector3( _offset.x, _offset.y * k, _offset.z * k );
-			_viewModel.WorldRotation = rotation;
+			_viewModel.WorldPosition = camera.Position + rotation * new Vector3( offset.x, offset.y * k, offset.z * k );
+			_viewModel.WorldRotation = rotation * Rotation.FromPitch( -MathF.Atan( lowered * k ).RadianToDegree() );
 		}
 
 		// The weapon tag's first person offset in inches: forward, left and up.

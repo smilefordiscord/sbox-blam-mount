@@ -543,6 +543,8 @@ public sealed class PlayerControlTag {
 	// How much aim assist's magnetism slows a controller's look over a target, and how much it follows it.
 	public float MagnetismFriction { get; set; }
 	public float MagnetismAdhesion { get; set; }
+	// Halo 2's lowered aim point in half screen heights from the centre, (0, 0.165) in MCC's maps.
+	public float[] CrosshairLocation { get; set; }
 }
 
 public sealed class PlayerRepresentationTag {
