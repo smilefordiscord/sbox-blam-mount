@@ -3,6 +3,7 @@
 
 // s&box lights on the Halo CE and Halo 2 shaders. The mount marks a Halo light it makes (Halo CE's dynamic lights, Halo 2's light tags) by its transmissive contribution, and those shaders light it Halo's way.
 // Every other light (Sandbox's flashlight, a stock light a game places) is read as Borealis's lighting.slangh reads it: its colour by its distance falloff and spot cone, or by its cookie in place of the cone, shadowed by its shadow map.
+// Its light is linear, so it goes onto the gamma space Halo colour as s&box adds it to the frame (AddLinearLight), not added in gamma space, which brightened and widened it.
 
 bool IsHaloLight( BinnedLight data )
 {
@@ -33,6 +34,12 @@ float3 StockLightColor( BinnedLight data, float3 positionWs, float3 vertexNormal
 		return color * cookie.rgb * cookie.a;
 	}
 	return color * toCone * data.SpotLightInnerOuterConeCosines.z;
+}
+
+// A gamma space colour with linear light (albedo x light, in linear) added to it.
+float3 AddLinearLight( float3 gammaColor, float3 linearLight )
+{
+	return saturate( SrgbLinearToGamma( SrgbGammaToLinear( saturate( gammaColor ) ) + linearLight ) );
 }
 
 #endif

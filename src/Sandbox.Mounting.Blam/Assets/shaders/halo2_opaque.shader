@@ -887,7 +887,7 @@ PS
 	// Per light: N.L times the albedo by the light's colour, plus the highlight of the shader's specular type (as the object pass has it, from the true eye vector) in its specular colours by the light's colour, masked by the gloss and min( 2 N.L, 1 ), clamped and attenuated.
 	// Halo 2's lights (Halo2Light, marked as IsHaloLight) stand in for Halo's: their colour is Halo's, and a cookie is the light's gel.
 	// A point light falls off as Halo's sphere lights do (HaloLightFalloff); a spot light by 1 - d^2/r^2 and its cone. Diffuse contrast and Halo's shadows are left out.
-	// Any other light reaches the point as s&box lights it (StockLightColor: its falloff, cone or cookie and shadow), with the same diffuse and highlight.
+	// Any other light reaches the point as s&box lights it (StockLightColor: its falloff, cone or cookie and shadow), with the same diffuse and highlight, unclamped and linear in stockLight.
 	// Halo 2's sphere light falloff, rasterizer\distance_attenuation along an axis: its texels at d / R = (i + 0.5) / 16, filtered linearly, 0 at the edge.
 	static const float LightFalloff[16] = { 1.0, 0.9765, 0.9333, 0.8706, 0.7922, 0.7059, 0.6157, 0.5255, 0.4353, 0.3529, 0.2824, 0.2157, 0.1608, 0.1098, 0.0588, 0.0 };
 
@@ -903,8 +903,10 @@ PS
 
 	#include "halo/stock_light.hlsl"
 
-	float3 DynamicLights( float3 positionWs, float4 positionSs, float3 n, float3 tangentWs, float3 binormalWs, float3 normalWs, float3 albedo, float gloss )
+	float3 DynamicLights( float3 positionWs, float4 positionSs, float3 n, float3 tangentWs, float3 binormalWs, float3 normalWs, float3 albedo, float gloss, out float3 stockLight )
 	{
+		float3 stockDiffuse = 0;
+		float3 stockSpecular = 0;
 		float3 toCameraWs = normalize( g_vCameraPositionWs - positionWs );
 		float3 e = normalize( float3( dot( tangentWs, toCameraWs ), dot( binormalWs, toCameraWs ), dot( normalWs, toCameraWs ) ) );
 		float ne = dot( n, e );
@@ -947,18 +949,28 @@ PS
 
 			float3 l = normalize( float3( dot( tangentWs, toLightWs ), dot( binormalWs, toLightWs ), dot( normalWs, toLightWs ) ) );
 			float nl = dot( n, l );
-			float3 lit = data.IsDiffuseEnabled() ? saturate( nl ) * saturate( albedo * color ) : 0;
+			float highlight = 0;
 			if ( g_flDynamicSpecularType > 0.5 && data.IsSpecularEnabled() )
 			{
 				float s = saturate( 2 * ( nl * ne - 0.5 * dot( l, e ) ) );
 				float s8 = pow( s, 8 );
 				float k = g_flDynamicSpecularType < 1.5 ? s8 : g_flDynamicSpecularType < 2.5 ? s * s : max( 4 * ( s8 - 0.752941 ), 0 );
-				lit += k * saturate( specularColor * color ) * min( 2 * saturate( nl ), 1 ) * gloss;
+				highlight = k * min( 2 * saturate( nl ), 1 ) * gloss;
 			}
 
+			if ( !IsHaloLight( data ) )
+			{
+				stockDiffuse += data.IsDiffuseEnabled() ? saturate( nl ) * color : 0;
+				stockSpecular += highlight * color;
+				continue;
+			}
+
+			float3 lit = data.IsDiffuseEnabled() ? saturate( nl ) * saturate( albedo * color ) : 0;
+			lit += highlight * saturate( specularColor * color );
 			sum += attenuation * min( lit, 1 );
 		}
 
+		stockLight = SrgbGammaToLinear( saturate( albedo ) ) * stockDiffuse + SrgbGammaToLinear( specularColor ) * stockSpecular;
 		return sum;
 	}
 
@@ -1216,7 +1228,9 @@ PS
 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
 		float lightGloss = s_flGlossMode < 0.5 ? 0 : g_flObjectLit > 0.5 ? objectGloss : specularGloss;
-		color = saturate( color + DynamicLights( positionWs, i.vPositionSs, n, tangentWs, binormalWs, normalWs, albedo, lightGloss ) );
+		float3 stockLight;
+		color = saturate( color + DynamicLights( positionWs, i.vPositionSs, n, tangentWs, binormalWs, normalWs, albedo, lightGloss, stockLight ) );
+		color = AddLinearLight( color, stockLight );
 
 		s_vShadedAlbedo = albedo;
 		s_vShadedNormalTs = n;

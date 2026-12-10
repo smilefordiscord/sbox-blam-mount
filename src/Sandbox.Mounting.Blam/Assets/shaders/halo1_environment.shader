@@ -302,11 +302,12 @@ PS
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
 	// objects, on top of the lightmap. ObjectLights marks them by enabling their transmissive
 	// contribution (IsHaloLight); the sun and Halo's other lights are already baked in. Any other
-	// light (Sandbox's flashlight) is added as s&box lights it (StockLightColor), the sun skipped.
+	// light (Sandbox's flashlight) goes to stockLight as s&box lights it (StockLightColor), the sun skipped.
 	// Returns Halo's own (gamma space) light value, to add to the lightmap's.
-	float3 HaloDynamicLights( float3 positionWs, float3 normalWs, float3 vertexNormalWs, float4 positionSs )
+	float3 HaloDynamicLights( float3 positionWs, float3 normalWs, float3 vertexNormalWs, float4 positionSs, out float3 stockLight )
 	{
 		float3 sum = 0;
+		stockLight = 0;
 		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
 
 		[loop]
@@ -321,7 +322,7 @@ PS
 			float3 toLight = ray / max( distance, 0.0001 );
 			if ( !IsHaloLight( data ) )
 			{
-				sum += StockLightColor( data, positionWs, vertexNormalWs, positionSs.xy ) * saturate( dot( normalWs, toLight ) );
+				stockLight += StockLightColor( data, positionWs, vertexNormalWs, positionSs.xy ) * saturate( dot( normalWs, toLight ) );
 				continue;
 			}
 
@@ -558,8 +559,9 @@ PS
 			light = max( light * lerp( 1.0, facingLight, directionality ), 0 );
 		}
 
+		float3 stockLight = 0;
 		if ( g_flHaloLevelLightsOff < 0.5 || g_flObjectLit > 0.5 )
-			light += HaloDynamicLights( positionWs, bumpedWs, normalWs, i.vPositionSs );
+			light += HaloDynamicLights( positionWs, bumpedWs, normalWs, i.vPositionSs, stockLight );
 
 		if ( g_flHasSelfIllum > 0.5 )
 		{
@@ -618,6 +620,7 @@ PS
 		// seen at a grazing angle. Halo's atmospheric fog blends in gamma space, here, rather than
 		// through s&box's linear one.
 		color *= HaloObjectShadow( positionWs, normalWs, lightmap, i.vIncidentLightWs, i.vPositionSs );
+		color = AddLinearLight( color, SrgbGammaToLinear( saturate( albedo ) ) * stockLight );
 		color = lerp( saturate( color ), HaloFogColor(), Halo1FogAmount( positionWs ) );
 		float4 result = float4( SrgbGammaToLinear( saturate( color ) ), 1 );
 
