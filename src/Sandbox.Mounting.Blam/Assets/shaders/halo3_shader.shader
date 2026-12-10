@@ -1693,6 +1693,8 @@ PS
 		return H3ToneCurve( saturate( x ), g_vToneCurve ) * ( 15.0 / 16.0 );
 	}
 
+	#include "halo/halo1_level_light.hlsl"
+
 	// A Halo 3 effect light's (Halo3ParticleWorld.Lights) share of its colour at a point: Halo's simple light falloff D (R^2 - d^2) / (R^2 (d^2 + D)), its diffusion D the inverse of the quadratic falloff, times a projective light's cone sat( pow( max( (cos - cos(fov/2)) k, 1e-4 ), smoothness ) + spherical ), k = (1 - spherical)^(1/smoothness) / (1 - cos(fov/2)); the light's negative linear falloff holds its smoothness and spherical.
 	float H3HaloLightMask( BinnedLight data, float distSq, float3 l )
 	{
@@ -1712,6 +1714,7 @@ PS
 
 	// s&box's point and spot lights placed in a scene (a Halo 3 level bakes its own): lit as s&box's stock shaders light them (N.L diffuse times the albedo, a normalised Blinn-Phong highlight), in Halo's units so the exposure and tone curve after it give what a stock material shows. The sun stays Halo's (Halo3SunLight).
 	// Halo 3's effect lights (a negative linear falloff) are lit as Halo lights them instead: H3HaloLightMask, diffuse down to N.L 0.05, at the self-illumination exposure as MCC scales them (g_alt_exposure.x), their colour's fixed one taken back out so the live exposure applies.
+	// Halo CE's lights (a game's CE vehicles and weapons) light the level as they light a CE level (Halo1LevelLight, colour x pi taken back out), their gamma space sum taken to linear.
 	float3 H3DynamicLights( H3Surface s, float3 positionWs, float4 positionSs, float diffuseScale, float specularScale, float roughness, float3 specularTint )
 	{
 		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
@@ -1723,12 +1726,18 @@ PS
 		float haloExposure = exp2( H3SelfIllumStops( H3Stops() ) - H3SelfIllumStops( g_flSceneExposureStops ) );
 		float3 diffuse = 0;
 		float3 specular = 0;
+		float3 halo1 = 0;
 		[loop]
 		for ( uint n = 0; n < range.Count; n++ )
 		{
 			BinnedLight data = DynamicLightConstantByIndex( Cluster::LoadItem( range, n ) );
 			if ( data.Type == LightType::LightTypeDirectional )
 				continue;
+			if ( IsHalo1Light( data ) )
+			{
+				halo1 += Halo1LevelLight( data, positionWs, s.Normal );
+				continue;
+			}
 			float3 ray = data.GetPosition() - positionWs;
 			float distSq = dot( ray, ray );
 			if ( distSq > data.RadiusSquared )
@@ -1774,6 +1783,7 @@ PS
 				specular += color * nl * ( power + 2 ) * 0.125 * pow( nh, power );
 			}
 		}
+		diffuse += GammaToLinear( halo1 );
 		float3 lit = s.Albedo * diffuse * diffuseScale + specular * specularTint * ( s.SpecularMask * specularScale );
 		return lit * H3WhitePoint * exp2( -H3Stops() );
 	}

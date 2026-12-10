@@ -297,10 +297,9 @@ PS
 		return q * q;
 	}
 
-	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
-	// objects, on top of the lightmap. ObjectLights marks them by enabling their transmissive
-	// contribution, which nothing else in a Halo level uses; the sun and the other lights are
-	// already baked in. Returns Halo's own (gamma space) light value, to add to the lightmap's.
+	#include "halo/halo1_level_light.hlsl"
+
+	// Halo's dynamic lights lit the level as well as objects, on top of the lightmap; the sun and the other lights are already baked in. Returns Halo's own (gamma space) light value, to add to the lightmap's.
 	float3 HaloDynamicLights( float3 positionWs, float3 normalWs, float4 positionSs )
 	{
 		float3 sum = 0;
@@ -310,40 +309,10 @@ PS
 		for ( uint n = 0; n < range.Count; n++ )
 		{
 			BinnedLight data = DynamicLightConstantByIndex( Cluster::LoadItem( range, n ) );
-			if ( data.Type == LightType::LightTypeDirectional || !data.IsTransmissiveEnabled() )
-				continue;
-
-			Light light = {};
-			light.LightData = data;
-			float3 ray = data.GetPosition() - positionWs;
-			float distance = length( ray );
-			float3 toLight = ray / max( distance, 0.0001 );
-
-			// Halo's dynamic lights on the level: color times gel times its distance attenuation
-			// times N.L. A spot light with a gel (the flashlight) is cut off at its cone and
-			// shaped by the gel alone, with no soft edge; one without keeps the cone's falloff.
-			float3 color = data.Color;
-			float cone = 1;
-			if ( data.IsSpotLight() )
-			{
-				float toCone = dot( toLight, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y;
-				if ( toCone <= 0 )
-					continue;
-
-				if ( data.HasLightCookie() )
-					color *= light.GetLightCookie( positionWs );
-				else
-					cone = saturate( toCone * data.SpotLightInnerOuterConeCosines.z );
-			}
-
-			// Halo's distance attenuation map, (1 - x^1.65)^1.8 out to the light's radius.
-			float x = saturate( distance / max( data.Radius, 0.0001 ) );
-			float attenuation = pow( saturate( 1 - pow( x, 1.65 ) ), 1.8 );
-			sum += color * cone * attenuation * saturate( dot( normalWs, toLight ) );
+			if ( IsHalo1Light( data ) )
+				sum += Halo1LevelLight( data, positionWs, normalWs );
 		}
-
-		// ObjectLights scales Halo's colors up by pi for s&box's lighting.
-		return sum / 3.14159265;
+		return sum;
 	}
 
 	// Decals a game spawns from the mount's decal prefabs (bullet holes, burns, blood, see
