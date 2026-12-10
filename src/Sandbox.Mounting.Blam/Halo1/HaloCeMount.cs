@@ -95,6 +95,7 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 				tagData.Collect( cache );
 				EffectPrefabs.Register( context, cache, registeredEffects );
 				RegisterSandboxWeapons( context, cache, sandboxWeapons );
+				RegisterSandboxVehicles( context, cache, sandboxWeapons );
 
 				if ( cache.ScenarioType != ScenarioType.UserInterface )
 					context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath ) );
@@ -272,6 +273,26 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 				continue;
 
 			HaloWeapons.SandboxWeapons.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", halo2: false, isListed );
+		}
+	}
+
+	// Halo's multiplayer vehicles as Sandbox entities (HaloWeapons.SandboxVehicles), each from the first map that has it, and every other vehicle unlisted, for a map's placed ones.
+	void RegisterSandboxVehicles( MountContext context, CacheFile cache, HashSet<string> registered )
+	{
+		var listed = HaloWeapons.SandboxVehicles.HaloCe.ToDictionary( e => HaloWeapons.SandboxVehicles.CachePath( e.Tag ), StringComparer.OrdinalIgnoreCase );
+		foreach ( var tag in cache.Tags )
+		{
+			if ( tag.Class.ToString() != "vehi" || string.IsNullOrEmpty( tag.Path ) )
+				continue;
+			if ( ObjectTags.GetObjectModel( cache, tag ) is not { } model || string.IsNullOrEmpty( model.Path ) )
+				continue;
+
+			var isListed = listed.TryGetValue( tag.Path, out var entry );
+			entry ??= HaloWeapons.SandboxVehicles.Unlisted( $"{ResourcePath( tag.Path )}.vehi" );
+			if ( !registered.Add( HaloWeapons.SandboxVehicles.PrefabPath( entry.Tag ) ) )
+				continue;
+
+			HaloWeapons.SandboxVehicles.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", isListed );
 		}
 	}
 
