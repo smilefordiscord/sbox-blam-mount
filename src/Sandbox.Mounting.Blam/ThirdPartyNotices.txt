@@ -1,5 +1,0 @@
-Halo mount for s&box: third-party notices
-
-This mount contains no Halo game content. It reads content only from your own installed copy of Halo: The Master Chief Collection. Halo and Halo: The Master Chief Collection are trademarks of Microsoft Corporation; this project is not affiliated with or endorsed by Microsoft, Halo Studios, or Facepunch Studios.
-
-It contains no third-party code. Halo 2's Opus and Halo 3's Vorbis sounds are decoded by s&box's own decoders.
