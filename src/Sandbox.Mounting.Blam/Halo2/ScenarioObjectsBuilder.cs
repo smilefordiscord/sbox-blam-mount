@@ -321,7 +321,7 @@ static class ScenarioObjectsBuilder
 		if ( physics is not null )
 			AddCrateCollider( go, placement, physics );
 		else if ( SolidKinds.Contains( placement.Kind ) )
-			AddCollider( go );
+			AddCollider( go, world: placement.Kind == "scenery" );
 
 		// Objects the variant attaches (the Warthog's turret), lit like the object they're on.
 		var attachedObjects = AttachedObjects.For( placement.Object, placement.Frame, placement.Variant );
@@ -335,7 +335,7 @@ static class ScenarioObjectsBuilder
 
 			child.Tags.Add( "attached" );
 			if ( SolidKinds.Contains( placement.Kind ) )
-				AddCollider( child );
+				AddCollider( child, world: placement.Kind == "scenery" );
 		}
 
 		return go;
@@ -388,12 +388,14 @@ static class ScenarioObjectsBuilder
 	/// <summary>
 	/// Static collision for an object whose model has physics (a collision model, see <see cref="RenderModelBuilder"/>).
 	/// </summary>
-	static void AddCollider( GameObject go )
+	static void AddCollider( GameObject go, bool world = false )
 	{
 		var model = go.GetComponent<ModelRenderer>()?.Model;
 		if ( model?.Physics is not { Parts.Count: > 0 } )
 			return;
 
+		if ( world )
+			go.Tags.Add( "world" );
 		var collider = go.AddComponent<ModelCollider>();
 		collider.Model = model;
 		collider.Static = true;

@@ -33,13 +33,18 @@ static class AcousticCollision
 		return (openIndices, openSurfaces);
 	}
 
-	// Adds the collision sound passes through under a level object, as a static body tagged passaudio (it keeps the level's own tags).
+	// Adds the collision sound passes through beside a level object, keeping its non-world tags so open surfaces aren't tagged world.
 	public static void Add( GameObject level, Model open )
 	{
 		if ( open is null )
 			return;
 
-		var go = new GameObject( level, true, "sound passes through" );
+		var go = new GameObject( true, $"{level.Name} sound passes through" );
+		foreach ( var tag in level.Tags.TryGetAll( false ) )
+		{
+			if ( tag != "world" )
+				go.Tags.Add( tag );
+		}
 		go.Tags.Add( Tag );
 		var collider = go.AddComponent<ModelCollider>();
 		collider.Model = open;

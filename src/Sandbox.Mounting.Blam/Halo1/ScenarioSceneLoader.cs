@@ -235,6 +235,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 
 			var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
 			go.Tags.Add( BspTag( reference ) );
+			go.Tags.Add( "world" );
 			var collider = go.AddComponent<ModelCollider>();
 			collider.Model = parts.Collision;
 			collider.Static = true;
@@ -851,6 +852,8 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		}
 		else if ( solid?.Physics is { Parts.Count: > 0 } )
 		{
+			if ( placement.Kind == "scenery" )
+				go.Tags.Add( "world" );
 			var collider = go.AddComponent<ModelCollider>();
 			collider.Model = solid;
 			collider.Static = true;
