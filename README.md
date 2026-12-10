@@ -114,7 +114,7 @@ Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_ca
 
 ## Credits
 
-See [CREDITS.md](CREDITS.md). This project builds on years of Halo modding community research and documentation.
+This project builds on years of Halo modding community research and documentation.
 
 ## License
 
