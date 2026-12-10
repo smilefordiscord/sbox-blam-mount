@@ -494,7 +494,7 @@ sealed partial class HaloParticleWorld
 		if ( (p.Flags & 0x4) != 0 )
 			rgb *= effect.Color;
 
-		var attached = (p.Flags & 0x1) != 0;
+		var attached = (p.Flags & 0x1) != 0 || (effect.FirstPerson && RidesFirstPersonWeapon( block.Particle ));
 		if ( attached )
 		{
 			// Kept in the location's space, so it moves with it.
@@ -510,6 +510,9 @@ sealed partial class HaloParticleWorld
 
 		NewParticle( block.Particle, attached ? location : null, point, direction, velocity, radius, spin, angle, new Vector4( rgb, alpha ), group );
 	}
+
+	// In the player's own first person view, loose particles that never touch the level (the muzzle smoke) ride the weapon as Halo 2's first person effects do, rather than hanging where the shot was fired; casings still fall into the world.
+	static bool RidesFirstPersonWeapon( HaloParticleDefinition particle ) => particle.Physics is not { CollidesWithStructures: true };
 
 	// Halo's color interpolation between two colors by t: in RGB, or in HSV the short way round the hue circle (1) or the long way (3).
 	static Vector3 Interpolate( Vector3 a, Vector3 b, float t, int mode )
