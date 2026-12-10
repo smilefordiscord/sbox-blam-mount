@@ -1,3 +1,5 @@
+using Sandbox.Mounting.Blam;
+
 namespace HaloWeapons;
 
 // Halo CE's vehicles as entity prefabs tagged "item", which Sandbox lists under the game's name in its spawn menu's entities.
@@ -39,7 +41,32 @@ sealed class VehiclePrefabLoader( SandboxVehicles.Entry entry, string previewMod
 {
 	PrefabFile _prefab;
 
-	protected override object Load()
+	protected override Task<object> LoadAsync()
+	{
+		// Avoid yielding inside a scene deserialization callback batch where SyncContext.RunBlocking would pump the main thread queue.
+		if ( EngineInternals.IsCallbackBatchOpen() )
+			return Task.FromResult<object>( BuildPrefab() );
+
+		return LoadPreparedPrefabAsync();
+	}
+
+	async Task<object> LoadPreparedPrefabAsync()
+	{
+		try
+		{
+			await MccMount.LoadPreparedModelAsync( previewModel );
+		}
+		catch ( Exception )
+		{
+		}
+
+		if ( !ThreadSafe.IsMainThread )
+			await GameTask.MainThread();
+
+		return BuildPrefab();
+	}
+
+	PrefabFile BuildPrefab()
 	{
 		var builder = new PrefabBuilder().WithName( Path ).WithMetadata( "Title", entry.Title ).WithMetadata( "PreviewModel", previewModel );
 		using ( builder.Scope() )
