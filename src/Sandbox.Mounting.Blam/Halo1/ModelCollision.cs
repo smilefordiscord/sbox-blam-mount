@@ -60,19 +60,17 @@ static class ModelCollision
 	/// </summary>
 	public const int MaximumHullHalfEdges = 256;
 
-	/// <param name="collision">The objects' collision model, or null for a character without one
-	/// (its ragdoll is all capsules).</param>
-	/// <param name="bones">The bone each of the model's nodes is on, or null for a model without a skeleton.</param>
-	/// <param name="pose">Each node's default pose in model space (s&amp;box units).</param>
-	/// <param name="ragdoll">A character's ragdoll (see <see cref="RagdollPlan"/>), for a model with a skeleton.</param>
-	/// <param name="regionPermutations">The permutation each region shows, by region index, or null for the base permutations.</param>
-	/// <returns>The number of physics shapes added.</returns>
-	public static int Add( ModelBuilder builder, GbxModelTag model, CollisionModelTag collision, IReadOnlyList<string> bones, Transform[] pose, float scale, RagdollPlan ragdoll = null, IReadOnlyList<int> regionPermutations = null )
+	// Precomputed collision hulls, fallback meshes, hitboxes and ragdoll plan ready to commit on the main thread.
+	public sealed record PreparedShape( string Bone, Transform BindPose, int MaterialType, Vector3[] Points, uint[] Indices = null, int[] TriangleMaterialTypes = null );
+	public sealed record PreparedHitbox( string Name, string Bone, BBox Bounds, List<string> Tags );
+	public sealed record PreparedCollision( GbxModelTag Model, IReadOnlyList<string> Bones, Transform[] Pose, float Scale, RagdollPlan Ragdoll, List<PreparedShape> Shapes, List<PreparedHitbox> Hitboxes );
+
+	// Decodes collision BSP convex pieces, fallback meshes and hitboxes off the main thread without resolving surfaces.
+	public static PreparedCollision Prepare( GbxModelTag model, CollisionModelTag collision, IReadOnlyList<string> bones, Transform[] pose, float scale, RagdollPlan ragdoll = null, IReadOnlyList<int> regionPermutations = null )
 	{
-		var bodies = new Bodies( builder );
-		HitboxSetBuilder hitboxes = null;
+		var shapes = new List<PreparedShape>();
+		var hitboxes = new List<PreparedHitbox>();
 		var hitboxNames = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
-		var shapes = 0;
 		ragdoll = bones is not null ? ragdoll : null;
 
 		for ( var n = 0; n < (collision?.Nodes.Count ?? 0) && n < pose.Length; n++ )
@@ -87,12 +85,11 @@ static class ModelCollision
 			var onNode = ragdoll is not null ? ragdoll.Parts[ragdoll.PartOfNode[n]].Node : n;
 			var toBody = bone is null ? pose[n] : onNode == n ? Transform.Zero : pose[onNode].ToLocal( pose[n] );
 			Vector3 Point( System.Numerics.Vector3 p ) => toBody.PointToWorld( (Vector3)p * scale );
-			shapes += AddShapes( bodies, collision, bsp, bone is not null ? bones[onNode] : null, pose[onNode], Point );
+			PrepareShapes( shapes, collision, bsp, bone is not null ? bones[onNode] : null, pose[onNode], Point );
 
 			if ( bone is null )
 				continue;
 
-			hitboxes ??= builder.AddHitboxSet();
 			foreach ( var group in bsp.Surfaces.Where( s => s.Corners.Length > 0 ).GroupBy( s => s.Material ) )
 			{
 				var bounds = BBox.FromPoints( group.SelectMany( s => s.Corners ).Select( c => (Vector3)bsp.Vertices[c] * scale ) );
@@ -101,29 +98,70 @@ static class ModelCollision
 				var number = hitboxNames.GetValueOrDefault( name );
 				hitboxNames[name] = number + 1;
 
-				var hitbox = hitboxes.AddBox( number > 0 ? $"{name} {number}" : name, bone, bounds );
+				var tags = new List<string>();
 				if ( material is not null )
 				{
 					if ( MaterialTypes.Tag( material.MaterialType ) is { } type )
-						hitbox.AddTag( type );
-					hitbox.AddTag( $"material_{TagName( material.Name )}" );
+						tags.Add( type );
+					tags.Add( $"material_{TagName( material.Name )}" );
 					if ( material.IsHead )
-						hitbox.AddTag( "head" );
+						tags.Add( "head" );
 				}
 
 				var region = collision.Nodes[n].Region;
 				if ( region >= 0 && region < collision.Regions.Count )
-					hitbox.AddTag( $"region_{TagName( collision.Regions[region].Name )}" );
+					tags.Add( $"region_{TagName( collision.Regions[region].Name )}" );
+
+				hitboxes.Add( new PreparedHitbox( number > 0 ? $"{name} {number}" : name, bone, bounds, tags ) );
 			}
 		}
 
-		if ( ragdoll is not null )
-			shapes += AddRagdoll( builder, bodies, ragdoll, bones, pose, scale );
-		else if ( bones is not null )
-			JoinBones( builder, bodies, model, bones, pose );
+		return new PreparedCollision( model, bones, pose, scale, ragdoll, shapes, hitboxes );
+	}
+
+	// Commits prepared collision shapes, surfaces, hitboxes and ragdoll joints to a ModelBuilder on the main thread.
+	public static int Apply( ModelBuilder builder, PreparedCollision prepared )
+	{
+		var bodies = new Bodies( builder );
+		var shapes = 0;
+
+		foreach ( var shape in prepared.Shapes )
+		{
+			if ( shape.Indices is null )
+				bodies.For( shape.Bone, shape.BindPose, shape.MaterialType ).AddHull( shape.Points );
+			else
+				bodies.For( shape.Bone, shape.BindPose, shape.MaterialType ).AddMesh( shape.Points, shape.Indices, shape.TriangleMaterialTypes.Select( bodies.SurfaceSlot ).ToArray() );
+			shapes++;
+		}
+
+		if ( prepared.Hitboxes.Count > 0 )
+		{
+			var hitboxes = builder.AddHitboxSet();
+			foreach ( var entry in prepared.Hitboxes )
+			{
+				var hitbox = hitboxes.AddBox( entry.Name, entry.Bone, entry.Bounds );
+				foreach ( var tag in entry.Tags )
+					hitbox.AddTag( tag );
+			}
+		}
+
+		if ( prepared.Ragdoll is not null )
+			shapes += AddRagdoll( builder, bodies, prepared.Ragdoll, prepared.Bones, prepared.Pose, prepared.Scale );
+		else if ( prepared.Bones is not null )
+			JoinBones( builder, bodies, prepared.Model, prepared.Bones, prepared.Pose );
 
 		return shapes;
 	}
+
+	/// <param name="collision">The objects' collision model, or null for a character without one
+	/// (its ragdoll is all capsules).</param>
+	/// <param name="bones">The bone each of the model's nodes is on, or null for a model without a skeleton.</param>
+	/// <param name="pose">Each node's default pose in model space (s&amp;box units).</param>
+	/// <param name="ragdoll">A character's ragdoll (see <see cref="RagdollPlan"/>), for a model with a skeleton.</param>
+	/// <param name="regionPermutations">The permutation each region shows, by region index, or null for the base permutations.</param>
+	/// <returns>The number of physics shapes added.</returns>
+	public static int Add( ModelBuilder builder, GbxModelTag model, CollisionModelTag collision, IReadOnlyList<string> bones, Transform[] pose, float scale, RagdollPlan ragdoll = null, IReadOnlyList<int> regionPermutations = null ) =>
+		Apply( builder, Prepare( model, collision, bones, pose, scale, ragdoll, regionPermutations ) );
 
 	/// <summary>
 	/// Holds the bodies of a model without a ragdoll together, so ModelPhysics moves it as one
@@ -192,30 +230,24 @@ static class ModelCollision
 	/// </summary>
 	static Transform Normalized( Transform frame ) => new( frame.Position, frame.Rotation.Normal );
 
-	/// <summary>
-	/// Adds a node BSP's convex pieces as hulls, on the body of each one's material type, or its
-	/// surfaces as a mesh with a surface per triangle if there are too many pieces.
-	/// </summary>
-	/// <param name="bone">The node's bone, or null to put the shapes on the model's bodies.</param>
-	static int AddShapes( Bodies bodies, CollisionModelTag collision, CollisionBsp bsp, string bone, Transform bindPose, Func<System.Numerics.Vector3, Vector3> point )
+	static void PrepareShapes( List<PreparedShape> shapes, CollisionModelTag collision, CollisionBsp bsp, string bone, Transform bindPose, Func<System.Numerics.Vector3, Vector3> point )
 	{
 		var pieces = collision.TypedPieces( bsp, MaximumHullHalfEdges );
 		if ( pieces.Count > 0 && pieces.Count <= MaximumHulls )
 		{
 			foreach ( var (type, piece) in pieces )
-				bodies.For( bone, bindPose, type ).AddHull( piece.Select( point ).ToArray() );
-			return pieces.Count;
+				shapes.Add( new PreparedShape( bone, bindPose, type, piece.Select( point ).ToArray() ) );
+			return;
 		}
 
 		var triangleSurfaces = new List<int>();
 		var indices = bsp.Triangles( triangleSurfaces );
 		if ( indices.Count < 3 )
-			return 0;
+			return;
 
-		var types = triangleSurfaces.Select( s => collision.MaterialTypeOf( bsp.Surfaces[s].Material ) ).ToList();
+		var types = triangleSurfaces.Select( s => collision.MaterialTypeOf( bsp.Surfaces[s].Material ) ).ToArray();
 		var main = types.GroupBy( t => t ).MaxBy( g => g.Count() ).Key;
-		bodies.For( bone, bindPose, main ).AddMesh( bsp.Vertices.Select( point ).ToArray(), indices.Select( i => (uint)i ).ToArray(), types.Select( bodies.SurfaceSlot ).ToArray() );
-		return 1;
+		shapes.Add( new PreparedShape( bone, bindPose, main, bsp.Vertices.Select( point ).ToArray(), indices.Select( i => (uint)i ).ToArray(), types ) );
 	}
 
 	/// <summary>

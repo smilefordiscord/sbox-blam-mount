@@ -86,13 +86,13 @@ static class FlagCloth
 		.Select( t => ObjectTags.GetObjectModel( cache, t ) )
 		.FirstOrDefault( m => m is not null && m.Class == TagClasses.GbxModel );
 
-	/// <summary>
-	/// Adds the cloth of every flag that objects using this model carry, in the "cloth" body group
-	/// (0 blue, 1 red). Only for models without a skeleton (the flag's has one node): the cloth's
-	/// vertices aren't skinned.
-	/// </summary>
-	public static void AddTo( HaloCeMount host, string name, CacheFile cache, GbxModelTag model, ModelBuilder builder, float scale )
+	// Precomputed cloth grid for one flag widget on a model.
+	public sealed record PreparedFlag( TagEntry FlagTag, FlagTag Flag, List<HaloVertex> Vertices, List<int> Indices, BBox Bounds );
+
+	// Decodes the cloth grids of every flag widget carried by objects using this model, without touching engine objects.
+	public static List<PreparedFlag> PrepareFor( string name, CacheFile cache, GbxModelTag model, float scale, Sandbox.Diagnostics.Logger log )
 	{
+		var result = new List<PreparedFlag>();
 		var flags = cache.Tags
 			.Where( t => t.Is( TagClasses.Object ) && ObjectTags.GetObjectModel( cache, t )?.Id == model.Tag.Id )
 			.SelectMany( t => ObjectAttachments.ReadWidgets( cache, t ) )
@@ -109,19 +109,46 @@ static class FlagCloth
 					continue;
 
 				var markers = ObjectAttachments.ReadMarkers( cache, model.Tag );
+				var (vertices, indices, bounds) = BuildGrid( flag, markers, scale );
+				result.Add( new PreparedFlag( tag, flag, vertices, indices, bounds ) );
+			}
+			catch ( Exception e )
+			{
+				log.Warning( $"{name}: couldn't build the cloth of {tag}: {e.Message}" );
+			}
+		}
+
+		return result;
+	}
+
+	// Creates the materials and meshes for previously prepared flag cloths on the main thread.
+	public static void AddPrepared( HaloCeMount host, string name, CacheFile cache, IReadOnlyList<PreparedFlag> flags, ModelBuilder builder )
+	{
+		foreach ( var item in flags )
+		{
+			try
+			{
 				foreach ( var red in new[] { false, true } )
 				{
-					var material = CreateMaterial( host, $"{name}/{MaterialName( tag.Path, red )}.vmat", cache, flag, red );
+					var material = CreateMaterial( host, $"{name}/{MaterialName( item.FlagTag.Path, red )}.vmat", cache, item.Flag, red );
 					if ( material is not null )
-						GbxModelBuilder.AddMesh( builder, CreateMesh( flag, markers, material, scale ), GbxModelBuilder.AllLods, BodyGroup, red ? 1 : 0 );
+						GbxModelBuilder.AddMesh( builder, CreateMesh( material, item.Vertices, item.Indices, item.Bounds ), GbxModelBuilder.AllLods, BodyGroup, red ? 1 : 0 );
 				}
 			}
 			catch ( Exception e )
 			{
-				host.Logger.Warning( $"{name}: couldn't build the cloth of {tag}: {e.Message}" );
+				host.Logger.Warning( $"{name}: couldn't build the cloth of {item.FlagTag}: {e.Message}" );
 			}
 		}
 	}
+
+	/// <summary>
+	/// Adds the cloth of every flag that objects using this model carry, in the "cloth" body group
+	/// (0 blue, 1 red). Only for models without a skeleton (the flag's has one node): the cloth's
+	/// vertices aren't skinned.
+	/// </summary>
+	public static void AddTo( HaloCeMount host, string name, CacheFile cache, GbxModelTag model, ModelBuilder builder, float scale ) =>
+		AddPrepared( host, name, cache, PrepareFor( name, cache, model, scale, host.Logger ), builder );
 
 	/// <summary>
 	/// The cloth on its own, in the carrying model's space, in the same body group.
@@ -202,6 +229,12 @@ static class FlagCloth
 	/// </summary>
 	static Mesh CreateMesh( FlagTag flag, IReadOnlyList<ModelMarker> markers, Material material, float scale )
 	{
+		var (vertices, indices, bounds) = BuildGrid( flag, markers, scale );
+		return CreateMesh( material, vertices, indices, bounds );
+	}
+
+	static (List<HaloVertex> Vertices, List<int> Indices, BBox Bounds) BuildGrid( FlagTag flag, IReadOnlyList<ModelMarker> markers, float scale )
+	{
 		int width = flag.Width, height = flag.Height;
 		var rows = FlagClothGrid.Rows( flag, markers );
 
@@ -240,7 +273,11 @@ static class FlagCloth
 		var reach = ((width - 1) * flag.CellWidth * 1.6f + 0.05f) * scale;
 		var bounds = BBox.FromPoints( rows.Select( r => (Vector3)r.Edge * scale ) );
 		bounds = new BBox( bounds.Mins - reach, bounds.Maxs + reach );
+		return (vertices, indices, bounds);
+	}
 
+	static Mesh CreateMesh( Material material, List<HaloVertex> vertices, List<int> indices, BBox bounds )
+	{
 		var mesh = new Mesh( material );
 		mesh.CreateVertexBuffer( vertices.Count, vertices );
 		mesh.CreateIndexBuffer( indices.Count, indices );

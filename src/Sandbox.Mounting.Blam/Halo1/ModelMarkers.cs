@@ -16,13 +16,13 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// </remarks>
 static class ModelMarkers
 {
-	/// <param name="bones">The bone each of the model's nodes is on, or null for a model without a skeleton.</param>
-	/// <param name="pose">Each node's default pose in model space (s&amp;box units), for models without a skeleton.</param>
-	/// <param name="taken">Names already used by bones and attachments; this adds the attachments' names.</param>
-	/// <returns>The number of attachments added.</returns>
-	public static int Add( ModelBuilder builder, GbxModelTag model, IReadOnlyList<string> bones, Transform[] pose, float scale, HashSet<string> taken )
+	// Precomputed attachment transform and optional parent bone.
+	public readonly record struct PreparedMarker( string Name, Vector3 Position, Rotation Rotation, string Bone );
+
+	// Collects attachment names and transforms from a gbxmodel without touching ModelBuilder.
+	public static List<PreparedMarker> Prepare( GbxModelTag model, IReadOnlyList<string> bones, Transform[] pose, float scale, HashSet<string> taken )
 	{
-		var added = 0;
+		var markers = new List<PreparedMarker>();
 		foreach ( var (name, marker) in ModelMarkerNames.Name( model, taken ) )
 		{
 			if ( marker.Node < 0 || marker.Node >= model.Nodes.Count )
@@ -34,18 +34,40 @@ static class ModelMarkers
 				if ( marker.Node >= bones.Count || bones[marker.Node] is null )
 					continue;
 
-				builder.AddAttachment( name, local.Position, local.Rotation, bones[marker.Node] );
+				markers.Add( new PreparedMarker( name, local.Position, local.Rotation, bones[marker.Node] ) );
 			}
 			else
 			{
 				var world = marker.Node < pose.Length ? pose[marker.Node].ToWorld( local ) : local;
-				builder.AddAttachment( name, world.Position, world.Rotation );
+				markers.Add( new PreparedMarker( name, world.Position, world.Rotation, null ) );
 			}
 
 			taken.Add( name );
-			added++;
 		}
 
-		return added;
+		return markers;
+	}
+
+	// Adds prepared markers as attachments to a ModelBuilder.
+	public static void Apply( ModelBuilder builder, IReadOnlyList<PreparedMarker> markers )
+	{
+		foreach ( var marker in markers )
+		{
+			if ( marker.Bone is not null )
+				builder.AddAttachment( marker.Name, marker.Position, marker.Rotation, marker.Bone );
+			else
+				builder.AddAttachment( marker.Name, marker.Position, marker.Rotation );
+		}
+	}
+
+	/// <param name="bones">The bone each of the model's nodes is on, or null for a model without a skeleton.</param>
+	/// <param name="pose">Each node's default pose in model space (s&amp;box units), for models without a skeleton.</param>
+	/// <param name="taken">Names already used by bones and attachments; this adds the attachments' names.</param>
+	/// <returns>The number of attachments added.</returns>
+	public static int Add( ModelBuilder builder, GbxModelTag model, IReadOnlyList<string> bones, Transform[] pose, float scale, HashSet<string> taken )
+	{
+		var markers = Prepare( model, bones, pose, scale, taken );
+		Apply( builder, markers );
+		return markers.Count;
 	}
 }
