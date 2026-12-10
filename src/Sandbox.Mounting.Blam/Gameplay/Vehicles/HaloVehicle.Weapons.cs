@@ -165,7 +165,7 @@ public sealed partial class HaloVehicle {
 		var local = PlayerController.FindLocalPlayer();
 		if ( local is null || Gunner != local.Controller || Definition?.Weapon is null ) return;
 		var camera = Scene.Camera;
-		if ( camera is null ) return;
+		if ( !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) ) return;
 
 		var center = new Vector2( Screen.Width, Screen.Height ) * 0.5f;
 		var color = new Color( 0.45f, 0.75f, 1f, 0.9f );
