@@ -22,10 +22,11 @@ This mount contains no game content, and no code from other projects apart from 
   Reference for Halo PC environment shader specular, reflection, self-illumination, and lightmap combining. GPL-3.0; used as a reference only, no code was copied.
 - **vgmstream** (https://github.com/vgmstream/vgmstream), by the vgmstream contributors.
   Reference for FSB5 bank layout and FMOD CELT framing. Used as documentation only, no code was copied.
+- **libcelt 0.11.0** (https://downloads.xiph.org/releases/celt/), by Jean-Marc Valin, Timothy B. Terriberry, Gregory Maxwell, CSIRO, and the Xiph.Org Foundation.
+  Reference for the CELT 0.11 bitstream and decoding math of MCC Halo CE's FMOD CELT sounds, which have no other specification. BSD; used as a reference only, no code was copied (the decoder keeps the format's tables, such as band edges, allocation and probability models).
 
 ## Third-party code
 
-- **CELT 0.11.0** (https://downloads.xiph.org/releases/celt/), by Jean-Marc Valin, Timothy B. Terriberry, Gregory Maxwell, CSIRO, and the Xiph.Org Foundation. BSD license. Floating-point decoder ported to C# in `src/Sandbox.Mounting.Blam/Blam/Audio/Celt`, keeping license and copyright notices (used for MCC Halo CE sound banks).
 - **Concentus** (https://github.com/lostromb/concentus), by Logan Stromberg — a C# port of libopus (Xiph.Org Foundation, Skype Limited, CSIRO, Microsoft Corporation, Jean-Marc Valin, Gregory Maxwell, Mark Borgerding, Timothy B. Terriberry, and the Opus contributors). Opus BSD license. Decoder included in `src/Sandbox.Mounting.Blam/Blam/Audio/Concentus` with license and copyright notices (used for MCC Halo 2 Opus sounds).
 
 ## Platform

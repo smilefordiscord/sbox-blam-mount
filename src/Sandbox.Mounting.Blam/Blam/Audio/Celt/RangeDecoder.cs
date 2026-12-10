@@ -1,136 +1,84 @@
-/* C# port of the decoder side of libcelt 0.11.0 (entcode.c, entdec.c, laplace.c).
-
-   Copyright (c) 2001-2011 Timothy B. Terriberry
-   Copyright (c) 2007-2008 CSIRO
-   Copyright (c) 2007-2009 Xiph.Org Foundation
-   Written by Timothy B. Terriberry and Jean-Marc Valin
-
-   Redistribution and use in source and binary forms, with or without
-   modification, are permitted provided that the following conditions
-   are met:
-
-   - Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-
-   - Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-
-   - Neither the name of the Xiph.org Foundation nor the names of its
-   contributors may be used to endorse or promote products derived from
-   this software without specific prior written permission.
-
-   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-   ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-   LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-   A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION OR
-   CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-   EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-   PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-   PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-   LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-*/
-
 using System;
 using System.Numerics;
 
 namespace Blam.Audio.Celt;
 
-/// <summary>
-/// CELT's range decoder. Range coded symbols are read from the start of the frame and raw bits
-/// from the end, and both count towards <see cref="Tell"/>, which the bit allocation depends on.
-/// </summary>
+// CELT's entropy decoder: range coded symbols come from the front of the frame, raw bits from the back.
 sealed class RangeDecoder
 {
-	const int SymBits = 8;
-	const int CodeBits = 32;
-	const uint SymMax = (1u << SymBits) - 1;
-	const uint CodeTop = 1u << (CodeBits - 1);
-	const uint CodeBot = CodeTop >> SymBits;
-	const int CodeExtra = (CodeBits - 2) % SymBits + 1;
-	const int WindowSize = 32;
-	const int UintBits = 8;
-
-	/// <summary>
-	/// Fractional bits used by <see cref="TellFrac"/> (1/8 bit).
-	/// </summary>
+	// Fractional bits of TellFrac, so allocations are in 1/8 bit.
 	public const int BitRes = 3;
 
-	byte[] _buf;
+	const uint Top = 1u << 31;
+	const uint Bottom = Top >> 8;
+	// Bits of the first byte that go into the initial value: 7 for a 32 bit coder with 8 bit symbols.
+	const int Extra = 7;
+
+	byte[] _data;
 	int _start;
-	uint _storage;
-	uint _endOffs;
-	uint _endWindow;
-	int _nendBits;
-	int _offs;
-	uint _val;
-	uint _ext;
-	int _rem;
+	int _length;
+	int _front;
+	int _back;
+	uint _backWindow;
+	int _backBits;
+	uint _value;
+	uint _scale;
+	int _carry;
+	int _bitsRead;
 
-	/// <summary>
-	/// Total whole bits read so far, not counting the partial bits still in the range.
-	/// </summary>
-	public int TotalBits;
-	public uint Rng;
-	public bool Error;
+	public uint Range { get; private set; }
+	public bool Error { get; private set; }
+	public int Length => _length;
 
-	public uint Storage => _storage;
-
-	public void Init( byte[] buffer, int offset, int length )
+	public void Reset( byte[] data, int start, int length )
 	{
-		_buf = buffer;
-		_start = offset;
-		_storage = (uint)length;
-		_endOffs = 0;
-		_endWindow = 0;
-		_nendBits = 0;
-		_offs = 0;
-		Rng = 1u << CodeExtra;
-		_rem = ReadByte();
-		_val = Rng - 1 - (uint)(_rem >> (SymBits - CodeExtra));
+		_data = data;
+		_start = start;
+		_length = length;
+		_front = 0;
+		_back = 0;
+		_backWindow = 0;
+		_backBits = 0;
 		Error = false;
-		Normalize();
-		TotalBits = CodeBits + 1;
+
+		Range = 1u << Extra;
+		_carry = NextFront();
+		_value = Range - 1 - (uint)(_carry >> (8 - Extra));
+		Renormalize();
+		_bitsRead = 33;
 	}
 
-	int ReadByte() => _offs < _storage ? _buf[_start + _offs++] : 0;
+	int NextFront() => _front < _length ? _data[_start + _front++] : 0;
 
-	int ReadByteFromEnd() => _endOffs < _storage ? _buf[_start + (int)(_storage - ++_endOffs)] : 0;
+	int NextBack() => _back < _length ? _data[_start + _length - ++_back] : 0;
 
-	/// <summary>
-	/// Number of significant bits in <paramref name="v"/>, 0 for 0.
-	/// </summary>
 	public static int ILog( uint v ) => 32 - BitOperations.LeadingZeroCount( v );
 
-	void Normalize()
+	void Renormalize()
 	{
-		while ( Rng <= CodeBot )
+		while ( Range <= Bottom )
 		{
-			TotalBits += SymBits;
-			Rng <<= SymBits;
-			var sym = _rem;
-			_rem = ReadByte();
-			sym = ((sym << SymBits) | _rem) >> (SymBits - CodeExtra);
-			_val = ((_val << SymBits) + (SymMax & ~(uint)sym)) & (CodeTop - 1);
+			_bitsRead += 8;
+			Range <<= 8;
+			var sym = _carry;
+			_carry = NextFront();
+			sym = ((sym << 8) | _carry) >> (8 - Extra);
+			_value = ((_value << 8) + (255 & ~(uint)sym)) & (Top - 1);
 		}
 	}
 
-	/// <summary>
-	/// Bits used so far, rounded up.
-	/// </summary>
-	public int Tell() => TotalBits - ILog( Rng );
+	// Counts the whole frame as read, as a silent frame does.
+	public void SkipToEnd() => _bitsRead += _length * 8 - Tell();
 
-	/// <summary>
-	/// Bits used so far in 1/8 bit units, rounded up.
-	/// </summary>
-	public uint TellFrac()
+	// Whole bits used so far, rounded up.
+	public int Tell() => _bitsRead - ILog( Range );
+
+	// Bits used so far in 1/8 bits, rounded up.
+	public int TellFrac()
 	{
-		var nbits = (uint)(TotalBits << BitRes);
-		var l = ILog( Rng );
-		var r = Rng >> (l - 16);
-		for ( var i = BitRes; i-- > 0; )
+		var l = ILog( Range );
+		var r = Range >> (l - 16);
+		for ( var i = 0; i < BitRes; i++ )
 		{
 			r = (r * r) >> 15;
 			var b = (int)(r >> 16);
@@ -138,159 +86,142 @@ sealed class RangeDecoder
 			r >>= b;
 		}
 
-		return nbits - (uint)l;
+		return (_bitsRead << BitRes) - l;
 	}
 
-	public uint Decode( uint ft )
+	// The cumulative frequency of the next symbol out of total, to be followed by Update.
+	public uint Peek( uint total )
 	{
-		_ext = Rng / ft;
-		var s = _val / _ext;
-		return ft - Math.Min( s + 1, ft );
+		_scale = Range / total;
+		return total - Math.Min( _value / _scale + 1, total );
 	}
 
-	public uint DecodeBin( int bits )
+	uint PeekPow2( int bits )
 	{
-		_ext = Rng >> bits;
-		var s = _val / _ext;
-		return (1u << bits) - Math.Min( s + 1, 1u << bits );
+		_scale = Range >> bits;
+		return (1u << bits) - Math.Min( _value / _scale + 1, 1u << bits );
 	}
 
-	public void Update( uint fl, uint fh, uint ft )
+	public void Update( uint low, uint high, uint total )
 	{
-		var s = _ext * (ft - fh);
-		_val -= s;
-		Rng = fl > 0 ? _ext * (fh - fl) : Rng - s;
-		Normalize();
+		var s = _scale * (total - high);
+		_value -= s;
+		Range = low > 0 ? _scale * (high - low) : Range - s;
+		Renormalize();
 	}
 
-	/// <summary>
-	/// Decodes a bit whose probability of being one is 1/(1 &lt;&lt; <paramref name="logp"/>).
-	/// </summary>
-	public int DecodeBitLogp( int logp )
+	// A bit that is set with probability 1 / 2^logp.
+	public bool Bit( int logp )
 	{
-		var r = Rng;
-		var d = _val;
-		var s = r >> logp;
-		var ret = d < s;
-		if ( !ret ) _val = d - s;
-		Rng = ret ? s : r - s;
-		Normalize();
-		return ret ? 1 : 0;
-	}
-
-	public int DecodeIcdf( ReadOnlySpan<byte> icdf, int ftb )
-	{
-		var s = Rng;
-		var d = _val;
-		var r = s >> ftb;
-		var ret = -1;
-		uint t;
-		do
+		var s = Range >> logp;
+		var set = _value < s;
+		if ( set )
 		{
-			t = s;
-			s = r * icdf[++ret];
-		}
-		while ( d < s );
-
-		_val = d - s;
-		Rng = t - s;
-		Normalize();
-		return ret;
-	}
-
-	public uint DecodeUint( uint ft )
-	{
-		ft--;
-		var ftb = ILog( ft );
-		if ( ftb > UintBits )
-		{
-			ftb -= UintBits;
-			var f = (ft >> ftb) + 1;
-			var s = Decode( f );
-			Update( s, s + 1, f );
-			var t = (s << ftb) | DecodeBits( ftb );
-			if ( t <= ft ) return t;
-			Error = true;
-			return ft;
+			Range = s;
 		}
 		else
 		{
-			ft++;
-			var s = Decode( ft );
-			Update( s, s + 1, ft );
+			_value -= s;
+			Range -= s;
+		}
+
+		Renormalize();
+		return set;
+	}
+
+	// A symbol from an inverse cumulative table in units of 1 / 2^bits.
+	public int Symbol( ReadOnlySpan<byte> icdf, int bits )
+	{
+		var step = Range >> bits;
+		var high = Range;
+		var low = step * icdf[0];
+		var symbol = 0;
+		while ( _value < low )
+		{
+			high = low;
+			low = step * icdf[++symbol];
+		}
+
+		_value -= low;
+		Range = high - low;
+		Renormalize();
+		return symbol;
+	}
+
+	// A uniform integer in [0, total), coded above 8 bits as a range coded top part and raw low bits.
+	public uint Uniform( uint total )
+	{
+		var max = total - 1;
+		var bits = ILog( max );
+		if ( bits <= 8 )
+		{
+			var s = Peek( total );
+			Update( s, s + 1, total );
 			return s;
 		}
+
+		bits -= 8;
+		var top = (max >> bits) + 1;
+		var t = Peek( top );
+		Update( t, t + 1, top );
+		var value = (t << bits) | RawBits( bits );
+		if ( value <= max )
+			return value;
+
+		Error = true;
+		return max;
 	}
 
-	/// <summary>
-	/// Reads raw bits from the end of the frame.
-	/// </summary>
-	public uint DecodeBits( int bits )
+	public uint RawBits( int bits )
 	{
-		var window = _endWindow;
-		var available = _nendBits;
-		if ( available < bits )
+		while ( _backBits < bits )
 		{
-			do
-			{
-				window |= (uint)ReadByteFromEnd() << available;
-				available += SymBits;
-			}
-			while ( available <= WindowSize - SymBits );
+			_backWindow |= (uint)NextBack() << _backBits;
+			_backBits += 8;
 		}
 
-		var ret = window & ((1u << bits) - 1);
-		window = bits == 32 ? 0 : window >> bits;
-		available -= bits;
-		_endWindow = window;
-		_nendBits = available;
-		TotalBits += bits;
-		return ret;
+		var value = _backWindow & ((1u << bits) - 1);
+		_backWindow >>= bits;
+		_backBits -= bits;
+		_bitsRead += bits;
+		return value;
 	}
 
-	const int LaplaceMinP = 1;
-	const int LaplaceLogMinP = 0;
-	const int LaplaceNMin = 16;
-
-	/// <summary>
-	/// Decodes a value from the Laplace-like distribution used for coarse band energies.
-	/// </summary>
-	/// <param name="fs">Probability of 0, in 1/32768.</param>
-	/// <param name="decay">Decay of the probabilities of larger values, Q14.</param>
-	public int DecodeLaplace( int fs, int decay )
+	// The Laplace-like distribution of coarse energy deltas: P(0) = zero / 32768 and each larger magnitude decays by decay / 16384.
+	public int Laplace( int zero, int decay )
 	{
-		var val = 0;
-		var fm = (int)DecodeBin( 15 );
-		var fl = 0;
-		if ( fm >= fs )
+		var f = (int)PeekPow2( 15 );
+		var low = 0;
+		var width = zero;
+		var value = 0;
+		if ( f >= zero )
 		{
-			val++;
-			fl = fs;
-			fs = (((32768 - LaplaceMinP * (2 * LaplaceNMin) - fs) * (16384 - decay)) >> 15) + LaplaceMinP;
-
-			while ( fs > LaplaceMinP && fm >= fl + 2 * fs )
+			value = 1;
+			low = zero;
+			// Every magnitude keeps a probability of at least 1, with room left for 16 of them.
+			width = ((32768 - 32 - zero) * (16384 - decay) >> 15) + 1;
+			while ( width > 1 && f >= low + 2 * width )
 			{
-				fs *= 2;
-				fl += fs;
-				fs = ((fs - 2 * LaplaceMinP) * decay) >> 15;
-				fs += LaplaceMinP;
-				val++;
+				width *= 2;
+				low += width;
+				width = ((width - 2) * decay >> 15) + 1;
+				value++;
 			}
 
-			if ( fs <= LaplaceMinP )
+			if ( width <= 1 )
 			{
-				var di = (fm - fl) >> (LaplaceLogMinP + 1);
-				val += di;
-				fl += 2 * di * LaplaceMinP;
+				var steps = (f - low) >> 1;
+				value += steps;
+				low += 2 * steps;
 			}
 
-			if ( fm < fl + fs )
-				val = -val;
+			if ( f < low + width )
+				value = -value;
 			else
-				fl += fs;
+				low += width;
 		}
 
-		Update( (uint)fl, (uint)Math.Min( fl + fs, 32768 ), 32768 );
-		return val;
+		Update( (uint)low, (uint)Math.Min( low + width, 32768 ), 32768 );
+		return value;
 	}
 }

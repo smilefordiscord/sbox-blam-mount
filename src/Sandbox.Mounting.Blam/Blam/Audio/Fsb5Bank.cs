@@ -61,8 +61,7 @@ public sealed class Fsb5Bank : IDisposable
 {
 	const int HeaderSize = 0x3C;
 	const uint CeltSync = 0xF30DC317; // 17 C3 0D F3 read as little-endian
-	const int CeltFrameSamples = 512;
-	const int CeltSampleRate = 44100;
+	const int CeltFrameSamples = CeltDecoder.FrameSize;
 
 	static readonly int[] SampleRates = [4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000];
 
@@ -212,7 +211,7 @@ public sealed class Fsb5Bank : IDisposable
 		var streamCount = (channels + 1) / 2;
 		var decoders = new CeltDecoder[streamCount];
 		for ( var i = 0; i < streamCount; i++ )
-			decoders[i] = new CeltDecoder( CeltSampleRate, CeltFrameSamples, Math.Min( 2, channels - i * 2 ) );
+			decoders[i] = new CeltDecoder( Math.Min( 2, channels - i * 2 ) );
 
 		var output = new short[sampleCount * channels];
 		var frame = new float[CeltFrameSamples * 2];
@@ -235,7 +234,7 @@ public sealed class Fsb5Bank : IDisposable
 					return output;
 
 				var decoder = decoders[stream];
-				if ( !decoder.Decode( data, offset + 8, size, frame, CeltFrameSamples ) )
+				if ( !decoder.Decode( data, offset + 8, size, frame ) )
 					System.Threading.Interlocked.Increment( ref _corruptFrames );
 
 				offset += 8 + size;

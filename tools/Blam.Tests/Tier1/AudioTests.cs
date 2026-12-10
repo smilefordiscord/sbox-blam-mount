@@ -179,13 +179,13 @@ public sealed class AudioTests
 	[InlineData( 2, 16861331149981516176UL )]
 	public void CeltDecodesPseudoRandomFramesAsPinned( int channels, ulong expected )
 	{
-		var decoder = new CeltDecoder( 44100, 512, channels );
+		var decoder = new CeltDecoder( channels );
 		var frame = new float[512 * channels];
 		var hasher = new StableHasher();
 		for ( var i = 0; i < 40; i++ )
 		{
 			var data = Pseudo.Bytes( 100 + i, 60 + i * 3 );
-			hasher.AddRaw( decoder.Decode( data, 0, data.Length, frame, 512 ) ? 1UL : 0 );
+			hasher.AddRaw( decoder.Decode( data, 0, data.Length, frame ) ? 1UL : 0 );
 			Assert.All( frame, s => Assert.True( float.IsFinite( s ) ) );
 			hasher.Add( frame );
 		}
@@ -361,15 +361,15 @@ public sealed class AudioTests
 			Assert.Equal( 1024 * 2, pcm.Length );
 
 			// The same frames through two decoders by hand, then mixed down as Fsb5Bank mixes three channels.
-			var pair = new CeltDecoder( 44100, 512, 2 );
-			var single = new CeltDecoder( 44100, 512, 1 );
+			var pair = new CeltDecoder( 2 );
+			var single = new CeltDecoder( 1 );
 			var a = new float[1024];
 			var b = new float[512];
 			var expected = new short[1024 * 3];
 			for ( var f = 0; f < 2; f++ )
 			{
-				pair.Decode( frames[f * 2], 0, 80, a, 512 );
-				single.Decode( frames[f * 2 + 1], 0, 80, b, 512 );
+				pair.Decode( frames[f * 2], 0, 80, a );
+				single.Decode( frames[f * 2 + 1], 0, 80, b );
 				for ( var i = 0; i < 512; i++ )
 				{
 					expected[(f * 512 + i) * 3] = (short)Math.Clamp( MathF.Round( a[i * 2] * 32768f ), -32768f, 32767f );
