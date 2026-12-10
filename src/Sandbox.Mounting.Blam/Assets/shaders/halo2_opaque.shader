@@ -26,7 +26,7 @@
 // and what is frozen in time; the texture scrolling and self-illumination pulses that follow time curves are
 // evaluated here every frame (AnimatedTransform, AnimatedConstant).
 //
-// Dynamic lights (s&box's point and spot lights) are added Halo's way when a game turns them on (HaloDynamicLights).
+// Dynamic lights (s&box's point and spot lights, Sandbox's flashlight among them) are added Halo's way (DynamicLights).
 //
 // Not here: change colours (objects), bloom.
 //
@@ -472,8 +472,6 @@ PS
 	// The shader's specular type for dynamic lights' highlights (0 none), level and objects alike (see DynamicLights).
 	#define g_flDynamicSpecularType H2Param( 104, float4( 0.0, 0.0, 0.0, 0.0 ) ).z
 
-	// A game turns on Halo 2's dynamic lights, s&box's point and spot lights, with this (a scene or renderer attribute).
-	float g_flHaloDynamicLights < Attribute( "HaloDynamicLights" ); Default( 0.0 ); >;
 	#define g_vFallbackAmbient H2Param( 105, float4( 0.1, 0.1, 0.1, 0.0 ) ).xyz
 	#define g_vFallbackDirect H2Param( 106, float4( 0.3, 0.3, 0.3, 0.0 ) ).xyz
 	#define g_vFallbackToDirect H2Param( 107, float4( 0.0, 0.0, 1.0, 0.0 ) ).xyz
@@ -889,7 +887,7 @@ PS
 	// Per light: N.L times the albedo by the light's colour, plus the highlight of the shader's specular type (as the object pass has it, from the true eye vector) in its specular colours by the light's colour, masked by the gloss and min( 2 N.L, 1 ), clamped and attenuated.
 	// s&box's lights stand in for Halo's: their colour is Halo's, and a cookie is the light's gel.
 	// A point light falls off as Halo's sphere lights do (HaloLightFalloff); a spot light by 1 - d^2/r^2 and its cone.
-	// Diffuse contrast and the shadows Halo casts from dynamic lights are left out.
+	// A light that casts shadows is shadowed by s&box's shadow maps in place of Halo's; diffuse contrast is left out.
 	// Halo 2's sphere light falloff, rasterizer\distance_attenuation along an axis: its texels at d / R = (i + 0.5) / 16, filtered linearly, 0 at the edge.
 	static const float LightFalloff[16] = { 1.0, 0.9765, 0.9333, 0.8706, 0.7922, 0.7059, 0.6157, 0.5255, 0.4353, 0.3529, 0.2824, 0.2157, 0.1608, 0.1098, 0.0588, 0.0 };
 
@@ -931,7 +929,11 @@ PS
 			if ( data.IsSpotLight() )
 				attenuation *= saturate( ( dot( toLightWs, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z );
 
-			float3 color = data.Color;
+			float visibility = LightShadow::Visibility( data, positionWs, normalWs, positionSs.xy, 1, true );
+			if ( visibility <= 0 )
+				continue;
+
+			float3 color = data.Color * visibility;
 			if ( data.HasLightCookie() )
 				color *= data.SampleLightCookie( data.GetCookieUV( positionWs ) ).rgb;
 
@@ -1205,11 +1207,8 @@ PS
 			color = saturate( color + SelfIllumination( uv ) );
 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		if ( g_flHaloDynamicLights > 0.5 )
-		{
-			float lightGloss = s_flGlossMode < 0.5 ? 0 : g_flObjectLit > 0.5 ? objectGloss : specularGloss;
-			color = saturate( color + DynamicLights( positionWs, i.vPositionSs, n, tangentWs, binormalWs, normalWs, albedo, lightGloss ) );
-		}
+		float lightGloss = s_flGlossMode < 0.5 ? 0 : g_flObjectLit > 0.5 ? objectGloss : specularGloss;
+		color = saturate( color + DynamicLights( positionWs, i.vPositionSs, n, tangentWs, binormalWs, normalWs, albedo, lightGloss ) );
 
 		s_vShadedAlbedo = albedo;
 		s_vShadedNormalTs = n;
