@@ -106,7 +106,7 @@ public sealed partial class SpartanView {
 			if ( !Shown ) return;
 			_viewModel.WorldScale = new Vector3( 1, k, k );
 			var arm = leftArm is { Shown: true } ? leftArm : null;
-			_pose?.Apply( _owner.Layers( _hand, _shownRounds ), arm?._pose, arm is null ? default : arm._offset - _offset );
+			_pose?.Apply( _owner.Layers( _hand, _shownRounds ), arm?._pose, arm is null ? default : arm._offset - _offset, _graph?.Clip( _animation ), _drawFrom, _frame );
 			SpreadMarkers();
 			LocalViewEffects( _hand ).Follow();
 			UpdateReveal();

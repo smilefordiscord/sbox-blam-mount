@@ -1,5 +1,6 @@
 using System;
 using Halo.Combat;
+using HaloShared;
 
 namespace Halo.Vehicles;
 
@@ -117,7 +118,7 @@ public sealed class VehicleAnimationClip {
 		foreach ( var (node, track) in Tracks ) {
 			if ( node >= locals.Length ) continue;
 			var l = locals[node];
-			var rotation = UnitAnimation.Nlerp( Rotation.Identity, track.Rotation[frame], weight );
+			var rotation = HaloRotation.Nlerp( Rotation.Identity, track.Rotation[frame], weight );
 			locals[node] = new Transform( l.Position + track.Position[frame] * weight, l.Rotation * rotation, l.Scale * (track.Scale[frame] * weight + 1 - weight) );
 		}
 	}
@@ -166,7 +167,7 @@ public sealed class VehicleAnimationClip {
 
 		foreach ( var (node, track) in Tracks ) {
 			if ( node >= locals.Length ) continue;
-			var rotation = UnitAnimation.Nlerp( UnitAnimation.Nlerp( track.Rotation[f00], track.Rotation[f10], yawFraction ), UnitAnimation.Nlerp( track.Rotation[f01], track.Rotation[f11], yawFraction ), pitchFraction );
+			var rotation = HaloRotation.Nlerp( HaloRotation.Nlerp( track.Rotation[f00], track.Rotation[f10], yawFraction ), HaloRotation.Nlerp( track.Rotation[f01], track.Rotation[f11], yawFraction ), pitchFraction );
 			var position = (track.Position[f01] * (1 - yawFraction) + track.Position[f11] * yawFraction) * pitchFraction
 				+ (track.Position[f00] * (1 - yawFraction) + track.Position[f10] * yawFraction) * (1 - pitchFraction);
 			var l = locals[node];

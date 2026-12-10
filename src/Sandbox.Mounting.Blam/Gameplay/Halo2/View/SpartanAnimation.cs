@@ -778,7 +778,7 @@ public sealed class SpartanAnimation {
 		var (rotation, position) = RowSample( track, width * r0 + column, frames );
 		if ( t >= 0.0001f && r1 - row >= 0.0001f ) {
 			var high = RowSample( track, width * r1 + column, frames );
-			rotation = Nlerp( rotation, high.Rotation, t );
+			rotation = HaloRotation.Nlerp( rotation, high.Rotation, t );
 			position = position.LerpTo( high.Position, t );
 		}
 		else if ( t >= 0.0001f ) (rotation, position) = RowSample( track, width * r1 + column, frames );
@@ -792,7 +792,7 @@ public sealed class SpartanAnimation {
 		var f0 = Math.Clamp( (int)frame, 0, frames - 1 );
 		var f1 = Math.Clamp( f0 + 1, 0, frames - 1 );
 		var t = frame - f0;
-		return (Nlerp( track.Rotation[f0], track.Rotation[f1], t ), track.Position[f0].LerpTo( track.Position[f1], t ));
+		return (HaloRotation.Nlerp( track.Rotation[f0], track.Rotation[f1], t ), track.Position[f0].LerpTo( track.Position[f1], t ));
 	}
 
 	// A base track's pose between two frames.
@@ -800,14 +800,14 @@ public sealed class SpartanAnimation {
 		var f0 = Math.Clamp( (int)frame, 0, frames - 1 );
 		var f1 = Math.Min( f0 + 1, frames - 1 );
 		var t = frame - f0;
-		return new Transform( track.Position[f0].LerpTo( track.Position[f1], t ), Nlerp( track.Rotation[f0], track.Rotation[f1], t ) );
+		return new Transform( track.Position[f0].LerpTo( track.Position[f1], t ), HaloRotation.Nlerp( track.Rotation[f0], track.Rotation[f1], t ) );
 	}
 
 	static Transform Overlay( Transform local, AnimationClip.Track track, int f0, int f1, float t, float weight ) {
 		var frames = track.Rotation.Length;
 		f0 = Math.Clamp( f0, 0, frames - 1 );
 		f1 = Math.Clamp( f1, 0, frames - 1 );
-		return ApplyOverlay( local, Nlerp( track.Rotation[f0], track.Rotation[f1], t ), track.Position[f0].LerpTo( track.Position[f1], t ), weight );
+		return ApplyOverlay( local, HaloRotation.Nlerp( track.Rotation[f0], track.Rotation[f1], t ), track.Position[f0].LerpTo( track.Position[f1], t ), weight );
 	}
 
 	// An overlay at a weight: its rotation eased toward its own sign's identity, post-multiplied, and its position added.
@@ -826,19 +826,8 @@ public sealed class SpartanAnimation {
 	}
 
 	static Transform Blend( Transform from, Transform to, float t ) =>
-		new( from.Position.LerpTo( to.Position, t ), Nlerp( from.Rotation, to.Rotation, t ), from.Scale.LerpTo( to.Scale, t ) );
+		new( from.Position.LerpTo( to.Position, t ), HaloRotation.Nlerp( from.Rotation, to.Rotation, t ), from.Scale.LerpTo( to.Scale, t ) );
 
-	// Halo 2's rotation blend: a lerp along the shorter arc, normalized.
-	static Rotation Nlerp( Rotation a, Rotation b, float t ) {
-		var u = 1 - t;
-		if ( a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ) t = -t;
-		var x = a.x * u + b.x * t;
-		var y = a.y * u + b.y * t;
-		var z = a.z * u + b.z * t;
-		var w = a.w * u + b.w * t;
-		var length = MathF.Sqrt( x * x + y * y + z * z + w * w );
-		return length > 0 ? new Rotation( x / length, y / length, z / length, w / length ) : Rotation.Identity;
-	}
 
 	// death
 

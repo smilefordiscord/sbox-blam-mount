@@ -884,7 +884,7 @@ public sealed class UnitAnimation {
 		var f01 = yawIndex + nextPitch * width;
 		var f11 = nextYaw + nextPitch * width;
 
-		var rotation = Nlerp( Nlerp( track.Rotation[f00], track.Rotation[f10], yawFraction ), Nlerp( track.Rotation[f01], track.Rotation[f11], yawFraction ), pitchFraction );
+		var rotation = HaloRotation.Nlerp( HaloRotation.Nlerp( track.Rotation[f00], track.Rotation[f10], yawFraction ), HaloRotation.Nlerp( track.Rotation[f01], track.Rotation[f11], yawFraction ), pitchFraction );
 		var position = (track.Position[f01] * (1 - yawFraction) + track.Position[f11] * yawFraction) * pitchFraction
 			+ (track.Position[f00] * (1 - yawFraction) + track.Position[f10] * yawFraction) * (1 - pitchFraction);
 
@@ -914,20 +914,9 @@ public sealed class UnitAnimation {
 
 	internal static Transform Blend( Transform from, Transform to, float t ) => new(
 		from.Position * (1 - t) + to.Position * t,
-		Nlerp( from.Rotation, to.Rotation, t ),
+		HaloRotation.Nlerp( from.Rotation, to.Rotation, t ),
 		from.Scale * (1 - t) + to.Scale * t );
 
-	// Normalized lerp along the shorter arc, as Halo blends rotations.
-	internal static Rotation Nlerp( Rotation a, Rotation b, float t ) {
-		var u = 1 - t;
-		if ( a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ) t = -t;
-		var x = a.x * u + b.x * t;
-		var y = a.y * u + b.y * t;
-		var z = a.z * u + b.z * t;
-		var w = a.w * u + b.w * t;
-		var length = MathF.Sqrt( x * x + y * y + z * z + w * w );
-		return length > 0 ? new Rotation( x / length, y / length, z / length, w / length ) : Rotation.Identity;
-	}
 
 	void Pose( float alpha ) {
 		var root = RootTransform;

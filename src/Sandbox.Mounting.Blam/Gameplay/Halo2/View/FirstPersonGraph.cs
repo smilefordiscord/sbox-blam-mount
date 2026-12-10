@@ -139,13 +139,15 @@ public sealed class FirstPersonGraph {
 
 	public BlendScreen Screen( Animation animation ) => animation is { BlendScreen: >= 0 } a && a.BlendScreen < _screens.Count ? _screens[a.BlendScreen] : null;
 
-	// A label's head animation as frames of node transforms; overlays are the only ones posed from these.
-	public AnimationClip Clip( string label, bool dual ) {
-		var head = Head( label, dual );
-		if ( head?.Resource is null ) return null;
-		if ( _clips.TryGetValue( head.Name, out var cached ) ) return cached;
-		var clip = AnimationClip.Load( head.Resource );
-		_clips[head.Name] = clip;
+	// A label's head animation as frames of node transforms.
+	public AnimationClip Clip( string label, bool dual ) => Clip( Head( label, dual ) );
+
+	// An animation's frames of node transforms, or null.
+	public AnimationClip Clip( Animation animation ) {
+		if ( animation?.Resource is null ) return null;
+		if ( _clips.TryGetValue( animation.Name, out var cached ) ) return cached;
+		var clip = AnimationClip.Load( animation.Resource );
+		_clips[animation.Name] = clip;
 		return clip;
 	}
 }

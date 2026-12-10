@@ -358,7 +358,8 @@ public sealed class FirstPersonPose {
 
 	// Call after the renderer's animation updates.
 	// leftArm is the left hand's pose while dual wielding, posed first, and leftArmOffset its origin from this one's.
-	public void Apply( in FirstPersonLayers layers, FirstPersonPose leftArm, Vector3 leftArmOffset ) {
+	// state is the state animation, drawn between its frames drawFrom and drawTo.
+	public void Apply( in FirstPersonLayers layers, FirstPersonPose leftArm, Vector3 leftArmOffset, AnimationClip state = null, int drawFrom = -1, int drawTo = 0 ) {
 		if ( Failed || !_renderer.IsValid() ) return;
 
 		// Local transforms come from the animated world pose, which carries the renderer's largest scale on all axes.
@@ -388,11 +389,19 @@ public sealed class FirstPersonPose {
 		var interpolate = _interpolationCount > 0 ? MathF.Min( 1, (_interpolationIndex + fraction) / _interpolationCount ) : 1;
 		var jumped = _primed && _jumpTick == HaloTick.Count;
 		var (column, row) = PitchAndTurnCell( layers );
+		var stateFrames = HasFrames( state, drawFrom, drawTo );
+		var lastFrames = HasFrames( _lastState, _lastFrom, _lastTo );
 
 		for ( var i = 0; i < _bones.Count; i++ ) {
 			var (bone, go, parent) = _bones[i];
 			var local = (parent >= 0 ? _animatedWorld[parent] : root).ToLocal( _animatedWorld[i] );
 			var name = bone.Name;
+
+			// MCC draws a node that turns too far over a tick at the new tick's pose instead of blending it (the rocket launcher's tubes snapping back a half turn).
+			// The renderer's pose is a frame behind the sequence time, so a node that snapped on last frame's ticks comes from the clip too.
+			if ( stateFrames && state.Tracks.TryGetValue( name, out var track )
+				&& (Snaps( track, drawFrom, drawTo ) || lastFrames && _lastState.Tracks.TryGetValue( name, out var lastTrack ) && Snaps( lastTrack, _lastFrom, _lastTo )) )
+				local = ClipPose( track, drawFrom, drawTo, fraction, local.Scale );
 
 			if ( movingFrame >= 0 ) local = Overlay( local, _moving.Delta( name, (int)movingFrame, ((int)movingFrame + 1) % _moving.FrameCount, movingFrame % 1 ), fade );
 			if ( faded && _pitchAndTurn is not null && _screen is not null ) local = Overlay( local, PitchAndTurn( name, column, row ), fade );
@@ -429,6 +438,23 @@ public sealed class FirstPersonPose {
 			go.LocalTransform = local;
 		}
 		_primed = true;
+		_lastState = state;
+		_lastFrom = drawFrom;
+		_lastTo = drawTo;
+	}
+
+	AnimationClip _lastState;
+	int _lastFrom = -1;
+	int _lastTo;
+
+	static bool HasFrames( AnimationClip clip, int from, int to ) => clip is { Overlay: false, Replacement: false } && from < clip.FrameCount && to >= 0 && to < clip.FrameCount;
+
+	static bool Snaps( AnimationClip.Track track, int from, int to ) => from >= 0 && HaloRotation.SnapsBetweenTicks( track.Rotation[from], track.Rotation[to] );
+
+	// A base animation's node between two ticks' frames by MCC's rule.
+	static Transform ClipPose( AnimationClip.Track track, int from, int to, float t, Vector3 scale ) {
+		if ( from < 0 || Snaps( track, from, to ) ) return new Transform( track.Position[to], track.Rotation[to], scale );
+		return new Transform( track.Position[from].LerpTo( track.Position[to], t ), HaloRotation.Nlerp( track.Rotation[from], track.Rotation[to], t ), scale );
 	}
 
 	// A local transform reflected across the x-z plane, as Halo 2 rebuilds the left hand's gun: y negated, no mirroring scale.
