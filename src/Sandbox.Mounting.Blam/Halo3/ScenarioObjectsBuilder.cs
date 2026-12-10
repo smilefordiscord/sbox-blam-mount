@@ -85,7 +85,7 @@ static class ScenarioObjectsBuilder
 		var simulated = placement.Kind == PlacementKind.Crate && planned.Model?.PhysicsModel is { } phmo && PhysicsModelTag.For( phmo ) is { Simulated: true };
 		var world = planned.Role is null && placement.Kind == PlacementKind.Scenery;
 		if ( collide && ScenarioPlan.SolidKinds.Contains( placement.Kind ) )
-			AddCollider( go, simulated, world: world );
+			ObjectColliders.Add( go, simulated, world: world );
 
 		// Objects the variant attaches at markers (a Warthog's chaingun, a Scorpion's turret), children of the object so they share its probe.
 		var frame = new ObjectFrame( placement.Position, placement.Orientation, placement.Scale );
@@ -103,7 +103,7 @@ static class ScenarioObjectsBuilder
 				child.WorldScale = attached.Frame.Scale;
 			child.Tags.Add( "attached" );
 			if ( collide && ScenarioPlan.SolidKinds.Contains( placement.Kind ) )
-				AddCollider( child, simulated, attached: true, world: world );
+				ObjectColliders.Add( child, simulated, attached: true, world: world );
 		}
 
 		return go;
@@ -253,48 +253,6 @@ static class ScenarioObjectsBuilder
 		}
 
 		return s.ToString();
-	}
-
-	// Collision for an object whose model has physics: fixed where the level puts it (CollisionHulls.AddFixed).
-	// A crate whose physics model Halo simulates (cones, bins, boxes) falls and can be pushed, with the phmo's mass and damping the model's bodies carry; an object attached to it joins its body.
-	static void AddCollider( GameObject go, bool simulated = false, bool attached = false, bool world = false )
-	{
-		var renderer = go.GetComponent<ModelRenderer>();
-		var model = renderer?.Model;
-		if ( model?.Physics is not { Parts.Count: > 0 } )
-			return;
-
-		if ( simulated && renderer is not SkinnedModelRenderer { Sequence.Name.Length: > 0 } )
-		{
-			AddPhysics( go, renderer, model, attached );
-			return;
-		}
-
-		CollisionHulls.AddFixed( go, renderer, model, world );
-	}
-
-	// As s&box's Prop: one body is a collider with a rigidbody, several (jointed as in their default pose) a ModelPhysics.
-	static void AddPhysics( GameObject go, ModelRenderer renderer, Model model, bool attached )
-	{
-		if ( model.Physics.Parts.Count > 1 && !attached && renderer is SkinnedModelRenderer skinned )
-		{
-			var physics = go.AddComponent<ModelPhysics>();
-			physics.Model = model;
-			physics.Renderer = skinned;
-			return;
-		}
-
-		var collider = go.AddComponent<ModelCollider>();
-		collider.Model = model;
-		collider.Static = false;
-		if ( attached )
-			return;
-
-		var part = model.Physics.Parts[0];
-		var body = go.AddComponent<Rigidbody>();
-		body.MassOverride = model.Physics.Parts.Sum( p => p.Mass );
-		body.LinearDamping = part.LinearDamping;
-		body.AngularDamping = part.AngularDamping;
 	}
 
 	// The sky: a scenery object (scen → hlmt → mode) whose model is the world around the level in world units, at the origin (Blackout's ice floes 50-900 world units out, domes ~9,000).
