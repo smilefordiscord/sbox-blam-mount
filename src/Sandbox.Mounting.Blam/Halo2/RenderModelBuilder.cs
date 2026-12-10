@@ -94,6 +94,206 @@ static class RenderModelBuilder
 	/// <summary>LOD switch distance no view reaches.</summary>
 	public const float NeverSwitchDistance = 1e7f;
 
+	// Precomputed geometry, skeleton, animations, markers, variant colours and collision ready to commit on the main thread.
+	public sealed class Prepared
+	{
+		public string Name;
+		public string MaterialBase;
+		public RenderModelTag Model;
+		public ModelLighting Lighting;
+		public bool VariantColors;
+		public bool Camouflaged;
+		public bool Skinned;
+		public bool Grouped;
+		public IReadOnlyList<string> Functions;
+		public List<PreparedChoice> Choices;
+		public List<Vector3> CollisionVertices;
+		public List<int> CollisionIndices;
+		public PreparedVariantColors Variants;
+		public string[] Bones;
+		public Transform[] Pose;
+		public List<Halo2ModelAnimations.PreparedAnimation> Animations;
+		public List<PreparedMarker> Markers;
+		public PhysicsModelPlan Physics;
+		public PhysicsModelBodies.PreparedTraceMesh PhysicsTrace;
+		public PreparedCollisionHulls CollisionHulls;
+		public bool FallbackCollisionMesh;
+		public List<Vector3[]> MeshHulls;
+		public float Scale;
+	}
+
+	// One region choice's decoded parts ready to turn into meshes on the main thread.
+	public sealed record PreparedChoice( RenderModelTag Model, RegionChoices Group, int Choice, string ChoiceName, List<PreparedPart> Parts );
+	public sealed record PreparedPart( int MaterialIndex, List<Halo2SkinnedVertex> Vertices, List<Halo2ModelVertex> Unskinned, List<int> Indices, BBox Bounds );
+	public readonly record struct PreparedMarker( string Name, Vector3 Position, Rotation Rotation, string Bone );
+	public sealed record PreparedVariantColors( HashSet<int> TintedIndices, System.Numerics.Vector3?[] DefaultColors, List<(string Name, string Key, System.Numerics.Vector3?[] Colors)> Variants );
+	public sealed record PreparedBspCollision( List<Vector3[]> Hulls, Vector3[] Vertices, uint[] Indices, string[] TriangleMaterials );
+	public sealed record PreparedCollisionHulls( string MainMaterial, bool HasMaterials, List<PreparedBspCollision> Bsps );
+
+	// Decodes a Halo 2 render model, its animations, markers, variant colours and collision into plain data off the main thread.
+	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, ModelLighting lighting, bool collision = true,
+		SectionLighting baked = null, string materialBase = null, (int Region, int Material)? layer = null,
+		bool variantColors = false, bool camouflaged = false, PhysicsModelPlan physics = null, bool meshHulls = false )
+	{
+		var skinned = HasSkeleton( model ) || Halo2ModelAnimations.NeedsSkeleton( model, hlmt );
+		var groups = BodyGroups( model, hlmt ).ToDictionary( g => g.Region );
+		var defaults = hlmt is null ? null : ModelPermutations.Likeliest( model, ModelPermutations.DefaultVariant( hlmt ) );
+		var collisionVertices = new List<Vector3>();
+		var collisionIndices = new List<int>();
+		materialBase ??= System.IO.Path.ChangeExtension( name, null );
+		var functions = lighting == ModelLighting.Object ? ShaderFunctions.Slots( model.Materials ) : null;
+		var choicesList = new List<PreparedChoice>();
+		var hasAnyPart = false;
+
+		for ( var r = 0; r < model.Regions.Count; r++ )
+		{
+			if ( layer is { } only && only.Region != r )
+				continue;
+
+			var region = model.Regions[r];
+			groups.TryGetValue( r, out var group );
+
+			// Regions without a choice show the default variant's permutation (the first, or none).
+			var shown = defaults?[r] ?? 0;
+			var choices = group?.Permutations ?? (shown >= 0 && shown < region.Permutations.Count ? [shown] : []);
+			ModelParts.PrepareRegion( choicesList, model, region, choices, group, skinned,
+				( permutation, section ) => ReadVertices( section, model, scale, permutation.HighestSection, permutation.HighestLevel,
+					baked?.Invoke( permutation.HighestSection, section.VertexCount ) ?? default ),
+				layer?.Material,
+				( choice, vertices, indices ) =>
+				{
+					hasAnyPart = true;
+					if ( choice == 0 && collision )
+					{
+						var collisionBase = collisionVertices.Count;
+						collisionVertices.AddRange( vertices.Select( v => v.Position ) );
+						collisionIndices.AddRange( indices.Select( i => collisionBase + i ) );
+					}
+				} );
+		}
+
+		if ( !hasAnyPart && collisionIndices.Count == 0 )
+			return null;
+
+		var variants = variantColors && hlmt is not null ? PrepareVariantColors( model, hlmt ) : null;
+		var pose = DefaultPose( model, scale );
+		string[] bones = null;
+		List<Halo2ModelAnimations.PreparedAnimation> animations = null;
+		if ( skinned )
+		{
+			bones = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
+			animations = Halo2ModelAnimations.Prepare( model, hlmt, scale );
+		}
+
+		var markers = PrepareMarkers( model, bones, pose, scale );
+
+		PhysicsModelBodies.PreparedTraceMesh physicsTrace = null;
+		PreparedCollisionHulls collisionHulls = null;
+		var fallbackCollisionMesh = false;
+		List<Vector3[]> preparedMeshHulls = null;
+		if ( physics is not null )
+		{
+			if ( CollisionModelTag.IsCollisionModel( hlmt.CollisionModel ) )
+				physicsTrace = PhysicsModelBodies.PrepareTraceMesh( new CollisionModelTag( hlmt.CollisionModel ), model, pose, scale );
+		}
+		else if ( collisionIndices.Count > 0 )
+		{
+			if ( CollisionModelTag.IsCollisionModel( hlmt?.CollisionModel ) )
+				collisionHulls = PrepareCollisionHulls( new CollisionModelTag( hlmt.CollisionModel ), model, pose, scale );
+
+			if ( collisionHulls is null && hlmt?.CollisionModel is { Address: not 0 } )
+				fallbackCollisionMesh = true;
+			else if ( collisionHulls is null && meshHulls )
+				preparedMeshHulls = PrepareMeshHulls( model, defaults, scale );
+		}
+
+		return new Prepared
+		{
+			Name = name,
+			MaterialBase = materialBase,
+			Model = model,
+			Lighting = lighting,
+			VariantColors = variantColors,
+			Camouflaged = camouflaged,
+			Skinned = skinned,
+			Grouped = groups.Count > 0,
+			Functions = functions,
+			Choices = choicesList,
+			CollisionVertices = collisionVertices,
+			CollisionIndices = collisionIndices,
+			Variants = variants,
+			Bones = bones,
+			Pose = pose,
+			Animations = animations,
+			Markers = markers,
+			Physics = physics,
+			PhysicsTrace = physicsTrace,
+			CollisionHulls = collisionHulls,
+			FallbackCollisionMesh = fallbackCollisionMesh,
+			MeshHulls = preparedMeshHulls,
+			Scale = scale,
+		};
+	}
+
+	// Creates materials, meshes, physics bodies and the final s&box Model on the main thread from prepared data.
+	public static Model BuildPrepared( Prepared prepared, Dictionary<int, Material> materials = null )
+	{
+		var builder = Model.Builder.WithName( prepared.Name );
+		materials ??= new Dictionary<int, Material>();
+		var allVertices = new List<Halo2SkinnedVertex>();
+		var parts = new ModelParts( builder, prepared.MaterialBase, prepared.Lighting, prepared.VariantColors, prepared.Camouflaged, prepared.Grouped )
+		{
+			Functions = prepared.Functions,
+		};
+
+		foreach ( var choice in prepared.Choices )
+		{
+			parts.AddPreparedChoice( materials, choice, prepared.Skinned,
+				( index, vertices, drawn ) =>
+				{
+					if ( index == 0 && prepared.Skinned && drawn )
+						allVertices.AddRange( vertices );
+				} );
+		}
+
+		if ( parts.Count == 0 && prepared.CollisionIndices.Count == 0 )
+			return null;
+
+		if ( prepared.Grouped )
+		{
+			for ( var lod = 1; lod < 8; lod++ )
+				builder.WithLodDistance( lod, NeverSwitchDistance );
+		}
+
+		if ( prepared.Variants is not null )
+			ApplyVariantColors( builder, prepared.Model, prepared.Variants, materials, parts.Used, prepared.MaterialBase, prepared.Lighting, prepared.Camouflaged, parts.Functions );
+
+		if ( prepared.Skinned )
+		{
+			AddBones( builder, prepared.Model.Nodes, prepared.Bones, prepared.Pose, allVertices );
+			Halo2ModelAnimations.Apply( builder, prepared.Animations );
+		}
+
+		ApplyMarkers( builder, prepared.Markers );
+
+		if ( prepared.Physics is not null )
+		{
+			PhysicsModelBodies.AddPrepared( builder, prepared.Physics, prepared.Bones, prepared.Scale, prepared.PhysicsTrace );
+		}
+		else if ( prepared.CollisionIndices.Count > 0 )
+		{
+			if ( prepared.CollisionHulls is not null )
+				ApplyCollisionHulls( builder, prepared.CollisionHulls );
+			else if ( prepared.FallbackCollisionMesh )
+				builder.AddCollisionMesh( prepared.CollisionVertices, prepared.CollisionIndices );
+			else if ( prepared.MeshHulls is not null )
+				ApplyMeshHulls( builder, prepared.MeshHulls );
+			builder.AddTraceMesh( prepared.CollisionVertices, prepared.CollisionIndices );
+		}
+
+		return builder.Create();
+	}
+
 	/// <param name="name">The model's resource name; materials are named below it.</param>
 	/// <param name="hlmt">The model tag the render model came from, for its variants and collision model; null for a bare render model (the sky).</param>
 	/// <param name="scale">s&amp;box units per world unit.</param>
@@ -108,100 +308,17 @@ static class RenderModelBuilder
 	/// <param name="physics">Halo's physics for the model (<see cref="PhysicsModelBodies"/>) in place of the drawn geometry's collision.</param>
 	public static Model Build( string name, RenderModelTag model, ModelTag hlmt, float scale, ModelLighting lighting, bool collision = true,
 		SectionLighting baked = null, Dictionary<int, Material> materials = null, string materialBase = null, (int Region, int Material)? layer = null,
-		bool variantColors = false, bool camouflaged = false, PhysicsModelPlan physics = null, bool meshHulls = false )
-	{
-		var builder = Model.Builder.WithName( name );
-		var skinned = HasSkeleton( model ) || Halo2ModelAnimations.NeedsSkeleton( model, hlmt );
-		var groups = BodyGroups( model, hlmt ).ToDictionary( g => g.Region );
-		var defaults = hlmt is null ? null : ModelPermutations.Likeliest( model, ModelPermutations.DefaultVariant( hlmt ) );
-		materials ??= new Dictionary<int, Material>();
-		var allVertices = new List<Halo2SkinnedVertex>();
-		var collisionVertices = new List<Vector3>();
-		var collisionIndices = new List<int>();
-		materialBase ??= System.IO.Path.ChangeExtension( name, null );
-		var parts = new ModelParts( builder, materialBase, lighting, variantColors, camouflaged, groups.Count > 0 )
-		{
-			Functions = lighting == ModelLighting.Object ? ShaderFunctions.Slots( model.Materials ) : null,
-		};
+		bool variantColors = false, bool camouflaged = false, PhysicsModelPlan physics = null, bool meshHulls = false ) =>
+		Prepare( name, model, hlmt, scale, lighting, collision, baked, materialBase, layer, variantColors, camouflaged, physics, meshHulls ) is { } prepared
+			? BuildPrepared( prepared, materials )
+			: null;
 
-		for ( var r = 0; r < model.Regions.Count; r++ )
-		{
-			if ( layer is { } only && only.Region != r )
-				continue;
-
-			var region = model.Regions[r];
-			groups.TryGetValue( r, out var group );
-
-			// Regions without a choice show the default variant's permutation (the first, or none).
-			var shown = defaults?[r] ?? 0;
-			var choices = group?.Permutations ?? (shown >= 0 && shown < region.Permutations.Count ? [shown] : []);
-			parts.AddRegion( model, materials, region, choices, group, skinned,
-				( permutation, section ) => ReadVertices( section, model, scale, permutation.HighestSection, permutation.HighestLevel,
-					baked?.Invoke( permutation.HighestSection, section.VertexCount ) ?? default ),
-				layer?.Material,
-				( choice, vertices, indices, drawn ) =>
-				{
-					if ( choice != 0 )
-						return;
-
-					if ( collision )
-					{
-						var collisionBase = collisionVertices.Count;
-						collisionVertices.AddRange( vertices.Select( v => v.Position ) );
-						collisionIndices.AddRange( indices.Select( i => collisionBase + i ) );
-					}
-
-					if ( skinned && drawn )
-						allVertices.AddRange( vertices );
-				} );
-		}
-
-		if ( parts.Count == 0 && collisionIndices.Count == 0 )
-			return null;
-
-		if ( groups.Count > 0 )
-		{
-			for ( var lod = 1; lod < 8; lod++ )
-				builder.WithLodDistance( lod, NeverSwitchDistance );
-		}
-
-		if ( variantColors && hlmt is not null )
-			AddVariantColors( builder, model, hlmt, materials, parts.Used, materialBase, lighting, camouflaged, parts.Functions );
-
-		string[] bones = null;
-		Transform[] pose = DefaultPose( model, scale );
-		if ( skinned )
-		{
-			bones = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
-			AddBones( builder, model.Nodes, bones, pose, allVertices );
-			Halo2ModelAnimations.Add( builder, model, hlmt, scale );
-		}
-
-		AddMarkers( builder, model, bones, pose, scale );
-
-		if ( physics is not null )
-		{
-			PhysicsModelBodies.Add( builder, physics, hlmt, model, bones, pose, scale );
-		}
-		else if ( collisionIndices.Count > 0 )
-		{
-			var hulls = CollisionModelTag.IsCollisionModel( hlmt?.CollisionModel ) && AddCollisionHulls( builder, new CollisionModelTag( hlmt.CollisionModel ), model, pose, scale );
-			if ( !hulls && hlmt?.CollisionModel is { Address: not 0 } )
-				builder.AddCollisionMesh( collisionVertices, collisionIndices );
-			else if ( !hulls && meshHulls )
-				AddMeshHulls( builder, model, defaults, scale );
-			builder.AddTraceMesh( collisionVertices, collisionIndices );
-		}
-
-		return builder.Create();
-	}
-
-	// Halo's collision model as one body in model space, each region's first permutation's BSPs as hulls (CollisionHulls) where the render model's node of the same name is in its default pose, so the object can move as a prop.
-	static bool AddCollisionHulls( ModelBuilder builder, CollisionModelTag collision, RenderModelTag model, Transform[] pose, float scale )
+	// Decodes collision BSP convex pieces and fallback meshes into plain arrays off the main thread.
+	static PreparedCollisionHulls PrepareCollisionHulls( CollisionModelTag collision, RenderModelTag model, Transform[] pose, float scale )
 	{
 		var bsps = collision.Regions.Select( r => r.Permutations.FirstOrDefault() ).Where( p => p is not null ).SelectMany( p => p.Bsps ).Where( b => b.Bsp.Surfaces.Count > 0 ).ToList();
 		if ( bsps.Count == 0 )
-			return false;
+			return null;
 
 		var materials = collision.ReadMaterials();
 		string MaterialOf( CollisionSurface surface ) => surface.Material >= 0 && surface.Material < materials.Count ? materials[surface.Material] : "";
@@ -216,7 +333,47 @@ static class RenderModelBuilder
 			}
 		}
 
-		var surfaceProperty = ThreadSafe.IsMainThread && counts.Count > 0 ? Halo2Surfaces.Get( counts.MaxBy( c => c.Value ).Key ) : null;
+		var mainMaterial = counts.Count > 0 ? counts.MaxBy( c => c.Value ).Key : null;
+		var preparedBsps = new List<PreparedBspCollision>( bsps.Count );
+		foreach ( var (node, bsp) in bsps )
+		{
+			var name = node >= 0 && node < collision.Nodes.Count ? collision.Nodes[node] : null;
+			var renderNode = model.Nodes.FirstOrDefault( n => string.Equals( n.Name, name, StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
+			var nodePose = renderNode >= 0 && renderNode < pose.Length ? pose[renderNode]
+				: collision.Nodes.Count == 1 && pose.Length == 1 ? pose[0] : Transform.Zero;
+			Vector3 ToBody( System.Numerics.Vector3 p ) => nodePose.PointToWorld( (Vector3)p * scale );
+
+			var pieces = bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges );
+			if ( pieces.Count > 0 && pieces.Count <= Halo1.ModelCollision.MaximumHulls )
+			{
+				var hulls = pieces.Where( p => p.Length >= 4 ).Select( p => p.Select( ToBody ).ToArray() ).ToList();
+				preparedBsps.Add( new PreparedBspCollision( hulls, null, null, null ) );
+				continue;
+			}
+
+			var indices = new List<uint>();
+			var triangleMaterials = new List<string>();
+			foreach ( var surface in bsp.Surfaces )
+			{
+				var material = MaterialOf( surface );
+				for ( var i = 1; i + 1 < surface.Corners.Length; i++ )
+				{
+					indices.AddRange( [(uint)surface.Corners[0], (uint)surface.Corners[i], (uint)surface.Corners[i + 1]] );
+					if ( counts.Count > 0 )
+						triangleMaterials.Add( material );
+				}
+			}
+
+			preparedBsps.Add( new PreparedBspCollision( null, bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleMaterials.ToArray() ) );
+		}
+
+		return new PreparedCollisionHulls( mainMaterial, counts.Count > 0, preparedBsps );
+	}
+
+	// Commits prepared collision hulls and fallback meshes with resolved Halo 2 surfaces on the main thread.
+	static void ApplyCollisionHulls( ModelBuilder builder, PreparedCollisionHulls prepared )
+	{
+		var surfaceProperty = ThreadSafe.IsMainThread && prepared.HasMaterials ? Halo2Surfaces.Get( prepared.MainMaterial ) : null;
 		var body = builder.AddBody( surface: surfaceProperty );
 		var slots = new Dictionary<string, byte>( StringComparer.OrdinalIgnoreCase );
 		byte Slot( string material )
@@ -229,39 +386,24 @@ static class RenderModelBuilder
 			return slot;
 		}
 
-		foreach ( var (node, bsp) in bsps )
+		foreach ( var bsp in prepared.Bsps )
 		{
-			var name = node >= 0 && node < collision.Nodes.Count ? collision.Nodes[node] : null;
-			var renderNode = model.Nodes.FirstOrDefault( n => string.Equals( n.Name, name, StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
-			var nodePose = renderNode >= 0 && renderNode < pose.Length ? pose[renderNode]
-				: collision.Nodes.Count == 1 && pose.Length == 1 ? pose[0] : Transform.Zero;
-			Vector3 ToBody( System.Numerics.Vector3 p ) => nodePose.PointToWorld( (Vector3)p * scale );
-			CollisionHulls.Add( body, bsp.ConvexPieces( CollisionHulls.MaximumHalfEdges ), ToBody, () =>
+			if ( bsp.Hulls is not null )
 			{
-				var indices = new List<uint>();
-				var triangleSurfaces = new List<byte>();
-				foreach ( var surface in bsp.Surfaces )
-				{
-					var material = MaterialOf( surface );
-					for ( var i = 1; i + 1 < surface.Corners.Length; i++ )
-					{
-						indices.AddRange( [(uint)surface.Corners[0], (uint)surface.Corners[i], (uint)surface.Corners[i + 1]] );
-						if ( counts.Count > 0 )
-							triangleSurfaces.Add( Slot( material ) );
-					}
-				}
-				return (bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
-			} );
-		}
+				foreach ( var hull in bsp.Hulls )
+					body.AddHull( hull );
+				continue;
+			}
 
-		return true;
+			if ( bsp.Vertices.Length >= 3 && bsp.Indices.Length >= 3 )
+				body.AddMesh( bsp.Vertices, bsp.Indices, bsp.TriangleMaterials.Select( Slot ).ToArray() );
+		}
 	}
 
-	// Fallback convex hulls from each drawn part of the default permutation, for weapons whose hlmt carries neither phmo nor coll (energy sword, brute plasma rifle).
-	static void AddMeshHulls( ModelBuilder builder, RenderModelTag model, int[] defaults, float scale )
+	// Collects fallback hull point clouds from each drawn default permutation part off the main thread.
+	static List<Vector3[]> PrepareMeshHulls( RenderModelTag model, int[] defaults, float scale )
 	{
-		var simplify = new PhysicsBodyBuilder.HullSimplify { Method = PhysicsBodyBuilder.SimplifyMethod.QEM, MaxVerts = 32, MaxEdges = 96 };
-		PhysicsBodyBuilder body = null;
+		var hulls = new List<Vector3[]>();
 		for ( var r = 0; r < model.Regions.Count; r++ )
 		{
 			var region = model.Regions[r];
@@ -293,10 +435,19 @@ static class RenderModelBuilder
 				if ( size.x < 0.05f || size.y < 0.05f || size.z < 0.05f )
 					continue;
 
-				body ??= builder.AddBody();
-				body.AddHull( points, simplify: simplify );
+				hulls.Add( points );
 			}
 		}
+
+		return hulls.Count > 0 ? hulls : null;
+	}
+
+	static void ApplyMeshHulls( ModelBuilder builder, List<Vector3[]> hulls )
+	{
+		var simplify = new PhysicsBodyBuilder.HullSimplify { Method = PhysicsBodyBuilder.SimplifyMethod.QEM, MaxVerts = 32, MaxEdges = 96 };
+		var body = builder.AddBody();
+		foreach ( var points in hulls )
+			body.AddHull( points, simplify: simplify );
 	}
 
 	/// <summary>
@@ -316,6 +467,79 @@ static class RenderModelBuilder
 		}
 	}
 
+	// Reads variant change colour tables and tinted shader indices off the main thread.
+	public static PreparedVariantColors PrepareVariantColors( RenderModelTag model, ModelTag hlmt )
+	{
+		var owner = ModelPermutations.ModelOwner( hlmt.Tag );
+		if ( owner is null || owner.ChangeColors.Count == 0 || hlmt.Variants.Count == 0 )
+			return null;
+
+		var tintedIndices = new HashSet<int>();
+		for ( var i = 0; i < model.Materials.Count; i++ )
+		{
+			if ( model.Materials[i] is { Address: not 0 } shader && shader.Class == ShaderTag.Class
+				&& (OpaqueMaterial.UsesChangeColors( new ShaderTag( shader ) ) || TransparentMaterial.UsesChangeColors( new ShaderTag( shader ) )) )
+				tintedIndices.Add( i );
+		}
+
+		if ( tintedIndices.Count == 0 )
+			return null;
+
+		var defaultColors = owner.InitialChangeColors( ModelPermutations.DefaultVariant( hlmt )?.Name, System.Numerics.Vector3.Zero );
+		var variants = new List<(string Name, string Key, System.Numerics.Vector3?[] Colors)>();
+		var names = new HashSet<string>( StringComparer.OrdinalIgnoreCase ) { "default" };
+		foreach ( var variant in hlmt.Variants )
+		{
+			if ( string.IsNullOrEmpty( variant.Name ) || !names.Add( variant.Name ) )
+				continue;
+
+			var colors = owner.InitialChangeColors( variant.Name, System.Numerics.Vector3.Zero );
+			var key = string.Join( ";", colors.Select( c => c?.ToString() ?? "-" ) );
+			variants.Add( (variant.Name, key, colors) );
+		}
+
+		return new PreparedVariantColors( tintedIndices, defaultColors, variants );
+	}
+
+	// Commits prepared variant change colours and material groups on the main thread.
+	public static void ApplyVariantColors( ModelBuilder builder, RenderModelTag model, PreparedVariantColors prepared, Dictionary<int, Material> materials, List<Material> used,
+		string materialBase, ModelLighting lighting, bool camouflaged = false, IReadOnlyList<string> functions = null )
+	{
+		var tinted = materials
+			.Where( m => m.Value is not null && used.Contains( m.Value ) && prepared.TintedIndices.Contains( m.Key ) )
+			.DistinctBy( m => m.Value )
+			.ToList();
+		if ( tinted.Count == 0 )
+			return;
+
+		foreach ( var (_, material) in tinted )
+			OpaqueMaterial.SetVariantChangeColors( material, prepared.DefaultColors, picked: false );
+
+		// Variants with the same colours share their materials.
+		var copies = new Dictionary<string, Material[]>();
+		builder.AddMaterialGroup( "default" ).AddMaterials( used.ToArray() );
+		foreach ( var (variantName, key, colors) in prepared.Variants )
+		{
+			if ( !copies.TryGetValue( key, out var group ) )
+			{
+				copies[key] = group = used.ToArray();
+				foreach ( var (index, material) in tinted )
+				{
+					var shader = model.Materials[index];
+					var copy = ModelMaterials.Create( $"{materialBase}/{Halo2Mount.ResourcePath( shader.Path )}_{variantName}.vmat", new ShaderTag( shader ), lighting, named: true, camouflaged: camouflaged,
+						functions: functions );
+					if ( copy is null )
+						continue;
+
+					OpaqueMaterial.SetVariantChangeColors( copy, colors, picked: true );
+					group[used.IndexOf( material )] = copy;
+				}
+			}
+
+			builder.AddMaterialGroup( variantName ).AddMaterials( group );
+		}
+	}
+
 	/// <summary>
 	/// The change colours of the model's variants (an elite's rank: minor blue, major red, zealot gold; Johnson's
 	/// dress uniform), for the materials whose templates use them: the default variant's in its materials, for
@@ -326,51 +550,8 @@ static class RenderModelBuilder
 	public static void AddVariantColors( ModelBuilder builder, RenderModelTag model, ModelTag hlmt, Dictionary<int, Material> materials, List<Material> used,
 		string materialBase, ModelLighting lighting, bool camouflaged = false, IReadOnlyList<string> functions = null )
 	{
-		var owner = ModelPermutations.ModelOwner( hlmt.Tag );
-		if ( owner is null || owner.ChangeColors.Count == 0 || hlmt.Variants.Count == 0 )
-			return;
-
-		var tinted = materials
-			.Where( m => m.Value is not null && used.Contains( m.Value ) && model.Materials[m.Key] is { Address: not 0 } shader
-				&& shader.Class == ShaderTag.Class && (OpaqueMaterial.UsesChangeColors( new ShaderTag( shader ) ) || TransparentMaterial.UsesChangeColors( new ShaderTag( shader ) )) )
-			.DistinctBy( m => m.Value )
-			.ToList();
-		if ( tinted.Count == 0 )
-			return;
-
-		var defaultColors = owner.InitialChangeColors( ModelPermutations.DefaultVariant( hlmt )?.Name, System.Numerics.Vector3.Zero );
-		foreach ( var (_, material) in tinted )
-			OpaqueMaterial.SetVariantChangeColors( material, defaultColors, picked: false );
-
-		// Variants with the same colours share their materials.
-		var copies = new Dictionary<string, Material[]>();
-		builder.AddMaterialGroup( "default" ).AddMaterials( used.ToArray() );
-		var names = new HashSet<string>( StringComparer.OrdinalIgnoreCase ) { "default" };
-		foreach ( var variant in hlmt.Variants )
-		{
-			if ( string.IsNullOrEmpty( variant.Name ) || !names.Add( variant.Name ) )
-				continue;
-
-			var colors = owner.InitialChangeColors( variant.Name, System.Numerics.Vector3.Zero );
-			var key = string.Join( ";", colors.Select( c => c?.ToString() ?? "-" ) );
-			if ( !copies.TryGetValue( key, out var group ) )
-			{
-				copies[key] = group = used.ToArray();
-				foreach ( var (index, material) in tinted )
-				{
-					var shader = model.Materials[index];
-					var copy = ModelMaterials.Create( $"{materialBase}/{Halo2Mount.ResourcePath( shader.Path )}_{variant.Name}.vmat", new ShaderTag( shader ), lighting, named: true, camouflaged: camouflaged,
-						functions: functions );
-					if ( copy is null )
-						continue;
-
-					OpaqueMaterial.SetVariantChangeColors( copy, colors, picked: true );
-					group[used.IndexOf( material )] = copy;
-				}
-			}
-
-			builder.AddMaterialGroup( variant.Name ).AddMaterials( group );
-		}
+		if ( PrepareVariantColors( model, hlmt ) is { } prepared )
+			ApplyVariantColors( builder, model, prepared, materials, used, materialBase, lighting, camouflaged, functions );
 	}
 
 	/// <summary>
@@ -540,17 +721,12 @@ static class RenderModelBuilder
 		}
 	}
 
-	/// <summary>
-	/// Markers as attachments, on their node's bone (or placed by the node's default pose in a model
-	/// without a skeleton). Markers sharing a name (a weapon's several muzzle flashes) are numbered from
-	/// the second on: <c>muzzle_flash</c>, <c>muzzle_flash_1</c>...
-	/// </summary>
-	// A marker named like a bone (the chief's head marker, which H2's first person camera rule measures) is <name>_marker, since an attachment can't share a bone's name.
-	// bones holds each node's bone name (null without a skeleton), taken the names in use (default: the bones'), filled as markers are added.
-	public static void AddMarkers( ModelBuilder builder, RenderModelTag model, string[] bones, Transform[] pose, float scale, HashSet<string> taken = null )
+	// Collects attachment names and transforms from a render model without touching ModelBuilder.
+	public static List<PreparedMarker> PrepareMarkers( RenderModelTag model, string[] bones, Transform[] pose, float scale, HashSet<string> taken = null )
 	{
 		taken ??= new HashSet<string>( bones ?? [], StringComparer.OrdinalIgnoreCase );
 		var counts = new Dictionary<string, int>( StringComparer.OrdinalIgnoreCase );
+		var markers = new List<PreparedMarker>();
 		foreach ( var marker in model.Markers )
 		{
 			if ( string.IsNullOrEmpty( marker.Name ) )
@@ -566,15 +742,39 @@ static class RenderModelBuilder
 			var local = new Transform( (Vector3)marker.Translation * scale, ToRotation( marker.Rotation ) );
 			if ( bones is not null )
 			{
-				builder.AddAttachment( name, local.Position, local.Rotation, bones[node] );
+				markers.Add( new PreparedMarker( name, local.Position, local.Rotation, bones[node] ) );
 			}
 			else
 			{
 				var world = pose.Length > 0 ? pose[node].ToWorld( local ) : local;
-				builder.AddAttachment( name, world.Position, world.Rotation );
+				markers.Add( new PreparedMarker( name, world.Position, world.Rotation, null ) );
 			}
 		}
+
+		return markers;
 	}
+
+	// Commits prepared markers as attachments to a ModelBuilder.
+	public static void ApplyMarkers( ModelBuilder builder, IReadOnlyList<PreparedMarker> markers )
+	{
+		foreach ( var marker in markers )
+		{
+			if ( marker.Bone is not null )
+				builder.AddAttachment( marker.Name, marker.Position, marker.Rotation, marker.Bone );
+			else
+				builder.AddAttachment( marker.Name, marker.Position, marker.Rotation );
+		}
+	}
+
+	/// <summary>
+	/// Markers as attachments, on their node's bone (or placed by the node's default pose in a model
+	/// without a skeleton). Markers sharing a name (a weapon's several muzzle flashes) are numbered from
+	/// the second on: <c>muzzle_flash</c>, <c>muzzle_flash_1</c>...
+	/// </summary>
+	// A marker named like a bone (the chief's head marker, which H2's first person camera rule measures) is <name>_marker, since an attachment can't share a bone's name.
+	// bones holds each node's bone name (null without a skeleton), taken the names in use (default: the bones'), filled as markers are added.
+	public static void AddMarkers( ModelBuilder builder, RenderModelTag model, string[] bones, Transform[] pose, float scale, HashSet<string> taken = null ) =>
+		ApplyMarkers( builder, PrepareMarkers( model, bones, pose, scale, taken ) );
 }
 
 // Render models' drawn parts as meshes of a model being built: a mesh per section and material, each material made once per shader.
@@ -593,22 +793,22 @@ sealed class ModelParts( ModelBuilder builder, string materialBase, ModelLightin
 	readonly Dictionary<(uint Model, int Index), (Material Prepass, List<Material> After)> _extraPasses = new();
 	Material _placeholder;
 
-	// A region's choices (permutation indices, -1 for none), each at its highest level of detail; group is the region's body group, or null.
-	// read gives a permutation's section's vertices, onlyMaterial keeps one material's parts.
-	// drawn sees every choice's vertices and each material's indices, and whether that material is drawn.
-	public void AddRegion( RenderModelTag model, Dictionary<int, Material> materials, RenderModelRegion region, IReadOnlyList<int> choices, RegionChoices group,
+	// Decodes a region's choices into plain vertex and index lists off the main thread.
+	public static void PrepareRegion( List<RenderModelBuilder.PreparedChoice> output, RenderModelTag model, RenderModelRegion region, IReadOnlyList<int> choices, RegionChoices group,
 		bool skinned, Func<RenderModelPermutation, GeometrySection, List<Halo2SkinnedVertex>> read, int? onlyMaterial = null,
-		Action<int, List<Halo2SkinnedVertex>, List<int>, bool> drawn = null )
+		Action<int, List<Halo2SkinnedVertex>, List<int>> decoded = null )
 	{
 		for ( var choice = 0; choice < choices.Count; choice++ )
 		{
-			var added = 0;
 			var permutation = choices[choice] >= 0 ? region.Permutations[choices[choice]] : null;
 			var choiceName = RenderModelBuilder.ChoiceName( region, choices[choice] );
 			var section = permutation is null ? null : model.GetSection( permutation.HighestSection );
+			var preparedParts = new List<RenderModelBuilder.PreparedPart>();
+
 			if ( section is not null && !section.IsEmpty )
 			{
 				var vertices = read( permutation, section );
+				List<Halo2ModelVertex> unskinned = null;
 				foreach ( var parts in section.Parts.Where( p => p.IsDrawn ).GroupBy( p => p.Material ) )
 				{
 					if ( onlyMaterial is { } only && only != parts.Key )
@@ -629,42 +829,79 @@ sealed class ModelParts( ModelBuilder builder, string materialBase, ModelLightin
 					if ( indices.Count == 0 )
 						continue;
 
-					var material = MaterialFor( model, materials, parts.Key );
-					drawn?.Invoke( choice, vertices, indices, material is not null );
-					if ( material is null )
-						continue;
+					if ( !skinned && unskinned is null )
+						unskinned = vertices.Select( RenderModelBuilder.Unskinned ).ToList();
 
-					Mesh MeshWith( Material m )
-					{
-						var mesh = new Mesh( choiceName, m );
-						if ( skinned )
-							mesh.CreateVertexBuffer( vertices.Count, vertices );
-						else
-							mesh.CreateVertexBuffer( vertices.Count, vertices.Select( RenderModelBuilder.Unskinned ).ToList() );
-
-						mesh.CreateIndexBuffer( indices.Count, indices );
-						mesh.Bounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
-						return mesh;
-					}
-
-					var (prepass, after) = ExtraPassesFor( model, parts.Key );
-					if ( prepass is not null )
-						AddMesh( MeshWith( prepass ), prepass, group, choice );
-					AddMesh( MeshWith( material ), material, group, choice );
-					foreach ( var pass in after )
-						AddMesh( MeshWith( pass ), pass, group, choice );
-					added++;
-					Count++;
+					var bounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
+					preparedParts.Add( new RenderModelBuilder.PreparedPart( parts.Key, vertices, unskinned, indices, bounds ) );
+					decoded?.Invoke( choice, vertices, indices );
 				}
 			}
 
-			// Every choice of a body group needs a mesh, or the choices after it would shift: a
-			// permutation with nothing drawable (or none) gets one degenerate triangle.
-			if ( added == 0 && group is not null )
+			output.Add( new RenderModelBuilder.PreparedChoice( model, group, choice, choiceName, preparedParts ) );
+		}
+	}
+
+	// Creates materials and meshes for one prepared region choice on the main thread.
+	public void AddPreparedChoice( Dictionary<int, Material> materials, RenderModelBuilder.PreparedChoice choice, bool skinned,
+		Action<int, List<Halo2SkinnedVertex>, bool> drawn = null )
+	{
+		var added = 0;
+		foreach ( var part in choice.Parts )
+		{
+			var material = MaterialFor( choice.Model, materials, part.MaterialIndex );
+			drawn?.Invoke( choice.Choice, part.Vertices, material is not null );
+			if ( material is null )
+				continue;
+
+			Mesh MeshWith( Material m )
 			{
-				_placeholder ??= Material.Create( $"{materialBase}/empty.vmat", OpaqueMaterial.ShaderPath, anonymous: !named );
-				AddMesh( RenderModelBuilder.EmptyMesh( choiceName, _placeholder ), _placeholder, group, choice );
+				var mesh = new Mesh( choice.ChoiceName, m );
+				if ( skinned )
+					mesh.CreateVertexBuffer( part.Vertices.Count, part.Vertices );
+				else
+					mesh.CreateVertexBuffer( part.Unskinned.Count, part.Unskinned );
+
+				mesh.CreateIndexBuffer( part.Indices.Count, part.Indices );
+				mesh.Bounds = part.Bounds;
+				return mesh;
 			}
+
+			var (prepass, after) = ExtraPassesFor( choice.Model, part.MaterialIndex );
+			if ( prepass is not null )
+				AddMesh( MeshWith( prepass ), prepass, choice.Group, choice.Choice );
+			AddMesh( MeshWith( material ), material, choice.Group, choice.Choice );
+			foreach ( var pass in after )
+				AddMesh( MeshWith( pass ), pass, choice.Group, choice.Choice );
+			added++;
+			Count++;
+		}
+
+		// Every choice of a body group needs a mesh, or the choices after it would shift: a
+		// permutation with nothing drawable (or none) gets one degenerate triangle.
+		if ( added == 0 && choice.Group is not null )
+		{
+			_placeholder ??= Material.Create( $"{materialBase}/empty.vmat", OpaqueMaterial.ShaderPath, anonymous: !named );
+			AddMesh( RenderModelBuilder.EmptyMesh( choice.ChoiceName, _placeholder ), _placeholder, choice.Group, choice.Choice );
+		}
+	}
+
+	// A region's choices (permutation indices, -1 for none), each at its highest level of detail; group is the region's body group, or null.
+	// read gives a permutation's section's vertices, onlyMaterial keeps one material's parts.
+	// drawn sees every choice's vertices and each material's indices, and whether that material is drawn.
+	public void AddRegion( RenderModelTag model, Dictionary<int, Material> materials, RenderModelRegion region, IReadOnlyList<int> choices, RegionChoices group,
+		bool skinned, Func<RenderModelPermutation, GeometrySection, List<Halo2SkinnedVertex>> read, int? onlyMaterial = null,
+		Action<int, List<Halo2SkinnedVertex>, List<int>, bool> drawn = null )
+	{
+		var prepared = new List<RenderModelBuilder.PreparedChoice>( choices.Count );
+		PrepareRegion( prepared, model, region, choices, group, skinned, read, onlyMaterial );
+		foreach ( var choice in prepared )
+		{
+			var partIndex = 0;
+			AddPreparedChoice( materials, choice, skinned, ( index, vertices, isDrawn ) =>
+			{
+				drawn?.Invoke( index, vertices, choice.Parts[partIndex++].Indices, isDrawn );
+			} );
 		}
 	}
 
@@ -726,9 +963,11 @@ sealed class ModelParts( ModelBuilder builder, string materialBase, ModelLightin
 // Physics: the model with Halo's physics (PhysicsModelBodies), <hlmt path>_physics.vmdl for crates', bipeds' and phmo weapons' models.
 sealed class RenderModelLoader( string mapPath, uint tagId, bool physics = false, bool meshHulls = false ) : Halo2Loader
 {
-	protected override bool BuildsOnMainThread => true;
+	protected override bool PreparesOffMainThread => true;
 
-	protected override object Load()
+	sealed record State( TagEntry Tag, RenderModelBuilder.Prepared Model );
+
+	protected override object Prepare()
 	{
 		var cache = Host.GetCache( mapPath );
 		var tag = cache.GetTag( tagId );
@@ -741,12 +980,27 @@ sealed class RenderModelLoader( string mapPath, uint tagId, bool physics = false
 
 		try
 		{
-			return RenderModelBuilder.Build( Path, new RenderModelTag( renderModel ), hlmt, Halo2Mount.WorldScale, ModelLighting.Object, variantColors: true,
+			var prepared = RenderModelBuilder.Prepare( Path, new RenderModelTag( renderModel ), hlmt, Halo2Mount.WorldScale, ModelLighting.Object, variantColors: true,
 				physics: physics ? PhysicsModelPlan.For( hlmt ) : null, meshHulls: meshHulls );
+			return prepared is null ? null : new State( tag, prepared );
 		}
 		catch ( Exception e )
 		{
 			Host.Logger.Warning( e, $"Couldn't build {tag}: {e.Message}" );
+			return null;
+		}
+	}
+
+	protected override object Build( object prepared )
+	{
+		var state = (State)prepared;
+		try
+		{
+			return RenderModelBuilder.BuildPrepared( state.Model );
+		}
+		catch ( Exception e )
+		{
+			Host.Logger.Warning( e, $"Couldn't build {state.Tag}: {e.Message}" );
 			return null;
 		}
 	}
