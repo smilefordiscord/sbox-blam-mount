@@ -544,13 +544,16 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	// Halo 2 plays no material effect for a hit slower than this into the surface, in world units per second.
 	const float MinimumImpactSpeed = 0.25f;
 
-	// What the response plays on the material, every machine playing its own copy, near enough to a local camera:
-	// 50 world units for an impact, 20 for the other responses.
+	// What a hit plays, every machine playing its own copy: the projectile's own impact effect, whatever the response or
+	// material and wherever the camera is (the rocket's whole explosion), then what the response plays on the material,
+	// near enough to a local camera: 50 world units for an impact, 20 for the other responses.
 	// The material's effect and secondary effect play as the mount's roles, with its sound and secondary sound.
 	// With its sweetener on, the hit material's small sweetener sound plays too.
 	void ImpactEffect( Projectile p, Vector3 point, Vector3 normal, int material, string response ) {
 		if ( p.Launch.Hidden ) return;
 		if ( -Vector3.Dot( ToWu( p.Velocity ), normal ) <= MinimumImpactSpeed ) return;
+		if ( p.Tag.ImpactEffect is not null ) HaloEffects.Play( HaloEffects.Role( p.Launch.Projectile, "impact" ), point, normal, p.Velocity );
+
 		var index = ResponseIndex( response );
 		if ( !CameraWithin( point, index == 0 ? 50 : 20 ) ) return;
 

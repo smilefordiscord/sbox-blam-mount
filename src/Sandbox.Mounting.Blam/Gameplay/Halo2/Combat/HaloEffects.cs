@@ -93,6 +93,7 @@ public static class HaloEffects {
 				case "detonation_airborne": return projectile.DetonationEffectAirborne;
 				case "detonation_ground": return projectile.DetonationEffectGround;
 				case "super_detonation": return projectile.SuperDetonation;
+				case "impact": return projectile.ImpactEffect;
 			}
 			var secondary = role.EndsWith( "_secondary" );
 			if ( secondary ) role = role[..^"_secondary".Length];

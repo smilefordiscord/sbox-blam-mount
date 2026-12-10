@@ -155,6 +155,8 @@ public sealed class ProjectileTag {
 	// Below the detonation, the ground within this picks the ground effect over the airborne one.
 	public float MaterialEffectRadius { get; set; }
 	public string FlybySound { get; set; }
+	// Played at every hit with the material's effects; the rocket's explosion is its impact effect.
+	public string ImpactEffect { get; set; }
 	// Played at every detonation, along with the detonation effect.
 	public string DetonationSound { get; set; }
 	public string ImpactDamage { get; set; }
