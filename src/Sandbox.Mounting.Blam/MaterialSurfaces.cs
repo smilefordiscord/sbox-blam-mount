@@ -7,6 +7,9 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 
 	public string ResourceName( string material ) => $"{prefix}_{material}";
 
+	// The player's footstep sounds on each material, which the game sets while mounting.
+	public SurfaceFootsteps Footsteps { get; } = new();
+
 	public string ResourcePath( string material ) => $"surfaces/{ResourceName( material )}.surface";
 
 	public void Add( MountContext context, string material ) => context.Add( ResourceType.GameResource, ResourcePath( material ), new SurfaceLoader( this, material ) );
@@ -41,7 +44,7 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 		protected override object Load()
 		{
 			var kind = surfaces.KindOf( material );
-			return new Surface
+			var surface = new Surface
 			{
 				Description = $"{surfaces.Game} material \"{material}\"",
 				Friction = kind.Friction,
@@ -50,6 +53,9 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 				AudioSurface = kind.Audio,
 				Tags = $"{surfaces.Prefix} {kind.Name}",
 			};
+
+			surfaces.Footsteps.Fill( surface, material );
+			return surface;
 		}
 	}
 

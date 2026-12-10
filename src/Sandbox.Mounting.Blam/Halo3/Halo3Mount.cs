@@ -27,6 +27,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 
 		// Every map holds all its own tags; the first map with a tag provides it.
 		var registered = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		Halo3Surfaces.Clear();
 		var models = new Halo3Models();
 		var animationData = new Halo3AnimationData();
 		var tagData = new TagDataResources();

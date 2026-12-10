@@ -48,6 +48,22 @@ static class Halo3Surfaces
 	public static List<string> MaterialNames( CacheFile cache ) =>
 		cache.Globals?.Data.Block( 0x464, 0x170 ).Select( m => m.StringId( 0 ) ).ToList() ?? new List<string>();
 
+	// Each global material's parent by name.
+	static Dictionary<string, string> MaterialParents( CacheFile cache )
+	{
+		var parents = new Dictionary<string, string>( StringComparer.Ordinal );
+		foreach ( var material in cache.Globals?.Data.Block( 0x464, 0x170 ) ?? [] )
+		{
+			if ( material.StringId( 0 ) is { Length: > 0 } name )
+				parents.TryAdd( name, material.StringId( 4 ) );
+		}
+
+		return parents;
+	}
+
+	// Forgets the last mount's footsteps; the first map with a player's footsteps sets them again.
+	public static void Clear() => Surfaces.Footsteps.Clear();
+
 	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
 		foreach ( var material in MaterialNames( cache ) )
@@ -55,6 +71,9 @@ static class Halo3Surfaces
 			if ( !string.IsNullOrEmpty( material ) && registered.Add( Surfaces.ResourcePath( material ) ) )
 				Surfaces.Add( context, material );
 		}
+
+		if ( !Surfaces.Footsteps.IsSet && global::Blam.Halo3.TagData.TagExport.PlayerFootsteps( cache ) is { } footsteps )
+			Surfaces.Footsteps.Set( footsteps, MaterialParents( cache ), Halo3Sounds.EventPath );
 	}
 
 	// The surface of a global material, or null (the default surface) for none. Main thread only.

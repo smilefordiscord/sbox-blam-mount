@@ -39,6 +39,26 @@ public static class TagExport
 	// Every chud definition (weapon, unit and equipment HUDs) of the maps, the first map with a tag providing it.
 	public static byte[] Hud( IEnumerable<CacheFile> maps ) => Gather( maps, HudSections );
 
+	// The player's footstep sounds (see MaterialEffectSounds): the material effects of the first player representation's biped with some (campaign and multiplayer Chief share one), or null for none.
+	public static List<Dictionary<string, string>> PlayerFootsteps( CacheFile cache )
+	{
+		if ( cache.Globals is not { } globals )
+			return null;
+
+		var data = new CacheTagSource( cache );
+		var representations = TagLayouts.Globals.Field( "player representation" );
+		var unit = representations.Struct.Offset( "third person unit" );
+		var materialEffects = TagLayouts.ObjectDefinition.Offset( "material effects" );
+		foreach ( var representation in data.BlockElements( data.TagAddress( globals ) + (uint)representations.Offset, representations.Struct.Size ) )
+		{
+			if ( data.Reference( representation + (uint)unit ) is TagEntry { Address: not 0 } biped
+				&& data.Reference( data.TagAddress( biped ) + (uint)materialEffects ) is TagEntry { Address: not 0 } foot )
+				return MaterialEffectSounds.Read( data, foot, TagLayouts.MaterialEffects );
+		}
+
+		return null;
+	}
+
 	static byte[] Gather( IEnumerable<CacheFile> maps, (string Section, TagClass Class)[] classes )
 	{
 		var sections = new TagJsonSections();

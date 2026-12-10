@@ -92,6 +92,8 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 				RegisterOverlayMaterials( context, cache, registeredMaterials );
 				FlagCloth.Register( context, cache, registeredModels, registeredMaterials );
 				Sounds?.Register( context, cache );
+				if ( !HaloSurfaces.Footsteps.IsSet && global::Blam.Halo1.TagData.TagExport.PlayerFootsteps( cache ) is { } footsteps )
+					HaloSurfaces.Footsteps.Set( footsteps, null, tag => HaloSounds.EventPath( Ident, tag ) );
 				tagData.Collect( cache );
 				EffectPrefabs.Register( context, cache, registeredEffects );
 				RegisterSandboxWeapons( context, cache, sandboxWeapons );
