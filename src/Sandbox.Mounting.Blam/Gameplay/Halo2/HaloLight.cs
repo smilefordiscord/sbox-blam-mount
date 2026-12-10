@@ -126,8 +126,6 @@ public sealed class Halo2Light : Component {
 		var on = size > 0 && reach > 0 && color.LengthSquared > 0;
 		_light.Enabled = on;
 		if ( !on ) return;
-		// The mount's shaders divide by pi, as s&box's own do.
-		color *= MathF.PI;
 		_light.LightColor = new Color( color.x, color.y, color.z );
 		if ( _light is PointLight point ) point.Radius = HaloUnits.ToInches( reach * size );
 		else if ( _light is SpotLight spot ) spot.Radius = HaloUnits.ToInches( reach * size );

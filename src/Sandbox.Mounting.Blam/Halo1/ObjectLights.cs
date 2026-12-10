@@ -20,11 +20,6 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// </remarks>
 static class ObjectLights
 {
-	/// <summary>
-	/// s&amp;box divides diffuse light by pi and Halo didn't, as with the sun.
-	/// </summary>
-	const float Brightness = MathF.PI;
-
 	public static int Build( CacheFile cache, IEnumerable<AttachmentSite> sites )
 	{
 		var parent = new GameObject( true, "object lights" );
@@ -48,7 +43,7 @@ static class ObjectLights
 		foreach ( var planLight in planned )
 		{
 			var light = planLight.Light;
-			var color = (Vector3)planLight.Color * Brightness;
+			var color = (Vector3)planLight.Color;
 
 			var go = new GameObject( parent, true, System.IO.Path.GetFileName( planLight.Tag.Path ) );
 			go.WorldPosition = (Vector3)planLight.Position * HaloCeMount.WorldScale;

@@ -887,7 +887,7 @@ PS
 
 	// Halo 2's dynamic lights, added as its light passes add them after the self-illumination.
 	// Per light: N.L times the albedo by the light's colour, plus the highlight of the shader's specular type (as the object pass has it, from the true eye vector) in its specular colours by the light's colour, masked by the gloss and min( 2 N.L, 1 ), clamped and attenuated.
-	// s&box's lights stand in for Halo's: their colour is Halo's times pi (as the Halo CE mount has it), and a cookie is the light's gel.
+	// s&box's lights stand in for Halo's: their colour is Halo's, and a cookie is the light's gel.
 	// A point light falls off as Halo's sphere lights do (HaloLightFalloff); a spot light by 1 - d^2/r^2 and its cone.
 	// Diffuse contrast and the shadows Halo casts from dynamic lights are left out.
 	// Halo 2's sphere light falloff, rasterizer\distance_attenuation along an axis: its texels at d / R = (i + 0.5) / 16, filtered linearly, 0 at the edge.
@@ -931,7 +931,7 @@ PS
 			if ( data.IsSpotLight() )
 				attenuation *= saturate( ( dot( toLightWs, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z );
 
-			float3 color = data.Color / 3.14159265;
+			float3 color = data.Color;
 			if ( data.HasLightCookie() )
 				color *= data.SampleLightCookie( data.GetCookieUV( positionWs ) ).rgb;
 
