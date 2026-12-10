@@ -495,11 +495,13 @@ sealed partial class HaloParticleWorld
 			rgb *= effect.Color;
 
 		var attached = (p.Flags & 0x1) != 0 || (effect.FirstPerson && RidesFirstPersonWeapon( block.Particle ));
-		if ( attached )
+		var anchor = attached ? AnchorFor( effect, location ) : null;
+		if ( anchor is not null )
 		{
-			// Kept in the location's space, so it moves with it.
-			var inverse = rotation.Inverse;
-			point = inverse * (point - origin);
+			// Kept in the anchor's space, so it moves with it.
+			var frame = anchor.WorldTransform;
+			var inverse = frame.Rotation.Inverse;
+			point = frame.PointToLocal( point * Units ) / Units;
 			direction = inverse * direction;
 			velocity = inverse * velocity;
 		}
@@ -508,7 +510,23 @@ sealed partial class HaloParticleWorld
 			velocity += effect.TotalVelocity;
 		}
 
-		NewParticle( block.Particle, attached ? location : null, point, direction, velocity, radius, spin, angle, new Vector4( rgb, alpha ), group );
+		NewParticle( block.Particle, anchor, point, direction, velocity, radius, spin, angle, new Vector4( rgb, alpha ), group );
+	}
+
+	// Halo attaches a particle to its object's node, not to the effect, so it lives out its lifespan after a one-shot effect is deleted: it rides what carries the effect (the weapon's marker), or the location itself when nothing does.
+	static GameObject AnchorFor( EffectInstance effect, GameObject location )
+	{
+		var carrier = effect.Root.Parent;
+		if ( carrier is null || carrier is Sandbox.Scene )
+			return location;
+
+		for ( var go = location; go is not null; go = go.Parent )
+		{
+			if ( go == effect.Root )
+				return carrier;
+		}
+
+		return location;
 	}
 
 	// In the player's own first person view, loose particles that never touch the level (the muzzle smoke) ride the weapon as Halo 2's first person effects do, rather than hanging where the shot was fired; casings still fall into the world.
