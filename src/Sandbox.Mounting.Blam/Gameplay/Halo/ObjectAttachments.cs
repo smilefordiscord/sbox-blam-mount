@@ -336,7 +336,7 @@ public sealed class ObjectAttachments {
 	const float GelConeMargin = 5;
 
 	// Halo lights by gel times distance attenuation with no cone, and a gel can reach the side faces (flashlight: 59°).
-	// The cookie is the gel through a slightly wider cone, divided by s&box's cone falloff so the light is the gel's.
+	// The cookie is the gel through a slightly wider cone; Borealis and the mount's shaders drop the cone's falloff for a light with a cookie, so the light is the gel's.
 	// The strip holds faces +X, -X, +Y, -Y, +Z, -Z with Direct3D axes, in a light frame of x forward, y left, z up.
 	static Gel? GelCookie( string bitmap ) {
 		if ( string.IsNullOrEmpty( bitmap ) ) return null;
@@ -376,9 +376,6 @@ public sealed class ObjectAttachments {
 		var tanOuter = MathF.Tan( outer.DegreeToRadian() );
 		var cosOuter = MathF.Cos( outer.DegreeToRadian() );
 
-		// Past the lit part the dark texels aren't quite black, so the divisor is floored to avoid a bright edge ring.
-		var leastCone = Math.Max( (MathF.Cos( extent ) - cosOuter) / (1 - cosOuter), 0.01f );
-
 		var size = n * 2;
 		var data = new Half[size * size * 4];
 		for ( var row = 0; row < size; row++ ) {
@@ -386,8 +383,7 @@ public sealed class ObjectAttachments {
 				var left = ((col + 0.5f) / size * 2 - 1) * tanOuter;
 				var up = -((row + 0.5f) / size * 2 - 1) * tanOuter;
 				var cosine = 1 / MathF.Sqrt( 1 + left * left + up * up );
-				var cone = (cosine - cosOuter) / (1 - cosOuter);
-				var colour = cone > 0 ? SampleCube( strip, width, n, new Vector3( 1, left, up ) ) / Math.Max( cone, leastCone ) : Vector3.Zero;
+				var colour = cosine > cosOuter ? SampleCube( strip, width, n, new Vector3( 1, left, up ) ) : Vector3.Zero;
 
 				var i = (row * size + col) * 4;
 				data[i] = (Half)colour.x;
