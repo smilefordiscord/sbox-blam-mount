@@ -318,9 +318,6 @@ public sealed class HaloViewModel {
 		_viewModel.WorldScale = new Vector3( 1, Spread, Spread );
 		Draw();
 
-		var muzzle = _renderer.GetAttachmentObject( "primary trigger" );
-		HaloView.LocalMuzzle = show && muzzle.IsValid() ? muzzle.WorldTransform : null;
-		HaloView.LocalViewModelShown = show;
 		var outputs = _weapon.FunctionOutputs;
 		WeaponFunctions.Apply( _renderer, outputs );
 		_attachments?.Update( outputs );
@@ -328,8 +325,24 @@ public sealed class HaloViewModel {
 		if ( _pose is not null ) {
 			_pose.Apply( _sway, AmmunitionFrame, _clip, _drawFrom, _frame );
 			if ( _pose.Failed ) _pose = null;
+			else SpreadMarkers();
 		}
+
+		var muzzle = _renderer.GetAttachmentObject( "primary trigger" );
+		HaloView.LocalMuzzle = show && muzzle.IsValid() ? muzzle.WorldTransform : null;
+		HaloView.LocalViewModelShown = show;
 		Reveal();
+	}
+
+	// The GPU stretches the posed model across the camera whole, but marker objects take the spread bone by bone.
+	// So each marker goes where its point of the posed model is drawn, and what rides it (firing effects) stays on the gun.
+	void SpreadMarkers() {
+		if ( _renderer.Model is null ) return;
+		foreach ( var attachment in _renderer.Model.Attachments.All ) {
+			if ( _pose.Marker( attachment.Name ) is not { } drawn ) continue;
+			var marker = _renderer.GetAttachmentObject( attachment );
+			if ( marker.IsValid() ) marker.WorldPosition = drawn.Position;
+		}
 	}
 
 	bool _shown = true;
