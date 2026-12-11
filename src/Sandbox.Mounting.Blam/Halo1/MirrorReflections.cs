@@ -274,16 +274,27 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 		var transform = camera.WorldTransform.Mirror( plane );
 		var clip = new Plane( plane.Position + normal * ClipOffset, normal );
 
-		var rendered = camera.RenderToTexture( mirror.Texture, new ViewSetup
+		// The camera's post-process command lists (motion blur) run in RenderToTexture whatever ViewSetup says; only EnablePostProcessing keeps them out.
+		var post = camera.EnablePostProcessing;
+		camera.EnablePostProcessing = false;
+		bool rendered;
+		try
 		{
-			Transform = transform,
-			ProjectionMatrix = Matrix.CreateObliqueProjection( transform, clip, camera.ProjectionMatrix ),
-			FlipX = true,
-			ExcludeTags = new TagSet { MirrorPlanes.GlassTag },
-			EnablePostprocessing = false,
-			EnableUI = false,
-			EnableDebugOverlays = false,
-		} );
+			rendered = camera.RenderToTexture( mirror.Texture, new ViewSetup
+			{
+				Transform = transform,
+				ProjectionMatrix = Matrix.CreateObliqueProjection( transform, clip, camera.ProjectionMatrix ),
+				FlipX = true,
+				ExcludeTags = new TagSet { MirrorPlanes.GlassTag },
+				EnablePostprocessing = false,
+				EnableUI = false,
+				EnableDebugOverlays = false,
+			} );
+		}
+		finally
+		{
+			camera.EnablePostProcessing = post;
+		}
 
 		Show( mirror, rendered ? mirror.Texture : null );
 		return rendered;

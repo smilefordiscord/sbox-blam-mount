@@ -117,6 +117,7 @@ PS
 
 	#define Luma float3( 0.299, 0.587, 0.114 )
 	#include "halo/halo3_tone.hlsl"
+	#include "halo/motion_blur.hlsl"
 	static const int History = 60;
 
 	float2 TexelOf( Texture2D t )
@@ -297,126 +298,25 @@ PS
 		return max( fog + 0.5 * min( exp( -water.y * d ), 1 ) * ( c - fog ), 0 );
 	}
 
-	// Half a pixel's blur, in pixels: its motion this frame (the camera's share fading toward the crosshair), scaled to Halo's 30 fps frame and s&box's strength setting, no longer than Halo's vertical limit.
-	float2 BlurHalf( float2 pixel )
-	{
-		float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
-		float4 blur = g_tParams.Load( int3( 5, 0, 0 ) );
-		float4 taps = g_tParams.Load( int3( 6, 0, 0 ) );
-		float3 world = Depth::GetWorldPosition( pixel );
-		float2 camera = pixel - Motion::GetFromWorldPosition( world ).xy;
-		float2 object = 0;
-		if ( g_nObjectMotion != 0 )
-			object = pixel - Motion::GetFromWorldPosition( world + g_tObjectMotion.SampleLevel( g_sPoint, pixel * g_vInvViewportSize, 0 ).xyz ).xy - camera;
-		float2 ndc = float2( pixel.x * g_vInvViewportSize.x * 2 - 1, 1 - pixel.y * g_vInvViewportSize.y * 2 );
-		float2 fromCrosshair = ndc - motion.zw;
-		float fall = min( dot( fromCrosshair, fromCrosshair ) * taps.y, 1 );
-		float2 v = ( camera * fall + object ) * ( motion.x * blur.w * taps.w * 0.5 );
-		float most = blur.y * g_vViewportSize.y * 0.25 * taps.w;
-		float length2 = dot( v, v );
-		return length2 > most * most ? v * ( most * rsqrt( length2 ) ) : v;
-	}
-
-	bool BlurOn()
-	{
-		return g_tParams.Load( int3( 4, 0, 0 ) ).y > 0.5;
-	}
-
-	// The longest blur in a 16x16 tile, from every other pixel.
 	float4 MotionTile( float2 tilePixel )
 	{
-		if ( !BlurOn() )
-			return 0;
-		int2 tile = (int2)tilePixel;
-		float2 best = 0;
-		float bestLength = 0;
-		for ( int y = 0; y < 8; y++ )
-		for ( int x = 0; x < 8; x++ )
-		{
-			float2 pixel = tile * 16 + float2( x, y ) * 2 + 1;
-			if ( pixel.x >= g_vViewportSize.x || pixel.y >= g_vViewportSize.y )
-				continue;
-			float2 v = BlurHalf( pixel );
-			float l = dot( v, v );
-			if ( l > bestLength )
-			{
-				bestLength = l;
-				best = v;
-			}
-		}
-		return float4( best, 0, 0 );
+		return HaloMotionTile( tilePixel, g_tParams.Load( int3( 4, 0, 0 ) ), g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), g_sPoint );
 	}
 
-	// The longest of a tile's neighbours' blurs.
 	float4 MotionNeighbours( float2 tilePixel )
 	{
-		int2 size;
-		g_tSource.GetDimensions( size.x, size.y );
-		int2 tile = (int2)tilePixel;
-		float2 best = 0;
-		float bestLength = 0;
-		for ( int y = -1; y <= 1; y++ )
-		for ( int x = -1; x <= 1; x++ )
-		{
-			float2 v = g_tSource.Load( int3( clamp( tile + int2( x, y ), 0, size - 1 ), 0 ) ).xy;
-			float l = dot( v, v );
-			if ( l > bestLength )
-			{
-				bestLength = l;
-				best = v;
-			}
-		}
-		return float4( best, 0, 0 );
+		return HaloMotionNeighbours( g_tSource, tilePixel );
 	}
-
-	// McGuire et al.'s reconstruction filter: samples along the neighbourhood's longest blur, each counted where its own blur reaches this pixel (in front) or this pixel's reaches it (behind).
-	float3 PerPixelMotionBlur( float2 uv, float2 pixel, float3 c )
-	{
-		int2 size;
-		g_tTiles.GetDimensions( size.x, size.y );
-		float2 longest = g_tTiles.Load( int3( min( (int2)( pixel / 16 ), size - 1 ), 0 ) ).xy;
-		float longestLength = length( longest );
-		if ( longestLength < 0.5 )
-			return c;
-
-		float centreLength = max( length( BlurHalf( pixel ) ), 0.5 );
-		float centreDepth = Depth::GetLinear( pixel );
-		int count = clamp( (int)g_tParams.Load( int3( 6, 0, 0 ) ).x * 2, 8, 24 );
-		float jitter = frac( 52.9829189 * frac( dot( pixel, float2( 0.06711056, 0.00583715 ) ) ) ) - 0.5;
-
-		float weightSum = 1 / centreLength;
-		float3 sum = c * weightSum;
-		for ( int k = 0; k < count; k++ )
-		{
-			float t = ( ( k + 0.5 + jitter ) / count ) * 2 - 1;
-			float2 at = pixel + longest * t;
-			float2 atUv = uv + longest * t * g_vInvViewportSize;
-			if ( any( at < 0 ) || any( at >= g_vViewportSize ) )
-				continue;
-			float depth = Depth::GetLinear( at );
-			float sampleLength = max( length( BlurHalf( at ) ), 0.5 );
-			float distance = abs( t ) * longestLength;
-			float front = saturate( 1 - ( depth - centreDepth ) / SoftDepth );
-			float back = saturate( 1 - ( centreDepth - depth ) / SoftDepth );
-			float weight = front * saturate( 1 - distance / sampleLength ) + back * saturate( 1 - distance / centreLength )
-				+ ( 1 - smoothstep( 0.95 * sampleLength, 1.05 * sampleLength, distance ) ) * ( 1 - smoothstep( 0.95 * centreLength, 1.05 * centreLength, distance ) ) * 2;
-			sum += saturate( g_tSource.SampleLevel( g_sPoint, atUv, 0 ).rgb ) * weight;
-			weightSum += weight;
-		}
-		return sum / weightSum;
-	}
-
-	// Depths within this (s&box units) of each other are side by side, for the gather.
-	static const float SoftDepth = 4.0;
 
 	float4 MotionBlur( float2 uv, float2 pixel )
 	{
 		if ( g_flHasDistortion > 0.5 )
 			uv += g_tDistortion.SampleLevel( g_sLinear, uv, 0 ).xy;
 		float3 c = saturate( g_tSource.SampleLevel( g_sLinear, uv, 0 ).rgb );
-		if ( !BlurOn() )
+		float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
+		if ( !HaloMotionBlurOn( motion ) )
 			return float4( c, 1 );
-		return float4( PerPixelMotionBlur( uv, pixel, c ), 1 );
+		return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, uv, pixel, c, motion, g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), true ), 1 );
 	}
 
 	float4 MainPs( PixelInput i ) : SV_Target0

@@ -493,6 +493,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
 		if ( scenario.PlayerStartingLocations.Count > 0 )
 			LevelStarts.AddMapPreview( scenario.PlayerStartingLocations[0].Position, scenario.PlayerStartingLocations[0].Facing );
+		HaloMotionBlurScene.Watch();
 		yield return built + EffectShare * 2 / 3;
 
 		// Ambient sound: sound scenery loops and the BSP clusters' background sounds.

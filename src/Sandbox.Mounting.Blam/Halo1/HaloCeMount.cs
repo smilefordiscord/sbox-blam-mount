@@ -110,6 +110,7 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 
 		tagData.Register( context );
 		WeaponSkins?.RegisterList( context );
+		HaloMotionBlurScene.Watch();
 		ShowInSpawnMenus( objectModels );
 
 		IsMounted = true;

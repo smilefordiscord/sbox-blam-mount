@@ -144,6 +144,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		Halo2Fonts.Register( context, GameDirectory, fontTable );
 		tagData.Register( context, sharedPath, fontTable );
 		Halo2ParticleWorld.Watch();
+		HaloMotionBlurScene.Watch();
 
 		// Crates and bipeds spawn with Halo's physics.
 		ShowInSpawnMenus( models.Keys.Select( x => physicsModels.Contains( x ) ? PhysicsModelName( x ) : x ) );

@@ -13,9 +13,6 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	public const string MarkerTag = "halo3_screen_effects";
 	static readonly MapMarker Marker = new( MarkerTag, "halo3 screen effects: " );
 
-	// s&box's motion blur setting: 0 when the player turned it off, else the strength slider (1 is Halo's strength).
-	public static float MotionBlurScale => float.TryParse( ConsoleSystem.GetValue( "r_motionblur_scale" ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s ) ? Math.Max( s, 0 ) : 1;
-
 #if DEBUG
 	[ConVar( "halo3_shadow_debug", Help = "Draws halo3_shader's sun shadow terms instead of the scene: 1 the visibility used, 2 the raw shadow map visibility, 3 the caster volume reach, 4 the sun's share of the diffuse light." )]
 #endif
@@ -39,9 +36,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	readonly Dictionary<int, Halo3Atmosphere> _settings = new();
 
 	// rasg's motion blur (+0x88 taps, +0x8C max blur, +0x94 blur scale, +0x9C centre falloff, +0xA0 expected frame time) and the camera it last blurred from.
-	MotionBlurFrame _blur = new( false, 1, 6, new Vector2( 0.03f, 0.05f ), new Vector2( 0.05f, 0.15f ), 1.4f, Vector2.Zero );
-	float _expectedFrameTime = 0.03f;
-	Transform? _lastView;
+	MotionBlurFrame _blur = HaloMotionBlur.Default;
+	float _expectedFrameTime = HaloMotionBlur.DefaultExpectedFrameTime;
+	readonly MotionBlurTracker _motionBlur = new();
 	CameraFxTag _cameraFx;
 
 	// Each Halo 3 scene's camera fx, for what lights at its self-illumination exposure from the CPU (Halo3ParticleWorld's effect lights).
@@ -72,7 +69,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	readonly Halo3CeObjectLights _ceObjectLights = new();
 	CommandList _post;
 	readonly CameraLists _postLists = new();
-	Halo3MotionVectors _motionVectors;
+	HaloMotionVectors _motionVectors;
 	CommandList _underwater;
 	readonly CameraLists _underwaterLists = new();
 	(BloomSettings Bloom, float Stops, int Debug)? _postBuiltFor;
@@ -318,21 +315,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var eye = view.Position / Halo3Mount.WorldScale;
 		var frame = _screenEffects.Evaluate( eye, view.Rotation.Forward );
 
-		// MCC blurs unless the camera turned more than 60 degrees or moved more than 5 world units since the last frame, over the expected frame time / the last one's.
-		var strength = MotionBlurScale;
-		var on = strength > 0 && _lastView is { } last
-			&& last.Rotation.Forward.Dot( view.Rotation.Forward ) >= 0.5f && last.Rotation.Up.Dot( view.Rotation.Up ) >= 0.5f
-			&& last.Position.Distance( view.Position ) <= 5 * Halo3Mount.WorldScale;
-		_lastView = view;
-		var scale = frameTime > 1e-4f ? _expectedFrameTime / frameTime : 1;
-
 		// Under water (inside one of the structure design's water volumes), MCC fogs the frame and its LDR alpha of 1 stops the motion blur.
 		var water = _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) );
-		if ( water is not null )
-			on = false;
 		return frame with
 		{
-			Blur = _blur with { On = on, TimeScale = scale, Strength = strength },
+			Blur = _motionBlur.Step( _blur, camera, frameTime, _expectedFrameTime, suppress: water is not null ),
 			Underwater = water is not null,
 			Murkiness = water?.Murkiness ?? 0,
 			FogColor = water is null ? default : new Vector3( water.Color.X, water.Color.Y, water.Color.Z ),
@@ -364,7 +351,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			return;
 
 		_postLists.Add( _post, Stage.BeforePostProcess );
-		_motionVectors = Halo3MotionVectors.AddTo( camera );
+		_motionVectors = HaloMotionVectors.AddTo( camera );
 		SetHdr( true );
 	}
 

@@ -133,14 +133,23 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 		projection.M11 /= scopeW;
 		projection.M22 /= scopeH;
 
-		var rendered = camera.RenderToTexture( _target, new ViewSetup {
-			Transform = camera.WorldTransform,
-			ProjectionMatrix = projection,
-			ExcludeTags = ExcludeViewModels,
-			EnablePostprocessing = false,
-			EnableUI = false,
-			EnableDebugOverlays = false,
-		} );
+		// The camera's post-process command lists (motion blur, bloom, sun glare) run in RenderToTexture whatever ViewSetup says; only EnablePostProcessing keeps them out.
+		var post = camera.EnablePostProcessing;
+		camera.EnablePostProcessing = false;
+		bool rendered;
+		try {
+			rendered = camera.RenderToTexture( _target, new ViewSetup {
+				Transform = camera.WorldTransform,
+				ProjectionMatrix = projection,
+				ExcludeTags = ExcludeViewModels,
+				EnablePostprocessing = false,
+				EnableUI = false,
+				EnableDebugOverlays = false,
+			} );
+		}
+		finally {
+			camera.EnablePostProcessing = post;
+		}
 
 		for ( var i = 0; i < _renderers.Count; i++ ) {
 			var renderer = _renderers[i];

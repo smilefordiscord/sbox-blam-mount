@@ -231,6 +231,3 @@ readonly record struct PostFrame( Vector4 HueSaturation0, Vector4 HueSaturation1
 {
 	public static readonly PostFrame Neutral = new( new Vector4( 1, 0, 0, 0 ), new Vector4( 0, 1, 0, 0 ), new Vector4( 0, 0, 1, 0 ), 1, 0 );
 }
-
-// The motion blur for a frame: rasg's taps, max blur, blur scale and centre falloff, expected / last frame time, on unless the camera jumped, the crosshair in NDC, and s&box's motion blur strength.
-readonly record struct MotionBlurFrame( bool On, float TimeScale, int Taps, Vector2 Maximum, Vector2 Scale, float CentreFalloff, Vector2 Crosshair, float Strength = 1 );

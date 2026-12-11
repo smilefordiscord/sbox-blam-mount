@@ -200,6 +200,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			// The sky's and the open water's draw order, the water's reflection, the weather.
 			SceneUpkeep.Mark( MapPath );
 			SceneUpkeep.Watch();
+			HaloMotionBlurScene.Watch();
 			BuildFog( scenario );
 
 			LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
