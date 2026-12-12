@@ -154,7 +154,7 @@ static class DecalModels
 			builder.AddMesh( mesh );
 		}
 
-		return builder.Create();
+		return builder.Create().HoldMaterials( meshes.Values.Select( m => m.Material ) );
 	}
 
 	internal static DecalShaderVertex DecalVertex( System.Numerics.Vector3 position, System.Numerics.Vector2 texCoord, Vector4 color ) => new()
@@ -262,7 +262,7 @@ static class DecalModels
 			}
 
 			if ( count > 0 )
-				models.Add( builder.Create() );
+				models.Add( builder.Create().HoldMaterials( meshes.Keys ) );
 		}
 
 		return models;

@@ -446,8 +446,9 @@ sealed partial class HaloParticleWorld
 			if ( delta <= 0 )
 				continue;
 
-			// Each instance of the location makes the block's particles.
-			var group = p.CameraMode == 1 ? effect.FirstPersonGroup : effect.Group;
+			// Each instance of the location makes the block's particles. First person effects draw their first person,
+			// first-person-if-possible and marker-attached particles in the view model's overlay layer.
+			var group = effect.FirstPerson && (p.CameraMode is 1 or 3 || (p.Flags & 0x1) != 0) ? effect.FirstPersonGroup : effect.Group;
 			foreach ( var location in effect.Locations[p.Location] )
 			{
 				if ( !location.IsValid() )
@@ -494,7 +495,7 @@ sealed partial class HaloParticleWorld
 		if ( (p.Flags & 0x4) != 0 )
 			rgb *= effect.Color;
 
-		var attached = (p.Flags & 0x1) != 0 || (effect.FirstPerson && RidesFirstPersonWeapon( block.Particle ));
+		var attached = (p.Flags & 0x1) != 0;
 		var anchor = attached ? AnchorFor( effect, location ) : null;
 		if ( anchor is not null )
 		{
@@ -528,9 +529,6 @@ sealed partial class HaloParticleWorld
 
 		return location;
 	}
-
-	// In the player's own first person view, loose particles that never touch the level (the muzzle smoke) ride the weapon as Halo 2's first person effects do, rather than hanging where the shot was fired; casings still fall into the world.
-	static bool RidesFirstPersonWeapon( HaloParticleDefinition particle ) => particle.Physics is not { CollidesWithStructures: true };
 
 	// Halo's color interpolation between two colors by t: in RGB, or in HSV the short way round the hue circle (1) or the long way (3).
 	static Vector3 Interpolate( Vector3 a, Vector3 b, float t, int mode )

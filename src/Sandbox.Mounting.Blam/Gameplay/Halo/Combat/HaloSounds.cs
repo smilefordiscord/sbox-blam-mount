@@ -431,6 +431,10 @@ public static class HaloSounds {
 			tags.Add( w.PickupSound );
 			tags.Add( w.ZoomInSound );
 			tags.Add( w.ZoomOutSound );
+			foreach ( var t in w.Triggers )
+				foreach ( var f in t.FiringEffects )
+					if ( f?.EmptyEffect is { } empty && empty.EndsWith( ".snd!", StringComparison.OrdinalIgnoreCase ) )
+						tags.Add( empty );
 			// First person animation sounds: readies, reloads, melees.
 			foreach ( var s in Halo.AnimationSounds.All( w.FirstPersonAnimations ) )
 				tags.Add( s );

@@ -501,6 +501,35 @@ public sealed class CombatSim {
 		state = _s;
 	}
 
+	// One tick for a weapon carried in the backpack or lying on the ground: heat cools,
+	// spread and rate of fire wind down, and any pending backpack reload runs silently.
+	public void TickHolstered( ref CombatState state, int slot ) {
+		_s = state;
+		_env = default;
+		_events = null;
+		var active = _s.ActiveSlot;
+		_s.ActiveSlot = -1;
+		HolsteredWeaponUpdate( slot );
+		_s.ActiveSlot = active;
+		state = _s;
+	}
+
+	// Brings a weapon into hand, running Halo's ready reset (which finishes a backpack reload past its halfway point).
+	public void ReadyWeapon( ref CombatState state, int slot, ICombatEvents events ) {
+		_s = state;
+		_env = default;
+		_events = events;
+		_s.ActiveSlot = slot;
+		_s.DesiredSlot = slot;
+		_s.MeleeTicks = 0;
+		_s.MeleeAttackTick = 0;
+		_s.ThrowTick = -1;
+		_s.GrenadeInHand = false;
+		WeaponReady();
+		state = _s;
+		_events = null;
+	}
+
 	bool Down( ushort bit ) => (_down & bit) != 0;
 	bool Pressed( ushort bit ) => (_pressed & bit) != 0;
 

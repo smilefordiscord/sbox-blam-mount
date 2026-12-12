@@ -10,7 +10,7 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Halo: Combat Evolved** | `haloce` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(10)* | ⬜ | ⬜ |
 | **Halo 2** *(Classic)* | `halo2` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(WIP)* | ⬜ | ⬜ |
-| **Halo 3** | `halo3` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ | ⬜ | ⬜ |
+| **Halo 3** | `halo3` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(27 WIP)* | ⬜ | ⬜ |
 | **Halo 3: ODST** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Halo: Reach** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Halo 4** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -43,6 +43,9 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
   - **Models & Objects**: skinned models, animations, variants, attachments, change colours, scenery, vehicles, weapons, equipment, machines, bipeds, crates, and multiplayer items.
   - **Effects & Audio**: particles, particle systems, distortion, lens flares, light volumes, effect lights, all sound tags, looping sounds, and level ambience.
   - **Level scripts**: multiplayer maps run their own HaloScript, translated to C# and compiled at map load, on a clock shared by every machine in a networked session (campaign scripts are not supported yet).
+  - **Sandbox weapons** include 27 equippable multiplayer weapons. The mount reads Halo 3's magazines, charging, heat, projectiles, damage effects, reticles, and animation timings from the installed maps. The Missile Pod, Flamethrower, Machine Gun Turret and Plasma Cannon use a third-person camera. The other 23 have first-person views. Enable `halo_map_items 1` for pickups at supported map placements.
+  - **Dual wielding** works with the Magnum, Plasma Pistol, Mauler, SMG, Spiker and both Plasma Rifles. With two compatible weapons in your inventory, press mouse 4 to equip or put away the second one. Secondary attack fires the left weapon. Reload works on both hands. Melee and grenade throws put the second weapon away.
+  - **Grenades** use the existing `halo_grenades 1` setting. Press G to cycle available types and middle mouse to throw. Frag, Plasma, Spike and Firebomb pickups appear under Items. You start with two frags.
   - **Tag data**: weapons, projectiles, damage effects, equipment, bipeds, and weapon/unit HUDs (chud) as JSON (`game.json`, `hud.json`, `tags/<tag path>.<class>.json`) in the same shape as the other games' documents.
 
 </details>
@@ -54,7 +57,7 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
 - **Textures & Fonts** (`<tag path>.vtex`): 2D, cubemap, 3D, array, and sprite textures, plus game fonts.
 - **Sounds** (`<tag path>.sound`): randomized sound events and looping ambience decoded directly from MCC's audio banks.
 - **Effects & Prefabs** (`<tag path>.prefab`): standalone effects, object attachments, and projectiles simulated by the mount's runtime.
-- **Sandbox weapons** (`entities/weapons/<name>.prefab`): Halo CE's multiplayer weapons tagged `weapon` so Facepunch's Sandbox lists them in the spawn menu with Halo firing rules, projectiles, reloads, melee, first-person animations, and HUD (Halo 2 weapons are early WIP). Controls: primary attack fires, secondary attack zooms, reload reloads, and mouse 5 melees.
+- **Sandbox weapons** (`entities/weapons/<name>.prefab`) appear in the spawn menu under each game. Halo 2 and Halo 3 weapons are works in progress. Primary attack fires, secondary attack cycles available zoom levels, reload refills the magazine, and mouse 5 performs a melee attack.
 - **Tag data as JSON** (`game.json`, `hud.json`, `maps/<map>.json`, `tags/...`, `anims/...`): structured gameplay, HUD, scenario, and animation data for game code.
 
 ## Building & running
@@ -108,7 +111,7 @@ Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_ca
 - `src/Sandbox.Mounting.Blam/Blam/` — standalone Blam format readers (`Halo1/`, `Halo2/`, `Halo3/`, `Audio/` decoders, `Unreal/` pak reader for MCC weapon skins, `HaloScript/` translator and script runtime, `Visibility/` builder of the levels' network visibility maps) with no s&box dependency.
 - `src/Sandbox.Mounting.Blam/Halo1/`, `Halo2/`, `Halo3/` — the s&box mounts that convert tags into scenes, models, materials, textures, effects, and sounds.
 - `src/Sandbox.Mounting.Blam/*.cs` — shared mount code: MCC install and map discovery, Borealis helpers, per-material parameter textures, ordered stage draws, and the levels' generated network visibility.
-- `src/Sandbox.Mounting.Blam/Gameplay/` — Sandbox weapons, Halo CE/Halo 2 combat simulation, HUD, and player pose components.
+- `src/Sandbox.Mounting.Blam/Gameplay/` — Sandbox weapons, combat simulation, HUD, and player pose components for Halo CE, Halo 2 and Halo 3.
 - `src/Sandbox.Mounting.Blam/Assets/shaders/` — custom shaders for Halo CE, Halo 2, and Halo 3 rendering.
 - `tools/Blam.Tests/` — headless xUnit tests of `Blam/`: synthetic tier 1, opt-in tier 2 against the installed MCC.
 - `tools/GameplayCodeGen/` — build-time wrapper around s&box's code generator so `[Sync]` and `[Rpc]` work in `Gameplay/`.

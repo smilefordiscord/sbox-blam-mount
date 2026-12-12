@@ -18,7 +18,7 @@ static class Halo2ObjectAnimations
 	/// otherwise a plain renderer. Units (bipeds, vehicles) with animations get a skinned renderer either way, in their
 	/// rest pose for a game to pose. So do jointed crates (Zanzibar's crane), whose bodies move their bones.
 	/// </summary>
-	public static ModelRenderer AddRenderer( GameObject go, Model model, TagEntry objectEntry, ObjectTag objectTag, ModelTag hlmt, bool jointed = false )
+	public static ModelRenderer AddRenderer( GameObject go, Model model, TagEntry objectEntry, ObjectTag objectTag, ModelTag hlmt, bool jointed = false, float devicePosition = -1 )
 	{
 		Choice? choice = null;
 		if ( model.AnimationCount > 0 )
@@ -33,8 +33,8 @@ static class Halo2ObjectAnimations
 			}
 		}
 
-		var unit = model.AnimationCount > 0 && objectTag.Type is ObjectType.Biped or ObjectType.Vehicle;
-		if ( choice is null && !unit && !(jointed && model.BoneCount > 1) )
+		var skinnedKind = model.AnimationCount > 0 && objectTag.Type is ObjectType.Biped or ObjectType.Vehicle or ObjectType.Machine or ObjectType.Control;
+		if ( choice is null && !skinnedKind && !(jointed && model.BoneCount > 1) )
 		{
 			var renderer = go.AddComponent<ModelRenderer>();
 			renderer.Model = model;
@@ -49,6 +49,12 @@ static class Halo2ObjectAnimations
 			skinned.Sequence.Name = c.Sequence;
 			skinned.Sequence.Looping = c.Looping;
 			skinned.PlaybackRate = c.Rate;
+			if ( c.Rate == 0 && devicePosition >= 0 && skinned.SceneModel.IsValid() )
+			{
+				var duration = skinned.SceneModel.CurrentSequence.Duration;
+				if ( duration > 0 )
+					skinned.Sequence.Time = Math.Clamp( devicePosition, 0f, 1f ) * duration;
+			}
 
 			// A single node turning with PRT shaders: its light has to turn into the node's frame every frame.
 			if ( model.BoneCount == 1 && hlmt?.RenderModel is { Address: not 0 } renderModel && renderModel.Class == RenderModelTag.Class
@@ -78,17 +84,30 @@ static class Halo2ObjectAnimations
 				// Placed characters hold no weapon here: the graph's unarmed idle (MCC's chief: the sword idle).
 				return Use( set.FindLabel( "combat", "unarmed", "any", "idle" ) ?? Idle( set ), true );
 
-			case ObjectType.Machine when MachineTag.Read( objectEntry ) is { Type: MachineType.Gear, PositionRate: > 0 } machine:
+			case ObjectType.Machine when MachineTag.Read( objectEntry ) is { } machine:
 			{
-				// Gears run through their position animation (position 0 to 1) continuously, at the tag's rate in
-				// positions per second (Zanzibar's wheel 1/30, flywheels 1/5: measured live as 30 s and 5 s turns). The
-				// animation's first and last frames are the same pose (0 and 1), so a cycle is its frame count less one.
 				var position = set.FindLabel( "any", "any", "any", "position" ) ?? set.Find( "device:position" );
 				if ( position is null )
 					return null;
 
-				var cycle = Math.Max( position.Animation.FrameCount - 1, 1 ) / position.Animation.FrameRate;
-				return Use( position, true, cycle * machine.PositionRate );
+				if ( machine.Type == MachineType.Gear && machine.PositionRate > 0 )
+				{
+					// Gears run through their position animation (position 0 to 1) continuously, at the tag's rate in
+					// positions per second (Zanzibar's wheel 1/30, flywheels 1/5: measured live as 30 s and 5 s turns). The
+					// animation's first and last frames are the same pose (0 and 1), so a cycle is its frame count less one.
+					var cycle = Math.Max( position.Animation.FrameCount - 1, 1 ) / position.Animation.FrameRate;
+					return Use( position, true, cycle * machine.PositionRate );
+				}
+
+				// Doors and platforms hold their position animation at PlaybackRate = 0 so ObjectColliders gives them
+				// keyframed ModelPhysics + MovingGeometry.Tag while HaloDevices scrubs Sequence.Time.
+				return Use( position, false, 0 );
+			}
+
+			case ObjectType.Control:
+			{
+				var position = set.FindLabel( "any", "any", "any", "position" ) ?? set.Find( "device:position" );
+				return Use( position, false, 0 );
 			}
 		}
 

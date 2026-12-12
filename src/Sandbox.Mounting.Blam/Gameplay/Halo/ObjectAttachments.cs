@@ -41,7 +41,7 @@ public sealed class ObjectAttachments {
 		public float RadiusAtZero { get; set; }
 		public float RadiusAtOne { get; set; }
 
-		// A spot light's gel bitmap, which the mount serves as a strip of 6 cube faces.
+		// A spot light's gel cube map bitmap.
 		public string Gel { get; set; }
 	}
 
@@ -115,7 +115,7 @@ public sealed class ObjectAttachments {
 			// Halo makes no particles at a marker the model doesn't have.
 			var hidden = firstPerson
 				? (kind is "particle_system" or "effect") && string.IsNullOrEmpty( info?.FirstPersonAttachment )
-				: particles && !string.IsNullOrEmpty( info?.Marker ) && string.IsNullOrEmpty( info.ModelAttachment );
+				: (kind is "particle_system" or "effect") && !string.IsNullOrEmpty( info?.Marker ) && string.IsNullOrEmpty( info.ModelAttachment );
 			GameObject follow = null;
 
 			if ( hidden ) {
@@ -337,18 +337,26 @@ public sealed class ObjectAttachments {
 
 	// Halo lights by gel times distance attenuation with no cone, and a gel can reach the side faces (flashlight: 59°).
 	// The cookie is the gel through a slightly wider cone; Borealis and the mount's shaders drop the cone's falloff for a light with a cookie, so the light is the gel's.
-	// The strip holds faces +X, -X, +Y, -Y, +Z, -Z with Direct3D axes, in a light frame of x forward, y left, z up.
+	// The gel texture is a cube map (6 slices of n x n) or a 6-face horizontal strip, holding +X, -X, +Y, -Y, +Z, -Z with Direct3D axes, in a light frame of x forward, y left, z up.
 	static Gel? GelCookie( string bitmap ) {
 		if ( string.IsNullOrEmpty( bitmap ) ) return null;
 		if ( Gels.TryGetValue( bitmap, out var cached ) ) return cached;
 
 		Gel? gel = null;
 		try {
-			var strip = Texture.Load( bitmap, false );
-			if ( strip is not null && !strip.IsError && strip.Height > 0 && strip.Width >= strip.Height * 6 ) {
-				var pixels = strip.GetPixels( 0 );
-				if ( pixels is not null && pixels.Length >= strip.Width * strip.Height )
-					gel = BuildCookie( pixels, strip.Width, strip.Height );
+			var texture = Texture.Load( bitmap, false );
+			if ( texture is not null && !texture.IsError && texture.Height > 0 ) {
+				if ( texture.Depth >= 6 && texture.Width == texture.Height ) {
+					var n = texture.Width;
+					var pixels = texture.GetPixels( 0 );
+					if ( pixels is not null && pixels.Length >= n * n * 6 )
+						gel = BuildCookie( pixels, n, n * n, n );
+				}
+				else if ( texture.Width >= texture.Height * 6 ) {
+					var pixels = texture.GetPixels( 0 );
+					if ( pixels is not null && pixels.Length >= texture.Width * texture.Height )
+						gel = BuildCookie( pixels, texture.Height, texture.Height, texture.Width );
+				}
 			}
 		}
 		catch ( Exception e ) {
@@ -359,12 +367,12 @@ public sealed class ObjectAttachments {
 		return gel;
 	}
 
-	static Gel BuildCookie( Color32[] strip, int width, int n ) {
+	static Gel BuildCookie( Color32[] pixels, int n, int faceStride, int rowStride ) {
 		var extent = 0f;
 		for ( var face = 0; face < 6; face++ ) {
 			for ( var t = 0; t < n; t++ ) {
 				for ( var s = 0; s < n; s++ ) {
-					var p = strip[t * width + face * n + s];
+					var p = pixels[face * faceStride + t * rowStride + s];
 					if ( Math.Max( p.r, Math.Max( p.g, p.b ) ) <= GelDark ) continue;
 					var d = CubeDirection( face, (s + 0.5f) / n * 2 - 1, (t + 0.5f) / n * 2 - 1 );
 					extent = Math.Max( extent, MathF.Acos( d.x / d.Length ) );
@@ -383,7 +391,7 @@ public sealed class ObjectAttachments {
 				var left = ((col + 0.5f) / size * 2 - 1) * tanOuter;
 				var up = -((row + 0.5f) / size * 2 - 1) * tanOuter;
 				var cosine = 1 / MathF.Sqrt( 1 + left * left + up * up );
-				var colour = cosine > cosOuter ? SampleCube( strip, width, n, new Vector3( 1, left, up ) ) : Vector3.Zero;
+				var colour = cosine > cosOuter ? SampleCube( pixels, n, faceStride, rowStride, new Vector3( 1, left, up ) ) : Vector3.Zero;
 
 				var i = (row * size + col) * 4;
 				data[i] = (Half)colour.x;
@@ -408,7 +416,7 @@ public sealed class ObjectAttachments {
 	};
 
 	// The cube map's colour along a direction, bilinear within its face.
-	static Vector3 SampleCube( Color32[] strip, int width, int n, Vector3 d ) {
+	static Vector3 SampleCube( Color32[] pixels, int n, int faceStride, int rowStride, Vector3 d ) {
 		var a = d.Abs();
 		int face;
 		float s, t, major;
@@ -426,7 +434,7 @@ public sealed class ObjectAttachments {
 		var fy = y - y0;
 
 		Vector3 Texel( int tx, int ty ) {
-			var p = strip[ty * width + face * n + tx];
+			var p = pixels[face * faceStride + ty * rowStride + tx];
 			return new Vector3( p.r, p.g, p.b ) / 255f;
 		}
 

@@ -121,10 +121,23 @@ static class ScenarioObjectsBuilder
 
 		SetTransform( go, placement );
 
-		var simulated = placement.Kind == PlacementKind.Crate && planned.Model?.PhysicsModel is { } phmo && PhysicsModelTag.For( phmo ) is { Simulated: true };
+		var cratePlan = placement.Kind == PlacementKind.Crate && planned.Model?.PhysicsModel is { } phmo && PhysicsModelTag.For( phmo ) is { } phmoTag
+			? PhysicsModelPlan.For( phmoTag, planned.Model.RenderModel is { Address: not 0 } rm ? new RenderModelTag( rm ) : null )
+			: null;
+		var simulated = cratePlan is { Simulated: true };
 		var world = planned.Role is null && placement.Kind == PlacementKind.Scenery;
 		if ( collide && ScenarioPlan.SolidKinds.Contains( placement.Kind ) )
-			ObjectColliders.Add( go, simulated, world: world );
+		{
+			List<string> fixedBones = null;
+			List<WorldJoint> worldJoints = null;
+			if ( simulated && cratePlan is not null && go.GetComponent<ModelRenderer>()?.Model is { } crateModel )
+			{
+				fixedBones = [];
+				worldJoints = [];
+				PhysicsModelBodies.CollectHeldBodies( cratePlan, crateModel, Halo3Mount.WorldScale, fixedBones, worldJoints );
+			}
+			ObjectColliders.Add( go, simulated, world: world, fixedBones: fixedBones, worldJoints: worldJoints, animated: scripted );
+		}
 
 		// Objects the variant attaches at markers (a Warthog's chaingun, a Scorpion's turret), children of the object so they share its probe.
 		var frame = new ObjectFrame( placement.Position, placement.Orientation, placement.Scale );

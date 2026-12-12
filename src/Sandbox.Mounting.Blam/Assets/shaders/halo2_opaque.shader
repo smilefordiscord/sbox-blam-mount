@@ -484,6 +484,8 @@ PS
 	float3 g_vHaloObjectToDirect < Attribute( "HaloObjectToDirect" ); Default3( 0.0, 0.0, 1.0 ); >;
 	float3 g_vHaloObjectIndirect < Attribute( "HaloObjectIndirect" ); Default3( 0.0, 0.0, 0.0 ); >;
 	float3 g_vHaloObjectToIndirect < Attribute( "HaloObjectToIndirect" ); Default3( 0.0, 0.0, -1.0 ); >;
+	// How much brighter than Halo 2's range (1) the object's light is, multiplying its lit diffuse, specular and reflection after the gamma: another game's map lights past 1 (Halo3CeObjectLights hands the lights over divided by it).
+	float g_flHaloObjectLightScale < Attribute( "HaloObjectLightScale" ); Default( 1.0 ); >;
 	#define g_tObjectTable H2Texture( 110, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	#define HALO_OBJECT_TEXELS 17
@@ -843,7 +845,7 @@ PS
 	// (prt_simple, prt_lightmap). prt_scarab adds the cube to the light instead, its highlight the bump map's N.H to
 	// the fourth in a colour between facing and grazing. prt_simple's albedo is its texture accumulation pass's (base
 	// times detail, doubled, tinted; the mask their alphas); the others quadruple base times detail.
-	float3 PrtShading( PixelInput i, float4 base, float4 detail, float3 albedo, float3 n, float3 tangentWs, float3 binormalWs, float3 normalWs )
+	float3 PrtShading( PixelInput i, float4 base, float4 detail, float3 albedo, float3 n, float3 tangentWs, float3 binormalWs, float3 normalWs, out float3 prtToLight, out float prtLum )
 	{
 		float3 toLightWs;
 		float3 irradiance = PrtIrradiance( i.vVertexColor.rgb, i.vPrtTransferA, i.vPrtTransferB, i.vPrtTransferC, toLightWs );
@@ -855,6 +857,8 @@ PS
 		// The vertex colour's alpha: the squared length, prt_simple's before the scale.
 		float strength = saturate( lightmapVariant ? dot( scaled, scaled ) : dot( irradiance, irradiance ) );
 		float3 irr = saturate( scaled );
+		prtToLight = toLightWs;
+		prtLum = dot( irr, float3( 0.299, 0.587, 0.114 ) );
 
 		float3 toCamera = normalize( -i.vPositionWithOffsetWs.xyz );
 		float3 l = float3( 0, 0, 1 );
@@ -920,7 +924,7 @@ PS
 	// Halo 2's dynamic lights, added as its light passes add them after the self-illumination.
 	// Per light: N.L times the albedo by the light's colour, plus the highlight of the shader's specular type (as the object pass has it, from the true eye vector) in its specular colours by the light's colour, masked by the gloss and min( 2 N.L, 1 ), clamped and attenuated.
 	// Halo 2's lights (Halo2Light, marked as IsHaloLight) stand in for Halo's: their colour is Halo's, and a cookie is the light's gel.
-	// A point light falls off as Halo's sphere lights do (HaloLightFalloff); a spot light by 1 - d^2/r^2 and its cone. Diffuse contrast and Halo's shadows are left out.
+	// A point light falls off as Halo's sphere lights do (HaloLightFalloff); a spot light by 1 - d^2/r^2 and its cookie (or cone without one). Diffuse contrast and Halo's shadows are left out.
 	// Any other light reaches the point as s&box lights it (StockLightColor: its falloff, cone or cookie and shadow), with the same diffuse and highlight, unclamped and linear in stockLight.
 	// Halo 2's sphere light falloff, rasterizer\distance_attenuation along an axis: its texels at d / R = (i + 0.5) / 16, filtered linearly, 0 at the edge.
 	static const float LightFalloff[16] = { 1.0, 0.9765, 0.9333, 0.8706, 0.7922, 0.7059, 0.6157, 0.5255, 0.4353, 0.3529, 0.2824, 0.2157, 0.1608, 0.1098, 0.0588, 0.0 };
@@ -936,6 +940,102 @@ PS
 	}
 
 	#include "halo/stock_light.hlsl"
+	#include "halo/ambient_occlusion.hlsl"
+	#include "halo/sun_shadow.hlsl"
+
+	// Objects' shadows from the sun's shadow map (Halo2SunLight; only objects cast into it, the level's shadows are baked): 0 turns them off for a renderer (first person view models).
+	float g_flHaloSunShadows < Attribute( "HaloSunShadows" ); Default( 1.0 ); >;
+
+	// The nearest shadow casters' bounding spheres and half extents (Halo2/SceneUpkeep.cs): a shadow only counts near its caster so it never falls through floors onto whatever is below.
+	StructuredBuffer<float4> g_HaloShadowCasters < Attribute( "HaloShadowCasters" ); >;
+	StructuredBuffer<float4> g_HaloShadowCasterExtents < Attribute( "HaloShadowCasterExtents" ); >;
+	int g_nHaloShadowCasterCount < Attribute( "HaloShadowCasterCount" ); Default( -1 ); >;
+
+	float H2ShadowReach( float3 positionWs, int cascade )
+	{
+		if ( g_nHaloShadowCasterCount < 0 )
+			return 1;
+
+		float3 blocker;
+		float texelWorldSize;
+		if ( cascade < 0 || !SunBlocker( cascade, positionWs, blocker, texelWorldSize ) )
+			return 0;
+
+		float3 travel = normalize( g_DirectionalLightDirection.xyz );
+		float reach = 0;
+
+		[loop]
+		for ( int i = 0; i < g_nHaloShadowCasterCount; i++ )
+		{
+			float4 caster = g_HaloShadowCasters[i];
+			float radius = caster.w;
+			float3 toBlocker = blocker - caster.xyz;
+			float tolerance = radius + 5 * texelWorldSize;
+			if ( dot( toBlocker, toBlocker ) > tolerance * tolerance )
+				continue;
+
+			float3 extents = g_HaloShadowCasterExtents[i].xyz;
+			bool hasExtents = any( extents > 0 );
+			if ( hasExtents && any( abs( toBlocker ) > extents + 5 * texelWorldSize ) )
+				continue;
+
+			float maxAlong = hasExtents ? max( radius * 1.25, 2.2 * extents.z ) : radius * 1.5;
+			float along = dot( positionWs - caster.xyz, travel );
+			if ( along < -radius || along > maxAlong )
+				continue;
+
+			float f = saturate( along / maxAlong );
+			reach = max( reach, 1 - f * f * f * f );
+		}
+
+		return reach;
+	}
+
+	// Darkening multiplier (1 lit) from objects' shadows, matching Halo 2's gldf lightmap_shadows_function (0 at 2 lum <= 0.2, up to 0.6 darkness at 2 lum >= 0.8, leaving 0.4 in gamma space) and applied after reflections, before self-illumination and dynamic lights.
+	float H2SunShadow( float3 positionWs, float3 normalWs, float3 lightmap, float3 incident, HaloObjectLight objectLight, float3 prtToLight, float prtLum )
+	{
+		if ( g_flHaloSunShadows < 0.5 || g_flHaloSky > 0.5 || !g_DirectionalLightEnabled )
+			return 1;
+
+		float3 toSun = -normalize( g_DirectionalLightDirection.xyz );
+		float facing = smoothstep( 0.0, 0.25, dot( normalWs, toSun ) );
+		if ( facing <= 0 )
+			return 1;
+
+		float lum;
+		float sunlit;
+		if ( g_flPrtMode > 0.5 )
+		{
+			lum = prtLum;
+			float3 dir = dot( prtToLight, prtToLight ) > 1e-6 ? normalize( prtToLight ) : toSun;
+			sunlit = smoothstep( -0.1, 0.35, dot( dir, toSun ) );
+		}
+		else if ( g_flObjectLit > 0.5 )
+		{
+			lum = dot( objectLight.Direct, float3( 0.299, 0.587, 0.114 ) ) * g_flHaloObjectLightScale / 0.6;
+			sunlit = smoothstep( -0.1, 0.35, dot( objectLight.ToDirect, toSun ) );
+		}
+		else
+		{
+			float d = saturate( length( incident ) );
+			if ( d < 0.001 )
+				return 1;
+			lum = dot( lightmap, float3( 0.299, 0.587, 0.114 ) );
+			sunlit = smoothstep( 0.05, 0.25, d ) * smoothstep( -0.1, 0.35, dot( incident / d, toSun ) );
+		}
+
+		float darkness = saturate( ( 2 * lum - 0.2 ) / 0.6 ) * 0.6 * sunlit * facing;
+		if ( darkness <= 0 )
+			return 1;
+
+		int cascade;
+		float visibility = SunCascadeVisibility( positionWs, normalWs, cascade );
+		if ( visibility >= 1 )
+			return 1;
+
+		float reach = H2ShadowReach( positionWs, cascade );
+		return 1 - ( 1 - visibility ) * darkness * reach;
+	}
 
 	float3 DynamicLights( float3 positionWs, float4 positionSs, float3 n, float3 tangentWs, float3 binormalWs, float3 normalWs, float3 albedo, float gloss, out float3 stockLight )
 	{
@@ -965,14 +1065,19 @@ PS
 			if ( IsHaloLight( data ) )
 			{
 				attenuation = data.IsSpotLight() ? saturate( 1 - distanceSquared / ( data.Radius * data.Radius ) ) : HaloLightFalloff( sqrt( distanceSquared ) / data.Radius );
+				color = data.Color;
 				if ( data.IsSpotLight() )
-					attenuation *= saturate( ( dot( toLightWs, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z );
+				{
+					float toCone = dot( toLightWs, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y;
+					if ( toCone <= 0 )
+						continue;
+					if ( data.HasLightCookie() )
+						color *= data.SampleLightCookie( data.GetCookieUV( positionWs ) ).rgb;
+					else
+						attenuation *= saturate( toCone * data.SpotLightInnerOuterConeCosines.z );
+				}
 				if ( attenuation <= 0 )
 					continue;
-
-				color = data.Color;
-				if ( data.HasLightCookie() )
-					color *= data.SampleLightCookie( data.GetCookieUV( positionWs ) ).rgb;
 			}
 			else
 			{
@@ -1054,7 +1159,7 @@ PS
 	static float3 s_vShadedLight;
 
 	// The surface's colour by the modes UseLod set, before the fog.
-	float3 ShadeColor( PixelInput i )
+	float3 ShadeColor( PixelInput i, float ao )
 	{
 		float2 uv = Transform( i.vTextureCoords.xy, AnimatedTransform( 1, g_vBaseTransform ) );
 		float4 base = SampleClampable( g_tBaseMap, uv );
@@ -1198,8 +1303,10 @@ PS
 		}
 
 		// PRT objects: their spherical harmonic light instead (see PrtShading).
+		float3 prtToLight = float3( 0, 0, 1 );
+		float prtLum = 0;
 		if ( g_flPrtMode > 0.5 )
-			color = PrtShading( i, base, detailA, albedo, n, tangentWs, binormalWs, normalWs );
+			color = PrtShading( i, base, detailA, albedo, n, tangentWs, binormalWs, normalWs, prtToLight, prtLum );
 
 		// The gloss mask the lightmap pass leaves in the frame's alpha, which reflections are scaled by: objects' by
 		// their environment brightness, the luminance of their ambient and direct light.
@@ -1257,14 +1364,34 @@ PS
 			color = saturate( color + env * glossMask );
 		}
 
-		if ( s_flIllumMode > 0.5 )
-			color = saturate( color + SelfIllumination( uv ) );
-
+		// Objects' shadows (Halo2SunLight, H2SunShadow): applied in gamma space after diffuse, specular and reflections, before AO, self-illumination and dynamic lights, as MCC's shadow_apply runs.
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+		color *= H2SunShadow( positionWs, normalWs, lightmap, incident, objectLight, prtToLight, prtLum );
+
+		// On another game's map (Halo 3) whose exposed light passes 1, the diffuse, specular and reflection are lit with the divided light and scaled back up in linear here; self-illumination and dynamic lights stay unscaled.
+		// s&box's screen-space ambient occlusion applies here in linear light energy, before self-illumination and dynamic lights.
+		bool scaled = g_flObjectLit > 0.5 && g_flHaloObjectLightScale > 1.0001;
+		if ( ao < 0.9999 )
+		{
+			float3 diffuseAo = HaloDiffuseAmbientOcclusion( ao, GammaToLinearSaturated( albedo ) );
+			color = LinearToGamma( GammaToLinear( color ) * diffuseAo * ( scaled ? g_flHaloObjectLightScale : 1.0 ) );
+		}
+		else if ( scaled )
+		{
+			color = LinearToGamma( GammaToLinear( color ) * g_flHaloObjectLightScale );
+		}
+
+		if ( s_flIllumMode > 0.5 )
+		{
+			float3 illum = SelfIllumination( uv );
+			color = scaled ? color + illum : saturate( color + illum );
+		}
+
 		float lightGloss = s_flGlossMode < 0.5 ? 0 : g_flObjectLit > 0.5 ? objectGloss : specularGloss;
 		float3 stockLight;
-		color = saturate( color + DynamicLights( positionWs, i.vPositionSs, n, tangentWs, binormalWs, normalWs, albedo, lightGloss, stockLight ) );
-		color = AddLinearLight( color, stockLight );
+		float3 dynamicLight = DynamicLights( positionWs, i.vPositionSs, n, tangentWs, binormalWs, normalWs, albedo, lightGloss, stockLight );
+		color = scaled ? color + dynamicLight : saturate( color + dynamicLight );
+		color = scaled ? LinearToGamma( GammaToLinear( color ) + stockLight ) : AddLinearLight( color, stockLight );
 
 		s_vShadedAlbedo = albedo;
 		s_vShadedNormalTs = n;
@@ -1304,6 +1431,7 @@ PS
 		#else
 
 		// Level geometry fading between its LODs shades with both (the fade is the same over a whole part), LOD1 first; a loop keeps ShadeColor in the SPIR-V once.
+		float ao = g_flHaloSky > 0.5 ? 1.0 : HaloAmbientOcclusion( i.vPositionSs );
 		float fade = i.vHaloLod;
 		float3 color = 0;
 		[loop]
@@ -1313,7 +1441,7 @@ PS
 			[branch] if ( weight > 0 )
 			{
 				UseLod( lod == 1 );
-				color += weight * ShadeColor( i );
+				color += weight * ShadeColor( i, ao );
 			}
 		}
 
@@ -1326,7 +1454,7 @@ PS
 		#if HALO2_OPAQUE_CAMO
 			color = HaloCamouflage( i, color, normalWs, tangentWs, binormalWs );
 		#endif
-		float4 result = float4( SrgbGammaToLinear( color ), 1 );
+		float4 result = float4( g_flObjectLit > 0.5 && g_flHaloObjectLightScale > 1.0001 ? GammaToLinear( color ) : SrgbGammaToLinear( color ), 1 );
 
 		// The editor's view modes: the lightmap stands in for the diffuse lighting.
 		if ( ToolsVis::WantsToolsVis() )
@@ -1344,6 +1472,7 @@ PS
 
 			LightingTerms_t lightingTerms = InitLightingTerms();
 			lightingTerms.vDiffuse = SrgbGammaToLinear( saturate( 2.0 * s_vShadedLight ) );
+			lightingTerms.flDynamicAmbientOcclusion = ao;
 			return ShadingModelStandard::DoToolsVis( result, m, lightingTerms );
 		}
 

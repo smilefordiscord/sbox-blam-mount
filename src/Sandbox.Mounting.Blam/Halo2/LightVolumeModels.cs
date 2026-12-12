@@ -89,6 +89,7 @@ static class LightVolumeModels
 	{
 		var scale = Halo2Mount.WorldScale;
 		var builder = Model.Builder.WithName( name );
+		var held = new List<Material>();
 		var any = false;
 		var index = 0;
 		foreach ( var volume in tag.Volumes )
@@ -152,11 +153,12 @@ static class LightVolumeModels
 			mesh.CreateVertexBuffer( vertices.Count, vertices );
 			mesh.CreateIndexBuffer( 6, new List<int> { 0, 1, 2, 0, 2, 3 } );
 			mesh.Bounds = bounds;
+			held.Add( material );
 			builder.AddMesh( mesh );
 			any = true;
 		}
 
-		return any ? builder.Create() : null;
+		return any ? builder.Create().HoldMaterials( held ) : null;
 	}
 
 	static void Set( float[] table, int width, int x, int row, float r, float g, float b, float a )

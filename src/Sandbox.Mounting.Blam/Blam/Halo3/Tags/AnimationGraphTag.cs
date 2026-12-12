@@ -278,6 +278,8 @@ public sealed class AnimationGraphTag
 	public IReadOnlyList<(string Label, AnimationReference Animation)> VehicleSuspension { get; }
 	public IReadOnlyList<InheritedGraph> Inheritance { get; }
 	public IReadOnlyList<uint> ResourceGroups { get; }
+	public IReadOnlyList<int> LeftArmNodes { get; }
+	public IReadOnlyList<int> RightArmNodes { get; }
 
 	readonly Dictionary<int, AnimationResourceMember[]> _groups = new();
 
@@ -376,7 +378,22 @@ public sealed class AnimationGraphTag
 		VehicleSuspension = d.Block( 0x68, 0x28 ).Select( s => (s.StringId( 0 ) ?? "", Reference( s.At( 4 ) )) ).ToList();
 		ObjectOverlays = d.Block( 0x74, 0x14 ).Select( o => new ObjectOverlay( o.StringId( 0 ) ?? "", Reference( o.At( 4 ) ), o.U16( 0xA ), o.StringId( 0xC ) ?? "" ) ).ToList();
 		Inheritance = d.Block( 0x80, 0x30 ).Select( i => new InheritedGraph( i.Reference( 0 ), i.Block( 0x10, 2 ).Select( m => (int)m.I16( 0 ) ).ToList(), i.F32( 0x28 ), i.I32( 0x2C ) ) ).ToList();
+		LeftArmNodes = ReadArmMask( d, 0x98, Nodes.Count );
+		RightArmNodes = ReadArmMask( d, 0xB8, Nodes.Count );
 		ResourceGroups = d.Block( 0xF8, 0xC ).Select( g => g.U32( 4 ) ).ToList();
+	}
+
+	// 8 x u32 bitmask of node indices in the left or right arm (jmad +0x98 / +0xB8).
+	static IReadOnlyList<int> ReadArmMask( TagView d, int offset, int nodeCount )
+	{
+		var nodes = new List<int>();
+		var limit = Math.Min( nodeCount, 256 );
+		for ( var i = 0; i < limit; i++ )
+		{
+			if ( ((d.U32( offset + (i >> 5) * 4 ) >> (i & 31)) & 1) != 0 )
+				nodes.Add( i );
+		}
+		return nodes;
 	}
 
 	// The graph a reference points into: this one, or an inherited graph (null if the entry is missing).

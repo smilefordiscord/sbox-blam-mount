@@ -50,6 +50,10 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		: new Vector2( 0, 1 );
 
 	Halo3Weather _weather;
+	ZoneSetSwitcher _zoneSets;
+	GameObject _fallbackEnvmap;
+	bool _envmapChecked;
+	int _renderFrames;
 	Halo3LevelScript _script;
 	Halo3ScriptClock _scriptClock;
 	bool _scriptRead;
@@ -65,8 +69,10 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	double _lastTime = -1;
 
 	readonly Halo3PostFx _postFx = new();
-	// Halo CE models a game puts on the map (Sandbox's CE weapons), lit by it.
+	// Halo CE and Halo 2 models a game puts on the map (Sandbox's CE and Halo 2 weapons), lit by it.
 	readonly Halo3CeObjectLights _ceObjectLights = new();
+	// Dynamic Halo 3 models spawned at runtime (FP viewmodels, held/dropped weapons, equipment, projectiles), lit by the map's probes and cubemaps.
+	readonly Halo3DynamicObjectLights _dynamicObjectLights = new();
 	CommandList _post;
 	readonly CameraLists _postLists = new();
 	HaloMotionVectors _motionVectors;
@@ -93,6 +99,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		_script?.Dispose();
 		_script = null;
 		_scriptClock?.Withdraw();
+		_zoneSets?.Dispose();
+		_zoneSets = null;
+		RemoveFallbackEnvmap();
 		RemovePostFx();
 		_postFx.Delete();
 		_distortion?.Delete();
@@ -154,6 +163,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			if ( _cameraFx is not null )
 				CameraFxs.AddOrUpdate( Scene, _cameraFx );
 			_atmospherics = new ClusterAtmospherics( cache );
+			_zoneSets = new ZoneSetSwitcher( cache, _atmospherics );
 			_weather = new Halo3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );
 			_screenEffects = new Halo3ScreenEffects( ScreenEffectTag.ForScenario( cache ) );
@@ -234,6 +244,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	{
 		if ( LeaveWithMarker() || !Look() || _cache.File.IsDisposed )
 			return;
+		_renderFrames++;
 
 		if ( _cookTorranceCc is not null && _cookTorranceDd is not null )
 		{
@@ -260,7 +271,10 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		Halo3ObjectLighting.ApplyOnce( Scene, _cache );
 		Halo3ObjectLighting.Keep( Scene );
 		_ceObjectLights.Update( Scene, _cache, camera );
+		_dynamicObjectLights.Update( Scene, _cache, camera );
 		UploadShadowCasters( eye );
+		_zoneSets?.Update( Scene, eye );
+		EnsureFallbackEnvmap( camera, eye );
 
 		if ( now >= _nextLocate )
 		{
@@ -481,6 +495,50 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	}
 
 	CameraComponent Camera() => SceneCameras.Main( Scene );
+
+	// Places one lightweight realtime EnvmapProbe (rendered once on enable) in play scenes without one so stock metallic s&box props get environment reflections (dynamic probes don't run in editor scenes).
+	void EnsureFallbackEnvmap( CameraComponent camera, Vector3 eye )
+	{
+		if ( _envmapChecked || Scene.IsEditor || Application.IsHeadless || _renderFrames < 5 )
+			return;
+		_envmapChecked = true;
+		if ( Scene.GetAllComponents<EnvmapProbe>().Any() )
+			return;
+
+		var position = (Scene.GetAllComponents<SpawnPoint>().FirstOrDefault()?.WorldPosition is { } spawn ? spawn + Vector3.Up * 96f : (Vector3?)null)
+			?? camera?.WorldPosition
+			?? eye;
+
+		using ( Scene.Push() )
+		{
+			var go = new GameObject( true, "halo3 fallback envmap" );
+			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+			go.WorldPosition = position;
+
+			var probe = go.Components.Create<EnvmapProbe>( false );
+			probe.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
+			probe.Mode = EnvmapProbe.EnvmapProbeMode.Realtime;
+			probe.UpdateStrategy = EnvmapProbe.CubemapDynamicUpdate.OnEnabled;
+			probe.Resolution = EnvmapProbe.CubemapResolution.Small;
+			probe.Bounds = BBox.FromPositionAndSize( Vector3.Zero, 65536f );
+			probe.Feathering = 8f;
+			probe.Priority = 0;
+			probe.ZNear = 16f;
+			probe.ZFar = 16384f;
+			probe.MultiBounce = false;
+			probe.Enabled = true;
+			probe.Dirty = true;
+			_fallbackEnvmap = go;
+		}
+	}
+
+	void RemoveFallbackEnvmap()
+	{
+		if ( _fallbackEnvmap.IsValid() )
+			_fallbackEnvmap.Destroy();
+		_fallbackEnvmap = null;
+		_envmapChecked = false;
+	}
 
 	// Watching for scenes with the marker.
 	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", typeof( Halo3Mount ), scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );

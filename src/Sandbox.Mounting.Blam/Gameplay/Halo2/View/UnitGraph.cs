@@ -27,6 +27,13 @@ public sealed class UnitGraph {
 	readonly Dictionary<string, FirstPersonGraph.Animation> _animations = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, UnitClip> _clips = new( StringComparer.OrdinalIgnoreCase );
 	readonly List<FirstPersonGraph.BlendScreen> _screens = new();
+	readonly string _mountIdent;
+	readonly Func<string, string> _readMount;
+
+	UnitGraph( string mountIdent, Func<string, string> readMount ) {
+		_mountIdent = mountIdent;
+		_readMount = readMount;
+	}
 
 	// The arm masks by node name that the hands' arm offsets and grips keep to; null until the mount exports them.
 	public IReadOnlySet<string> LeftArmNodes { get; private set; }
@@ -36,19 +43,24 @@ public sealed class UnitGraph {
 	static int _cacheGeneration;
 
 	// The graph of a model tag, or null if the mount has none.
-	public static UnitGraph For( string model ) {
+	public static UnitGraph For( string model ) => For( model, null, null );
+
+	public static UnitGraph For( string model, string mountIdent, Func<string, string> readMount ) {
 		var stem = Combat.HaloEffects.WithoutExtension( model );
 		if ( stem is null ) return null;
 		if ( _cacheGeneration != HaloDataStore.Generation ) {
 			_cacheGeneration = HaloDataStore.Generation;
 			Cache.Clear();
 		}
-		if ( Cache.TryGetValue( stem, out var cached ) ) return cached;
+		var ident = mountIdent ?? HaloMountCheck.Ident;
+		var cacheKey = $"{ident}:{stem}";
+		if ( Cache.TryGetValue( cacheKey, out var cached ) ) return cached;
 
-		var file = HaloDataStore.ReadMount( $"anims/{stem}.json" ) is { Length: > 0 } json ? Json.Deserialize<GraphFile>( json ) : null;
+		var reader = readMount ?? HaloDataStore.ReadMount;
+		var file = reader( $"anims/{stem}.json" ) is { Length: > 0 } json ? Json.Deserialize<GraphFile>( json ) : null;
 		UnitGraph graph = null;
 		if ( file is not null ) {
-			graph = new UnitGraph();
+			graph = new UnitGraph( ident, reader );
 			foreach ( var l in file.Labels.Where( x => x.Animation is not null ) )
 				graph._labels.TryAdd( Key( l.Overlay, l.Mode, l.WeaponClass, l.WeaponType, l.Label ), l.Animation );
 			foreach ( var a in file.Animations ) graph._animations.TryAdd( a.Name, a );
@@ -57,7 +69,7 @@ public sealed class UnitGraph {
 			graph.RightArmNodes = file.RightArmNodes?.ToHashSet( StringComparer.OrdinalIgnoreCase );
 		}
 
-		Cache[stem] = graph;
+		Cache[cacheKey] = graph;
 		return graph;
 	}
 
@@ -90,7 +102,7 @@ public sealed class UnitGraph {
 	public UnitClip Clip( FirstPersonGraph.Animation animation ) {
 		if ( animation?.Resource is null ) return null;
 		if ( _clips.TryGetValue( animation.Name, out var cached ) ) return cached;
-		var clip = AnimationClip.Load( animation.Resource ) is { } frames ? new UnitClip( animation, frames, Screen( animation ) ) : null;
+		var clip = AnimationClip.Load( animation.Resource, _mountIdent, _readMount ) is { } frames ? new UnitClip( animation, frames, Screen( animation ) ) : null;
 		_clips[animation.Name] = clip;
 		return clip;
 	}

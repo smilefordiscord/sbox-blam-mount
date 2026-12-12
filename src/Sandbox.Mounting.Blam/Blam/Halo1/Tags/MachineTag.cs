@@ -22,6 +22,7 @@ public enum MachineType : ushort
 public static class MachineTag
 {
 	public static readonly TagClass Class = new( "mach" );
+	public static readonly TagClass ControlClass = new( "ctrl" );
 
 	/// <summary>
 	/// The machine's type, or null if the tag isn't a machine.
@@ -30,10 +31,22 @@ public static class MachineTag
 		tag?.Class == Class ? (MachineType)cache.TagData.U16( tag.Address + TagLayouts.Machine["machine type"] ) : null;
 
 	/// <summary>
+	/// Machine tag flags (bit 0 pathfinding obstacle, bit 1 but not when open, bit 2 elevator).
+	/// </summary>
+	public static ushort GetMachineFlags( CacheFile cache, TagEntry tag ) =>
+		tag?.Class == Class ? cache.TagData.U16( tag.Address + TagLayouts.Machine["machine flags"] ) : (ushort)0;
+
+	/// <summary>
 	/// Whether the machine is an elevator (bit 2 of the machine flags).
 	/// </summary>
 	public static bool IsElevator( CacheFile cache, TagEntry tag ) =>
-		tag?.Class == Class && (cache.TagData.U16( tag.Address + TagLayouts.Machine["machine flags"] ) & 0x4) != 0;
+		(GetMachineFlags( cache, tag ) & 0x4) != 0;
+
+	/// <summary>
+	/// Device flags (bit 0 position loops, bit 1 position not interpolated).
+	/// </summary>
+	public static uint GetDeviceFlags( CacheFile cache, TagEntry device ) =>
+		cache.TagData.U32( device.Address + TagLayouts.Machine["device flags"] );
 
 	/// <summary>
 	/// Whether the device's position loops (bit 0 of the device flags): its position
@@ -41,11 +54,47 @@ public static class MachineTag
 	/// rather than position x (frame count - 1).
 	/// </summary>
 	public static bool PositionLoops( CacheFile cache, TagEntry device ) =>
-		(cache.TagData.U32( device.Address + TagLayouts.Machine["device flags"] ) & 0x1) != 0;
+		(GetDeviceFlags( cache, device ) & 0x1) != 0;
 
 	/// <summary>
 	/// Seconds a device (machine or control) takes to move from position 0 to 1.
 	/// </summary>
 	public static float GetPositionTransitionTime( CacheFile cache, TagEntry device ) =>
 		cache.TagData.F32( device.Address + TagLayouts.Machine["position transition time"] );
+
+	/// <summary>
+	/// Seconds a device takes to transition power from 0 to 1.
+	/// </summary>
+	public static float GetPowerTransitionTime( CacheFile cache, TagEntry device ) =>
+		cache.TagData.F32( device.Address + TagLayouts.Machine["power transition time"] );
+
+	/// <summary>
+	/// Seconds a depowered device takes to move from position 0 to 1.
+	/// </summary>
+	public static float GetDepoweredPositionTransitionTime( CacheFile cache, TagEntry device ) =>
+		cache.TagData.F32( device.Address + TagLayouts.Machine["depowered position transition time"] );
+
+	/// <summary>
+	/// Seconds a door waits before closing automatically.
+	/// </summary>
+	public static float GetDoorOpenTime( CacheFile cache, TagEntry machine ) =>
+		machine?.Class == Class ? cache.TagData.F32( machine.Address + TagLayouts.Machine["door open time"] ) : 0f;
+
+	/// <summary>
+	/// Delay in seconds before a device begins moving.
+	/// </summary>
+	public static float GetDelayTime( CacheFile cache, TagEntry device ) =>
+		cache.TagData.F32( device.Address + TagLayouts.Machine["delay time"] );
+
+	/// <summary>
+	/// Automatic activation sphere radius in Halo world units (0 falls back to the object's bounding radius).
+	/// </summary>
+	public static float GetAutomaticActivationRadius( CacheFile cache, TagEntry device ) =>
+		cache.TagData.F32( device.Address + TagLayouts.Machine["automatic activation radius"] );
+
+	/// <summary>
+	/// Object bounding sphere radius in Halo world units.
+	/// </summary>
+	public static float GetBoundingRadius( CacheFile cache, TagEntry device ) =>
+		cache.TagData.F32( device.Address + TagLayouts.ObjectDefinition["bounding radius"] );
 }

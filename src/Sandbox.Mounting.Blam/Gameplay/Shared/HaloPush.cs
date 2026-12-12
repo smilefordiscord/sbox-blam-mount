@@ -110,6 +110,7 @@ public static class HaloPush {
 		if ( !go.IsValid() ) return 1;
 		if ( go.GetComponentInParent<HaloWeapons.HaloWeapon>() is { Tag: { } ce } ) return ce.AccelerationScale;
 		if ( go.GetComponentInParent<HaloWeapons.Halo2Weapon>() is { Tag: { } h2 } ) return h2.AccelerationScale;
+		if ( go.GetComponentInParent<HaloWeapons.Halo3Weapon>() is { Tag: { } h3 } ) return h3.AccelerationScale;
 		return 1;
 	}
 

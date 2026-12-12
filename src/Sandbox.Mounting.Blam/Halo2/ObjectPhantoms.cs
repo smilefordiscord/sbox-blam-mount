@@ -38,15 +38,24 @@ static class ObjectPhantoms
 			return null;
 
 		var plan = PhysicsModelPlan.For( model );
+		var render = model.RenderModel is { Address: not 0 } r ? new RenderModelTag( r ) : null;
 		var types = plan.PhysicsModel.PhantomTypes;
 		var volumes = new List<PhantomVolumes.Volume>();
 		foreach ( var phantom in plan.Phantoms )
 		{
 			if ( phantom.PhantomType < 0 || phantom.PhantomType >= types.Count || !types[phantom.PhantomType].Moves || Shape( phantom.Shape ) is not { } shape )
 				continue;
-			volumes.Add( new PhantomVolumes.Volume( shape, types[phantom.PhantomType] ) );
+			var type = types[phantom.PhantomType];
+			volumes.Add( new PhantomVolumes.Volume( shape, type, MarkerLocal( render, type.Marker ) ) );
 		}
 		return volumes.ToArray();
+	}
+
+	static Transform? MarkerLocal( RenderModelTag render, string marker )
+	{
+		if ( render is null || string.IsNullOrEmpty( marker ) || render.FindMarker( marker ) is not var (rotation, translation) )
+			return null;
+		return new Transform( (Vector3)translation * Halo2Mount.WorldScale, new Rotation( rotation.X, rotation.Y, rotation.Z, rotation.W ) );
 	}
 
 	static PhantomVolumes.Shape Shape( PhysicsModelShape shape )

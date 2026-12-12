@@ -41,6 +41,7 @@ sealed partial class Halo3ParticleWorld
 	{
 		public Halo3ParticleDefinition Particle;
 		public bool LightVolume;
+		public bool FirstPerson;
 		public float NearFadeRange;
 		public float NearFadeCutoff;
 
@@ -80,6 +81,7 @@ sealed partial class Halo3ParticleWorld
 		public int First;
 		public int Count;
 		public BBox Bounds;
+		public bool Overlay;
 	}
 
 	// A frame's drawing: every system's sprites in one list, and the batches the batch objects draw.
@@ -92,6 +94,10 @@ sealed partial class Halo3ParticleWorld
 		public int[] Members = new int[64];
 		public BatchDraw[] Batches = new BatchDraw[16];
 		public int BatchCount;
+		public int[] WorldBatches = new int[16];
+		public int WorldBatchCount;
+		public int[] OverlayBatches = new int[4];
+		public int OverlayBatchCount;
 
 		public void Clear()
 		{
@@ -99,6 +105,8 @@ sealed partial class Halo3ParticleWorld
 			ItemCount = 0;
 			SystemCount = 0;
 			BatchCount = 0;
+			WorldBatchCount = 0;
+			OverlayBatchCount = 0;
 		}
 	}
 
@@ -107,8 +115,9 @@ sealed partial class Halo3ParticleWorld
 	DrawFrame _drawing = new();
 	readonly object _drawLock = new();
 
-	// Batch i of the frame is drawn by slot i.
+	// Batch i of the frame is drawn by slot i (world batches on Game layer, first-person batches on Overlay layer).
 	RenderSlots _batches;
+	RenderSlots _overlayBatches;
 
 	int _renderOrder;
 
@@ -121,6 +130,7 @@ sealed partial class Halo3ParticleWorld
 			volume.Render = null;
 
 		_batches?.Clear();
+		_overlayBatches?.Clear();
 
 		lock ( _drawLock )
 		{
@@ -154,7 +164,9 @@ sealed partial class Halo3ParticleWorld
 			(_building, _drawing) = (_drawing, _building);
 
 		_batches ??= new RenderSlots( RenderBatch );
-		_batches.Place( Scene.SceneWorld, frame.BatchCount, i => frame.Batches[i].Bounds, _now );
+		_batches.Place( Scene.SceneWorld, frame.WorldBatchCount, i => frame.Batches[frame.WorldBatches[i]].Bounds, _now );
+		_overlayBatches ??= new RenderSlots( RenderOverlayBatch, overlay: true );
+		_overlayBatches.Place( Scene.SceneWorld, frame.OverlayBatchCount, i => frame.Batches[frame.OverlayBatches[i]].Bounds, _now );
 		ParticleCount = count;
 	}
 
@@ -162,7 +174,7 @@ sealed partial class Halo3ParticleWorld
 	{
 		var definition = system.Definition;
 		var particle = definition.Particle;
-		var render = system.Render ??= NewRender( particle, definition.System, system.Group );
+		var render = system.Render ??= NewRender( particle, definition.System, system.Group, system.FirstPerson );
 
 		// A local system's particles go where their places are this frame, not as of the last tick.
 		if ( definition.Local )
@@ -381,11 +393,12 @@ sealed partial class Halo3ParticleWorld
 		frame.Systems[frame.SystemCount++] = new SystemDraw { Render = render, Start = start, Count = count, Bounds = bounds };
 	}
 
-	RenderSystem NewRender( Halo3ParticleDefinition particle, EffectParticleSystem system, object group ) => new()
+	RenderSystem NewRender( Halo3ParticleDefinition particle, EffectParticleSystem system, object group, bool firstPerson = false ) => new()
 	{
 		Particle = particle,
 		System = system,
 		Group = group,
+		FirstPerson = firstPerson,
 		NearFadeRange = (system?.NearFadeRange ?? 0) * Units,
 		NearFadeCutoff = (system?.NearFadeCutoff ?? 0) * Units,
 		Order = _renderOrder++,
@@ -411,8 +424,10 @@ sealed partial class Halo3ParticleWorld
 
 	readonly Dictionary<object, int> _groupIndex = new();
 	BBox[] _groupUnion = new BBox[16];
+	bool[] _groupOverlay = new bool[16];
 	int[] _groupCluster = new int[16];
 	BBox[] _clusterUnion = new BBox[16];
+	bool[] _clusterOverlay = new bool[16];
 	Vector3[] _clusterInnerMins = new Vector3[16];
 	Vector3[] _clusterInnerMaxs = new Vector3[16];
 	int[] _clusterSize = new int[16];
@@ -436,18 +451,21 @@ sealed partial class Halo3ParticleWorld
 			if ( system.Count == 0 || system.Render.Particle.Material is null )
 				continue;
 
-			var key = single ? this : bySystem ? system.Render : system.Render.Group ?? system.Render;
+			var overlay = system.Render.FirstPerson;
+			var key = single ? (overlay ? (object)_overlayBatches ?? this : this) : bySystem ? system.Render : system.Render.Group ?? system.Render;
 			if ( !_groupIndex.TryGetValue( key, out var g ) )
 			{
 				if ( groups == _groupUnion.Length )
 				{
 					Array.Resize( ref _groupUnion, groups * 2 );
+					Array.Resize( ref _groupOverlay, groups * 2 );
 					Array.Resize( ref _groupCluster, groups * 2 );
 				}
 
 				g = groups++;
 				_groupIndex[key] = g;
 				_groupUnion[g] = system.Bounds;
+				_groupOverlay[g] = overlay;
 			}
 			else
 			{
@@ -461,9 +479,12 @@ sealed partial class Halo3ParticleWorld
 		for ( var g = 0; g < groups; g++ )
 		{
 			var bounds = _groupUnion[g];
+			var overlay = _groupOverlay[g];
 			var chosen = -1;
 			for ( var c = 0; c < clusters; c++ )
 			{
+				if ( _clusterOverlay[c] != overlay )
+					continue;
 				var cluster = _clusterUnion[c];
 				var union = cluster.AddBBox( bounds );
 				var innerMins = _clusterInnerMins[c].ComponentMax( bounds.Mins );
@@ -486,6 +507,7 @@ sealed partial class Halo3ParticleWorld
 				if ( clusters == _clusterUnion.Length )
 				{
 					Array.Resize( ref _clusterUnion, clusters * 2 );
+					Array.Resize( ref _clusterOverlay, clusters * 2 );
 					Array.Resize( ref _clusterInnerMins, clusters * 2 );
 					Array.Resize( ref _clusterInnerMaxs, clusters * 2 );
 					Array.Resize( ref _clusterSize, clusters * 2 );
@@ -493,6 +515,7 @@ sealed partial class Halo3ParticleWorld
 
 				chosen = clusters++;
 				_clusterUnion[chosen] = bounds;
+				_clusterOverlay[chosen] = overlay;
 				_clusterInnerMins[chosen] = bounds.Mins;
 				_clusterInnerMaxs[chosen] = bounds.Maxs;
 				_clusterSize[chosen] = 0;
@@ -505,6 +528,10 @@ sealed partial class Halo3ParticleWorld
 			Array.Resize( ref frame.Batches, Math.Max( clusters, frame.Batches.Length * 2 ) );
 		if ( frame.Members.Length < frame.SystemCount )
 			Array.Resize( ref frame.Members, Math.Max( frame.SystemCount, frame.Members.Length * 2 ) );
+		if ( frame.WorldBatches.Length < clusters )
+			Array.Resize( ref frame.WorldBatches, Math.Max( clusters, frame.WorldBatches.Length * 2 ) );
+		if ( frame.OverlayBatches.Length < clusters )
+			Array.Resize( ref frame.OverlayBatches, Math.Max( clusters, frame.OverlayBatches.Length * 2 ) );
 
 		for ( var i = 0; i < frame.SystemCount; i++ )
 		{
@@ -515,7 +542,12 @@ sealed partial class Halo3ParticleWorld
 		var first = 0;
 		for ( var c = 0; c < clusters; c++ )
 		{
-			frame.Batches[c] = new BatchDraw { First = first, Bounds = single ? Everywhere : _clusterUnion[c] };
+			var overlay = _clusterOverlay[c];
+			frame.Batches[c] = new BatchDraw { First = first, Bounds = single || overlay ? Everywhere : _clusterUnion[c], Overlay = overlay };
+			if ( overlay )
+				frame.OverlayBatches[frame.OverlayBatchCount++] = c;
+			else
+				frame.WorldBatches[frame.WorldBatchCount++] = c;
 			first += _clusterSize[c];
 		}
 
@@ -550,13 +582,34 @@ sealed partial class Halo3ParticleWorld
 			lock ( _drawLock )
 			{
 				var frame = _drawing;
-				if ( index < frame.BatchCount )
-					DrawBatch( frame, frame.Batches[index] );
+				if ( index < frame.WorldBatchCount )
+					DrawBatch( frame, frame.Batches[frame.WorldBatches[index]] );
 			}
 		}
 		catch ( Exception e )
 		{
 			Halo3Mount.Current?.Logger.Warning( $"Couldn't draw Halo 3 particles: {e.Message}" );
+		}
+	}
+
+	void RenderOverlayBatch( int index )
+	{
+		try
+		{
+			lock ( _drawLock )
+			{
+				var frame = _drawing;
+				if ( index < frame.OverlayBatchCount )
+				{
+					Graphics.Attributes.Set( "HaloOverlayOnly", 1f );
+					DrawBatch( frame, frame.Batches[frame.OverlayBatches[index]] );
+					Graphics.Attributes.Set( "HaloOverlayOnly", 0f );
+				}
+			}
+		}
+		catch ( Exception e )
+		{
+			Halo3Mount.Current?.Logger.Warning( $"Couldn't draw Halo 3 overlay particles: {e.Message}" );
 		}
 	}
 
@@ -643,7 +696,7 @@ sealed partial class Halo3ParticleWorld
 		var billboard = render.Particle.Tag?.BillboardStyle ?? 0;
 		var rect = render.Particle.SpriteRect;
 		var forward = rotation.Forward;
-		var fades = render.NearFadeRange > 0 || render.NearFadeCutoff > 0;
+		var fades = !render.FirstPerson && (render.NearFadeRange > 0 || render.NearFadeCutoff > 0);
 		var end = system.Start + system.Count;
 		for ( var i = system.Start; i < end; i++ )
 		{

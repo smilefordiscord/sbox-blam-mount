@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Run the compiled mount's combat simulation without starting the editor. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Sandbox.Mounting.Blam/Sandbox.Mounting.Blam.csproj" />
+    <Compile Include="../Blam.Tests/Support/Mcc.cs" Link="Mcc.cs" />
+    <AssemblyMetadata Include="ManagedDirectory" Value="$(SboxManagedDir)" />
+  </ItemGroup>
+</Project>

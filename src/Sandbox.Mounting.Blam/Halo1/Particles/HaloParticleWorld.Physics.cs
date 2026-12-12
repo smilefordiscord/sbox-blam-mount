@@ -113,8 +113,9 @@ sealed partial class HaloParticleWorld
 
 	static readonly string[] LevelTags = Enumerable.Range( 0, 32 ).Select( i => $"bsp_{i}" ).ToArray();
 
-	// A trace against the level's collision only, built once.
+	// A trace against the level's collision only, built once (or rebuilt when entering/leaving a Halo level).
 	SceneTrace? _levelTrace;
+	bool? _levelTraceHalo;
 
 	// Traces this frame (for checking the cost).
 	internal int Traces;
@@ -130,7 +131,14 @@ sealed partial class HaloParticleWorld
 
 		if ( structures && delta.LengthSquared > 1e-12f )
 		{
-			_levelTrace ??= Scene.Trace.WithAnyTags( LevelTags );
+			var haloLevel = Level is not null;
+			if ( _levelTrace is null || _levelTraceHalo != haloLevel )
+			{
+				_levelTraceHalo = haloLevel;
+				_levelTrace = haloLevel
+					? Scene.Trace.WithAnyTags( LevelTags )
+					: Scene.Trace.WithoutTags( "player", "playercontroller", "trigger", "projectile", "debris", "viewmodel" );
+			}
 			Traces++;
 			var trace = _levelTrace.Value.Ray( from * Units, (from + delta) * Units ).Run();
 			if ( trace.Hit && !trace.StartedSolid )

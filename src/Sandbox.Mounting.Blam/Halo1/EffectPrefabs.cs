@@ -71,10 +71,18 @@ static class EffectPrefabs
 		}
 
 		var attached = new HashSet<uint>();
+		var weaponLooping = new HashSet<uint>();
 		foreach ( var tag in cache.Tags.Where( t => t.Is( TagClasses.Object ) ) )
 		{
 			foreach ( var attachment in ObjectAttachments.Read( cache, tag ) )
 				attached.Add( attachment.Type.Id );
+
+			if ( tag.Class == WeaponEffectsTag.Class )
+			{
+				var weapon = new WeaponEffectsTag( cache, tag );
+				if ( weapon.Overheated is { } overheated && overheated.Class == EffectTagClasses.Effect )
+					weaponLooping.Add( overheated.Id );
+			}
 
 			if ( !string.IsNullOrEmpty( tag.Path ) && ObjectAttachmentPlan.HasAny( cache, tag ) )
 			{
@@ -103,11 +111,18 @@ static class EffectPrefabs
 			var path = HaloCeMount.ResourcePath( tag.Path );
 			if ( tag.Class == EffectTagClasses.Effect )
 			{
+				var effectTag = new EffectTag( cache, tag );
+				var hasCameraVariants = EffectPlan.HasCameraVariants( effectTag );
+				var loops = attached.Contains( tag.Id ) || weaponLooping.Contains( tag.Id ) || effectTag.LoopStart >= 0;
 				AddEffect( path, tag );
-				if ( EffectPlan.HasCameraVariants( new EffectTag( cache, tag ) ) )
+				if ( hasCameraVariants )
 					AddEffect( $"{path}__fp", tag, EffectView.FirstPerson );
-				if ( attached.Contains( tag.Id ) )
+				if ( loops )
+				{
 					AddEffect( $"{path}__loop", tag, looping: true );
+					if ( hasCameraVariants || weaponLooping.Contains( tag.Id ) )
+						AddEffect( $"{path}__fp__loop", tag, EffectView.FirstPerson, looping: true );
+				}
 			}
 			else if ( tag.Class == EffectTagClasses.Light )
 			{

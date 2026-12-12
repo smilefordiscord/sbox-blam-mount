@@ -229,11 +229,14 @@ static class LensFlares
 			return null;
 
 		var builder = Model.Builder.WithName( name );
+		var held = new List<Material>();
 		foreach ( var (key, (bitmap, vertices)) in meshes )
 		{
 			var material = Material.Create( $"{name}/{bitmap.Path.Replace( '\\', '/' )}_{key.Index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 				continue;
+
+			held.Add( material );
 
 			FrameCopyReaders.Register( material );
 
@@ -252,7 +255,7 @@ static class LensFlares
 			builder.AddMesh( mesh );
 		}
 
-		return builder.Create();
+		return builder.Create().HoldMaterials( held );
 	}
 
 	/// <summary>

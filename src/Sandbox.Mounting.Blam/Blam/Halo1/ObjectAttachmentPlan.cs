@@ -161,13 +161,16 @@ public static class ObjectAttachmentPlan
 	/// <summary>
 	/// The prefab's children, in the order of the attachments block, then the light volumes.
 	/// </summary>
-	public static List<AttachmentChild> Plan( CacheFile cache, TagEntry objectTag )
+	/// <param name="firstPerson">When true, uses the weapon's first person model markers for effect
+	/// locations and first person-only attachment frames so first person effects (such as the
+	/// flamethrower's pilot light) are placed on their first person markers.</param>
+	public static List<AttachmentChild> Plan( CacheFile cache, TagEntry objectTag, bool firstPerson = false )
 	{
 		var children = new List<AttachmentChild>();
 		var modelTag = ObjectTags.GetObjectModel( cache, objectTag );
 		var model = modelTag is not null && modelTag.Class == TagClasses.GbxModel ? new GbxModelTag( cache, modelTag ) : null;
 		var sites = model is null ? new Dictionary<string, List<(string Name, ModelMarker Marker)>>() : Sites( cache, model, TakenNames( cache, model ) );
-		var firstPerson = FirstPersonSites( cache, objectTag );
+		var fpSites = FirstPersonSites( cache, objectTag );
 
 		var inFlight = objectTag.Class == ProjectileClass;
 		var (values, active) = ObjectFunctions.RestState( cache, objectTag );
@@ -187,7 +190,8 @@ public static class ObjectAttachmentPlan
 			int primary, int secondary, int changeColor, float rest, bool on )
 		{
 			var placed = sites.TryGetValue( marker ?? "", out var list ) && instance < list.Count ? list[instance] : default;
-			var fp = firstPerson.TryGetValue( marker ?? "", out var fpList ) && instance < fpList.Count ? fpList[instance] : "";
+			var fpPlaced = fpSites.TryGetValue( marker ?? "", out var fpList ) && instance < fpList.Count ? fpList[instance] : default;
+			var fp = fpPlaced.Name ?? "";
 
 			var at = string.IsNullOrEmpty( placed.Name ) ? (string.IsNullOrEmpty( marker ) ? "origin" : marker) : placed.Name;
 			var baseName = $"{at} / {System.IO.Path.GetFileName( type.Path )}.{type.Class.ToString().TrimEnd()}";
@@ -205,10 +209,12 @@ public static class ObjectAttachmentPlan
 			if ( !on )
 				tags.Add( "halo_off_at_rest" );
 
+			var frame = firstPerson && fpPlaced.Marker is not null ? fpPlaced.Marker : placed.Marker;
+			var effectSites = firstPerson ? fpSites : sites;
 			children.Add( new AttachmentChild( name, kind, type, index, marker ?? "", placed.Name ?? "", fp,
-				placed.Marker?.Position ?? Vector3.Zero, placed.Marker?.Rotation ?? Quaternion.Identity, lensFlare,
+				frame?.Position ?? Vector3.Zero, frame?.Rotation ?? Quaternion.Identity, lensFlare,
 				primary, secondary, changeColor, rest, on, tags,
-				kind == AttachmentKind.Effect ? LocationSites( new EffectTag( cache, type ), sites ) : null ) );
+				kind == AttachmentKind.Effect ? LocationSites( new EffectTag( cache, type ), effectSites ) : null ) );
 		}
 
 		var attachments = ObjectAttachments.Read( cache, objectTag );
@@ -383,13 +389,13 @@ public static class ObjectAttachmentPlan
 	}
 
 	/// <summary>
-	/// For a weapon, each marker's attachment names on its first person model (<c>_fp.vmdl</c>):
-	/// the weapon's own markers come first there, named against the view model's bone names.
-	/// Markers on nodes the view model's skeleton doesn't have aren't attachments.
+	/// For a weapon, each marker's attachment names and model-space frames on its first person model
+	/// (<c>_fp.vmdl</c>): the weapon's own markers come first there, named against the view model's
+	/// bone names. Markers on nodes the view model's skeleton doesn't have aren't attachments.
 	/// </summary>
-	static Dictionary<string, List<string>> FirstPersonSites( CacheFile cache, TagEntry objectTag )
+	static Dictionary<string, List<(string Name, ModelMarker Marker)>> FirstPersonSites( CacheFile cache, TagEntry objectTag )
 	{
-		var result = new Dictionary<string, List<string>>( StringComparer.Ordinal );
+		var result = new Dictionary<string, List<(string, ModelMarker)>>( StringComparer.Ordinal );
 		var weapon = FirstPersonWeapon.Find( cache, objectTag );
 		var skeleton = weapon is null ? null : FirstPersonSkeleton.Create( cache, weapon );
 		if ( skeleton is null )
@@ -397,18 +403,32 @@ public static class ObjectAttachmentPlan
 
 		var bones = UniqueBoneNames.Of( skeleton.GraphNodes.Select( n => skeleton.Graph.NodeNames[n] ) );
 		var model = skeleton.WeaponModel;
-		foreach ( var (name, instance) in ModelMarkerNames.Name( model, bones ) )
+		var frames = ObjectAttachments.ReadMarkers( cache, model.Tag );
+		var frameOf = new Dictionary<(int Marker, int Instance), ModelMarker>();
+		var k = 0;
+		for ( var m = 0; m < model.Markers.Count; m++ )
 		{
-			if ( instance.Node < 0 || instance.Node >= skeleton.WeaponBones.Count || skeleton.WeaponBones[instance.Node] < 0 )
-				continue;
+			for ( var i = 0; i < model.Markers[m].Instances.Count && k < frames.Count; i++ )
+				frameOf[(m, i)] = frames[k++];
+		}
 
-			var marker = model.Markers.FirstOrDefault( m => IndexOf( m.Instances, instance ) >= 0 );
-			if ( marker is null || name.Contains( ':' ) )
-				continue;
+		var named = ModelMarkerNames.Name( model, bones );
+		for ( var m = 0; m < model.Markers.Count; m++ )
+		{
+			var marker = model.Markers[m];
+			var list = new List<(string, ModelMarker)>();
+			foreach ( var (name, instance) in named )
+			{
+				if ( instance.Node < 0 || instance.Node >= skeleton.WeaponBones.Count || skeleton.WeaponBones[instance.Node] < 0 )
+					continue;
 
-			if ( !result.TryGetValue( marker.Name, out var list ) )
-				result[marker.Name] = list = new List<string>();
-			list.Add( name );
+				var i = IndexOf( marker.Instances, instance );
+				if ( i >= 0 && !name.Contains( ':' ) )
+					list.Add( (name, frameOf.GetValueOrDefault( (m, i) )) );
+			}
+
+			if ( list.Count > 0 )
+				result.TryAdd( marker.Name, list );
 		}
 
 		return result;

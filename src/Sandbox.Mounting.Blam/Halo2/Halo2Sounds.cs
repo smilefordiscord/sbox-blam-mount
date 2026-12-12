@@ -39,6 +39,11 @@ sealed class Halo2Sounds : IDisposable
 	public static string EventPath( string tagPath ) => $"mount://halo2/{Halo2Mount.ResourcePath( tagPath )}.sound";
 
 	/// <summary>
+	/// Full path to a sound tag's scale 1 sound event (<see cref="RegisterScaleOne"/>).
+	/// </summary>
+	public static string ScaleOneEventPath( string tagPath ) => $"mount://halo2/{Halo2Mount.ResourcePath( tagPath )}__scale1.sound";
+
+	/// <summary>
 	/// Registers the sound and looping sound tags a map holds that an earlier map hasn't registered.
 	/// </summary>
 	public void Register( MountContext context, CacheFile cache, Sandbox.Diagnostics.Logger log )
@@ -111,16 +116,18 @@ sealed class Halo2Sounds : IDisposable
 		if ( playing < 0 )
 			return;
 
-		var playingRange = sound.PitchRanges[playing];
-
 		// The variance can be negative (gulls: -3 dB down to -33 dB).
 		SoundRegistry.Playing At( float scale )
 		{
 			var classGain = sound.ClassGainAt( soundClass, scale );
 			var pitch = sound.Scale.PitchAt( scale );
+			var rangeIndex = sound.ChoosePitchRange( pitch + (playback.RandomPitchMin + playback.RandomPitchMax) * 0.5f, r => rangeFiles[r].Count > 0 );
+			if ( rangeIndex < 0 )
+				rangeIndex = playing;
+			var range = sound.PitchRanges[rangeIndex];
 			return new( Decibels( MathF.Min( 0, playback.GainBase + MathF.Min( 0, playback.GainVariance ) + classGain ) ),
 				Decibels( MathF.Min( 0, playback.GainBase + MathF.Max( 0, playback.GainVariance ) + classGain ) ),
-				playingRange.RateAt( pitch + playback.RandomPitchMin ), playingRange.RateAt( pitch + playback.RandomPitchMax ) );
+				range.RateAt( pitch + playback.RandomPitchMin ), range.RateAt( pitch + playback.RandomPitchMax ), rangeIndex );
 		}
 
 		// What looping sounds play it with. MCC plays sound scenery and cluster background sounds at scale 1 (live:
@@ -146,6 +153,9 @@ sealed class Halo2Sounds : IDisposable
 
 	// Registers a sound tag's event under another name too (an effect role, see EffectRoles); false if the sound has none.
 	public bool Alias( MountContext context, string name, string tagPath ) => _registry.Alias( context, name, tagPath );
+
+	// Registers a sound tag's scale 1 event (<tag>__scale1.sound), for surface footsteps.
+	public bool RegisterScaleOne( MountContext context, string tagPath ) => _registry.RegisterScaleOne( context, tagPath );
 
 	/// <summary>
 	/// The resources registered for a looping sound tag, or null if none of its sounds have samples.

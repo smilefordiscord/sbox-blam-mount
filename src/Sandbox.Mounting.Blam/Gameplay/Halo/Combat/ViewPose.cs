@@ -235,7 +235,7 @@ public sealed class ViewPose {
 	Transform[] _last;
 	Transform[] _snapshot;
 	Transform[] _animatedWorld;
-	Transform[] _finalWorld;
+	Transform[] _model;
 	int _interpolationIndex;
 	int _interpolationCount;
 
@@ -256,7 +256,7 @@ public sealed class ViewPose {
 		if ( !renderer.IsValid() || renderer.Model is null ) return null;
 
 		var overlays = AnimationClip.Load( graph, "first-person overlays" );
-		if ( overlays is null || overlays.FrameCount < 9 ) return null;
+		if ( overlays is { FrameCount: < 9 } ) overlays = null;
 
 		var pose = new ViewPose( renderer, overlays,
 			AnimationClip.Load( graph, "first-person moving" ),
@@ -273,7 +273,7 @@ public sealed class ViewPose {
 		pose._last = new Transform[all.Count];
 		pose._snapshot = new Transform[all.Count];
 		pose._animatedWorld = new Transform[all.Count];
-		pose._finalWorld = new Transform[all.Count];
+		pose._model = new Transform[all.Count];
 		foreach ( var b in pose._bones )
 			b.Object.Flags |= GameObjectFlags.ProceduralBone;
 		return pose;
@@ -355,8 +355,6 @@ public sealed class ViewPose {
 		var rendererTransform = _renderer.SceneModel.IsValid() ? _renderer.SceneModel.Transform : _renderer.WorldTransform;
 		var scale = rendererTransform.Scale;
 		var root = rendererTransform.WithScale( MathF.Max( scale.x, MathF.Max( scale.y, scale.z ) ) );
-		_drawnRenderer = rendererTransform;
-		_drawnRoot = root;
 		for ( var i = 0; i < _bones.Count; i++ ) {
 			var bone = _bones[i].Bone;
 			if ( !_renderer.TryGetBoneTransformAnimation( bone, out var world ) ) {
@@ -395,15 +393,17 @@ public sealed class ViewPose {
 			if ( ammoFrame >= 0 ) local = ClipOverlay.Apply( local, _ammunition, name, ammoFrame, 1 );
 			if ( movingFrame >= 0 ) local = OverlaySmooth( local, _moving, name, movingFrame );
 
-			if ( sway.Position.x > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 0, sway.Position.x );
-			else if ( sway.Position.x < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 1, -sway.Position.x );
-			if ( sway.Position.y < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 2, -sway.Position.y );
-			else if ( sway.Position.y > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 3, sway.Position.y );
-			if ( sway.Turning.x > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 4, sway.Turning.x );
-			else if ( sway.Turning.x < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 5, -sway.Turning.x );
-			if ( sway.Turning.y < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 6, -sway.Turning.y );
-			else if ( sway.Turning.y > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 7, sway.Turning.y );
-			if ( sway.PushBack > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 8, sway.PushBack );
+			if ( _overlays is not null ) {
+				if ( sway.Position.x > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 0, sway.Position.x );
+				else if ( sway.Position.x < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 1, -sway.Position.x );
+				if ( sway.Position.y < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 2, -sway.Position.y );
+				else if ( sway.Position.y > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 3, sway.Position.y );
+				if ( sway.Turning.x > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 4, sway.Turning.x );
+				else if ( sway.Turning.x < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 5, -sway.Turning.x );
+				if ( sway.Turning.y < 0 ) local = ClipOverlay.Apply( local, _overlays, name, 6, -sway.Turning.y );
+				else if ( sway.Turning.y > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 7, sway.Turning.y );
+				if ( sway.PushBack > 0 ) local = ClipOverlay.Apply( local, _overlays, name, 8, sway.PushBack );
+			}
 
 			if ( interpolate < 1 && _primed ) {
 				var from = _snapshot[i];
@@ -416,7 +416,7 @@ public sealed class ViewPose {
 			_last[i] = local;
 
 			// The renderer reads bone objects as parent-relative and applies its own scale once to the whole skeleton.
-			_finalWorld[i] = (parent >= 0 ? _finalWorld[parent] : root).ToWorld( local );
+			_model[i] = parent >= 0 ? _model[parent].ToWorld( local ) : local;
 			go.LocalTransform = local;
 		}
 		_primed = true;
@@ -439,21 +439,18 @@ public sealed class ViewPose {
 		return new Transform( track.Position[from].LerpTo( track.Position[to], t ), HaloRotation.Nlerp( track.Rotation[from], track.Rotation[to], t ), scale );
 	}
 
-	Transform _drawnRenderer;
-	Transform _drawnRoot;
-
 	// A model marker on this frame's drawn pose, or null before the first pose.
-	// Position follows the spread weapon and rotation the renderer's axes, like the renderer's own markers.
-	// The renderer's markers lag a frame behind the drawn weapon; this doesn't.
+	// Position follows the spread weapon at the renderer's current WorldTransform (SceneModel.Transform stays a frame behind until FinishUpdate) and rotation the renderer's axes.
 	public Transform? Marker( string name ) {
-		if ( !_primed || Failed ) return null;
+		if ( !_primed || Failed || !_renderer.IsValid() ) return null;
 		var attachment = _renderer.Model?.Attachments?.Get( name );
 		if ( attachment?.Bone is null ) return null;
 		var slot = _bones.FindIndex( b => b.Bone.Index == attachment.Bone.Index );
 		if ( slot < 0 ) return null;
 
-		var model = _drawnRoot.ToLocal( _finalWorld[slot].ToWorld( attachment.LocalTransform ) );
-		return new Transform( _drawnRenderer.PointToWorld( model.Position ), _drawnRenderer.Rotation * model.Rotation );
+		var drawn = _renderer.WorldTransform;
+		var model = _model[slot].ToWorld( attachment.LocalTransform );
+		return new Transform( drawn.PointToWorld( model.Position ), drawn.Rotation * model.Rotation );
 	}
 
 	// A looping overlay at full strength, blended between its 30 Hz frames.

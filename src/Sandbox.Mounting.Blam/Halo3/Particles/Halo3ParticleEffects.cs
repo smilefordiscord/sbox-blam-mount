@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // How prefabs and scenes ask Halo3ParticleWorld to play a Halo 3 effect with engine components only, as Halo 2's (Halo2ParticleEffects on h2-particles): the root is tagged halo3_effect and the effect's token (plus halo3_fx_loop for one that loops for ever, as objects carry them) and keeps a TemporaryEffect so it's found the frame it spawns.
@@ -5,8 +7,22 @@ namespace Sandbox.Mounting.Blam.Halo3;
 static class Halo3ParticleEffects
 {
 	public const string RootTag = "halo3_effect";
+	public const string FirstPersonTag = "halo3_fx_first_person";
+	public const string LocalSoundTag = "halo3_fx_local_sound";
 	public const string LoopTag = "halo3_fx_loop";
+	public const string MuteSoundsTag = "halo3_no_sound";
 	public const string ControlsName = "halo controls";
+
+	static readonly ConditionalWeakTable<GameObject, object> _soundSources = new();
+
+	public static void SetSoundSource( GameObject root, object source )
+	{
+		if ( root is not null && source is not null )
+			_soundSources.AddOrUpdate( root, source );
+	}
+
+	public static object GetSoundSource( GameObject root ) =>
+		root is not null && _soundSources.TryGetValue( root, out var source ) ? source : null;
 
 	// halo3_map_<map>: play the named map's copy of the effect (scenes tag their level's effects so).
 	public const string MapTagPrefix = "halo3_map_";

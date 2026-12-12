@@ -41,7 +41,9 @@ public static class ShotLaunches {
 
 			if ( i == 0 ) first = dir;
 
-			var inherited = dir * MathF.Max( 0, Vector3.Dot( ownerVelocity, dir ) );
+			var inherited = projectile.HasFlag( "combine initial velocity with parent velocity" )
+				? ownerVelocity
+				: dir * MathF.Max( 0, Vector3.Dot( ownerVelocity, dir ) );
 			list.Add( new ProjectileLaunch {
 				Projectile = trigger.Projectile,
 				Origin = origin,

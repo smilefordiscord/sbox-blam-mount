@@ -30,6 +30,9 @@ public static class AnimationDataExport
 		+ "local position = base position + Position (parent space), scale = base scale * Scale. Aiming grids are the identity at their centre frame. "
 		+ "The .vmdl bakes these onto the default pose.";
 
+	const string ReplacementForm = "raw replacement pose, as stored: each frame lists only the nodes the replacement sets and only the components it sets "
+		+ "(missing = keep the pose underneath). Present values replace the corresponding local component directly.";
+
 
 	// Where a model tag's index document goes: anims/objects/characters/masterchief/mp_masterchief/mp_masterchief.json.
 	public static string GraphResource( TagEntry hlmt ) => $"anims/{hlmt.Path.Replace( '\\', '/' )}.json";
@@ -71,12 +74,14 @@ public static class AnimationDataExport
 		var animation = entry.Animation;
 		var data = animation.Decode();
 		var overlay = animation.Type == AnimationType.Overlay;
+		var replacement = animation.Type == AnimationType.Replacement;
+		var partial = overlay || replacement;
 		var model = set.Model;
 		var names = UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 
-		// The animation nodes on bones, in bone order.
+		// The animation nodes on bones, in bone order: an overlay's or replacement's only where it sets something.
 		var driven = Enumerable.Range( 0, Math.Min( data.NodeCount, entry.NodeOfAnimationNode.Length ) )
-			.Where( n => entry.NodeOfAnimationNode[n] >= 0 && (!overlay || data.SetsRotation( n ) || data.SetsTranslation( n ) || data.SetsScale( n )) )
+			.Where( n => entry.NodeOfAnimationNode[n] >= 0 && (!partial || data.SetsRotation( n ) || data.SetsTranslation( n ) || data.SetsScale( n )) )
 			.OrderBy( n => entry.NodeOfAnimationNode[n] )
 			.ToArray();
 
@@ -88,13 +93,28 @@ public static class AnimationDataExport
 			json.WriteNumber( "FrameCount", animation.FrameCount );
 			WriteNodes( json, model, names );
 
+			void WriteArmNodes( string property, IReadOnlyList<int> armIndices )
+			{
+				if ( armIndices is null || armIndices.Count == 0 )
+					return;
+				json.WriteStartArray( property );
+				foreach ( var idx in armIndices )
+				{
+					if ( idx >= 0 && idx < set.Graph.Nodes.Count )
+						json.WriteStringValue( set.Graph.Nodes[idx].Name );
+				}
+				json.WriteEndArray();
+			}
+			WriteArmNodes( "LeftArmNodes", set.Graph.LeftArmNodes );
+			WriteArmNodes( "RightArmNodes", set.Graph.RightArmNodes );
+
 			json.WriteNumber( "Index", index );
 			json.WriteString( "Graph", TagName( animation.Graph.Tag ) );
 			json.WriteString( "Model", ModelResource( hlmt, model, set ) );
 			json.WriteNumber( "FrameRate", animation.FrameRate );
 			json.WriteNumber( "LoopFrame", animation.LoopFrame );
 			json.WriteNumber( "BlendScreen", animation.BlendScreen );
-			json.WriteString( "Form", overlay ? OverlayForm : PoseForm );
+			json.WriteString( "Form", overlay ? OverlayForm : replacement ? ReplacementForm : PoseForm );
 			json.WriteString( "Convention", Convention );
 			json.WriteNumber( "UnitsPerWorldUnit", Round( scale ) );
 
@@ -120,7 +140,7 @@ public static class AnimationDataExport
 			json.WriteStartArray( "Frames" );
 			for ( var f = 0; f < animation.FrameCount; f++ )
 			{
-				var pose = overlay ? null : set.LocalPose( entry, f );
+				var pose = partial ? null : set.LocalPose( entry, f );
 				json.WriteStartObject();
 				json.WriteStartArray( "Nodes" );
 				foreach ( var n in driven )
@@ -128,9 +148,11 @@ public static class AnimationDataExport
 					var bone = entry.NodeOfAnimationNode[n];
 					json.WriteStartObject();
 					json.WriteNumber( "Node", bone );
-					var rotation = overlay ? data.Rotation( n, f ) : pose[bone].Rotation;
-					var translation = overlay ? data.Translation( n, f ) : pose[bone].Translation;
-					var nodeScale = overlay ? data.Scale( n, f ) : pose[bone].Scale;
+					var rotation = partial ? data.Rotation( n, f ) : pose[bone].Rotation;
+					var translation = partial ? data.Translation( n, f ) : pose[bone].Translation;
+					var nodeScale = partial ? data.Scale( n, f ) : pose[bone].Scale;
+					if ( replacement && bone == 0 && translation is { } root && entry.RootZScale != 1 )
+						translation = root with { Z = root.Z * entry.RootZScale };
 					if ( rotation is { } r )
 					{
 						json.WritePropertyName( "Rotation" );
@@ -169,6 +191,21 @@ public static class AnimationDataExport
 			json.WriteString( "Convention", Convention );
 			json.WriteNumber( "UnitsPerWorldUnit", Round( UnitsPerWorldUnit ) );
 			WriteNodes( json, model, names );
+
+			void WriteArmNodes( string property, IReadOnlyList<int> armIndices )
+			{
+				if ( armIndices is null || armIndices.Count == 0 )
+					return;
+				json.WriteStartArray( property );
+				foreach ( var idx in armIndices )
+				{
+					if ( idx >= 0 && idx < set.Graph.Nodes.Count )
+						json.WriteStringValue( set.Graph.Nodes[idx].Name );
+				}
+				json.WriteEndArray();
+			}
+			WriteArmNodes( "LeftArmNodes", set.Graph.LeftArmNodes );
+			WriteArmNodes( "RightArmNodes", set.Graph.RightArmNodes );
 
 			json.WriteStartArray( "Animations" );
 			for ( var i = 0; i < set.Animations.Count; i++ )

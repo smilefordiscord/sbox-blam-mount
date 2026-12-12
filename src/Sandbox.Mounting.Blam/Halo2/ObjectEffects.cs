@@ -85,7 +85,10 @@ static class ObjectEffects
 		var sites = new Dictionary<string, GameObject>( StringComparer.OrdinalIgnoreCase );
 		foreach ( var attachment in attachments )
 		{
-			foreach ( var (name, rotation, translation) in Markers( renderModel, attachment.Marker ) )
+			var isEffect = EffectTag.IsEffect( attachment.Type );
+			// An effect attachment makes one effect on the object; its own locations place it at each instance of their markers on the model.
+			var attachmentMarkers = isEffect ? Markers( renderModel, attachment.Marker ).Take( 1 ) : Markers( renderModel, attachment.Marker );
+			foreach ( var (name, rotation, translation) in attachmentMarkers )
 			{
 				try
 				{
@@ -95,10 +98,10 @@ static class ObjectEffects
 						site = string.IsNullOrEmpty( name ) ? root : new GameObject( root, true, name );
 						site.LocalPosition = string.IsNullOrEmpty( name ) ? site.LocalPosition : (Vector3)translation * Halo2Mount.WorldScale;
 						if ( !string.IsNullOrEmpty( name ) )
-							site.LocalRotation = Rotation.LookAt( (Vector3)System.Numerics.Vector3.Transform( System.Numerics.Vector3.UnitX, rotation ),
-								(Vector3)System.Numerics.Vector3.Transform( System.Numerics.Vector3.UnitZ, rotation ) );
+							site.LocalRotation = MarkerRotation( rotation );
 						sites[name] = site;
 					}
+					var siteLocal = string.IsNullOrEmpty( name ) ? global::Transform.Zero : MarkerTransform( rotation, translation );
 
 					var at = new GameObject( site, true, System.IO.Path.GetFileName( attachment.Type.Path ) );
 					at.Tags.Add( Tag );
@@ -140,6 +143,7 @@ static class ObjectEffects
 						// In scenes nothing drives the object's functions: effect scale A is the primary function's value at rest.
 						var a = tagFunctions || string.IsNullOrEmpty( attachment.PrimaryScale ) || OnAtRest.Contains( attachment.PrimaryScale ) ? 1 : Math.Clamp( ShaderInputs.AtRest( 0.5f ).Value( attachment.PrimaryScale ), 0, 1 );
 						Halo2EffectBuilder.Build( new EffectTag( attachment.Type ), at, looping: true, a, firstPerson: firstPerson );
+						PlaceEffectLocations( at, siteLocal, renderModel );
 					}
 				}
 				catch ( Exception e )
@@ -203,6 +207,71 @@ static class ObjectEffects
 
 	static bool ShowsAtRest( ObjectAttachment attachment ) =>
 		string.IsNullOrEmpty( attachment.PrimaryScale ) || OnAtRest.Contains( attachment.PrimaryScale ) || ShaderInputs.AtRest( 0.5f ).Value( attachment.PrimaryScale ) > 0;
+
+	// The effect's locations are markers of the object's model, wherever the attachment itself sits (Ivory Tower's HVAC lifts: attached at the origin, their location "direction_up" points up).
+	// A marker with several instances (Dune's gate emitters, the energy sword's blade) gets a location child each, up to Halo's limit.
+	static void PlaceEffectLocations( GameObject effect, Transform siteLocal, RenderModelTag model )
+	{
+		foreach ( var location in effect.Children.Where( c => c.Tags.Has( "halo_effect_location", false ) ).ToList() )
+		{
+			var markers = ModelMarkers( model, location.Name );
+			if ( markers.Count > 0 )
+			{
+				var count = Math.Min( markers.Count, 16 );
+				for ( var i = 0; i < count; i++ )
+				{
+					var go = i == 0 ? location : location.Clone( global::Transform.Zero, effect, true, location.Name );
+					go.LocalTransform = siteLocal.ToLocal( MarkerTransform( markers[i].Rotation, markers[i].Translation ) );
+					go.Tags.Remove( Halo2EffectBuilder.WorldUpTag );
+					go.Tags.Remove( Halo2EffectBuilder.WorldDownTag );
+				}
+			}
+			else if ( location.Tags.Has( Halo2EffectBuilder.WorldUpTag, false ) )
+			{
+				location.LocalRotation = siteLocal.Rotation.Inverse * Rotation.LookAt( Vector3.Up, Vector3.Backward );
+			}
+			else if ( location.Tags.Has( Halo2EffectBuilder.WorldDownTag, false ) )
+			{
+				location.LocalRotation = siteLocal.Rotation.Inverse * Rotation.LookAt( Vector3.Down, Vector3.Forward );
+			}
+		}
+	}
+
+	static Transform MarkerTransform( System.Numerics.Quaternion rotation, System.Numerics.Vector3 translation ) =>
+		new( (Vector3)translation * Halo2Mount.WorldScale, MarkerRotation( rotation ) );
+
+	static Rotation MarkerRotation( System.Numerics.Quaternion rotation ) =>
+		Rotation.LookAt( (Vector3)System.Numerics.Vector3.Transform( System.Numerics.Vector3.UnitX, rotation ),
+			(Vector3)System.Numerics.Vector3.Transform( System.Numerics.Vector3.UnitZ, rotation ) );
+
+	// Every distinct instance of a marker in the model's default pose (model space, world units), or none when the model lacks it.
+	static List<(System.Numerics.Quaternion Rotation, System.Numerics.Vector3 Translation)> ModelMarkers( RenderModelTag model, string name )
+	{
+		var found = new List<(System.Numerics.Quaternion, System.Numerics.Vector3)>();
+		if ( model is null || string.IsNullOrEmpty( name ) )
+			return found;
+
+		var pose = model.DefaultPose();
+		var seen = new HashSet<(int, System.Numerics.Vector3)>();
+		foreach ( var marker in model.Markers )
+		{
+			if ( !string.Equals( marker.Name, name, StringComparison.OrdinalIgnoreCase ) || !seen.Add( (marker.Node, marker.Translation) ) )
+				continue;
+
+			var markerRotation = System.Numerics.Quaternion.Normalize( marker.Rotation );
+			if ( marker.Node >= 0 && marker.Node < pose.Length )
+			{
+				var (rotation, translation) = pose[marker.Node];
+				found.Add( (System.Numerics.Quaternion.Normalize( rotation * markerRotation ), translation + System.Numerics.Vector3.Transform( marker.Translation, rotation )) );
+			}
+			else
+			{
+				found.Add( (markerRotation, marker.Translation) );
+			}
+		}
+
+		return found;
+	}
 
 	/// <summary>
 	/// Every marker of the name in model space (default pose), named as the model's attachments are (the second and

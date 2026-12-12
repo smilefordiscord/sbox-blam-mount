@@ -18,8 +18,10 @@ public sealed class HaloBodyPose {
 
 	readonly Link[] _links;
 
-	// Halo CE's Max biped and Halo 2's Spartan name their spines, arms and legs alike; their toes and fingers differ.
-	static Link[] BuildLinks( bool halo2 ) {
+	enum SkeletonKind { Halo1, Halo2, Halo3 }
+
+	// Halo CE's Max biped, Halo 2's Spartan, and Halo 3's Spartan name their spines, arms and legs alike; their toes and fingers differ.
+	static Link[] BuildLinks( SkeletonKind kind ) {
 		var links = new List<Link> {
 			new( "pelvis", "pelvis", "spine_0", "spine" ),
 			new( "spine_0", "spine", "neck_0", "neck" ),
@@ -29,17 +31,31 @@ public sealed class HaloBodyPose {
 			new( "head", "head" ),
 		};
 		foreach ( var (side, halo) in new[] { ("L", "l"), ("R", "r") } ) {
-			var toe = halo2 ? $"{halo} toe" : $"{halo} toe0";
+			var toe = kind == SkeletonKind.Halo1 ? $"{halo} toe0" : $"{halo} toe";
 			links.Add( new( $"clavicle_{side}", $"{halo} clavicle", $"arm_upper_{side}", $"{halo} upperarm" ) );
 			links.Add( new( $"arm_upper_{side}", $"{halo} upperarm", $"arm_lower_{side}", $"{halo} forearm" ) );
 			links.Add( new( $"arm_lower_{side}", $"{halo} forearm", $"hand_{side}", $"{halo} hand" ) );
-			links.Add( halo2 ? new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index1" ) : new( $"hand_{side}", $"{halo} hand", $"finger_middle_0_{side}", $"{halo} finger2" ) );
+			links.Add( kind switch {
+				SkeletonKind.Halo3 => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index low" ),
+				SkeletonKind.Halo2 => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index1" ),
+				_ => new( $"hand_{side}", $"{halo} hand", $"finger_middle_0_{side}", $"{halo} finger2" ),
+			} );
 			links.Add( new( $"leg_upper_{side}", $"{halo} thigh", $"leg_lower_{side}", $"{halo} calf" ) );
 			links.Add( new( $"leg_lower_{side}", $"{halo} calf", $"ankle_{side}", $"{halo} foot" ) );
 			links.Add( new( $"ankle_{side}", $"{halo} foot", $"ball_{side}", toe ) );
 			links.Add( new( $"ball_{side}", toe ) );
 
-			if ( halo2 ) {
+			if ( kind == SkeletonKind.Halo3 ) {
+				// Halo 3's Spartan has all five fingers with three segments each: low, mid, tip.
+				foreach ( var finger in new[] { "thumb", "index", "middle", "ring", "pinky" } ) {
+					links.Add( new( $"finger_{finger}_0_{side}", $"{halo} {finger} low", $"finger_{finger}_1_{side}", $"{halo} {finger} mid" ) );
+					links.Add( new( $"finger_{finger}_1_{side}", $"{halo} {finger} mid", $"finger_{finger}_2_{side}", $"{halo} {finger} tip" ) );
+					links.Add( new( $"finger_{finger}_2_{side}", $"{halo} {finger} tip" ) );
+				}
+				continue;
+			}
+
+			if ( kind == SkeletonKind.Halo2 ) {
 				// Halo 2's Spartan has a thumb, index and ring finger of two segments each; the middle finger follows the ring.
 				foreach ( var (finger, source) in new[] { ("thumb", "thumb"), ("index", "index"), ("ring", "ring"), ("middle", "ring") } ) {
 					links.Add( new( $"finger_{finger}_0_{side}", $"{halo} {source}1", $"finger_{finger}_1_{side}", $"{halo} {source}2" ) );
@@ -116,7 +132,7 @@ public sealed class HaloBodyPose {
 
 	public Halo2.Combat.SpartanAnimation Halo2Animation => _halo2;
 
-	HaloBodyPose( Model halo, string graph, UnitAnimation animation, Halo2.Combat.SpartanAnimation halo2 ) {
+	HaloBodyPose( Model halo, string graph, UnitAnimation animation, Halo2.Combat.SpartanAnimation halo2, SkeletonKind kind ) {
 		_halo = halo;
 		GraphPath = graph;
 		_animation = animation;
@@ -127,7 +143,7 @@ public sealed class HaloBodyPose {
 			_haloRest[i] = bones[i].LocalTransform;
 			_haloNodes.TryAdd( Normalize( bones[i].Name ), i );
 		}
-		_links = BuildLinks( halo2 is not null );
+		_links = BuildLinks( kind );
 	}
 
 	// The multiplayer Spartan's model and graph; null without Halo CE mounted.
@@ -136,7 +152,7 @@ public sealed class HaloBodyPose {
 		var graph = biped?.AnimationGraph ?? "characters/cyborg/cyborg.antr";
 		var model = HaloResources.LoadModel( biped?.Model ?? "characters/cyborg/cyborg.gbxmodel" );
 		var animation = model is null ? null : UnitAnimation.CreateHeadless( model, graph );
-		return animation is null ? null : new HaloBodyPose( model, graph, animation, null );
+		return animation is null ? null : new HaloBodyPose( model, graph, animation, null, SkeletonKind.Halo1 );
 	}
 
 	// Halo 2's multiplayer Spartan and its graph, facing where the player's body does; null without Halo 2 mounted.
@@ -145,7 +161,16 @@ public sealed class HaloBodyPose {
 		var model = Halo2.Combat.HaloResources.LoadModel( tag );
 		if ( model is null || Halo2.Combat.SpartanAnimation.Create( model, tag ) is not { } animation ) return null;
 		animation.FixedFacing = true;
-		return new HaloBodyPose( model, tag, null, animation );
+		return new HaloBodyPose( model, tag, null, animation, SkeletonKind.Halo2 );
+	}
+
+	// Halo 3's multiplayer Spartan and its graph, facing where the player's body does; null without Halo 3 mounted.
+	public static HaloBodyPose CreateHalo3() {
+		const string tag = "objects/characters/masterchief/mp_masterchief/mp_masterchief.hlmt";
+		var model = MountResources<Halo3Game>.LoadModel( tag );
+		if ( model is null || Halo2.Combat.SpartanAnimation.Create( model, tag, Halo3Game.Ident, MountData<Halo3Game>.ReadMount ) is not { } animation ) return null;
+		animation.FixedFacing = true;
+		return new HaloBodyPose( model, tag, null, animation, SkeletonKind.Halo3 );
 	}
 
 	// "bip01 l upperarm", "Bip01_L_UpperArm" and "l upperarm" are the same node.
@@ -294,6 +319,14 @@ public sealed class HaloBodyPose {
 		if ( rig is null || rig.HandR < 0 || rig.Source[rig.HandR] < 0 || HaloMarker( name ) is not { } marker ) return null;
 		var hand = _halosPose[rig.Source[rig.HandR]];
 		return HaloFrame( rig, rig.HandR ).ToWorld( hand.ToLocal( marker ) );
+	}
+
+	// A marker on the Spartan's left hand ("left_hand", where dual-wielding hangs the left weapon) as posed on the player's left hand.
+	public Transform? LeftHandMarker( string name ) {
+		var rig = _posed;
+		if ( rig is null || rig.HandL < 0 || rig.Source[rig.HandL] < 0 || HaloMarker( name ) is not { } marker ) return null;
+		var hand = _halosPose[rig.Source[rig.HandL]];
+		return HaloFrame( rig, rig.HandL ).ToWorld( hand.ToLocal( marker ) );
 	}
 
 	// Halo's pelvis off the seat, its height scaled by the model's legs over Halo's.

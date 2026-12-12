@@ -16,6 +16,11 @@ public sealed partial class Halo2Weapon {
 	float _fov, _fovTarget = -1, _fovVelocity, _fovAcceleration, _fovTimer;
 	float _fovSteppedAt = -1;
 
+	void ResetZoom() {
+		_fov = _fovVelocity = _fovAcceleration = _fovTimer = 0;
+		_fovTarget = _fovSteppedAt = -1;
+	}
+
 	// Halo's field of view angle that renders at this vertical field of view.
 	static float HaloFovFromVertical( float vertical ) =>
 		2 * MathF.Atan( MathF.Tan( vertical.DegreeToRadian() * 0.5f / RenderVerticalScale ) / 0.75f ).RadianToDegree();

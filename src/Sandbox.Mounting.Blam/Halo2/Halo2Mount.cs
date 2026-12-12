@@ -69,7 +69,6 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		if ( !global::Blam.Halo2.PeriodicTables.TryLoad( System.IO.Path.Combine( GameDirectory, "halo2.dll" ) ) )
 			Log.Warning( "Couldn't read the periodic function tables from halo2.dll; using approximations" );
 		var shared = GetCache( sharedPath );
-		Halo2Surfaces.Register( context, shared );
 
 		// Multiplayer maps take most of their tags from shared.map; the first map to contain a tag provides it.
 		var registeredTextures = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
@@ -91,12 +90,17 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		tagData.Collect( shared );
 		Sounds = Halo2Sounds.Open( mapsDirectory, Log );
 		Sounds?.Register( context, shared, Log );
+		Halo2Surfaces.Register( context, shared, Sounds );
 		var registeredEffects = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		Halo2Effects.Register( context, shared, registeredEffects );
 		LightVolumeModels.Register( context, shared, registeredEffects );
 		LensFlareModels.Register( context, shared, registeredEffects );
+		ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( shared ), preferred: true );
+		DestructiblePropCatalog.AddRange( global::Blam.Halo2.DestructiblePropReader.Read( shared ), preferred: true );
 
 		var sandboxWeapons = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		var playerModels = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		PlayerModels.Register( context, Ident, shared, playerModels );
 		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( mapsDirectory, "*.map" ).Order() )
 		{
 			if ( ResourceMapNames.Contains( System.IO.Path.GetFileNameWithoutExtension( mapPath ) ) )
@@ -116,7 +120,10 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 				Halo2Effects.Register( context, cache, registeredEffects );
 				LightVolumeModels.Register( context, cache, registeredEffects );
 				LensFlareModels.Register( context, cache, registeredEffects );
+				ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
+				DestructiblePropCatalog.AddRange( global::Blam.Halo2.DestructiblePropReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
 				RegisterSandboxWeapons( context, cache, sandboxWeapons );
+				PlayerModels.Register( context, Ident, cache, playerModels );
 
 				if ( cache.Type != CacheType.MainMenu )
 					context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath ) );
@@ -143,6 +150,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		var fontTable = Halo2Fonts.Table( GameDirectory );
 		Halo2Fonts.Register( context, GameDirectory, fontTable );
 		tagData.Register( context, sharedPath, fontTable );
+		HaloWeapons.SandboxEquipment.RegisterHalo2( context );
 		Halo2ParticleWorld.Watch();
 		HaloMotionBlurScene.Watch();
 
@@ -235,7 +243,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 
 			registered.Add( entry.Tag );
 			var icon = WeaponGlyph.CodePoint( cache, tag ) is { } codePoint ? new WeaponIconLoader( codePoint ) : null;
-			HaloWeapons.SandboxWeapons.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", icon, halo2: true );
+			HaloWeapons.SandboxWeapons.Register<HaloWeapons.Halo2Weapon>( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", icon );
 		}
 	}
 
@@ -245,17 +253,32 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		var bipeds = cache.Type is CacheType.Shared or CacheType.Multiplayer;
 		foreach ( var tag in cache.Tags )
 		{
-			if ( tag.Cache == cache && ObjectTag.IsObject( tag ) && new ObjectTag( tag ).Model is { Address: not 0 } objectModel )
+			if ( tag.Cache == cache && ObjectTag.IsObject( tag ) )
 			{
-				if ( tag.Class == CrateClass || (bipeds && tag.Class == BipedClass) )
-					physicsModels.Add( ResourcePath( objectModel.Path ) );
-				else if ( tag.Class == WeaponClass && objectModel.Class == ModelTag.Class )
+				var obje = new ObjectTag( tag );
+				var shape = new MovingObjectLights.ObjectShape( obje.BoundingOffset, obje.BoundingRadius, obje.Type, obje.SearchesCardinalDirections );
+				if ( !string.IsNullOrEmpty( tag.Path ) )
+					MovingObjectLights.RegisterObjectShape( ResourcePath( tag.Path ), shape );
+
+				if ( obje.Model is { Address: not 0 } objectModel )
 				{
-					var hlmt = new ModelTag( objectModel );
-					if ( PhysicsModelTag.IsPhysicsModel( hlmt.PhysicsModel ) )
-						physicsModels.Add( ResourcePath( objectModel.Path ) );
-					else if ( !CollisionModelTag.IsCollisionModel( hlmt.CollisionModel ) )
-						meshHullModels.Add( ResourcePath( objectModel.Path ) );
+					var modelPath = ResourcePath( objectModel.Path );
+					if ( !string.IsNullOrEmpty( modelPath ) )
+						MovingObjectLights.RegisterObjectShape( modelPath, shape );
+
+					if ( tag.Class == MachineTag.Class )
+						RenderModelBuilder.MarkMachineModel( modelPath );
+
+					if ( tag.Class == CrateClass || (bipeds && tag.Class == BipedClass) )
+						physicsModels.Add( modelPath );
+					else if ( tag.Class == WeaponClass && objectModel.Class == ModelTag.Class )
+					{
+						var hlmt = new ModelTag( objectModel );
+						if ( PhysicsModelTag.IsPhysicsModel( hlmt.PhysicsModel ) )
+							physicsModels.Add( modelPath );
+						else if ( !CollisionModelTag.IsCollisionModel( hlmt.CollisionModel ) )
+							meshHullModels.Add( modelPath );
+					}
 				}
 			}
 
@@ -308,6 +331,9 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 
 	protected override void ShutdownGame()
 	{
+		ExplosiveBarrelCatalog.Clear( Ident );
+		DestructiblePropCatalog.Clear( Ident );
+		DeviceCatalog.Clear( Ident );
 		Halo2ParticleLibrary.Clear();
 		ScenarioSceneLoader.ForgetModels();
 	}

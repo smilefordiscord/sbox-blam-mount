@@ -44,9 +44,11 @@ sealed class HaloSounds : IDisposable
 	readonly SoundTagParams _params;
 
 	/// <summary>
-	/// Each sound tag's gain and pitch modifiers at scale 1, which cluster background sounds play at.
+	/// Each sound tag's gain and pitch modifiers at scale 1 (which cluster background sounds and
+	/// footsteps play at) and whether the tag is stereo.
 	/// </summary>
-	readonly Dictionary<string, (float Gain, float Pitch)> _scaleOne = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, (float Gain, float Pitch, bool Stereo)> _scaleOne = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _footstepEvents = new( StringComparer.OrdinalIgnoreCase );
 
 	HaloSounds( SoundBankIndex index, SoundTagParams parameters )
 	{
@@ -91,6 +93,28 @@ sealed class HaloSounds : IDisposable
 	/// Full path to load a sound tag's sound event with.
 	/// </summary>
 	public static string EventPath( string ident, string tagPath ) => $"mount://{ident}/{HaloCeMount.ResourcePath( tagPath )}.sound";
+
+	/// <summary>
+	/// Full path to a sound tag's surface footstep event (<see cref="RegisterFootstep"/>).
+	/// </summary>
+	public static string FootstepEventPath( string ident, string tagPath ) => $"mount://{ident}/{HaloCeMount.ResourcePath( tagPath )}__footstep.sound";
+
+	/// <summary>
+	/// Registers a sound tag as a surface footstep event (<c>&lt;tag&gt;__footstep.sound</c>), at
+	/// scale 1 and with MCC's half-volume level for unspatialized mono sounds (as s&amp;box's
+	/// PlayerController plays first person footsteps with <c>SpacialBlend = 0</c>).
+	/// </summary>
+	public bool RegisterFootstep( MountContext context, string tagPath )
+	{
+		if ( !_events.TryGetValue( tagPath, out var e ) || !_footstepEvents.Add( tagPath ) )
+			return false;
+
+		var (oneGain, onePitch, stereo) = _scaleOne.GetValueOrDefault( tagPath, (1f, 1f, false) );
+		var gain = e.Gain * oneGain * (stereo ? 1 : 0.5f);
+		context.Add( ResourceType.GameResource, $"{HaloCeMount.ResourcePath( tagPath )}__footstep.sound",
+			new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate * onePitch, e.MaxRate * onePitch, e.MinimumDistance, e.MaximumDistance, gain ) );
+		return true;
+	}
 
 	/// <summary>
 	/// The resource name of one permutation of a sound tag. The first is named after the tag.
@@ -157,7 +181,7 @@ sealed class HaloSounds : IDisposable
 				}
 			}
 
-			_scaleOne[tag.Path] = (sound.OneGainModifier > 0 ? sound.OneGainModifier : 1, sound.OnePitchModifier > 0 ? sound.OnePitchModifier : 1);
+			_scaleOne[tag.Path] = (sound.OneGainModifier > 0 ? sound.OneGainModifier : 1, sound.OnePitchModifier > 0 ? sound.OnePitchModifier : 1, sound.Stereo);
 		}
 
 		foreach ( var tag in cache.Tags )
@@ -244,7 +268,7 @@ sealed class HaloSounds : IDisposable
 			// As a cluster's background sound Halo starts the looping sound at scale 1: the loop at
 			// its gain and pitch at one. A soundscape plays the file as it is, so that pitch goes in
 			// a file of its own.
-			var (oneGain, onePitch) = _scaleOne.GetValueOrDefault( loop.Path, (1f, 1f) );
+			var (oneGain, onePitch, _) = _scaleOne.GetValueOrDefault( loop.Path, (1f, 1f, false) );
 			var backgroundRate = loopEvent.MidRate * onePitch;
 			var backgroundFile = MathF.Abs( backgroundRate - 1 ) < 0.001f ? file : GetTrackFile( context, startPath, loop.Path, startEvent, loopEvent, backgroundRate );
 			resources.Tracks.Add( new LoopingTrackResource( i, file, trackEvent, backgroundFile, trackEvent.Gain * oneGain ) );

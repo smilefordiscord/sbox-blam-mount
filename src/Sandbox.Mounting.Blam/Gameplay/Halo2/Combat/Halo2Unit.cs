@@ -153,7 +153,7 @@ public static class UnitTrace {
 		var trace = Trace( scene, start, start + direction * distance );
 		if ( ignore is { IsValid: true } ) trace = trace.IgnoreGameObjectHierarchy( ignore.GameObject );
 		var tr = trace.Run();
-		if ( !tr.Hit || tr.StartedSolid ) return false;
+		if ( !tr.Hit ) return false;
 
 		var unit = Halo2Unit.For( tr.GameObject );
 		if ( unit is null || !unit.IsAlive || unit == ignore ) return false;
@@ -161,7 +161,13 @@ public static class UnitTrace {
 		var head = tr.Hitbox?.Tags?.Has( "head" ) == true;
 		result = new UnitHit {
 			Unit = unit,
-			Hit = new HitboxHit { Distance = tr.Distance, Position = tr.HitPosition, Normal = tr.Normal, Material = head ? "head" : "body", Node = tr.Hitbox?.Bone?.Name },
+			Hit = new HitboxHit {
+				Distance = tr.StartedSolid ? 0 : tr.Distance,
+				Position = tr.StartedSolid ? start : tr.HitPosition,
+				Normal = tr.StartedSolid ? -direction : tr.Normal,
+				Material = head ? "head" : "body",
+				Node = tr.Hitbox?.Bone?.Name,
+			},
 			TestedRoot = unit.Root,
 			Object = tr.GameObject,
 		};
@@ -227,7 +233,21 @@ public static class Halo2Damage {
 		if ( tag is null ) return;
 		var random = new HaloRandom( e.Seed );
 		var points = HaloDamage.Amount( tag, e.Scale, ref random );
-		if ( points > 0 ) target.GetComponentInParent<Component.IDamageable>()?.OnDamage( Info( points * (100f / 150f), e, tag ) );
+		if ( points > 0 ) {
+			var special = e.AreaOfEffect || tag.HasFlag( "detonates explosives" );
+			if ( HaloWeapons.HaloExplosiveBarrels.FindOrAttach( target ) is { IsValid: true } barrel ) {
+				barrel.ApplyHaloDamage( points, areaOfEffect: e.AreaOfEffect, specialDeath: special, e.AttackerId, e.WeaponName, e.Position, e.Direction );
+			}
+			else if ( HaloWeapons.HaloDestructibleProps.FindOrAttach( target ) is { IsValid: true } destructible ) {
+				destructible.ApplyHaloDamage( points, areaOfEffect: e.AreaOfEffect, specialDeath: special, e.AttackerId, e.WeaponName, e.Position, e.Direction );
+			}
+			else if ( HaloWeapons.HaloBreakables.FindOrAttach( target ) is { IsValid: true } breakable ) {
+				breakable.ApplyHaloDamage( points, e.Position, e.Direction, e.AttackerId );
+			}
+			else {
+				target.GetComponentInParent<Component.IDamageable>()?.OnDamage( Info( points * (100f / 150f), e, tag ) );
+			}
+		}
 		Push( target, tag, e, points );
 	}
 }

@@ -281,10 +281,16 @@ sealed class Halo3ObjectLighting
 		var records = new Halo3ObjectRecords();
 		Lit.Add( scene, records );
 
-		// Every renderer takes the scene's exposure and fog (shared models' materials may carry another map's): the values on the scene, the switch in its record.
+		// Every static map renderer takes the scene's exposure and fog (shared models' materials may carry another map's): the values on the scene, the switch in its record.
+		// Dynamic / unsaved / viewmodel renderers are left out of Halo3ObjectRecords so Halo3DynamicObjectLights can update their probes and cubemaps every frame via renderer attributes.
 		Halo3Materials.SetSceneLook( scene.RenderAttributes, cache, on: false );
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
 		{
+			if ( IsDynamicRenderer( renderer ) )
+				continue;
+			var tag = TagOf( renderer.GameObject ) ?? TagOf( renderer.GameObject?.Parent );
+			if ( tag is null && IsDynamicObjectModel( renderer ) )
+				continue;
 			if ( !records.Add( renderer ) )
 				Halo3Materials.SetSceneLook( renderer.Attributes, cache );
 		}
@@ -348,6 +354,26 @@ sealed class Halo3ObjectLighting
 	{
 		if ( scene is not null && Lit.TryGetValue( scene, out var records ) )
 			records.DropEmptyAttributes();
+	}
+
+	// Whether this renderer is owned by the static scene's Halo3ObjectRecords table (BSPs and scenario-placed objects).
+	public static bool IsRecorded( Scene scene, ModelRenderer renderer ) =>
+		scene is not null && renderer is not null && Lit.TryGetValue( scene, out var records ) && records.Has( renderer );
+
+	static bool IsDynamicRenderer( ModelRenderer renderer ) =>
+		renderer.RenderOptions.Overlay
+		|| (renderer.GameObject.Flags & GameObjectFlags.NotSaved) != 0
+		|| renderer.GameObject.Tags.Has( "viewmodel" )
+		|| renderer.GameObject.Tags.Has( "firstperson" );
+
+	// Mounted Halo 3 object models (mount://halo3/...) use probe lighting; without a scenario placement tag they belong to Halo3DynamicObjectLights rather than an unlit Halo3ObjectRecords row.
+	static bool IsDynamicObjectModel( ModelRenderer renderer )
+	{
+		var path = renderer.Model?.ResourcePath;
+		if ( string.IsNullOrEmpty( path ) )
+			return false;
+		return path.StartsWith( "mount://halo3/", StringComparison.OrdinalIgnoreCase )
+			|| path.Contains( "_fp", StringComparison.OrdinalIgnoreCase );
 	}
 
 	static string TagOf( GameObject go ) => go?.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( PlacementTagPrefix, StringComparison.Ordinal ) );

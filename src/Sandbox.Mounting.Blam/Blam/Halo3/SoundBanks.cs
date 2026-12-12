@@ -35,7 +35,7 @@ public sealed class SoundBanks : IDisposable
 	readonly string _directory;
 	readonly string _dllPath;
 	readonly object _lock = new();
-	readonly Dictionary<uint, (bool Language, int Index)> _index = new();
+	readonly Dictionary<uint, (bool Language, int Index, uint LoopEnd)> _index = new();
 	readonly Dictionary<string, Fsb5Bank> _banks = new( StringComparer.OrdinalIgnoreCase );
 	FsbVorbisSetups _setups;
 	bool _indexed;
@@ -69,6 +69,13 @@ public sealed class SoundBanks : IDisposable
 	{
 		EnsureIndex();
 		return _index.ContainsKey( hash );
+	}
+
+	// The sample's loop end frame from .fsb.info (+0x14), or 0 when not specified.
+	public uint LoopEnd( uint hash )
+	{
+		EnsureIndex();
+		return _index.TryGetValue( hash, out var entry ) ? entry.LoopEnd : 0;
 	}
 
 	public DecodedSamples Decode( uint hash )
@@ -131,7 +138,8 @@ public sealed class SoundBanks : IDisposable
 
 		var info = File.ReadAllBytes( path );
 		for ( var i = 0; i + InfoRecordSize <= info.Length; i += InfoRecordSize )
-			_index.TryAdd( BinaryPrimitives.ReadUInt32LittleEndian( info.AsSpan( i ) ), (language, i / InfoRecordSize) );
+			_index.TryAdd( BinaryPrimitives.ReadUInt32LittleEndian( info.AsSpan( i ) ),
+				(language, i / InfoRecordSize, BinaryPrimitives.ReadUInt32LittleEndian( info.AsSpan( i + 0x14 ) )) );
 	}
 
 	public void Dispose()

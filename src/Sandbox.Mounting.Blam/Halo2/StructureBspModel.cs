@@ -148,7 +148,7 @@ static class StructureBspModel
 
 		// Collide with Halo's own collision geometry, which includes invisible walls and leaves out decorative
 		// detail, and say what each triangle is made of. Fall back to the drawn geometry if a BSP has none.
-		var (haloVertices, haloIndices, triangleMaterials, open) = ReadCollision( bsp, globals );
+		var (haloVertices, haloIndices, triangleMaterials, open, climbable) = ReadCollision( bsp, globals );
 		Model openCollision = null;
 		if ( haloIndices.Count > 0 )
 		{
@@ -163,9 +163,12 @@ static class StructureBspModel
 			}
 		}
 		else
+		{
 			triangleMaterials = Enumerable.Repeat<string>( null, collisionIndices.Count / 3 ).ToList();
+			climbable = null;
+		}
 
-		builder.AddCollisionMesh( collisionVertices, collisionIndices, Halo2Surfaces.AddSurfaces( builder, triangleMaterials ) );
+		builder.AddCollisionMesh( collisionVertices, collisionIndices, Halo2Surfaces.AddSurfaces( builder, triangleMaterials, climbable ) );
 		builder.AddTraceMesh( collisionVertices, collisionIndices );
 
 		var baseName = System.IO.Path.ChangeExtension( name, null );
@@ -237,7 +240,7 @@ static class StructureBspModel
 				mesh.CreateVertexBuffer( vertices.Count, vertices );
 				mesh.CreateIndexBuffer( indices.Count, indices );
 				mesh.Bounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
-				models.Add( Model.Builder.WithName( $"{baseName}_transparent_{models.Count}.vmdl" ).AddMesh( mesh ).Create() );
+				models.Add( Model.Builder.WithName( $"{baseName}_transparent_{models.Count}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( material ) );
 			}
 		}
 
@@ -314,7 +317,7 @@ static class StructureBspModel
 		mesh.CreateVertexBuffer( vertices.Count, vertices );
 		mesh.CreateIndexBuffer( indices.Count, indices );
 		mesh.Bounds = new BBox( new Vector3( -radius, -radius, sunk - 1 ), new Vector3( radius, radius, sunk ) );
-		return Model.Builder.WithName( $"{baseName}_open_water.vmdl" ).AddMesh( mesh ).Create();
+		return Model.Builder.WithName( $"{baseName}_open_water.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( material );
 	}
 
 	/// <summary>
@@ -336,12 +339,13 @@ static class StructureBspModel
 	/// global material name (null for none).
 	/// </summary>
 	// Open: whether sound passes through each triangle (AcousticCollision), the structure's surfaces without a material (the sky's) or flagged invisible; instances' are all solid.
-	static (List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open) ReadCollision( StructureBspTag bsp, GlobalsTag globals )
+	static (List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open, List<bool> Climbable) ReadCollision( StructureBspTag bsp, GlobalsTag globals )
 	{
 		var vertices = new List<Vector3>();
 		var indices = new List<int>();
 		var materials = new List<string>();
 		var open = new List<bool>();
+		var climbable = new List<bool>();
 
 		string MaterialName( int collisionMaterial )
 		{
@@ -370,6 +374,7 @@ static class StructureBspModel
 				var surface = surfaces[i / 3];
 				materials.Add( MaterialName( surface.Material ) );
 				open.Add( instance is null && (surface.Invisible || surface.Material < 0 || surface.Material >= bsp.CollisionMaterials.Count) );
+				climbable.Add( (surface.Flags & 4) != 0 );
 			}
 		}
 
@@ -382,7 +387,7 @@ static class StructureBspModel
 				Add( collision, instance );
 		}
 
-		return (vertices, indices, materials, open);
+		return (vertices, indices, materials, open, climbable);
 	}
 
 	/// <summary>

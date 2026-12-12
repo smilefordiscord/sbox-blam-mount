@@ -61,6 +61,7 @@ public abstract class MccMount : BaseGameMount
 		Volatile.Write( ref _closed, 0 );
 		SetCurrent( true );
 		SceneWatcher.Hold( this );
+		MovingGeometry.Watch();
 		return MountGame( context );
 	}
 

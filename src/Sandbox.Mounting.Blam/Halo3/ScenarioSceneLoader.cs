@@ -46,6 +46,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 			// Level geometry and collision (StructureBspBuilder.cs).
 			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			StructureBspBuilder.Build( Host, cache, Models );
+			WaterVolumeTriggers.Build( Host, cache );
 			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
@@ -75,6 +76,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 
 			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
 			Halo3SceneUpkeep.Mark( cache );
+			AddPostProcessing();
 
 			// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();

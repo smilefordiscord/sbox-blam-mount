@@ -117,7 +117,7 @@ static class DetailObjectModel
 			mesh.CreateIndexBuffer( indices.Count, indices );
 			mesh.Bounds = meshBounds;
 
-			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
+			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( material );
 			var visible = new VisibleIndices( indices.ToArray() );
 			var geometry = new VisibleGeometry<DetailObjectVertex>( visible, vertices.ToArray(), material, meshBounds );
 			ClusterVisibility.Register( model, new DetailObjectCells( visible, cells.ToArray(), geometry ) );

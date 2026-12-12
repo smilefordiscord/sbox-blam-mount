@@ -78,7 +78,7 @@ static class FirstPersonModel
 				host.Logger.Warning( $"{graph.Tag}: can't use animation {animation.Name}" );
 		}
 
-		return builder.Create();
+		return builder.Create().HoldMaterials( meshes.Materials );
 	}
 
 	static ModelAnimation Animation( ModelAnimationsTag graph, int index ) =>

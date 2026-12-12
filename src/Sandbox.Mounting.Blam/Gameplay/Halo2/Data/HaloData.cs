@@ -78,13 +78,14 @@ public sealed class HaloGameData {
 }
 
 // A material effects tag (foot): for each kind of contact, an effect and a sound per global material.
-// Kind 10 is an object's impact and kind 15 a projectile's, as the weapons' and projectiles' tags fill them.
+// Kind 10 is an object's impact and kind 15 a projectile's or melee only weapon's impact, as the weapons' and projectiles' tags fill them.
 // A biped's kinds 0 to 5 are its footsteps and 7 its body falling.
 public sealed class MaterialEffectsTag {
 	public const int Walk = 0, Run = 1, Shuffle = 3, Jump = 4, Land = 5;
 	public const int BodyFall = 7;
 	public const int ObjectImpact = 10;
 	public const int ProjectileImpact = 15;
+	public const int MeleeImpact = ProjectileImpact;
 
 	public List<MaterialEffectsEntry> Effects { get; set; } = new();
 }
@@ -204,6 +205,10 @@ public sealed class ProjectileMaterialResponseTag {
 }
 
 public sealed class DamageEffectTag : HaloShared.ICameraShakeTag {
+	// Halo 3 exports the radial flags separately from its damage flags.
+	public string[] EffectFlags { get; set; } = [];
+	public float DamageInnerConeAngle { get; set; }
+	public float DamageOuterConeAngle { get; set; }
 	// Falloff radius and cutoff radius, world units.
 	public float[] Radius { get; set; }
 	public string[] Flags { get; set; } = Array.Empty<string>();

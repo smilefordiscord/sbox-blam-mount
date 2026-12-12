@@ -253,7 +253,7 @@ sealed class LoopTrackFileLoader( SoundEventLoader start, SoundEventLoader loop,
 /// <param name="gain">Volume: the sound tag's gain modifier, times a looping sound's own gain.</param>
 /// <param name="maxGain">Highest volume, for a gain picked at random per play from <paramref name="gain"/> up to it
 /// (Halo 2's gain variance); 0 or less for a fixed gain.</param>
-sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnlyList<float> skipFractions, float minRate, float maxRate, float minimumDistance, float maximumDistance, float gain, float maxGain = 0 ) : ResourceLoader<BaseGameMount>
+sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnlyList<float> skipFractions, float minRate, float maxRate, float minimumDistance, float maximumDistance, float gain, float maxGain = 0, float dontPlayDistance = 0, float attackDistance = 0 ) : ResourceLoader<BaseGameMount>
 {
 	public float MaxGain => maxGain > gain ? maxGain : gain;
 
@@ -268,6 +268,8 @@ sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnl
 	public float MinRate => minRate;
 	public float MaxRate => maxRate;
 	public float MidRate => (minRate + maxRate) * 0.5f;
+	public float DontPlayDistance => dontPlayDistance;
+	public float AttackDistance => attackDistance;
 	public float MinimumDistance => minimumDistance;
 	public float MaximumDistance => maximumDistance;
 	public float Gain => gain;
@@ -292,18 +294,19 @@ sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnl
 		}
 
 		// Picks a random permutation each time by default, like Halo.
-		// s&box's acoustic simulation replaces Halo's per-cluster reverb presets: the room's reverb, occlusion behind walls (and transmission through them) and air absorption with distance, all traced against the level's collision (see AcousticCollision).
+		// s&box's acoustic reverb and air absorption replace Halo's per-cluster presets; geometry occlusion is left off
+		// because s&box's unprimed ray occlusion attenuates sounds by -27..-45 dB with zero diffraction behind props/walls.
 		var soundEvent = new SoundEvent
 		{
 			Sounds = sounds,
 			ReverbEnabled = true,
-			OcclusionEnabled = true,
+			OcclusionEnabled = false,
 			AirAbsorption = true,
 		};
 
 		// A random pitch for every play, as Halo picks one for every sound it starts.
 		if ( minRate != 1 || maxRate != 1 )
-			soundEvent.Pitch = new RangedFloat( minRate, maxRate );
+			soundEvent.Pitch = new RangedFloat( MathF.Min( minRate, maxRate ), MathF.Max( minRate, maxRate ) );
 
 		// Halo multiplies a sound's gain by its tag's gain modifier.
 		if ( maxGain > gain && gain > 0 )
@@ -314,7 +317,9 @@ sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnl
 		if ( maximumDistance > 0 )
 		{
 			soundEvent.Distance = maximumDistance * MccMount.WorldScale;
-			soundEvent.Falloff = Falloff( Math.Clamp( minimumDistance / maximumDistance, 0, 1 ) );
+			soundEvent.Falloff = dontPlayDistance > 0 || attackDistance > 0
+				? Falloff( Math.Clamp( dontPlayDistance / maximumDistance, 0, 1 ), Math.Clamp( attackDistance / maximumDistance, 0, 1 ), Math.Clamp( minimumDistance / maximumDistance, 0, 1 ) )
+				: Falloff( Math.Clamp( minimumDistance / maximumDistance, 0, 1 ) );
 			soundEvent.FalloffMode = SoundFalloffMode.Curve;
 		}
 
@@ -348,6 +353,64 @@ sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnl
 			var x = minimum + (1 - minimum) * i / steps;
 			var linear = 1 - (x - minimum) / (1 - minimum);
 			var inverse = minimum > 0 ? Math.Min( 1, minimum / x ) : 1;
+			frames.Add( Frame( x, linear * inverse ) );
+		}
+
+		return new Curve( frames.ToArray() );
+	}
+
+	/// <summary>
+	/// Halo 3's 4-point distance envelope (silence / attack / minimum / maximum): completely silent
+	/// inside <paramref name="dontPlay"/>, ramping up to full volume at <paramref name="attack"/>
+	/// (mirroring sound_manager_calculate_fancy_distance_attenuation), flat to <paramref name="minimum"/>,
+	/// then Halo's linear × inverse rolloff to 0 at 1.
+	/// </summary>
+	public static Curve Falloff( float dontPlay, float attack, float minimum )
+	{
+		if ( dontPlay <= 0 && attack <= 0 )
+			return Falloff( minimum );
+
+		static Curve.Frame Frame( float time, float value ) => new( time, value ) { Mode = Curve.HandleMode.Linear };
+		var atk = Math.Clamp( MathF.Max( dontPlay, attack ), 0, 0.999f );
+		var min = Math.Clamp( MathF.Max( atk, minimum ), 0, 0.999f );
+		var frames = new List<Curve.Frame> { Frame( 0, 0 ) };
+		if ( dontPlay > 0 )
+			frames.Add( Frame( MathF.Min( dontPlay, atk ), 0 ) );
+
+		if ( atk > dontPlay )
+		{
+			const int attackSteps = 8;
+			var invMin = 1 - atk;
+			var invMax = 1 - dontPlay;
+			for ( var i = 1; i <= attackSteps; i++ )
+			{
+				var x = dontPlay + (atk - dontPlay) * i / attackSteps;
+				var rev = 1 - x;
+				var linear = 1 - (rev - invMin) / MathF.Max( 0.0001f, invMax - invMin );
+				var inverse = invMin > 0 ? MathF.Min( 1, invMin / MathF.Max( 0.0001f, rev ) ) : 1;
+				frames.Add( Frame( x, Math.Clamp( linear * inverse, 0, 1 ) ) );
+			}
+		}
+		else
+		{
+			frames.Add( Frame( MathF.Min( atk + 0.001f, min ), 1 ) );
+		}
+
+		if ( min > atk )
+			frames.Add( Frame( min, 1 ) );
+
+		if ( min >= 0.999f )
+		{
+			frames.Add( Frame( 1, 0 ) );
+			return new Curve( frames.ToArray() );
+		}
+
+		const int steps = 16;
+		for ( var i = 1; i <= steps; i++ )
+		{
+			var x = min + (1 - min) * i / steps;
+			var linear = 1 - (x - min) / (1 - min);
+			var inverse = min > 0 ? MathF.Min( 1, min / x ) : 1;
 			frames.Add( Frame( x, linear * inverse ) );
 		}
 

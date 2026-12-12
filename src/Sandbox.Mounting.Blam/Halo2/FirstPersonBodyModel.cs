@@ -86,12 +86,15 @@ static class FirstPersonBodyModel
 		if ( parts.Count == 0 )
 			return null;
 
+		List<Material> variantMaterials = null;
 		if ( prepared.Variants is not null )
-			RenderModelBuilder.ApplyVariantColors( builder, prepared.Body.Body, prepared.Variants, materials, parts.Used, prepared.MaterialBase, ModelLighting.Object, prepared.Camouflaged, parts.Functions );
+			variantMaterials = RenderModelBuilder.ApplyVariantColors( builder, prepared.Body.Body, prepared.Variants, materials, parts.Used, prepared.MaterialBase, ModelLighting.Object, prepared.Camouflaged, parts.Functions );
 
 		RenderModelBuilder.AddBones( builder, prepared.Body.Skeleton.Nodes, prepared.Bones, prepared.Bind, vertices );
 		RenderModelBuilder.ApplyMarkers( builder, prepared.Markers );
-		return builder.Create();
+		var built = builder.Create().HoldMaterials( variantMaterials is null ? parts.Used : parts.Used.Concat( variantMaterials ) );
+		MovingObjectLights.RegisterModel( built, prepared.Name, firstPerson: false );
+		return built;
 	}
 
 	public static Model Build( string name, FirstPersonBody body, float scale, bool camouflaged ) =>

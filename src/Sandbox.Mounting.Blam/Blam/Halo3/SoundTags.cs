@@ -17,11 +17,11 @@ public sealed record SoundPitchRange( string Name, short NaturalPitch, short Ben
 	public float DistanceTo( float pitch ) => pitch < BendMin ? BendMin - pitch : pitch > BendMax ? pitch - BendMax : 0;
 }
 
-// Playback parameters (ugh! playbacks, 0x44): distances in world units, gains in dB, random pitch in cents.
-public sealed record SoundPlayback( float DontPlayDistance, float AttackDistance, float MinimumDistance, float MaximumDistance, float SkipFraction,
+// Playback parameters (ugh! playbacks, 0x44): distance override flags (bits 0-3 = use class dont_play/attack/min/max), distances in world units, gains in dB, random pitch in cents.
+public sealed record SoundPlayback( uint DistanceFlags, float DontPlayDistance, float AttackDistance, float MinimumDistance, float MaximumDistance, float SkipFraction,
 	float GainBase, float GainVariance, short RandomPitchMin, short RandomPitchMax )
 {
-	public static readonly SoundPlayback None = new( 0, 0, 0, 0, 0, 0, 0, 0, 0 );
+	public static readonly SoundPlayback None = new( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 );
 }
 
 // Scale modifiers at scale 0 and 1 (ugh! scales, 0x14), as in Halo 2.
@@ -32,8 +32,9 @@ public sealed record SoundScale( float GainMin, float GainMax, short PitchMin, s
 	public float PitchAt( float scale ) => PitchMin + (PitchMax - PitchMin) * scale;
 }
 
-// A sound class (sncl entry, 0x98): default distances and gain bounds; multilingual classes are dialog.
-public sealed record SoundClass( float DistanceMin, float DistanceMax, float GainMin, float GainMax, bool Multilingual );
+// A sound class (sncl entry, 0x98): copy limits, default 4-point distances (dont_play, attack, min, max), gain bounds; multilingual classes are dialog.
+public sealed record SoundClass( float DistanceMin, float DistanceMax, float GainMin, float GainMax, bool Multilingual,
+	float DontPlayDistance = 0, float AttackDistance = 0, int MaxPerTag = 0, int MaxPerObject = 0, int PreemptionMs = 0 );
 
 // The sound classes the globals reference (matg sound globals +0x3D4, first entry's +0x0).
 public sealed class SoundClasses
@@ -45,7 +46,8 @@ public sealed class SoundClasses
 	SoundClasses( TagEntry tag )
 	{
 		Classes = tag.Data.Block( 0x0, 0x98 )
-			.Select( e => new SoundClass( e.F32( 0x3C ), e.F32( 0x40 ), e.F32( 0x44 ), e.F32( 0x48 ), (e.U16( 0x8 ) & MultilingualFlag) != 0 ) )
+			.Select( e => new SoundClass( e.F32( 0x3C ), e.F32( 0x40 ), e.F32( 0x44 ), e.F32( 0x48 ), (e.U16( 0x8 ) & MultilingualFlag) != 0,
+				e.F32( 0x34 ), e.F32( 0x38 ), e.I16( 0x0 ), e.I16( 0x2 ), e.I32( 0x4 ) ) )
 			.ToList();
 	}
 
@@ -104,7 +106,7 @@ public sealed class SoundGestalt
 		if ( p.IsNull )
 			return SoundPlayback.None;
 
-		return new SoundPlayback( p.F32( 0x4 ), p.F32( 0x8 ), p.F32( 0xC ), p.F32( 0x10 ), p.F32( 0x14 ), p.F32( 0x1C ), p.F32( 0x20 ), p.I16( 0x24 ), p.I16( 0x26 ) );
+		return new SoundPlayback( p.U32( 0x0 ), p.F32( 0x4 ), p.F32( 0x8 ), p.F32( 0xC ), p.F32( 0x10 ), p.F32( 0x14 ), p.F32( 0x1C ), p.F32( 0x20 ), p.I16( 0x24 ), p.I16( 0x26 ) );
 	}
 
 	public SoundScale GetScale( int index )
@@ -179,14 +181,29 @@ public sealed class SoundTag
 		PitchRanges = gestalt.GetPitchRanges( data.I16( 0x6 ), data.U8( 0x3 ) );
 	}
 
+	// Bit 1 of snd! flags forces 3D spatialization even for the local player's first-person sounds.
+	public bool AlwaysSpatialize => (Flags & 2) != 0;
+
 	public IEnumerable<SoundPermutation> Permutations => PitchRanges.SelectMany( r => r.Permutations );
+
+	// Halo 3's 4-point distance envelope: each bit 0..3 in playback DistanceFlags inherits that distance from the sound class.
+	public (float DontPlay, float Attack, float Minimum, float Maximum) GetFullDistances( SoundClass soundClass )
+	{
+		var flags = Playback.DistanceFlags;
+		var dontPlay = (flags & 1) != 0 ? soundClass?.DontPlayDistance ?? 0 : Playback.DontPlayDistance;
+		var attack = (flags & 2) != 0 ? soundClass?.AttackDistance ?? 0 : Playback.AttackDistance;
+		var minimum = (flags & 4) != 0 ? soundClass?.DistanceMin ?? 0 : Playback.MinimumDistance;
+		var maximum = (flags & 8) != 0 ? soundClass?.DistanceMax ?? 0 : Playback.MaximumDistance;
+		if ( maximum <= 0 ) maximum = soundClass?.DistanceMax ?? 0;
+		if ( minimum <= 0 ) minimum = soundClass?.DistanceMin ?? 0;
+		return (MathF.Max( dontPlay, 0 ), MathF.Max( attack, 0 ), MathF.Max( minimum, 0.001f ), MathF.Max( maximum, 0 ));
+	}
 
 	// The playback's distances where set, else the sound class's; the minimum is at least 0.001.
 	public (float Minimum, float Maximum) GetDistances( SoundClass soundClass )
 	{
-		var minimum = Playback.MaximumDistance > 0 ? Playback.MinimumDistance : soundClass?.DistanceMin ?? 0;
-		var maximum = Playback.MaximumDistance > 0 ? Playback.MaximumDistance : soundClass?.DistanceMax ?? 0;
-		return (MathF.Max( minimum, 0.001f ), maximum);
+		var (_, _, minimum, maximum) = GetFullDistances( soundClass );
+		return (minimum, maximum);
 	}
 
 	// The gain (dB) the sound class and the sound's scale add at a scale, as Halo 2 does it (amplitude interpolation between the bounds).

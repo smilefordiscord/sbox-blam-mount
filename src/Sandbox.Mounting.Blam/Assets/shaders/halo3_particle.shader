@@ -63,9 +63,16 @@ struct PixelInput
 
 VS
 {
+	float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
+
 	PixelInput MainVs( VertexInput v )
 	{
 		PixelInput o = (PixelInput)0;
+		if ( g_flHaloOverlayOnly > 0.5 && g_flViewportMinZ <= 0.5 )
+		{
+			o.vPositionPs = float4( 2, 2, 2, 1 );
+			return o;
+		}
 		o.vPositionPs = Position3WsToPs( v.vPosition );
 		o.vPositionWs = v.vPosition;
 		o.vFrameUv = v.vFrameUv;

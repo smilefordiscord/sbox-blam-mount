@@ -28,12 +28,15 @@ sealed class PlayerBody
 			links.Add( new( $"clavicle_{side}", $"{halo} clavicle", $"arm_upper_{side}", $"{halo} upperarm" ) );
 			links.Add( new( $"arm_upper_{side}", $"{halo} upperarm", $"arm_lower_{side}", $"{halo} forearm" ) );
 			links.Add( new( $"arm_lower_{side}", $"{halo} forearm", $"hand_{side}", $"{halo} hand" ) );
+			links.Add( new( $"hand_{side}", $"{halo} hand", $"finger_middle_0_{side}", $"{halo} middle low" ) );
 			links.Add( new( $"hand_{side}", $"{halo} hand", $"finger_middle_0_{side}", $"{halo} finger2" ) );
 			links.Add( new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index1" ) );
+			links.Add( new( $"hand_{side}", $"{halo} hand" ) );
 			links.Add( new( $"leg_upper_{side}", $"{halo} thigh", $"leg_lower_{side}", $"{halo} calf" ) );
 			links.Add( new( $"leg_lower_{side}", $"{halo} calf", $"ankle_{side}", $"{halo} foot" ) );
 			links.Add( new( $"ankle_{side}", $"{halo} foot", $"ball_{side}", $"{halo} toe0" ) );
 			links.Add( new( $"ankle_{side}", $"{halo} foot", $"ball_{side}", $"{halo} toe" ) );
+			links.Add( new( $"ankle_{side}", $"{halo} foot" ) );
 			links.Add( new( $"ball_{side}", $"{halo} toe0" ) );
 			links.Add( new( $"ball_{side}", $"{halo} toe" ) );
 
@@ -49,8 +52,16 @@ sealed class PlayerBody
 				}
 			}
 
-			// Halo 2 and 3: a thumb, index and ring finger of two segments each, the middle finger following the ring.
-			foreach ( var (finger, source) in new[] { ("thumb", "thumb"), ("index", "index"), ("ring", "ring"), ("middle", "ring") } )
+			// Halo 3 Spartans: five three-segment fingers (low, mid, tip).
+			foreach ( var finger in new[] { "thumb", "index", "middle", "ring", "pinky" } )
+			{
+				links.Add( new( $"finger_{finger}_0_{side}", $"{halo} {finger} low", $"finger_{finger}_1_{side}", $"{halo} {finger} mid" ) );
+				links.Add( new( $"finger_{finger}_1_{side}", $"{halo} {finger} mid", $"finger_{finger}_2_{side}", $"{halo} {finger} tip" ) );
+				links.Add( new( $"finger_{finger}_2_{side}", $"{halo} {finger} tip" ) );
+			}
+
+			// Halo 2 and 3: thumb, index, ring and pinky fingers of two segments each, the middle finger following the ring.
+			foreach ( var (finger, source) in new[] { ("thumb", "thumb"), ("index", "index"), ("ring", "ring"), ("pinky", "pinky"), ("middle", "ring") } )
 			{
 				links.Add( new( $"finger_{finger}_0_{side}", $"{halo} {source}1", $"finger_{finger}_1_{side}", $"{halo} {source}2" ) );
 				links.Add( new( $"finger_{finger}_1_{side}", $"{halo} {source}2" ) );
@@ -186,24 +197,89 @@ sealed class PlayerBody
 	// Where a point of a node's mesh lands on the human.
 	public Vector3 Point( int node, Vector3 position ) => _target[node] + _align[node] * ((position - _origin[node]) * _scale);
 
-	// A vertex weighted to Halo nodes, refitted and weighted to the human's bones instead.
+	// A vertex weighted to up to four Halo nodes, refitted and weighted to the human's bones instead.
 	public (Vector3 Position, Vector3 Normal, Vector4 Tangent, Color32 Indices, Color32 Weights) Refit( Vector3 position, Vector3 normal, Vector4 tangent, Color32 nodes, Color32 weights )
 	{
-		var w0 = weights.r / 255f;
-		var w1 = weights.g / 255f;
-		var n0 = Math.Min( nodes.r, _bone.Length - 1 );
-		var n1 = Math.Min( nodes.g, _bone.Length - 1 );
+		Span<int> srcNodes = stackalloc int[4]
+		{
+			Math.Min( nodes.r, _bone.Length - 1 ),
+			Math.Min( nodes.g, _bone.Length - 1 ),
+			Math.Min( nodes.b, _bone.Length - 1 ),
+			Math.Min( nodes.a, _bone.Length - 1 ),
+		};
+		Span<int> srcWeights = stackalloc int[4] { weights.r, weights.g, weights.b, weights.a };
 
-		var p = Point( n0, position ) * w0 + Point( n1, position ) * w1;
-		var n = (_align[n0] * normal * w0 + _align[n1] * normal * w1).Normal;
-		var t = (_align[n0] * (Vector3)tangent * w0 + _align[n1] * (Vector3)tangent * w1).Normal;
+		var total = srcWeights[0] + srcWeights[1] + srcWeights[2] + srcWeights[3];
+		if ( total <= 0 )
+		{
+			var n0 = srcNodes[0];
+			var b0 = (byte)_bone[n0];
+			return (Point( n0, position ), (_align[n0] * normal).Normal, new Vector4( (_align[n0] * (Vector3)tangent).Normal, tangent.w ),
+				new Color32( b0, b0, 0, 0 ), new Color32( 255, 0, 0, 0 ));
+		}
 
-		var b0 = _bone[n0];
-		var b1 = _bone[n1];
-		if ( b0 == b1 || weights.g == 0 )
-			return (p, n, new Vector4( t, tangent.w ), new Color32( (byte)b0, (byte)b0, 0, 0 ), new Color32( 255, 0, 0, 0 ));
+		var invTotal = 1f / total;
+		var p = Vector3.Zero;
+		var n = Vector3.Zero;
+		var t = Vector3.Zero;
+		Span<int> bones = stackalloc int[4];
+		Span<int> merged = stackalloc int[4];
+		var count = 0;
 
-		return (p, n, new Vector4( t, tangent.w ), new Color32( (byte)b0, (byte)b1, 0, 0 ), weights);
+		for ( var i = 0; i < 4; i++ )
+		{
+			var w = srcWeights[i];
+			if ( w == 0 )
+				continue;
+
+			var node = srcNodes[i];
+			var wf = w * invTotal;
+			p += Point( node, position ) * wf;
+			n += (_align[node] * normal) * wf;
+			t += (_align[node] * (Vector3)tangent) * wf;
+
+			var bone = _bone[node];
+			var slot = -1;
+			for ( var j = 0; j < count; j++ )
+			{
+				if ( bones[j] == bone )
+				{
+					slot = j;
+					break;
+				}
+			}
+
+			if ( slot >= 0 )
+			{
+				merged[slot] += w;
+			}
+			else
+			{
+				bones[count] = bone;
+				merged[count] = w;
+				count++;
+			}
+		}
+
+		n = n.Normal;
+		t = t.Normal;
+		if ( count <= 1 )
+			return (p, n, new Vector4( t, tangent.w ), new Color32( (byte)bones[0], (byte)bones[0], 0, 0 ), new Color32( 255, 0, 0, 0 ));
+
+		if ( total != 255 )
+		{
+			var sum = 0;
+			for ( var j = 1; j < count; j++ )
+			{
+				merged[j] = Math.Clamp( (int)MathF.Round( merged[j] * 255f * invTotal ), 0, 255 );
+				sum += merged[j];
+			}
+			merged[0] = Math.Clamp( 255 - sum, 0, 255 );
+		}
+
+		return (p, n, new Vector4( t, tangent.w ),
+			new Color32( (byte)bones[0], (byte)bones[1], (byte)bones[2], (byte)bones[3] ),
+			new Color32( (byte)merged[0], (byte)merged[1], (byte)merged[2], (byte)merged[3] ));
 	}
 
 	public string[] BoneNames => Bones.Select( b => b.Name ).ToArray();

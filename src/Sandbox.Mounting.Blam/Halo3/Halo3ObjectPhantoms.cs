@@ -1,3 +1,4 @@
+using Blam;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
 
@@ -34,18 +35,41 @@ static class Halo3ObjectPhantoms
 			return null;
 
 		var physics = new PhysicsModelTag( physicsTag );
+		var hasLatchingDisabled = physics.PhantomTypes.Any( t => t.Moves && (t.Flags & PhantomFlags.LatchingDisabled) != 0 );
 		var render = model.RenderModel is { } r ? new RenderModelTag( r ) : null;
 		var pose = render?.DefaultPose() ?? [];
 		var volumes = new List<PhantomVolumes.Volume>();
 		foreach ( var phantom in physics.Phantoms )
 		{
-			if ( phantom.PhantomType < 0 || phantom.PhantomType >= physics.PhantomTypes.Count || !physics.PhantomTypes[phantom.PhantomType].Moves )
+			if ( phantom.PhantomType < 0 || phantom.PhantomType >= physics.PhantomTypes.Count )
+				continue;
+			var type = physics.PhantomTypes[phantom.PhantomType];
+			// Keep zero-acceleration entry pads (without LatchingDisabled) when the model has LatchingDisabled launch volumes:
+			// Halo 3 requires touching a latching volume before LatchingDisabled volumes activate.
+			if ( !type.Moves && !(hasLatchingDisabled && (type.Flags & PhantomFlags.LatchingDisabled) == 0) )
 				continue;
 			var node = NodePose( physics, render, pose, phantom.Node );
 			if ( Shape( phantom, node ) is { } shape )
-				volumes.Add( new PhantomVolumes.Volume( shape, physics.PhantomTypes[phantom.PhantomType] ) );
+				volumes.Add( new PhantomVolumes.Volume( shape, type, MarkerLocal( render, pose, type.Marker ) ) );
 		}
 		return volumes.ToArray();
+	}
+
+	// The marker's default-pose transform in model space (s&box units), or null when unnamed or missing.
+	static Transform? MarkerLocal( RenderModelTag render, (System.Numerics.Vector3 Translation, System.Numerics.Quaternion Rotation)[] pose, string marker )
+	{
+		if ( render is null || string.IsNullOrEmpty( marker ) )
+			return null;
+		var found = render.Markers.FirstOrDefault( m => string.Equals( m.Name, marker, StringComparison.OrdinalIgnoreCase ) );
+		if ( found is null )
+			return null;
+		var local = new Transform( (Vector3)found.Translation * Halo3Mount.WorldScale, new Rotation( found.Rotation.X, found.Rotation.Y, found.Rotation.Z, found.Rotation.W ) );
+		if ( found.Node >= 0 && found.Node < pose.Length )
+		{
+			var (t, q) = pose[found.Node];
+			return new Transform( (Vector3)t * Halo3Mount.WorldScale, new Rotation( q.X, q.Y, q.Z, q.W ) ).ToWorld( local );
+		}
+		return local;
 	}
 
 	// The node's default pose in the model, in s&box units; the model's origin when the render model has no node of that name.

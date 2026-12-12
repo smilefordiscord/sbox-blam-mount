@@ -78,8 +78,16 @@ public sealed class SandboxUnit : IHaloUnit {
 		}
 		if ( tag.DamageCategory is { Length: > 0 } category ) info.Tags.Add( $"halo_{category.Replace( ' ', '_' )}" );
 
-		if ( points > 0 )
-			target.GetComponentInParent<Component.IDamageable>()?.OnDamage( info );
+		if ( points > 0 ) {
+			if ( HaloWeapons.HaloExplosiveBarrels.FindOrAttach( target ) is { IsValid: true } barrel )
+				barrel.ApplyHaloDamage( points, areaOfEffect: blast, specialDeath: blast, e.AttackerId, e.WeaponName, e.Position, e.Direction );
+			else if ( HaloWeapons.HaloDestructibleProps.FindOrAttach( target ) is { IsValid: true } destructible )
+				destructible.ApplyHaloDamage( points, areaOfEffect: blast, specialDeath: blast, e.AttackerId, e.WeaponName, e.Position, e.Direction );
+			else if ( HaloWeapons.HaloBreakables.FindOrAttach( target ) is { IsValid: true } breakable )
+				breakable.ApplyHaloDamage( points, e.Position, e.Direction, e.AttackerId );
+			else
+				target.GetComponentInParent<Component.IDamageable>()?.OnDamage( info );
+		}
 
 		// A Sandbox player already takes Sandbox's own knockback from a blast.
 		if ( !(blast && For( target ) is not null) ) Push( target, tag, e, points );

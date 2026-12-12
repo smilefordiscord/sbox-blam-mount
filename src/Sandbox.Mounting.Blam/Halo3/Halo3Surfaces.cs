@@ -73,7 +73,12 @@ static class Halo3Surfaces
 		}
 
 		if ( !Surfaces.Footsteps.IsSet && global::Blam.Halo3.TagData.TagExport.PlayerFootsteps( cache ) is { } footsteps )
-			Surfaces.Footsteps.Set( footsteps, MaterialParents( cache ), Halo3Sounds.EventPath );
+		{
+			foreach ( var tag in SurfaceFootsteps.UsedTags( footsteps ) )
+				Halo3Sounds.RegisterScaleOne( context, tag );
+
+			Surfaces.Footsteps.Set( footsteps, MaterialParents( cache ), Halo3Sounds.ScaleOneEventPath );
+		}
 	}
 
 	// The surface of a global material, or null (the default surface) for none. Main thread only.

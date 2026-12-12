@@ -68,6 +68,7 @@ sealed partial class Halo3ParticleWorld
 
 		// Its effect's drawing group, kept once the effect is over.
 		public object Group;
+		public bool FirstPerson;
 		public bool KillAll;
 
 		public float Age;
@@ -106,6 +107,7 @@ sealed partial class Halo3ParticleWorld
 			Definition = definition,
 			Effect = effect,
 			Group = effect?.Group,
+			FirstPerson = effect?.Definition?.FirstPerson == true,
 			Random = _random.Next(),
 			Correlation1 = _random.Next(),
 			Correlation2 = _random.Next(),

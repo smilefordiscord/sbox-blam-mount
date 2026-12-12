@@ -73,7 +73,7 @@ sealed class AttachmentsPrefabLoader( string mapPath, uint objectTagId, bool wit
 		var mount = Sandbox.Mounting.Directory.Get( EffectPrefabs.Ident );
 		bool Exists( string path ) => mount?.GetByPath( path ) is not null;
 
-		_plan = ObjectAttachmentPlan.Plan( cache, tag );
+		_plan = ObjectAttachmentPlan.Plan( cache, tag, firstPerson );
 
 		var modelTag = ObjectTags.GetObjectModel( cache, tag );
 		if ( withModel && modelTag is not null && modelTag.Class == TagClasses.GbxModel && Exists( HaloCeMount.ModelPath( EffectPrefabs.Ident, modelTag.Path ) ) )

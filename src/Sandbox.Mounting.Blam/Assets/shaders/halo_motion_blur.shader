@@ -69,6 +69,7 @@ PS
 
 	Texture2D g_tSource < Attribute( "HaloMotionBlurSource" ); SrgbRead( false ); >;
 	Texture2D g_tTiles < Attribute( "HaloMotionBlurTiles" ); SrgbRead( false ); >;
+	Texture2D g_tFrameDepth < Attribute( "HaloMotionBlurDepth" ); SrgbRead( false ); >;
 	// Per-frame parameters (HaloMotionBlurPass.Update): texel 0 = ( expected / last frame time, 1 to blur, crosshair NDC x, y ), 1 = ( max blur x, y, blur scale x, y ), 2 = ( taps, centre falloff, 0, s&box's motion blur strength ).
 	Texture2D g_tParams < Attribute( "HaloMotionBlurParams" ); SrgbRead( false ); >;
 	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
@@ -84,7 +85,7 @@ PS
 		float4 taps = g_tParams.Load( int3( 2, 0, 0 ) );
 
 		if ( g_nPass == 0 )
-			return HaloMotionTile( i.vPositionSs.xy, motion, blur, taps, g_sPoint );
+			return HaloMotionTile( g_tFrameDepth, i.vPositionSs.xy, motion, blur, taps, g_sPoint );
 		if ( g_nPass == 1 )
 			return HaloMotionNeighbours( g_tSource, i.vPositionSs.xy );
 
@@ -92,6 +93,6 @@ PS
 		float4 frame = g_tSource.SampleLevel( g_sPoint, uv, 0 );
 		if ( !HaloMotionBlurOn( motion ) )
 			return frame;
-		return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, uv, i.vPositionSs.xy, max( frame.rgb, 0 ), motion, blur, taps, false ), frame.a );
+		return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, g_tFrameDepth, uv, i.vPositionSs.xy, max( frame.rgb, 0 ), motion, blur, taps, false ), frame.a );
 	}
 }

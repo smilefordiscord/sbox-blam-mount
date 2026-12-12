@@ -81,7 +81,7 @@ sealed partial class Halo3ParticleWorld
 	void SnapshotLightVolume( LightVolumeInstance instance, DrawFrame frame )
 	{
 		var volume = instance.Definition.Volume;
-		var render = instance.Render ??= NewRender( instance.Definition.Look, null, instance.Effect.Group );
+		var render = instance.Render ??= NewRender( instance.Definition.Look, null, instance.Effect.Group, instance.Effect?.Definition?.FirstPerson == true );
 		render.LightVolume = true;
 
 		var v = _volumeInputs;

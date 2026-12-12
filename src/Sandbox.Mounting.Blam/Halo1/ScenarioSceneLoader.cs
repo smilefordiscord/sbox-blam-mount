@@ -493,6 +493,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
 		if ( scenario.PlayerStartingLocations.Count > 0 )
 			LevelStarts.AddMapPreview( scenario.PlayerStartingLocations[0].Position, scenario.PlayerStartingLocations[0].Facing );
+		AddPostProcessing();
 		HaloMotionBlurScene.Watch();
 		yield return built + EffectShare * 2 / 3;
 
@@ -863,8 +864,8 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 			go.Tags.Add( ObjectAttachmentSites.GameAttachmentsTag );
 			go.Tags.Add( ObjectAttachmentSites.GameAttachmentTag( i ) );
 		}
-		// A campaign mission's machines and controls move: the game poses them by their position.
-		var device = solo && placement.Kind is "machine" or "control";
+		// Machines and controls move: the game poses them by their position (and lock lights ride their nodes).
+		var device = placement.Kind is "machine" or "control";
 		ObjectAnimationPicker.AddRenderer( go, model, cache, placement, device, out var animation );
 
 		// The model shader finds the object's lighting and change colors through the tint.
@@ -899,23 +900,19 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 		}
 
 		// The model's physics is the object's collision model; objects without one (flag bases,
-		// shrubs) don't collide in Halo either. A posed device's collision follows its nodes, as
-		// Halo tests each collision node where its node is.
+		// shrubs) don't collide in Halo either. A posed/animated device gets a static ModelCollider
+		// for editor/fallback plus MovingGeometry.Tag so MovingGeometry drives keyframed bone bodies
+		// in play mode without any Rigidbody (preventing Sandbox's Physgun from grabbing map doors).
 		var solid = SolidObjects.Contains( placement.Kind ) ? CollisionFor( cache, placement, modelTag, model, permutations ) : null;
-		if ( solid?.Physics is { Parts.Count: > 0 } && device && renderer is SkinnedModelRenderer posed )
-		{
-			var physics = go.AddComponent<ModelPhysics>();
-			physics.Model = solid;
-			physics.Renderer = posed;
-			physics.MotionEnabled = false;
-		}
-		else if ( solid?.Physics is { Parts.Count: > 0 } )
+		if ( solid?.Physics is { Parts.Count: > 0 } )
 		{
 			if ( placement.Kind == "scenery" )
 				go.Tags.Add( "world" );
 			var collider = go.AddComponent<ModelCollider>();
 			collider.Model = solid;
 			collider.Static = true;
+			if ( (device || animation is not null) && renderer is SkinnedModelRenderer )
+				go.Tags.Add( MovingGeometry.Tag );
 		}
 
 		// A multiplayer map's vehicles outside Slayer's default set belong to other game types or vehicle sets: placed off, as MCC's Slayer leaves them out, for a game to turn on.

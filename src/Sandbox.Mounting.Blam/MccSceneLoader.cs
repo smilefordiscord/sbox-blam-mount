@@ -181,6 +181,34 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 			Host.Logger.Warning( e, $"{mapName}: no Source visibility: {e.Message}" );
 		}
 	}
+
+	// Neutralises s&box's default post-processing (Sandbox's AgX tonemapping, auto exposure, bloom and vignette on its system camera, and the editor camera's auto exposure):
+	// Halo's shaders and post passes already output finished display-referred linear sRGB, and Sandbox's DefaultTonemapping disables its own Tonemapping whenever an infinite PostProcessVolume provides one.
+	// Priority 0 stays below Sandbox's local post-processing menu (Priority = int.MaxValue), so player-toggled effects still work.
+	protected static void AddPostProcessing()
+	{
+		var go = new GameObject( false, "post processing" );
+		var volume = go.AddComponent<PostProcessVolume>();
+		volume.SceneVolume = new Sandbox.Volumes.SceneVolume { Type = Sandbox.Volumes.SceneVolume.VolumeTypes.Infinite };
+		volume.Priority = 0;
+		volume.BlendWeight = 1f;
+		volume.BlendDistance = 0f;
+
+		var tonemapping = go.AddComponent<Tonemapping>();
+		tonemapping.Mode = Tonemapping.TonemappingMode.Linear;
+		tonemapping.AutoExposureEnabled = false;
+		tonemapping.MinimumExposure = 1f;
+		tonemapping.MaximumExposure = 1f;
+		tonemapping.ExposureCompensation = 0f;
+
+		var bloom = go.AddComponent<Bloom>();
+		bloom.Strength = 0f;
+
+		var vignette = go.AddComponent<Vignette>();
+		vignette.Intensity = 0f;
+
+		go.Enabled = true;
+	}
 }
 
 // Where players start in a level, for every mount.

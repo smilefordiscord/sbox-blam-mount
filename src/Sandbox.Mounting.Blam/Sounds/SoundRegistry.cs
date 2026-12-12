@@ -10,8 +10,9 @@ sealed class SoundRegistry
 	readonly HashSet<string> _fileNames = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, LoopableSound> _sounds = new( StringComparer.OrdinalIgnoreCase );
 
-	// Each sound tag's one-shot event, for aliases.
+	// Each sound tag's one-shot event, for aliases, and which tags already have a scale 1 event registered.
 	readonly Dictionary<string, SoundEventLoader> _events = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _scaleOneEvents = new( StringComparer.OrdinalIgnoreCase );
 
 	// Sounds some looping sound plays as its loop, whose files loop seamlessly.
 	readonly HashSet<string> _looped = new( StringComparer.OrdinalIgnoreCase );
@@ -21,40 +22,47 @@ sealed class SoundRegistry
 	// A sound tag's event as a looping sound's detail plays it (scale 1, not registered itself), the sound class's gain at scale 1 (dB), its rate as a track (scale 1, the random pitch's lower bound) and the chance it's dropped at scale 1.
 	public sealed record LoopableSound( SoundEventLoader Event, float ClassGain1, float TrackRate, float Skip );
 
-	// A sound's gain range and random rates at a scale.
-	public readonly record struct Playing( float Gain, float MaxGain, float MinRate, float MaxRate );
+	// A sound's gain range, random rates and chosen pitch range at a scale.
+	public readonly record struct Playing( float Gain, float MaxGain, float MinRate, float MaxRate, int Range );
 
-	// One track of a looping sound: its start sound (null for none), its loop and its gain.
-	public readonly record struct Track( int Index, string StartPath, string LoopPath, float GainDecibels );
+	// One track of a looping sound: its start sound (null for none), its loop, optional end ("out") sound and its gain.
+	public readonly record struct Track( int Index, string StartPath, string LoopPath, float GainDecibels, string EndPath = null );
 
 	// One detail sound of a looping sound, one that plays without the alternate loop.
 	public readonly record struct Detail( int Index, string SoundPath, CeLoopingSoundDetail Values );
 
 	public static float Decibels( float decibels ) => MathF.Pow( 10, decibels / 20 );
 
+	static string NormalizeKey( string tagPath ) => tagPath?.Replace( '/', '\\' );
+
 	public LoopableSound GetSound( string tagPath )
 	{
+		var key = NormalizeKey( tagPath );
 		lock ( _lock )
-			return tagPath is not null && _sounds.TryGetValue( tagPath, out var sound ) ? sound : null;
+			return key is not null && _sounds.TryGetValue( key, out var sound ) ? sound : null;
 	}
 
 	public bool IsLooped( string tagPath )
 	{
+		var key = NormalizeKey( tagPath );
 		lock ( _lock )
-			return _looped.Contains( tagPath );
+			return key is not null && _looped.Contains( key );
 	}
 
 	public void MarkLooped( string tagPath )
 	{
+		var key = NormalizeKey( tagPath );
+		if ( key is null ) return;
 		lock ( _lock )
-			_looped.Add( tagPath );
+			_looped.Add( key );
 	}
 
 	// The resources registered for a looping sound tag, or null if none of its sounds play.
 	public LoopingSoundResources GetLoopingSound( string tagPath )
 	{
+		var key = NormalizeKey( tagPath );
 		lock ( _lock )
-			return tagPath is not null && _loopingSounds.TryGetValue( tagPath, out var resources ) ? resources : null;
+			return key is not null && _loopingSounds.TryGetValue( key, out var resources ) ? resources : null;
 	}
 
 	// The sound files of a sound tag's permutations by pitch range, with their skip fractions; loader is null for a permutation without samples, which still takes its number.
@@ -90,19 +98,19 @@ sealed class SoundRegistry
 
 	// The sound's events: <tag>.sound at scale 0 from the pitch range it plays (as effects and scripts start most sounds), what looping sounds play it with at scale 1, and with several pitch ranges (vehicle engines) <tag>__pitch<n>.sound at each range's rates, for a game to cross-fade between as its pitch changes.
 	public void AddSound( MountContext context, string tagPath, List<List<DecodedSoundLoader>> rangeFiles, List<List<float>> skipFractions, int playing, Func<float, Playing> at,
-		float classGain1, float skip, float minimumDistance, float maximumDistance, Func<int, (float MinRate, float MaxRate)> rangeRates )
+		float classGain1, float skip, float minimumDistance, float maximumDistance, Func<int, (float MinRate, float MaxRate)> rangeRates, float dontPlayDistance = 0, float attackDistance = 0 )
 	{
 		var basePath = MccMount.ResourcePath( tagPath );
 		var zero = at( 0 );
-		var soundEvent = new SoundEventLoader( rangeFiles[playing], skipFractions[playing], zero.MinRate, zero.MaxRate, minimumDistance, maximumDistance, zero.Gain, zero.MaxGain );
+		var soundEvent = new SoundEventLoader( rangeFiles[playing], skipFractions[playing], zero.MinRate, zero.MaxRate, minimumDistance, maximumDistance, zero.Gain, zero.MaxGain, dontPlayDistance, attackDistance );
 		context.Add( ResourceType.GameResource, $"{basePath}.sound", soundEvent );
 
 		var one = at( 1 );
-		var loopEvent = new SoundEventLoader( rangeFiles[playing], skipFractions[playing], one.MinRate, one.MaxRate, minimumDistance, maximumDistance, one.Gain, one.MaxGain );
+		var loopEvent = new SoundEventLoader( rangeFiles[one.Range], skipFractions[one.Range], one.MinRate, one.MaxRate, minimumDistance, maximumDistance, one.Gain, one.MaxGain, dontPlayDistance, attackDistance );
 		lock ( _lock )
 		{
 			_events[tagPath] = soundEvent;
-			_sounds[tagPath] = new LoopableSound( loopEvent, classGain1, one.MinRate, skip );
+			_sounds[tagPath] = new LoopableSound( loopEvent, classGain1, MathF.Min( one.MinRate, one.MaxRate ), skip );
 		}
 
 		if ( rangeFiles.Count <= 1 )
@@ -114,7 +122,7 @@ sealed class SoundRegistry
 				continue;
 
 			var (minRate, maxRate) = rangeRates( r );
-			context.Add( ResourceType.GameResource, $"{basePath}__pitch{r}.sound", new SoundEventLoader( rangeFiles[r], skipFractions[r], minRate, maxRate, minimumDistance, maximumDistance, zero.Gain, zero.MaxGain ) );
+			context.Add( ResourceType.GameResource, $"{basePath}__pitch{r}.sound", new SoundEventLoader( rangeFiles[r], skipFractions[r], minRate, maxRate, minimumDistance, maximumDistance, zero.Gain, zero.MaxGain, dontPlayDistance, attackDistance ) );
 		}
 	}
 
@@ -128,7 +136,23 @@ sealed class SoundRegistry
 				return false;
 		}
 
-		context.Add( ResourceType.GameResource, name, new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain ) );
+		context.Add( ResourceType.GameResource, name, new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain, e.DontPlayDistance, e.AttackDistance ) );
+		return true;
+	}
+
+	// Registers a sound tag's scale 1 event as <tag>__scale1.sound, for callers without a runtime scale (surface footsteps, which Halo 2 and Halo 3 play at scale 1 for running, jumping and landing).
+	public bool RegisterScaleOne( MountContext context, string tagPath )
+	{
+		LoopableSound sound;
+		lock ( _lock )
+		{
+			if ( !_sounds.TryGetValue( tagPath, out sound ) || !_scaleOneEvents.Add( tagPath ) )
+				return false;
+		}
+
+		var e = sound.Event;
+		context.Add( ResourceType.GameResource, $"{MccMount.ResourcePath( tagPath )}__scale1.sound",
+			new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain, e.DontPlayDistance, e.AttackDistance ) );
 		return true;
 	}
 
@@ -161,8 +185,17 @@ sealed class SoundRegistry
 				continue;
 
 			var gain = Decibels( MathF.Min( 0, track.GainDecibels + loop.ClassGain1 ) );
-			var trackEvent = new SoundEventLoader( [file], null, loop.TrackRate, loop.TrackRate, loop.Event.MinimumDistance, loop.Event.MaximumDistance, gain );
+			var trackEvent = new SoundEventLoader( [file], null, loop.TrackRate, loop.TrackRate, loop.Event.MinimumDistance, loop.Event.MaximumDistance, gain, 0, loop.Event.DontPlayDistance, loop.Event.AttackDistance );
 			context.Add( ResourceType.GameResource, $"{basePath}__track{track.Index}.sound", trackEvent );
+
+			// Register the track's optional end ("out") tail sound with the track's gain plus the end sound's own class/scale gain.
+			if ( GetSound( track.EndPath ) is { Event.Files.Count: > 0 } end )
+			{
+				var endGain = Decibels( MathF.Min( 0, track.GainDecibels + end.ClassGain1 ) );
+				var endEvent = new SoundEventLoader( end.Event.Files, end.Event.SkipFractions, end.Event.MinRate, end.Event.MaxRate,
+					loop.Event.MinimumDistance, loop.Event.MaximumDistance, endGain, 0, loop.Event.DontPlayDistance, loop.Event.AttackDistance );
+				context.Add( ResourceType.GameResource, $"{basePath}__track{track.Index}_end.sound", endEvent );
+			}
 
 			// Cluster background sounds play through a soundscape, which plays the file as it is, so the track's pitch goes into a file of its own.
 			var backgroundFile = GetTrackFile( context, startPath, track.LoopPath, start, loop, bakeRate: true );
@@ -177,7 +210,7 @@ sealed class SoundRegistry
 				continue;
 
 			var e = sound.Event;
-			var detailEvent = new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain );
+			var detailEvent = new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain, e.DontPlayDistance, e.AttackDistance );
 			context.Add( ResourceType.GameResource, $"{basePath}__detail{detail.Index}.sound", detailEvent );
 
 			// Start to start, a random period within the bounds; the sound's length isn't added. A start the sound's skip fraction drops waits another period, which on average stretches the period by 1 / (1 - skip).
@@ -240,6 +273,7 @@ sealed class SoundRegistry
 			_fileNames.Clear();
 			_sounds.Clear();
 			_events.Clear();
+			_scaleOneEvents.Clear();
 			_looped.Clear();
 			_loopingSounds.Clear();
 			_trackFiles.Clear();

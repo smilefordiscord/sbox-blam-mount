@@ -31,6 +31,18 @@ public enum ObjectType : short
 }
 
 /// <summary>
+/// Whether an object casts a runtime lightmap shadow (<c>obje</c> +0x18, checked in halo2.dll 0x7E4D30):
+/// <see cref="Default"/> casts for bipeds and vehicles only, <see cref="Never"/> never casts, and
+/// <see cref="Always"/> casts for any object type (unless object flag bit 0 "does not cast shadow" is set).
+/// </summary>
+public enum LightmapShadowMode : short
+{
+	Default = 0,
+	Never = 1,
+	Always = 2,
+}
+
+/// <summary>
 /// The fields every Halo 2 object tag (<c>obje</c> and its children: <c>scen bipd vehi weap eqip mach ctrl
 /// lifi bloc crea</c>...) starts with, as far as placing and drawing it needs them.
 /// </summary>
@@ -42,7 +54,7 @@ public sealed class ObjectTag
 	public ObjectType Type { get; }
 
 	/// <summary>
-	/// 2 = search the cardinal directions for a lightmap sample when the ray down misses.
+	/// Bit 0 = does not cast shadow; bit 1 (2) = search the cardinal directions for a lightmap sample when the ray down misses.
 	/// </summary>
 	public int Flags { get; }
 
@@ -55,6 +67,11 @@ public sealed class ObjectTag
 	public Vector3 BoundingOffset { get; }
 
 	/// <summary>
+	/// Whether the object casts a runtime lightmap shadow (<see cref="CastsLightmapShadow"/>).
+	/// </summary>
+	public LightmapShadowMode LightmapShadowMode { get; }
+
+	/// <summary>
 	/// The model variant used where a placement names none (may be null or empty).
 	/// </summary>
 	public string DefaultVariant { get; }
@@ -65,6 +82,18 @@ public sealed class ObjectTag
 	public TagEntry Model { get; }
 
 	public bool SearchesCardinalDirections => (Flags & 2) != 0;
+
+	/// <summary>
+	/// Whether Halo 2 casts a runtime lightmap shadow for this object (halo2.dll 0x7E4D30): not flagged
+	/// "does not cast shadow" (bit 0), and <see cref="LightmapShadowMode"/> is <see cref="LightmapShadowMode.Always"/>
+	/// or <see cref="LightmapShadowMode.Default"/> on a biped or vehicle.
+	/// </summary>
+	public bool CastsLightmapShadow => (Flags & 1) == 0 && LightmapShadowMode switch
+	{
+		LightmapShadowMode.Always => true,
+		LightmapShadowMode.Never => false,
+		_ => Type is ObjectType.Biped or ObjectType.Vehicle,
+	};
 
 	/// <summary>
 	/// The change colours (primary to quaternary) the shaders' change colour masks tint with:
@@ -92,6 +121,7 @@ public sealed class ObjectTag
 		Flags = data.U16( a + l["flags"] );
 		BoundingRadius = data.F32( a + l["bounding radius"] );
 		BoundingOffset = data.Vec3( a + l["bounding offset"] );
+		LightmapShadowMode = (LightmapShadowMode)data.I16( a + l["lightmap shadow mode"] );
 		DefaultVariant = cache.GetString( data.U32( a + l["default model variant"] ) );
 		Model = cache.GetTagReference( a + l["model"] );
 

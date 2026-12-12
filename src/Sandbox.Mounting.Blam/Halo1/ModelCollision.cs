@@ -66,7 +66,8 @@ static class ModelCollision
 	public sealed record PreparedCollision( GbxModelTag Model, IReadOnlyList<string> Bones, Transform[] Pose, float Scale, RagdollPlan Ragdoll, List<PreparedShape> Shapes, List<PreparedHitbox> Hitboxes );
 
 	// Decodes collision BSP convex pieces, fallback meshes and hitboxes off the main thread without resolving surfaces.
-	public static PreparedCollision Prepare( GbxModelTag model, CollisionModelTag collision, IReadOnlyList<string> bones, Transform[] pose, float scale, RagdollPlan ragdoll = null, IReadOnlyList<int> regionPermutations = null )
+	// allowMeshFallback: false for animated/keyframed models because ModelPhysics ignores mesh shapes, so they keep their convex hulls.
+	public static PreparedCollision Prepare( GbxModelTag model, CollisionModelTag collision, IReadOnlyList<string> bones, Transform[] pose, float scale, RagdollPlan ragdoll = null, IReadOnlyList<int> regionPermutations = null, bool allowMeshFallback = true )
 	{
 		var shapes = new List<PreparedShape>();
 		var hitboxes = new List<PreparedHitbox>();
@@ -85,7 +86,7 @@ static class ModelCollision
 			var onNode = ragdoll is not null ? ragdoll.Parts[ragdoll.PartOfNode[n]].Node : n;
 			var toBody = bone is null ? pose[n] : onNode == n ? Transform.Zero : pose[onNode].ToLocal( pose[n] );
 			Vector3 Point( System.Numerics.Vector3 p ) => toBody.PointToWorld( (Vector3)p * scale );
-			PrepareShapes( shapes, collision, bsp, bone is not null ? bones[onNode] : null, pose[onNode], Point );
+			PrepareShapes( shapes, collision, bsp, bone is not null ? bones[onNode] : null, pose[onNode], Point, allowMeshFallback );
 
 			if ( bone is null )
 				continue;
@@ -160,8 +161,8 @@ static class ModelCollision
 	/// <param name="ragdoll">A character's ragdoll (see <see cref="RagdollPlan"/>), for a model with a skeleton.</param>
 	/// <param name="regionPermutations">The permutation each region shows, by region index, or null for the base permutations.</param>
 	/// <returns>The number of physics shapes added.</returns>
-	public static int Add( ModelBuilder builder, GbxModelTag model, CollisionModelTag collision, IReadOnlyList<string> bones, Transform[] pose, float scale, RagdollPlan ragdoll = null, IReadOnlyList<int> regionPermutations = null ) =>
-		Apply( builder, Prepare( model, collision, bones, pose, scale, ragdoll, regionPermutations ) );
+	public static int Add( ModelBuilder builder, GbxModelTag model, CollisionModelTag collision, IReadOnlyList<string> bones, Transform[] pose, float scale, RagdollPlan ragdoll = null, IReadOnlyList<int> regionPermutations = null, bool allowMeshFallback = true ) =>
+		Apply( builder, Prepare( model, collision, bones, pose, scale, ragdoll, regionPermutations, allowMeshFallback ) );
 
 	/// <summary>
 	/// Holds the bodies of a model without a ragdoll together, so ModelPhysics moves it as one
@@ -230,10 +231,10 @@ static class ModelCollision
 	/// </summary>
 	static Transform Normalized( Transform frame ) => new( frame.Position, frame.Rotation.Normal );
 
-	static void PrepareShapes( List<PreparedShape> shapes, CollisionModelTag collision, CollisionBsp bsp, string bone, Transform bindPose, Func<System.Numerics.Vector3, Vector3> point )
+	static void PrepareShapes( List<PreparedShape> shapes, CollisionModelTag collision, CollisionBsp bsp, string bone, Transform bindPose, Func<System.Numerics.Vector3, Vector3> point, bool allowMeshFallback )
 	{
 		var pieces = collision.TypedPieces( bsp, MaximumHullHalfEdges );
-		if ( pieces.Count > 0 && pieces.Count <= MaximumHulls )
+		if ( pieces.Count > 0 && (!allowMeshFallback || pieces.Count <= MaximumHulls) )
 		{
 			foreach ( var (type, piece) in pieces )
 				shapes.Add( new PreparedShape( bone, bindPose, type, piece.Select( point ).ToArray() ) );

@@ -63,13 +63,20 @@ sealed class PhantomVolumes
 		}
 	}
 
-	public sealed record Volume( Shape Shape, PhantomType Type );
+	public sealed record Volume( Shape Shape, PhantomType Type, Transform? MarkerLocal = null );
 
 	// A placed object with phantoms, and its volumes.
 	readonly record struct Placed( ModelRenderer Renderer, Volume[] Volumes );
 
-	// Something that can be pushed: a player's body (Reach its radius) or a prop (its centre of mass).
-	readonly record struct Mover( GameObject Object, PlayerController Player, Rigidbody Body, Vector3 Bottom, Vector3 Top, float Reach );
+	enum MoverKind
+	{
+		Player,
+		Vehicle,
+		Prop,
+	}
+
+	// Something that can be pushed: a player's body (Reach its radius), a vehicle, or a prop (its centre of mass).
+	readonly record struct Mover( GameObject Object, PlayerController Player, Rigidbody Body, MoverKind Kind, float Mass, Vector3 Bottom, Vector3 Top, float Reach );
 
 	[ConVar( "halo_phantoms_debug", Help = "Draws Halo 2's and 3's gravity lift and man cannon volumes (their physics models' phantoms) in play, each with its marker's push direction: green while something is in it." )]
 	public static bool DebugDraw { get; set; }
@@ -86,7 +93,9 @@ sealed class PhantomVolumes
 
 	readonly List<Placed> _placed = new();
 	readonly Dictionary<GameObject, RealTimeSince> _launched = new();
+	readonly HashSet<GameObject> _latched = new();
 	readonly HashSet<Volume> _occupied = new( ReferenceEqualityComparer.Instance );
+	readonly List<(Placed Placed, Volume Volume, float Scale)> _hits = new();
 	Dictionary<string, Volume[]> _table;
 	string _map;
 	RealTimeSince _sinceScan;
@@ -100,6 +109,7 @@ sealed class PhantomVolumes
 			_table = map is null ? null : Table( map, build );
 			_placed.Clear();
 			_launched.Clear();
+			_latched.Clear();
 			_sinceScan = ScanInterval;
 		}
 
@@ -111,8 +121,58 @@ sealed class PhantomVolumes
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
 		{
 			if ( renderer.Model?.ResourcePath is { } path && _table.TryGetValue( Key( path ), out var volumes ) )
-				_placed.Add( new Placed( renderer, volumes ) );
+				_placed.Add( new Placed( renderer, ResolveSwappedLiftPills( renderer, volumes ) ) );
 		}
+	}
+
+	// Headlong's steam_lift phmo assigns material air_up (direction_up) to the horizontal top exit pill ("power_out")
+	// and air_out (direction_out) to the vertical shaft pill ("power_up"), so the bottom shaft pushes sideways.
+	// Detect a 2-pill lift whose marker directions are nearly perpendicular to their assigned pills yet aligned
+	// with and closer to each other's pill, and swap their types cleanly without affecting valid lifts.
+	static Volume[] ResolveSwappedLiftPills( ModelRenderer renderer, Volume[] volumes )
+	{
+		if ( volumes.Length != 2 )
+			return volumes;
+
+		var v0 = volumes[0];
+		var v1 = volumes[1];
+		if ( v0.Shape.Kind != ShapeKind.Pill || v1.Shape.Kind != ShapeKind.Pill )
+			return volumes;
+		if ( v0.Type.DirectionAcceleration == 0 || v1.Type.DirectionAcceleration == 0 )
+			return volumes;
+		if ( string.IsNullOrEmpty( v0.Type.Marker ) || string.IsNullOrEmpty( v1.Type.Marker )
+			|| string.Equals( v0.Type.Marker, v1.Type.Marker, StringComparison.OrdinalIgnoreCase ) )
+			return volumes;
+
+		var d0 = v0.Shape.Top - v0.Shape.Bottom;
+		var d1 = v1.Shape.Top - v1.Shape.Bottom;
+		if ( d0.LengthSquared < 1e-4f || d1.LengthSquared < 1e-4f )
+			return volumes;
+
+		if ( !TryMarkerFrame( renderer, v0, out var o0, out var f0 )
+			|| !TryMarkerFrame( renderer, v1, out var o1, out var f1 ) )
+			return volumes;
+
+		var transform = renderer.WorldTransform;
+		var a0 = (transform.Rotation * d0).Normal;
+		var a1 = (transform.Rotation * d1).Normal;
+		var cur0 = MathF.Abs( a0.Dot( f0 ) );
+		var cur1 = MathF.Abs( a1.Dot( f1 ) );
+		var swap0 = MathF.Abs( a0.Dot( f1 ) );
+		var swap1 = MathF.Abs( a1.Dot( f0 ) );
+		if ( !(cur0 < 0.25f && cur1 < 0.25f && swap0 > 0.75f && swap1 > 0.75f) )
+			return volumes;
+
+		var b0 = transform.PointToWorld( v0.Shape.Bottom );
+		var t0 = transform.PointToWorld( v0.Shape.Top );
+		var b1 = transform.PointToWorld( v1.Shape.Bottom );
+		var t1 = transform.PointToWorld( v1.Shape.Top );
+		var curDist = o0.Distance( ClosestOnSegment( o0, b0, t0 ) ) + o1.Distance( ClosestOnSegment( o1, b1, t1 ) );
+		var swapDist = o1.Distance( ClosestOnSegment( o1, b0, t0 ) ) + o0.Distance( ClosestOnSegment( o0, b1, t1 ) );
+		if ( swapDist >= curDist )
+			return volumes;
+
+		return [v0 with { Type = v1.Type, MarkerLocal = v1.MarkerLocal }, v1 with { Type = v0.Type, MarkerLocal = v0.MarkerLocal }];
 	}
 
 	static Dictionary<string, Volume[]> Table( string map, Func<Dictionary<string, Volume[]>> build )
@@ -173,7 +233,7 @@ sealed class PhantomVolumes
 			var radius = player.BodyRadius * player.WorldScale.x;
 			var bottom = player.WorldPosition + up * radius;
 			var top = player.WorldPosition + up * MathF.Max( player.CurrentHeight * player.WorldScale.x - radius, radius );
-			Push( new Mover( player.GameObject, player, player.Body, bottom, top, radius ), near, gravity, worldScale, dt );
+			Push( new Mover( player.GameObject, player, player.Body, MoverKind.Player, 1f, bottom, top, radius ), near, gravity, worldScale, dt );
 		}
 
 		foreach ( var body in scene.GetAllComponents<Rigidbody>() )
@@ -181,9 +241,11 @@ sealed class PhantomVolumes
 			if ( body.IsProxy || !body.MotionEnabled || body.PhysicsBody is not { IsValid: true } physics || body.GetComponent<PlayerController>() is not null )
 				continue;
 			var center = physics.MassCenter;
-			if ( !near.Contains( center ) && !_launched.ContainsKey( body.GameObject ) )
+			if ( !near.Contains( center ) && !_launched.ContainsKey( body.GameObject ) && !_latched.Contains( body.GameObject ) )
 				continue;
-			Push( new Mover( body.GameObject, null, body, center, center, 0 ), near, gravity, worldScale, dt );
+			var kind = body.GameObject.Tags.Has( "halo_vehicle" ) || body.GameObject.Tags.Has( "vehicle" ) ? MoverKind.Vehicle : MoverKind.Prop;
+			var mass = physics.Mass > 0.001f ? physics.Mass : 1f;
+			Push( new Mover( body.GameObject, null, body, kind, mass, center, center, 0 ), near, gravity, worldScale, dt );
 		}
 
 		// Movers that went away.
@@ -192,6 +254,8 @@ sealed class PhantomVolumes
 			foreach ( var gone in _launched.Keys.Where( g => !g.IsValid() ).ToList() )
 				_launched.Remove( gone );
 		}
+		if ( _latched.Count > 0 )
+			_latched.RemoveWhere( g => !g.IsValid() );
 
 		if ( DebugDraw )
 			Draw( scene );
@@ -210,7 +274,7 @@ sealed class PhantomVolumes
 			foreach ( var volume in placed.Volumes )
 			{
 				var shape = volume.Shape;
-				var color = _occupied.Contains( volume ) ? Color.Green : Color.Cyan;
+				var color = _occupied.Contains( volume ) ? Color.Green : volume.Type.Moves ? Color.Cyan : Color.Magenta;
 				switch ( shape.Kind )
 				{
 					case ShapeKind.Sphere:
@@ -226,12 +290,19 @@ sealed class PhantomVolumes
 						overlay.Box( shape.Bounds, color, duration, transform );
 						break;
 				}
-				var (origin, forward) = MarkerFrame( placed.Renderer, volume.Type.Marker );
+				var (origin, forward) = MarkerFrame( placed.Renderer, volume );
 				overlay.Line( origin, origin + forward * 64, Color.Yellow, duration );
 				overlay.Text( transform.PointToWorld( shape.Bounds.Center ), volume.Type.Marker, 14, TextFlag.Center, color, duration );
 			}
 		}
 	}
+
+	static bool Ignores( PhantomFlags flags, MoverKind kind ) => kind switch
+	{
+		MoverKind.Player => (flags & (PhantomFlags.IgnoresPlayers | PhantomFlags.IgnoresBipeds)) != 0,
+		MoverKind.Vehicle => (flags & (PhantomFlags.IgnoresNonPlayers | PhantomFlags.IgnoresVehicles)) != 0,
+		_ => (flags & (PhantomFlags.IgnoresNonPlayers | PhantomFlags.IgnoresCrates)) != 0,
+	};
 
 	void Push( in Mover mover, BBox near, Vector3 gravity, float worldScale, float dt )
 	{
@@ -242,6 +313,7 @@ sealed class PhantomVolumes
 		var center = (mover.Bottom + mover.Top) / 2;
 		var isPlayer = mover.Player is not null;
 
+		_hits.Clear();
 		if ( near.Grow( mover.Reach ).Overlaps( BBox.FromPoints( [mover.Bottom, mover.Top] ) ) )
 		{
 			foreach ( var placed in _placed )
@@ -250,53 +322,87 @@ sealed class PhantomVolumes
 					continue;
 				var transform = placed.Renderer.WorldTransform;
 				var scale = transform.UniformScale;
+				if ( scale <= 0 )
+					continue;
 				var bottom = transform.PointToLocal( mover.Bottom );
 				var top = transform.PointToLocal( mover.Top );
 				var reach = mover.Reach / scale;
 				foreach ( var volume in placed.Volumes )
 				{
-					var type = volume.Type;
-					if ( isPlayer ? (type.Flags & (PhantomFlags.IgnoresPlayers | PhantomFlags.IgnoresBipeds)) != 0
-						: (type.Flags & (PhantomFlags.IgnoresNonPlayers | PhantomFlags.IgnoresCrates)) != 0 )
+					if ( Ignores( volume.Type.Flags, mover.Kind ) )
 						continue;
-					if ( !Inside( volume.Shape, bottom, top, reach ) )
-						continue;
-
-					inside = true;
-					_occupied.Add( volume );
-					negates |= (type.Flags & PhantomFlags.NegatesGravity) != 0;
-					var (origin, forward) = MarkerFrame( placed.Renderer, type.Marker );
-					change += Accelerate( type, origin, forward, center, velocity + change, dt, worldScale * scale );
+					if ( Inside( volume.Shape, bottom, top, reach ) )
+						_hits.Add( (placed, volume, scale) );
 				}
 			}
 		}
 
-		if ( inside && change.Length > 0 )
+		// Halo 3 bit 30 (LatchingDisabled): a volume with this flag only activates if the mover touched a latching
+		// volume (without bit 30, even a 0-acceleration entry pad) this step or remained latched from the previous step.
+		var wasLatched = _latched.Contains( mover.Object );
+		var latched = false;
+		foreach ( var hit in _hits )
+		{
+			if ( (hit.Volume.Type.Flags & PhantomFlags.LatchingDisabled) == 0 )
+			{
+				latched = true;
+				break;
+			}
+		}
+
+		if ( _hits.Count > 0 && (latched || wasLatched) )
+		{
+			_latched.Add( mover.Object );
+			foreach ( var hit in _hits )
+			{
+				var type = hit.Volume.Type;
+				_occupied.Add( hit.Volume );
+				if ( !type.Moves )
+					continue;
+				inside = true;
+				negates |= (type.Flags & PhantomFlags.NegatesGravity) != 0;
+				var (origin, forward) = MarkerFrame( hit.Placed.Renderer, hit.Volume );
+				change += Accelerate( type, origin, forward, center, velocity + change, dt, worldScale * hit.Scale, mover.Mass );
+			}
+		}
+		else
+		{
+			_latched.Remove( mover.Object );
+		}
+
+		if ( inside && (change.Length > 0 || negates) )
 			_launched[mover.Object] = 0;
 		else if ( !inside && _launched.TryGetValue( mover.Object, out var since ) && Landed( mover, velocity, since ) )
 			_launched.Remove( mover.Object );
 
+		// Off the ground before checking gravity: s&box's MoveModeWalk disables Body.Gravity and integrates split gravity
+		// once ungrounded, so ungrounding first keeps the launch tick consistent with the rest of flight.
+		if ( isPlayer && inside && (negates || change.Dot( mover.Player.WorldRotation.Up ) > 0) )
+			mover.Player.PreventGrounding( 0.1f );
+
 		// Inside a phantom that negates gravity nothing falls; elsewhere in one, or flying from one, things fall at Halo's gravity.
-		var gravityLength = gravity.Length;
-		if ( mover.Body.Gravity && gravityLength > 0 )
+		// MoveModeWalk keeps Body.Gravity false while airborne and applies Scene.PhysicsWorld.Gravity * Body.GravityScale itself.
+		var bodyGravity = gravity * mover.Body.GravityScale;
+		var gravityLength = bodyGravity.Length;
+		var usesGravity = isPlayer
+			? mover.Body.Gravity || (!mover.Player.IsOnGround && mover.Player.Mode is not { AllowFalling: false })
+			: mover.Body.Gravity;
+		if ( usesGravity && gravityLength > 0 )
 		{
 			if ( inside && negates )
-				change -= gravity * dt;
+				change -= bodyGravity * dt;
 			else if ( inside || _launched.ContainsKey( mover.Object ) )
-				change -= gravity * (1 - MathF.Min( PhantomType.Gravity * worldScale / gravityLength, 1 )) * dt;
+				change -= bodyGravity * (1 - MathF.Min( PhantomType.Gravity * worldScale / gravityLength, 1 )) * dt;
 		}
 
 		if ( change.IsNearZeroLength )
 			return;
 
-		// Off the ground: the controller would snap a player standing in a lift back down to it.
-		if ( isPlayer && change.Dot( mover.Player.WorldRotation.Up ) > 0 && inside )
-			mover.Player.PreventGrounding( 0.1f );
 		mover.Body.Velocity = velocity + change;
 	}
 
 	bool Landed( in Mover mover, Vector3 velocity, RealTimeSince since ) => mover.Player is { } player
-		? player.IsOnGround && since > 0.1f
+		? (player.IsOnGround && since > 0.1f) || player.IsSwimming || player.IsClimbing
 		: since > PropFlightTime || (since > 0.5f && velocity.Length < PropRestSpeed);
 
 	// Whether a capsule (the segment and its reach, in the shape's model space) touches the shape, tested at points along it.
@@ -314,59 +420,60 @@ sealed class PhantomVolumes
 		return false;
 	}
 
-	// The velocity a phantom type adds this step to something at position going at velocity; scale is s&box units per world unit.
-	static Vector3 Accelerate( PhantomType type, Vector3 origin, Vector3 forward, Vector3 position, Vector3 velocity, float dt, float scale )
+	// The velocity a phantom type adds this step (s&box units/s) to something at position going at velocity; scale is s&box units per world unit.
+	static Vector3 Accelerate( PhantomType type, Vector3 origin, Vector3 forward, Vector3 position, Vector3 velocity, float dt, float scale, float mass )
 	{
-		var change = Vector3.Zero;
-		void Toward( Vector3 direction, float acceleration, float maxVelocity )
-		{
-			if ( acceleration < 0 )
-			{
-				direction = -direction;
-				acceleration = -acceleration;
-			}
-			var speed = (velocity + change).Dot( direction );
-			if ( speed < maxVelocity )
-				change += direction * MathF.Min( acceleration * scale * dt, maxVelocity - speed );
-		}
-
-		// A spring's speed falls off near its target: no faster than Hooke's law e times the distance (world units per second per world unit).
-		float Limit( float maxVelocity, float distance ) => type.HookesLawE > 0 ? MathF.Min( maxVelocity, type.HookesLawE * distance ) : maxVelocity;
-
-		var dead = type.DeadRadius * scale;
-		var offset = position - origin;
-		var radial = offset - forward * offset.Dot( forward );
-		var axisDistance = radial.Length;
-
-		if ( type.DirectionAcceleration != 0 )
-			Toward( forward, type.DirectionAcceleration, type.DirectionMaxVelocity * scale );
-
-		if ( type.AxisAcceleration != 0 && axisDistance > MathF.Max( dead, 0.01f ) )
-			Toward( -radial / axisDistance, type.AxisAcceleration, Limit( type.AxisMaxVelocity * scale, axisDistance ) );
-
-		var centerDistance = offset.Length;
-		if ( type.CenterAcceleration != 0 && centerDistance > MathF.Max( dead, 0.01f ) )
-			Toward( -offset / centerDistance, type.CenterAcceleration, Limit( type.CenterMaxVelocity * scale, centerDistance ) );
-
-		if ( type.OrbitAcceleration != 0 && axisDistance > 0.01f )
-			Toward( forward.Cross( radial / axisDistance ), type.OrbitAcceleration, type.OrbitMaxVelocity * scale );
-
-		return change;
+		var invScale = 1f / scale;
+		var delta = type.Accelerate(
+			ToNumerics( origin * invScale ),
+			ToNumerics( forward ),
+			ToNumerics( position * invScale ),
+			ToNumerics( velocity * invScale ),
+			dt,
+			mass );
+		return new Vector3( delta.X, delta.Y, delta.Z ) * scale;
 	}
 
-	// A phantom type's marker in the world: its position and forward. An empty name (or one the model lacks) is the object's origin and up.
-	static (Vector3 Origin, Vector3 Forward) MarkerFrame( ModelRenderer renderer, string marker )
+	static System.Numerics.Vector3 ToNumerics( Vector3 v ) => new( v.x, v.y, v.z );
+
+	// A phantom volume's marker in the world: its position and forward. An empty name (or one the model lacks) is the object's origin and up.
+	static (Vector3 Origin, Vector3 Forward) MarkerFrame( ModelRenderer renderer, Volume volume ) =>
+		TryMarkerFrame( renderer, volume, out var origin, out var forward )
+			? (origin, forward)
+			: (renderer.WorldPosition, renderer.WorldRotation.Up);
+
+	static bool TryMarkerFrame( ModelRenderer renderer, Volume volume, out Vector3 origin, out Vector3 forward )
 	{
+		var marker = volume.Type.Marker;
 		if ( !string.IsNullOrEmpty( marker ) )
 		{
-			var frame = renderer is SkinnedModelRenderer skinned
-				? skinned.GetAttachment( marker ) ?? skinned.GetAttachment( marker + "_marker" )
-				: (renderer.Model.Attachments?.GetTransform( marker ) ?? renderer.Model.Attachments?.GetTransform( marker + "_marker" )) is { } local
+			Transform? frame;
+			if ( renderer is SkinnedModelRenderer skinned )
+			{
+				frame = skinned.GetAttachment( marker ) ?? skinned.GetAttachment( marker + "_marker" )
+					?? (volume.MarkerLocal is { } baked ? renderer.WorldTransform.ToWorld( baked ) : (Transform?)null);
+			}
+			else if ( volume.MarkerLocal is { } baked )
+			{
+				frame = renderer.WorldTransform.ToWorld( baked );
+			}
+			else
+			{
+				frame = (renderer.Model.Attachments?.GetTransform( marker ) ?? renderer.Model.Attachments?.GetTransform( marker + "_marker" )) is { } local
 					? renderer.WorldTransform.ToWorld( local ) : (Transform?)null;
+			}
+
 			if ( frame is { } f )
-				return (f.Position, f.Rotation.Forward);
+			{
+				origin = f.Position;
+				forward = f.Rotation.Forward;
+				return true;
+			}
 		}
-		return (renderer.WorldPosition, renderer.WorldRotation.Up);
+
+		origin = default;
+		forward = default;
+		return false;
 	}
 
 	// A convex hull's face planes, normals outward: every plane through three of the points with all the points behind it.

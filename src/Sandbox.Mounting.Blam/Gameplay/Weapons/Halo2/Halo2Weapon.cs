@@ -12,7 +12,7 @@ namespace HaloWeapons;
 [Title( "Halo 2 Weapon" ), Icon( "sports_esports" )]
 public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHalo2Hands {
 	// The weapon tag, e.g. "objects/weapons/rifle/battle_rifle/battle_rifle.weap".
-	[Property] public string WeaponTag { get; set; } = "objects/weapons/rifle/battle_rifle/battle_rifle.weap";
+	[Property] public override string WeaponTag { get; set; } = "objects/weapons/rifle/battle_rifle/battle_rifle.weap";
 
 	public WeaponTag Tag => HaloDataStore.Game?.Weapon( WeaponTag );
 
@@ -31,7 +31,6 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	int _lastBarrel;
 	int _soundedZoom = -1;
 
-	protected override string WeaponPath => WeaponTag;
 	protected override Model HaloModel => HaloResources.LoadModel( Tag?.Model );
 	protected override bool HasTag => Tag is not null;
 	protected override int? MagazineSize => Tag?.Magazine( 0 )?.RoundsLoadedMaximum;
@@ -101,11 +100,21 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 
 	protected override void Ready() {
 		_state = CombatState.Empty;
+		_soundedZoom = -1;
+		ResetZoom();
+		if ( !IsProxy ) _state.Buttons = ClearButtons();
 		StopMelee();
+		HaloSounds.PreloadWeapon( WeaponTag );
 	}
 
 	protected override void PutAway() {
 		StopMelee();
+		if ( !IsProxy && _state.ZoomLevel >= 0 ) {
+			PlayZoomSound( -1 );
+			_state.DesiredZoom = -1;
+		}
+		_soundedZoom = -1;
+		ResetZoom();
 		if ( !string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
 			_sim.PutAway( ref _state, 0 );
 			Publish();
@@ -170,6 +179,10 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 		var level = _state.ZoomLevel;
 		if ( level == _soundedZoom ) return;
 		_soundedZoom = level;
+		PlayZoomSound( level );
+	}
+
+	void PlayZoomSound( int level ) {
 		var tag = Tag;
 		var player = GameCombatData.Instance.Player;
 		var own = tag?.MagnificationLevels > 0;
@@ -558,7 +571,7 @@ public sealed partial class Halo2Weapon : HaloSandboxWeapon, ICombatEvents, IHal
 	// A melee that hit anything plays its sounds, and shakes its owner's camera by the weapon's melee response.
 	void MeleeHitFeedback( Halo2Unit unit, int material, MeleeAnimation animation, Vector3 aim ) {
 		if ( material < 0 ) return;
-		HaloCombat.MeleeSound( unit, material, MeleeDamageEffect( animation ) );
+		HaloCombat.MeleeSound( unit, Tag, material, MeleeDamageEffect( animation ) );
 		if ( IsProxy || HaloDataStore.Game?.DamageEffect( MeleeResponse( animation ) ) is not { } response ) return;
 		CameraShake.Impulse( response, -aim, EyeAngles.yaw );
 		CameraShake.Apply( response );

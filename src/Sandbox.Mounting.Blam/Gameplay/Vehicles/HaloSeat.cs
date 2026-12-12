@@ -15,17 +15,28 @@ public sealed class HaloSeat : BaseChair {
 	public bool IsGunner => Tag?.IsGunner ?? false;
 
 	public HaloSeat() {
+		AllowWeapons = false;
 		SitPose = AnimatorSitPose.Chair;
 		PitchRange = new Vector2( -89, 89 );
 		YawRange = new Vector2( -1e6f, 1e6f );
 		TooltipIcon = "directions_car";
 	}
 
-	public override bool CanEnter( PlayerController player ) => base.CanEnter( player ) && Vehicle.IsValid();
+	public override bool CanEnter( PlayerController player ) {
+		if ( !base.CanEnter( player ) || !Vehicle.IsValid() ) return false;
+		if ( Vehicle.IsFlipped ) return false;
+		if ( (Tag?.HasFlag( "locked" ) ?? false) || (Tag?.HasFlag( "invisible" ) ?? false) ) return false;
+		if ( (Tag?.HasFlag( "not valid without driver" ) ?? false) && !Vehicle.Driver.IsValid() ) return false;
+		return true;
+	}
 
 	// Halo's riders aim in the world, not in the seat: the driver steers toward where they look while the vehicle turns under them.
 	public override Transform CalculateEyeTransform( PlayerController controller ) {
 		ClampEyes( controller );
+		if ( !controller.IsProxy ) {
+			_savedEyeAngles = controller.EyeAngles.WithRoll( 0 );
+			_hasSavedEyeAngles = true;
+		}
 		return new Transform( GetEyeTransform().Position, controller.EyeAngles.WithRoll( 0 ).ToRotation() );
 	}
 
@@ -37,6 +48,8 @@ public sealed class HaloSeat : BaseChair {
 	SkinnedModelRenderer _posed;
 	RealTimeSince _riding;
 	bool _enterSoundPlayed;
+	Angles _savedEyeAngles;
+	bool _hasSavedEyeAngles;
 
 	public override void UpdatePlayerAnimator( PlayerController controller, SkinnedModelRenderer renderer ) {
 		base.UpdatePlayerAnimator( controller, renderer );
@@ -45,6 +58,7 @@ public sealed class HaloSeat : BaseChair {
 			_rider = controller;
 			_riding = 0;
 			_enterSoundPlayed = false;
+			_hasSavedEyeAngles = false;
 		}
 
 		var pose = FindRiderPose();
@@ -74,10 +88,20 @@ public sealed class HaloSeat : BaseChair {
 	}
 
 	protected override void OnUpdate() {
-		if ( GetOccupant() is { IsProxy: false } local ) PlaceExits( local );
-		if ( _rider is null ) return;
 		var occupant = GetOccupant();
+		if ( occupant is { IsProxy: false } local ) {
+			PlaceExits( local );
+			_savedEyeAngles = local.EyeAngles.WithRoll( 0 );
+			_hasSavedEyeAngles = true;
+		}
+		if ( _rider is null ) return;
 		if ( occupant != _rider || !occupant.IsValid() || occupant.Renderer != _posed ) {
+			// BaseChair.Leave multiplies EyeAngles by WorldRotation.Inverse; restore our world-space look (and zero roll) so exiting or being ejected from a flipped vehicle never tilts or twists the camera.
+			if ( occupant != _rider && _hasSavedEyeAngles && _rider.IsValid() && !_rider.IsProxy ) {
+				_rider.EyeAngles = _savedEyeAngles;
+				_rider.WorldRotation = Rotation.FromYaw( _savedEyeAngles.yaw );
+			}
+			_hasSavedEyeAngles = false;
 			Release();
 			_rider = null;
 		}
@@ -97,8 +121,8 @@ public sealed class HaloSeat : BaseChair {
 
 	// Sandbox puts a leaving rider on the exit point they face most, and only on the rider's own machine. So while the local player rides
 	// here, the exits are kept just outside the hull's collision on the seat's side, behind, on the other side and in front, each on the ground
-	// with room to stand; on top of the vehicle when none has room.
-	void PlaceExits( PlayerController rider ) {
+	// with room to stand; on top of the vehicle (in world space, so an overturned vehicle still exits above it) when none has room.
+	internal void PlaceExits( PlayerController rider ) {
 		var vehicle = Vehicle;
 		if ( !vehicle.IsValid() || vehicle.GetComponent<ModelCollider>()?.Model is not { } model ) return;
 		var bounds = model.PhysicsBounds;
@@ -107,11 +131,12 @@ public sealed class HaloSeat : BaseChair {
 		var side = seat.y >= 0 ? 1 : -1;
 		var near = side > 0 ? bounds.Maxs.y + ExitClearance : bounds.Mins.y - ExitClearance;
 		var far = side > 0 ? bounds.Mins.y - ExitClearance : bounds.Maxs.y + ExitClearance;
+		var midZ = bounds.Center.z;
 		var spots = new[] {
-			new Vector3( seat.x, near, bounds.Mins.z ),
-			new Vector3( bounds.Mins.x - ExitClearance, seat.y, bounds.Mins.z ),
-			new Vector3( seat.x, far, bounds.Mins.z ),
-			new Vector3( bounds.Maxs.x + ExitClearance, seat.y, bounds.Mins.z ),
+			new Vector3( seat.x, near, midZ ),
+			new Vector3( bounds.Mins.x - ExitClearance, seat.y, midZ ),
+			new Vector3( seat.x, far, midZ ),
+			new Vector3( bounds.Maxs.x + ExitClearance, seat.y, midZ ),
 		};
 
 		var clear = new List<GameObject>();
@@ -122,9 +147,12 @@ public sealed class HaloSeat : BaseChair {
 				_exits.Add( go );
 			}
 
-			// The last is the roof, over the seat.
+			// The last is above the vehicle in world space, over the seat.
 			if ( i == spots.Length ) {
-				_exits[i].WorldPosition = root.PointToWorld( new Vector3( seat.x, seat.y, bounds.Maxs.z + 2 ) );
+				var top = float.NegativeInfinity;
+				foreach ( var corner in bounds.Corners )
+					top = MathF.Max( top, root.PointToWorld( corner ).z );
+				_exits[i].WorldPosition = new Vector3( WorldPosition.x, WorldPosition.y, top + 2 );
 				if ( clear.Count == 0 ) clear.Add( _exits[i] );
 				break;
 			}

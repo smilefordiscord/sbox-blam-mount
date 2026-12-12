@@ -316,6 +316,12 @@ static class ScenarioObjectsBuilder
 		}
 
 		/// <summary>
+		/// Whether the placement's lighting (and shadow) was baked into the level's lightmap.
+		/// </summary>
+		public bool IsBaked( ObjectPlacement placement ) =>
+			placement is not null && placement.ObjectId != 0 && _objects.ContainsKey( placement.ObjectId );
+
+		/// <summary>
 		/// The placement's baked lighting, or null if it wasn't baked (or not every section it can show was).
 		/// </summary>
 		RenderModelBuilder.SectionLighting Baked( ObjectPlacement placement, RenderModelTag renderModel )
@@ -357,10 +363,14 @@ static class ScenarioObjectsBuilder
 
 	static GameObject Place( ObjectPlacement placement, GameObject parent, Color? tint, ObjectModels objectModels, ObjectCreationOrder.Created created )
 	{
-		var physics = placement.Kind == "crate" && ObjectTag.IsObject( placement.Object ) && new ObjectTag( placement.Object ).Model is { Address: not 0 } crateModel
+		var objectTag = ObjectTag.IsObject( placement.Object ) ? new ObjectTag( placement.Object ) : null;
+		var physics = placement.Kind == "crate" && objectTag?.Model is { Address: not 0 } crateModel
 			&& crateModel.Class == ModelTag.Class ? PhysicsModelPlan.For( new ModelTag( crateModel ) ) : null;
+		// Halo 2 casts lightmap shadows for root objects passing ObjectTag.CastsLightmapShadow (and their attached
+		// children with them, halo2.dll 0x7E4D30 / 0x7EA63D), unless already baked into the level's lightmap.
+		var castsShadow = objectTag is not null && !objectModels.IsBaked( placement ) && objectTag.CastsLightmapShadow;
 		var go = PlaceObject( placement.Object, placement.Frame, placement.Variant, placement.Random, parent, tint,
-			hlmt => objectModels.ModelFor( hlmt, placement, created?.Handle, physics ), physics is not null );
+			hlmt => objectModels.ModelFor( hlmt, placement, created?.Handle, physics ), physics is not null, castsShadow );
 
 		// The effects it carries (Halo2/ObjectEffects.cs); effect scenery is only that.
 		go = ObjectEffects.Attach( placement.Object, placement.Frame, parent, go );
@@ -380,7 +390,7 @@ static class ScenarioObjectsBuilder
 		{
 			var attached = attachedObjects[k];
 			var handle = created is not null && k < created.Attached.Count ? created.Attached[k] : null;
-			var child = PlaceObject( attached.Object, attached.Frame, null, salt => 0, go, tint, hlmt => objectModels.ModelFor( hlmt, null, handle ) );
+			var child = PlaceObject( attached.Object, attached.Frame, null, salt => 0, go, tint, hlmt => objectModels.ModelFor( hlmt, null, handle ), castsShadow: castsShadow );
 			if ( child is null )
 				continue;
 
@@ -398,8 +408,9 @@ static class ScenarioObjectsBuilder
 	/// </summary>
 	/// <param name="ownModel">The object's own model for its model tag (<see cref="ObjectModels"/>), or null to share the tag's.</param>
 	/// <param name="physics">Share the model with Halo's physics (<see cref="PhysicsModelBodies"/>), a crate's.</param>
+	/// <param name="castsShadow">Whether the placed root object casts a lightmap shadow in Halo 2.</param>
 	static GameObject PlaceObject( TagEntry objectEntry, ObjectFrame frame, string variant, Func<int, float> random, GameObject parent, Color? tint,
-		Func<TagEntry, Model> ownModel = null, bool physics = false )
+		Func<TagEntry, Model> ownModel = null, bool physics = false, bool castsShadow = false )
 	{
 		if ( !ObjectTag.IsObject( objectEntry ) )
 			return null;
@@ -421,6 +432,8 @@ static class ScenarioObjectsBuilder
 		var renderer = Halo2ObjectAnimations.AddRenderer( go, model, objectEntry, objectTag, new ModelTag( hlmtTag ), jointed: physics && model.Physics?.Parts.Count > 1 );
 		if ( tint is { } t )
 			renderer.Tint = t;
+		if ( !castsShadow || (objectTag.Flags & 1) != 0 )
+			renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 
 		var hlmt = new ModelTag( hlmtTag );
 		if ( hlmt.RenderModel is { Address: not 0 } renderModelTag && renderModelTag.Class == RenderModelTag.Class )
@@ -708,7 +721,7 @@ static class ScenarioObjectsBuilder
 		mesh.CreateVertexBuffer( corners.Count, corners );
 		mesh.CreateIndexBuffer( indices.Length, indices );
 		mesh.Bounds = BBox.FromPositionAndSize( Vector3.Zero, 2 * r );
-		return Model.Builder.WithName( $"{name}.vmdl" ).AddMesh( mesh ).Create();
+		return Model.Builder.WithName( $"{name}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( material );
 	}
 
 	/// <summary>

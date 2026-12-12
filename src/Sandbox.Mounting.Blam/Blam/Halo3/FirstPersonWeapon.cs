@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Blam.Halo1.Tags;
+using Blam.Halo3.TagData;
+using Blam.Halo3.Tags;
+
+namespace Blam.Halo3;
+
+using Quaternion = System.Numerics.Quaternion;
+using Vector3 = System.Numerics.Vector3;
+
+// The Spartan's two render models share a graph. The weapon's root is parented to a hand
+// in that graph, although the render models have separate skeletons and bind poses.
+public sealed class FirstPersonWeapon
+{
+	// Recover the profile angle from the vertical world view. The weapon
+	// projection uses 0.6908 in place of 0.785 at the 70 degree reference.
+	public static float ViewSpread( float verticalDegrees )
+	{
+		if ( !float.IsFinite( verticalDegrees ) || verticalDegrees is <= 0 or >= 140 ) return 1;
+		var half = verticalDegrees * MathF.PI / 360;
+		var profileHalf = MathF.Atan( MathF.Tan( half / 0.785f ) / 0.75f );
+		var weaponHalf = half * (0.6908f / 0.785f) * (70 * MathF.PI / 360) / profileHalf;
+		return MathF.Tan( half ) / MathF.Tan( weaponHalf );
+	}
+
+	public sealed record OverlaySet( GraphAnimation Moving, GraphAnimation Overlays, GraphAnimation PitchAndTurn,
+		AimingScreenBounds? PitchAndTurnBounds, GraphAnimation OverchargedJitter )
+	{
+		public bool Any => Moving is not null || Overlays is not null || PitchAndTurn is not null || OverchargedJitter is not null;
+	}
+
+	public RenderModelTag Arms { get; }
+	public RenderModelTag Weapon { get; }
+	public IReadOnlyDictionary<string, GraphAnimation> Actions { get; }
+	public IReadOnlyDictionary<string, GraphAnimation> DualActions { get; }
+	public OverlaySet Overlays { get; }
+	public OverlaySet DualOverlays { get; }
+	public GraphAnimation Ammunition { get; }
+	public bool AmmunitionIsReplacement => Ammunition?.Type == AnimationType.Replacement;
+	public int HandNodeIndex( bool left ) => left ? _leftHand : _hand;
+	readonly AnimationGraphTag _graph;
+	readonly ModelAnimationSet _arms, _weapon;
+	readonly int _hand, _leftHand, _leftArm, _rightArm, _cameraControl;
+
+	public static TagEntry SpartanArms( CacheFile cache ) =>
+		PlayerRepresentation.Spartan( cache ) is { IsNull: false } player ? player.Reference( 8 ) : null;
+
+	public static FirstPersonWeapon Find( TagEntry weapon, TagEntry arms )
+	{
+		if ( arms is not { Address: not 0 } || weapon is not { Address: not 0 } ) return null;
+		var views = TagLayouts.Weapon.Field( "first person" );
+		var view = weapon.Data.Element( views.Offset, views.Struct.Size, 0 );
+		if ( view.IsNull || view.Reference( views.Struct.Field( "first person model" ).Offset ) is not { Address: not 0 } model ) return null;
+		var animations = view.Reference( views.Struct.Field( "first person animations" ).Offset );
+		if ( !AnimationGraphTag.IsGraph( animations ) ) return null;
+		var graph = new AnimationGraphTag( animations );
+		var gun = new RenderModelTag( model );
+		if ( gun.Nodes.Count == 0 ) return null;
+		var root = graph.Nodes.FirstOrDefault( n => n.Name == gun.Nodes[0].Name );
+		if ( root is null || root.Parent < 0 || root.Parent >= graph.Nodes.Count ) return null;
+		var hands = new RenderModelTag( arms );
+		if ( hands.Nodes.Any( n => n.Parent >= n.Index ) ) return null;
+		var hand = hands.Nodes.FirstOrDefault( n => n.Name == graph.Nodes[root.Parent].Name );
+		return hand is null ? null : new FirstPersonWeapon( hands, gun, graph, hand.Index );
+	}
+
+	FirstPersonWeapon( RenderModelTag arms, RenderModelTag weapon, AnimationGraphTag graph, int hand )
+	{
+		Arms = arms;
+		Weapon = weapon;
+		_graph = graph;
+		_hand = hand;
+		_leftHand = arms.Nodes.FirstOrDefault( n => n.Name == "l_hand" )?.Index ?? -1;
+		_leftArm = arms.Nodes.FirstOrDefault( n => n.Name == "l_upperarm" )?.Index ?? -1;
+		_rightArm = arms.Nodes.FirstOrDefault( n => n.Name == "r_upperarm" )?.Index ?? -1;
+		_cameraControl = graph.Nodes.FirstOrDefault( n => string.Equals( n.Name, "camera_control", StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
+		_arms = ModelAnimationSet.For( arms, graph );
+		_weapon = ModelAnimationSet.For( weapon, graph );
+		Ammunition = _weapon.FindLabel( "any", "any", "any", "ammunition" )?.Animation;
+		// Follow the labels, including aliases. Both shotgun reload_continue labels name one clip.
+		var actions = new Dictionary<string, GraphAnimation>( StringComparer.OrdinalIgnoreCase );
+		var dual = new Dictionary<string, GraphAnimation>( StringComparer.OrdinalIgnoreCase );
+		var singleOverlays = new Dictionary<string, GraphAnimation>( StringComparer.OrdinalIgnoreCase );
+		var dualOverlays = new Dictionary<string, GraphAnimation>( StringComparer.OrdinalIgnoreCase );
+		var canDual = _leftHand >= 0 && _leftArm >= 0 && _rightArm >= 0;
+		foreach ( var label in graph.Labels )
+		{
+			if ( _arms.Resolve( label.Animation ) is not { } clip )
+				continue;
+			if ( label.Overlay )
+			{
+				if ( label.WeaponClass == "any" ) singleOverlays.TryAdd( label.Label, clip.Animation );
+				if ( label.WeaponClass == "dual" && canDual ) dualOverlays.TryAdd( label.Label, clip.Animation );
+				continue;
+			}
+			if ( label.WeaponClass == "any" ) actions.TryAdd( label.Label, clip.Animation );
+			if ( label.WeaponClass == "dual" && canDual ) dual.TryAdd( label.Label, clip.Animation );
+		}
+		Actions = actions;
+		DualActions = dual;
+		Overlays = BuildOverlays( graph, singleOverlays );
+		DualOverlays = canDual ? BuildOverlays( graph, dualOverlays ) : BuildOverlays( graph, new() );
+	}
+
+	static OverlaySet BuildOverlays( AnimationGraphTag graph, Dictionary<string, GraphAnimation> map )
+	{
+		map.TryGetValue( "moving", out var moving );
+		map.TryGetValue( "overlays", out var overlays );
+		map.TryGetValue( "pitch_and_turn", out var pitchAndTurn );
+		map.TryGetValue( "overcharged_jitter", out var jitter );
+		AimingScreenBounds? bounds = null;
+		if ( pitchAndTurn is not null && pitchAndTurn.BlendScreen >= 0 && pitchAndTurn.BlendScreen < graph.BlendScreens.Count )
+			bounds = graph.BlendScreens[pitchAndTurn.BlendScreen].Bounds;
+		return new OverlaySet( moving, overlays, pitchAndTurn, bounds, jitter );
+	}
+
+	// Halo 3 c_model_animation::animation_flags bit 4 disables first-person sway/moving/pitch_and_turn overlays.
+	public static bool DisableOverlays( GraphAnimation clip ) => (clip.PlaybackFlags & (1 << 4)) != 0;
+
+	// Follows the jmad NextAnimation variant chain (with weights) for fire/idle/melee/posing variation.
+	public static IReadOnlyList<(GraphAnimation Clip, float Weight)> Variants( GraphAnimation head )
+	{
+		if ( head is null ) return [];
+		var list = new List<(GraphAnimation, float)>();
+		var seen = new HashSet<int>();
+		var current = head;
+		while ( current is not null && seen.Add( current.Index ) )
+		{
+			if ( current.HasData )
+				list.Add( (current, current.Weight > 0 ? current.Weight : 1f) );
+			var next = current.NextAnimation;
+			current = next >= 0 && next < current.Graph.Animations.Count ? current.Graph.Animations[next] : null;
+		}
+		return list;
+	}
+
+	public readonly record struct EffectCue( string Path, int Frame, int Flags )
+	{
+		public bool ForHand( bool left ) => (Flags & (left ? 4 : 2)) == 0;
+	}
+
+	// Animation effect events (jmad animation block 0x44, referencing graph effects block 0x2C).
+	public static IEnumerable<EffectCue> Effects( GraphAnimation clip )
+	{
+		var graph = clip.Graph.Tag.Data;
+		var animation = graph.Element( 0x50, 0x88, clip.Index );
+		foreach ( var e in animation.Block( 0x44, 8 ) )
+		{
+			var effect = graph.Element( 0x2C, 0x14, e.I16( 0 ) );
+			if ( !effect.IsNull && effect.Reference( 0 ) is { Address: not 0 } tag && tag.Is( new TagClass( "effe" ) ) )
+				yield return new EffectCue( tag.Path, e.I16( 2 ), effect.I16( 0x10 ) );
+		}
+	}
+
+	// The same frame events used by the 30 Hz simulation, available without reading animation resource pages.
+	public static int EventFrame( GraphAnimation clip, int kind )
+	{
+		var animation = clip.Graph.Tag.Data.Element( 0x50, 0x88, clip.Index );
+		foreach ( var e in animation.Block( 0x2C, 4 ) )
+			if ( e.I16( 0 ) == kind ) return e.I16( 2 );
+		return 0;
+	}
+
+	// The two events on a dual reload are separate recordings for each hand. Other
+	// pairs, such as the sword's hum and cloth, both play on the same hand.
+	public readonly record struct SoundCue( string Path, int Frame, int Flags )
+	{
+		public bool ForHand( bool left ) => (Flags & (left ? 4 : 2)) == 0;
+	}
+
+	public static IEnumerable<SoundCue> Sounds( GraphAnimation clip )
+	{
+		var graph = clip.Graph.Tag.Data;
+		var animation = graph.Element( 0x50, 0x88, clip.Index );
+		foreach ( var e in animation.Block( 0x38, 8 ) )
+		{
+			var sound = graph.Element( 0x20, 0x14, e.I16( 0 ) );
+			if ( !sound.IsNull && sound.Reference( 0 ) is { } tag && tag.Is( new TagClass( "snd!" ) ) )
+				yield return new SoundCue( tag.Path, e.I16( 2 ), sound.I16( 0x10 ) );
+		}
+	}
+
+	// The Needler's ammunition clip replaces the local needle poses; the gun root still follows the action.
+	public NodePose[] AmmunitionPose( int rounds ) => Ammunition is null ? null :
+		_weapon.LocalPose( _weapon.Find( Ammunition.Name ), Math.Clamp( rounds, 0, Ammunition.FrameCount - 1 ) );
+
+	// Which components each weapon bone actually sets in the ammunition clip (so replacement animations don't clobber unset rotations/scales).
+	public (bool[] Rotation, bool[] Translation, bool[] Scale) AmmunitionComponents()
+	{
+		var count = Weapon.Nodes.Count;
+		var setsRot = new bool[count];
+		var setsPos = new bool[count];
+		var setsScale = new bool[count];
+		if ( Ammunition is null || _weapon.Find( Ammunition.Name ) is not { } entry )
+			return (setsRot, setsPos, setsScale);
+		var data = entry.Animation.Decode();
+		for ( var n = 0; n < Math.Min( data.NodeCount, entry.NodeOfAnimationNode.Length ); n++ )
+		{
+			var node = entry.NodeOfAnimationNode[n];
+			if ( node < 0 || node >= count ) continue;
+			setsRot[node] = data.SetsRotation( n );
+			setsPos[node] = data.SetsTranslation( n );
+			setsScale[node] = data.SetsScale( n );
+		}
+		return (setsRot, setsPos, setsScale);
+	}
+
+	// Unreflected parent-local poses for every weapon bone (bone 0 is relative to the owning hand).
+	public NodePose[] WeaponLocalPose( GraphAnimation clip, int frame ) =>
+		_weapon.LocalPose( _weapon.Find( clip.Name ), frame );
+
+	// Raw per-node overlay deltas (identity where untouched) for applying overlays procedurally in Halo3FirstPersonPose.
+	public NodePose[] OverlayDelta( GraphAnimation clip, int frame, bool arms )
+	{
+		var set = arms ? _arms : _weapon;
+		var count = (arms ? Arms : Weapon).Nodes.Count;
+		var deltas = new NodePose[count];
+		for ( var i = 0; i < count; i++ ) deltas[i] = NodePose.Identity;
+		if ( clip is null || set.Find( clip.Name ) is not { } entry ) return deltas;
+
+		var data = entry.Animation.Decode();
+		for ( var n = 0; n < Math.Min( data.NodeCount, entry.NodeOfAnimationNode.Length ); n++ )
+		{
+			var node = entry.NodeOfAnimationNode[n];
+			if ( node < 0 || node >= count ) continue;
+			var r = data.Rotation( n, frame );
+			var t = data.Translation( n, frame );
+			var s = data.Scale( n, frame );
+			if ( r is not null || t is not null || s is not null )
+				deltas[node] = new NodePose( r ?? Quaternion.Identity, t ?? Vector3.Zero, s ?? 1f );
+		}
+		return deltas;
+	}
+
+	// Weapon root's local pose relative to its owning hand (reflected across X-Z when left),
+	// so the gun stays rigidly welded to the posed hand through sway, moving bob and blends.
+	public NodePose WeaponHandOffset( GraphAnimation clip, int frame, bool left = false )
+	{
+		var weapon = _weapon.LocalPose( _weapon.Find( clip.Name ), frame );
+		var root = weapon[0];
+		if ( left )
+		{
+			var q = root.Rotation;
+			var t = root.Translation;
+			root = new NodePose( new Quaternion( -q.X, q.Y, -q.Z, q.W ), new Vector3( t.X, -t.Y, t.Z ), root.Scale );
+		}
+		return root;
+	}
+
+	// Model-space pose of the graph's camera_control node for a clip's frame, or null when the clip doesn't animate it.
+	public NodePose? CameraControlPose( GraphAnimation clip, int frame )
+	{
+		if ( _cameraControl < 0 || clip is null || !clip.HasData ) return null;
+		var data = clip.Decode();
+		if ( _cameraControl >= data.NodeCount || (!data.SetsRotation( _cameraControl ) && !data.SetsTranslation( _cameraControl )) )
+			return null;
+
+		var pose = new NodePose( data.Rotation( _cameraControl, frame ) ?? Quaternion.Identity,
+			data.Translation( _cameraControl, frame ) ?? Vector3.Zero, data.Scale( _cameraControl, frame ) ?? 1f );
+		for ( var parent = _graph.Nodes[_cameraControl].Parent; parent >= 0 && parent < _graph.Nodes.Count; parent = _graph.Nodes[parent].Parent )
+		{
+			var def = parent < Arms.Nodes.Count ? Arms.Nodes[parent] : null;
+			var r = parent < data.NodeCount ? data.Rotation( parent, frame ) ?? def?.Rotation ?? Quaternion.Identity : def?.Rotation ?? Quaternion.Identity;
+			var t = parent < data.NodeCount ? data.Translation( parent, frame ) ?? def?.Translation ?? Vector3.Zero : def?.Translation ?? Vector3.Zero;
+			var s = parent < data.NodeCount ? data.Scale( parent, frame ) ?? 1f : 1f;
+			pose = new NodePose( Quaternion.Normalize( r * pose.Rotation ), t + Vector3.Transform( pose.Translation * s, r ), s * pose.Scale );
+		}
+		return pose;
+	}
+
+	// Each dual hand plays its own action. The graph animates both hands, but parents just one gun to r_hand.
+	public NodePose[] Pose( GraphAnimation clip, int frame, bool arms, bool dual = false, bool left = false )
+	{
+		var hands = _arms.LocalPose( _arms.Find( clip.Name ), frame );
+		if ( arms )
+		{
+			// Hide the unused branch behind the eye, leaving the authored hand and fingers intact.
+			if ( dual ) hands[left ? _rightArm : _leftArm] = new NodePose( Quaternion.Identity, -Vector3.UnitX, 0.001f );
+			return hands;
+		}
+		var weapon = _weapon.LocalPose( _weapon.Find( clip.Name ), frame );
+		var root = weapon[0];
+		if ( left )
+		{
+			// Reflect the attachment relative to the hand, keeping the weapon mesh and its winding unchanged.
+			var q = root.Rotation;
+			var t = root.Translation;
+			root = new NodePose( new Quaternion( -q.X, q.Y, -q.Z, q.W ), new Vector3( t.X, -t.Y, t.Z ), root.Scale );
+		}
+		for ( var i = left ? _leftHand : _hand; i >= 0; i = Arms.Nodes[i].Parent )
+		{
+			var p = hands[i];
+			root = new NodePose( Quaternion.Normalize( p.Rotation * root.Rotation ),
+				p.Translation + Vector3.Transform( root.Translation * p.Scale, p.Rotation ), p.Scale * root.Scale );
+		}
+		weapon[0] = root;
+		return weapon;
+	}
+}

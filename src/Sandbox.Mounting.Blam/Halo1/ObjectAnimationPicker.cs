@@ -38,10 +38,10 @@ static class ObjectAnimationPicker
 	{
 		choice = model.AnimationCount > 0 ? Pick( cache, placement, model ) : null;
 
-		// A unit with animations but none to play yet (a10's cryotubes, which only open) stands in
-		// its rest pose, skinned for the animations a mission's scripts start.
-		var unit = model.AnimationCount > 0 && placement.Kind is "biped" or "vehicle";
-		if ( choice is null && !unit && !(posable && model.AnimationCount > 0) )
+		// A unit or device (machine, control) with animations gets a skinned renderer either way,
+		// so mission scripts or HaloDevices can pose it from its rest pose.
+		var skinnedKind = model.AnimationCount > 0 && placement.Kind is "biped" or "vehicle" or "machine" or "control";
+		if ( choice is null && !skinnedKind && !(posable && model.AnimationCount > 0) )
 		{
 			var renderer = go.AddComponent<ModelRenderer>();
 			renderer.Model = model;
@@ -135,8 +135,11 @@ static class ObjectAnimationPicker
 				return seconds > 0 ? gear with { Rate = length / seconds } : gear;
 			}
 
-			if ( placement.InitiallyOpen )
-				return Use( position, false );
+			// Doors, platforms and controls keep their position animation at PlaybackRate = 0 so
+			// ScenarioSceneLoader gives them keyframed ModelPhysics + MovingGeometry.Tag while
+			// HaloDevices (or campaign scripts) scrubs Sequence.Time in lockstep.
+			if ( Use( position, false ) is { } devicePosition )
+				return devicePosition with { Rate = 0 };
 		}
 
 		if ( FunctionAnimatedKinds.Contains( placement.Kind ) )

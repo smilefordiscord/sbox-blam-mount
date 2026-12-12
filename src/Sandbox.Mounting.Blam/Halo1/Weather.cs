@@ -26,6 +26,7 @@ static class Weather
 			return null;
 
 		var builder = Model.Builder.WithName( name );
+		var held = new List<Material>();
 		var meshes = 0;
 		var types = new Dictionary<uint, WeatherParticleSystemTag>();
 
@@ -95,13 +96,14 @@ static class Weather
 					var size = new Vector3( volume.SizeX, volume.SizeY, volume.SizeZ ) * volume.CellSize * HaloCeMount.WorldScale;
 					var bounds = new BBox( min, min + size ).Grow( cube * HaloCeMount.WorldScale );
 
+					held.Add( material );
 					builder.AddMesh( ParticleMaterial.CreateMesh( material, vertices, indices, bounds ) );
 					meshes++;
 				}
 			}
 		}
 
-		return meshes == 0 ? null : builder.Create();
+		return meshes == 0 ? null : builder.Create().HoldMaterials( held );
 	}
 
 	/// <summary>

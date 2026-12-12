@@ -11,7 +11,7 @@ public static class WeaponIcon
 
 	const float Padding = 1.1f;
 
-	public static (byte[] Rgba, int Width, int Height) Frame( byte[] glyph, int width, int height )
+	public static (byte[] Rgba, int Width, int Height) Frame( byte[] glyph, int width, int height, bool mirror = true )
 	{
 		// Halo's glyphs are opaque strokes over one fainter fill (CE 59 of 230, Halo 2 119 of 255): the commonest opacity between a tenth and 60% of the strongest.
 		var max = 0;
@@ -47,13 +47,14 @@ public static class WeaponIcon
 			}
 		}
 
-		// Mirrored: Halo's glyphs face right, Sandbox's icons left.
+		// CE and Halo 2 glyphs face right while Sandbox's icons face left; Halo 3's already face left.
 		var rgba = new byte[Width * Height * 4];
 		for ( var y = 0; y < Height; y++ )
 		{
 			for ( var x = 0; x < Width; x++ )
 			{
-				var o = (y * Width + Width - 1 - x) * 4;
+				var destX = mirror ? Width - 1 - x : x;
+				var o = (y * Width + destX) * 4;
 				rgba[o] = rgba[o + 1] = rgba[o + 2] = 255;
 				rgba[o + 3] = (byte)MathF.Round( Math.Clamp( alpha[y * Width + x], 0, 1 ) * 255 );
 			}

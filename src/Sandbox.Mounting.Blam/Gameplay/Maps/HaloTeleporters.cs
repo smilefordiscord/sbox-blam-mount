@@ -1,10 +1,12 @@
 using System;
 using Halo.Vehicles;
 using HaloShared;
+using Sandbox.Mounting.Blam;
 
 namespace HaloWeapons;
 
-// Runs Halo CE, Halo 2 and Halo 3 multiplayer teleporters for loaded Halo scenes in play mode.
+// Runs Halo CE, Halo 2 and Halo 3 multiplayer teleporters for loaded Halo scenes in play mode:
+// players, vehicles, projectiles/grenades (when Passability.Projectiles is set), and entry/exit sounds + effects.
 public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	enum TeleporterGame { Halo1, Halo2, Halo3 }
 	enum BoundaryShape { Sphere = 1, Cylinder = 2, Box = 3 }
@@ -33,8 +35,10 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		public Passability Passability;
 		public float RechargeSeconds;
 		public TimeUntil ReadyAt;
+		public float LastProjectileFxAt;
 
 		public bool CanPassPlayers => (Passability & Passability.DisallowPlayers) == 0;
+		public bool CanPassProjectiles => (Passability & Passability.Projectiles) != 0;
 		public bool AllowsAnyVehicle => (Passability & (Passability.LightLandVehicles | Passability.HeavyLandVehicles | Passability.FlyingVehicles)) != 0;
 
 		public bool CanPassVehicle( VehicleKind kind ) => kind switch {
@@ -59,19 +63,41 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	static readonly float OneWu = WorldUnits.ToInches( 1.0f );
 	static readonly float RemoteArrivalRadius = WorldUnits.ToInches( 2.0f );
 
-	// Small lift above exit flags and pads so feet or wheels never clip into sloped floors.
+	// Small lift above exit flags and pads so feet, wheels or projectiles never clip into sloped floors.
 	const float PlayerExitLift = 8f;
 	const float VehicleExitLift = 16f;
+	const float ProjectileExitLift = 20f;
+	const float ProjectileExitOffset = 14f;
+	const float ProjectileCooldownSeconds = 0.25f;
+	const float ProjectileFxThrottleSeconds = 0.15f;
 	const float RemoteArrivalGraceSeconds = 0.5f;
 	const float ScanIntervalSeconds = 0.5f;
+
+	// Standard teleporter sound and visual effect tag paths per game (resolved lazily when mounted).
+	static readonly string[] SoundPaths = [
+		"mount://haloce/sound/sfx/ui/teleporter_activate.sound",
+		"mount://halo2/sound/game_sfx/multiplayer/teleporter_activate.sound",
+		"mount://halo3/sound/game_sfx/multiplayer/teleporter_activate.sound",
+	];
+	static readonly string[] GameIdents = ["haloce", "halo2", "halo3"];
+	const string Halo1EffectTag = "effects/coop teleport";
+	const string Halo2EffectTag = "effects/gameplay/coop_teleport";
+	const string Halo3EffectPrefabPath = "mount://halo3/objects/characters/masterchief/fx/coop_teleport.prefab";
+
+	static readonly SoundEvent[] CachedSounds = new SoundEvent[3];
+	static readonly bool[] SoundLookedUp = new bool[3];
+	static PrefabFile _halo3EffectPrefab;
+	static bool _halo3EffectLookedUp;
 
 	readonly List<Node> _senders = new();
 	readonly List<Node> _receivers = new();
 	readonly Dictionary<GameObject, Node> _byObject = new();
 	readonly Dictionary<PlayerController, PlayerState> _players = new();
 	readonly HashSet<HaloVehicle> _teleportedVehicles = new();
+	readonly Dictionary<object, float> _teleportedProjectiles = new();
 	readonly List<Node> _candidates = new();
 	bool _anyVehicleSender;
+	bool _anyProjectileSender;
 	TimeUntil _nextScan;
 
 	public HaloTeleporters( Scene scene ) : base( scene ) {
@@ -89,6 +115,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 
 		UpdatePlayers();
 		if ( _anyVehicleSender ) UpdateVehicles();
+		if ( _anyProjectileSender ) UpdateProjectiles();
 	}
 
 	bool NeedsRescan() {
@@ -109,6 +136,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		_receivers.Clear();
 		_byObject.Clear();
 		_anyVehicleSender = false;
+		_anyProjectileSender = false;
 
 		foreach ( var go in Scene.GetAllObjects( true ) ) {
 			if ( !go.IsValid() || !go.Active ) continue;
@@ -120,6 +148,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			if ( node.IsSender ) {
 				_senders.Add( node );
 				if ( node.AllowsAnyVehicle ) _anyVehicleSender = true;
+				if ( node.CanPassProjectiles ) _anyProjectileSender = true;
 			}
 			if ( node.IsReceiver ) _receivers.Add( node );
 		}
@@ -250,6 +279,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	}
 
 	void TeleportPlayer( Node sender, Node receiver, PlayerController player, PlayerState state ) {
+		var entryFxPos = player.WorldPosition + Vector3.Up * (player.CurrentHeight * 0.5f);
 		var exitPos = receiver.Object.WorldPosition;
 		var lift = sender.Game == TeleporterGame.Halo3
 			? MathF.Max( PlayerExitLift, MathF.Abs( player.WorldPosition.z - sender.Object.WorldPosition.z ) )
@@ -283,6 +313,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		if ( sender.RechargeSeconds > 0 ) sender.ReadyAt = sender.RechargeSeconds;
 
 		RelocatePlayer( player, destination, absoluteFacing, yaw, exitForward );
+		BroadcastTeleportEffect( (int)sender.Game, entryFxPos, destination + Vector3.Up * (player.CurrentHeight * 0.5f), isProjectile: false );
 	}
 
 	GameObject FindCeSenderNear( Vector3 position ) {
@@ -329,9 +360,10 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	}
 
 	void TeleportVehicle( Node sender, Node receiver, HaloVehicle vehicle ) {
+		var entryPos = vehicle.WorldPosition;
 		var exitRot = receiver.Object.WorldRotation;
 		var exitForward = exitRot.Forward.Normal;
-		var lift = MathF.Max( VehicleExitLift, MathF.Abs( vehicle.WorldPosition.z - sender.Object.WorldPosition.z ) );
+		var lift = MathF.Max( VehicleExitLift, MathF.Abs( entryPos.z - sender.Object.WorldPosition.z ) );
 		var destination = receiver.Object.WorldPosition + Vector3.Up * lift;
 		var newVelocity = exitForward * vehicle.SimVelocity.Length;
 		var exitYaw = HorizontalYaw( exitForward );
@@ -346,6 +378,147 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			StateFor( rider ).JustTeleported = true;
 			TurnSeatedRider( rider, exitYaw );
 		}
+
+		BroadcastTeleportEffect( (int)sender.Game, entryPos, destination, isProjectile: false );
+	}
+
+	void UpdateProjectiles() {
+		PruneProjectiles();
+
+		// 1. Halo CE projectiles & grenades.
+		if ( global::Halo.Combat.ProjectileSimulation.Get( Scene ) is { Active.Count: > 0 } ceSim ) {
+			for ( var i = 0; i < ceSim.Active.Count; i++ ) {
+				var p = ceSim.Active[i];
+				if ( p.Dead || p.Stuck || p.AttachedTo is not null || !p.Authoritative ) continue;
+				if ( IsProjectileOnCooldown( p ) ) continue;
+
+				if ( !TryFindProjectileSenderAndReceiver( p.PreviousPosition, p.Position, out var sender, out var receiver ) )
+					continue;
+
+				var entryPos = p.Position;
+				var (dest, vel) = ComputeProjectileExit( sender, receiver, entryPos, p.Velocity );
+				ApplyCeProjectileTeleport( p, dest, vel );
+				_teleportedProjectiles[p] = Time.Now + ProjectileCooldownSeconds;
+
+				if ( p.Launch.Key.Valid )
+					RemoteTeleportCeProjectile( p.Launch.Key.Shooter, p.Launch.Key.Tick, p.Launch.Key.Index, dest, vel );
+				EmitProjectileEffect( sender, entryPos, dest );
+			}
+		}
+
+		// 2. Halo 2 projectiles & grenades.
+		if ( global::Halo2.Combat.ProjectileSimulation.Get( Scene ) is { Active.Count: > 0 } h2Sim ) {
+			for ( var i = 0; i < h2Sim.Active.Count; i++ ) {
+				var p = h2Sim.Active[i];
+				if ( p.Dead || p.Stuck || p.AttachedTo is not null || !p.Authoritative ) continue;
+				if ( IsProjectileOnCooldown( p ) ) continue;
+
+				if ( !TryFindProjectileSenderAndReceiver( p.PreviousPosition, p.Position, out var sender, out var receiver ) )
+					continue;
+
+				var entryPos = p.Position;
+				var (dest, vel) = ComputeProjectileExit( sender, receiver, entryPos, p.Velocity );
+				ApplyH2ProjectileTeleport( p, dest, vel );
+				_teleportedProjectiles[p] = Time.Now + ProjectileCooldownSeconds;
+
+				if ( p.Launch.Key.Valid )
+					RemoteTeleportH2Projectile( p.Launch.Key.Shooter, p.Launch.Key.Tick, p.Launch.Key.Index, dest, vel );
+				EmitProjectileEffect( sender, entryPos, dest );
+			}
+		}
+
+		// 3. Sandbox physical projectiles, bolts and grenades (Rigidbodies tagged projectile/grenade/bolt).
+		foreach ( var body in Scene.GetAllComponents<Rigidbody>() ) {
+			if ( !body.IsValid() || !body.Active || body.IsProxy || !body.MotionEnabled ) continue;
+			var go = body.GameObject;
+			if ( !IsPhysicalProjectile( go ) ) continue;
+			if ( IsProjectileOnCooldown( go ) ) continue;
+
+			var pos = body.WorldPosition;
+			var prev = pos - body.Velocity * MathF.Min( Time.Delta, 0.05f );
+			if ( !TryFindProjectileSenderAndReceiver( prev, pos, out var sender, out var receiver ) )
+				continue;
+
+			var (dest, vel) = ComputeProjectileExit( sender, receiver, pos, body.Velocity );
+			body.WorldPosition = dest;
+			body.Velocity = vel;
+			body.Transform.ClearInterpolation();
+			_teleportedProjectiles[go] = Time.Now + ProjectileCooldownSeconds;
+
+			EmitProjectileEffect( sender, pos, dest );
+		}
+	}
+
+	bool TryFindProjectileSenderAndReceiver( Vector3 prevPos, Vector3 curPos, out Node sender, out Node receiver ) {
+		for ( var i = 0; i < _senders.Count; i++ ) {
+			var s = _senders[i];
+			if ( !s.CanPassProjectiles || s.ReadyAt > 0 ) continue;
+			if ( !IntersectsSegment( s, prevPos, curPos ) ) continue;
+
+			var r = ChooseProjectileReceiver( s );
+			if ( r is null ) continue;
+
+			sender = s;
+			receiver = r;
+			return true;
+		}
+		sender = null;
+		receiver = null;
+		return false;
+	}
+
+	Node ChooseProjectileReceiver( Node sender ) {
+		_candidates.Clear();
+		for ( var i = 0; i < _receivers.Count; i++ ) {
+			var r = _receivers[i];
+			if ( r.Game != sender.Game || r.Channel != sender.Channel || r.Object == sender.Object ) continue;
+			_candidates.Add( r );
+		}
+		if ( _candidates.Count == 0 ) return null;
+		return sender.Game == TeleporterGame.Halo3 ? Game.Random.FromList( _candidates ) : _candidates[0];
+	}
+
+	static (Vector3 Position, Vector3 Velocity) ComputeProjectileExit( Node sender, Node receiver, Vector3 entryPos, Vector3 velocity ) {
+		var exitForward = receiver.Object.WorldRotation.Forward.Normal;
+		var flatForward = exitForward.WithZ( 0 );
+		flatForward = flatForward.LengthSquared > 1e-4f ? flatForward.Normal : Vector3.Forward;
+
+		var lift = MathF.Max( ProjectileExitLift, Math.Clamp( entryPos.z - sender.Object.WorldPosition.z, 8f, 64f ) );
+		var destination = receiver.Object.WorldPosition + Vector3.Up * lift + flatForward * ProjectileExitOffset;
+
+		var horizSpeed = velocity.WithZ( 0 ).Length;
+		var newVelocity = horizSpeed > 1f
+			? flatForward * horizSpeed + Vector3.Up * velocity.z
+			: flatForward * 80f + Vector3.Up * MathF.Max( velocity.z, 40f );
+
+		return (destination, newVelocity);
+	}
+
+	static bool IsPhysicalProjectile( GameObject go ) {
+		if ( !go.IsValid() ) return false;
+		if ( !(go.Tags.Has( "projectile", false ) || go.Tags.Has( "grenade", false ) || go.Tags.Has( "bolt", false )) )
+			return false;
+		return go.GetComponent<PlayerController>() is null && go.GetComponent<HaloVehicle>() is null;
+	}
+
+	bool IsProjectileOnCooldown( object key ) =>
+		_teleportedProjectiles.TryGetValue( key, out var until ) && Time.Now < until;
+
+	void PruneProjectiles() {
+		if ( _teleportedProjectiles.Count == 0 ) return;
+		List<object> expired = null;
+		foreach ( var (key, until) in _teleportedProjectiles ) {
+			if ( Time.Now >= until || (key is GameObject go && !go.IsValid()) )
+				(expired ??= new()).Add( key );
+		}
+		if ( expired is null ) return;
+		foreach ( var key in expired ) _teleportedProjectiles.Remove( key );
+	}
+
+	void EmitProjectileEffect( Node sender, Vector3 entryPos, Vector3 exitPos ) {
+		if ( Time.Now - sender.LastProjectileFxAt < ProjectileFxThrottleSeconds ) return;
+		sender.LastProjectileFxAt = Time.Now;
+		BroadcastTeleportEffect( (int)sender.Game, entryPos, exitPos, isProjectile: true );
 	}
 
 	Node ChooseReceiver( Node sender, VehicleKind? vehicleKind ) {
@@ -367,6 +540,19 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		if ( ContainsPoint( node, feet, expanded ) ) return true;
 		return node.Game == TeleporterGame.Halo3
 			&& ContainsPoint( node, feet + Vector3.Up * (player.CurrentHeight * 0.5f), expanded );
+	}
+
+	static bool IntersectsSegment( Node node, Vector3 a, Vector3 b ) {
+		if ( ContainsPoint( node, b, expanded: false ) || ContainsPoint( node, a, expanded: false ) )
+			return true;
+
+		var ab = b - a;
+		var lenSq = ab.LengthSquared;
+		if ( lenSq < 1e-4f ) return false;
+
+		var center = node.Object.WorldPosition + Vector3.Up * (node.PositiveHeight * 0.5f);
+		var t = Math.Clamp( (center - a).Dot( ab ) / lenSq, 0f, 1f );
+		return ContainsPoint( node, a + ab * t, expanded: false );
 	}
 
 	static bool ContainsPoint( Node node, Vector3 point, bool expanded ) {
@@ -465,5 +651,130 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	static void RemoteTurnRider( GameObject actor, float yaw ) {
 		if ( actor.IsValid() && !actor.IsProxy && actor.GetComponent<PlayerController>() is { IsValid: true } rider )
 			rider.EyeAngles = rider.EyeAngles.WithYaw( yaw );
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	static void RemoteTeleportCeProjectile( int shooter, int tick, int index, Vector3 position, Vector3 velocity ) {
+		if ( Networking.IsHost ) return;
+		var sim = global::Halo.Combat.ProjectileSimulation.Get( Game.ActiveScene );
+		if ( sim is null ) return;
+		var key = new global::Halo.Combat.ProjectileKey( shooter, tick, index );
+		for ( var i = 0; i < sim.Active.Count; i++ ) {
+			var p = sim.Active[i];
+			if ( !p.Dead && p.Launch.Key == key ) {
+				ApplyCeProjectileTeleport( p, position, velocity );
+				break;
+			}
+		}
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	static void RemoteTeleportH2Projectile( int shooter, int tick, int index, Vector3 position, Vector3 velocity ) {
+		if ( Networking.IsHost ) return;
+		var sim = global::Halo2.Combat.ProjectileSimulation.Get( Game.ActiveScene );
+		if ( sim is null ) return;
+		var key = new global::Halo2.Combat.ProjectileKey( shooter, tick, index );
+		for ( var i = 0; i < sim.Active.Count; i++ ) {
+			var p = sim.Active[i];
+			if ( !p.Dead && p.Launch.Key == key ) {
+				ApplyH2ProjectileTeleport( p, position, velocity );
+				break;
+			}
+		}
+	}
+
+	static void ApplyCeProjectileTeleport( global::Halo.Combat.Projectile p, Vector3 position, Vector3 velocity ) {
+		p.Position = position;
+		p.PreviousPosition = position;
+		p.Velocity = velocity;
+		if ( velocity.LengthSquared > 1f ) {
+			p.Orientation = Rotation.LookAt( velocity.Normal );
+			p.PreviousOrientation = p.Orientation;
+		}
+	}
+
+	static void ApplyH2ProjectileTeleport( global::Halo2.Combat.Projectile p, Vector3 position, Vector3 velocity ) {
+		p.Position = position;
+		p.PreviousPosition = position;
+		p.Velocity = velocity;
+		if ( velocity.LengthSquared > 1f ) {
+			p.Orientation = Rotation.LookAt( velocity.Normal );
+			p.PreviousOrientation = p.Orientation;
+		}
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly )]
+	static void BroadcastTeleportEffect( int gameId, Vector3 entryPos, Vector3 exitPos, bool isProjectile ) {
+		if ( gameId < 0 || gameId >= GameIdents.Length ) return;
+
+		if ( GetTeleporterSound( gameId ) is { } sound ) {
+			var entryHandle = Sound.Play( sound, entryPos );
+			var exitHandle = Sound.Play( sound, exitPos );
+			if ( isProjectile ) {
+				if ( entryHandle is not null ) entryHandle.Volume *= 0.6f;
+				if ( exitHandle is not null ) exitHandle.Volume *= 0.6f;
+			}
+		}
+
+		SpawnTeleporterVisual( (TeleporterGame)gameId, entryPos, isProjectile );
+		SpawnTeleporterVisual( (TeleporterGame)gameId, exitPos, isProjectile );
+	}
+
+	static SoundEvent GetTeleporterSound( int gameId ) {
+		if ( SoundLookedUp[gameId] ) return CachedSounds[gameId];
+		SoundLookedUp[gameId] = true;
+
+		var path = SoundPaths[gameId];
+		if ( Sandbox.Mounting.Directory.Get( GameIdents[gameId] )?.GetByPath( path ) is not null )
+			CachedSounds[gameId] = GameResource.Load<SoundEvent>( path );
+		return CachedSounds[gameId];
+	}
+
+	static void SpawnTeleporterVisual( TeleporterGame game, Vector3 position, bool isProjectile ) {
+		GameObject spawned = null;
+		switch ( game ) {
+			case TeleporterGame.Halo1:
+				spawned = global::Halo.Combat.HaloEffects.SpawnEffect( Halo1EffectTag, position, Vector3.Up );
+				break;
+			case TeleporterGame.Halo2:
+				spawned = global::Halo2.Combat.HaloEffects.SpawnEffect( Halo2EffectTag, position, Vector3.Up );
+				break;
+			case TeleporterGame.Halo3:
+				spawned = SpawnHalo3TeleporterEffect( position );
+				break;
+		}
+
+		if ( spawned.IsValid() ) return;
+
+		// Clean fallback flash light when a game's teleport effect prefab isn't mounted.
+		var scene = Game.ActiveScene;
+		if ( scene is null ) return;
+
+		var go = new GameObject( true, "teleporter_flash" ) {
+			NetworkMode = NetworkMode.Never,
+			WorldPosition = position,
+		};
+		go.Tags.Add( LocalObjects.Tag );
+		var light = go.AddComponent<PointLight>();
+		light.Radius = isProjectile ? 96f : 192f;
+		light.LightColor = new Color( 0.45f, 0.85f, 1.0f ) * (isProjectile ? 2.5f : 5.0f);
+		light.Shadows = false;
+		go.AddComponent<global::Halo.Combat.TimedDestroy>().Seconds = isProjectile ? 0.12f : 0.22f;
+	}
+
+	static GameObject SpawnHalo3TeleporterEffect( Vector3 position ) {
+		if ( !_halo3EffectLookedUp ) {
+			_halo3EffectLookedUp = true;
+			if ( Sandbox.Mounting.Directory.Get( "halo3" )?.GetByPath( Halo3EffectPrefabPath ) is not null )
+				_halo3EffectPrefab = PrefabFile.Load( Halo3EffectPrefabPath );
+		}
+		if ( _halo3EffectPrefab is null || !_halo3EffectPrefab.IsValid ) return null;
+
+		var go = GameObject.Clone( _halo3EffectPrefab, new Transform( position, Rotation.Identity ), null, false );
+		if ( !go.IsValid() ) return null;
+		go.NetworkMode = NetworkMode.Never;
+		go.Tags.Add( LocalObjects.Tag );
+		go.Enabled = true;
+		return go;
 	}
 }

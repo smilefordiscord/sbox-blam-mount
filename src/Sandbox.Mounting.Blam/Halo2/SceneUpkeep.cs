@@ -121,6 +121,18 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 
 	readonly FlareVisibility _flareVisibility = new();
 	readonly MovingObjectLights _objectLights = new();
+	readonly BspSwitcher _bspSwitcher = new();
+	GameObject _fallbackEnvmap;
+	bool _envmapChecked;
+
+	// The sun's shadow casters for halo2_opaque: every shadow-casting renderer's bounds as a sphere, with its half extents so shadows stop near their caster instead of falling through floors.
+	readonly ShadowCasters<object> _shadowCasters = new( "halo2 shadow casters", "HaloShadowCasterExtents", _ => null, ( renderer, _ ) =>
+	{
+		if ( renderer.RenderOptions.Overlay )
+			return null;
+		var bounds = renderer.Bounds;
+		return new Vector4( bounds.Center, bounds.Size.Length * 0.5f );
+	} );
 
 	// The map's lifts and jump pads (PhantomVolumes), for the map MapOf finds, looked up again every PhantomMapInterval physics steps as a game can swap maps: a dedicated server never renders, so FollowMap's _map isn't set there.
 	readonly PhantomVolumes _phantoms = new();
@@ -131,7 +143,12 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	// Leaves the map's marker in the scene being built.
 	public static void Mark( string mapPath ) => Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( mapPath ) );
 
-	protected override void OnDisabled() => ClearPlanarFog();
+	protected override void OnDisabled()
+	{
+		ClearPlanarFog();
+		_shadowCasters.Clear( Scene );
+		_bspSwitcher.Reset();
+	}
 
 	protected override void OnDestroy()
 	{
@@ -143,6 +160,9 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_weather?.Delete();
 		_beforeTransparents?.Delete();
 		_beforeTransparents = null;
+		_shadowCasters.Clear( Scene );
+		_bspSwitcher.Reset();
+		RemoveFallbackEnvmap();
 	}
 
 	void DetachCamera() => _cameraLists.Detach();
@@ -171,6 +191,8 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		_rendered = false;
 		_mapFrame = 0;
 		_skyTranslucent = null;
+		_bspSwitcher.Reset();
+		RemoveFallbackEnvmap();
 	}
 
 	// The map a scene shows: its marker's, else the scene's own; null for none.
@@ -258,9 +280,13 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 
 		AnimatedPrt.Update( Scene );
 		_flareVisibility.Update( Scene );
-		_objectLights.Update( Scene, _map, Camera() );
+		var camera = Camera();
+		_bspSwitcher.Update( Scene, _map, camera );
+		EnsureFallbackEnvmap( camera );
+		_objectLights.Update( Scene, _map, camera );
+		_shadowCasters.Upload( Scene, camera?.WorldPosition ?? Vector3.Zero );
 
-		if ( Camera() is { } camera )
+		if ( camera is not null )
 		{
 			KeepInOrder( camera.WorldPosition, camera.WorldRotation.Forward, camera.ZFar );
 			KeepBloom( camera );
@@ -445,6 +471,51 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	const float BoundsSize = 0.1f;
 
 	CameraComponent Camera() => SceneCameras.Main( Scene );
+
+	// Places one lightweight realtime EnvmapProbe (rendered once on enable) in play scenes without one so stock metallic s&box props get environment reflections (dynamic probes don't run in editor scenes).
+	void EnsureFallbackEnvmap( CameraComponent camera )
+	{
+		if ( _envmapChecked || Scene.IsEditor || Application.IsHeadless || _mapFrame < 5 )
+			return;
+		_envmapChecked = true;
+		if ( Scene.GetAllComponents<EnvmapProbe>().Any() )
+			return;
+
+		var position = Scene.FindAllWithTag( ProbeTag ).FirstOrDefault()?.WorldPosition
+			?? (Scene.GetAllComponents<SpawnPoint>().FirstOrDefault()?.WorldPosition is { } spawn ? spawn + Vector3.Up * 96f : (Vector3?)null)
+			?? camera?.WorldPosition
+			?? Vector3.Up * 96f;
+
+		using ( Scene.Push() )
+		{
+			var go = new GameObject( true, "halo2 fallback envmap" );
+			go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+			go.WorldPosition = position;
+
+			var probe = go.Components.Create<EnvmapProbe>( false );
+			probe.Flags |= ComponentFlags.Hidden | ComponentFlags.NotSaved | ComponentFlags.NotNetworked;
+			probe.Mode = EnvmapProbe.EnvmapProbeMode.Realtime;
+			probe.UpdateStrategy = EnvmapProbe.CubemapDynamicUpdate.OnEnabled;
+			probe.Resolution = EnvmapProbe.CubemapResolution.Small;
+			probe.Bounds = BBox.FromPositionAndSize( Vector3.Zero, 65536f );
+			probe.Feathering = 8f;
+			probe.Priority = 0;
+			probe.ZNear = 16f;
+			probe.ZFar = 16384f;
+			probe.MultiBounce = false;
+			probe.Enabled = true;
+			probe.Dirty = true;
+			_fallbackEnvmap = go;
+		}
+	}
+
+	void RemoveFallbackEnvmap()
+	{
+		if ( _fallbackEnvmap.IsValid() )
+			_fallbackEnvmap.Destroy();
+		_fallbackEnvmap = null;
+		_envmapChecked = false;
+	}
 
 	bool Render( bool listed )
 	{

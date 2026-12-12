@@ -162,6 +162,7 @@ static class StructureBspBuilder
 		if ( collision is not null || openCollision is not null || aggregates.Count > 0 )
 		{
 			var go = new GameObject( true, name );
+			go.Tags.Add( ZoneSetSwitcher.BspTag( reference.Index ) );
 			if ( collision is not null )
 			{
 				go.Tags.Add( "world" );
@@ -187,13 +188,14 @@ static class StructureBspBuilder
 		}
 
 		if ( BuildDecorators )
-			AddDecorators( $"halo3/{path}", name, bsp, lightmap, models, sun );
+			AddDecorators( $"halo3/{path}", name, bsp, lightmap, models, sun, reference.Index );
 
 		// Transparent parts are models of their own so they sort back to front with everything else (as Halo2/StructureBspModel.BuildTransparent).
 		foreach ( var transparent in builder.Transparent )
 		{
 			models.Add( transparent );
 			var transparentRenderer = new GameObject( true, $"{name} transparent" ).AddComponent<ModelRenderer>();
+			transparentRenderer.GameObject.Tags.Add( ZoneSetSwitcher.BspTag( reference.Index ) );
 			transparentRenderer.Model = transparent;
 			transparentRenderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 		}
@@ -201,12 +203,13 @@ static class StructureBspBuilder
 
 	// The BSP's decorators, batched: aggregates per decorator set (one material), each of its groups (a cluster's instances) a fragment the GPU culls on its own, each instance a copy of its type's subpart of the set's model, lit by its own light as constant SH.
 	// The material's g_vDecoratorFade is the set's fade distances as MCC draws them (DecoratorSetTag.MccFade): halo3_shader fades an instance's alpha from the first to the second (horizontally from the camera, by the instance's position in LightmapTexCoord) and drops its vertices once the fade is below the cutoff.
-	static void AddDecorators( string modelName, string name, StructureBspTag bsp, Halo3Lightmap lightmap, List<Model> models, DecoratorSun? sun )
+	static void AddDecorators( string modelName, string name, StructureBspTag bsp, Halo3Lightmap lightmap, List<Model> models, DecoratorSun? sun, int bspIndex )
 	{
 		if ( StructureBspDecorators.Load( bsp ) is not { Groups.Count: > 0 } decorators )
 			return;
 
 		var parent = new GameObject( true, $"{name} decorators" );
+		parent.Tags.Add( ZoneSetSwitcher.BspTag( bspIndex ) );
 		foreach ( var bySet in decorators.Groups.GroupBy( g => g.Set ) )
 		{
 			var setTag = decorators.Sets.ElementAtOrDefault( bySet.Key );
@@ -507,7 +510,7 @@ static class StructureBspBuilder
 						bounds = bounds.Grow( reach * Halo3Mount.WorldScale );
 					m.Bounds = bounds;
 
-					Transparent.Add( Model.Builder.WithName( $"{modelName}_transparent_{Transparent.Count}.vmdl" ).AddMesh( m ).Create() );
+					Transparent.Add( Model.Builder.WithName( $"{modelName}_transparent_{Transparent.Count}.vmdl" ).AddMesh( m ).Create().HoldMaterial( material ) );
 					continue;
 				}
 

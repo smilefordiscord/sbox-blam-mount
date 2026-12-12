@@ -101,7 +101,9 @@ static class FirstPersonModel
 		RenderModelBuilder.AddBones( builder, prepared.Skeleton.Nodes, prepared.Names, prepared.Bind, vertices );
 		RenderModelBuilder.ApplyMarkers( builder, prepared.Markers );
 		Halo2ModelAnimations.Apply( builder, prepared.Animations );
-		return builder.Create();
+		var built = builder.Create().HoldMaterials( parts.Used );
+		MovingObjectLights.RegisterModel( built, prepared.Name, firstPerson: true );
+		return built;
 	}
 
 	public static Model Build( string name, FirstPersonSkeleton skeleton, float scale, bool camouflaged ) =>

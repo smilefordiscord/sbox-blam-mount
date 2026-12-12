@@ -13,6 +13,11 @@ namespace HaloWeapons;
 // from the gunner's attack keys, fires Halo projectiles from the trigger markers toward what the gunner's view is over,
 // and every other machine fires the same projectiles from the same seed.
 public sealed partial class HaloVehicle {
+	// The vehicle gun's HUD state synced from the host, for HaloWeaponHud's overheat and chambering/reload indicators.
+	[Sync( SyncFlags.FromHost )] public float GunHeat { get; set; }
+	[Sync( SyncFlags.FromHost )] public bool GunOverheated { get; set; }
+	[Sync( SyncFlags.FromHost )] public bool GunReloading { get; set; }
+
 	CombatState _gun = CombatState.Empty;
 	readonly CombatSim _gunSim = new() { Data = GameCombatData.Instance };
 	GunEvents _gunEvents;
@@ -58,6 +63,9 @@ public sealed partial class HaloVehicle {
 		_gunEvents ??= new GunEvents( this );
 		var environment = new CombatEnvironment { InVehicle = true, SeatAllowsWeapons = false, Gun = def.WeaponPath, GunBusy = _gunner is null };
 		_gunSim.Tick( ref _gun, _gunner is null || !Gunned && !Driven ? (ushort)0 : _gunButtons, environment, _gunEvents );
+		GunHeat = _gun.Gun.Heat;
+		GunOverheated = _gun.Gun.Overheated;
+		GunReloading = _gun.Gun.Chamber > 0;
 	}
 
 	static string TriggerMarker( VehicleDefinition def, int trigger ) =>
@@ -160,20 +168,30 @@ public sealed partial class HaloVehicle {
 		}
 	}
 
-	// The reticle for the local gunner, where their shots converge.
+	// The unit the vehicle gun's autoaim is fully on (level 1), which turns Halo's gunner reticle red.
+	public IHaloUnit GunAimTarget( CameraComponent camera ) {
+		var weapon = Definition?.Weapon;
+		if ( weapon is null || !camera.IsValid() ) return null;
+		var target = AutoAim.FindTarget( Scene, this, weapon, false, 1f, camera.WorldPosition, camera.WorldRotation.Forward, out _, out var level );
+		return level >= 1 ? target : null;
+	}
+
+	// Halo's own weapon HUD draws the gunner's reticle (HaloWeaponHud); this plain one only stands in when the mount's HUD data can't be read.
 	void DrawGunHud() {
 		var local = PlayerController.FindLocalPlayer();
 		if ( local is null || Gunner != local.Controller || Definition?.Weapon is null ) return;
+		Halo.UI.HaloWeaponHud.Ensure( Scene );
+		if ( Halo.UI.HaloWeaponHud.DrawsCrosshair ) return;
 		var camera = Scene.Camera;
 		if ( !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) ) return;
 
 		var center = new Vector2( Screen.Width, Screen.Height ) * 0.5f;
 		var color = new Color( 0.45f, 0.75f, 1f, 0.9f );
 		using var hud = camera.BeginHud();
-		hud.Fill = new Fill( color.WithAlpha( 0.35f ) );
+		hud.Stroke = Stroke.Solid( color, 2 );
 		hud.Circle( center, new Vector2( 28, 28 ) );
-		hud.Fill = new Fill( color );
-		hud.Circle( center, new Vector2( 4, 4 ) );
+		hud.Fill = Fill.Solid( color );
+		hud.Circle( center, new Vector2( 3, 3 ) );
 	}
 
 	// The combat step's events for the gun; only its shots matter here.

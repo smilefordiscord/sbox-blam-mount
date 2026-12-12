@@ -145,11 +145,8 @@ public sealed class HaloViewModel {
 	bool SetState( bool resetSounds, string slot ) {
 		var overheated = _weapon.Overheated;
 		if ( overheated ) {
-			slot = slot switch {
-				"ready" => "overheating-again",
-				"throw-grenade" => "throw-overheated",
-				_ => slot,
-			};
+			if ( slot == "ready" ) return Play( resetSounds, "overheating-again", "overheating", "overheated" );
+			if ( slot == "throw-grenade" ) slot = "throw-overheated";
 		}
 
 		if ( slot is "fire-1" or "fire-2" or "misfire-1" or "misfire-2" && !FireCanInterrupt( _slot ) ) return false;
@@ -321,16 +318,16 @@ public sealed class HaloViewModel {
 
 		var outputs = _weapon.FunctionOutputs;
 		WeaponFunctions.Apply( _renderer, outputs );
-		_attachments?.Update( outputs );
 
 		if ( _pose is not null ) {
 			_pose.Apply( _sway, AmmunitionFrame, _clip, _drawFrom, _frame );
 			if ( _pose.Failed ) _pose = null;
 			else SpreadMarkers();
 		}
+		_attachments?.Update( outputs );
 		_effects.Follow();
 
-		var muzzle = _renderer.GetAttachmentObject( "primary trigger" );
+		var muzzle = _renderer.GetAttachmentObject( "primary trigger" ) ?? _renderer.GetAttachmentObject( "spawn fire" );
 		HaloView.LocalMuzzle = show && muzzle.IsValid() ? muzzle.WorldTransform : null;
 		HaloView.LocalViewModelShown = show;
 		Reveal();
@@ -343,7 +340,10 @@ public sealed class HaloViewModel {
 		foreach ( var attachment in _renderer.Model.Attachments.All ) {
 			if ( _pose.Marker( attachment.Name ) is not { } drawn ) continue;
 			var marker = _renderer.GetAttachmentObject( attachment );
-			if ( marker.IsValid() ) marker.WorldPosition = drawn.Position;
+			if ( marker.IsValid() ) {
+				marker.WorldPosition = drawn.Position;
+				marker.WorldRotation = drawn.Rotation;
+			}
 		}
 	}
 
@@ -353,6 +353,10 @@ public sealed class HaloViewModel {
 	readonly CarriedEffects _effects = new( ' ' );
 
 	public void Carry( GameObject effect ) => _effects.Add( effect, Marker );
+
+	// The shown view model's root or muzzle ("primary trigger", or "spawn fire" for the flamethrower), for first person effects.
+	public GameObject Root => _shown && _viewModel.IsValid() ? _viewModel : null;
+	public GameObject Muzzle => Marker( "primary trigger" ) ?? Marker( "spawn fire" );
 
 	// A shown view model's marker, for first person effects to ride; null while hidden or missing.
 	public GameObject Marker( string name ) {

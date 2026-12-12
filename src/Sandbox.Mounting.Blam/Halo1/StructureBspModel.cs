@@ -59,7 +59,7 @@ static class StructureBspModel
 	{
 		var drawing = new BspDrawing( bsp.ReadVisibility(), bsp.Surfaces.Length / 3 );
 		var meshes = new List<(Mesh Mesh, BspMaterial Material, Material RenderMaterial, HaloVertex[] Vertices, int[] Indices)>();
-		var clusterMeshes = new SortedDictionary<int, List<Mesh>>();
+		var clusterMeshes = new SortedDictionary<int, List<(Mesh Mesh, Material Material)>>();
 		var surfaceClusters = SurfaceClusters( drawing.View.Data, bsp.Surfaces.Length / 3 );
 		var collisionVertices = new List<Vector3>();
 		var collisionIndices = new List<int>();
@@ -103,7 +103,7 @@ static class StructureBspModel
 			{
 				if ( !clusterMeshes.TryGetValue( group.Key, out var list ) )
 					clusterMeshes[group.Key] = list = new();
-				list.Add( CreateMesh( renderMaterial, vertices, group.SelectMany( t => new[] { indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2] } ).ToList() ) );
+				list.Add( (CreateMesh( renderMaterial, vertices, group.SelectMany( t => new[] { indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2] } ).ToList() ), renderMaterial) );
 			}
 		}
 
@@ -154,9 +154,9 @@ static class StructureBspModel
 		foreach ( var (cluster, clusterMeshList) in clusterMeshes )
 		{
 			var clusterBuilder = Model.Builder.WithName( cluster >= 0 ? $"{baseName}_cluster_{cluster}.vmdl" : $"{baseName}_unclustered.vmdl" );
-			foreach ( var mesh in clusterMeshList )
+			foreach ( var (mesh, _) in clusterMeshList )
 				clusterBuilder.AddMesh( mesh );
-			var model = clusterBuilder.Create();
+			var model = clusterBuilder.Create().HoldMaterials( clusterMeshList.Select( x => x.Material ) );
 			ClusterVisibility.Register( model, drawing );
 			models.Add( model );
 		}
@@ -165,7 +165,7 @@ static class StructureBspModel
 		foreach ( var (mesh, material, renderMaterial, vertices, indices) in meshes )
 		{
 			mesh.Bounds = bounds.Value;
-			var model = Model.Builder.WithName( $"{baseName}_surfaces_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
+			var model = Model.Builder.WithName( $"{baseName}_surfaces_{models.Count}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( renderMaterial );
 			var visible = new VisibleIndices( indices );
 			var geometry = new VisibleGeometry<HaloVertex>( visible, vertices, renderMaterial, bounds.Value );
 			ClusterVisibility.Register( model, new BspMaterialSurfaces( drawing, visible, material.FirstSurface, geometry ) );
@@ -273,24 +273,24 @@ static class StructureBspModel
 			if ( material.Shader.Class == TagClasses.ShaderWater )
 			{
 				var surface = BBox.FromPoints( vertices.Select( v => v.Position ) );
-				var mesh = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, indices );
+				var (mesh, renderMaterial) = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, indices );
 				mesh.Bounds = new BBox( surface.Mins.WithZ( surface.Mins.z - 1 ), surface.Maxs );
-				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_water_{models.Count}.vmdl" ).AddMesh( mesh ).Create(), -1 ), -1, breakable) );
+				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_water_{models.Count}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( renderMaterial ), -1 ), -1, breakable) );
 				continue;
 			}
 
 			if ( breakable < 0 && DrawsBeforeWater( cache, material ) )
 			{
-				var mesh = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, indices );
+				var (mesh, renderMaterial) = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, indices );
 				mesh.Bounds = BBox.FromPoints( vertices.Select( v => v.Position ) );
-				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_before_water_{models.Count}.vmdl" ).AddMesh( mesh ).Create(), -1 ), -1, breakable) );
+				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_before_water_{models.Count}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( renderMaterial ), -1 ), -1, breakable) );
 				continue;
 			}
 
 			if ( material.Shader.Class != TagClasses.ShaderGlass )
 			{
-				var mesh = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, indices );
-				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_breakable_{models.Count}.vmdl" ).AddMesh( mesh ).Create(), -1 ), -1, breakable) );
+				var (mesh, renderMaterial) = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, indices );
+				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_breakable_{models.Count}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( renderMaterial ), -1 ), -1, breakable) );
 				continue;
 			}
 
@@ -304,13 +304,13 @@ static class StructureBspModel
 				// that. Two objects, the second with bounds a little bigger, so always a little
 				// nearer: it draws after the tint by distance.
 				var surface = BBox.FromPoints( partIndices.Select( i => vertices[i].Position ) );
-				var tint = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, partIndices, glassPass: 1 );
+				var (tint, tintMaterial) = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, partIndices, glassPass: 1 );
 				tint.Bounds = surface;
-				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_glass_{models.Count}.vmdl" ).AddMesh( tint ).Create(), planeIndex ), planeIndex, breakable) );
+				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_glass_{models.Count}.vmdl" ).AddMesh( tint ).Create().HoldMaterial( tintMaterial ), planeIndex ), planeIndex, breakable) );
 
-				var over = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, partIndices, glassPass: 2 );
+				var (over, overMaterial) = CreateMesh( host, name, cache, lightmap, material, lightmapTexture, vertices, partIndices, glassPass: 2 );
 				over.Bounds = new BBox( surface.Mins - 2, surface.Maxs + 2 );
-				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_glass_{models.Count}.vmdl" ).AddMesh( over ).Create(), planeIndex ), planeIndex, breakable) );
+				models.Add( (Separate( Model.Builder.WithName( $"{baseName}_glass_{models.Count}.vmdl" ).AddMesh( over ).Create().HoldMaterial( overMaterial ), planeIndex ), planeIndex, breakable) );
 			}
 		}
 
@@ -381,13 +381,14 @@ static class StructureBspModel
 			: HaloMaterials.Create( host, materialName, cache, material.Shader, lightmapTexture );
 	}
 
-	static Mesh CreateMesh( HaloCeMount host, string name, CacheFile cache, BspLightmap lightmap, BspMaterial material, Texture lightmapTexture, List<HaloVertex> vertices, List<int> indices, int glassPass = 0 )
+	static (Mesh Mesh, Material Material) CreateMesh( HaloCeMount host, string name, CacheFile cache, BspLightmap lightmap, BspMaterial material, Texture lightmapTexture, List<HaloVertex> vertices, List<int> indices, int glassPass = 0 )
 	{
-		var mesh = new Mesh( CreateMaterial( host, name, cache, lightmap, material, lightmapTexture, glassPass ) );
+		var renderMaterial = CreateMaterial( host, name, cache, lightmap, material, lightmapTexture, glassPass );
+		var mesh = new Mesh( renderMaterial );
 		mesh.CreateVertexBuffer( vertices.Count, vertices );
 		mesh.CreateIndexBuffer( indices.Count, indices );
 		mesh.Bounds = BBox.FromPoints( vertices.Select( x => x.Position ) );
-		return mesh;
+		return (mesh, renderMaterial);
 	}
 
 	// A mesh of some of a material's triangles, holding only the vertices they use.

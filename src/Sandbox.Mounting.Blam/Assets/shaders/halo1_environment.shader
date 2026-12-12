@@ -298,6 +298,7 @@ PS
 	}
 
 	#include "halo/stock_light.hlsl"
+	#include "halo/ambient_occlusion.hlsl"
 
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
 	// objects, on top of the lightmap. ObjectLights marks them by turning their transmissive
@@ -559,6 +560,11 @@ PS
 			light = max( light * lerp( 1.0, facingLight, directionality ), 0 );
 		}
 
+		// s&box's screen-space ambient occlusion on the baked light (before dynamic lights and self-illumination).
+		float ao = HaloAmbientOcclusion( i.vPositionSs );
+		if ( ao < 0.9999 )
+			light = HaloScaleGammaByLinear( light, HaloDiffuseAmbientOcclusion( ao, GammaToLinearSaturated( color ) ) );
+
 		float3 stockLight = 0;
 		if ( g_flHaloLevelLightsOff < 0.5 || g_flObjectLit > 0.5 )
 			light += HaloDynamicLights( positionWs, bumpedWs, normalWs, i.vPositionSs, stockLight );
@@ -612,7 +618,10 @@ PS
 				brightness *= lerp( g_flLightmapReflectionFloor, 1.0, lightmapBrightness );
 			}
 
-			color = saturate( color + tinted * brightness * specularMask );
+			float3 reflected = tinted * brightness * specularMask;
+			if ( ao < 0.9999 )
+				reflected = HaloScaleGammaByLinear( reflected, ao.xxx );
+			color = saturate( color + reflected );
 		}
 
 		// All of Halo's level lighting is baked into the lightmap, so the result is output as is.
@@ -644,6 +653,7 @@ PS
 
 			LightingTerms_t lightingTerms = InitLightingTerms();
 			lightingTerms.vDiffuse = SrgbGammaToLinear( saturate( light ) );
+			lightingTerms.flDynamicAmbientOcclusion = ao;
 			return ShadingModelStandard::DoToolsVis( result, m, lightingTerms );
 		}
 

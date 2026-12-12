@@ -10,10 +10,25 @@ sealed partial class Halo2ParticleWorld
 		public Vector3 Position;
 		public Rotation Rotation;
 
+		// 1 the world's up, 2 its down: an object's "up" and "gravity" locations (Halo2EffectBuilder.WorldUpTag), turned with neither the object nor its marker.
+		public int Toward;
+
 		public bool Valid => Object is null || Object.IsValid();
 
 		// Where it is (world units) and which way it faces.
-		public (Vector3 Position, Rotation Rotation) Frame => Object is null ? (Position, Rotation) : (Object.WorldPosition / Units, Object.WorldRotation);
+		public (Vector3 Position, Rotation Rotation) Frame => Object is null ? (Position, Rotation)
+			: Toward == 0 ? (Object.WorldPosition / Units, Object.WorldRotation)
+			: (Object.WorldPosition / Units, Upright( Toward == 1, Object.Parent?.WorldRotation ?? Object.WorldRotation ));
+
+		static Rotation Upright( bool up, Rotation carrier )
+		{
+			var side = up ? carrier.Backward : carrier.Forward;
+			if ( MathF.Abs( side.z ) > 0.99f )
+				side = carrier.Up;
+			if ( MathF.Abs( side.z ) > 0.99f )
+				side = Vector3.Forward;
+			return Rotation.LookAt( up ? Vector3.Up : Vector3.Down, side );
+		}
 	}
 
 	sealed class EffectInstance
@@ -288,7 +303,7 @@ sealed partial class Halo2ParticleWorld
 				foreach ( var child in effect.Root.Children )
 				{
 					if ( child.Name == names[i] && list.Count < MaxLocationPlaces )
-						list.Add( new Place { Object = child } );
+						list.Add( new Place { Object = child, Toward = child.Tags.Has( Halo2EffectBuilder.WorldUpTag, false ) ? 1 : child.Tags.Has( Halo2EffectBuilder.WorldDownTag, false ) ? 2 : 0 } );
 				}
 			}
 

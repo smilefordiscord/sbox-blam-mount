@@ -88,7 +88,7 @@ static class LightVolumeModel
 		mesh.CreateIndexBuffer( 6, new List<int> { 0, 1, 2, 0, 2, 3 } );
 		mesh.Bounds = bounds;
 
-		return Model.Builder.WithName( name ).AddMesh( mesh ).Create();
+		return Model.Builder.WithName( name ).AddMesh( mesh ).Create().HoldMaterial( material );
 	}
 
 	/// <summary>

@@ -17,9 +17,26 @@ public enum MachineType : short
 /// transition fields hold rates in the maps, positions per second: Zanzibar's wheel has 1/30 and its flywheels 1/5,
 /// and MCC turns them once every 30.0 s and 5.0 s (measured live from their node matrices).
 /// </remarks>
-public sealed record MachineTag( MachineType Type, int Flags, float PositionRate, float PowerRate )
+public sealed record MachineTag(
+	MachineType Type,
+	int Flags,
+	float PositionRate,
+	float PowerRate,
+	uint DeviceFlags = 0,
+	float DepoweredPositionRate = 0,
+	float DoorOpenTime = 0,
+	float DelayTime = 0,
+	float AutomaticActivationRadius = 0,
+	float BoundingRadius = 0,
+	TagEntry OpenEffect = null,
+	TagEntry CloseEffect = null,
+	TagEntry OpenedEffect = null,
+	TagEntry ClosedEffect = null )
 {
 	public static readonly TagClass Class = new( "mach" );
+	public static readonly TagClass ControlClass = new( "ctrl" );
+
+	public bool PositionLoops => (DeviceFlags & 1) != 0;
 
 	/// <summary>
 	/// A machine tag's fields, or null for another kind of tag.
@@ -29,8 +46,23 @@ public sealed record MachineTag( MachineType Type, int Flags, float PositionRate
 		if ( tag is null || tag.Class != Class || tag.Address == 0 )
 			return null;
 
-		var data = tag.Cache.TagData;
+		var cache = tag.Cache;
+		var data = cache.TagData;
 		var a = tag.Address;
-		return new MachineTag( (MachineType)data.I16( a + 0x11C ), data.U16( a + 0x11E ), data.F32( a + 0xC8 ), data.F32( a + 0xC0 ) );
+		return new MachineTag(
+			Type: (MachineType)data.I16( a + 0x11C ),
+			Flags: data.U16( a + 0x11E ),
+			PositionRate: data.F32( a + 0xC8 ),
+			PowerRate: data.F32( a + 0xC0 ),
+			DeviceFlags: data.U32( a + 0xBC ),
+			DepoweredPositionRate: data.F32( a + 0xD0 ),
+			DoorOpenTime: data.F32( a + 0x120 ),
+			DelayTime: data.F32( a + 0x10C ),
+			AutomaticActivationRadius: data.F32( a + 0x118 ),
+			BoundingRadius: data.F32( a + 0x04 ),
+			OpenEffect: cache.GetTagReference( a + 0xDC ),
+			CloseEffect: cache.GetTagReference( a + 0xE4 ),
+			OpenedEffect: cache.GetTagReference( a + 0xEC ),
+			ClosedEffect: cache.GetTagReference( a + 0xF4 ) );
 	}
 }

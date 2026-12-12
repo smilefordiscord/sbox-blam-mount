@@ -16,12 +16,15 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 	/// The open water (oceans), reflecting a cube rendered once from just above the water at the level's centre
 	/// (<see cref="SceneUpkeep"/>), where Halo mirrored the scene in the plane every frame.
 	/// </summary>
-	void AddOpenWater( string name, Model openWater, WaterDefinition water, BBox levelBounds )
+	void AddOpenWater( string name, Model openWater, WaterDefinition water, BBox levelBounds, int bspIndex )
 	{
 		Models.Add( openWater );
 		var go = new GameObject( true, $"{name} open water" );
-		go.AddComponent<ModelRenderer>().Model = openWater;
+		var renderer = go.AddComponent<ModelRenderer>();
+		renderer.Model = openWater;
+		renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 		go.Tags.Add( SceneUpkeep.WaterTag );
+		go.Tags.Add( BspSwitcher.BspTag( bspIndex ) );
 
 		var probe = new GameObject( true, $"{name} open water reflection point" );
 		probe.WorldPosition = new Vector3( levelBounds.Center.x, levelBounds.Center.y, (water.Height + ReflectionHeight) * Halo2Mount.WorldScale );
@@ -31,7 +34,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 	/// <summary>
 	/// The BSP's placed decals and its decorators (grass, rocks, debris, stains): see <see cref="DecalModels"/>.
 	/// </summary>
-	void AddDecalsAndDecorators( string name, string modelName, StructureBspTag bsp, ScenarioTag scenario, IReadOnlyList<DecoratorSetTag> decoratorSets )
+	void AddDecalsAndDecorators( string name, string modelName, StructureBspTag bsp, ScenarioTag scenario, IReadOnlyList<DecoratorSetTag> decoratorSets, int bspIndex )
 	{
 		var decorators = new StructureDecorators( bsp, decoratorSets );
 
@@ -39,8 +42,11 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 		{
 			Models.Add( decals );
 			var go = new GameObject( true, $"{name} decals" );
-			go.AddComponent<ModelRenderer>().Model = decals;
+			var renderer = go.AddComponent<ModelRenderer>();
+			renderer.Model = decals;
+			renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 			go.Tags.Add( SceneUpkeep.DecalTag );
+			go.Tags.Add( BspSwitcher.BspTag( bspIndex ) );
 		}
 
 		var models = DecalModels.BuildDecorators( modelName, decorators );
@@ -48,11 +54,14 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			return;
 
 		var parent = new GameObject( true, $"{name} decorators" );
+		parent.Tags.Add( BspSwitcher.BspTag( bspIndex ) );
 		foreach ( var model in models )
 		{
 			Models.Add( model );
 			var go = new GameObject( parent, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) );
-			go.AddComponent<ModelRenderer>().Model = model;
+			var renderer = go.AddComponent<ModelRenderer>();
+			renderer.Model = model;
+			renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 		}
 	}
 
@@ -131,6 +140,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			visibility = Task.Run( () => BuildVisibility( cache, visibilityBsps ) );
 
 			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			var builtBsps = new List<StructureBspTag>();
 			foreach ( var reference in scenario.StructureBsps )
 			{
 				if ( reference.Bsp is null )
@@ -138,13 +148,17 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 
 				var name = Halo2Mount.ResourcePath( reference.Bsp.Path );
 				var bsp = new StructureBspTag( reference.Bsp );
+				builtBsps.Add( bsp );
 				var lightmap = reference.Lightmap is null ? null : new LightmapTag( reference.Lightmap );
 
 				// Transparent surfaces are objects of their own, so they sort with everything else (see BuildTransparent).
 				foreach ( var transparent in StructureBspModel.BuildTransparent( $"halo2/{name}.vmdl", bsp ) )
 				{
 					Models.Add( transparent );
-					new GameObject( true, $"{System.IO.Path.GetFileName( name )} transparent" ).AddComponent<ModelRenderer>().Model = transparent;
+					var transparentRenderer = new GameObject( true, $"{System.IO.Path.GetFileName( name )} transparent" ).AddComponent<ModelRenderer>();
+					transparentRenderer.Model = transparent;
+					transparentRenderer.RenderType = ModelRenderer.ShadowRenderType.Off;
+					transparentRenderer.GameObject.Tags.Add( BspSwitcher.BspTag( reference.Index ) );
 				}
 
 				var parts = StructureBspModel.Build( $"halo2/{name}.vmdl", bsp, lightmap, globals );
@@ -152,13 +166,14 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 					continue;
 
 				if ( StructureBspModel.BuildOpenWater( $"halo2/{name}.vmdl", bsp, SkyClearColor( scenario ) ) is { } openWater )
-					AddOpenWater( System.IO.Path.GetFileName( name ), openWater, bsp.WaterDefinitions[0], parts.Bounds );
+					AddOpenWater( System.IO.Path.GetFileName( name ), openWater, bsp.WaterDefinitions[0], parts.Bounds, reference.Index );
 
 				Models.Add( parts.Collision );
 
 				var go = new GameObject( true, System.IO.Path.GetFileName( name ) );
 				go.Tags.Add( LevelTag );
 				go.Tags.Add( "world" );
+				go.Tags.Add( BspSwitcher.BspTag( reference.Index ) );
 				// The opaque level draws as aggregates, resident and culled per fragment on the GPU.
 				foreach ( var (model, fragments) in parts.Aggregates )
 				{
@@ -166,6 +181,8 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 					var aggregate = new GameObject( go, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) ).AddComponent<AggregateRenderer>();
 					aggregate.Model = model;
 					aggregate.Fragments = fragments;
+					// The level's shadows are baked into its lightmaps; only objects cast into the sun's shadow map (Halo2SunLight).
+					aggregate.RenderType = ModelRenderer.ShadowRenderType.Off;
 				}
 
 				var collider = go.AddComponent<ModelCollider>();
@@ -175,8 +192,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 					Models.Add( parts.OpenCollision );
 				AcousticCollision.Add( go, parts.OpenCollision );
 
-				AddDecalsAndDecorators( System.IO.Path.GetFileName( name ), $"halo2/{name}.vmdl", bsp, scenario, decoratorSets );
+				AddDecalsAndDecorators( System.IO.Path.GetFileName( name ), $"halo2/{name}.vmdl", bsp, scenario, decoratorSets, reference.Index );
 			}
+			WaterVolumes.Build( Host, builtBsps );
 			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -201,7 +219,9 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			SceneUpkeep.Mark( MapPath );
 			SceneUpkeep.Watch();
 			HaloMotionBlurScene.Watch();
+			Halo2SunLight.Build( scenario, builtBsps );
 			BuildFog( scenario );
+			AddPostProcessing();
 
 			LevelStarts.AddPlayerStarts( scenario.PlayerStartingLocations.Select( s => (s.Position, s.Facing) ) );
 			if ( scenario.PlayerStartingLocations.Count > 0 )

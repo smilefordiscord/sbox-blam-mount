@@ -37,8 +37,8 @@ public static class AutoAim {
 
 	static readonly List<Target> _targets = new();
 
-	public static bool Search( Halo2Unit shooter, in Parameters parameters, Vector3 position, Vector3 direction, out Target target ) =>
-		Search( shooter, parameters, position, direction, null, false, out target );
+	public static bool Search( Halo2Unit shooter, in Parameters parameters, Vector3 position, Vector3 direction, out Target target, float? autoaimWidth = null ) =>
+		Search( shooter, parameters, position, direction, null, false, out target, autoaimWidth );
 
 	// The HUD's target also takes teammates, for the friendly reticle and the name over them.
 	public static bool SearchWithFriends( Halo2Unit shooter, in Parameters parameters, Vector3 position, Vector3 direction, out Target target ) =>
@@ -46,12 +46,12 @@ public static class AutoAim {
 
 	// The first visible, uncamouflaged enemy (or teammate, with friends), ranked by autoaim level, then magnetism level, distance and angle.
 	// Targets are placed as drawn here, or as the shooter saw them with rewind.
-	static bool Search( Halo2Unit shooter, in Parameters parameters, Vector3 position, Vector3 direction, RewindContext rewind, bool friends, out Target target ) {
+	static bool Search( Halo2Unit shooter, in Parameters parameters, Vector3 position, Vector3 direction, RewindContext rewind, bool friends, out Target target, float? autoaimWidth = null ) {
 		using var perf = HaloPerf.Measure( "AutoAim.Search" );
 		target = default;
 		var scene = shooter?.Scene ?? Game.ActiveScene;
 		_targets.Clear();
-		var width = HaloUnits.ToInches( HaloDataStore.SpartanBiped?.AutoaimWidth ?? 0 );
+		var width = HaloUnits.ToInches( autoaimWidth ?? HaloDataStore.SpartanBiped?.AutoaimWidth ?? 0 );
 
 		foreach ( var unit in Halo2Unit.All( scene ) ) {
 			if ( unit == shooter ) continue;
@@ -88,19 +88,19 @@ public static class AutoAim {
 
 	// Bends the shot toward an autoaim target by its level, up to the deviation angle, and returns it for homing.
 	// A magnetism-only target gets neither, whatever the input device.
-	public static Halo2Unit FindTarget( Halo2Unit shooter, WeaponTag weapon, int zoomLevel, Vector3 origin, Vector3 aim, RewindContext rewind, out Vector3 deflected ) {
+	public static Halo2Unit FindTarget( Halo2Unit shooter, WeaponTag weapon, int zoomLevel, Vector3 origin, Vector3 aim, RewindContext rewind, out Vector3 deflected, float? autoaimWidth = null ) {
 		deflected = aim;
 		if ( !GetParameters( weapon, zoomLevel, out var parameters ) ) return null;
-		if ( !Search( shooter, parameters, origin, aim, rewind, false, out var target ) || target.AutoaimLevel <= 0 ) return null;
+		if ( !Search( shooter, parameters, origin, aim, rewind, false, out var target, autoaimWidth ) || target.AutoaimLevel <= 0 ) return null;
 
 		deflected = AimAssist.Deflect( origin, aim, target.Point, target.AutoaimLevel, parameters.DeviationAngle );
 		return target.Unit;
 	}
 
 	// The target a melee only weapon's trigger dashes at: the autoaim target at full level more than 0.9 wu from the feet.
-	public static Halo2Unit DashTarget( Halo2Unit shooter, WeaponTag weapon, int zoomLevel, Vector3 origin, Vector3 feet, Vector3 aim, RewindContext rewind ) {
+	public static Halo2Unit DashTarget( Halo2Unit shooter, WeaponTag weapon, int zoomLevel, Vector3 origin, Vector3 feet, Vector3 aim, RewindContext rewind, float? autoaimWidth = null ) {
 		if ( !GetParameters( weapon, zoomLevel, out var parameters ) ) return null;
-		if ( !Search( shooter, parameters, origin, aim, rewind, false, out var target ) || target.AutoaimLevel < 1 ) return null;
+		if ( !Search( shooter, parameters, origin, aim, rewind, false, out var target, autoaimWidth ) || target.AutoaimLevel < 1 ) return null;
 		var position = target.Unit.WorldPosition;
 		return HaloUnits.ToWorldUnits( position.Distance( feet ) ) > DashMinimumDistance ? target.Unit : null;
 	}

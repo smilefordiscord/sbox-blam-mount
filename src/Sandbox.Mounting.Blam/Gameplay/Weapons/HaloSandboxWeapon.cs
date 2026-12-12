@@ -32,7 +32,7 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 	}
 
 	// The weapon's tag path, its model, and whether its tag reads.
-	protected abstract string WeaponPath { get; }
+	public abstract string WeaponTag { get; set; }
 	protected abstract Model HaloModel { get; }
 	protected abstract bool HasTag { get; }
 
@@ -73,7 +73,7 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 
 	string WorldModelName()
 	{
-		var name = WeaponPath?.Replace( '\\', '/' ) ?? "";
+		var name = WeaponTag?.Replace( '\\', '/' ) ?? "";
 		name = name[(name.LastIndexOf( '/' ) + 1)..];
 		var dot = name.LastIndexOf( '.' );
 		return dot > 0 ? name[..dot] : name;
@@ -159,6 +159,11 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 	// Host: the starting rounds of a gun picked up for the first time.
 	protected abstract void FirstPickedUp();
 
+	// Stays put away while seated in a seat that doesn't allow weapons (driver, gunner).
+	bool SeatForbidsWeapons => Owner?.GetComponentInParent<Sandbox.Movement.ISitTarget>( false ) is { AllowWeapons: false };
+
+	protected override bool OnCanSwitchTo() => !SeatForbidsWeapons && base.OnCanSwitchTo();
+
 	// Equipping readies it again, as Halo readies a weapon switched to.
 	protected override void OnEquipped()
 	{
@@ -174,6 +179,7 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 	{
 		ReleaseBody();
 		PutAway();
+		ClearButtons();
 		base.OnHolstered();
 	}
 
@@ -269,6 +275,17 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 	// The holder's Halo body, null until posed or when the game's Spartan can't be loaded.
 	protected HaloBodyPose Body => _body;
 
+	// Creates the Halo body once, so actions arriving before the first pose (like equipping) are not dropped.
+	protected HaloBodyPose EnsureBody()
+	{
+		if ( !_bodyTried )
+		{
+			_bodyTried = true;
+			_body = CreateBody();
+		}
+		return _body;
+	}
+
 	protected abstract HaloBodyPose CreateBody();
 
 	// Whether the weapon goes on Sandbox's hold bone each frame when the game's Spartan can't be loaded.
@@ -282,21 +299,16 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		var renderer = controller?.Renderer;
 		if ( renderer is null || IsDropped || owner.IsSeated || !Active )
 		{
-			ReleaseBody();
+			if ( _bodyPosed is not null ) ReleaseBody();
 			return;
 		}
 
-		if ( !_bodyTried )
-		{
-			_bodyTried = true;
-			_body = CreateBody();
-		}
-		if ( _body is null )
+		if ( EnsureBody() is null )
 		{
 			if ( HoldsWithoutBody ) PlaceOnHoldBone( renderer );
 			return;
 		}
-		if ( renderer != _bodyPosed ) ReleaseBody();
+		if ( _bodyPosed is not null && renderer != _bodyPosed ) ReleaseBody();
 
 		// Halo aims and moves relative to the body, which Sandbox turns after the view.
 		var root = renderer.WorldTransform;
@@ -337,16 +349,59 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 
 	// input and the combat step
 
+	ushort _downLast;
 	ushort _pressed;
+	ushort _released;
+	ushort _repress;
+	ushort _doublePressed;
 
-	// Read every frame on the owner; presses wait for the next Halo tick so none are lost between ticks.
-	protected override void OnControl()
+	// Read every frame on the owner; presses, releases and fast re-presses wait for the next Halo tick so none are lost between ticks.
+	protected override void OnControl() => SampleButtons();
+
+	void SampleButtons()
 	{
-		_pressed |= Buttons();
+		var now = Buttons();
+		var fell = (ushort)(_downLast & ~now);
+		var rose = (ushort)(now & ~_downLast);
+		var prevPressed = _pressed;
+		_released |= fell;
+		_pressed |= rose;
+		// A button released and pressed again between two 30 Hz Halo ticks (e.g. a fast R, R backpack reload or rapid click) still registers as a fresh press.
+		_repress |= (ushort)(rose & _released);
+		// Two rising edges of the same button before a single 30 Hz tick runs (e.g. a sub-33ms R, R double tap).
+		_doublePressed |= (ushort)(rose & prevPressed);
+		_downLast = now;
+	}
+
+	// Whether a fresh press of bit arrived since the last Halo tick and hasn't been stepped yet.
+	protected bool HasPendingButton( ushort bit )
+	{
+		SampleButtons();
+		return ((_pressed | _repress) & bit) != 0;
+	}
+
+	// Whether bit was pressed twice since the last Halo tick without being stepped yet.
+	protected bool HasPendingDoublePress( ushort bit )
+	{
+		SampleButtons();
+		return (_doublePressed & bit) != 0;
+	}
+
+	// Clears buffered button edges and returns what is currently held, so a newly equipped weapon doesn't treat held keys as fresh presses.
+	protected ushort ClearButtons()
+	{
+		_pressed = 0;
+		_released = 0;
+		_repress = 0;
+		_doublePressed = 0;
+		_downLast = Buttons();
+		if ( !HaloGrenades.Throwable ) _downLast &= unchecked((ushort)~(HaloButtons.Grenade | HaloButtons.SwitchGrenade));
+		return _downLast;
 	}
 
 	// The game's combat buttons, which the keys and halo_hold are kept to.
 	protected abstract ushort ButtonMask { get; }
+	protected virtual ushort ExtraButtons() => 0;
 
 	static ushort _held;
 	static RealTimeUntil _heldFor;
@@ -366,23 +421,59 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 
 	ushort Buttons()
 	{
+		if ( SeatForbidsWeapons ) return 0;
 		ushort b = TestButtons;
 		if ( Input.Down( "attack1" ) ) b |= HaloButtons.Fire;
 		if ( Input.Down( "attack2" ) ) b |= HaloButtons.Zoom;
 		if ( Input.Down( "reload" ) ) b |= HaloButtons.Reload;
 		if ( Input.Keyboard.Down( "mouse5" ) ) b |= HaloButtons.Melee;
 		if ( Input.Keyboard.Down( "mouse3" ) ) b |= HaloButtons.Grenade;
-		return (ushort)(b & ButtonMask);
+		return (ushort)((b | ExtraButtons()) & ButtonMask);
 	}
 
 	// This tick's buttons: the presses since the last tick and what's held, without the grenade ones while grenades are off.
-	protected ushort TakeButtons()
+	// repressed reports buttons that were released and pressed again between two 30 Hz Halo ticks so edge-triggered actions still register.
+	protected ushort TakeButtons( out ushort repressed )
 	{
-		var buttons = (ushort)(_pressed | Buttons());
-		if ( !HaloGrenades.Throwable ) buttons &= unchecked((ushort)~(HaloButtons.Grenade | HaloButtons.SwitchGrenade));
-		_pressed = 0;
+		SampleButtons();
+		var now = _downLast;
+		var repress = _repress;
+		var doublePressed = _doublePressed;
+		var buttons = (ushort)(_pressed | now);
+		ushort nextPressed = 0;
+		ushort nextRepress = 0;
+
+		// A fast release-and-click of fire between two 30 Hz ticks delivers the release first so semi-auto triggers unlatch and the plasma pistol fires instead of sticking in charge.
+		if ( (repress & HaloButtons.Fire) != 0 )
+		{
+			buttons &= unchecked((ushort)~HaloButtons.Fire);
+			repress &= unchecked((ushort)~HaloButtons.Fire);
+			nextPressed |= HaloButtons.Fire;
+		}
+
+		// Two reload taps before one 30 Hz tick runs: deliver the first tap now and carry the second to the next tick (or PutAway) so R, R backpack reloads never drop a tap.
+		if ( (doublePressed & HaloButtons.Reload) != 0 )
+		{
+			nextPressed |= HaloButtons.Reload;
+			nextRepress |= HaloButtons.Reload;
+		}
+
+		if ( !HaloGrenades.Throwable )
+		{
+			const ushort grenadeMask = unchecked((ushort)~(HaloButtons.Grenade | HaloButtons.SwitchGrenade));
+			buttons &= grenadeMask;
+			repress &= grenadeMask;
+		}
+
+		_pressed = nextPressed;
+		_released = 0;
+		_repress = nextRepress;
+		_doublePressed = 0;
+		repressed = repress;
 		return buttons;
 	}
+
+	protected ushort TakeButtons() => TakeButtons( out _ );
 
 	// One combat step per Halo tick, on the frame clock (HaloTick).
 	void TickCombat()

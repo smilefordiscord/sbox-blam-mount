@@ -133,6 +133,7 @@
   <!-- s&box only loads mount assemblies carrying an Ident. -->
   <ItemGroup>
     <AssemblyMetadata Include="Ident" Value="halo_blam_mount" />
+    <InternalsVisibleTo Include="WeaponCheck" />
   </ItemGroup>
 
 </Project>

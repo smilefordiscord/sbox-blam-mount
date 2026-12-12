@@ -1,0 +1,215 @@
+using System;
+using System.Numerics;
+using Blam.Halo3;
+using Xunit;
+
+namespace Blam.Tests.Tier1;
+
+public sealed class HazardsAndWaterTests
+{
+	[Fact]
+	public void KillVolumeBoxAxisAlignedContainsInteriorAndBoundaryOnly()
+	{
+		var box = KillVolumeBox.Create(
+			"kill_pit",
+			forward: Vector3.UnitX,
+			up: Vector3.UnitZ,
+			position: new Vector3( -10f, -20f, -30f ),
+			extents: new Vector3( 20f, 40f, 15f ) );
+
+		Assert.True( box.IsValid );
+		Assert.True( box.Contains( new Vector3( 0f, 0f, -22f ) ) );
+		Assert.True( box.Contains( new Vector3( -10f, -20f, -30f ) ) );
+		Assert.True( box.Contains( new Vector3( 10f, 20f, -15f ) ) );
+
+		Assert.False( box.Contains( new Vector3( -10.1f, 0f, -22f ) ) );
+		Assert.False( box.Contains( new Vector3( 10.1f, 0f, -22f ) ) );
+		Assert.False( box.Contains( new Vector3( 0f, 20.1f, -22f ) ) );
+		Assert.False( box.Contains( new Vector3( 0f, 0f, -14.9f ) ) );
+		Assert.False( box.Contains( new Vector3( 0f, 0f, -30.1f ) ) );
+	}
+
+	[Fact]
+	public void KillVolumeBoxOrientedAndTiltedMatchesLocalBasis()
+	{
+		// Rotated 90 degrees yaw: Forward = +Y, Up = +Z => Left = Cross(+Z, +Y) = -X.
+		var rotated = KillVolumeBox.Create(
+			"kill_rotated",
+			forward: Vector3.UnitY,
+			up: Vector3.UnitZ,
+			position: new Vector3( 5f, 10f, 0f ),
+			extents: new Vector3( 8f, 4f, 6f ) );
+
+		// Along Forward (+Y): 10..18; along Left (-X): 5..1; along Up (+Z): 0..6.
+		Assert.True( rotated.Contains( new Vector3( 3f, 14f, 3f ) ) );
+		Assert.False( rotated.Contains( new Vector3( 7f, 14f, 3f ) ) );
+		Assert.False( rotated.Contains( new Vector3( 3f, 8f, 3f ) ) );
+
+		// Tilted box like Construct's kill_strut0 (Forward = +X, Up = (0, 0.44, 0.9)).
+		var tilted = KillVolumeBox.Create(
+			"kill_strut0",
+			forward: Vector3.UnitX,
+			up: new Vector3( 0f, 0.44f, 0.9f ),
+			position: new Vector3( 0f, 0f, 0f ),
+			extents: new Vector3( 2f, 2f, 4f ) );
+
+		var inside = tilted.Forward * 1f + tilted.Left * 1f + tilted.Up * 2f;
+		var outside = tilted.Forward * 1f + tilted.Left * 1f + tilted.Up * 4.5f;
+		Assert.True( tilted.Contains( inside ) );
+		Assert.False( tilted.Contains( outside ) );
+	}
+
+	[Fact]
+	public void KillVolumeBoxHandlesDegenerateAxesAndNegativeExtents()
+	{
+		var degenerate = KillVolumeBox.Create( "empty", Vector3.UnitX, Vector3.UnitZ, Vector3.Zero, new Vector3( 10f, 0f, 5f ) );
+		Assert.False( degenerate.IsValid );
+		Assert.False( degenerate.Contains( Vector3.Zero ) );
+
+		// Zero axes safely default to canonical orthonormal basis.
+		var fallback = KillVolumeBox.Create( "fallback", Vector3.Zero, Vector3.Zero, Vector3.Zero, new Vector3( 4f, 4f, 4f ) );
+		Assert.True( fallback.IsValid );
+		Assert.True( fallback.Contains( new Vector3( 2f, 2f, 2f ) ) );
+
+		// Negative extents still cover [Position + Extent, Position].
+		var negative = KillVolumeBox.Create( "neg", Vector3.UnitX, Vector3.UnitZ, new Vector3( 10f, 10f, 10f ), new Vector3( -5f, -5f, -5f ) );
+		Assert.True( negative.Contains( new Vector3( 7f, 7f, 7f ) ) );
+		Assert.False( negative.Contains( new Vector3( 11f, 7f, 7f ) ) );
+	}
+
+	[Fact]
+	public void KillVolumesCombineTriggerBoxesAndAbyssThreshold()
+	{
+		var pit = KillVolumeBox.Create( "kill_bottom", Vector3.UnitX, Vector3.UnitZ, new Vector3( -10f, -10f, -5f ), new Vector3( 20f, 20f, 4f ) );
+		var h1 = new Blam.Halo1.KillVolumes( [pit], abyssZ: -40f );
+		var h2 = new Blam.Halo2.KillVolumes( [pit], abyssZ: -40f );
+		var h3 = new Blam.Halo3.KillVolumes( [pit], [], [], abyssZ: -40f );
+
+		var safePoint = new Vector3( 0f, 0f, 5f );
+		var inPit = new Vector3( 0f, 0f, -3f );
+		var belowAbyss = new Vector3( 100f, 100f, -45f );
+
+		Assert.False( h1.IsFatal( safePoint ) );
+		Assert.True( h1.IsFatal( inPit ) );
+		Assert.True( h1.IsFatal( belowAbyss ) );
+
+		Assert.False( h2.IsFatal( safePoint ) );
+		Assert.True( h2.IsFatal( inPit ) );
+		Assert.True( h2.IsFatal( belowAbyss ) );
+
+		Assert.False( h3.IsFatal( safePoint ) );
+		Assert.True( h3.IsFatal( inPit ) );
+		Assert.True( h3.IsFatal( belowAbyss ) );
+	}
+
+	[Theory]
+	[InlineData( "kill_pit", true )]
+	[InlineData( "Kill_Volume_Bottom", true )]
+	[InlineData( "bsp_kill_zone_1", true )]
+	[InlineData( "death_pit", true )]
+	[InlineData( "bottomless_chasm", true )]
+	[InlineData( "bsp_switch_0", false )]
+	[InlineData( "safe_zone", false )]
+	[InlineData( "", false )]
+	public void Halo1KillVolumeNameFilter( string name, bool expected )
+	{
+		Assert.Equal( expected, Blam.Halo1.KillVolumes.IsKillVolumeName( name ) );
+	}
+
+	[Fact]
+	public void ConvexPlaneBoundsExtractsExactAxisAlignedBox()
+	{
+		// Box x in [-2, 6], y in [1, 9], z in [-5, 3] defined by n·p <= d.
+		Vector4[] planes =
+		[
+			new( 1f, 0f, 0f, 6f ),
+			new( -1f, 0f, 0f, 2f ),
+			new( 0f, 1f, 0f, 9f ),
+			new( 0f, -1f, 0f, -1f ),
+			new( 0f, 0f, 1f, 3f ),
+			new( 0f, 0f, -1f, 5f ),
+		];
+
+		var vertices = ConvexPlaneBounds.ComputeVertices( planes );
+		Assert.Equal( 8, vertices.Count );
+		Assert.True( ConvexPlaneBounds.TryComputeBounds( planes, out var min, out var max ) );
+
+		Assert.Equal( -2f, min.X, 3 );
+		Assert.Equal( 1f, min.Y, 3 );
+		Assert.Equal( -5f, min.Z, 3 );
+		Assert.Equal( 6f, max.X, 3 );
+		Assert.Equal( 9f, max.Y, 3 );
+		Assert.Equal( 3f, max.Z, 3 );
+	}
+
+	[Fact]
+	public void ConvexPlaneBoundsHandlesRotatedWaterChannel()
+	{
+		// 45-degree rotated square prism centered at origin, half-width = 1 along rotated axes, z in [-2, 0].
+		// Corner reach in X and Y is sqrt(2).
+		var s = MathF.Sqrt( 0.5f );
+		Vector4[] planes =
+		[
+			new( s, s, 0f, 1f ),
+			new( -s, -s, 0f, 1f ),
+			new( -s, s, 0f, 1f ),
+			new( s, -s, 0f, 1f ),
+			new( 0f, 0f, 1f, 0f ),
+			new( 0f, 0f, -1f, 2f ),
+		];
+
+		Assert.True( ConvexPlaneBounds.TryComputeBounds( planes, out var min, out var max ) );
+		var reach = MathF.Sqrt( 2f );
+		Assert.Equal( -reach, min.X, 3 );
+		Assert.Equal( -reach, min.Y, 3 );
+		Assert.Equal( -2f, min.Z, 3 );
+		Assert.Equal( reach, max.X, 3 );
+		Assert.Equal( reach, max.Y, 3 );
+		Assert.Equal( 0f, max.Z, 3 );
+	}
+
+	[Fact]
+	public void ConvexPlaneBoundsRejectsOpenOrDegeneratePlaneSets()
+	{
+		Vector4[] tooFew =
+		[
+			new( 1f, 0f, 0f, 1f ),
+			new( 0f, 1f, 0f, 1f ),
+			new( 0f, 0f, 1f, 1f ),
+		];
+		Assert.False( ConvexPlaneBounds.TryComputeBounds( tooFew, out _, out _ ) );
+
+		// Parallel slabs without closing walls produce no finite vertices.
+		Vector4[] parallel =
+		[
+			new( 0f, 0f, 1f, 1f ),
+			new( 0f, 0f, -1f, 1f ),
+			new( 0f, 0f, 1f, 2f ),
+			new( 0f, 0f, -1f, 2f ),
+		];
+		Assert.False( ConvexPlaneBounds.TryComputeBounds( parallel, out _, out _ ) );
+	}
+
+	[Theory]
+	[InlineData( "halo", "metal_thin", "halo_metal_thin_climbable" )]
+	[InlineData( "halo", null, "halo_none_climbable" )]
+	[InlineData( "halo2", "hard_metal_thin_hum", "halo2_hard_metal_thin_hum_climbable" )]
+	[InlineData( "halo2", "", "halo2_none_climbable" )]
+	public void ClimbableResourceNameFormatsMaterialAndNone( string prefix, string material, string expected )
+	{
+		Assert.Equal( expected, ClimbableSurfaces.ClimbableResourceName( prefix, material ) );
+	}
+
+	[Theory]
+	[InlineData( "halo_metal_thin_climbable", "halo halo_metal_thin metal climbable", true )]
+	[InlineData( "halo2_hard_metal_thin_climbable", "halo2 metal climbable", true )]
+	[InlineData( "custom_surface", "metal CLIMBABLE", true )]
+	[InlineData( "halo2_none_climbable", "", true )]
+	[InlineData( "halo_metal_thin", "halo halo_metal_thin metal", false )]
+	[InlineData( "halo2_hard_metal", "halo2 metal unclimbable climbable_fake", false )]
+	[InlineData( "", "", false )]
+	public void ClimbableSurfaceDetectionMatchesTagOrSuffix( string resourceName, string tags, bool expected )
+	{
+		Assert.Equal( expected, ClimbableSurfaces.IsClimbableSurface( resourceName, tags ) );
+	}
+}

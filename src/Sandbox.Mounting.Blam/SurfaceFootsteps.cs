@@ -25,6 +25,26 @@ sealed class SurfaceFootsteps
 
 	public void Clear() => Set( null, null, null );
 
+	// Every distinct sound tag path the surfaces can play (walk, run, jump and land).
+	public static IEnumerable<string> UsedTags( List<Dictionary<string, string>> kinds )
+	{
+		if ( kinds is null )
+			yield break;
+
+		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var kind in new[] { Walk, Run, Jump, Land } )
+		{
+			if ( kind >= kinds.Count )
+				continue;
+
+			foreach ( var tag in kinds[kind].Values )
+			{
+				if ( seen.Add( tag ) )
+					yield return tag;
+			}
+		}
+	}
+
 	// Gives a surface its material's footstep sounds; on the main thread, where sound events load, now or as soon as it can.
 	public void Fill( Surface surface, string material )
 	{

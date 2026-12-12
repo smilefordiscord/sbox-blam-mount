@@ -3,10 +3,12 @@ using Blam.Halo3.Tags;
 using CeLight = Blam.Halo1.ObjectLight;
 using CeShape = Blam.Halo1.ObjectLightingShape;
 using CeLighting = Blam.Halo1.MovingObjectLighting;
+using H2Light = Blam.Halo2.ObjectLight;
+using H2Shape = Sandbox.Mounting.Blam.Halo2.MovingObjectLights.ObjectShape;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Lights the Halo CE models a game puts on a Halo 3 map (Sandbox's CE weapons and their view models) from that map: the lightmap under the CE object's bounding sphere as MCC samples it for an object without a baked probe (else the sky model's lighting), turned into halo1_model's ambient, main and bounce lights, eased as Halo CE eases a moving object's light.
+// Lights the Halo CE and Halo 2 models a game puts on a Halo 3 map (Sandbox's CE and Halo 2 weapons, their view models, and spawned objects) from that map: the lightmap under the object's bounding sphere as MCC samples it for an object without a baked probe (else the sky model's lighting), turned into halo1_model's or halo2_opaque's ambient, main and bounce lights, eased as Halo CE eases a moving object's light.
 sealed class Halo3CeObjectLights
 {
 	const string ScaleAttribute = "HaloObjectLightScale";
@@ -17,7 +19,8 @@ sealed class Halo3CeObjectLights
 
 	sealed class Lit
 	{
-		public CeShape Shape;
+		public CeShape CeShape;
+		public H2Shape H2Shape;
 		public int Frame;
 		public bool Built;
 		public bool HasTarget;
@@ -70,14 +73,19 @@ sealed class Halo3CeObjectLights
 
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
 		{
-			if ( !renderer.IsValid() || !renderer.Active || renderer.Model is not { } model || Halo1.MovingObjectLights.LightingShapeOf( model ) is not { } shape )
+			if ( !renderer.IsValid() || !renderer.Active || renderer.Model is not { } model )
 				continue;
 
-			if ( !_lit.TryGetValue( renderer, out var lit ) || lit.Shape != shape )
-				_lit[renderer] = lit = new Lit { Shape = shape };
+			var ceShape = Halo1.MovingObjectLights.LightingShapeOf( model );
+			var h2Shape = ceShape is null ? Halo2.MovingObjectLights.LightingShapeOf( model ) : null;
+			if ( ceShape is null && h2Shape is null )
+				continue;
+
+			if ( !_lit.TryGetValue( renderer, out var lit ) || lit.CeShape != ceShape || lit.H2Shape != h2Shape )
+				_lit[renderer] = lit = new Lit { CeShape = ceShape, H2Shape = h2Shape };
 			lit.Frame = _frame;
 
-			var visible = frustum is not { } f || f.IsInside( renderer.Bounds, true );
+			var visible = renderer.RenderOptions.Overlay || frustum is not { } f || f.IsInside( renderer.Bounds, true );
 			Light( renderer, lit, visible, seconds );
 		}
 
@@ -91,23 +99,23 @@ sealed class Halo3CeObjectLights
 		{
 			_lit.Remove( renderer );
 			if ( renderer.IsValid() )
-			{
-				CeModelLighting.Release( renderer.Attributes );
-				renderer.Attributes.Set( ScaleAttribute, 1f );
-			}
+				Halo2ModelLighting.Release( renderer.Attributes );
 		}
 		_gone.Clear();
 	}
 
 	void Light( ModelRenderer renderer, Lit lit, bool visible, float seconds )
 	{
-		var center = (System.Numerics.Vector3)(Halo1.MovingObjectLights.Center( renderer, lit.Shape ) / Halo3Mount.WorldScale);
+		var center = (System.Numerics.Vector3)((lit.CeShape is not null
+			? Halo1.MovingObjectLights.Center( renderer, lit.CeShape )
+			: Halo2.MovingObjectLights.Center( renderer, lit.H2Shape )) / Halo3Mount.WorldScale);
+		var radius = lit.CeShape?.Radius ?? lit.H2Shape.Radius;
 		var moved = System.Numerics.Vector3.Distance( center, lit.Center );
 		var jumped = !lit.Built || moved > JumpDistance;
 
 		if ( jumped || System.Numerics.Vector3.Distance( center, lit.SampledAt ) >= ResampleDistance )
 		{
-			if ( Sample( center, lit.Shape.Radius ) is var (target, scale) )
+			if ( Sample( center, radius ) is var (target, scale) )
 			{
 				lit.Target = target;
 				lit.TargetScale = scale;
@@ -144,8 +152,17 @@ sealed class Halo3CeObjectLights
 		if ( lit.Applied is { } applied && CeLighting.Difference( applied, lit.Light ) < 1e-5f && MathF.Abs( lit.AppliedScale - lit.Scale ) < 1e-5f )
 			return;
 
-		CeModelLighting.Apply( renderer.Attributes, lit.Light );
-		renderer.Attributes.Set( ScaleAttribute, lit.Scale );
+		if ( lit.CeShape is not null )
+		{
+			CeModelLighting.Apply( renderer.Attributes, lit.Light );
+			renderer.Attributes.Set( ScaleAttribute, lit.Scale );
+		}
+		else
+		{
+			// halo2_opaque doubles its object light (min( 2 albedo light, 1 )) where halo1_model doesn't.
+			var h2 = new H2Light( lit.Light.Ambient * 0.5f, lit.Light.Light0 * 0.5f, lit.Light.ToLight0, lit.Light.Light1 * 0.5f, lit.Light.ToLight1 );
+			Halo2ModelLighting.Apply( renderer.Attributes, h2, lit.Scale );
+		}
 		lit.Applied = lit.Light;
 		lit.AppliedScale = lit.Scale;
 	}

@@ -6,7 +6,10 @@ namespace Halo2.Combat;
 // Halo 2's zoom magnifications, as halo2.dll computes them.
 public static class Zoom {
 	// The camera's magnification at a zoom level: the weapon's own or the binoculars'.
-	public static float Of( WeaponTag tag, int level ) => CombatSim.Binoculars( tag, level ) ? Binoculars( level ) : Magnification( tag, level );
+	public static float Of( WeaponTag tag, int level ) => Of( tag, level, GameCombatData.Instance.Player );
+
+	public static float Of( WeaponTag tag, int level, PlayerInformationTag player ) =>
+		CombatSim.Binoculars( tag, level ) ? Binoculars( level, player ) : Magnification( tag, level );
 
 	// A weapon's zoom: min x (max/min)^(level/(levels-1)), a bound of 0 or less counting as 1 and a single level giving min.
 	public static float Magnification( WeaponTag tag, int level ) {
@@ -20,8 +23,7 @@ public static class Zoom {
 	}
 
 	// The binoculars run linearly from min to max; a single level is max.
-	static float Binoculars( int level ) {
-		var player = GameCombatData.Instance.Player;
+	static float Binoculars( int level, PlayerInformationTag player ) {
 		if ( level < 0 || player?.BinocularsZoomRange is not { Length: > 1 } range ) return 1;
 		var count = player.BinocularsZoomCount;
 		var t = count == 1 ? 1 : level / (float)(count - 1);

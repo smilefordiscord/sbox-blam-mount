@@ -31,6 +31,7 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 	[Sync( SyncFlags.FromHost )] public float LeftTread { get; set; }
 	[Sync( SyncFlags.FromHost )] public float RightTread { get; set; }
 	[Sync( SyncFlags.FromHost )] public float Power { get; set; }
+	[Sync( SyncFlags.FromHost )] public bool IsUpending { get; set; }
 
 	VehicleSimulation _sim;
 	SandboxVehicleWorld _world;
@@ -45,8 +46,9 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 	SkinnedModelRenderer _renderer;
 	GameObject[] _bones = Array.Empty<GameObject>();
 	readonly List<HaloSeat> _seats = new();
-	// Each seat's marker, which it follows as its node moves (the Warthog gunner's turns with the gun).
+	// Each seat's marker, which it follows as its node moves (the Warthog gunner's turns with the gun), and its ground-level enter marker if the model has one.
 	readonly List<ModelMarkerTag> _seatMarkers = new();
+	readonly List<ModelMarkerTag> _seatEnterMarkers = new();
 
 	public SkinnedModelRenderer Renderer => _renderer;
 	public IReadOnlyList<HaloSeat> Seats => _seats;
@@ -105,6 +107,7 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 			go.LocalTransform = new Transform( at.Position, at.Rotation );
 			var seat = go.AddComponent<HaloSeat>();
 			seat.Index = i;
+			seat.AllowWeapons = tag.HasFlag( "allows weapons" );
 			seat.TooltipTitle = tag.IsDriver ? "Drive" : tag.IsGunner ? "Gunner" : "Ride";
 
 			var eye = new GameObject( go, true, "eye" );
@@ -113,6 +116,7 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 			seat.SeatPosition = go;
 			_seats.Add( seat );
 			_seatMarkers.Add( marker );
+			_seatEnterMarkers.Add( string.IsNullOrEmpty( tag.MarkerName ) ? null : def.Marker( $"{tag.MarkerName} enter" ) );
 		}
 	}
 
@@ -124,22 +128,116 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 	IEnumerable<IHaloUnit> Riders => _seats.Where( s => s.IsValid() ).Select( s => s.GetOccupant() ).Where( p => p.IsValid() )
 		.Select( p => HaloUnitDirectory.Of( p.GameObject ) ).Where( u => u is not null && u != (IHaloUnit)this );
 
-	// entering
+	// entering and flipping
 
-	public bool CanPress( IPressable.Event e ) => e.Source is PlayerController player && SeatOf( player ) is null && _seats.Any( s => s.IsValid() && s.CanEnter( player ) );
+	// Halo's player_control minimum_angle_for_vehicle_flipping (45 degrees in globals.matg):
+	// when up.z <= cos(pi/2 - angle) = sin(angle), riders can't enter and an empty vehicle can be flipped back over.
+	static float FlipUpThreshold {
+		get {
+			var angle = HaloDataStore.Game?.Globals?.PlayerControl?.FirstOrDefault()?.MinimumAngleForVehicleFlipping ?? 45f;
+			if ( angle <= 0 || angle >= 90 ) angle = 45f;
+			return MathF.Sin( angle.DegreeToRadian() );
+		}
+	}
 
-	// Halo puts you in the free seat nearest to where you stand, the driver's first when it's as near.
+	public bool IsFlipped => WorldRotation.Up.z <= FlipUpThreshold;
+
+	public bool CanFlip => IsFlipped && !IsUpending && !Frozen && Driver is null && (Definition?.Tag.MaximumFlippingAngularVelocity ?? 0) > 0;
+
+	public bool CanPress( IPressable.Event e ) {
+		if ( e.Source is not PlayerController player || SeatOf( player ) is not null ) return false;
+		if ( IsFlipped ) return CanFlip;
+		return PickSeat( player ) is not null;
+	}
+
+	// Halo puts you in the free seat nearest to where you stand (measured to either its enter marker on the ground or the seat itself),
+	// giving the driver's seat a 1.5x distance preference when it's free, as Halo's unit_find_nearby_seat does.
+	HaloSeat PickSeat( PlayerController player ) {
+		if ( player is null || IsFlipped ) return null;
+		var feet = player.WorldPosition;
+		var center = (feet + player.EyeTransform.Position) * 0.5f;
+		var root = _renderer.IsValid() ? _renderer.WorldTransform : WorldTransform;
+		var pose = CurrentPose;
+
+		HaloSeat best = null;
+		var bestDistance = float.MaxValue;
+		var bestIsDriver = false;
+
+		for ( var i = 0; i < _seats.Count; i++ ) {
+			var seat = _seats[i];
+			if ( !seat.IsValid() || !seat.CanEnter( player ) ) continue;
+
+			var distance = center.Distance( seat.WorldPosition );
+			if ( i < _seatEnterMarkers.Count && _seatEnterMarkers[i] is { } enter ) {
+				var enterPosition = root.PointToWorld( VehicleDefinition.MarkerTransform( enter, pose ).Position );
+				distance = MathF.Min( distance, feet.Distance( enterPosition ) );
+			}
+
+			var isDriver = seat.IsDriver;
+			var better = best is null
+				|| (bestIsDriver && !isDriver ? distance * 1.5f < bestDistance
+				: isDriver && !bestIsDriver ? distance < bestDistance * 1.5f
+				: distance < bestDistance);
+			if ( better ) {
+				best = seat;
+				bestDistance = distance;
+				bestIsDriver = isDriver;
+			}
+		}
+
+		return best;
+	}
+
 	public bool Press( IPressable.Event e ) {
-		if ( e.Source is not PlayerController player ) return false;
-		var seat = _seats.Where( s => s.IsValid() && s.CanEnter( player ) )
-			.OrderBy( s => s.WorldPosition.Distance( player.WorldPosition ) - (s.IsDriver ? 24 : 0) ).FirstOrDefault();
+		if ( e.Source is not PlayerController player || SeatOf( player ) is not null ) return false;
+		if ( IsFlipped ) {
+			if ( !CanFlip ) return false;
+			RequestFlip( player.WorldPosition );
+			return true;
+		}
+		var seat = PickSeat( player );
 		return seat is not null && seat.Press( e );
 	}
 
 	public IPressable.Tooltip? GetTooltip( IPressable.Event e ) {
-		if ( e.Source is PlayerController player && SeatOf( player ) is not null ) return null;
+		if ( e.Source is not PlayerController player || SeatOf( player ) is not null ) return null;
 		var name = Definition?.DisplayName ?? "vehicle";
-		return new IPressable.Tooltip( $"Enter {name}", "directions_car", "" );
+		if ( IsFlipped ) return CanFlip ? new IPressable.Tooltip( $"Flip {name}", "sync", "" ) : null;
+		var seat = PickSeat( player );
+		if ( seat is null ) return null;
+		if ( _seats.Count == 1 ) return new IPressable.Tooltip( $"Enter {name}", "directions_car", "" );
+		var action = seat.IsDriver ? $"Drive {name}" : seat.IsGunner ? $"Enter {name} gunner" : $"Ride in {name}";
+		return new IPressable.Tooltip( action, "directions_car", "" );
+	}
+
+	// Host: flips an overturned vehicle back over away from the player (or pitches it off its nose/tail), as Halo's _player_action_result_flip_vehicle does.
+	[Rpc.Host]
+	void RequestFlip( Vector3 playerPosition ) {
+		if ( !CanFlip || _sim is null ) return;
+
+		var forward = _sim.Body.Forward;
+		int approachType;
+		if ( MathF.Abs( forward.z ) > 0.70710677f ) {
+			approachType = (forward.z < 0f ? 1 : 0) + 3;
+		}
+		else {
+			var delta = WorldPosition - playerPosition;
+			var cross = Vector3.Cross( Vector3.Up, delta );
+			var dot = Vector3.Dot( cross, forward );
+			approachType = (dot > 0f ? 1 : 0) + 1;
+		}
+
+		_sim.StartUpending( approachType );
+		IsUpending = true;
+	}
+
+	// Host: ejects every rider when the vehicle lands upside down, as Halo's biped_update does (up.z < 0 && on_ground).
+	void EjectRiders() {
+		foreach ( var seat in _seats ) {
+			if ( !seat.IsValid() || seat.GetOccupant() is not { IsValid: true } rider ) continue;
+			seat.PlaceExits( rider );
+			seat.Eject( rider );
+		}
 	}
 
 	// driving: the host reads each rider's keys off their connection each Halo tick, as Sandbox's control system does for its seats
@@ -224,6 +322,8 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 		LeftTread = _sim.LeftTread;
 		RightTread = _sim.RightTread;
 		Power = _sim.SeatPower0;
+		IsUpending = _sim.Upending;
+		if ( _sim.Body.Up.z < 0f && _sim.Body.OnGround ) EjectRiders();
 		TickGun();
 	}
 

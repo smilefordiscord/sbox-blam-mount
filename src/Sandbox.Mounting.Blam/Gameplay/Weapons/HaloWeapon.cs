@@ -14,7 +14,7 @@ namespace HaloWeapons;
 [Title( "Halo Weapon" ), Icon( "sports_esports" )]
 public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	// The weapon tag, e.g. "weapons/pistol/pistol.weap".
-	[Property] public string WeaponTag { get; set; } = "weapons/pistol/pistol.weap";
+	[Property] public override string WeaponTag { get; set; } = "weapons/pistol/pistol.weap";
 
 	public WeaponTag Tag => HaloDataStore.Game?.Weapon( WeaponTag );
 
@@ -23,14 +23,38 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	[Sync] public int Reserve { get; set; } = -1;
 	[Sync] public float Age { get; set; }
 	[Sync] public float Heat { get; set; }
+	[Sync] public bool Firing { get; set; }
+	[Sync] public bool IsOverheated { get; set; }
 
 	CombatState _state = CombatState.Empty;
 	readonly CombatSim _sim = new() { Data = GameCombatData.Instance };
 	readonly FiringEffectCycle[] _firingEffects = { new(), new() };
 	HaloViewModel _view;
+	ObjectAttachments _heldAttachments, _droppedAttachments;
+	ModelRenderer _heldFor, _droppedFor;
+	GameObject _overheatEffect;
+	bool _overheatFirstPerson;
+	bool _firedThisTick;
+	bool _stateOwned;
+	bool _droppedNeedsReload;
+	float _lastHealth = float.NaN;
 	TimeSince _sinceFired = 100;
 	int _soundedZoom = -1;
 	float _fov, _fovVelocity, _fovAcceleration, _fovTarget, _fovTimer;
+
+	// Halo PC's "primary firing on": true continuously while the primary trigger is actively firing,
+	// without flickering between 12 rps flamethrower shots (2-3 ticks apart).
+	bool IsPrimaryFiring() {
+		if ( _firedThisTick ) return true;
+		var slot = _state.Slot0;
+		if ( !slot.Trigger0.Held || slot.Overheated || slot.Magazine != MagazineState.Idle || _state.ReadyTicks > 0 ) return false;
+		var tag = Tag;
+		var trigger = tag?.Triggers.FirstOrDefault();
+		if ( trigger is null ) return false;
+		if ( trigger.AgeGeneratedPerRound > 0 && slot.Age >= 1 ) return false;
+		if ( tag.Magazine( 0 ) is { RoundsLoadedMaximum: > 0 } && slot.Loaded <= 0 ) return false;
+		return true;
+	}
 
 	// The weapon's A-D function outputs, for its gauges, glows and attachments.
 	public float?[] FunctionOutputs => WeaponFunctions.Outputs( WeaponTag, Tag, new WeaponFunctions.Inputs {
@@ -39,7 +63,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		SinceFired = _sinceFired,
 		Charge = Tag?.Triggers.FirstOrDefault()?.ChargingTime is > 0 and var charging ? _state.Slot0.Trigger0.Charge / charging : 0,
 		Loaded = _state.Slot0.Loaded,
-		PrimaryFiring = _sinceFired < 0.07f,
+		PrimaryFiring = IsPrimaryFiring(),
 		Compass = WeaponFunctions.Compass( this, EyeAngles.Forward ),
 	} );
 
@@ -140,7 +164,6 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		if ( sound is not null ) HaloSounds.PlayLocal( sound, scale: scale );
 	}
 
-	protected override string WeaponPath => WeaponTag;
 	protected override Model HaloModel => HaloResources.LoadModel( Tag?.Model );
 	protected override bool HasTag => Tag is not null;
 	protected override int? MagazineSize => Tag?.Magazine( 0 )?.RoundsLoadedMaximum;
@@ -150,9 +173,9 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 
 	// Pistol-like weapons are held in one hand, launchers on the shoulder.
 	protected override string HoldTypeOfTag() => Tag?.Label switch {
-		"pistol" or "plasma pistol" or "needler" => "Pistol",
-		"rocket launcher" or "plasma cannon" or "fuel rod gun" => "RPG",
-		"shotgun" => "Shotgun",
+		"hp" or "pp" or "ne" or "pistol" or "plasma pistol" or "needler" => "Pistol",
+		"rl" or "pc" or "rocket launcher" or "plasma cannon" or "fuel rod gun" => "RPG",
+		"sg" or "shotgun" => "Shotgun",
 		_ => "Rifle",
 	};
 
@@ -164,21 +187,119 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		EaseZoom();
 	}
 
-	// Applies the weapon's object functions to its third person held and dropped models (needler needles remaining, plasma gauges).
+	// Applies the weapon's object functions and attachments to its third person held and dropped models,
+	// maintains its looping overheat effect while overheated, and ticks dropped weapons on the host.
 	protected override void UpdateWorldModels() {
-		var outputs = !IsProxy && !IsDropped && Owner is not null && !string.IsNullOrEmpty( _state.Slot0.Weapon )
+		if ( IsProxy ) _stateOwned = false;
+		if ( IsDropped && !IsHeld && Networking.IsHost ) TickDropped();
+
+		var owned = !IsProxy && !IsDropped && Owner is not null && !string.IsNullOrEmpty( _state.Slot0.Weapon );
+		var outputs = owned
 			? FunctionOutputs
 			: WeaponFunctions.Outputs( WeaponTag, Tag, new WeaponFunctions.Inputs {
 				Heat = Heat,
 				Age = Age,
 				SinceFired = 100,
 				Loaded = Loaded >= 0 ? Loaded : MagazineSize ?? 0,
+				PrimaryFiring = !IsDropped && Firing,
 			} );
 
-		if ( WorldModel.IsValid() && !IsDropped && WorldModel.GetComponent<ModelRenderer>() is { } held )
+		var held = WorldModel.IsValid() && !IsDropped ? WorldModel.GetComponent<ModelRenderer>() : null;
+		if ( held != _heldFor ) {
+			_heldAttachments?.Destroy();
+			_heldAttachments = held.IsValid() ? ObjectAttachments.Create( WeaponTag, held, firstPerson: false, holder: Owner?.GameObject ) : null;
+			_heldFor = held;
+		}
+		if ( held.IsValid() ) {
+			// The owner in first person uses the view model's own attachments so flames and looping sounds aren't doubled.
+			_heldAttachments?.SetVisible( IsActive && (IsProxy || Owner is null || SeenFromOutside( Owner.Controller, Scene )) );
+			_heldAttachments?.Update( outputs );
 			WeaponFunctions.Apply( held, outputs );
-		if ( DroppedGameObject.IsValid() && IsDropped && DroppedGameObject.GetComponent<ModelRenderer>() is { } dropped )
+		}
+
+		var dropped = DroppedGameObject.IsValid() && IsDropped ? DroppedGameObject.GetComponent<ModelRenderer>() : null;
+		if ( dropped != _droppedFor ) {
+			_droppedAttachments?.Destroy();
+			_droppedAttachments = dropped.IsValid() ? ObjectAttachments.Create( WeaponTag, dropped, firstPerson: false, holder: DroppedGameObject ) : null;
+			_droppedFor = dropped;
+		}
+		if ( dropped.IsValid() ) {
+			_droppedAttachments?.Update( outputs );
 			WeaponFunctions.Apply( dropped, outputs );
+		}
+
+		UpdateOverheatEffect( owned ? _state.Slot0.Overheated : IsOverheated );
+	}
+
+	void UpdateOverheatEffect( bool overheated ) {
+		var tag = Tag?.Overheated;
+		if ( !overheated || !IsActive || IsDropped || Owner is null || string.IsNullOrEmpty( tag ) ) {
+			StopOverheatEffect();
+			return;
+		}
+
+		var firstPerson = !IsProxy && !HaloView.ThirdPerson && _view is { IsValid: true };
+		if ( _overheatEffect.IsValid() && _overheatFirstPerson == firstPerson )
+			return;
+
+		StopOverheatEffect();
+		_overheatFirstPerson = firstPerson;
+
+		if ( firstPerson ) {
+			var anchor = _view.Marker( "steam vent01" ) ?? _view.Marker( "steam vent02" ) ?? _view.Muzzle ?? _view.Root;
+			if ( !anchor.IsValid() ) return;
+			var fx = HaloEffects.SpawnEffect( tag, anchor.WorldPosition, anchor.WorldRotation.Forward, "__fp__loop", anchor, this, own: true );
+			if ( fx is null ) return;
+			HaloEffects.SoundsOn( fx, GameObject );
+			HaloEffects.PlaceLocations( fx, _view.Marker );
+			_view.Carry( fx );
+			_overheatEffect = fx;
+			return;
+		}
+
+		var held = WorldModel.IsValid() ? WorldModel.GetComponent<ModelRenderer>() : null;
+		GameObject HeldMarker( string name ) => held.IsValid() && held.GetAttachmentObject( name ) is { } m && m.IsValid() ? m : null;
+		var worldAnchor = HeldMarker( "steam vent01" ) ?? HeldMarker( "steam vent02" );
+		if ( !worldAnchor.IsValid() ) return;
+		var worldFx = HaloEffects.SpawnEffect( tag, worldAnchor.WorldPosition, worldAnchor.WorldRotation.Forward, "__loop", worldAnchor, this, own: !IsProxy );
+		if ( worldFx is null ) return;
+		HaloEffects.SoundsOn( worldFx, GameObject );
+		HaloEffects.PlaceLocations( worldFx, HeldMarker );
+		_overheatEffect = worldFx;
+	}
+
+	void StopOverheatEffect() {
+		if ( !_overheatEffect.IsValid() ) {
+			_overheatEffect = null;
+			return;
+		}
+		_overheatEffect.Enabled = false;
+		_overheatEffect.Destroy();
+		_overheatEffect = null;
+	}
+
+	protected override void OnDisabled() {
+		StopOverheatEffect();
+		_heldAttachments?.Destroy();
+		_heldAttachments = null;
+		_heldFor = null;
+		_droppedAttachments?.Destroy();
+		_droppedAttachments = null;
+		_droppedFor = null;
+		base.OnDisabled();
+	}
+
+	protected override void DestroyWorldModel() {
+		if ( !_overheatFirstPerson ) StopOverheatEffect();
+		_heldAttachments?.Destroy();
+		_heldAttachments = null;
+		_heldFor = null;
+		base.DestroyWorldModel();
+	}
+
+	protected override void OnDestroy() {
+		HaloWeaponHolsterSystem.Unregister( this );
+		base.OnDestroy();
 	}
 
 	// A gun picked up for the first time comes loaded with the tag's starting rounds.
@@ -188,17 +309,103 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		Reserve = magazine is null ? 0 : Math.Max( 0, magazine.RoundsTotalInitial - magazine.RoundsLoadedMaximum );
 	}
 
-	protected override void Ready() {
+	void InitSlotFromSynced() {
+		var magazine = Tag?.Magazine( 0 );
+		var loaded = Loaded >= 0 ? Loaded : magazine?.RoundsLoadedMaximum ?? 0;
+		var reserve = Reserve >= 0 ? Reserve : magazine is null ? 0 : Math.Max( 0, magazine.RoundsTotalInitial - magazine.RoundsLoadedMaximum );
 		_state = CombatState.Empty;
+		_state.Slot0 = WeaponSlotState.For( WeaponTag, Math.Max( 0, loaded ), Math.Max( 0, reserve ), Age );
+		_state.Slot0.Heat = Heat;
+		_state.Slot0.Overheated = IsOverheated && Heat >= (Tag?.HeatRecoveryThreshold ?? 0);
+		_state.ActiveSlot = _state.DesiredSlot = 0;
+	}
+
+	protected override void Ready() {
+		HaloWeaponHolsterSystem.Unregister( this );
 		_soundedZoom = -1;
-		_fov = _fovVelocity = _fovAcceleration = _fovTimer = 0;
+		_fov = _fovTarget = _fovVelocity = _fovAcceleration = _fovTimer = 0;
+		_lastHealth = Owner?.Health ?? float.NaN;
+
+		if ( IsProxy ) {
+			_stateOwned = false;
+			_state = CombatState.Empty;
+			return;
+		}
+
+		if ( Tag is null ) {
+			if ( !_stateOwned || _state.Slot0.Weapon != WeaponTag ) _state = CombatState.Empty;
+			return;
+		}
+
+		// Preserve holstered weapon state across swaps so backpack reloads, pocket reloads on early re-draw,
+		// and overheat recovery carry over as in Halo CE.
+		if ( !_stateOwned || _state.Slot0.Weapon != WeaponTag )
+			InitSlotFromSynced();
+
+		_stateOwned = true;
+		_state.Buttons = ClearButtons();
+		_sim.ReadyWeapon( ref _state, 0, this );
+		Publish();
 	}
 
 	protected override void PutAway() {
-		if ( !string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
-			_sim.PutAway( ref _state, 0 );
-			Publish();
+		StopOverheatEffect();
+		if ( !IsProxy && _state.ZoomLevel >= 0 ) {
+			if ( Tag?.ZoomOutSound is { } zoomOut ) HaloSounds.PlayLocal( zoomOut );
+			_state.ZoomLevel = -1;
 		}
+		_soundedZoom = -1;
+		_fov = _fovTarget = _fovVelocity = _fovAcceleration = _fovTimer = 0;
+		if ( !IsProxy && !string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
+			// A reload pressed on the same frame as switching while reloading/chambering/recoiling (or a sub-tick R, R) queues the backpack reload before PutAway resets the magazine.
+			if ( (HasPendingButton( HaloButtons.Reload ) && (_state.Slot0.Magazine is MagazineState.Reloading or MagazineState.Chambering || _state.Slot0.WeaponState != 0))
+				|| HasPendingDoublePress( HaloButtons.Reload ) )
+				_state.Slot0.NeedsReload = true;
+			_sim.PutAway( ref _state, 0 );
+			_state.MeleeTicks = 0;
+			_state.MeleeAttackTick = 0;
+			_state.ThrowTick = -1;
+			_state.GrenadeInHand = false;
+			_firedThisTick = false;
+			Publish();
+			// DestroyWorldModel sets IsDropped = true on holster too, so check Inventory/Owner rather than IsDropped.
+			if ( Owner.IsValid() && Inventory.IsValid() )
+				HaloWeaponHolsterSystem.Register( this );
+		}
+		if ( !IsProxy ) Firing = false;
+	}
+
+	protected override bool OnDrop() {
+		HaloWeaponHolsterSystem.Unregister( this );
+
+		var needsReload = false;
+		if ( !IsProxy && !string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
+			if ( (HasPendingButton( HaloButtons.Reload ) && (_state.Slot0.Magazine is MagazineState.Reloading or MagazineState.Chambering || _state.Slot0.WeaponState != 0))
+				|| HasPendingDoublePress( HaloButtons.Reload ) )
+				_state.Slot0.NeedsReload = true;
+			_sim.PutAway( ref _state, 0 );
+			_state.MeleeTicks = 0;
+			_state.MeleeAttackTick = 0;
+			_state.ThrowTick = -1;
+			_state.GrenadeInHand = false;
+			_firedThisTick = false;
+			Publish();
+			needsReload = _state.Slot0.NeedsReload;
+		}
+		if ( !IsProxy ) Firing = false;
+
+		if ( !Networking.IsHost && !IsProxy && needsReload )
+			HostSetDroppedReload();
+
+		var dropped = base.OnDrop();
+		_stateOwned = Networking.IsHost && !string.IsNullOrEmpty( _state.Slot0.Weapon );
+		return dropped;
+	}
+
+	[Rpc.Host]
+	void HostSetDroppedReload() {
+		if ( Rpc.Caller != Network.Owner && !(Rpc.Caller?.IsHost ?? true) ) return;
+		_droppedNeedsReload = true;
 	}
 
 	// first person
@@ -210,6 +417,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	}
 
 	protected override void DestroyViewModel() {
+		if ( _overheatFirstPerson ) StopOverheatEffect();
 		_view?.Destroy();
 		_view = null;
 		base.DestroyViewModel();
@@ -234,16 +442,71 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 
 	protected override void Step() {
 		if ( string.IsNullOrEmpty( _state.Slot0.Weapon ) ) {
-			_state.Slot0 = WeaponSlotState.For( WeaponTag, Math.Max( 0, Loaded ), Math.Max( 0, Reserve ), Age );
-			_state.Slot0.Heat = Heat;
-			_state.ActiveSlot = _state.DesiredSlot = 0;
+			InitSlotFromSynced();
+			_stateOwned = true;
+			_state.Buttons = ClearButtons();
+			_sim.ReadyWeapon( ref _state, 0, this );
 		}
 
+		if ( Owner is { } owner ) {
+			// Taking damage while zoomed descopes immediately, as Halo CE's unit_damage_aftermath does.
+			if ( !float.IsNaN( _lastHealth ) && owner.Health < _lastHealth && _state.ZoomLevel >= 0 )
+				_state.ZoomLevel = -1;
+			_lastHealth = owner.Health;
+		}
+
+		_firedThisTick = false;
 		var grenades = TakeGrenades( ref _state.Frags, ref _state.Plasmas, ref _state.SelectedGrenade );
-		_sim.Tick( ref _state, TakeButtons(), default, this );
+		var buttons = TakeButtons( out var repressed );
+		_state.Buttons &= (ushort)~repressed;
+		_sim.Tick( ref _state, buttons, default, this );
 		_view?.Tick();
 		GiveGrenades( grenades, _state.Frags, _state.Plasmas );
 		Publish();
+	}
+
+	// One Halo tick while carried in the backpack: cools heat, winds down triggers and runs any queued backpack reload silently.
+	// Note: IsDropped is true whenever a weapon is holstered (DestroyWorldModel sets it), so check Inventory/Owner instead.
+	internal void StepHolstered() {
+		if ( IsProxy || IsActive || !Owner.IsValid() || !Inventory.IsValid() || Tag is null || string.IsNullOrEmpty( _state.Slot0.Weapon ) ) return;
+		_sim.TickHolstered( ref _state, 0 );
+		PublishBackground();
+	}
+
+	// Host: dropped weapons keep cooling heat and finish any queued R, R ground reload, as Halo CE's weapon_update does.
+	void TickDropped() {
+		if ( !IsDropped || IsHeld || !Networking.IsHost || Tag is null ) return;
+		var ticks = HaloTick.Advanced;
+		if ( ticks <= 0 ) return;
+
+		var hasPending = _droppedNeedsReload || Heat > 0 || IsOverheated;
+		if ( _state.Slot0.Weapon != WeaponTag ) {
+			if ( !hasPending ) return;
+			InitSlotFromSynced();
+			_stateOwned = true;
+		}
+		if ( _droppedNeedsReload ) {
+			_state.Slot0.NeedsReload = true;
+			_droppedNeedsReload = false;
+		}
+
+		ref var slot = ref _state.Slot0;
+		if ( slot.Heat <= 0 && !slot.Overheated && !slot.NeedsReload && slot.Magazine == MagazineState.Idle && slot.WeaponState == 0 )
+			return;
+
+		for ( var i = 0; i < ticks; i++ )
+			_sim.TickHolstered( ref _state, 0 );
+		PublishBackground();
+	}
+
+	void PublishBackground() {
+		var slot = _state.Slot0;
+		if ( Loaded != slot.Loaded ) Loaded = slot.Loaded;
+		if ( Reserve != slot.Reserve ) Reserve = slot.Reserve;
+		if ( Age != slot.Age ) Age = slot.Age;
+		if ( Heat != slot.Heat ) Heat = slot.Heat;
+		if ( IsOverheated != slot.Overheated ) IsOverheated = slot.Overheated;
+		if ( Networking.IsHost && UsesClips && Clip1 != slot.Loaded ) Clip1 = slot.Loaded;
 	}
 
 	protected override void SendClip( int loaded ) => HostSetClip( loaded );
@@ -259,6 +522,8 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		Reserve = _state.Slot0.Reserve;
 		Age = _state.Slot0.Age;
 		Heat = _state.Slot0.Heat;
+		Firing = IsPrimaryFiring();
+		IsOverheated = _state.Slot0.Overheated;
 	}
 
 	// shots
@@ -282,6 +547,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		var targetId = target?.GameObject.Id ?? Guid.Empty;
 
 		_sinceFired = 0;
+		_firedThisTick = true;
 		Shoot( triggerIndex, shotCount, origin, deflected, inherit, seed, error, targetId, tick );
 		BroadcastShot( triggerIndex, shotCount, origin, deflected, inherit, seed, error, targetId, tick );
 		_view?.Fired( triggerIndex );
@@ -311,17 +577,26 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	}
 
 	// The camera, moved forward to the weapon marker's depth, plus the trigger's first person offset, as Halo fires from the camera.
+	// Triggers flagged "projectiles use weapon origin" (the flamethrower) start at the weapon marker itself instead.
 	Vector3 MuzzleOrigin( TriggerTag trigger, Rotation aim, Vector3 eye ) {
 		var forward = aim.Forward;
 		var origin = eye;
-		if ( HaloView.LocalMuzzle is { } muzzle && !HaloView.ThirdPerson )
-			origin = eye + forward * MathF.Max( 0, Vector3.Dot( muzzle.Position - eye, forward ) );
+		if ( trigger.HasFlag( "projectiles use weapon origin" ) ) {
+			if ( HaloView.LocalMuzzle is { } fpMuzzle && !HaloView.ThirdPerson )
+				origin = fpMuzzle.Position;
+			else if ( WorldModel.IsValid() && WorldModel.GetComponent<ModelRenderer>()?.GetAttachmentObject( "primary trigger" ) is { } worldMuzzle && worldMuzzle.IsValid() )
+				origin = worldMuzzle.WorldPosition;
+		}
+		else {
+			if ( HaloView.LocalMuzzle is { } muzzle && !HaloView.ThirdPerson )
+				origin = eye + forward * MathF.Max( 0, Vector3.Dot( muzzle.Position - eye, forward ) );
 
-		if ( trigger.FirstPersonOffset is { Length: >= 3 } o ) {
-			var left = Vector3.Cross( Vector3.Up, forward );
-			left = left.LengthSquared > 0.0001f ? left.Normal : Vector3.Left;
-			var up = Vector3.Cross( forward, left ).Normal;
-			origin += forward * HaloUnits.ToInches( o[0] ) + left * HaloUnits.ToInches( o[1] ) + up * HaloUnits.ToInches( o[2] );
+			if ( trigger.FirstPersonOffset is { Length: >= 3 } o ) {
+				var left = Vector3.Cross( Vector3.Up, forward );
+				left = left.LengthSquared > 0.0001f ? left.Normal : Vector3.Left;
+				var up = Vector3.Cross( forward, left ).Normal;
+				origin += forward * HaloUnits.ToInches( o[0] ) + left * HaloUnits.ToInches( o[1] ) + up * HaloUnits.ToInches( o[2] );
+			}
 		}
 
 		// Never from inside a wall.
@@ -337,7 +612,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 	void PlayFiringEffect( string effect, Vector3 origin, Vector3 forward, Vector3 velocity ) {
 		if ( effect is null ) return;
 		var own = !IsProxy;
-		if ( own && !HaloView.ThirdPerson && _view?.Marker( "primary trigger" ) is { } muzzle
+		if ( own && !HaloView.ThirdPerson && _view?.Muzzle is { } muzzle
 			&& PlayOnMarker( effect, muzzle, forward, velocity, "__fp", _view.Marker, own ) is { } fp ) {
 			_view.Carry( fp );
 			return;
@@ -360,6 +635,10 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 
 	void PlayWeaponEffect( string effect ) {
 		if ( effect is null ) return;
+		if ( effect.EndsWith( ".snd!", StringComparison.OrdinalIgnoreCase ) ) {
+			HaloSounds.Play( effect, EyePosition, source: this, own: !IsProxy );
+			return;
+		}
 		HaloEffects.Play( effect, EyePosition, EyeAngles.Forward, source: this, own: !IsProxy );
 	}
 
@@ -368,7 +647,7 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 
 	void ICombatEvents.Overheated( bool superRecoil ) {
 		_view?.Overheated( superRecoil );
-		PlayWeaponEffect( Tag?.Overheated );
+		UpdateOverheatEffect( true );
 	}
 
 	void ICombatEvents.ReloadStarted( int slot, bool inHand, bool empty, bool firstShell ) {
@@ -495,4 +774,46 @@ public sealed partial class HaloWeapon : HaloSandboxWeapon, ICombatEvents {
 		DrawPlainCrosshair( painter, center, _state.Slot0.Trigger0.Error );
 	}
 
+}
+
+// Ticks holstered local Halo CE weapons at Halo's 30 Hz even while Sandbox disables their GameObjects,
+// so backpack reloads (including shotgun shell-by-shell reloads) and overheat cooling run in the background.
+public sealed class HaloWeaponHolsterSystem : GameObjectSystem<HaloWeaponHolsterSystem> {
+	readonly List<HaloWeapon> _weapons = new();
+
+	public HaloWeaponHolsterSystem( Scene scene ) : base( scene ) {
+		// Runs after HaloTickSystem (-10000) advances HaloTick.Advanced for this frame.
+		Listen( Stage.StartUpdate, 10, Tick, "Halo.Weapon.Holstered" );
+	}
+
+	public static void Register( HaloWeapon weapon ) {
+		if ( !weapon.IsValid() || weapon.Scene is null || Get( weapon.Scene ) is not { } system ) return;
+		if ( !system._weapons.Contains( weapon ) ) system._weapons.Add( weapon );
+	}
+
+	public static void Unregister( HaloWeapon weapon ) {
+		if ( weapon is null || weapon.Scene is null || Get( weapon.Scene ) is not { } system ) return;
+		system._weapons.Remove( weapon );
+	}
+
+	void Tick() {
+		var ticks = HaloTick.Advanced;
+		if ( ticks <= 0 || _weapons.Count == 0 ) return;
+
+		for ( var i = _weapons.Count - 1; i >= 0; i-- ) {
+			var weapon = _weapons[i];
+			// IsDropped is true while holstered too (set by DestroyWorldModel), so keep ticking while still carried in an inventory.
+			if ( !weapon.IsValid() || weapon.IsProxy || weapon.IsActive || !weapon.Owner.IsValid() || !weapon.Inventory.IsValid() ) {
+				_weapons.RemoveAt( i );
+				continue;
+			}
+			for ( var t = 0; t < ticks; t++ )
+				weapon.StepHolstered();
+		}
+	}
+
+	public override void Dispose() {
+		_weapons.Clear();
+		base.Dispose();
+	}
 }

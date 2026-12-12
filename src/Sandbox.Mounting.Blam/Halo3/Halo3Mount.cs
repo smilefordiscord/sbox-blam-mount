@@ -1,4 +1,7 @@
 using Blam.Halo3;
+using Blam.Halo3.TagData;
+using Blam.Halo3.Tags;
+using HaloWeapons;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
@@ -10,6 +13,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 	protected override string GameFolder => "halo3";
 
 	readonly CacheFiles<CacheFile> _caches;
+	internal Halo3CombatData Combat { get; private set; }
 
 	public Halo3Mount() => _caches = new( this );
 
@@ -29,8 +33,12 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		var registered = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		Halo3Surfaces.Clear();
 		var models = new Halo3Models();
+		var playerModels = new PlayerModels();
+		var firstPerson = new FirstPersonViews();
+		var sandboxWeapons = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		var animationData = new Halo3AnimationData();
 		var tagData = new TagDataResources();
+		Combat = new();
 		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Order() )
 		{
 			try
@@ -41,14 +49,23 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 
 				Halo3Textures.Register( context, cache, registered );
 				models.Find( cache );
+				playerModels.Find( cache );
 				animationData.Collect( cache );
 				tagData.Collect( cache );
 				Halo3Sounds.Register( context, cache, registered );
 				Halo3Surfaces.Register( context, cache, registered );
 				Halo3Effects.Register( context, cache, registered ); // h3-effects
+				ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
+				DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
 				context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath ) );
 				// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
 				context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
+				if ( cache.Type == CacheType.Multiplayer )
+				{
+					firstPerson.Collect( cache );
+					RegisterSandboxWeapons( context, cache, sandboxWeapons );
+					Combat.Collect( cache );
+				}
 			}
 			catch ( Exception e )
 			{
@@ -57,11 +74,34 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		}
 
 		models.Register( context );
+		playerModels.Register( context, Ident );
+		firstPerson.Register( context );
 		animationData.Register( context );
 		tagData.Register( context );
+		SandboxEquipment.RegisterHalo3( context );
 		ShowInSpawnMenus( models.Paths );
 		IsMounted = true;
 		return Task.CompletedTask;
+	}
+
+	// Use the same multiplayer maps as game.json. The prefab preview comes from the weapon's own hlmt.
+	static void RegisterSandboxWeapons( MountContext context, CacheFile cache, HashSet<string> registered )
+	{
+		foreach ( var entry in SandboxWeapons.Halo3 )
+		{
+			if ( registered.Contains( entry.Tag ) )
+				continue;
+
+			var tag = cache.FindTag( SandboxWeapons.CachePath( entry.Tag ), "weap" );
+			if ( tag is null || !TagExport.CanExport( tag ) || new ObjectTag( tag ).Model is not { Address: not 0, Path.Length: > 0 } model
+				|| new ModelTag( model ).RenderModel is not { } renderModel
+				|| cache.Resources.Get( renderModel.Data.U32( RenderGeometry.RenderModelOffset + 0x7C ) ) is null )
+				continue;
+
+			var icon = WeaponGlyph.Find( tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph ) : null;
+			SandboxWeapons.Register<Halo3Weapon>( context, entry, ModelPath( model.Path ), icon );
+			registered.Add( entry.Tag );
+		}
 	}
 
 	// The resource path of an object model (an hlmt's path).
@@ -80,6 +120,11 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 
 	protected override void ShutdownGame()
 	{
+		Combat = null;
+		FirstPersonViews.Clear();
+		ExplosiveBarrelCatalog.Clear( Ident );
+		DestructiblePropCatalog.Clear( Ident );
+		DeviceCatalog.Clear( Ident );
 		Halo3Sounds.Shutdown();
 		Halo3Materials.Clear();
 		Halo3Effects.Shutdown(); // h3-effects

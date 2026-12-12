@@ -245,7 +245,7 @@ static class GbxModelBuilder
 					var collisionModel = collisionTag is not null ? new CollisionModelTag( cache, collisionTag ) : null;
 					var ragdoll = character ? RagdollPlan.Build( cache, model, collisionModel, scale * 0.0254f ) : null;
 					if ( collisionModel is not null || ragdoll is not null )
-						preparedCollision = ModelCollision.Prepare( model, collisionModel, bones, pose, scale, ragdoll );
+						preparedCollision = ModelCollision.Prepare( model, collisionModel, bones, pose, scale, ragdoll, allowMeshFallback: !(skinned && skeleton?.Animations.Count > 0) );
 				}
 				catch ( Exception e )
 				{
@@ -322,8 +322,9 @@ static class GbxModelBuilder
 		if ( prepared.CollisionIndices.Count > 0 )
 			builder.AddTraceMesh( prepared.CollisionVertices, prepared.CollisionIndices );
 
+		List<Material> flagMaterials = null;
 		if ( prepared.Flags is { Count: > 0 } )
-			FlagCloth.AddPrepared( host, prepared.Name, prepared.Cache, prepared.Flags, builder );
+			FlagCloth.AddPrepared( host, prepared.Name, prepared.Cache, prepared.Flags, builder, flagMaterials = new() );
 
 		if ( prepared.Skeleton is not null )
 			GbxSkeleton.Apply( builder, prepared.Skeleton );
@@ -334,7 +335,12 @@ static class GbxModelBuilder
 		if ( prepared.Collision is not null )
 			ModelCollision.Apply( builder, prepared.Collision );
 
-		var built = builder.Create();
+		var held = new List<Material>( materials.Values );
+		if ( prepassMaterial is not null )
+			held.Add( prepassMaterial );
+		if ( flagMaterials is not null )
+			held.AddRange( flagMaterials );
+		var built = builder.Create().HoldMaterials( held );
 
 		// Which object it belongs to, for lighting it where a game puts it (see MovingObjectLights),
 		// and for picking its level of detail (see ModelDetailLevels).
@@ -394,7 +400,7 @@ static class GbxModelBuilder
 		if ( bones is not null )
 			GbxSkeleton.AddBones( builder, bones, model.Nodes.Select( n => n.ParentIndex ).ToArray(), pose, [] );
 
-		return ModelCollision.Add( builder, model, collision, bones, pose, scale, regionPermutations: regionPermutations ) > 0 ? builder.Create() : null;
+		return ModelCollision.Add( builder, model, collision, bones, pose, scale, regionPermutations: regionPermutations, allowMeshFallback: bones is null ) > 0 ? builder.Create() : null;
 	}
 
 	/// <summary>Every LOD a model can have, as a mask of one bit per LOD.</summary>
@@ -417,7 +423,7 @@ static class GbxModelBuilder
 		body.AddAttachments( builder );
 		body.AddHitboxes( builder );
 		body.AddPhysics( builder );
-		return builder.Create();
+		return builder.Create().HoldMaterials( meshes.Materials );
 	}
 
 	public const int AllLods = 0xFF;
@@ -536,6 +542,9 @@ static class GbxModelBuilder
 
 		/// <summary>The number of meshes added.</summary>
 		public int Count => _batches.Count;
+
+		/// <summary>The managed materials made for the meshes, to pin to the built model.</summary>
+		public IEnumerable<Material> Materials => _prepassMaterial is null ? _materials.Values : _materials.Values.Append( _prepassMaterial );
 
 		/// <summary>The skinned vertices of every mesh added at the level drawn at normal sizes.</summary>
 		public List<HaloSkinnedVertex> SkinnedVertices { get; } = new();

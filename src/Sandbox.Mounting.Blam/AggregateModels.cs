@@ -55,6 +55,6 @@ static class AggregateModels
 			vertex += fragments[i].Vertices.Length;
 			index += fragments[i].Indices.Length;
 		}
-		return (Model.Builder.WithName( name ).AddMesh( mesh ).Create(), infos);
+		return (Model.Builder.WithName( name ).AddMesh( mesh ).Create().HoldMaterial( material ), infos);
 	}
 }

@@ -10,20 +10,26 @@ namespace Halo2.Combat;
 // Its tag's lights are added at their markers, as the mount's prefab has only their lens flares and light volumes.
 // Parts an object function scales are tagged halo_function_<function>; Update shows them while it's on.
 // It also scales their lens flares by it.
+// When a soundParent is given, looping sound attachments live under it rather than under the renderer, so hiding
+// the view model while zoomed never stops and restarts them.
 public sealed class ObjectAttachments {
 	readonly List<GameObject> _sites = new();
 	readonly List<(GameObject Part, string Function)> _scaled = new();
+	GameObject _anchor;
+	GameObject _soundsRoot;
 	bool _visible = true;
+	bool _audible = true;
 	ObjectFunctions _functions;
 
 	const string FunctionTagPrefix = "halo_function_";
 
 	// An object tag's attachments on a renderer of its model, or null if it has none.
 	// firstPerson picks the first person view, where the mount made one.
-	public static ObjectAttachments Create( string objectTag, ModelRenderer renderer, bool firstPerson ) {
+	// soundParent keeps looping sound attachments on an object that stays active while the renderer hides (first person zoom).
+	public static ObjectAttachments Create( string objectTag, ModelRenderer renderer, bool firstPerson, GameObject soundParent = null ) {
 		if ( string.IsNullOrEmpty( objectTag ) || !renderer.IsValid() ) return null;
 		renderer.CreateAttachments = true;
-		var attachments = new ObjectAttachments();
+		var attachments = new ObjectAttachments { _anchor = renderer.GameObject };
 
 		var stem = Combat.HaloEffects.WithoutExtension( objectTag );
 		var prefab = (firstPerson ? Combat.HaloEffects.Prefab( $"{stem}__attachments_fp" ) : null) ?? Combat.HaloEffects.Prefab( $"{stem}__attachments" );
@@ -35,6 +41,8 @@ public sealed class ObjectAttachments {
 			root.SetParent( renderer.GameObject, true );
 			attachments._sites.Add( root );
 			attachments.CollectScaled( root );
+			if ( soundParent.IsValid() && soundParent != renderer.GameObject )
+				attachments.DetachSounds( root, soundParent, renderer.WorldTransform );
 			foreach ( var site in root.Children.ToList() ) {
 				if ( site.Tags.Has( "halo_effect" ) ) continue;
 				var marker = renderer.GetAttachmentObject( site.Name );
@@ -47,13 +55,35 @@ public sealed class ObjectAttachments {
 		}
 
 		attachments.AddLights( objectTag, name => string.IsNullOrEmpty( name ) ? renderer.GameObject : renderer.GetAttachmentObject( name ), firstPerson );
-		if ( attachments._sites.Count == 0 ) return null;
+		if ( attachments._sites.Count == 0 && !attachments._soundsRoot.IsValid() ) return null;
 
 		// Objects made during fixed update would otherwise ease in from where the prefab had them.
 		foreach ( var site in attachments._sites )
 			site.Transform.ClearInterpolation();
+		if ( attachments._soundsRoot.IsValid() )
+			attachments._soundsRoot.Transform.ClearInterpolation();
 		return attachments;
 	}
+
+	// Moves looping sound attachments onto soundParent so hiding the view model while zoomed never cuts them off.
+	void DetachSounds( GameObject root, GameObject soundParent, Transform at ) {
+		foreach ( var part in root.GetAllObjects( false ).Where( IsSoundPart ).ToList() ) {
+			if ( !_soundsRoot.IsValid() ) {
+				_soundsRoot = new GameObject( soundParent, true, "halo 2 attachment sounds" );
+				_soundsRoot.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+				_soundsRoot.NetworkMode = NetworkMode.Never;
+				_soundsRoot.Tags.Add( LocalObjects.Tag );
+				_soundsRoot.WorldPosition = at.Position;
+				_soundsRoot.WorldRotation = at.Rotation;
+				_soundsRoot.WorldScale = 1;
+			}
+			part.SetParent( _soundsRoot, false );
+			part.LocalTransform = global::Transform.Zero;
+		}
+	}
+
+	static bool IsSoundPart( GameObject go ) =>
+		go.Tags.Has( "halo_effect", false ) && go.GetComponentInChildren<SoundPointComponent>( true ) is not null;
 
 	// A spawned prefab that is an object with its attachments already at its markers, like a projectile's.
 	// lights adds the tag's lights, which a prefab taken over from another object already has.
@@ -93,27 +123,43 @@ public sealed class ObjectAttachments {
 	// Without functions a part keeps how it was made: on unless the mount marked it off at rest.
 	public void Update( ObjectFunctions functions ) {
 		_functions = functions;
-		if ( functions is null || !_visible ) return;
+		if ( _soundsRoot.IsValid() && _anchor.IsValid() ) {
+			_soundsRoot.WorldPosition = _anchor.WorldPosition;
+			_soundsRoot.WorldRotation = _anchor.WorldRotation;
+		}
+		if ( functions is null ) return;
 		foreach ( var (part, function) in _scaled ) {
 			if ( !part.IsValid() ) continue;
 			var (value, on) = functions.Get( function );
 			part.Enabled = on;
-			foreach ( var flare in part.GetComponents<ModelRenderer>() )
-				flare.Attributes.Set( "HaloFunctionScale", value );
+			if ( _visible ) {
+				foreach ( var flare in part.GetComponents<ModelRenderer>() )
+					flare.Attributes.Set( "HaloFunctionScale", value );
+			}
 		}
 	}
 
 	// Hides them all, as for a third person weapon seen from first person.
-	public void SetVisible( bool visible ) {
-		if ( visible == _visible ) return;
-		_visible = visible;
-		foreach ( var site in _sites )
-			if ( site.IsValid() ) site.Enabled = visible;
+	// audible lets a zoomed first person weapon hide its visuals while keeping its looping sounds playing.
+	public void SetVisible( bool visible, bool? audible = null ) {
+		var hear = audible ?? visible;
+		if ( visible != _visible ) {
+			_visible = visible;
+			foreach ( var site in _sites )
+				if ( site.IsValid() ) site.Enabled = visible;
+		}
+		if ( hear != _audible ) {
+			_audible = hear;
+			if ( _soundsRoot.IsValid() ) _soundsRoot.Enabled = hear;
+		}
 	}
 
 	// The lights go at the end of the frame, after their object may be gone, so they stop reading its functions now.
 	public void Destroy() {
 		_functions = null;
+		_anchor = null;
+		if ( _soundsRoot.IsValid() ) _soundsRoot.Destroy();
+		_soundsRoot = null;
 		foreach ( var site in _sites )
 			if ( site.IsValid() ) site.Destroy();
 		_sites.Clear();

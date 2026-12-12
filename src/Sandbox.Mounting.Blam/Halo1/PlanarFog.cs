@@ -353,7 +353,7 @@ static class PlanarFog
 		mesh.CreateIndexBuffer( 3, new List<int> { 0, 1, 2 } );
 		mesh.Bounds = volume.ClusterBounds;
 
-		return Model.Builder.WithName( name ).AddMesh( mesh ).Create();
+		return Model.Builder.WithName( name ).AddMesh( mesh ).Create().HoldMaterial( material );
 	}
 
 	/// <summary>

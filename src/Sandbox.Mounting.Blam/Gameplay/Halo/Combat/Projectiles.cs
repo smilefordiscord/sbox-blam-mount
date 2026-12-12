@@ -234,6 +234,20 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 			var hitUnit = UnitTrace.Ray( Scene, start, direction, length, ignore, out var unitHit, out var world ) && unitHit.Hit.Distance > 0;
 			var hitWorld = !hitUnit && world.Hit && !world.StartedSolid;
 
+			// Halo's fat projectile test: when the center ray misses and the projectile has a collision radius
+			// (the flamethrower's 0.5 wu flame), test two side rays against units only so it widens against targets without snagging walls.
+			if ( !hitUnit && !hitWorld && tag.CollisionRadius > 1e-4f ) {
+				var side = Vector3.Cross( Vector3.Up, direction );
+				side = side.LengthSquared > 1e-6f ? side.Normal : Vector3.Left;
+				var offset = side * HaloUnits.ToInches( tag.CollisionRadius );
+				var hitLeft = UnitTrace.Ray( Scene, start + offset, direction, length, ignore, out var leftHit, out _ ) && leftHit.Hit.Distance > 0;
+				var hitRight = UnitTrace.Ray( Scene, start - offset, direction, length, ignore, out var rightHit, out _ ) && rightHit.Hit.Distance > 0;
+				if ( hitLeft || hitRight ) {
+					hitUnit = true;
+					unitHit = hitLeft && (!hitRight || leftHit.Hit.Distance <= rightHit.Hit.Distance) ? leftHit : rightHit;
+				}
+			}
+
 			var travelled = hitUnit ? unitHit.Hit.Distance : hitWorld ? world.Distance : length;
 			if ( !flybyPlayed ) flybyPlayed = Flyby( p, start, direction * travelled );
 
@@ -372,13 +386,16 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		p.HitMaterial = material;
 
 		// Every machine plays the response's effect for a fast enough hit, whatever the response.
-		// A detonation adds the projectile's own effect.
+		// A detonation adds the projectile's own effect. On attach (flamethrower burning), it rides the struck unit.
+		GameObject impactEffect = null;
 		if ( effect is not null && impactVelocity > MinimumImpactEffectVelocity && !p.Launch.Hidden )
-			HaloEffects.Play( effect, hit.Hit.Position, hit.Hit.Normal, velocity: p.Velocity );
+			impactEffect = HaloEffects.PlayObject( effect, hit.Hit.Position, hit.Hit.Normal, velocity: p.Velocity );
 
 		switch ( response ) {
 			case "attach":
 				Attach( p, hit );
+				if ( impactEffect.IsValid() && p.AttachedTo is not null && !p.Dead )
+					p.Carry( impactEffect );
 				break;
 			case "detonate":
 				p.Velocity = Vector3.Zero;
@@ -407,7 +424,10 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 	void DamageObject( Projectile p, SceneTraceResult tr, Vector3 direction ) {
 		var tag = p.Tag;
 		if ( !p.Authoritative || tag.ImpactDamage is null || !tr.GameObject.IsValid() ) return;
-		if ( tr.GameObject.GetComponentInParent<Component.IDamageable>() is null && tr.GameObject.GetComponentInParent<Rigidbody>() is null ) return;
+		if ( tr.GameObject.GetComponentInParent<Component.IDamageable>() is null
+			&& tr.GameObject.GetComponentInParent<Rigidbody>() is null
+			&& HaloWeapons.HaloBreakables.FindOrAttach( tr.GameObject ) is null
+			&& HaloWeapons.HaloDestructibleProps.FindOrAttach( tr.GameObject ) is null ) return;
 
 		var speed = HaloUnits.ToWorldUnits( p.Velocity.Length ) / HaloUnits.TicksPerSecond;
 		var vi = tag.InitialVelocity;
@@ -744,12 +764,19 @@ public sealed partial class ProjectileSimulation : GameObjectSystem<ProjectileSi
 		return effect?.Parts.Any( x => x.IsDamage ) ?? false;
 	}
 
-	// Removes local copies near a point when the host's detonation arrives first.
+	// Removes the nearest local copy near a point when the host's detonation arrives first.
 	public void ClearNear( Vector3 position, float radius, Guid owner ) {
+		Projectile nearest = null;
+		var best = radius * radius;
 		foreach ( var p in _projectiles ) {
-			if ( !p.Authoritative && p.Launch.Owner == owner && p.Tag.Effect is not null && p.Position.Distance( position ) < radius )
-				p.Dead = true;
+			if ( p.Dead || p.Authoritative || p.Launch.Owner != owner || p.Tag.Effect is null ) continue;
+			var d = p.Position.DistanceSquared( position );
+			if ( d < best ) {
+				best = d;
+				nearest = p;
+			}
 		}
+		if ( nearest is not null ) nearest.Dead = true;
 	}
 }
 

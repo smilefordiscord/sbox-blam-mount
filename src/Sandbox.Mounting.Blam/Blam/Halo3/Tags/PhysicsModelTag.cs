@@ -37,6 +37,14 @@ public enum PhysicsPhantomShapeKind
 public sealed record PhysicsPhantom( int Index, int Node, PhysicsPhantomShapeKind Kind, int PhantomType, Vector3 Center, Quaternion Rotation, Vector3 HalfExtents,
 	float Radius, Vector3 Bottom, Vector3 Top, IReadOnlyList<Vector3> Points );
 
+// A solid Havok shape of a rigid body in its node's space (world units), with its global material name (empty for none).
+// Sphere: Center and Radius; Pill: Bottom, Top and Radius; Box: Center, Rotation, HalfExtents and Radius (Havok convex shell); Hull: Points and Radius.
+public sealed record PhysicsSolidShape( PhysicsPhantomShapeKind Kind, string Material, Vector3 Center, Quaternion Rotation, Vector3 HalfExtents,
+	float Radius, Vector3 Bottom, Vector3 Top, IReadOnlyList<Vector3> Points );
+
+// One rigid body of a physics model with all solid shapes it carries (phantoms omitted).
+public sealed record PhysicsBodyShapes( PhysicsRigidBody Body, IReadOnlyList<PhysicsSolidShape> Shapes );
+
 // A physics model (phmo): the object's mass (+0x4), its rigid bodies (+0x58, 0xC0 each), and its phantoms (+0x18C, 0x58 each) with their types (+0x34).
 // A phantom holds one sphere, pill, box or polyhedron, whose material names its phantom type.
 // Polyhedra keep their vertices four at a time (x, y and z rows) in the four vectors block, one polyhedron after another; lists keep their children in the list shapes block the same way.
@@ -156,6 +164,117 @@ public sealed class PhysicsModelTag
 			}
 		}
 		return phantoms;
+	}
+
+	// Decodes the solid shapes (spheres, pills, boxes, polyhedra) of every rigid body, skipping phantoms.
+	public IReadOnlyList<PhysicsBodyShapes> ReadBodyShapes()
+	{
+		var data = Tag.Data;
+		var rawBodies = data.Block( 0x58, 0xC0 );
+		if ( rawBodies.Count == 0 )
+			return [];
+
+		var materials = data.Block( 0x64, 0xC );
+		string MaterialOf( TagView shape )
+		{
+			var m = shape.I16( 0x4 );
+			if ( m < 0 || m >= materials.Count )
+				return "";
+			var global = materials[m].StringId( 0x4 );
+			return !string.IsNullOrEmpty( global ) ? global : materials[m].StringId( 0x0 ) ?? "";
+		}
+
+		bool IsPhantomMaterial( TagView shape )
+		{
+			var m = shape.I16( 0x4 );
+			return m >= 0 && m < materials.Count && materials[m].I16( 0x8 ) >= 0;
+		}
+
+		var lists = data.Block( 0xDC, 0x60 );
+		var listStarts = Starts( lists, 0x38 );
+		var listShapes = data.Block( 0xE8, 0x20 );
+		var mopps = data.Block( 0xF4, 0x40 );
+		var polys = data.Block( 0xAC, 0xA0 );
+		var fourStarts = Starts( polys, 0x78 );
+		var fourVectors = data.Block( 0xB8, 0x30 );
+
+		void Walk( ShapeType type, int index, List<PhysicsSolidShape> shapes, int depth )
+		{
+			if ( index < 0 || depth > 8 )
+				return;
+
+			switch ( type )
+			{
+				case ShapeType.Phantom:
+					return;
+
+				case ShapeType.List when index < lists.Count:
+					var count = lists[index].I32( 0x38 );
+					for ( var i = 0; i < count && listStarts[index] + i < listShapes.Count; i++ )
+						Walk( (ShapeType)listShapes[listStarts[index] + i].I16( 0 ), listShapes[listStarts[index] + i].I16( 2 ), shapes, depth + 1 );
+					return;
+
+				case ShapeType.Mopp when index < mopps.Count:
+					Walk( (ShapeType)mopps[index].I16( 0x28 ), mopps[index].I16( 0x2A ), shapes, depth + 1 );
+					return;
+
+				case ShapeType.Sphere when data.Element( 0x70, 0xA0, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
+				{
+					var r = s.F32( 0x40 );
+					if ( r > 0 )
+						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Sphere, MaterialOf( s ), s.Vec3( 0x90 ), Quaternion.Identity, default, r, default, default, [] ) );
+					return;
+				}
+
+				case ShapeType.Pill when data.Element( 0x88, 0x70, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
+				{
+					var r = s.F32( 0x40 );
+					if ( r > 0 )
+						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Pill, MaterialOf( s ), default, Quaternion.Identity, default, r, s.Vec3( 0x50 ), s.Vec3( 0x60 ), [] ) );
+					return;
+				}
+
+				case ShapeType.Box when data.Element( 0x94, 0xE0, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
+				{
+					var half = s.Vec3( 0x50 );
+					var shell = System.Math.Max( s.F32( 0x40 ), 0 );
+					if ( half.X + shell > 0 && half.Y + shell > 0 && half.Z + shell > 0 )
+					{
+						var (i, j, k) = (s.Vec3( 0xA0 ), s.Vec3( 0xB0 ), s.Vec3( 0xC0 ));
+						var basis = new System.Numerics.Matrix4x4( i.X, i.Y, i.Z, 0, j.X, j.Y, j.Z, 0, k.X, k.Y, k.Z, 0, 0, 0, 0, 1 );
+						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Box, MaterialOf( s ), s.Vec3( 0xD0 ),
+							Quaternion.Normalize( Quaternion.CreateFromRotationMatrix( basis ) ), half, shell, default, default, [] ) );
+					}
+					return;
+				}
+
+				case ShapeType.Polyhedron when index < polys.Count && !IsPhantomMaterial( polys[index] ):
+				{
+					var s = polys[index];
+					var points = new List<Vector3>();
+					var vertices = System.Math.Min( s.I32( 0x80 ), s.I32( 0x78 ) * 4 );
+					for ( var v = 0; v < vertices && fourStarts[index] + v / 4 < fourVectors.Count; v++ )
+					{
+						var group = fourVectors[fourStarts[index] + v / 4];
+						points.Add( new Vector3( group.F32( v % 4 * 4 ), group.F32( 0x10 + v % 4 * 4 ), group.F32( 0x20 + v % 4 * 4 ) ) );
+					}
+					if ( points.Count >= 4 )
+						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Hull, MaterialOf( s ), default, Quaternion.Identity, default, System.Math.Max( s.F32( 0x40 ), 0 ), default, default, points ) );
+					return;
+				}
+			}
+		}
+
+		var result = new List<PhysicsBodyShapes>( rawBodies.Count );
+		for ( var i = 0; i < rawBodies.Count && i < RigidBodies.Count; i++ )
+		{
+			var raw = rawBodies[i];
+			var shapes = new List<PhysicsSolidShape>();
+			Walk( (ShapeType)raw.I16( 0x58 ), raw.I16( 0x5A ), shapes, 0 );
+			if ( shapes.Count > 0 )
+				result.Add( new PhysicsBodyShapes( RigidBodies[i], shapes ) );
+		}
+		return result;
 	}
 
 	// Where each element's run starts in a shared block, given the field holding its length.

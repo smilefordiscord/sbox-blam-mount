@@ -15,7 +15,10 @@ static class Halo3ObjectAnimations
 		{
 			try
 			{
-				choice = Pick( model, objectTag, hlmt ) ?? DevicePose( model, devicePosition );
+				var initialDevicePos = devicePosition >= 0 ? devicePosition : objectTag.Type is ObjectType.Machine or ObjectType.Control ? 0f : -1f;
+				choice = objectTag.Type == ObjectType.Control
+					? DevicePose( model, initialDevicePos ) ?? Pick( model, objectTag, hlmt )
+					: Pick( model, objectTag, hlmt ) ?? DevicePose( model, initialDevicePos );
 			}
 			catch ( Exception )
 			{
@@ -23,7 +26,8 @@ static class Halo3ObjectAnimations
 			}
 		}
 
-		var unit = objectTag is not null && model.AnimationCount > 0 && (scripted || objectTag.Type is ObjectType.Biped or ObjectType.Vehicle or ObjectType.Giant);
+		var unit = (objectTag is not null && model.AnimationCount > 0 && (scripted || objectTag.Type is ObjectType.Biped or ObjectType.Vehicle or ObjectType.Giant or ObjectType.Machine or ObjectType.Control))
+			|| (objectTag?.Type == ObjectType.Crate && model.Physics?.Parts.Count > 1);
 		if ( choice is null && !unit )
 		{
 			var renderer = go.AddComponent<ModelRenderer>();
@@ -44,19 +48,24 @@ static class Halo3ObjectAnimations
 		return skinned;
 	}
 
-	// A door or platform held at its starting position (0 or 1 in every scenario; in between rounds to the nearer end) by its position animation's still first or last frame.
+	// A door, platform or control held at its starting position (0 or 1 in every scenario; in between rounds to the nearer end) by its position animation's still first or last frame at PlaybackRate = 0 so MovingGeometry does not claim owned playback and HaloDevices can switch to device:position and scrub Sequence.Time.
 	static ObjectAnimationChoice? DevicePose( Model model, float position )
 	{
 		if ( position < 0 )
 			return null;
 
-		var name = position >= 0.5f ? Halo3ModelAnimations.DeviceOpen : Halo3ModelAnimations.DeviceClosed;
+		var preferred = position >= 0.5f ? Halo3ModelAnimations.DeviceOpen : Halo3ModelAnimations.DeviceClosed;
+		var hasPosition = false;
 		for ( var i = 0; i < model.AnimationCount; i++ )
 		{
-			if ( model.GetAnimationName( i ) == name )
-				return new ObjectAnimationChoice( name, true, 1, false );
+			var anim = model.GetAnimationName( i );
+			if ( anim == preferred )
+				return new ObjectAnimationChoice( preferred, false, 0, false );
+			if ( anim == Halo3ModelAnimations.DevicePosition )
+				hasPosition = true;
 		}
-		return null;
+
+		return hasPosition ? new ObjectAnimationChoice( Halo3ModelAnimations.DevicePosition, false, 0, false ) : null;
 	}
 
 	static ObjectAnimationChoice? Pick( Model model, ObjectTag objectTag, ObjectModel hlmt )

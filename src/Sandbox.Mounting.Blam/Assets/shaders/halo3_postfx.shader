@@ -89,6 +89,7 @@ PS
 	float g_flHasDistortion < Attribute( "Halo3HasDistortion" ); Default( 0.0 ); >;
 	// The longest blur around each 16x16 tile (pass 13), for the motion blur's gather.
 	Texture2D g_tTiles < Attribute( "Halo3PostTiles" ); SrgbRead( false ); >;
+	Texture2D g_tFrameDepth < Attribute( "Halo3PostDepth" ); SrgbRead( false ); >;
 	// The LDR value after motion blur (pass 10), for the bright pass and the composite.
 	Texture2D g_tLdr < Attribute( "Halo3PostLdr" ); SrgbRead( false ); >;
 	Texture2D g_tWeights < Attribute( "Halo3PostWeights" ); SrgbRead( false ); >;
@@ -300,7 +301,7 @@ PS
 
 	float4 MotionTile( float2 tilePixel )
 	{
-		return HaloMotionTile( tilePixel, g_tParams.Load( int3( 4, 0, 0 ) ), g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), g_sPoint );
+		return HaloMotionTile( g_tFrameDepth, tilePixel, g_tParams.Load( int3( 4, 0, 0 ) ), g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), g_sPoint );
 	}
 
 	float4 MotionNeighbours( float2 tilePixel )
@@ -316,7 +317,7 @@ PS
 		float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
 		if ( !HaloMotionBlurOn( motion ) )
 			return float4( c, 1 );
-		return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, uv, pixel, c, motion, g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), true ), 1 );
+		return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, g_tFrameDepth, uv, pixel, c, motion, g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), true ), 1 );
 	}
 
 	float4 MainPs( PixelInput i ) : SV_Target0

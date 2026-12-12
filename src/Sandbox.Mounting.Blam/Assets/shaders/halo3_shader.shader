@@ -273,6 +273,11 @@ VS
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 	#endif
 
+	// 1 on first-person viewmodel renderers: Borealis draws translucent parts of an Overlay renderer in both Game (g_flViewportMinZ=0) and Overlay (g_flViewportMinZ=0.99); cull the Game draw so they draw once over the world.
+	#if HALO3_TRANSPARENT
+	float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
+	#endif
+
 	PixelInput MainVs( VertexInput v )
 	{
 		PixelInput i = ProcessVertex( v );
@@ -308,6 +313,14 @@ VS
 		}
 
 		PixelInput o = FinalizeVertex( i );
+
+		#if HALO3_TRANSPARENT
+		if ( g_flHaloOverlayOnly > 0.5 && g_flViewportMinZ <= 0.5 )
+		{
+			o.vPositionPs = float4( 2, 2, 2, 1 );
+			return o;
+		}
+		#endif
 
 		// Halo's decorator distance fade, carried to the pixel shader in Sh3.w (decorators have no L1 c3): every vertex of a faded-out instance goes to the same point, so its triangles are empty.
 		if ( g_vDecoratorFade.y > g_vDecoratorFade.x )
@@ -517,6 +530,7 @@ PS
 		#define g_vDetailMapXform H3Param( 101, float4( 1.0, 1.0, 0.0, 0.0 ) )
 		#define g_vDetailMapScroll H3Param( 102, float4( 0.0, 0.0, 0.0, 0.0 ) )
 		#define g_flDetailMapSrgb H3Param( 100, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+		#define g_flDetailMapClamp H3Param( 100, float4( -1.0, 0.0, 0.0, 0.0 ) ).w
 		#define g_tDetailMap2 H3Texture( 56, float4( 0.2176, 0.2176, 0.2176, 1.0 ) )
 		#define g_vDetailMap2Xform H3Param( 57, float4( 1.0, 1.0, 0.0, 0.0 ) )
 		#define g_vDetailMap2Scroll H3Param( 58, float4( 0.0, 0.0, 0.0, 0.0 ) )
@@ -911,6 +925,14 @@ PS
 		return c;
 	}
 
+	float4 H3ReadClamp( Texture2D t, float4 xform, float4 scroll, float srgb, float2 uv )
+	{
+		float4 c = t.Sample( g_sDecalClamp, uv * xform.xy + H3Scrolled( xform, scroll ) );
+		if ( srgb > 0.5 )
+			c.rgb = GammaToLinearSaturated( c.rgb );
+		return c;
+	}
+
 	#define SAMPLE( name, uv ) H3Read( g_t##name, g_v##name##Xform, g_v##name##Scroll, g_fl##name##Srgb, uv )
 
 	// A tangent space normal from a bump map's first two channels, z rebuilt. MCC samples every bump map as its texture format reads: signed formats (DXN, V8U8; re-biased by the loader, so x 2 - 1 here) give both signs, while an unsigned one (unsignedXy: DXT5 like the Wraith's, whose red and green are mostly 0) is used as it comes, so most of it is flat and the rest tilts toward +x +y (riverworld's Wraith, MCC albedo pass: BC3_UNORM bump, bump.xy straight into the normal).
@@ -1078,6 +1100,7 @@ PS
 
 	// ---- Objects' shadows: the sun's shadow map (Halo3SunLight), which only objects cast into; the level's own shadows are in its lightmaps.
 	#include "halo/sun_shadow.hlsl"
+	#include "halo/ambient_occlusion.hlsl"
 
 	// How much of a shadow on the level counts here: only inside a caster's volume, its bounding sphere's depth along the sun (the caster's sphere holding the blocker), fading over the far half as MCC's shadow_apply fades its projection (1 - (2d - 1)^4, d across the object's bounds, where it draws its volume). The CE reach of four radii past it let Standoff's roof pallet shadow the room below.
 	float H3ShadowReach( float3 positionWs, int cascade )
@@ -1341,7 +1364,7 @@ PS
 	static float g_flDebugRoughness = 1;
 
 	// Lit colour of an opaque surface: diffuse * albedo + specular (+ environment), all HDR.
-	float3 H3Shade( H3Surface s, Halo3Light l )
+	float3 H3Shade( H3Surface s, Halo3Light l, float ao = 1.0 )
 	{
 		int model = (int)round( g_flMaterialModel );
 		float3 diffuse = H3DiffuseLight( l, s.Normal ) * s.Prt;
@@ -1436,8 +1459,9 @@ PS
 			diffuseScale *= s.Alpha;
 		}
 
-		specular *= s.Prt;
-		float3 color = diffuse * s.Albedo * diffuseScale + specular;
+		float3 diffuseAo = HaloDiffuseAmbientOcclusion( ao, s.Albedo );
+		specular *= s.Prt * ao;
+		float3 color = diffuse * diffuseAo * s.Albedo * diffuseScale + specular;
 		g_vDebugSpecular = specular;
 		g_flDebugRoughness = envRoughness;
 
@@ -1468,8 +1492,8 @@ PS
 					}
 				}
 			#endif
-			color += cube * scale * g_vEnvTint * s.Prt;
-			g_vDebugEnv = cube * scale * g_vEnvTint * s.Prt;
+			color += cube * scale * g_vEnvTint * s.Prt * ao;
+			g_vDebugEnv = cube * scale * g_vEnvTint * s.Prt * ao;
 		}
 		return color * shadow;
 	}
@@ -1496,13 +1520,13 @@ PS
 	}
 
 	// ---- Self-illumination (self_illumination category), HDR before exposure.
-	float3 H3SelfIllumination( float2 uv, float3 albedo, float2 viewTs = 0 )
+	float3 H3SelfIllumination( float2 uv, float3 albedo, float2 viewTs = 0, float exposureScale = -1 )
 	{
 		int mode = (int)round( g_flSelfIllumMode );
 		if ( mode == 0 )
 			return 0;
 
-		float intensity = H3SelfIllumIntensity() * H3SelfIllumExposure();
+		float intensity = H3SelfIllumIntensity() * ( exposureScale >= 0 ? exposureScale : H3SelfIllumExposure() );
 		float3 c = H3SelfIllumColor() * intensity;
 		#if HALO3_TERRAIN
 			float4 map = SAMPLE( SelfIllumMap, uv );
@@ -1577,7 +1601,9 @@ PS
 			return g_vAlbedoColor;
 
 		float4 base = SAMPLE( BaseMap, uv );
-		float4 detail = SAMPLE( DetailMap, uv );
+		float4 detail = g_flDetailMapClamp > 0.5
+			? H3ReadClamp( g_tDetailMap, g_vDetailMapXform, g_vDetailMapScroll, g_flDetailMapSrgb, uv )
+			: SAMPLE( DetailMap, uv );
 		float4 a;
 		switch ( mode )
 		{
@@ -1852,8 +1878,115 @@ PS
 		return lit * H3WhitePoint * exp2( -H3Stops() );
 	}
 
+	#if !HALO3_TERRAIN
+	// Shades a probe-lit Halo 3 object with s&box's scene lighting (directional sun, dynamic lights, light probes and envmaps)
+	// when rendered outside a Halo 3 map (no Halo 3 probe, no Halo 3 scene look, no Halo 3 HDR postfx).
+	float3 H3SceneLighting( PixelInput i, H3Surface s, float3 tangentNormal, float3 tangentWs, float3 binormalWs )
+	{
+		int model = (int)round( g_flMaterialModel );
+		if ( model == 5 )
+			return 0;
+
+		float diffuseScale = g_flDiffuseCoefficient;
+		float roughness = 0.85;
+		float metalness = 0.0;
+		float3 specScale = 0.0;
+		float nv = saturate( dot( s.View, s.Normal ) );
+
+		if ( model == 1 )
+		{
+			float specularCoefficient = g_flSpecularCoefficient, albedoBlend = g_flAlbedoBlend;
+			roughness = g_flRoughness;
+			if ( g_flUseMaterialTexture > 0.5 )
+			{
+				float4 mt = SAMPLE( MaterialTexture, s.Uv );
+				specularCoefficient = mt.x;
+				albedoBlend = mt.y;
+				roughness = mt.a;
+				diffuseScale = 1 - specularCoefficient;
+				metalness = saturate( albedoBlend );
+			}
+			else
+			{
+				metalness = saturate( albedoBlend * s.SpecularMask * specularCoefficient );
+			}
+			roughness = clamp( roughness, 0.05, 1.0 );
+			specScale = saturate( s.SpecularMask * specularCoefficient ) * g_vSpecularTint;
+		}
+		else if ( model == 2 )
+		{
+			float blend = pow( 1 - nv, g_flFresnelCurveSteepness );
+			float power = lerp( g_flNormalSpecularPower, g_flGlancingSpecularPower, blend );
+			roughness = clamp( 1.01 - 0.005 * power, 0.08, 1.0 );
+			float3 tint = lerp( g_vNormalSpecularTint, g_vGlancingSpecularTint, blend );
+			metalness = saturate( g_flAlbedoSpecularTintBlend * s.SpecularMask * g_flSpecularCoefficient );
+			specScale = saturate( s.SpecularMask * g_flSpecularCoefficient ) * lerp( tint, 1.0, g_flAlbedoSpecularTintBlend );
+		}
+		else if ( model == 3 )
+		{
+			roughness = clamp( g_flRoughness, 0.08, 1.0 );
+			specScale = saturate( s.SpecularMask * g_flSpecularCoefficient ) * g_vSpecularTint;
+		}
+		else if ( model == 6 )
+		{
+			roughness = clamp( g_flRoughness, 0.04, 1.0 );
+			diffuseScale *= s.Alpha;
+			specScale = saturate( s.SpecularMask * g_flSpecularCoefficient ).xxx;
+		}
+
+		Material m = Material::Init( i.vPositionWithOffsetWs.xyz, i.vPositionSs );
+		m.Albedo = max( s.Albedo * diffuseScale, 0 );
+		m.Normal = s.Normal;
+		m.TangentNormal = tangentNormal;
+		m.GeometricNormal = s.VertexNormal;
+		m.WorldTangentU = tangentWs;
+		m.WorldTangentV = binormalWs;
+		m.Roughness = roughness;
+		m.Metalness = metalness;
+		m.AmbientOcclusion = saturate( s.Prt );
+		m.Opacity = 1;
+		m.Emission = 0;
+		m.Transmission = 0;
+		m.TextureCoords = s.Uv;
+
+		LightingTerms_t lightingTerms = InitLightingTerms();
+		CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
+		const float3 vReceiverNormalWs = ComputeShadowReceiverNormal( combinerInput.vPositionWs.xyz );
+
+		ComputeDirectionalLight( combinerInput, vReceiverNormalWs, lightingTerms.vDiffuse.rgb, lightingTerms.vSpecular.rgb, lightingTerms.vTransmissive.rgb );
+
+		ClusterRange lightRange = Cluster::Query( ClusterItemType_Light, combinerInput.vPositionSs );
+		[loop]
+		for ( uint li = 0; li < lightRange.Count; li++ )
+		{
+			const uint lightIndex = Cluster::LoadItem( lightRange, li );
+			const BinnedLight lightData = DynamicLightConstantByIndex( lightIndex );
+			ComputeDirectLightingForLight( combinerInput, vReceiverNormalWs, lightData, lightingTerms.vDiffuse.rgb, lightingTerms.vSpecular.rgb, lightingTerms.vTransmissive.rgb );
+		}
+
+		CalculateIndirectLighting( lightingTerms, combinerInput );
+
+		float3 vDiffuseAO = CalculateDiffuseAmbientOcclusion( combinerInput, lightingTerms );
+		lightingTerms.vIndirectDiffuse.rgb *= vDiffuseAO.rgb;
+		lightingTerms.vDiffuse.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vDiffuseAO.rgb, combinerInput.flAmbientOcclusionDirectDiffuse );
+
+		float3 vSpecularAO = CalculateSpecularAmbientOcclusion( combinerInput, lightingTerms );
+		lightingTerms.vIndirectSpecular.rgb *= vSpecularAO.rgb;
+		lightingTerms.vSpecular.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vSpecularAO.rgb, combinerInput.flAmbientOcclusionDirectSpecular );
+
+		float3 vDiffuse = ( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) * combinerInput.vDiffuseColor.rgb;
+		float3 vSpecular = ( lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb ) * specScale;
+		if ( ( model == 1 || model == 7 ) && g_flRimFresnelCoefficient > 0 )
+			vSpecular += g_vRimFresnelColor * g_flRimFresnelCoefficient * pow( 1 - nv, max( g_flRimFresnelPower, 1 ) ) * ( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) * saturate( s.Prt );
+
+		g_vDebugSpecular = vSpecular;
+		g_flDebugRoughness = roughness;
+		return vDiffuse + vSpecular;
+	}
+	#endif
+
 	// The editor's view modes (ToolsVis) and wireframe: the surface as s&box's material, Halo's static lighting (exposed and tone mapped, as the lit colour is) standing in for s&box's direct diffuse and specular; the UV views over the base map.
-	float4 H3ToolsVis( PixelInput i, H3Surface s, float3 tangentNormal, float3 diffuse, float3 specular, float roughness, float opacity, Texture2D uvMap )
+	float4 H3ToolsVis( PixelInput i, H3Surface s, float3 tangentNormal, float3 diffuse, float3 specular, float roughness, float opacity, Texture2D uvMap, float ao = 1.0 )
 	{
 		if ( g_bWireframeMode )
 			return g_vWireframeColor;
@@ -1873,6 +2006,7 @@ PS
 		LightingTerms_t terms = InitLightingTerms();
 		terms.vDiffuse = 2 * H3FinishColor( diffuse );
 		terms.vSpecular = H3FinishColor( specular );
+		terms.flDynamicAmbientOcclusion = ao;
 		float4 color = float4( 0, 0, 0, opacity );
 		color = ShadingModelStandard::DoToolsVis( color, m, terms );
 
@@ -2246,10 +2380,12 @@ PS
 				}
 				env = area * cube * g_vEnvTint * dot( sw, g_vTerrainEnv );
 			}
+			float ao = HaloAmbientOcclusion( i.vPositionSs );
+			float3 diffuseAo = HaloDiffuseAmbientOcclusion( ao, s.Albedo );
 			float3 specular = ( dominant * dot( sw, g_vTerrainAnalytical ) + area * dot( sw, g_vTerrainArea ) + env ) * tint * s.SpecularMask;
-			g_vDebugSpecular = specular;
-			g_vDebugEnv = env * tint * s.SpecularMask;
-			float3 color = ( diffuse * s.Albedo + specular ) * shadow;
+			g_vDebugSpecular = specular * ao;
+			g_vDebugEnv = env * tint * s.SpecularMask * ao;
+			float3 color = ( diffuse * diffuseAo * s.Albedo + specular * ao ) * shadow;
 			// Lights take the dominant light's phong lobe (MCC's terrain dynamic_light), only where the surface faces the light and the eye.
 			H3LightSpecular lightSpec = (H3LightSpecular)0;
 			lightSpec.Model = wsum > 0 ? 2 : 0;
@@ -2262,7 +2398,7 @@ PS
 
 			// The view modes: the roughness from the materials' phong powers as two_lobe_phong's.
 			if ( g_bWireframeMode || ToolsVis::WantsToolsVis() )
-				return H3ToolsVis( i, s, nt, diffuse * shadow, specular * shadow, dot( w, max( 1.01 - 0.005 * g_vTerrainPower, 0.01 ) ), 1, g_tBaseMap0 );
+				return H3ToolsVis( i, s, nt, diffuse * diffuseAo * shadow, specular * ao * shadow, dot( w, max( 1.01 - 0.005 * g_vTerrainPower, 0.01 ) ), 1, g_tBaseMap0, ao );
 			return float4( H3FinishColor( color * fogExtinction + fogInscatter ), 1 );
 		#else
 			// Parallax (simple): the uv moved along the view by the height map.
@@ -2345,10 +2481,25 @@ PS
 				}
 				return float4( v, v, v, 1 );
 			}
-			float3 color = g_flLightingMode > 3.5 ? s.Albedo * max( i.vSh0.rgb, 0 ) : H3Shade( s, light );
-			if ( (int)round( g_flMaterialModel ) != 5 )
-				color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, H3MaterialLightSpecular( s ) );
-			color += H3SelfIllumination( uv, s.Albedo, float2( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ) ) );
+			// Skip screen-space ambient occlusion on decorators (grass, weeds, ferns, plants) and foliage:
+			// thin intersecting cut-out blades crush depth-reconstructed GTAO to near black.
+			float ao = ( g_flAlphaTest > 1.5 || (int)round( g_flMaterialModel ) == 4 ) ? 1.0 : HaloAmbientOcclusion( i.vPositionSs );
+			bool useSceneLighting = (int)round( g_flLightingMode ) == 3 && g_flHasProbe < 0.5 && g_flSceneLook < 0.5 && g_flHdr < 0.5;
+			float3 color;
+			[branch] if ( useSceneLighting )
+			{
+				fogExtinction = 1;
+				fogInscatter = 0;
+				color = H3SceneLighting( i, s, nt, tangentWs, binormalWs );
+				color += H3SelfIllumination( uv, s.Albedo, float2( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ) ), 1.0 );
+			}
+			else
+			{
+				color = g_flLightingMode > 3.5 ? s.Albedo * max( i.vSh0.rgb, 0 ) * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) : H3Shade( s, light, ao );
+				if ( (int)round( g_flMaterialModel ) != 5 )
+					color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, H3MaterialLightSpecular( s ) );
+				color += H3SelfIllumination( uv, s.Albedo, float2( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ) ) );
+			}
 
 			// Halogram overlay: 1 additive, 2 additive detail, 3 multiply, 4 multiply and additive detail.
 			int overlay = (int)round( g_flOverlayMode );
@@ -2378,8 +2529,9 @@ PS
 			if ( g_bWireframeMode || ToolsVis::WantsToolsVis() )
 			{
 				float shadow = H3SunShadowFactor( light, s.Normal, s.SunVisibility );
-				float3 diffuse = g_flLightingMode > 3.5 ? max( i.vSh0.rgb, 0 ) : H3DiffuseLight( light, s.Normal ) * g_flDiffuseCoefficient * shadow;
-				return H3ToolsVis( i, s, nt, diffuse, ( g_vDebugSpecular + g_vDebugEnv ) * shadow, g_flDebugRoughness, opacity, g_tBaseMap );
+				float3 diffuseAo = HaloDiffuseAmbientOcclusion( ao, s.Albedo );
+				float3 diffuse = ( g_flLightingMode > 3.5 ? max( i.vSh0.rgb, 0 ) : H3DiffuseLight( light, s.Normal ) * g_flDiffuseCoefficient * shadow ) * diffuseAo;
+				return H3ToolsVis( i, s, nt, diffuse, ( g_vDebugSpecular + g_vDebugEnv ) * shadow, g_flDebugRoughness, opacity, g_tBaseMap, ao );
 			}
 
 			// Fog: additive light only fades; everything else also gains the inscattered light. Premultiplied blends then scale the whole colour by the opacity, as MCC's templates do after fog and exposure (lockout's _0_0_0_0_0_0_4_5 and Valhalla's glass_wall alike).
@@ -2391,7 +2543,7 @@ PS
 					color = ( color * fogExtinction + fogInscatter ) * opacity;
 				else
 					color = color * fogExtinction + fogInscatter;
-				return float4( H3FinishColor( color ), blend == 0 ? 1 : opacity );
+				return float4( useSceneLighting ? color : H3FinishColor( color ), blend == 0 ? 1 : opacity );
 			#else
 				#if HALO3_BLEND == 0
 					color *= fogExtinction;
@@ -2400,7 +2552,7 @@ PS
 				#else
 					color = color * fogExtinction + fogInscatter;
 				#endif
-				float3 finished = H3FinishColor( color );
+				float3 finished = useSceneLighting ? color : H3FinishColor( color );
 
 				#if HALO3_BLEND == 0
 					return float4( finished, 1 );

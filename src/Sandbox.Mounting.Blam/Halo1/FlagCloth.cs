@@ -122,7 +122,7 @@ static class FlagCloth
 	}
 
 	// Creates the materials and meshes for previously prepared flag cloths on the main thread.
-	public static void AddPrepared( HaloCeMount host, string name, CacheFile cache, IReadOnlyList<PreparedFlag> flags, ModelBuilder builder )
+	public static void AddPrepared( HaloCeMount host, string name, CacheFile cache, IReadOnlyList<PreparedFlag> flags, ModelBuilder builder, List<Material> materials = null )
 	{
 		foreach ( var item in flags )
 		{
@@ -132,7 +132,10 @@ static class FlagCloth
 				{
 					var material = CreateMaterial( host, $"{name}/{MaterialName( item.FlagTag.Path, red )}.vmat", cache, item.Flag, red );
 					if ( material is not null )
+					{
+						materials?.Add( material );
 						GbxModelBuilder.AddMesh( builder, CreateMesh( material, item.Vertices, item.Indices, item.Bounds ), GbxModelBuilder.AllLods, BodyGroup, red ? 1 : 0 );
+					}
 				}
 			}
 			catch ( Exception e )
@@ -158,16 +161,18 @@ static class FlagCloth
 		var flag = new FlagTag( cache, flagTag );
 		var markers = ObjectAttachments.ReadMarkers( cache, modelTag );
 		var builder = Model.Builder.WithName( name );
+		var held = new List<Material>( 2 );
 		foreach ( var red in new[] { false, true } )
 		{
 			var material = CreateMaterial( host, $"{name}/{MaterialName( flagTag.Path, red )}.vmat", cache, flag, red );
 			if ( material is null )
 				return null;
 
+			held.Add( material );
 			builder.AddMesh( CreateMesh( flag, markers, material, HaloCeMount.WorldScale ), BodyGroup, red ? 1 : 0 );
 		}
 
-		return builder.Create();
+		return builder.Create().HoldMaterials( held );
 	}
 
 	/// <summary>

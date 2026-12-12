@@ -55,7 +55,7 @@ public sealed partial class Halo2Weapon {
 	}
 
 	void PlayBodyAction( BodyAct act, Hand hand, string label ) {
-		var animation = BodyAnimation;
+		var animation = EnsureBody()?.Halo2Animation;
 		if ( animation is null ) return;
 		switch ( act ) {
 			case BodyAct.Reload: animation.Reloaded( hand ); break;

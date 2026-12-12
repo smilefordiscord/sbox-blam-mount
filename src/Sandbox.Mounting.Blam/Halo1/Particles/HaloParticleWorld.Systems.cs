@@ -86,7 +86,7 @@ sealed partial class HaloParticleWorld
 	readonly HaloPhysics _blendedPhysics = new();
 
 	// A particle system an effect made, at a point, or with carrier one an object carries.
-	SystemInstance StartSystem( HaloSystemDefinition definition, GameObject carrier, Vector3 position, Vector3 velocity, Vector4 color, float scale, int group, bool lit )
+	SystemInstance StartSystem( HaloSystemDefinition definition, GameObject carrier, Vector3 position, Vector3 velocity, Vector4 color, float scale, int group, bool lit, bool firstPerson = false )
 	{
 		if ( _systems.Count >= MaxSystems || definition.Types.Length == 0 || definition.Types.Any( t => t.Type.States.Count == 0 ) )
 			return null;
@@ -95,6 +95,7 @@ sealed partial class HaloParticleWorld
 		{
 			Definition = definition,
 			Object = carrier,
+			FirstPerson = firstPerson,
 			Position = position,
 			Velocity = velocity,
 			Color = color,
@@ -130,7 +131,8 @@ sealed partial class HaloParticleWorld
 		carrier.Measure( _now );
 		var (group, _) = GroupsFor( root );
 
-		var system = StartSystem( definition, root, root.WorldPosition / Units, carrier.Velocity, new Vector4( color, 1 ), a, group, lit: false );
+		var firstPerson = root.Tags.Has( HaloEffects.FirstPersonTag, false );
+		var system = StartSystem( definition, root, root.WorldPosition / Units, carrier.Velocity, new Vector4( color, 1 ), a, group, lit: false, firstPerson: firstPerson );
 		if ( system is null )
 		{
 			_roots.NotAnEffect( root );
@@ -139,7 +141,6 @@ sealed partial class HaloParticleWorld
 
 		system.Controls = controls;
 		system.Carrier = carrier;
-		system.FirstPerson = root.Tags.Has( HaloEffects.FirstPersonTag, false );
 		_systemsByRoot[root] = system;
 	}
 

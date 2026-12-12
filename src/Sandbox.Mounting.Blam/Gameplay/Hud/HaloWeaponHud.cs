@@ -41,13 +41,24 @@ public sealed partial class HaloWeaponHud : Component {
 		return player.GetComponent<BaseInventoryComponent>()?.ActiveItem as HaloWeapon;
 	}
 
+	// The Halo vehicle whose gunner seat the local player sits in, when it has a weapon; else null.
+	static HaloVehicle LocalVehicleGun() {
+		var player = PlayerController.FindLocalPlayer();
+		if ( player is null || player.Health <= 0 ) return null;
+		var seat = player.GetComponentInParent<HaloSeat>( false );
+		if ( !seat.IsValid() || !seat.IsGunner || seat.Vehicle is not { IsValid: true } vehicle ) return null;
+		return vehicle.Definition?.Weapon is not null ? vehicle : null;
+	}
+
 	protected override void OnUpdate() {
-		var weapon = LocalWeapon();
+		var vehicleGun = LocalVehicleGun();
+		var weapon = vehicleGun is null ? LocalWeapon() : null;
 		for ( var i = 0; i < HaloTick.Advanced; i++ ) TickNightVision( weapon );
 
 		_data = HaloHudDataStore.Hud;
 		var camera = Scene.Camera;
-		if ( _data is null || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) || weapon is null || weapon.Tag is null || HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) ) {
+		var drawWeapon = weapon is not null && weapon.Tag is not null && !HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene );
+		if ( _data is null || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) || (vehicleGun is null && !drawWeapon) ) {
 			_screenEffect?.Clear();
 			_renderer?.Clear();
 			return;
@@ -57,7 +68,8 @@ public sealed partial class HaloWeaponHud : Component {
 			_painter.Clear();
 			_canvas = new HudCanvas( Screen.Width, Screen.Height );
 			if ( _canvas.Scale <= 0 ) return;
-			DrawFrame( weapon );
+			if ( vehicleGun is not null ) DrawVehicleGunFrame( vehicleGun, camera );
+			else DrawFrame( weapon );
 			_renderer ??= Components.GetOrCreate<HaloHudRenderer>();
 			_painter.Flush( camera, _renderer );
 		}
@@ -70,6 +82,23 @@ public sealed partial class HaloWeaponHud : Component {
 		finally {
 			_painter.Clear();
 		}
+	}
+
+	void DrawVehicleGunFrame( HaloVehicle vehicle, CameraComponent camera ) {
+		_screenEffect?.Clear();
+		var hierarchy = WeaponHierarchy( vehicle.Definition?.WeaponPath, out var known );
+		if ( !known ) return;
+
+		var state = BuildVehicleGunState( vehicle );
+		var input = new CrosshairInput( Input.Down( "attack1" ), false, false );
+		var target = vehicle.GunAimTarget( camera );
+
+		var hudCanvas = _canvas;
+		_canvas = new HudCanvas( Screen.Width, Screen.Height, CrosshairFactor(), margins: false );
+		try {
+			if ( DrawCrosshairs( -1, input, hierarchy, state, target ) ) _drewCrosshair = 0;
+		}
+		finally { _canvas = hudCanvas; }
 	}
 
 	void DrawFrame( HaloWeapon weapon ) {
@@ -85,9 +114,9 @@ public sealed partial class HaloWeaponHud : Component {
 
 		// Crosshairs scale with field of view, not with the HUD size.
 		var hudCanvas = _canvas;
-		_canvas = new HudCanvas( Screen.Width, Screen.Height, CrosshairFactor( weapon ), margins: false );
+		_canvas = new HudCanvas( Screen.Width, Screen.Height, CrosshairFactor(), margins: false );
 		try {
-			if ( DrawCrosshairs( weapon, input, hierarchy, state, target ) ) _drewCrosshair = 0;
+			if ( DrawCrosshairs( weapon.ZoomLevel, input, hierarchy, state, target ) ) _drewCrosshair = 0;
 		}
 		finally { _canvas = hudCanvas; }
 
@@ -104,12 +133,12 @@ public sealed partial class HaloWeaponHud : Component {
 		2 * MathF.Atan( MathF.Tan( horizontal16x9.DegreeToRadian() * 0.5f ) * (9f / 16f) ).RadianToDegree();
 
 	// The camera's vertical field of view without the weapon's zoom: Halo's, which HaloWeapon sets while held.
-	static float BaseVerticalFov( HaloWeapon weapon ) => HaloWeapon.VerticalFieldOfView;
+	static float BaseVerticalFov() => HaloWeapon.VerticalFieldOfView;
 
 	// Crosshairs cover a fixed angle of the view: MCC's size scaled by tan(authored half fov) / tan(ours), unzoomed so zooming doesn't resize them.
-	static float CrosshairFactor( HaloWeapon weapon ) {
+	static float CrosshairFactor() {
 		var authored = MccVerticalFov( 86 );
-		var ours = BaseVerticalFov( weapon );
+		var ours = BaseVerticalFov();
 		var scale = Math.Clamp( CrosshairScale, 0.25f, 3f );
 		if ( ours <= 1 ) return scale;
 		return MathF.Tan( authored.DegreeToRadian() * 0.5f ) / MathF.Tan( ours.DegreeToRadian() * 0.5f ) * scale;
@@ -117,7 +146,7 @@ public sealed partial class HaloWeaponHud : Component {
 
 	// Halo's horizontal 4:3 field of view for the current (zoomed) camera, which the scope's warp blur reads.
 	static float HaloFieldOfView( HaloWeapon weapon ) {
-		var zoomed = HaloWeapon.ZoomedVerticalFov( BaseVerticalFov( weapon ), weapon.ViewFovFraction ).DegreeToRadian();
+		var zoomed = HaloWeapon.ZoomedVerticalFov( BaseVerticalFov(), weapon.ViewFovFraction ).DegreeToRadian();
 		return (2 * MathF.Atan( MathF.Tan( zoomed / 2 ) / (0.75f * 0.85f) )).RadianToDegree();
 	}
 

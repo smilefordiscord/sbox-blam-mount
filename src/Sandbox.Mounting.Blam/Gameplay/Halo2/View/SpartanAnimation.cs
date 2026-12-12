@@ -148,8 +148,10 @@ public sealed class SpartanAnimation {
 	}
 
 	// Headless: the pose is only computed, for a caller that reads it (DrawnWorld, Marker) and draws it on a model of its own.
-	public static SpartanAnimation Create( Model model, string modelTag ) {
-		if ( model is null || UnitGraph.For( modelTag ) is not { } graph ) return null;
+	public static SpartanAnimation Create( Model model, string modelTag ) => Create( model, modelTag, null, null );
+
+	public static SpartanAnimation Create( Model model, string modelTag, string mountIdent, Func<string, string> readMount ) {
+		if ( model is null || UnitGraph.For( modelTag, mountIdent, readMount ) is not { } graph ) return null;
 		var animation = new SpartanAnimation( graph, model );
 		return animation.TakeBones() ? animation : null;
 	}

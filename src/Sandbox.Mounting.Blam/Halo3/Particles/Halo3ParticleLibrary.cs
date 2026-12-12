@@ -68,6 +68,7 @@ sealed class Halo3SystemDefinition
 sealed class Halo3EffectSound
 {
 	public int Location;
+	public string TagPath;
 	public string Event;
 }
 
@@ -121,10 +122,12 @@ sealed class Halo3EventDefinition
 
 sealed class Halo3EffectDefinition
 {
+	public bool FirstPerson;
 	public string Path;
 	public EffectTag Tag;
 	public Halo3EventDefinition[] Events;
 	public IReadOnlyList<string> Locations;
+	public string LoopingSound;
 	public int LoopStartEvent;
 	public bool Parallel;
 	public bool DeletedWhenDeactivated;
@@ -144,6 +147,7 @@ static class Halo3ParticleLibrary
 
 	static readonly Dictionary<string, (string Map, uint Id)> Tokens = new();
 	static readonly Dictionary<(string Map, string Path), Halo3EffectDefinition> Effects = new();
+	static readonly Dictionary<(string Map, string Path), Halo3EffectDefinition> ViewEffects = new();
 	static readonly Dictionary<(string Map, string Path), Halo3ParticleDefinition> Particles = new();
 
 	// Each map compiles its own particles (materials, textures): only the most recently used maps' stay (as Halo3Materials keeps materials), live worlds hold what they use themselves.
@@ -169,7 +173,10 @@ static class Halo3ParticleLibrary
 		}
 
 		lock ( Effects )
+		{
 			Forget( Effects, dropped );
+			Forget( ViewEffects, dropped );
+		}
 		lock ( Particles )
 			Forget( Particles, dropped );
 		lock ( Volumes )
@@ -210,7 +217,7 @@ static class Halo3ParticleLibrary
 	}
 
 	// The effect a token names: the given map's copy of it when that map has one (a level's effects take its exposure), else the registering map's.
-	public static Halo3EffectDefinition Get( string token, string mapName = null )
+	public static Halo3EffectDefinition Get( string token, string mapName = null, bool firstPerson = false )
 	{
 		(string Map, uint Id) source;
 		lock ( Tokens )
@@ -222,29 +229,30 @@ static class Halo3ParticleLibrary
 		var registered = Halo3Mount.Current?.GetCache( source.Map )?.GetTag( source.Id );
 		if ( registered is not null && mapName is not null && Halo3Mount.Current?.GetMap( mapName ) is { } map && map != registered.Cache
 			&& map.FindTag( registered.Path, registered.Class.ToString() ) is { } own )
-			return Effect( own );
+			return Effect( own, firstPerson );
 
-		return Effect( registered );
+		return Effect( registered, firstPerson );
 	}
 
 	// An effect tag compiled once per map and path (its materials take that map's exposure); null if it isn't one or can't be read.
-	public static Halo3EffectDefinition Effect( TagEntry tag )
+	public static Halo3EffectDefinition Effect( TagEntry tag, bool firstPerson = false )
 	{
 		if ( !(EffectTag.IsEffect( tag ) || LightVolumeTag.IsLightVolume( tag )) || string.IsNullOrEmpty( tag.Path ) )
 			return null;
 
 		var key = (tag.Cache.FilePath, tag.Path);
 		Touch( key.FilePath );
+		var cache = firstPerson ? ViewEffects : Effects;
 		lock ( Effects )
 		{
-			if ( Effects.TryGetValue( key, out var cached ) )
+			if ( cache.TryGetValue( key, out var cached ) )
 				return cached;
 		}
 
 		Halo3EffectDefinition result = null;
 		try
 		{
-			result = EffectTag.IsEffect( tag ) ? Compile( tag ) : CompileLightVolumeEffect( tag );
+			result = EffectTag.IsEffect( tag ) ? Compile( tag, firstPerson ) : CompileLightVolumeEffect( tag );
 		}
 		catch ( Exception e )
 		{
@@ -252,20 +260,25 @@ static class Halo3ParticleLibrary
 		}
 
 		lock ( Effects )
-			Effects[key] = result;
+			cache[key] = result;
 		return result;
 	}
 
 	public static void Clear()
 	{
-		lock ( Effects ) Effects.Clear();
+		lock ( Effects )
+		{
+			Effects.Clear();
+			ViewEffects.Clear();
+		}
 		lock ( Particles ) Particles.Clear();
 		lock ( Volumes ) Volumes.Clear();
 		lock ( Tokens ) Tokens.Clear();
 		lock ( UsedMaps ) UsedMaps.Clear();
+		Halo3ParticleWorld.ClearBeamCache();
 	}
 
-	static Halo3EffectDefinition Compile( TagEntry tag )
+	static Halo3EffectDefinition Compile( TagEntry tag, bool firstPerson )
 	{
 		var effect = new EffectTag( tag );
 		var events = new List<Halo3EventDefinition>();
@@ -277,7 +290,7 @@ static class Halo3ParticleLibrary
 			{
 				foreach ( var system in ev.ParticleSystems )
 				{
-					if ( CompileSystem( system ) is not { } compiled )
+					if ( !EffectTag.VisibleInCamera( system.CameraMode, firstPerson ) || CompileSystem( system ) is not { } compiled )
 						continue;
 
 					systems.Add( compiled );
@@ -287,23 +300,26 @@ static class Halo3ParticleLibrary
 			}
 
 			var sounds = new List<Halo3EffectSound>();
-			foreach ( var part in ev.Parts )
+			if ( !ev.Disabled )
 			{
-				if ( part.Type is { Address: not 0 } sound && sound.Class.ToString() == "snd!" && Halo3Sounds.GetSound( sound.Path ) is not null )
-					sounds.Add( new Halo3EffectSound { Location = part.Location, Event = Halo3Sounds.EventPath( sound.Path ) } );
+				foreach ( var part in ev.Parts )
+				{
+					if ( EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) && part.Type is { Address: not 0 } sound && sound.Class.ToString() == "snd!" && Halo3Sounds.GetSound( sound.Path ) is not null )
+						sounds.Add( new Halo3EffectSound { Location = part.Location, TagPath = sound.Path, Event = Halo3Sounds.EventPath( sound.Path ) } );
+				}
 			}
 
 			var screenEffects = new List<Halo3EffectScreenEffect>();
 			foreach ( var part in ev.Parts )
 			{
-				if ( !ev.Disabled && ScreenEffectTag.IsScreenEffect( part.Type ) )
+				if ( !ev.Disabled && EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) && ScreenEffectTag.IsScreenEffect( part.Type ) )
 					screenEffects.Add( new Halo3EffectScreenEffect { Location = part.Location, Tag = new ScreenEffectTag( part.Type ) } );
 			}
 
 			var volumes = new List<Halo3LightVolumePart>();
 			foreach ( var part in ev.Parts )
 			{
-				if ( !ev.Disabled && part.CameraMode != 1 && LightVolumes( part.Type ) is { Length: > 0 } compiled )
+				if ( !ev.Disabled && EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) && LightVolumes( part.Type ) is { Length: > 0 } compiled )
 					volumes.Add( new Halo3LightVolumePart
 					{
 						Location = part.Location,
@@ -316,7 +332,7 @@ static class Halo3ParticleLibrary
 			var lights = new List<Halo3EffectLight>();
 			foreach ( var part in ev.Parts )
 			{
-				if ( !ev.Disabled && part.CameraMode != 1 && LightTag.IsLight( part.Type ) )
+				if ( !ev.Disabled && EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) && LightTag.IsLight( part.Type ) )
 					lights.Add( new Halo3EffectLight
 					{
 						Location = part.Location,
@@ -344,9 +360,11 @@ static class Halo3ParticleLibrary
 		return new Halo3EffectDefinition
 		{
 			Path = tag.Path,
+			FirstPerson = firstPerson,
 			Tag = effect,
 			Events = events.ToArray(),
 			Locations = effect.Locations,
+			LoopingSound = effect.LoopingSound is { Address: not 0 } lsnd ? lsnd.Path : null,
 			LoopStartEvent = effect.LoopStartEvent,
 			Parallel = effect.RunsEventsInParallel,
 			DeletedWhenDeactivated = effect.DeletedWhenAttachmentDeactivates,
@@ -371,10 +389,10 @@ static class Halo3ParticleLibrary
 		};
 	}
 
-	// A particle system, or null if it isn't drawn (disabled, not rendered, first person only, or a particle the mount can't draw).
+	// The caller has already selected the effect's camera variant.
 	static Halo3SystemDefinition CompileSystem( EffectParticleSystem system )
 	{
-		if ( system.Disabled || system.NotRendered || system.CameraMode == 1 || Particle( system.Particle ) is not { } particle )
+		if ( system.Disabled || system.NotRendered || Particle( system.Particle ) is not { } particle )
 			return null;
 
 		var emitters = system.Emitters.Select( e => new Halo3EmitterDefinition

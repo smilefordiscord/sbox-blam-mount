@@ -110,6 +110,8 @@ static partial class Halo3Materials
 		{
 			Created.Clear();
 			Animated.Clear();
+			WeaponDisplay.Clear();
+			Halo3ShaderFunctions.Clear();
 		}
 		Halo3MaterialParams.Clear();
 		lock ( Exposures )
@@ -321,6 +323,7 @@ static partial class Halo3Materials
 		if ( tag.Real( "thinness_medium" ) is not null )
 			material.SetParam( "g_vPlasmaThinness", new Vector3( tag.Scalar( "thinness_medium", 1 ), tag.Scalar( "thinness_wide", 1 ), tag.Scalar( "thinness_sharp", 1 ) ) );
 
+		Halo3ShaderFunctions.Register( material, tag );
 		return material;
 	}
 
@@ -554,7 +557,7 @@ static partial class Halo3Materials
 	}
 
 	// The halo3_shader slot a texture parameter goes to, or null for one it doesn't sample.
-	static string TextureSlot( string name ) => name switch
+	internal static string TextureSlot( string name ) => name switch
 	{
 		"base_map" or "tex0_sampler" => "BaseMap",
 		"detail_map" => "DetailMap",
@@ -602,7 +605,7 @@ static partial class Halo3Materials
 	}
 
 	// Reals by Halo name → halo3_shader parameter, with how many components it takes (1 scalar, 3 colour, 4 vector).
-	static readonly (string Real, string Parameter, int Components)[] Reals =
+	internal static readonly (string Real, string Parameter, int Components)[] Reals =
 	[
 		("albedo_color", "g_vAlbedoColor", 4),
 		("albedo_color2", "g_vAlbedoColor2", 4),
@@ -677,6 +680,9 @@ static partial class Halo3Materials
 		if ( texture.Bitmap is null )
 			return;
 
+		// The AR compass's default is 9, outside its eight selectable frames.
+		if ( slot == "SelfIllumMap" && WeaponDisplay.Register( material, texture, tag ) )
+			texture = texture with { BitmapIndex = 0 };
 		var loaded = Texture.Load( Halo3Mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
 		if ( loaded is null || loaded.IsError )
 			return;
@@ -687,6 +693,8 @@ static partial class Halo3Materials
 		// A bump map in an unsigned format (the Wraith's DXT5 one) is read as it comes, as MCC's albedo pass samples it (halo3_shader's H3BumpNormal).
 		if ( slot.Contains( "Bump", StringComparison.Ordinal ) && !slot.EndsWith( "MaskMap", StringComparison.Ordinal ) )
 			material.SetParam( $"g_fl{slot}Unsigned", ShaderBitmaps.IsSignedBump( texture.Bitmap, texture.BitmapIndex ) ? 0f : 1f );
+		if ( slot == "DetailMap" && ((texture.AddressMode & 3) == 3 || ((texture.AddressMode >> 4) & 3) == 3) )
+			material.SetParam( "g_flDetailMapClamp", 1f );
 		if ( slot == "EnvMap" )
 			material.SetParam( "g_flHasEnvMap", 1f );
 	}

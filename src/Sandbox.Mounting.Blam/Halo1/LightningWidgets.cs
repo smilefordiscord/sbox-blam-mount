@@ -114,7 +114,7 @@ static class LightningWidgets
 		foreach ( var batch in batches.Values.Where( b => b.Indices.Count > 0 ) )
 			builder.AddMesh( ParticleMaterial.CreateMesh( batch.Material, batch.Vertices, batch.Indices, batch.Bounds.Value ) );
 
-		return builder.Create();
+		return builder.Create().HoldMaterials( batches.Values.Select( b => b.Material ) );
 	}
 
 	static Material CreateMaterial( HaloCeMount host, string name, CacheFile cache, LightningTag tag, ObjectPlacement placement )

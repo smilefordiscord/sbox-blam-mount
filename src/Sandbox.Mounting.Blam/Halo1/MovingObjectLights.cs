@@ -73,7 +73,9 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		// What the renderer was found to be: its model's shape, and its tint's row while the table is unchanged.
 		public Model Model;
 		public int Shapes = -1;
+		public int Halo2Shapes = -1;
 		public ObjectLightingShape Shape;
+		public Halo2.MovingObjectLights.ObjectShape Halo2Shape;
 		public Color Tint;
 		public int TableVersion = -1;
 		public bool HasRow;
@@ -168,7 +170,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 				// Halo works an object's lighting out only while it's drawn. One that relights as
 				// it moves takes its lighting as is when it's drawn again, so nothing is kept up
 				// while it isn't; the rest still watch for a jump.
-				var visible = !RenderCulling.IsCulled( renderer ) && (frustum is not { } f || f.IsInside( renderer.Bounds, true ));
+				var visible = renderer.RenderOptions.Overlay || (!RenderCulling.IsCulled( renderer ) && (frustum is not { } f || f.IsInside( renderer.Bounds, true )));
 				if ( !visible && tracked.Lit && tracked.Shape.Follows )
 				{
 					tracked.Visible = false;
@@ -209,11 +211,22 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	static bool Resolve( ModelRenderer renderer, Tracked tracked, Model model, int table )
 	{
 		var shapes = ShapesVersion;
-		if ( tracked.Model != model || tracked.Shapes != shapes )
+		var h2Shapes = Halo2.MovingObjectLights.ModelsVersion;
+		if ( tracked.Model != model || tracked.Shapes != shapes || tracked.Halo2Shapes != h2Shapes )
 		{
 			tracked.Model = model;
 			tracked.Shapes = shapes;
+			tracked.Halo2Shapes = h2Shapes;
 			tracked.Shape = ShapeOf( model );
+			tracked.Halo2Shape = tracked.Shape is null ? Halo2.MovingObjectLights.LightingShapeOf( model ) : null;
+			if ( tracked.Halo2Shape is { } h2 )
+				tracked.Shape = new ObjectLightingShape( null, h2.BoundingOffset, h2.BoundingOffset, h2.Radius, h2.Radius, ObjectLightingFlags.Moving );
+		}
+
+		if ( tracked.Halo2Shape is not null )
+		{
+			tracked.HasRow = false;
+			return true;
 		}
 
 		var tint = renderer.Tint;
@@ -238,7 +251,9 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	void Update( ModelRenderer renderer, Tracked tracked, LevelLighting level, bool visible, float seconds )
 	{
 		var shape = tracked.Shape;
-		var center = Center( renderer, shape );
+		var center = tracked.Halo2Shape is { } h2
+			? Halo2.MovingObjectLights.Center( renderer, h2 )
+			: Center( renderer, shape );
 
 		if ( !tracked.Lit )
 		{
@@ -284,7 +299,16 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		if ( tracked.Applied is { } applied && MovingObjectLighting.Difference( applied, tracked.Light ) < 1e-5f )
 			return;
 
-		CeModelLighting.Apply( renderer.Attributes, tracked.Light, tintIsRow: tracked.HasRow );
+		if ( tracked.Halo2Shape is not null )
+		{
+			// halo2_opaque doubles its object light (min( 2 albedo light, 1 )) where halo1_model doesn't.
+			var l = tracked.Light;
+			Halo2ModelLighting.Apply( renderer.Attributes, new global::Blam.Halo2.ObjectLight( l.Ambient * 0.5f, l.Light0 * 0.5f, l.ToLight0, l.Light1 * 0.5f, l.ToLight1 ) );
+		}
+		else
+		{
+			CeModelLighting.Apply( renderer.Attributes, tracked.Light, tintIsRow: tracked.HasRow );
+		}
 		tracked.Applied = tracked.Light;
 	}
 
@@ -294,7 +318,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	static void Release( ModelRenderer renderer )
 	{
 		if ( renderer.IsValid() )
-			CeModelLighting.Release( renderer.Attributes );
+			Halo2ModelLighting.Release( renderer.Attributes );
 	}
 
 	/// <summary>
@@ -724,7 +748,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	}
 
 	static bool NeedsLighting( ModelRenderer renderer ) =>
-		renderer.IsValid() && renderer.Model is { } model && ShapeOf( model ) is { } shape && (shape.Follows || !ObjectLightingTable.IsRow( renderer.Tint ));
+		renderer.IsValid() && renderer.Model is { } model && ((ShapeOf( model ) is { } shape && (shape.Follows || !ObjectLightingTable.IsRow( renderer.Tint ))) || Halo2.MovingObjectLights.LightingShapeOf( model ) is not null);
 
 	// Watching for scenes with Halo models a game put there, while a level's lighting is known.
 	static readonly SceneFeature Feature = SceneFeature.Of<MovingObjectLights>( "halo moving object lights", typeof( HaloCeMount ),

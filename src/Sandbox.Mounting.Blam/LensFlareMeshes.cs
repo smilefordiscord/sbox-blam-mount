@@ -44,11 +44,13 @@ sealed class LensFlareMeshes
 			return null;
 
 		var builder = Model.Builder.WithName( name );
+		var held = new List<Material>();
 		foreach ( var ((bitmapPath, index), (vertices, bounds)) in _meshes )
 		{
 			if ( material( bitmapPath, index ) is not { } made )
 				continue;
 
+			held.Add( made );
 			var indices = new List<int>( vertices.Count / 4 * 6 );
 			for ( var i = 0; i < vertices.Count; i += 4 )
 				indices.AddRange( [i, i + 1, i + 2, i, i + 2, i + 3] );
@@ -60,6 +62,6 @@ sealed class LensFlareMeshes
 			builder.AddMesh( mesh );
 		}
 
-		return builder.Create();
+		return builder.Create().HoldMaterials( held );
 	}
 }

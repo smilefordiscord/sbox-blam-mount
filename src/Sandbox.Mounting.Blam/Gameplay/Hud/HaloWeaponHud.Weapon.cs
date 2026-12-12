@@ -78,7 +78,7 @@ public sealed partial class HaloWeaponHud {
 	}
 
 	static WeaponState BuildWeaponState( HaloWeapon weapon ) {
-		var magazine = weapon.Tag?.Magazine( 0 );
+		var magazine = weapon.Tag?.Magazine( 0 ) is { RoundsLoadedMaximum: > 0 } m ? m : null;
 		return new WeaponState {
 			Heat = Math.Clamp( weapon.Heat, 0, 1 ),
 			Age = Math.Clamp( weapon.Age, 0, 1 ),
@@ -95,19 +95,39 @@ public sealed partial class HaloWeaponHud {
 		};
 	}
 
+	static WeaponState BuildVehicleGunState( HaloVehicle vehicle ) {
+		var magazine = vehicle.Definition?.Weapon?.Magazine( 0 );
+		var loaded = Math.Max( 100, magazine?.RoundsLoadedMaximum ?? 100 );
+		var canFire = !vehicle.GunReloading && !vehicle.GunOverheated;
+		var mag = new MagazineState {
+			Reloading = vehicle.GunReloading,
+			CanFire = canFire,
+			Loaded = loaded,
+			Remaining = 999,
+		};
+		return new WeaponState {
+			Heat = Math.Clamp( vehicle.GunHeat, 0, 1 ),
+			Age = 0,
+			Overheated = vehicle.GunOverheated,
+			LoadedMaximum = magazine?.RoundsLoadedMaximum ?? 0,
+			Primary = mag,
+			Secondary = mag,
+		};
+	}
+
 	// crosshairs
 
 	// Draws every crosshair whose state is active across the hierarchy.
 	// The aim state is autoaim on an enemy; the zoom state is the zoom level.
 	// "flashes when active" crosshairs take their flash color, so the reticle turns red over an enemy.
 	// Latched warnings such as firing with no ammo stay up for one flash period.
-	bool DrawCrosshairs( HaloWeapon weapon, CrosshairInput input, List<WeaponHudInterfaceTag> hierarchy, WeaponState state, IHaloUnit target ) {
+	bool DrawCrosshairs( int zoomLevel, CrosshairInput input, List<WeaponHudInterfaceTag> hierarchy, WeaponState state, IHaloUnit target ) {
 		if ( hierarchy.Count == 0 ) return false;
 
 		var root = hierarchy[0];
 		var valid = new HashSet<string>( hierarchy.SelectMany( x => x.CrosshairTypes ?? Array.Empty<string>() ) );
 		var aimRef = target is not null ? 1 : 0;
-		var zoomRef = weapon.ZoomLevel >= 0 ? weapon.ZoomLevel + 1 : 0;
+		var zoomRef = zoomLevel >= 0 ? zoomLevel + 1 : 0;
 		var firing = input.Firing;
 		var noGrenades = input.NoGrenades;
 		var p = state.Primary;

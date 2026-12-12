@@ -6,12 +6,15 @@ namespace Halo2.Data;
 
 // A Halo 2 weapon tag: its triggers read the controls and fire its barrels, which take rounds from its magazines.
 public sealed class WeaponTag {
+	public string HudInterface { get; set; }
 	// The scale multiplayer draws the weapon at on the ground; 0 means 1.
 	public float MultiplayerOnGroundScale { get; set; }
 	// How hard damage pushes it on the ground: the object's acceleration scale.
 	public float AccelerationScale { get; set; }
 
 	public string Model { get; set; }
+	// Its impacts' effects and sounds by material: melee hits for a melee only weapon (energy sword).
+	public string MaterialEffects { get; set; }
 	// Its model's physics model when it has one (ball, assault bomb), in s&box units.
 	public CratePhysicsTag Physics { get; set; }
 	// The marker a hand holds the weapon by; empty for its origin.
@@ -19,6 +22,7 @@ public sealed class WeaponTag {
 	public string[] WeaponFlags { get; set; } = Array.Empty<string>();
 	public float HeatRecoveryThreshold { get; set; }
 	public float OverheatedThreshold { get; set; }
+	public float ExternalAgingAmount { get; set; }
 	// Fraction per second.
 	public float HeatLossPerSecond { get; set; }
 	public float OverheatedHeatLossPerSecond { get; set; }
@@ -35,9 +39,14 @@ public sealed class WeaponTag {
 	public string FirstHitMeleeDamage { get; set; }
 	public string FirstHitMeleeResponse { get; set; }
 	public string LungeMeleeDamage { get; set; }
+	public string EmptyMeleeDamage { get; set; }
+	public string EmptyMeleeResponse { get; set; }
+	public string MeleeDamageReportingType { get; set; }
 	public string LungeMeleeResponse { get; set; }
 	public int MagnificationLevels { get; set; }
 	public float[] MagnificationRange { get; set; }
+	// Halo 3 supplies its own transition duration.
+	public float WeaponZoomTime { get; set; }
 	// Degrees and world units.
 	public float AutoaimAngle { get; set; }
 	public float AutoaimRange { get; set; }
@@ -62,6 +71,9 @@ public sealed class WeaponTag {
 	public float MaximumTurningVelocity { get; set; }
 	// The first person model's offset from the camera: forward, left and up, world units.
 	public float[] FirstPersonWeaponOffset { get; set; }
+	public float[] FirstPersonWeaponOffsetOverride { get; set; }
+	// Third-person support weapon pitch bounds [min, max] in degrees (up positive), e.g. [-45, +65].
+	public float[] SupportThirdPersonCameraRange { get; set; }
 	// Fraction of the viewport width and height copied into the first person scope screen (sniper rifle).
 	public float[] FirstPersonScopeSize { get; set; }
 	public List<FirstPersonTag> FirstPerson { get; set; } = new();
@@ -76,6 +88,8 @@ public sealed class WeaponTag {
 	public string AgedWeapon { get; set; }
 	// How much heat lights the weapon's illumination.
 	public float HeatIllumination { get; set; }
+	// Overheat camera/damage response (weap +0x1F0, e.g. trigger_overheat.drdf on Beam Rifle & Spartan Laser).
+	public string OverheatedDamageEffect { get; set; }
 
 	public bool HasFlag( string flag ) => WeaponFlags?.Contains( flag ) ?? false;
 	public MagazineTag Magazine( int? index ) => index is int i && i >= 0 && i < (Magazines?.Count ?? 0) ? Magazines[i] : null;
@@ -111,6 +125,9 @@ public sealed class MagazineTag {
 	public int RoundsLoadedMaximum { get; set; }
 	public int RoundsInventoryMaximum { get; set; }
 	public int RoundsReloaded { get; set; }
+	public float ReloadTime { get; set; }
+	public string ReloadingEffect { get; set; }
+	public string ChamberingEffect { get; set; }
 	// Seconds.
 	public float ChamberTime { get; set; }
 	public List<MagazineEquipmentTag> MagazineEquipment { get; set; } = new();
@@ -140,6 +157,9 @@ public sealed class TriggerTag {
 	// Seconds.
 	public float ChargingTime { get; set; }
 	public float ChargedTime { get; set; }
+	public float ChargedDrainRate { get; set; }
+	public string ChargingEffect { get; set; }
+	public string DischargeEffect { get; set; }
 	// "none", "explode" or "discharge".
 	public string OverchargedAction { get; set; }
 	// How much the charge lights the weapon's illumination.
@@ -163,6 +183,7 @@ public sealed class BarrelTag {
 	public int MinimumRoundsLoaded { get; set; }
 	// Shots without a contrail between tracers.
 	public int RoundsBetweenTracers { get; set; }
+	public string OptionalBarrelMarkerName { get; set; }
 	public int ProjectilesPerShot { get; set; }
 	// Degrees.
 	public float MinimumError { get; set; }
@@ -176,6 +197,11 @@ public sealed class BarrelTag {
 	public float DualWieldDamageScale { get; set; }
 	// Forward, left and up of the camera, world units.
 	public float[] FirstPersonOffset { get; set; }
+	// Halo 3 stores single, right and left offsets in a block.
+	public sealed class OffsetEntry {
+		public float[] FirstPersonOffset { get; set; }
+	}
+	public OffsetEntry[] FirstPersonOffsets { get; set; }
 	public string Projectile { get; set; }
 	public float HeatGeneratedPerRound { get; set; }
 	public float AgeGeneratedPerRound { get; set; }

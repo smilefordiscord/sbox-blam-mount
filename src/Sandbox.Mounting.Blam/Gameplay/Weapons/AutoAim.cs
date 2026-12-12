@@ -77,6 +77,7 @@ public static class AutoAim {
 	// The pill axis point closest to the aim, pulled toward the aim by at most the width, scored by distance and angle.
 	static void Consider( IHaloUnit unit, IHaloUnit shooter, float width, in Parameters parameters, Vector3 position, Vector3 direction ) {
 		if ( unit is null || !unit.IsValid() || !unit.IsAlive || unit.GameObject == shooter?.GameObject ) return;
+		if ( shooter?.GameObject is { IsValid: true } s && unit.GameObject.IsDescendant( s ) ) return;
 		var (a, b) = Pill( unit );
 
 		if ( !AimAssist.PillPoint( a, b, width, position, direction, out var point, out var distance, out var angle ) ) return;

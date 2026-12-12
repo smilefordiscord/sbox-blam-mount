@@ -86,7 +86,7 @@ public static class HaloCombat {
 
 	// Halo 2's damage pyramid: a 5x5 grid of rays from the eyes, each the aim times the weapon's depth plus side steps
 	// of half its two angles (in radians), unscaled by the depth.
-	// A biped beats anything else and a nearer biped a farther one; the material is the last hit's.
+	// A biped beats anything else and a nearer biped a farther one; the material is the winning unit's, or the last world hit's without one (halo2.dll 0x8F40EE..0x8F413C).
 	public static MeleeHit MeleeTrace( Halo2Unit attacker, WeaponTag weapon, Vector3 origin, Vector3 aim, RewindContext rewind ) {
 		var scene = attacker.Scene;
 		var result = new MeleeHit { Material = -1 };
@@ -97,8 +97,10 @@ public static class HaloCombat {
 		var up = Perpendicular( forward ).Normal * (angles[0].DegreeToRadian() * 0.5f);
 		var right = Vector3.Cross( forward, Perpendicular( forward ).Normal ) * (angles[1].DegreeToRadian() * 0.5f);
 
+		var characterMaterial = Math.Max( 0, HaloSurfaces.MaterialIndex( HaloDataStore.SpartanDamage?.GlobalIndirectMaterialName ) );
 		var bestDistance = float.MaxValue;
 		var objectDistance = float.MaxValue;
+		var hitCharacter = false;
 		for ( var j = -2; j <= 2; j++ ) {
 			for ( var i = -2; i <= 2; i++ ) {
 				var ray = HaloUnits.ToInches( 1 ) * (forward * depth + up * j + right * i);
@@ -106,28 +108,63 @@ public static class HaloCombat {
 				var dir = ray / reach;
 				var wall = scene.Trace.Ray( origin, origin + ray )
 					.WithoutTags( Halo2Unit.NotStruck )
+					.IgnoreGameObjectHierarchy( attacker.GameObject )
 					.Run();
-				var limit = wall.Hit ? wall.Distance : reach;
+				var wallBlocked = wall.Hit && !wall.StartedSolid && Halo2Unit.For( wall.GameObject ) is null;
+				var limit = wallBlocked ? wall.Distance : reach;
 
 				if ( UnitTrace.Ray( scene, origin, dir, limit, rewind, attacker, out var hit ) ) {
-					result.Material = hit.Unit.HitMaterial;
 					if ( hit.Hit.Distance < bestDistance ) {
 						bestDistance = hit.Hit.Distance;
 						result.Target = hit.Unit;
 						result.Hit = hit.Hit;
+						result.Material = hit.Unit.HitMaterial;
 					}
 				}
-				else if ( wall.Hit ) {
-					result.Material = HaloSurfaces.MaterialOrDefault( wall.Surface );
-					if ( wall.Distance < objectDistance ) {
-						objectDistance = wall.Distance;
-						result.Object = wall.GameObject;
+				else if ( result.Target is null ) {
+					// Custom/workshop NPCs tagged "npc" that don't inherit BaseNpc are skipped by both wall (NotStruck) and UnitTrace.Ray.
+					var npcHit = UnitTrace.Trace( scene, origin, origin + dir * limit )
+						.IgnoreGameObjectHierarchy( attacker.GameObject )
+						.Run();
+					if ( npcHit.Hit && IsCharacterObject( npcHit.GameObject, npcHit.Surface ) ) {
+						var d = npcHit.StartedSolid ? 0 : npcHit.Distance;
+						if ( !hitCharacter || d < objectDistance ) {
+							hitCharacter = true;
+							objectDistance = d;
+							result.Object = npcHit.GameObject;
+							result.Material = characterMaterial;
+						}
+					}
+					else if ( wallBlocked ) {
+						if ( IsCharacterObject( wall.GameObject, wall.Surface ) ) {
+							if ( !hitCharacter || wall.Distance < objectDistance ) {
+								hitCharacter = true;
+								objectDistance = wall.Distance;
+								result.Object = wall.GameObject;
+								result.Material = characterMaterial;
+							}
+						}
+						else if ( !hitCharacter ) {
+							result.Material = HaloSurfaces.MaterialOrDefault( wall.Surface );
+							if ( wall.Distance < objectDistance ) {
+								objectDistance = wall.Distance;
+								result.Object = wall.GameObject;
+							}
+						}
 					}
 				}
 			}
 		}
 
 		return result;
+	}
+
+	static bool IsCharacterObject( GameObject go, Surface surface ) {
+		for ( var cur = go; cur.IsValid() && cur is not Scene; cur = cur.Parent ) {
+			if ( cur.Tags.Has( "npc" ) || cur.Tags.Has( "ragdoll" ) || cur.Tags.Has( "player" ) )
+				return true;
+		}
+		return surface?.ResourceName?.Contains( "flesh", StringComparison.OrdinalIgnoreCase ) ?? false;
 	}
 
 	// The axis Halo 2 builds a melee's grid from, perpendicular to the aim.
@@ -236,11 +273,21 @@ public static class HaloCombat {
 		return (feet.z + HaloUnits.ToInches( radius ), feet.z + HaloUnits.ToInches( MathF.Max( radius, height - radius ) ));
 	}
 
-	// Plays the material's melee hit sound and the damage effect's own sound on the attacker, following it.
-	// A miss plays neither.
-	public static void MeleeSound( Halo2Unit attacker, int material, string damageEffect ) {
+	// Plays a melee hit's sounds on the attacker, following it. A miss plays nothing.
+	// A melee only weapon (energy sword) plays its material effects' kind 15 (melee impact) sounds instead of the
+	// global melee sweetener and damage effect sound (halo2.dll 0x8FB020).
+	public static void MeleeSound( Halo2Unit attacker, WeaponTag weapon, int material, string damageEffect ) {
 		if ( material < 0 || !attacker.IsValid() ) return;
 		var game = HaloDataStore.Game;
+		if ( weapon?.MeleeOnly == true ) {
+			if ( string.IsNullOrEmpty( weapon.MaterialEffects ) || game is null ) return;
+			var (_, sound) = game.MaterialEffect( weapon.MaterialEffects, MaterialEffectsTag.MeleeImpact, material );
+			if ( sound is null ) return;
+			PlayOn( attacker, sound.Tag );
+			PlayOn( attacker, sound.SecondaryTag );
+			if ( sound.Sweetened ) PlayOn( attacker, game.Globals?.Material( material )?.SoundSweetenerSmall );
+			return;
+		}
 		PlayOn( attacker, game?.Globals?.Material( material )?.SoundSweetenerMelee );
 		PlayOn( attacker, game?.DamageEffect( damageEffect )?.Sound );
 	}

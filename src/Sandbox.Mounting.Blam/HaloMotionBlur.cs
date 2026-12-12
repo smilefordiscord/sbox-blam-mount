@@ -98,6 +98,7 @@ sealed class HaloMotionBlurPass
 		// Only in views with post-processing: skipped in reflection cubes, mirrors and scope captures.
 		var commands = new CommandList( "Halo motion blur" ) { Flags = CommandList.Flag.PostProcess };
 		var frame = commands.Attributes.GrabFrameTexture( "HaloMotionBlurFrame" );
+		commands.Attributes.GrabDepthTexture( "HaloMotionBlurDepth" );
 		var tiles = commands.GetRenderTarget( "halo_motion_tiles", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
 		var neighbours = commands.GetRenderTarget( "halo_motion_tiles_max", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
 

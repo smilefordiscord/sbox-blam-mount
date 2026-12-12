@@ -41,6 +41,37 @@ static class SandboxWeapons
 		new( "objects/weapons/support_high/flak_cannon/flak_cannon.weap", "Fuel Rod Gun", 4, 13, 35 ),
 	];
 
+	public static readonly Entry[] Halo3 =
+	[
+		new( "objects/weapons/melee/energy_blade/energy_blade.weap", "Energy Sword", 0, 21, 30 ),
+		new( "objects/weapons/melee/gravity_hammer/gravity_hammer.weap", "Gravity Hammer", 0, 22, 30 ),
+		new( "objects/weapons/pistol/magnum/magnum.weap", "M6G Magnum", 1, 21, 10 ),
+		new( "objects/weapons/pistol/automag/automag.weap", "Automag", 1, 22, 10 ),
+		new( "objects/weapons/pistol/plasma_pistol/plasma_pistol.weap", "Plasma Pistol", 1, 23, 10 ),
+		new( "objects/weapons/pistol/needler/needler.weap", "Needler", 1, 24, 15 ),
+		new( "objects/weapons/pistol/excavator/excavator.weap", "Mauler", 1, 25, 20 ),
+		new( "objects/weapons/rifle/smg/smg.weap", "M7 SMG", 2, 21, 15 ),
+		new( "objects/weapons/rifle/smg_silenced/smg_silenced.weap", "Suppressed SMG", 2, 22, 15 ),
+		new( "objects/weapons/rifle/spike_rifle/spike_rifle.weap", "Spiker", 2, 23, 15 ),
+		new( "objects/weapons/rifle/assault_rifle/assault_rifle.weap", "MA5C Assault Rifle", 2, 24, 20 ),
+		new( "objects/weapons/rifle/battle_rifle/battle_rifle.weap", "BR55HB Battle Rifle", 2, 25, 20 ),
+		new( "objects/weapons/rifle/covenant_carbine/covenant_carbine.weap", "Covenant Carbine", 2, 26, 25 ),
+		new( "objects/weapons/rifle/plasma_rifle/plasma_rifle.weap", "Plasma Rifle", 2, 27, 20 ),
+		new( "objects/weapons/rifle/plasma_rifle_red/plasma_rifle_red.weap", "Brute Plasma Rifle", 2, 28, 20 ),
+		new( "objects/weapons/support_low/sentinel_gun/sentinel_gun.weap", "Sentinel Beam", 2, 29, 25 ),
+		new( "objects/weapons/rifle/shotgun/shotgun.weap", "M90 Shotgun", 3, 21, 25 ),
+		new( "objects/weapons/rifle/sniper_rifle/sniper_rifle.weap", "Sniper Rifle", 3, 22, 30 ),
+		new( "objects/weapons/rifle/beam_rifle/beam_rifle.weap", "Beam Rifle", 3, 23, 30 ),
+		new( "objects/weapons/support_low/brute_shot/brute_shot.weap", "Brute Shot", 4, 21, 35 ),
+		new( "objects/weapons/support_high/rocket_launcher/rocket_launcher.weap", "Rocket Launcher", 4, 22, 40 ),
+		new( "objects/weapons/support_high/flak_cannon/flak_cannon.weap", "Fuel Rod Gun", 4, 23, 35 ),
+		new( "objects/weapons/support_high/spartan_laser/spartan_laser.weap", "Spartan Laser", 4, 24, 40 ),
+		new( "objects/weapons/turret/missile_pod/missile_pod.weap", "Missile Pod", 4, 25, 40 ),
+		new( "objects/weapons/turret/flamethrower/flamethrower.weap", "Flamethrower", 4, 26, 35 ),
+		new( "objects/weapons/turret/machinegun_turret/machinegun_turret.weap", "Machine Gun Turret", 4, 27, 35 ),
+		new( "objects/weapons/turret/plasma_cannon/plasma_cannon.weap", "Plasma Cannon", 4, 28, 35 ),
+	];
+
 	// entities/weapons/<the weapon tag's name>.prefab
 	public static string PrefabPath( string weaponTag ) => $"entities/weapons/{Name( weaponTag )}.prefab";
 
@@ -53,9 +84,10 @@ static class SandboxWeapons
 	public static Entry Unlisted( string weaponTag ) => new( weaponTag, Name( weaponTag ).Replace( '_', ' ' ), 2, 99, 0 );
 
 	// The icon is Halo's own weapon glyph, registered beside the prefab; without one the weapon keeps its spawn menu thumbnail.
-	public static void Register( MountContext context, Entry entry, string previewModel, ResourceLoader<BaseGameMount> icon, bool halo2, bool listed = true )
+	public static void Register<TWeapon>( MountContext context, Entry entry, string previewModel, ResourceLoader<BaseGameMount> icon = null, bool listed = true )
+		where TWeapon : HaloSandboxWeapon, new()
 	{
-		var loader = new WeaponPrefabLoader( entry, previewModel, halo2 );
+		var loader = new WeaponPrefabLoader<TWeapon>( entry, previewModel );
 		if ( listed ) loader.Tags.Add( "weapon" );
 		context.Add( ResourceType.PrefabFile, PrefabPath( entry.Tag ), loader );
 		if ( icon is not null ) context.Add( ResourceType.Texture, IconName( entry.Tag ), icon );
@@ -65,19 +97,27 @@ static class SandboxWeapons
 	static string IconName( string weaponTag ) => $"entities/weapons/{Name( weaponTag )}_icon";
 
 	// Sandbox's weapon bar and kill feed icon for a weapon prefab: Halo's glyph for it, else the prefab's spawn menu thumbnail.
-	public static Texture Icon( string prefab ) =>
-		Texture.Load( $"{System.IO.Path.ChangeExtension( prefab, null )}_icon.vtex", false ) is { IsError: false } icon ? icon : Texture.Load( $"thumb:{prefab}" );
+	public static Texture Icon( string prefab )
+	{
+		var path = $"{System.IO.Path.ChangeExtension( prefab, null )}_icon.vtex";
+		if ( MccMount.FindLoaderByPath( path ) is not null && Texture.Load( path, false ) is { IsError: false } icon )
+			return icon;
+		return Texture.Load( $"thumb:{prefab}" );
+	}
 }
 
 // One weapon's prefab: a networked object with the weapon component naming its tag; the component loads the rest from the mount's game data when it wakes.
-sealed class WeaponPrefabLoader( SandboxWeapons.Entry entry, string previewModel, bool halo2 ) : ResourceLoader<BaseGameMount>
+sealed class WeaponPrefabLoader<TWeapon>( SandboxWeapons.Entry entry, string previewModel ) : ResourceLoader<BaseGameMount>
+	where TWeapon : HaloSandboxWeapon, new()
 {
 	PrefabFile _prefab;
 
 	protected override Task<object> LoadAsync()
 	{
 		// Avoid yielding inside a scene deserialization callback batch where SyncContext.RunBlocking would pump the main thread queue.
-		if ( EngineInternals.IsCallbackBatchOpen() )
+		// A Halo 3 template only needs its tag and preview path. The spawned
+		// component loads the model and icon once the prefab is registered.
+		if ( EngineInternals.IsCallbackBatchOpen() || (ThreadSafe.IsMainThread && typeof( TWeapon ) == typeof( Halo3Weapon )) )
 			return Task.FromResult<object>( BuildPrefab() );
 
 		return LoadPreparedPrefabAsync();
@@ -110,11 +150,11 @@ sealed class WeaponPrefabLoader( SandboxWeapons.Entry entry, string previewModel
 			root.NetworkMode = NetworkMode.Object;
 			root.Tags.Add( "removable" );
 
-			HaloSandboxWeapon weapon = halo2 ? root.AddComponent<Halo2Weapon>() : root.AddComponent<HaloWeapon>();
-			if ( weapon is Halo2Weapon halo2Weapon ) halo2Weapon.WeaponTag = entry.Tag;
-			else ((HaloWeapon)weapon).WeaponTag = entry.Tag;
+			var weapon = root.AddComponent<TWeapon>();
+			weapon.WeaponTag = entry.Tag;
 			weapon.DisplayName = entry.Title;
-			if ( !Application.IsDedicatedServer ) weapon.DisplayIcon = SandboxWeapons.Icon( Path );
+			if ( !Application.IsDedicatedServer )
+				weapon.DisplayIcon = SandboxWeapons.Icon( Path );
 			weapon.PreferredSlot = entry.Slot;
 			weapon.SlotOrder = entry.Order;
 			weapon.Value = entry.Value;

@@ -1,7 +1,7 @@
 namespace Sandbox.Mounting.Blam;
 
 // Transparent draw objects kept between frames: slot i draws whatever is i-th this frame (render( i ) on the render side), bounds are only set when they change, and slots past what a frame needs turn off and go once unused for a while (a new object's first frame draws on the main thread).
-sealed class RenderSlots( Action<int> render, float life = 10 )
+sealed class RenderSlots( Action<int> render, float life = 10, bool overlay = false )
 {
 	sealed class Slot
 	{
@@ -83,6 +83,11 @@ sealed class RenderSlots( Action<int> render, float life = 10 )
 		so.Flags.IsOpaque = false;
 		so.Flags.IsTranslucent = true;
 		so.Flags.CastShadows = false;
+		if ( overlay )
+		{
+			so.Flags.OverlayLayer = true;
+			so.Flags.ExcludeGameLayer = false;
+		}
 		so.RenderingEnabled = false;
 		return so;
 	}

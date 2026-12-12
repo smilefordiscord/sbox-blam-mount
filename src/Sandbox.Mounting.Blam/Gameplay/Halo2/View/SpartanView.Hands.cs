@@ -66,9 +66,9 @@ public sealed partial class SpartanView {
 				return;
 			}
 
-			// Halo 2 hides the first person weapons while zoomed, by a scope or the binoculars.
+			// Halo 2 hides the first person weapons while zoomed, by a scope or the binoculars; their looping sounds keep playing.
 			var tag = weapons.HandTag( _hand );
-			Show( visible && Spartan.ZoomLevel < 0 );
+			Show( visible && Spartan.ZoomLevel < 0, audible: visible );
 			if ( Shown && tag?.FirstPersonScopeSize is { Length: >= 2 } scope && scope[0] > 0 && scope[1] > 0 )
 				Spartan.Scene.RenderAttributes.Set( "HaloScopeSize", new Vector4( scope[0], scope[1], 0, 0 ) );
 
@@ -180,8 +180,8 @@ public sealed partial class SpartanView {
 			_graph = graph;
 			_shieldShell = CreateShell( _renderer, fpModel, graph.ShieldMaterial );
 			_overshieldShell = CreateShell( _renderer, fpModel, graph.OvershieldMaterial );
-			// The weapon's effects, lens flares and looping sounds.
-			_attachments = ObjectAttachments.Create( path, _renderer, firstPerson: true );
+			// The weapon's effects, lens flares and looping sounds; sounds ride the weapon object so hiding the view model while zoomed doesn't cut them off.
+			_attachments = ObjectAttachments.Create( path, _renderer, firstPerson: true, Spartan.GameObject );
 
 			_shownRounds = Spartan.HandState( _hand ).Loaded;
 			_roundsRamp = 0;
@@ -275,11 +275,12 @@ public sealed partial class SpartanView {
 		}
 
 		// Hidden weapons keep animating as in Halo, so unscoping mid-draw shows the draw where it has got to.
-		public void Show( bool show ) {
+		// audible stays true while zoomed in first person so looping weapon sounds (beam rifle overheat, sword hum) keep playing.
+		public void Show( bool show, bool? audible = null ) {
 			if ( !_viewModel.IsValid() ) return;
 
 			// The attachments ride the view model's markers, which stay enabled with it.
-			_attachments?.SetVisible( show );
+			_attachments?.SetVisible( show, audible );
 			if ( _viewModel.Enabled == show ) return;
 
 			if ( !show ) LocalViewEffects( _hand ).Drop();

@@ -194,10 +194,11 @@ public sealed class AnimationClip {
 	public Dictionary<string, Track> Tracks { get; } = new( StringComparer.OrdinalIgnoreCase );
 
 	// resource is the mount path the graph's index gives.
-	public static AnimationClip Load( string resource ) {
-		var prefix = $"mount://{Data.HaloMountCheck.Ident}/";
+	public static AnimationClip Load( string resource, string mountIdent = null, Func<string, string> readMount = null ) {
+		var ident = mountIdent ?? Data.HaloMountCheck.Ident;
+		var prefix = $"mount://{ident}/";
 		var path = resource.StartsWith( prefix ) ? resource[prefix.Length..] : resource;
-		var json = Data.HaloDataStore.ReadMount( path );
+		var json = (readMount ?? Data.HaloDataStore.ReadMount)( path );
 		if ( string.IsNullOrEmpty( json ) ) return null;
 
 		var file = Json.Deserialize<FileClip>( json );

@@ -185,6 +185,13 @@ static class RenderModelBuilder
 
 		var markers = PrepareMarkers( model, bones, pose, scale );
 
+		var animated = skinned && animations is { Count: > 0 };
+		if ( physics is null && animated && bones is not null && hlmt is not null && IsMachineModel( hlmt ) && PhysicsModelPlan.For( hlmt ) is { Bodies.Count: > 0 } machinePhysics
+			&& machinePhysics.Bodies.Any( b => b.Shapes.Count > 0 && b.RenderNode >= 0 && b.RenderNode < bones.Length ) )
+		{
+			physics = machinePhysics;
+		}
+
 		PhysicsModelBodies.PreparedTraceMesh physicsTrace = null;
 		CollisionHulls.Prepared collisionHulls = null;
 		var fallbackCollisionMesh = false;
@@ -197,7 +204,7 @@ static class RenderModelBuilder
 		else if ( collisionIndices.Count > 0 )
 		{
 			if ( CollisionModelTag.IsCollisionModel( hlmt?.CollisionModel ) )
-				collisionHulls = PrepareCollisionHulls( new CollisionModelTag( hlmt.CollisionModel ), model, bones, pose, scale );
+				collisionHulls = PrepareCollisionHulls( new CollisionModelTag( hlmt.CollisionModel ), model, bones, pose, scale, allowMeshFallback: !animated );
 
 			if ( collisionHulls is null && hlmt?.CollisionModel is { Address: not 0 } )
 				fallbackCollisionMesh = true;
@@ -263,8 +270,9 @@ static class RenderModelBuilder
 				builder.WithLodDistance( lod, NeverSwitchDistance );
 		}
 
+		List<Material> variantMaterials = null;
 		if ( prepared.Variants is not null )
-			ApplyVariantColors( builder, prepared.Model, prepared.Variants, materials, parts.Used, prepared.MaterialBase, prepared.Lighting, prepared.Camouflaged, parts.Functions );
+			variantMaterials = ApplyVariantColors( builder, prepared.Model, prepared.Variants, materials, parts.Used, prepared.MaterialBase, prepared.Lighting, prepared.Camouflaged, parts.Functions );
 
 		if ( prepared.Skinned )
 		{
@@ -276,7 +284,7 @@ static class RenderModelBuilder
 
 		if ( prepared.Physics is not null )
 		{
-			PhysicsModelBodies.AddPrepared( builder, prepared.Physics, prepared.Bones, prepared.Scale, prepared.PhysicsTrace );
+			PhysicsModelBodies.AddPrepared( builder, prepared.Physics, prepared.Bones, prepared.Pose, prepared.Scale, prepared.PhysicsTrace );
 		}
 		else if ( prepared.CollisionIndices.Count > 0 )
 		{
@@ -289,7 +297,10 @@ static class RenderModelBuilder
 			builder.AddTraceMesh( prepared.CollisionVertices, prepared.CollisionIndices );
 		}
 
-		return builder.Create();
+		var built = builder.Create().HoldMaterials( variantMaterials is null ? parts.Used : parts.Used.Concat( variantMaterials ) );
+		if ( prepared.Lighting == ModelLighting.Object )
+			MovingObjectLights.RegisterModel( built, prepared.Name, firstPerson: false );
+		return built;
 	}
 
 	/// <param name="name">The model's resource name; materials are named below it.</param>
@@ -311,8 +322,121 @@ static class RenderModelBuilder
 			? BuildPrepared( prepared, materials )
 			: null;
 
+	// A biped's model refitted onto s&box's human skeleton as a player model (see PlayerBody), or null when its skeleton doesn't fit.
+	public static Model BuildPlayer( string name, RenderModelTag model, ModelTag hlmt, float scale, Sandbox.Diagnostics.Logger log, string defaultVariant = null )
+	{
+		var pose = DefaultPose( model, scale );
+		var body = PlayerBody.Create( model.Nodes.Select( n => n.Name ).ToArray(), model.Nodes.Select( n => n.Parent ).ToArray(), pose, log );
+		if ( body is null )
+			return null;
+
+		var variant = hlmt is null ? null : !string.IsNullOrEmpty( defaultVariant ) ? hlmt.FindVariant( defaultVariant ) : ModelPermutations.DefaultVariant( hlmt );
+		var defaults = hlmt is null ? null : ModelPermutations.Likeliest( model, variant );
+		var materialBase = System.IO.Path.ChangeExtension( name, null );
+		var functions = ShaderFunctions.Slots( model.Materials );
+		var choicesList = new List<PreparedChoice>();
+
+		for ( var r = 0; r < model.Regions.Count; r++ )
+		{
+			var region = model.Regions[r];
+			var shown = defaults?[r] ?? 0;
+			if ( shown < 0 || shown >= region.Permutations.Count )
+				continue;
+
+			ModelParts.PrepareRegion( choicesList, model, region, [shown], null, skinned: true,
+				( permutation, section ) =>
+				{
+					var vertices = ReadVertices( section, model, scale, permutation.HighestSection, permutation.HighestLevel, default );
+					for ( var i = 0; i < vertices.Count; i++ )
+					{
+						var v = vertices[i];
+						(v.Position, v.Normal, v.Tangent, v.BlendIndices, v.BlendWeights) = body.Refit( v.Position, v.Normal, v.Tangent, v.BlendIndices, v.BlendWeights );
+						vertices[i] = v;
+					}
+					return vertices;
+				} );
+		}
+
+		var builder = Model.Builder.WithName( name );
+		var materials = new Dictionary<int, Material>();
+		var allVertices = new List<Halo2SkinnedVertex>();
+		var parts = new ModelParts( builder, materialBase, ModelLighting.Object, named: hlmt is not null, camouflaged: false, grouped: false )
+		{
+			Functions = functions,
+		};
+
+		foreach ( var choice in choicesList )
+		{
+			parts.AddPreparedChoice( materials, choice, skinned: true, ( _, vertices, drawn ) =>
+			{
+				if ( drawn )
+					allVertices.AddRange( vertices );
+			} );
+		}
+
+		if ( parts.Count == 0 )
+			return null;
+
+		List<Material> variantMaterials = null;
+		if ( hlmt is not null && PrepareVariantColors( model, hlmt, defaultVariant ) is { } variantColors )
+			variantMaterials = ApplyVariantColors( builder, model, variantColors, materials, parts.Used, materialBase, ModelLighting.Object, functions: functions );
+
+		AddBones( builder, body.BoneParents, body.BoneNames, body.BonePose, allVertices );
+		body.AddAttachments( builder );
+		body.AddHitboxes( builder );
+		body.AddPhysics( builder );
+
+		var built = builder.Create().HoldMaterials( variantMaterials is null ? parts.Used : parts.Used.Concat( variantMaterials ) );
+		MovingObjectLights.RegisterModel( built, name, firstPerson: false );
+		return built;
+	}
+
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CacheFile, HashSet<uint>> MachineModels = new();
+	static readonly HashSet<string> RegisteredMachineModels = new( StringComparer.OrdinalIgnoreCase );
+
+	// Records a model path used by a machine tag (mach), including models in shared.map referenced by map-local machines.
+	public static void MarkMachineModel( string resourcePath )
+	{
+		if ( string.IsNullOrEmpty( resourcePath ) )
+			return;
+		lock ( RegisteredMachineModels )
+			RegisteredMachineModels.Add( resourcePath );
+	}
+
+	// Whether any machine tag (mach) uses this hlmt: moving devices (Zanzibar's wheel and blades, Terminal's train, Ivory Tower's elevator) use their author-crafted Havok phmo shapes instead of fragmented collision BSPs.
+	static bool IsMachineModel( ModelTag hlmt )
+	{
+		if ( hlmt?.Tag is not { } tag )
+			return false;
+
+		if ( !string.IsNullOrEmpty( tag.Path ) )
+		{
+			var path = Halo2Mount.ResourcePath( tag.Path );
+			lock ( RegisteredMachineModels )
+			{
+				if ( RegisteredMachineModels.Contains( path ) )
+					return true;
+			}
+		}
+
+		if ( tag.Cache is not { } cache )
+			return false;
+
+		var set = MachineModels.GetValue( cache, static c =>
+		{
+			var ids = new HashSet<uint>();
+			foreach ( var entry in c.Tags )
+			{
+				if ( entry.Class == MachineTag.Class && entry.Address != 0 && ObjectTag.IsObject( entry ) && new ObjectTag( entry ).Model is { Address: not 0 } m )
+					ids.Add( m.Id );
+			}
+			return ids;
+		} );
+		return set.Contains( tag.Id );
+	}
+
 	// Prepares Halo's collision model off the main thread as per-node bodies with fixed joints when skinned, or one model-space body without a skeleton.
-	static CollisionHulls.Prepared PrepareCollisionHulls( CollisionModelTag collision, RenderModelTag model, string[] bones, Transform[] pose, float scale )
+	static CollisionHulls.Prepared PrepareCollisionHulls( CollisionModelTag collision, RenderModelTag model, string[] bones, Transform[] pose, float scale, bool allowMeshFallback = true )
 	{
 		var bsps = collision.Regions.Select( r => r.Permutations.FirstOrDefault() ).Where( p => p is not null ).SelectMany( p => p.Bsps ).Where( b => b.Bsp.Surfaces.Count > 0 ).ToList();
 		if ( bsps.Count == 0 )
@@ -371,7 +495,7 @@ static class RenderModelBuilder
 						}
 					}
 					return (bsp.Vertices.Select( ToBody ).ToArray(), indices.ToArray(), triangleSurfaces.ToArray());
-				} ) );
+				}, allowMeshFallback: allowMeshFallback ) );
 			}
 
 			preparedBodies.Add( new CollisionHulls.PreparedBody( group.Key >= 0 ? bones[group.Key] : null, group.Key >= 0 ? bindPose : null, mainMaterial, shapes ) );
@@ -449,7 +573,7 @@ static class RenderModelBuilder
 	}
 
 	// Reads variant change colour tables and tinted shader indices off the main thread.
-	public static PreparedVariantColors PrepareVariantColors( RenderModelTag model, ModelTag hlmt )
+	public static PreparedVariantColors PrepareVariantColors( RenderModelTag model, ModelTag hlmt, string defaultVariant = null )
 	{
 		var owner = ModelPermutations.ModelOwner( hlmt.Tag );
 		if ( owner is null || owner.ChangeColors.Count == 0 || hlmt.Variants.Count == 0 )
@@ -466,7 +590,8 @@ static class RenderModelBuilder
 		if ( tintedIndices.Count == 0 )
 			return null;
 
-		var defaultColors = owner.InitialChangeColors( ModelPermutations.DefaultVariant( hlmt )?.Name, System.Numerics.Vector3.Zero );
+		var defaultName = !string.IsNullOrEmpty( defaultVariant ) ? hlmt.FindVariant( defaultVariant )?.Name : ModelPermutations.DefaultVariant( hlmt )?.Name;
+		var defaultColors = owner.InitialChangeColors( defaultName, System.Numerics.Vector3.Zero );
 		var variants = new List<(string Name, string Key, System.Numerics.Vector3?[] Colors)>();
 		var names = new HashSet<string>( StringComparer.OrdinalIgnoreCase ) { "default" };
 		foreach ( var variant in hlmt.Variants )
@@ -482,8 +607,8 @@ static class RenderModelBuilder
 		return new PreparedVariantColors( tintedIndices, defaultColors, variants );
 	}
 
-	// Commits prepared variant change colours and material groups on the main thread.
-	public static void ApplyVariantColors( ModelBuilder builder, RenderModelTag model, PreparedVariantColors prepared, Dictionary<int, Material> materials, List<Material> used,
+	// Commits prepared variant change colours and material groups on the main thread, returning the variant material copies made.
+	public static List<Material> ApplyVariantColors( ModelBuilder builder, RenderModelTag model, PreparedVariantColors prepared, Dictionary<int, Material> materials, List<Material> used,
 		string materialBase, ModelLighting lighting, bool camouflaged = false, IReadOnlyList<string> functions = null )
 	{
 		var tinted = materials
@@ -491,13 +616,14 @@ static class RenderModelBuilder
 			.DistinctBy( m => m.Value )
 			.ToList();
 		if ( tinted.Count == 0 )
-			return;
+			return null;
 
 		foreach ( var (_, material) in tinted )
 			OpaqueMaterial.SetVariantChangeColors( material, prepared.DefaultColors, picked: false );
 
 		// Variants with the same colours share their materials.
 		var copies = new Dictionary<string, Material[]>();
+		var made = new List<Material>();
 		builder.AddMaterialGroup( "default" ).AddMaterials( used.ToArray() );
 		foreach ( var (variantName, key, colors) in prepared.Variants )
 		{
@@ -514,11 +640,14 @@ static class RenderModelBuilder
 
 					OpaqueMaterial.SetVariantChangeColors( copy, colors, picked: true );
 					group[used.IndexOf( material )] = copy;
+					made.Add( copy );
 				}
 			}
 
 			builder.AddMaterialGroup( variantName ).AddMaterials( group );
 		}
+
+		return made;
 	}
 
 	/// <summary>
@@ -675,7 +804,10 @@ static class RenderModelBuilder
 	/// Adds the nodes as bones, parents first, each bounded by the vertices it moves (a skinned model's
 	/// render bounds are its bones' bounds in their current pose).
 	/// </summary>
-	public static void AddBones( ModelBuilder builder, IReadOnlyList<RenderModelNode> nodes, string[] names, Transform[] pose, List<Halo2SkinnedVertex> vertices )
+	public static void AddBones( ModelBuilder builder, IReadOnlyList<RenderModelNode> nodes, string[] names, Transform[] pose, List<Halo2SkinnedVertex> vertices ) =>
+		AddBones( builder, nodes.Select( n => n.Parent ).ToArray(), names, pose, vertices );
+
+	public static void AddBones( ModelBuilder builder, IReadOnlyList<int> parents, string[] names, Transform[] pose, List<Halo2SkinnedVertex> vertices )
 	{
 		var bounds = new BBox?[names.Length];
 		void Include( int bone, int weight, Vector3 position )
@@ -697,7 +829,7 @@ static class RenderModelBuilder
 
 		for ( var i = 0; i < names.Length; i++ )
 		{
-			var parent = nodes[i].Parent;
+			var parent = parents[i];
 			builder.AddBone( names[i], pose[i].Position, pose[i].Rotation, bounds[i] ?? new BBox( Vector3.Zero, Vector3.Zero ), parent < 0 ? null : names[parent] );
 		}
 	}

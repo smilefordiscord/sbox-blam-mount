@@ -8,7 +8,7 @@ namespace HaloWeapons;
 
 // The weapons, vehicles and equipment Halo maps place (CE, Halo 2 and Halo 3) in Sandbox, which the mount draws as plain models tagged with their kind.
 // halo_map_items 0 (the default) hides them on every machine, so a map starts with only what players spawn. With 1 the host spawns networked Sandbox
-// weapons and HaloVehicles in place of the ones the mount has prefabs for (Halo CE's weapons and vehicles, Halo 2's multiplayer weapons), multiplayer
+// weapons and HaloVehicles in place of the ones the mount has prefabs for (all three games' supported weapons and Halo CE's vehicles), multiplayer
 // item spawns bring theirs back as Halo does, and the rest stay as models. Other game types' objects never show: the scene loaders place them off.
 // Only in Sandbox, since a game of its own (halo1sbox) handles a map's items itself. Sandbox's cleanup can't reach it (its events are a game type a mount can't implement), so cleaned up items stay gone.
 public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
@@ -102,7 +102,9 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		var prefix = game == MapGame.Halo3 ? "halo3_" : "";
 		var vehicle = placed.Tags.Has( prefix + "vehicle" );
 		var weapon = placed.Tags.Has( prefix + "weapon" );
-		if ( !vehicle && !weapon && !placed.Tags.Has( prefix + "equipment" ) ) return null;
+		var equipment = placed.Tags.Has( prefix + "equipment" )
+			|| (game == MapGame.Halo3 && (placed.Tags.Has( "halo3_mp_powerup" ) || placed.Tags.Has( "halo3_mp_equipment" )));
+		if ( !vehicle && !weapon && !equipment ) return null;
 
 		var item = new Item {
 			Placed = placed,
@@ -112,19 +114,84 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 			RespawnSeconds = IndexOf( placed, "respawn_" ) ?? 0,
 		};
 
-		if ( game == MapGame.HaloCe && data is not null && TagOf( data, placed, vehicle ) is { } tag ) {
-			if ( vehicle && VehicleDefinition.Get( tag ) is not null ) {
+		if ( game == MapGame.HaloCe ) {
+			var tag = data is not null ? TagOf( data, placed, vehicle ) : null;
+			if ( vehicle && tag is not null && VehicleDefinition.Get( tag ) is not null ) {
 				item.Prefab = Prefab<HaloCeGame>( SandboxVehicles.PrefabPath( tag ) );
 				if ( item.Prefab is null ) item.VehicleTag = tag;
 			}
-			else if ( weapon && HaloDataStore.Game?.Weapon( tag ) is not null )
+			else if ( weapon && tag is not null && HaloDataStore.Game?.Weapon( tag ) is not null ) {
 				item.Prefab = Prefab<HaloCeGame>( $"entities/weapons/{FileName( tag ).Replace( ' ', '_' )}.prefab" );
+			}
+			else if ( equipment && EquipmentPrefabPath( game, tag ?? placed.Name ) is { } eqPath ) {
+				item.Prefab = Prefab<HaloCeGame>( eqPath );
+			}
 		}
 		// Halo 2's weapon prefabs are named after the tag's file, as the object is.
-		else if ( game == MapGame.Halo2 && weapon )
-			item.Prefab = Prefab<Halo2.Combat.Halo2Game>( $"entities/weapons/{placed.Name.Replace( ' ', '_' )}.prefab" );
+		else if ( game == MapGame.Halo2 ) {
+			if ( weapon )
+				item.Prefab = Prefab<Halo2.Combat.Halo2Game>( $"entities/weapons/{placed.Name.Replace( ' ', '_' )}.prefab" );
+			else if ( equipment && EquipmentPrefabPath( game, placed.Name ) is { } eqPath )
+				item.Prefab = Prefab<Halo2.Combat.Halo2Game>( eqPath );
+		}
+		else if ( game == MapGame.Halo3 ) {
+			if ( weapon ) {
+				// ScenarioObjectsBuilder adds " (scenario name)" to named placements.
+				var suffix = placed.Name.IndexOf( " (", StringComparison.Ordinal );
+				var file = suffix < 0 ? placed.Name : placed.Name[..suffix];
+				item.Prefab = Prefab<Halo3Game>( SandboxWeapons.PrefabPath( file ) );
+			}
+			else if ( equipment && EquipmentPrefabPath( game, placed.Name ) is { } h3Path )
+				item.Prefab = Prefab<Halo3Game>( h3Path );
+		}
 
 		return item;
+	}
+
+	// Maps a placed Halo CE, Halo 2 or Halo 3 equipment/powerup tag or object name to its SandboxEquipment prefab path, or null.
+	static string EquipmentPrefabPath( MapGame game, string nameOrTag ) {
+		if ( string.IsNullOrEmpty( nameOrTag ) ) return null;
+		var key = nameOrTag.ToLowerInvariant().Replace( '\\', '/' );
+
+		// Powerups (Health Pack, Overshield, Active Camouflage) across CE, Halo 2 and Halo 3.
+		// In Halo 3 multiplayer, powerup_red is Overshield and powerup_yellow is Custom Powerup.
+		if ( key.Contains( "health" ) || key.Contains( "powerup_yellow" ) )
+			return SandboxEquipment.HealthPackPath;
+		if ( key.Contains( "overshield" ) || key.Contains( "over shield" ) || key.Contains( "super shield" ) || key.Contains( "powerup_red" ) )
+			return SandboxEquipment.OvershieldPath;
+		if ( key.Contains( "camo" ) || key.Contains( "invis" ) || key.Contains( "powerup_blue" ) )
+			return SandboxEquipment.ActiveCamoPath;
+
+		// Halo CE / Halo 2 grenades placed as equipment.
+		if ( game is MapGame.HaloCe or MapGame.Halo2 ) {
+			if ( key.Contains( "frag" ) && key.Contains( "grenade" ) )
+				return SandboxEquipment.FragGrenadePath;
+			if ( key.Contains( "plasma" ) && key.Contains( "grenade" ) )
+				return SandboxEquipment.PlasmaGrenadePath;
+		}
+
+		// Halo 3 deployable MP equipment.
+		if ( game == MapGame.Halo3 ) {
+			for ( int i = 0; i < SandboxEquipment.Halo3Grenades.Length; i++ )
+				if ( key.Contains( SandboxEquipment.Halo3Grenades[i].Tag ) )
+					return SandboxEquipment.Halo3GrenadePath( i );
+			if ( key.Contains( "bubbleshield" ) || key.Contains( "bubble_shield" ) )
+				return SandboxEquipment.Halo3EquipmentPrefabPath( Halo3EquipmentKind.BubbleShield );
+			if ( key.Contains( "gravlift" ) || key.Contains( "grav_lift" ) || key.Contains( "gravity_lift" ) )
+				return SandboxEquipment.Halo3EquipmentPrefabPath( Halo3EquipmentKind.GravityLift );
+			if ( key.Contains( "regenerator" ) )
+				return SandboxEquipment.Halo3EquipmentPrefabPath( Halo3EquipmentKind.Regenerator );
+			if ( key.Contains( "powerdrain" ) || key.Contains( "power_drain" ) )
+				return SandboxEquipment.Halo3EquipmentPrefabPath( Halo3EquipmentKind.PowerDrain );
+			if ( key.Contains( "tripmine" ) || key.Contains( "trip_mine" ) )
+				return SandboxEquipment.Halo3EquipmentPrefabPath( Halo3EquipmentKind.TripMine );
+			if ( key.Contains( "superflare" ) || key.Contains( "flare" ) )
+				return SandboxEquipment.Halo3EquipmentPrefabPath( Halo3EquipmentKind.Flare );
+			if ( key.Contains( "instantcover" ) || key.Contains( "deployable_cover" ) )
+				return SandboxEquipment.Halo3EquipmentPrefabPath( Halo3EquipmentKind.DeployableCover );
+		}
+
+		return null;
 	}
 
 	// A CE scenario placement's tag (placement_<kind>_<index>), or the item a multiplayer item spawn (netgame_item_<index>) showed, by name in its collection.
@@ -193,7 +260,10 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		return go;
 	}
 
-	static bool Lying( Item item ) => item.Current.IsValid() && (item.Vehicle || item.Current.GetComponent<BaseCombatWeapon>() is { IsHeld: false });
+	static bool Lying( Item item ) => item.Current.IsValid()
+		&& (item.Vehicle
+			|| item.Current.GetComponent<BaseCombatWeapon>() is { IsHeld: false }
+			|| item.Current.GetComponent<HaloPowerupPickup>() is { Available: true });
 
 	// Host: each multiplayer item spawn is due once a period. A new item comes when the last one was taken, or knocked away
 	// and come to rest elsewhere (that one goes), as Halo's netgame equipment does.

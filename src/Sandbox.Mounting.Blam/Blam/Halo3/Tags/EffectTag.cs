@@ -355,6 +355,9 @@ public sealed class EffectTag
 
 	public string LocationName( int index ) => index >= 0 && index < Locations.Count ? Locations[index] : "";
 
+	// Modes 0 and 3 are shared. Modes 1 and 2 select the view and world versions.
+	public static bool VisibleInCamera( int mode, bool firstPerson ) => mode != (firstPerson ? 2 : 1);
+
 	public static bool IsEffect( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;
 
 	public override string ToString() => Tag.ToString();

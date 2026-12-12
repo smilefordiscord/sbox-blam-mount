@@ -471,6 +471,7 @@ PS
 	#include "halo/halo1_maps.hlsl"
 
 	#include "halo/color.hlsl"
+	#include "halo/ambient_occlusion.hlsl"
 
 	#include "halo/fog.hlsl"
 
@@ -623,7 +624,7 @@ PS
 	// to linear and back with that curve (halo/color.hlsl). A plain 2.2 power is close for mid tones but crushes the
 	// darks: Halo 0.05 came out at 4/255 instead of 13, and objects in shade (b30's forest trunks)
 	// were near black next to ground drawn with the sRGB curve.
-	float4 ShadeHalo(Material m, float3 colorGamma, float3 reflectedGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0 )
+	float4 ShadeHalo(Material m, float3 colorGamma, float3 reflectedGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0, float ao = 1.0 )
 	{
 		LightingTerms_t lightingTerms = InitLightingTerms();
 		CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
@@ -664,6 +665,7 @@ PS
 		float3 vSpecular = lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb;
 		if ( haloLit )
 		{
+			lightingTerms.flDynamicAmbientOcclusion = ao;
 			vDiffuse = GammaToLinear( colorGamma * haloLightGamma + reflectedGamma ) * g_flHaloObjectLightScale;
 			vSpecular = specularLinear;
 		}
@@ -890,6 +892,8 @@ PS
 		if ( g_flHaloPointLightReflection > 0.5 )
 			reflectionTint = max( reflectionTint, saturate( pointLight * 2 ) * saturate( dot( pointLight, float3( 0.299, 0.587, 0.114 ) ) * 1.5 ) );
 
+		float ao = HaloAmbientOcclusion( i.vPositionSs );
+
 		// Reflection: the cube map seen in the surface, tinted and brightened differently head on
 		// and at glancing angles, and faded out with distance. It's scaled by the reflection tint of
 		// the ground the object stands on (see ObjectLight.DefaultReflectionTint). Like Halo's model
@@ -916,6 +920,8 @@ PS
 				reflection = lerp( reflection, ApplyDetail( reflection, detail, g_flDetailFunction ), detailMask );
 
 			reflectionGamma = saturate( reflection );
+			if ( ao < 0.9999 )
+				reflectionGamma = HaloScaleGammaByLinear( reflectionGamma, ao.xxx );
 		}
 
 		Material m = Material::From( i );
@@ -945,7 +951,10 @@ PS
 		light0 *= HaloObjectSunShadow( positionWs, normalize( i.vNormalWs.xyz ), toLight0, i.vPositionSs );
 		float facingLight0 = dot( normal, toLight0 );
 		facingLight0 = max( facingLight0, -facingLight0 * g_flTranslucency );
-		float3 haloLight = saturate( ambient + light0 * saturate( facingLight0 ) + light1 * saturate( dot( normal, toLight1 ) ) + pointLight );
+		float3 bakedLight = saturate( ambient + light0 * saturate( facingLight0 ) + light1 * saturate( dot( normal, toLight1 ) ) );
+		if ( ao < 0.9999 )
+			bakedLight = HaloScaleGammaByLinear( bakedLight, HaloDiffuseAmbientOcclusion( ao, GammaToLinearSaturated( color ) ) );
+		float3 haloLight = saturate( bakedLight + pointLight );
 
 		#if HALO1_MODEL_SKIN
 			// Metal has no diffuse color, only highlights and reflections tinted by its own color;
@@ -983,13 +992,14 @@ PS
 				environment = GammaToLinear( saturate( lightSeen * cubeShape ) ) * g_flHaloObjectLightScale;
 			}
 			specular += environment * g_flSkinReflectionScale * SkinEnvironmentBrdf( f0, roughness, facingEye );
+			specular *= ao;
 
 			// The scene's own lighting, before any map is built.
 			m.Albedo = SrgbGammaToLinear( color );
 			m.Metalness = metal;
 			m.Roughness = roughness;
 
-			float4 result = ShadeHalo( m, diffuseColor, reflectionGamma, added, haloLight, haloLit, specular );
+			float4 result = ShadeHalo( m, diffuseColor, reflectionGamma, added, haloLight, haloLit, specular, ao );
 
 			// Debugging aid, set on the renderer: 1 the diffuse part alone, 2 highlights and
 			// reflections alone, 3 the environment reflected, 4 metal, 5 roughness.
@@ -1000,7 +1010,7 @@ PS
 			else if ( skinDebug == 4 ) result.rgb = metal;
 			else if ( skinDebug == 5 ) result.rgb = roughness;
 		#else
-			float4 result = ShadeHalo( m, color, reflectionGamma, added, haloLight, haloLit );
+			float4 result = ShadeHalo( m, color, reflectionGamma, added, haloLight, haloLit, 0, ao );
 		#endif
 
 		#if HALO1_MODEL_CAMOUFLAGED

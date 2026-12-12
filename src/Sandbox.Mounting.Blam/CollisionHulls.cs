@@ -8,8 +8,10 @@ static class CollisionHulls
 {
 	public const int MaximumHalfEdges = ModelCollision.MaximumHullHalfEdges;
 
-	// A collision BSP prepared off the main thread as either convex hulls or a fallback triangle mesh with surface slots.
-	public sealed record PreparedShape( List<Vector3[]> Hulls, Vector3[] Vertices, uint[] Indices, byte[] Surfaces );
+	// A collision BSP or physics model shape prepared off the main thread as convex hulls, primitive shapes (sphere/capsule/box), or a fallback triangle mesh with surface slots.
+	public readonly record struct PreparedBox( Vector3 HalfExtents, Transform Transform );
+	public sealed record PreparedShape( List<Vector3[]> Hulls, Vector3[] Vertices, uint[] Indices, byte[] Surfaces,
+		List<Sphere> Spheres = null, List<Capsule> Capsules = null, List<PreparedBox> Boxes = null );
 
 	// Optional rigid body mass and damping carried from a Halo physics model.
 	public readonly record struct BodyMass( float Mass, float LinearDamping, float AngularDamping );
@@ -41,20 +43,38 @@ static class CollisionHulls
 		}
 	}
 
-	// Prepares a BSP's convex pieces (its ConvexPieces( MaximumHalfEdges )) off the main thread, or falls back to its triangle mesh.
+	// Prepares a BSP's convex pieces (its ConvexPieces( MaximumHalfEdges )) off the main thread, or falls back to its triangle mesh (only when allowMeshFallback is true: ModelPhysics ignores mesh shapes, so animated/keyframed bodies keep their convex hulls).
 	public static PreparedShape PrepareShape( List<System.Numerics.Vector3[]> pieces, Func<System.Numerics.Vector3, Vector3> toBody,
-		Func<(Vector3[] Vertices, uint[] Indices, byte[] Surfaces)> mesh )
+		Func<(Vector3[] Vertices, uint[] Indices, byte[] Surfaces)> mesh, bool allowMeshFallback = true )
 	{
-		if ( pieces.Count > 0 && pieces.Count <= ModelCollision.MaximumHulls )
+		if ( pieces.Count > 0 && (!allowMeshFallback || pieces.Count <= ModelCollision.MaximumHulls) )
 			return new PreparedShape( pieces.Where( p => p.Length >= 4 ).Select( p => p.Select( toBody ).ToArray() ).ToList(), null, null, null );
 
 		var (vertices, indices, surfaces) = mesh();
 		return new PreparedShape( null, vertices, indices, surfaces );
 	}
 
-	// Adds a prepared shape (convex hulls or fallback mesh) to a physics body on the main thread.
+	// Adds a prepared shape (convex hulls, primitives, or fallback mesh) to a physics body on the main thread.
 	public static void Add( PhysicsBodyBuilder body, PreparedShape shape )
 	{
+		if ( shape.Spheres is not null )
+		{
+			foreach ( var sphere in shape.Spheres )
+				body.AddSphere( sphere );
+		}
+
+		if ( shape.Capsules is not null )
+		{
+			foreach ( var capsule in shape.Capsules )
+				body.AddCapsule( capsule );
+		}
+
+		if ( shape.Boxes is not null )
+		{
+			foreach ( var box in shape.Boxes )
+				body.AddBox( box.HalfExtents, box.Transform );
+		}
+
 		if ( shape.Hulls is not null )
 		{
 			foreach ( var hull in shape.Hulls )
@@ -62,7 +82,7 @@ static class CollisionHulls
 			return;
 		}
 
-		if ( shape.Vertices.Length >= 3 && shape.Indices.Length >= 3 )
+		if ( shape.Vertices is { Length: >= 3 } && shape.Indices is { Length: >= 3 } )
 			body.AddMesh( shape.Vertices, shape.Indices, shape.Surfaces );
 	}
 

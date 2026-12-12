@@ -197,11 +197,13 @@ static class Halo3DecalBuilder
 	static void AddModel( GameObject go, string modelName, IEnumerable<(Material Material, List<Halo3Vertex> Vertices)> meshes, List<Model> models )
 	{
 		var builder = Model.Builder.WithName( modelName );
+		var held = new List<Material>();
 		var count = 0;
 		foreach ( var (material, vertices) in meshes )
 		{
 			if ( vertices.Count < 3 )
 				continue;
+			held.Add( material );
 			var mesh = new Mesh( material );
 			mesh.CreateVertexBuffer( vertices.Count, vertices );
 			mesh.CreateIndexBuffer( vertices.Count, Enumerable.Range( 0, vertices.Count ).ToList() );
@@ -212,7 +214,7 @@ static class Halo3DecalBuilder
 		if ( count == 0 )
 			return;
 
-		var model = builder.Create();
+		var model = builder.Create().HoldMaterials( held );
 		models.Add( model );
 		var renderer = go.AddComponent<ModelRenderer>();
 		renderer.Model = model;

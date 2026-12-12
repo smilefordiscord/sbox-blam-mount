@@ -49,6 +49,7 @@ sealed class Halo3PostFx
 
 		var commands = new CommandList( "Halo 3 post-processing" ) { Flags = CommandList.Flag.PostProcess };
 		var frame = commands.Attributes.GrabFrameTexture( "Halo3PostFrame" );
+		commands.Attributes.GrabDepthTexture( "Halo3PostDepth" );
 		var format = ImageFormat.RGBA16161616F;
 		var ldr = commands.GetRenderTarget( "halo3_post_ldr", 1, format, ImageFormat.None );
 		var bright = commands.GetRenderTarget( "halo3_post_4a", 4, format, ImageFormat.None );

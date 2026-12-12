@@ -80,7 +80,7 @@ static class DecalModel
 		foreach ( var (mesh, material, vertices, indices, clusters, _) in meshes )
 		{
 			mesh.Bounds = bounds;
-			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create();
+			var model = Model.Builder.WithName( $"{baseName}_{models.Count}.vmdl" ).AddMesh( mesh ).Create().HoldMaterial( material );
 			var visible = new VisibleIndices( indices );
 			var geometry = new VisibleGeometry<HaloVertex>( visible, vertices, material, bounds );
 			ClusterVisibility.Register( model, new DecalClusters( visible, clusters, geometry ) );

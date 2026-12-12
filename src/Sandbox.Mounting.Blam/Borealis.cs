@@ -6,6 +6,40 @@ namespace Sandbox.Mounting.Blam;
 static class Borealis
 {
 	static readonly ConditionalWeakTable<Material, Dictionary<string, Texture>> BindlessHeld = new();
+	static readonly ConditionalWeakTable<Model, Material[]> ModelMaterialsHeld = new();
+
+	// Keeps the managed Material wrappers a runtime model's meshes and material groups were built with alive as long as
+	// the Model is. Mesh/ModelBuilder pass only raw native IMaterial handles, and NativeResourceCache holds Materials
+	// weakly: if a Material made with Material.Create is collected before Borealis reads the model's draws (e.g. a
+	// weapon preview model preloaded before being spawned), Material.FromNative constructs a fresh wrapper without
+	// MadeFromShader or SetInCode, which Borealis tries to load from disk and draws as the red error shader, while
+	// FrameCopyReaders, MaterialParamTable and BindlessHeld also lose their entries.
+	public static Model HoldMaterials( this Model model, IEnumerable<Material> materials = null )
+	{
+		if ( model is null )
+			return null;
+
+		var held = new HashSet<Material>();
+		foreach ( var m in model.Materials )
+		{
+			if ( m is not null )
+				held.Add( m );
+		}
+		if ( materials is not null )
+		{
+			foreach ( var m in materials )
+			{
+				if ( m is not null )
+					held.Add( m );
+			}
+		}
+		if ( held.Count > 0 )
+			ModelMaterialsHeld.AddOrUpdate( model, held.ToArray() );
+		return model;
+	}
+
+	public static Model HoldMaterial( this Model model, Material material ) =>
+		material is null ? model : model.HoldMaterials( [material] );
 
 	// Borealis draws a material in its opaque passes and depth prepass unless F_TRANSLUCENT (declared by our blending shaders) says it blends; its value is all it reads from a shader shipped as source.
 	public static Material AsTranslucent( this Material material )

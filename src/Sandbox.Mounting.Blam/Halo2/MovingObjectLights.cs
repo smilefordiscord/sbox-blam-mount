@@ -25,11 +25,9 @@ namespace Sandbox.Mounting.Blam.Halo2;
 sealed class MovingObjectLights
 {
 	public const string GroupAttribute = "HaloLightingGroup";
-	const string AmbientAttribute = "HaloObjectAmbient";
-	const string DirectAttribute = "HaloObjectDirect";
-	const string ToDirectAttribute = "HaloObjectToDirect";
-	const string IndirectAttribute = "HaloObjectIndirect";
-	const string ToIndirectAttribute = "HaloObjectToIndirect";
+
+	// A Halo 2 object model's lighting shape (world units), kept when models mount/build so first-person, physics, camo and cross-game models can be lit on any Halo map.
+	internal sealed record ObjectShape( System.Numerics.Vector3 BoundingOffset, float Radius, ObjectType Type, bool SearchesCardinalDirections, bool IsFirstPerson = false );
 
 	/// <summary>
 	/// Halo 2's tick, in which its sampling intervals are counted. It moves an object's light once per frame drawn,
@@ -63,6 +61,7 @@ sealed class MovingObjectLights
 	sealed class Lit
 	{
 		public ObjectTag Object;
+		public ObjectShape Halo2Shape;
 		public global::Blam.Halo1.ObjectLightingShape Halo1Shape;
 		public ModelRenderer Renderer;
 		public bool Drawn;
@@ -109,8 +108,9 @@ sealed class MovingObjectLights
 
 			var group = renderer.Attributes.GetFloat( GroupAttribute, 0 );
 			var objectTag = level.ObjectOf( model );
-			var halo1Shape = objectTag is null ? Halo1.MovingObjectLights.LightingShapeOf( model ) : null;
-			if ( group < 1 && objectTag is null && halo1Shape is null )
+			var halo2Shape = objectTag is null ? LightingShapeOf( model ) : null;
+			var halo1Shape = objectTag is null && halo2Shape is null ? Halo1.MovingObjectLights.LightingShapeOf( model ) : null;
+			if ( group < 1 && objectTag is null && halo2Shape is null && halo1Shape is null )
 				continue;
 
 			object key = group >= 1 ? group : renderer;
@@ -121,6 +121,7 @@ sealed class MovingObjectLights
 			{
 				lit.Frame = _frame;
 				lit.Object = null;
+				lit.Halo2Shape = null;
 				lit.Halo1Shape = null;
 				lit.Renderer = null;
 				lit.Drawn = false;
@@ -129,16 +130,23 @@ sealed class MovingObjectLights
 			if ( objectTag is not null && (lit.Object is null || (!IsUnit( lit.Object ) && IsUnit( objectTag ))) )
 			{
 				lit.Object = objectTag;
+				lit.Halo2Shape = null;
 				lit.Halo1Shape = null;
 				lit.Renderer = renderer;
 			}
-			else if ( halo1Shape is not null && lit.Object is null && lit.Halo1Shape is null )
+			else if ( halo2Shape is not null && lit.Object is null && (lit.Halo2Shape is null || (!IsUnit( lit.Halo2Shape.Type ) && IsUnit( halo2Shape.Type ))) )
+			{
+				lit.Halo2Shape = halo2Shape;
+				lit.Halo1Shape = null;
+				lit.Renderer = renderer;
+			}
+			else if ( halo1Shape is not null && lit.Object is null && lit.Halo2Shape is null && lit.Halo1Shape is null )
 			{
 				lit.Halo1Shape = halo1Shape;
 				lit.Renderer = renderer;
 			}
 
-			lit.Drawn |= frustum is not { } f || f.IsInside( renderer.Bounds, true );
+			lit.Drawn |= renderer.RenderOptions.Overlay || frustum is not { } f || f.IsInside( renderer.Bounds, true );
 			_members.Add( (renderer, lit) );
 		}
 
@@ -146,7 +154,7 @@ sealed class MovingObjectLights
 		{
 			if ( lit.Frame != _frame )
 				_gone.Add( key );
-			else if ( (lit.Object is not null || lit.Halo1Shape is not null) && lit.Drawn )
+			else if ( (lit.Object is not null || lit.Halo2Shape is not null || lit.Halo1Shape is not null) && lit.Drawn )
 				Light( lit, level, camera, now );
 		}
 
@@ -157,16 +165,16 @@ sealed class MovingObjectLights
 		// A group without its object this frame keeps what its renderers have.
 		foreach ( var (renderer, lit) in _members )
 		{
-			if ( lit.Object is null && lit.Halo1Shape is null )
+			if ( lit.Object is null && lit.Halo2Shape is null && lit.Halo1Shape is null )
 				continue;
 
 			var applied = _applied.TryGetValue( renderer, out var a ) && a.Lit == lit && a.Version == lit.Version;
 			if ( !applied )
 			{
-				if ( Halo1.MovingObjectLights.LightingShapeOf( renderer.Model ) is not null && level.ObjectOf( renderer.Model ) is null )
+				if ( Halo1.MovingObjectLights.LightingShapeOf( renderer.Model ) is not null && level.ObjectOf( renderer.Model ) is null && LightingShapeOf( renderer.Model ) is null )
 					ApplyHalo1( renderer, lit.Light );
 				else
-					Apply( renderer, lit.Light );
+					Halo2ModelLighting.Apply( renderer.Attributes, lit.Light );
 			}
 			_applied[renderer] = (lit, lit.Version, _frame);
 		}
@@ -183,21 +191,25 @@ sealed class MovingObjectLights
 		{
 			_applied.Remove( renderer );
 			if ( renderer.IsValid() )
-				renderer.Attributes.Set( AmbientAttribute, Vector4.Zero );
+				Halo2ModelLighting.Release( renderer.Attributes );
 		}
 		_released.Clear();
 	}
 
-	static bool IsUnit( ObjectTag objectTag ) => objectTag.Type is ObjectType.Biped or ObjectType.Vehicle;
+	static bool IsUnit( ObjectTag objectTag ) => IsUnit( objectTag.Type );
+
+	static bool IsUnit( ObjectType type ) => type is ObjectType.Biped or ObjectType.Vehicle;
 
 	void Light( Lit lit, Level level, CameraComponent camera, double now )
 	{
 		var center = lit.Object is not null
 			? Center( lit.Renderer, lit.Object )
-			: (System.Numerics.Vector3)(Halo1.MovingObjectLights.Center( lit.Renderer, lit.Halo1Shape ) / Halo2Mount.WorldScale);
-		var radius = lit.Object?.BoundingRadius ?? lit.Halo1Shape.Radius;
-		var type = lit.Object?.Type ?? TypeOf( lit.Halo1Shape );
-		var searchesCardinalDirections = lit.Object?.SearchesCardinalDirections ?? false;
+			: lit.Halo2Shape is not null
+				? (System.Numerics.Vector3)(Center( lit.Renderer, lit.Halo2Shape ) / Halo2Mount.WorldScale)
+				: (System.Numerics.Vector3)(Halo1.MovingObjectLights.Center( lit.Renderer, lit.Halo1Shape ) / Halo2Mount.WorldScale);
+		var radius = lit.Object?.BoundingRadius ?? lit.Halo2Shape?.Radius ?? lit.Halo1Shape.Radius;
+		var type = lit.Object?.Type ?? lit.Halo2Shape?.Type ?? TypeOf( lit.Halo1Shape );
+		var searchesCardinalDirections = lit.Object?.SearchesCardinalDirections ?? lit.Halo2Shape?.SearchesCardinalDirections ?? false;
 		var elapsed = (float)(now - lit.UpdatedTime);
 
 		// Halo moves the light only for an object it also drew the tick before; any other takes its sample as is.
@@ -342,14 +354,167 @@ sealed class MovingObjectLights
 	public static (ObjectLightingSampler Sampler, GlobalLightingTag Lighting)? LevelOf( Halo2Mount mount, CacheFile cache, string map ) =>
 		Level.Of( mount, cache, map ) is { } level ? (level.Sampler, level.Lighting) : null;
 
-	static void Apply( ModelRenderer renderer, ObjectLight light )
+	// The Halo 2 object models built by the mount (world, _physics, _camo, _fp, fp_body) and their object tags' shapes.
+	static readonly Dictionary<string, ObjectShape> ObjectShapes = new( StringComparer.OrdinalIgnoreCase );
+	static readonly ConditionalWeakTable<Model, ObjectShape> Models = new();
+	static readonly Dictionary<string, ObjectShape> ModelsByName = new( StringComparer.OrdinalIgnoreCase );
+	sealed record NamedShape( ObjectShape Shape, int Version );
+	static readonly ConditionalWeakTable<Model, NamedShape> ModelsFoundByName = new();
+	static int _modelsVersion;
+
+	internal static int ModelsVersion => System.Threading.Volatile.Read( ref _modelsVersion );
+
+	// Notes an object tag's bounding sphere and type by its tag or model resource path while mounting.
+	public static void RegisterObjectShape( string resourcePath, ObjectShape shape )
 	{
-		var attributes = renderer.Attributes;
-		attributes.Set( AmbientAttribute, new Vector4( (Vector3)light.Ambient, 1 ) );
-		attributes.Set( DirectAttribute, (Vector3)light.Direct );
-		attributes.Set( ToDirectAttribute, (Vector3)light.ToDirect );
-		attributes.Set( IndirectAttribute, (Vector3)light.Indirect );
-		attributes.Set( ToIndirectAttribute, (Vector3)light.ToIndirect );
+		if ( string.IsNullOrEmpty( resourcePath ) || shape is null )
+			return;
+		var key = resourcePath.Replace( '\\', '/' ).TrimStart( '/' );
+		lock ( ObjectShapes )
+			ObjectShapes.TryAdd( key, shape );
+	}
+
+	// Notes a built Halo 2 object model (ModelLighting.Object) so any Halo map can light it as it moves.
+	public static void RegisterModel( Model model, string name, bool firstPerson )
+	{
+		if ( model is null )
+			return;
+
+		var key = NormalizedBuildName( name );
+		ObjectShape shape;
+		if ( firstPerson )
+		{
+			shape = new ObjectShape( System.Numerics.Vector3.Zero, 0.05f, ObjectType.Biped, false, IsFirstPerson: true );
+		}
+		else
+		{
+			shape = FindObjectShape( key );
+			if ( shape is null )
+			{
+				var bounds = model.Bounds;
+				var center = (System.Numerics.Vector3)(bounds.Center / Halo2Mount.WorldScale);
+				var radius = MathF.Max( bounds.Size.Length * 0.5f / Halo2Mount.WorldScale, 0.05f );
+				shape = new ObjectShape( center, radius, ObjectType.Scenery, false );
+			}
+		}
+
+		Models.AddOrUpdate( model, shape );
+		if ( !string.IsNullOrEmpty( key ) )
+		{
+			lock ( ModelsByName )
+				ModelsByName[key] = shape;
+			System.Threading.Interlocked.Increment( ref _modelsVersion );
+		}
+	}
+
+	static ObjectShape FindObjectShape( string key )
+	{
+		if ( string.IsNullOrEmpty( key ) )
+			return null;
+
+		lock ( ObjectShapes )
+		{
+			if ( ObjectShapes.TryGetValue( key, out var shape ) )
+				return shape;
+
+			var stripped = key;
+			if ( stripped.EndsWith( "_camo", StringComparison.OrdinalIgnoreCase ) )
+				stripped = stripped[..^5];
+			if ( stripped.EndsWith( "_physics", StringComparison.OrdinalIgnoreCase ) )
+				stripped = stripped[..^8];
+			if ( stripped.EndsWith( "_fp", StringComparison.OrdinalIgnoreCase ) )
+				stripped = stripped[..^3];
+
+			return stripped.Length != key.Length && ObjectShapes.TryGetValue( stripped, out shape ) ? shape : null;
+		}
+	}
+
+	// A Halo 2 object model's lighting shape (world, _physics, _camo, _fp, fp_body), or null for non-Halo 2 or non-object models.
+	internal static ObjectShape LightingShapeOf( Model model )
+	{
+		if ( model is null )
+			return null;
+
+		if ( Models.TryGetValue( model, out var shape ) )
+			return shape;
+
+		var key = NormalizedHalo2Name( model.Name );
+		if ( key is null )
+			return null;
+
+		var version = System.Threading.Volatile.Read( ref _modelsVersion );
+		if ( ModelsFoundByName.TryGetValue( model, out var found ) && found.Version == version )
+			return found.Shape;
+
+		lock ( ModelsByName )
+			shape = ModelsByName.GetValueOrDefault( key );
+		ModelsFoundByName.AddOrUpdate( model, new NamedShape( shape, version ) );
+		return shape;
+	}
+
+	// Where a Halo 2 object's lighting ray starts (s&box units): HaloLightProbe if set, the view model's camera position for first person, else its root bone (or transform) with its bounding offset.
+	internal static Vector3 Center( ModelRenderer renderer, ObjectShape shape )
+	{
+		var probe = renderer.Attributes.GetVector4( "HaloLightProbe" );
+		if ( probe.w > 0.5f )
+			return new Vector3( probe.x, probe.y, probe.z );
+
+		if ( shape.IsFirstPerson )
+			return renderer.WorldPosition;
+
+		var root = renderer is SkinnedModelRenderer { SceneModel: { } model } && model.IsValid() && renderer.Model is { BoneCount: > 0 }
+			? model.GetBoneWorldTransform( 0 )
+			: renderer.WorldTransform;
+		return root.PointToWorld( (Vector3)shape.BoundingOffset * Halo2Mount.WorldScale );
+	}
+
+	// A name from a Halo 2 model builder (mount://halo2/..., halo2/..., or a relative path) normalized without .vmdl.
+	static string NormalizedBuildName( string name )
+	{
+		if ( string.IsNullOrEmpty( name ) )
+			return null;
+		name = name.Replace( '\\', '/' );
+		var scheme = name.IndexOf( "://", StringComparison.Ordinal );
+		if ( scheme >= 0 )
+		{
+			name = name[(scheme + 3)..];
+			var slash = name.IndexOf( '/' );
+			name = slash >= 0 ? name[(slash + 1)..] : "";
+		}
+		else if ( name.StartsWith( "halo2/", StringComparison.OrdinalIgnoreCase ) )
+		{
+			name = name["halo2/".Length..];
+		}
+
+		name = name.TrimStart( '/' );
+		return name.EndsWith( ".vmdl", StringComparison.OrdinalIgnoreCase ) ? name[..^5] : name;
+	}
+
+	// A Model.Name normalized only if it names a Halo 2 model (mount://halo2/... or halo2/...), so Halo CE / Halo 3 models sharing a path never match.
+	static string NormalizedHalo2Name( string name )
+	{
+		if ( string.IsNullOrEmpty( name ) )
+			return null;
+		name = name.Replace( '\\', '/' );
+		var scheme = name.IndexOf( "://", StringComparison.Ordinal );
+		if ( scheme >= 0 )
+		{
+			name = name[(scheme + 3)..];
+			if ( !name.StartsWith( "halo2/", StringComparison.OrdinalIgnoreCase ) )
+				return null;
+			name = name["halo2/".Length..];
+		}
+		else if ( name.StartsWith( "halo2/", StringComparison.OrdinalIgnoreCase ) )
+		{
+			name = name["halo2/".Length..];
+		}
+		else
+		{
+			return null;
+		}
+
+		name = name.TrimStart( '/' );
+		return name.EndsWith( ".vmdl", StringComparison.OrdinalIgnoreCase ) ? name[..^5] : name;
 	}
 
 	// A Halo CE model's lighting in halo1_model's terms: halo2_opaque doubles its light (min( 2 albedo light, 1 )) where halo1_model doesn't, and the reflection tint is Halo CE's for the ground light C that gives the same ambient and main light (0.4 C + 0.03 and C), the ground's colour taken as white.
@@ -435,19 +600,8 @@ sealed class MovingObjectLights
 			if ( _found.TryGetValue( model, out var found ) )
 				return found.Object;
 
-			var name = model.Name ?? "";
-			var scheme = name.IndexOf( "://", StringComparison.Ordinal );
-			if ( scheme >= 0 )
-			{
-				name = name[(scheme + 3)..];
-				var slash = name.IndexOf( '/' );
-				name = slash >= 0 ? name[(slash + 1)..] : "";
-			}
-
-			if ( name.EndsWith( ".vmdl", StringComparison.OrdinalIgnoreCase ) )
-				name = name[..^5];
-
-			var objectTag = _objects.TryGetValue( name.Replace( '/', '\\' ), out var tag ) ? new ObjectTag( tag ) : null;
+			var name = NormalizedHalo2Name( model.Name );
+			var objectTag = name is not null && _objects.TryGetValue( name.Replace( '/', '\\' ), out var tag ) ? new ObjectTag( tag ) : null;
 			_found.AddOrUpdate( model, new ObjectTagOf( objectTag ) );
 			return objectTag;
 		}

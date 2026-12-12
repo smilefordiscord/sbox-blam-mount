@@ -146,6 +146,8 @@ public record struct CombatState {
 	public int SelectedGrenade;
 	public int Frags;
 	public int Plasmas;
+	public int Spikes;
+	public int Firebombs;
 	// The last command's CombatButtons, for presses.
 	public ushort Buttons;
 	public int UseHeldTicks;
@@ -246,6 +248,10 @@ public readonly record struct AnimationTiming( int Frames, int PrimaryKeyFrame, 
 
 // The tag data the combat step reads.
 public interface ICombatData {
+	// Halo 2 queues automatic shots between ticks and permits reload/melee cancels.
+	bool Halo2CancelsAndBuffering => true;
+	int GrenadeTypes => 2;
+
 	WeaponTag Weapon( string path );
 
 	// The weapon's first person animation by label ("ready", "reload_empty", "melee_strike_1"), null without one.
@@ -545,12 +551,18 @@ public sealed class CombatSim {
 
 	// An empty grenade type gives way to the other, or the switch key turns them over, when the other has some.
 	void Grenades() {
-		var other = 1 - _s.SelectedGrenade;
-		if ( (Pressed( CombatButtons.SwitchGrenade ) || GrenadeCount( _s.SelectedGrenade ) <= 0) && GrenadeCount( other ) > 0 )
+		if ( !Pressed( CombatButtons.SwitchGrenade ) && GrenadeCount( _s.SelectedGrenade ) > 0 ) return;
+		for ( int i = 1; i < Data.GrenadeTypes; i++ ) {
+			var other = (_s.SelectedGrenade + i) % Data.GrenadeTypes;
+			if ( GrenadeCount( other ) <= 0 ) continue;
 			_s.SelectedGrenade = other;
+			break;
+		}
 	}
 
-	int GrenadeCount( int type ) => type == 0 ? _s.Frags : _s.Plasmas;
+	int GrenadeCount( int type ) => type switch {
+		0 => _s.Frags, 1 => _s.Plasmas, 2 => _s.Spikes, 3 => _s.Firebombs, _ => 0
+	};
 
 	// switching and zoom
 
@@ -938,12 +950,35 @@ public sealed class CombatSim {
 		var primary = trigger.PrimaryBarrel;
 		var secondary = trigger.SecondaryBarrel;
 
+		// The laser emits targeting pulses while held. Releasing early cancels the
+		// beam. Completing the windup commits a full burst on the other barrel.
+		if ( trigger.Behavior == "spew-charge" ) {
+			if ( !held || slot.Age >= 1 ) {
+				t = default;
+				slot.Barrel0.FireRequest = false;
+			}
+			else if ( t.Phase == TriggerPhase.Charging && t.Timer == 0 ) {
+				slot.Barrel0.FireRequest = false;
+				ReleaseCharge( index, ref t, trigger );
+			}
+			else {
+				if ( t.Phase == TriggerPhase.Idle ) StartCharge( index, tag, ref t, trigger );
+				if ( t.Phase == TriggerPhase.Charging && CanFire( index, tag, primary ) ) RequestFire( index, primary );
+			}
+			return;
+		}
+
 		switch ( t.Phase ) {
 			case TriggerPhase.Idle:
 				switch ( trigger.Behavior ) {
 					case "spew":
 						if ( held && CanFire( index, tag, primary ) ) RequestFire( index, primary );
-						if ( !held ) DryReset( index, primary );
+						if ( !held ) {
+							DryReset( index, primary );
+							// On release a queued automatic shot must not outlive the press in Halo 3.
+							if ( !Data.Halo2CancelsAndBuffering && primary is 0 or 1 )
+								CombatState.Barrel( ref slot, primary.Value ).FireRequest = false;
+						}
 						break;
 
 					case "latch":
@@ -994,6 +1029,10 @@ public sealed class CombatSim {
 
 			// Charged, letting go fires the secondary barrel; held past its charged time, the overcharged action runs.
 			case TriggerPhase.Charged:
+				if ( held && trigger.ChargedDrainRate > 0 ) {
+					slot.Age = MathF.Min( 1, slot.Age + trigger.ChargedDrainRate * HaloUnits.TickInterval );
+					if ( slot.Age >= 1 ) t = default;
+				}
 				if ( !held && !blocked ) {
 					ReleaseCharge( index, ref t, trigger );
 				}
@@ -1213,8 +1252,13 @@ public sealed class CombatSim {
 			b.AngleChange = MathF.Min( dt * barrel.AngleChangeAccelerationRate + b.AngleChange, 1 );
 			b.Error = MathF.Min( dt * ((1 - dual) * barrel.ErrorAccelerationRate + dual * barrel.DualErrorAccelerationRate) + b.Error, 1 );
 		}
+		else if ( !Data.Halo2CancelsAndBuffering ) {
+			// Halo 3 decays recoil and spread error independently.
+			if ( b.AngleChange > 0 ) b.AngleChange = MathF.Max( b.AngleChange - dt * barrel.AngleChangeDecelerationRate, 0 );
+			if ( b.Error > 0 ) b.Error = MathF.Max( b.Error - dt * ((1 - dual) * barrel.ErrorDecelerationRate + dual * barrel.DualErrorDecelerationRate), 0 );
+		}
 		else if ( b.Error > 0 ) {
-			// The recoil only settles while the error does.
+			// Halo 2: the recoil only settles while the error does.
 			b.AngleChange = MathF.Max( b.AngleChange - dt * barrel.AngleChangeDecelerationRate, 0 );
 			b.Error = MathF.Max( b.Error - dt * ((1 - dual) * barrel.ErrorDecelerationRate + dual * barrel.DualErrorDecelerationRate), 0 );
 		}
@@ -1304,8 +1348,12 @@ public sealed class CombatSim {
 
 		b.Shots++;
 		SetModel( index, barrelIndex == 0 ? WeaponModelState.Fire1 : WeaponModelState.Fire2 );
-		slot.Heat = MathF.Min( slot.Heat + barrel.HeatGeneratedPerRound, 1 );
+		// A single laser discharge is five damaging pulses. Heat locks the
+		// trigger after the last pulse, while each pulse consumes battery.
+		if ( tag.Trigger( 0 )?.Behavior != "spew-charge" || b.Shots >= barrel.ShotsPerFireMinimum )
+			slot.Heat = MathF.Min( slot.Heat + barrel.HeatGeneratedPerRound, 1 );
 		slot.Age = MathF.Min( slot.Age + barrel.AgeGeneratedPerRound, 1 );
+		if ( !Data.Halo2CancelsAndBuffering && slot.Age > 0.99999f ) slot.Age = 1;
 		if ( barrelIndex == 1 && tag.WeaponType == "plasma pistol" ) slot.ChargedShot = true;
 		b.TicksSinceShot = 0;
 		if ( index == _s.ActiveSlot ) _s.RightShotTicks = (byte)Ticks( DualShotSeconds );
@@ -1363,6 +1411,7 @@ public sealed class CombatSim {
 	// Both happen even when there is nothing to reload: the reload key's melee cancel.
 	void UnitReload( int index ) {
 		if ( _s.Throwing || _s.HandOf( index ) is not { } hand ) return;
+		if ( _s.Meleeing && !Data.Halo2CancelsAndBuffering ) return;
 		var switched = hand == Hand.Right ? _s.PuttingAway : _s.PuttingAwayLeft;
 		CompleteSwitch( hand );
 		EndMelee();
@@ -1517,7 +1566,7 @@ public sealed class CombatSim {
 		ref var slot = ref Slot( index );
 		if ( TagOf( index )?.Magazine( 0 ) is not { } magazine ) return;
 		if ( slot.Magazine is not (MagazineState.Reloading or MagazineState.Entering or MagazineState.Continuing or MagazineState.BetweenRounds) ) return;
-		if ( slot.Magazine == MagazineState.Reloading && 2 * slot.MagazineKeyTimer < slot.MagazineKeyTicks )
+		if ( Data.Halo2CancelsAndBuffering && slot.Magazine == MagazineState.Reloading && 2 * slot.MagazineKeyTimer < slot.MagazineKeyTicks )
 			LoadRounds( index, magazine );
 		slot.Magazine = MagazineState.Idle;
 		slot.MagazineTimer = -1;
@@ -1543,7 +1592,7 @@ public sealed class CombatSim {
 		if ( Down( CombatButtons.Fire ) ) {
 			if ( tag.MeleeOnly ) {
 				if ( _s.LungeCooldown > 0 || _s.PuttingAway ) return;
-				dash = _env.DashTarget != 0;
+				dash = _env.DashTarget != 0 && !(Active.Age >= 1 && tag.HasFlag( "use empty melee on empty" ));
 			}
 			else if ( !tag.HasFlag( "primary trigger melee attacks" ) ) return;
 		}
@@ -1572,7 +1621,9 @@ public sealed class CombatSim {
 		_s.DesiredZoom = -1;
 
 		var strike = 0;
-		if ( !dash ) {
+		var unaimed = !dash && Active.Age < 1 && Down( CombatButtons.Fire ) && tag.HasFlag( "allows unaimed lunge" )
+			&& Data.FirstPerson( CurrentPath, "melee_lunge_unaimed", false ) is not null;
+		if ( !dash && !unaimed ) {
 			var strikes = 0;
 			while ( strikes < MaximumStrikes && Data.FirstPerson( CurrentPath, StrikeLabel( strikes + 1 ), _s.Dual ) is not null ) strikes++;
 			// A shot seed's low two bits are fixed (the tracer flag and a set bit), so the pick uses the bits above them.
@@ -1585,6 +1636,7 @@ public sealed class CombatSim {
 		_s.MeleeScale = _env.MeleeScale;
 		_s.MeleeAirborne = _env.Airborne;
 		if ( dash ) SetMelee( MeleeAnimation.Dash, 0, _s.MeleeAirborne ? "melee_dash_airborne" : "melee_dash" );
+		else if ( unaimed ) SetMelee( MeleeAnimation.Lunge, 0, "melee_lunge_unaimed" );
 		else SetMelee( MeleeAnimation.Strike, strike, StrikeLabel( strike ) );
 		_s.MeleeTarget = dash ? _env.DashTarget : _env.StrikeTarget;
 		_s.MeleeMoveStart = _s.MeleeTarget != 0;
@@ -1679,7 +1731,8 @@ public sealed class CombatSim {
 	void UpdateThrow() {
 		if ( !_s.Throwing ) return;
 		_s.ThrowTick++;
-		var timing = Data.ThirdPerson( CurrentTag, "throw_grenade" );
+		var timing = Data.ThirdPerson( CurrentTag, "throw_grenade" )
+			?? (!Data.Halo2CancelsAndBuffering ? Data.FirstPerson( CurrentPath, "throw_grenade", false ) : null);
 
 		if ( _s.ThrowTick == GrenadeInHandTick ) {
 			if ( GrenadeCount( _s.ThrowType ) <= 0 ) {
@@ -1688,8 +1741,12 @@ public sealed class CombatSim {
 				return;
 			}
 			if ( !_env.InfiniteGrenades ) {
-				if ( _s.ThrowType == 0 ) _s.Frags--;
-				else _s.Plasmas--;
+				switch ( _s.ThrowType ) {
+					case 0: _s.Frags--; break;
+					case 1: _s.Plasmas--; break;
+					case 2: _s.Spikes--; break;
+					case 3: _s.Firebombs--; break;
+				}
 			}
 			_s.GrenadeInHand = true;
 			_events?.GrenadeToHand( _s.ThrowType );

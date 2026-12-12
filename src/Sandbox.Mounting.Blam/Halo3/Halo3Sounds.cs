@@ -10,12 +10,51 @@ static class Halo3Sounds
 {
 	const SoundLanguage Language = SoundLanguage.English;
 
+	// Compact runtime metadata kept per registered Halo 3 snd! and lsnd tag for Halo3SoundPlayer.
+	internal sealed record SoundMeta( int SoundClass, SoundClass ClassInfo, bool AlwaysSpatialize,
+		float DontPlayDistance, float AttackDistance, float MaximumDistance, SoundPlayback Playback, SoundScale Scale, List<float> PermutationSkips );
+
+	internal sealed record LoopTrackMeta( int Index, string TrackEvent, string EndEvent, string LoopTagPath,
+		float FadeIn, float FadeOut, bool FadeInAtStart, bool FadeOutAtStop, float DontPlayDistance, bool AlwaysSpatialize, int SoundClass );
+
 	static readonly System.Threading.Lock _lock = new();
 	static readonly SoundRegistry _registry = new();
+	static readonly Dictionary<string, SoundMeta> _meta = new( StringComparer.OrdinalIgnoreCase );
+	static readonly Dictionary<string, LoopTrackMeta[]> _loops = new( StringComparer.OrdinalIgnoreCase );
 	static SoundBanks _banks;
 	static bool _missingBanks;
 
 	public static string EventPath( string tagPath ) => $"mount://halo3/{Halo3Mount.ResourcePath( tagPath )}.sound";
+
+	public static string ScaleOneEventPath( string tagPath ) => $"mount://halo3/{Halo3Mount.ResourcePath( tagPath )}__scale1.sound";
+
+	public static string NormalizeTagKey( string tagPath )
+	{
+		if ( string.IsNullOrEmpty( tagPath ) ) return null;
+		var key = tagPath.Replace( '/', '\\' );
+		if ( key.EndsWith( ".snd!", StringComparison.OrdinalIgnoreCase ) ) key = key[..^5];
+		else if ( key.EndsWith( ".lsnd", StringComparison.OrdinalIgnoreCase ) ) key = key[..^5];
+		return key;
+	}
+
+	internal static SoundMeta GetMeta( string tagPath )
+	{
+		var key = NormalizeTagKey( tagPath );
+		if ( key is null ) return null;
+		lock ( _lock )
+			return _meta.TryGetValue( key, out var meta ) ? meta : null;
+	}
+
+	internal static LoopTrackMeta[] GetLoopMeta( string tagPath )
+	{
+		var key = NormalizeTagKey( tagPath );
+		if ( key is null ) return null;
+		lock ( _lock )
+			return _loops.TryGetValue( key, out var tracks ) ? tracks : null;
+	}
+
+	// Registers a sound tag's scale 1 event (<tag>__scale1.sound), for surface footsteps.
+	public static bool RegisterScaleOne( MountContext context, string tagPath ) => _registry.RegisterScaleOne( context, tagPath );
 
 	internal static SoundBanks Banks => _banks;
 
@@ -106,35 +145,62 @@ static class Halo3Sounds
 
 		// As Halo 2 plays a sound (Halo2Sounds): gain = base + r * variance + the class's gain at the scale (at most 0 dB), pitch = random pitch + the scale's pitch from the first pitch range whose maximum gain bounds hold it. The event is the sound at scale 0.
 		var playback = sound.Playback;
-		var (minimumDistance, maximumDistance) = sound.GetDistances( soundClass );
+		var (dontPlayDistance, attackDistance, minimumDistance, maximumDistance) = sound.GetFullDistances( soundClass );
 		var playing = sound.ChoosePitchRange( sound.Scale.PitchAt( 0 ) + (playback.RandomPitchMin + playback.RandomPitchMax) * 0.5f, r => rangeFiles[r].Count > 0 );
 		if ( playing < 0 )
 			return;
-
-		var playingRange = sound.PitchRanges[playing];
 
 		SoundRegistry.Playing At( float scale )
 		{
 			var classGain = sound.ClassGainAt( soundClass, scale );
 			var pitch = sound.Scale.PitchAt( scale );
+			var rangeIndex = sound.ChoosePitchRange( pitch + (playback.RandomPitchMin + playback.RandomPitchMax) * 0.5f, r => rangeFiles[r].Count > 0 );
+			if ( rangeIndex < 0 )
+				rangeIndex = playing;
+			var range = sound.PitchRanges[rangeIndex];
 			return new( Decibels( MathF.Min( 0, playback.GainBase + MathF.Min( 0, playback.GainVariance ) + classGain ) ),
 				Decibels( MathF.Min( 0, playback.GainBase + MathF.Max( 0, playback.GainVariance ) + classGain ) ),
-				playingRange.RateAt( pitch + playback.RandomPitchMin ), playingRange.RateAt( pitch + playback.RandomPitchMax ) );
+				range.RateAt( pitch + playback.RandomPitchMin ), range.RateAt( pitch + playback.RandomPitchMax ), rangeIndex );
 		}
 
 		// What looping sounds play it with: scale 1, tracks at the random pitch's lower bound (as Halo 2).
 		var skip = Math.Clamp( playback.SkipFraction * sound.Scale.SkipMax, 0, 0.95f );
 		_registry.AddSound( context, tag.Path, rangeFiles, skipFractions, playing, At, sound.ClassGainAt( soundClass, 1 ), skip, minimumDistance, maximumDistance,
-			r => (sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMin ), sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMax )) );
+			r => (sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMin ), sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMax )),
+			dontPlayDistance, attackDistance );
+
+		var skips = skipFractions[playing];
+		lock ( _lock )
+			_meta[tag.Path] = new SoundMeta( sound.SoundClass, soundClass, sound.AlwaysSpatialize, dontPlayDistance, attackDistance, maximumDistance, playback, sound.Scale, skips );
 	}
 
-	// As Halo 2's, with each track's loop marked as looping seamlessly here.
+	// As Halo 2's, with each track's loop marked as looping seamlessly here and optional end ("out") tail registered.
 	static void RegisterLoopingSound( MountContext context, LoopingSoundTag lsnd )
 	{
-		var tracks = lsnd.Tracks.Select( ( t, i ) => new SoundRegistry.Track( i, t.Start?.Path, t.GetLoop( alternate: false )?.Path, t.GainDecibels ) );
+		var tracks = lsnd.Tracks.Select( ( t, i ) => new SoundRegistry.Track( i, t.Start?.Path, t.GetLoop( alternate: false )?.Path, t.GainDecibels, t.End?.Path ) ).ToList();
 		var details = lsnd.DetailSounds.Select( ( d, i ) => (Detail: d, Index: i) ).Where( d => d.Detail.PlaysWith( alternate: false ) ).Select( d => new SoundRegistry.Detail( d.Index, d.Detail.Sound.Path,
 			new CeLoopingSoundDetail( null, d.Detail.PeriodMin, d.Detail.PeriodMax, 1, d.Detail.Flags, d.Detail.YawMin, d.Detail.YawMax, d.Detail.PitchMin, d.Detail.PitchMax, d.Detail.DistanceMin, d.Detail.DistanceMax ) ) );
 		_registry.AddLoopingSound( context, lsnd.Tag.Path, tracks, details, markLoops: true );
+
+		var basePath = Halo3Mount.ResourcePath( lsnd.Tag.Path );
+		var loopForce3D = (lsnd.Flags & (1u << 3)) != 0;
+		var metas = new List<LoopTrackMeta>();
+		for ( var i = 0; i < lsnd.Tracks.Count; i++ )
+		{
+			var t = lsnd.Tracks[i];
+			var loopPath = t.GetLoop( alternate: false )?.Path;
+			if ( string.IsNullOrEmpty( loopPath ) || _registry.GetSound( loopPath ) is null ) continue;
+			var loopMeta = GetMeta( loopPath );
+			var endEvent = !string.IsNullOrEmpty( t.End?.Path ) && _registry.GetSound( t.End.Path ) is not null
+				? $"mount://halo3/{basePath}__track{i}_end.sound" : null;
+			metas.Add( new LoopTrackMeta( i, $"mount://halo3/{basePath}__track{i}.sound", endEvent, loopPath,
+				t.FadeInDuration, t.FadeOutDuration, (t.Flags & 1) != 0, (t.Flags & 2) != 0,
+				loopMeta?.DontPlayDistance ?? 0, loopForce3D || (loopMeta?.AlwaysSpatialize ?? false),
+				lsnd.SoundClass >= 0 ? lsnd.SoundClass : loopMeta?.SoundClass ?? 0 ) );
+		}
+		if ( metas.Count > 0 )
+			lock ( _lock )
+				_loops[lsnd.Tag.Path] = metas.ToArray();
 	}
 
 	internal static float Decibels( float decibels ) => SoundRegistry.Decibels( decibels );
@@ -147,6 +213,8 @@ static class Halo3Sounds
 			_banks = null;
 			_missingBanks = false;
 			_registry.Clear();
+			_meta.Clear();
+			_loops.Clear();
 		}
 	}
 
@@ -172,6 +240,13 @@ static class Halo3Sounds
 
 			var samples = banks.Decode( permutation.Hash );
 			var pcm = samples.Pcm;
+			if ( IsLooped( tagPath ) )
+			{
+				var loopEnd = (int)banks.LoopEnd( permutation.Hash );
+				var trimmed = loopEnd * samples.Channels;
+				if ( loopEnd > 0 && trimmed > 0 && trimmed < pcm.Length )
+					pcm = pcm[..trimmed];
+			}
 			if ( permutation.GainDecibels != 0 )
 			{
 				var scale = Decibels( permutation.GainDecibels );

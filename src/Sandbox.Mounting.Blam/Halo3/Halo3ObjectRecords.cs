@@ -48,7 +48,9 @@ sealed class Halo3ObjectRecords
 	public bool Has( ModelRenderer renderer ) => _rowOf.ContainsKey( renderer );
 
 	// Whether every material the renderer draws with is halo3_shader's (or one of the variants built from it).
-	static bool ReadsRecords( ModelRenderer renderer )
+	static bool ReadsRecords( ModelRenderer renderer ) => IsHalo3Renderer( renderer );
+
+	internal static bool IsHalo3Renderer( ModelRenderer renderer )
 	{
 		if ( renderer.Model is not { } model || model.IsError )
 			return false;
@@ -62,6 +64,21 @@ sealed class Halo3ObjectRecords
 			any = true;
 		}
 		return any;
+	}
+
+	// Whether any material on the renderer uses halo3_shader (or one of its variants): dynamic lighting only sets Halo3* attributes (never Tint), so models carrying RenderModelBuilder's degenerate placeholder material (empty permutations or hideable regions, including first-person Spartan arms) still receive probes, cubemaps and scene look.
+	internal static bool HasHalo3Shader( ModelRenderer renderer )
+	{
+		if ( renderer.Model is not { } model || model.IsError )
+			return false;
+		if ( renderer.MaterialOverride is { } material )
+			return IsHalo3Shader( material );
+		foreach ( var m in model.Materials )
+		{
+			if ( IsHalo3Shader( m ) )
+				return true;
+		}
+		return false;
 	}
 
 	static bool IsHalo3Shader( Material material ) => material?.Shader?.ResourcePath is Halo3Materials.ShaderPath or Halo3Materials.TransparentShaderPath or Halo3Materials.TerrainShaderPath or Halo3Materials.WaterShaderPath;

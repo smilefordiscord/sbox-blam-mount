@@ -15,19 +15,22 @@ static class PhysicsModelBodies
 	public static void Add( ModelBuilder builder, PhysicsModelPlan plan, ModelTag hlmt, RenderModelTag render, string[] bones, Transform[] pose, float scale )
 	{
 		var trace = CollisionModelTag.IsCollisionModel( hlmt.CollisionModel ) ? PrepareTraceMesh( new CollisionModelTag( hlmt.CollisionModel ), render, pose, scale ) : null;
-		AddPrepared( builder, plan, bones, scale, trace );
+		AddPrepared( builder, plan, bones, pose, scale, trace );
 	}
 
 	// Adds a prepared physics plan and collision trace mesh to a ModelBuilder on the main thread.
-	public static void AddPrepared( ModelBuilder builder, PhysicsModelPlan plan, string[] bones, float scale, PreparedTraceMesh trace )
+	public static void AddPrepared( ModelBuilder builder, PhysicsModelPlan plan, string[] bones, Transform[] pose, float scale, PreparedTraceMesh trace )
 	{
 		var bindPoses = new Transform[plan.Bodies.Count];
 		var boned = new bool[plan.Bodies.Count];
 		for ( var i = 0; i < plan.Bodies.Count; i++ )
 		{
 			var body = plan.Bodies[i];
-			var bindPose = new Transform( (Vector3)body.BindPosition * scale, ToRotation( body.BindRotation ) );
-			boned[i] = body.OnBone && bones is not null && body.RenderNode < bones.Length;
+			var nodeInSkeleton = bones is { Length: > 0 } && body.RenderNode >= 0 && body.RenderNode < bones.Length;
+			boned[i] = nodeInSkeleton && (body.OnBone || (pose is not null && body.RenderNode < pose.Length));
+			var bindPose = body.OnBone
+				? new Transform( (Vector3)body.BindPosition * scale, ToRotation( body.BindRotation ) )
+				: boned[i] ? pose[body.RenderNode] : Transform.Zero;
 			bindPoses[i] = bindPose;
 
 			var surface = ThreadSafe.IsMainThread ? Halo2Surfaces.Get( body.Material ) : null;
@@ -37,7 +40,8 @@ static class PhysicsModelBodies
 				built.SetBindPose( bindPose );
 
 			// Shapes in the body's space, or the model's for a body without a bone.
-			var toBody = boned[i] ? Transform.Zero : bindPose;
+			// Single-node animated models have bones.Length == 1 while PhysicsModelPlan transformed shapes into model space (OnBone = false): bring them back into bone space.
+			var toBody = body.OnBone ? Transform.Zero : boned[i] ? bindPose.ToLocal( Transform.Zero ) : bindPose;
 			foreach ( var shape in body.Shapes )
 				AddShape( built, shape, toBody, scale );
 		}
@@ -93,11 +97,18 @@ static class PhysicsModelBodies
 				break;
 
 			case PhysicsModelShapeKind.Pill:
-				body.AddCapsule( new Capsule( toBody.PointToWorld( (Vector3)shape.Bottom * scale ), toBody.PointToWorld( (Vector3)shape.Top * scale ), shape.Radius * scale ) );
+			{
+				var bottom = toBody.PointToWorld( (Vector3)shape.Bottom * scale );
+				var top = toBody.PointToWorld( (Vector3)shape.Top * scale );
+				if ( bottom.Distance( top ) < 0.01f )
+					body.AddSphere( new Sphere( (bottom + top) * 0.5f, shape.Radius * scale ) );
+				else
+					body.AddCapsule( new Capsule( bottom, top, shape.Radius * scale ) );
 				break;
+			}
 
 			case PhysicsModelShapeKind.Box:
-				body.AddBox( (Vector3)shape.HalfExtents * scale, toBody.ToWorld( new Transform( (Vector3)shape.Center * scale, ToRotation( shape.Rotation ) ) ) );
+				body.AddBox( ((Vector3)shape.HalfExtents + Vector3.One * MathF.Max( shape.ConvexRadius, 0 )) * scale, toBody.ToWorld( new Transform( (Vector3)shape.Center * scale, ToRotation( shape.Rotation ) ) ) );
 				break;
 
 			case PhysicsModelShapeKind.Hull:

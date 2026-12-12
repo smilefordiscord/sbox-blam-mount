@@ -248,6 +248,32 @@ public static class HaloSounds {
 		return handle;
 	}
 
+	// Starts loading a weapon's sounds (first person animations, melee impacts, pickup/zoom) so its first swing and hit don't miss the late-start window.
+	public static void PreloadWeapon( string weaponPath ) {
+		var game = HaloDataStore.Game;
+		if ( game is null || string.IsNullOrEmpty( weaponPath ) || game.Weapon( weaponPath ) is not { } w ) return;
+
+		var tags = new HashSet<string>();
+		tags.Add( w.PickupSound );
+		tags.Add( w.ZoomInSound );
+		tags.Add( w.ZoomOutSound );
+		if ( w.MeleeOnly && game.MaterialEffectsEntry( w.MaterialEffects, MaterialEffectsTag.MeleeImpact ) is { } melee ) {
+			foreach ( var s in melee.Sounds ) {
+				tags.Add( s.Tag );
+				tags.Add( s.SecondaryTag );
+			}
+		}
+		else {
+			tags.Add( game.DamageEffect( w.FirstHitMeleeDamage ?? w.PlayerMeleeDamage )?.Sound );
+			tags.Add( game.DamageEffect( w.LungeMeleeDamage )?.Sound );
+		}
+		foreach ( var s in FirstPersonGraph.For( weaponPath )?.Sounds ?? Enumerable.Empty<string>() )
+			tags.Add( s );
+
+		foreach ( var path in tags.Where( x => !RemasteredOnly( DefinitionOf( x ) ) ).Select( PathOf ).Where( x => x is not null ).Distinct() )
+			if ( !Events.TryLoaded( path, out _ ) ) Events.Request( path );
+	}
+
 	// Loads every sound the game data uses.
 	public static async Task PreloadAll() {
 		var game = HaloDataStore.Game;
@@ -265,6 +291,12 @@ public static class HaloSounds {
 			tags.Add( w.PickupSound );
 			tags.Add( w.ZoomInSound );
 			tags.Add( w.ZoomOutSound );
+			if ( w.MeleeOnly && game.MaterialEffectsEntry( w.MaterialEffects, MaterialEffectsTag.MeleeImpact ) is { } melee ) {
+				foreach ( var s in melee.Sounds ) {
+					tags.Add( s.Tag );
+					tags.Add( s.SecondaryTag );
+				}
+			}
 			// First person animation sounds: readies, reloads, melees.
 			foreach ( var s in FirstPersonGraph.For( path )?.Sounds ?? Enumerable.Empty<string>() )
 				tags.Add( s );

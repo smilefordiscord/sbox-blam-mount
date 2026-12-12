@@ -201,7 +201,8 @@ public abstract class CameraShaker<TGame> where TGame : IHaloGame {
 		else scale = TGame.FadeFunction( _effect.CameraShakingFalloffFunction, 1 - (_durationTicks - (_timeLeft - fraction)) / _durationTicks ) * _zeroScaleFactor;
 
 		var weight = _effect.CameraShakingWobbleWeight;
-		var magnitude = (HaloFunctions.Periodic( _effect.CameraShakingWobbleFunction, (_durationTicks - _timeLeft) / _periodTicks ) * weight + (1 - weight)) * scale;
+		var phase = _periodTicks > 0 ? (_durationTicks - _timeLeft) / _periodTicks : 0;
+		var magnitude = (HaloFunctions.Periodic( _effect.CameraShakingWobbleFunction, phase ) * weight + (1 - weight)) * scale;
 		var translation = MathF.Max( magnitude * _effect.CameraShakingRandomTranslation, 0 );
 		var rotation = MathF.Max( magnitude * _effect.CameraShakingRandomRotation, 0 );
 

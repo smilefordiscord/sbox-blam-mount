@@ -93,7 +93,15 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 				FlagCloth.Register( context, cache, registeredModels, registeredMaterials );
 				Sounds?.Register( context, cache );
 				if ( !HaloSurfaces.Footsteps.IsSet && global::Blam.Halo1.TagData.TagExport.PlayerFootsteps( cache ) is { } footsteps )
-					HaloSurfaces.Footsteps.Set( footsteps, null, tag => HaloSounds.EventPath( Ident, tag ) );
+				{
+					if ( Sounds is not null )
+					{
+						foreach ( var tag in SurfaceFootsteps.UsedTags( footsteps ) )
+							Sounds.RegisterFootstep( context, tag );
+					}
+
+					HaloSurfaces.Footsteps.Set( footsteps, null, tag => HaloSounds.FootstepEventPath( Ident, tag ) );
+				}
 				tagData.Collect( cache );
 				EffectPrefabs.Register( context, cache, registeredEffects );
 				RegisterSandboxWeapons( context, cache, sandboxWeapons );
@@ -109,6 +117,7 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 		}
 
 		tagData.Register( context );
+		HaloWeapons.SandboxEquipment.RegisterHaloCe( context );
 		WeaponSkins?.RegisterList( context );
 		HaloMotionBlurScene.Watch();
 		ShowInSpawnMenus( objectModels );
@@ -276,7 +285,7 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 				continue;
 
 			var icon = WeaponGlyph.Find( cache, tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph.Page, glyph.Rect ) : null;
-			HaloWeapons.SandboxWeapons.Register( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", icon, halo2: false, isListed );
+			HaloWeapons.SandboxWeapons.Register<HaloWeapons.HaloWeapon>( context, entry, $"mount://{Ident}/{ResourcePath( model.Path )}.vmdl", icon, isListed );
 		}
 	}
 
@@ -380,6 +389,7 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 
 	protected override void ShutdownGame()
 	{
+		DeviceCatalog.Clear( Ident );
 		HaloEffectLibrary.Clear();
 		ScenarioSceneLoader.ForgetModels();
 	}
