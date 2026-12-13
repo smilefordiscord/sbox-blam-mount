@@ -26,6 +26,11 @@ public abstract class MccMount : BaseGameMount
 	/// </summary>
 	protected string GameDirectory { get; private set; }
 
+	/// <summary>
+	/// Root directory of the MCC install containing every installed game folder.
+	/// </summary>
+	internal string MccDirectory => string.IsNullOrEmpty( GameDirectory ) ? null : System.IO.Path.GetDirectoryName( GameDirectory );
+
 	// The mount's logger, for loaders to report problems with.
 	internal Sandbox.Diagnostics.Logger Logger => Log;
 

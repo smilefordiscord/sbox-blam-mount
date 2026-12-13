@@ -217,7 +217,95 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 		}
 	}
 
-	// Host only. Applies Halo damage points directly (used by Halo CE weapons, Halo 2 weapons, Sandbox damage and physics impacts).
+	// On multi-body ModelPhysics props with distinct vulnerable and invulnerable bodies (e.g. Zanzibar main_crane's
+	// pin vs ramp), resolve the struck body's section or surface material from hitPosition so direct hits must strike
+	// the weak spot while explosions still trigger it.
+	(string Material, bool Strict) ResolveBodyHitMaterial( Vector3 hitPosition, string globalMaterial ) {
+		var physics = Components.Get<ModelPhysics>();
+		if ( !physics.IsValid() || physics.Bodies.Count < 2 || Definition is null )
+			return (globalMaterial, false);
+
+		var bones = physics.Model?.Bones;
+		var hasVulnerableBody = false;
+		var hasInvulnerableBody = false;
+		ModelPhysics.Body bestBody = default;
+		Collider bestCollider = null;
+		var bestDistSq = float.MaxValue;
+		var hasPos = hitPosition.LengthSquared > 1e-4f;
+
+		foreach ( var body in physics.Bodies ) {
+			if ( !body.Component.IsValid() || !body.Component.Enabled ) continue;
+			var col = body.Component.GameObject.Components.Get<Collider>();
+			if ( !col.IsValid() || !col.Enabled ) continue;
+
+			var boneName = bones is not null && body.Bone >= 0 && body.Bone < bones.AllBones.Count ? bones.AllBones[body.Bone].Name : null;
+			var surfMat = StripHaloSurfacePrefix( col.Surface?.ResourceName );
+			var vulnerable = IsBoneOrMaterialVulnerable( boneName, surfMat );
+			if ( vulnerable ) hasVulnerableBody = true;
+			else hasInvulnerableBody = true;
+
+			if ( !hasPos ) continue;
+			var pb = body.Component.PhysicsBody;
+			var closest = pb.IsValid() ? pb.FindClosestPoint( hitPosition ) : body.Component.WorldPosition;
+			var distSq = closest.DistanceSquared( hitPosition );
+			if ( distSq < bestDistSq ) {
+				bestDistSq = distSq;
+				bestBody = body;
+				bestCollider = col;
+			}
+		}
+
+		var strict = hasVulnerableBody && hasInvulnerableBody;
+		if ( !bestCollider.IsValid() )
+			return (globalMaterial, strict);
+
+		var hitBone = bones is not null && bestBody.Bone >= 0 && bestBody.Bone < bones.AllBones.Count ? bones.AllBones[bestBody.Bone].Name : null;
+		if ( !string.IsNullOrEmpty( hitBone ) && HasActiveSectionNamed( hitBone ) )
+			return (hitBone, strict);
+
+		if ( !string.IsNullOrEmpty( globalMaterial ) )
+			return (globalMaterial, strict);
+
+		return (StripHaloSurfacePrefix( bestCollider.Surface?.ResourceName ), strict);
+	}
+
+	bool IsBoneOrMaterialVulnerable( string boneName, string surfMat ) {
+		if ( !string.IsNullOrEmpty( boneName ) && HasActiveSectionNamed( boneName ) )
+			return true;
+		if ( string.IsNullOrEmpty( surfMat ) || Definition?.Materials is null )
+			return false;
+		for ( var i = 0; i < Definition.Materials.Count; i++ ) {
+			var m = Definition.Materials[i];
+			if ( string.Equals( m.GlobalMaterial, surfMat, StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( m.Name, surfMat, StringComparison.OrdinalIgnoreCase ) ) {
+				if ( m.DamageSection >= 0 && m.DamageSection < Definition.DamageSections.Count
+					&& Definition.DamageSections[m.DamageSection].VitalityPercentage > 0
+					&& Definition.DamageSections[m.DamageSection].InstantResponses.Count > 0 )
+					return true;
+			}
+		}
+		return false;
+	}
+
+	bool HasActiveSectionNamed( string name ) {
+		if ( Definition?.DamageSections is null ) return false;
+		for ( var i = 0; i < Definition.DamageSections.Count; i++ ) {
+			var s = Definition.DamageSections[i];
+			if ( s.VitalityPercentage > 0 && s.InstantResponses.Count > 0
+				&& string.Equals( s.Name, name, StringComparison.OrdinalIgnoreCase ) )
+				return true;
+		}
+		return false;
+	}
+
+	static string StripHaloSurfacePrefix( string surfName ) {
+		if ( string.IsNullOrEmpty( surfName ) ) return null;
+		if ( surfName.StartsWith( "halo3_", StringComparison.OrdinalIgnoreCase ) ) return surfName[6..];
+		if ( surfName.StartsWith( "halo2_", StringComparison.OrdinalIgnoreCase ) ) return surfName[6..];
+		return surfName;
+	}
+
+	// Host only. Applies Halo damage points directly (used by Halo CE weapons, Halo 2 weapons, Halo 3 weapons, Sandbox damage and physics impacts).
 	public void ApplyHaloDamage( float haloPoints, bool areaOfEffect, bool specialDeath, Guid attackerId, string weaponName, Vector3 position, Vector3 direction, string globalMaterial = null ) {
 		if ( !Networking.IsHost || _destroyed || _state is null || !(haloPoints > 0) ) return;
 
@@ -226,8 +314,12 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 			LastWeaponName = weaponName;
 		}
 
+		var strict = false;
+		if ( !areaOfEffect )
+			(globalMaterial, strict) = ResolveBodyHitMaterial( position, globalMaterial );
+
 		_actions.Clear();
-		_state.ApplyDamage( haloPoints, areaOfEffect, specialDeath, _actions, globalMaterial );
+		_state.ApplyDamage( haloPoints, areaOfEffect, specialDeath, _actions, globalMaterial, strict );
 		ProcessActions();
 	}
 
@@ -259,11 +351,30 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 				case DestructibleActionKind.Transition:
 					PlayTransition( action );
 					break;
+
+				case DestructibleActionKind.LoosenConstraint:
+					BroadcastConstraint( action.ConstraintName, destroy: false );
+					break;
+
+				case DestructibleActionKind.DestroyConstraint:
+					BroadcastConstraint( action.ConstraintName, destroy: true );
+					break;
 			}
 		}
 
 		if ( _state.Destroyed && !_destroyed ) {
 			DestroyProp();
+		}
+	}
+
+	void BroadcastConstraint( string constraintName, bool destroy ) {
+		if ( string.IsNullOrEmpty( constraintName ) ) return;
+
+		if ( GameObject.Network.Active ) {
+			HaloDestructiblePropsNet.BroadcastNetworkedConstraint( GameObject, Definition.GameIdent, Definition.ModelPath, constraintName, destroy );
+		}
+		else {
+			HaloDestructiblePropsNet.BroadcastSceneConstraint( InitialPosition, Definition.GameIdent, Definition.ModelPath, constraintName, destroy );
 		}
 	}
 
@@ -372,6 +483,10 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 			ApplyRegionBodyGroup( renderer, model, region, newState, permutationName );
 		}
 
+		if ( newState >= (int)DestructibleRegionDamageState.Destroyed ) {
+			DisableDestroyedRegionBodies( gameIdent, modelPath, region );
+		}
+
 		if ( !string.IsNullOrEmpty( loopingEffect ) ) {
 			if ( _regionLoopEffects.TryGetValue( region, out var previous ) && previous.IsValid() ) {
 				_attachedEffects.Remove( previous );
@@ -471,6 +586,236 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 		return spawned;
 	}
 
+	void DisableDestroyedRegionBodies( string gameIdent, string modelPath, string region ) {
+		var def = Definition ?? DestructiblePropCatalog.Find( gameIdent, modelPath );
+		if ( def?.RegionExclusiveBones is not { Count: > 0 } regionBones
+			|| !regionBones.TryGetValue( region, out var boneNames )
+			|| boneNames is not { Count: > 0 } )
+			return;
+
+		var physics = Components.Get<ModelPhysics>();
+		if ( !physics.IsValid() || physics.Model?.Bones is not { } bones )
+			return;
+
+		var disabledAny = false;
+		for ( var i = 0; i < boneNames.Count; i++ ) {
+			var boneIndex = bones.GetBone( boneNames[i] )?.Index ?? -1;
+			if ( boneIndex < 0 ) continue;
+
+			foreach ( var body in physics.Bodies ) {
+				if ( body.Bone != boneIndex || !body.Component.IsValid() ) continue;
+				foreach ( var col in body.Component.GameObject.Components.GetAll<Collider>() )
+					col.Enabled = false;
+				body.Component.Enabled = false;
+				disabledAny = true;
+			}
+		}
+
+		if ( disabledAny )
+			WakeDynamicBodies( physics );
+	}
+
+	internal void ApplyLocalConstraint( string gameIdent, string modelPath, string constraintName, bool destroy ) {
+		if ( !GameObject.IsValid() || string.IsNullOrEmpty( constraintName ) ) return;
+		if ( GameObject.Network.Active && GameObject.IsProxy ) return;
+
+		var def = Definition ?? DestructiblePropCatalog.Find( gameIdent, modelPath );
+		var constraint = def?.PhysicsConstraints?.FirstOrDefault( c =>
+			string.Equals( c.Name, constraintName, StringComparison.OrdinalIgnoreCase ) );
+		if ( constraint is null ) return;
+
+		var physics = Components.Get<ModelPhysics>();
+
+		// World-anchored constraint (BodyB < 0, e.g. Halo 2 Zanzibar main_crane & awning_def):
+		// HeldBodies held the bone via MotionEnabled = false when rigid; loosening enables motion and creates the world joint.
+		if ( string.IsNullOrEmpty( constraint.BoneB ) ) {
+			var bodyA = FindBodyByBone( physics, constraint.BoneA );
+			if ( !bodyA.IsValid() ) return;
+
+			foreach ( var existing in bodyA.GameObject.Components.GetAll<Joint>().ToList() ) {
+				if ( existing.IsValid() && !existing.Body.IsValid() ) {
+					existing.Break();
+					existing.Destroy();
+				}
+			}
+
+			bodyA.MotionEnabled = true;
+			if ( !destroy ) {
+				var scale = WorldUnits.WorldScale;
+				var frame = new Transform( (Vector3)constraint.WorldFramePosition * scale, ToRotation( constraint.WorldFrameRotation ) );
+				var anchor = new Transform( (Vector3)constraint.WorldAnchorPosition * scale, ToRotation( constraint.WorldAnchorRotation ) );
+				var worldJoint = new WorldJoint {
+					Bone = constraint.BoneA,
+					Hinge = constraint.Kind is DestructiblePhysicsJointKind.Hinge or DestructiblePhysicsJointKind.LimitedHinge,
+					Frame = frame,
+					Anchor = anchor,
+					TwistLimit = constraint.Kind is DestructiblePhysicsJointKind.LimitedHinge or DestructiblePhysicsJointKind.Ragdoll
+						? new Vector2( constraint.LimitMin, constraint.LimitMax )
+						: default,
+					SwingLimit = constraint.Kind == DestructiblePhysicsJointKind.Ragdoll ? constraint.SwingLimit : 0f,
+				};
+				worldJoint.Create( bodyA.GameObject, WorldTransform );
+				if ( constraint.Friction > 0 ) {
+					foreach ( var j in bodyA.GameObject.Components.GetAll<Joint>() ) {
+						if ( !j.IsValid() || j.Body.IsValid() ) continue;
+						if ( j is HingeJoint h ) h.Friction = constraint.Friction;
+						else if ( j is BallJoint b ) b.Friction = constraint.Friction;
+					}
+				}
+			}
+
+			bodyA.Sleeping = false;
+			if ( physics.IsValid() )
+				WakeDynamicBodies( physics );
+			return;
+		}
+
+		// Body-to-body constraint on a ModelPhysics ragdoll/crate (e.g. Halo 3 Zanzibar main_crane & awning_def,
+		// High Ground wall_hatch, Icebox brace_bridge & ramp).
+		if ( !physics.IsValid() || physics.Model?.Bones is not { } modelBones )
+			return;
+
+		var boneA = modelBones.GetBone( constraint.BoneA )?.Index ?? -1;
+		var boneB = modelBones.GetBone( constraint.BoneB )?.Index ?? -1;
+		var (jointIdx, swapped) = FindJointIndex( physics, constraint.JointIndex, boneA, boneB );
+		if ( jointIdx < 0 )
+			return;
+
+		var entry = physics.Joints[jointIdx];
+		if ( destroy ) {
+			if ( entry.Component.IsValid() ) {
+				entry.Component.Break();
+				entry.Component.Destroy();
+			}
+			WakeDynamicBodies( physics );
+			return;
+		}
+
+		// Loosening converts a rigid FixedJoint into the underlying HingeJoint / BallJoint, preserving the exact local frames.
+		if ( !entry.Component.IsValid() || entry.Component is not FixedJoint ) {
+			WakeDynamicBodies( physics );
+			return;
+		}
+
+		var body1 = entry.Body1;
+		var body2 = entry.Body2;
+		if ( !body1.Component.IsValid() || !body2.Component.IsValid() )
+			return;
+
+		var lf1 = entry.LocalFrame1;
+		var lf2 = entry.LocalFrame2;
+		var enableCollision = entry.Component.EnableCollision;
+		var minLimit = swapped ? -constraint.LimitMax : constraint.LimitMin;
+		var maxLimit = swapped ? -constraint.LimitMin : constraint.LimitMax;
+
+		entry.Component.Destroy();
+
+		Joint newJoint;
+		switch ( constraint.Kind ) {
+			case DestructiblePhysicsJointKind.Hinge: {
+				var hinge = body1.Component.GameObject.AddComponent<HingeJoint>( false );
+				hinge.LimitEnabled = false;
+				if ( constraint.Friction > 0 ) hinge.Friction = constraint.Friction;
+				newJoint = hinge;
+				break;
+			}
+
+			case DestructiblePhysicsJointKind.LimitedHinge: {
+				var hinge = body1.Component.GameObject.AddComponent<HingeJoint>( false );
+				hinge.LimitEnabled = true;
+				hinge.MinAngle = minLimit;
+				hinge.MaxAngle = maxLimit;
+				if ( constraint.Friction > 0 ) hinge.Friction = constraint.Friction;
+				newJoint = hinge;
+				break;
+			}
+
+			case DestructiblePhysicsJointKind.Ragdoll: {
+				var ball = body1.Component.GameObject.AddComponent<BallJoint>( false );
+				if ( constraint.SwingLimit > 0 ) {
+					ball.SwingLimitEnabled = true;
+					ball.SwingLimit = new Vector2( 0f, constraint.SwingLimit );
+				}
+				if ( minLimit != maxLimit ) {
+					ball.TwistLimitEnabled = true;
+					ball.TwistLimit = new Vector2( minLimit, maxLimit );
+				}
+				if ( constraint.Friction > 0 ) ball.Friction = constraint.Friction;
+				newJoint = ball;
+				break;
+			}
+
+			case DestructiblePhysicsJointKind.BallAndSocket: {
+				var ball = body1.Component.GameObject.AddComponent<BallJoint>( false );
+				if ( constraint.Friction > 0 ) ball.Friction = constraint.Friction;
+				newJoint = ball;
+				break;
+			}
+
+			default:
+				WakeDynamicBodies( physics );
+				return;
+		}
+
+		newJoint.Body = body2.Component.GameObject;
+		newJoint.Attachment = Joint.AttachmentMode.LocalFrames;
+		newJoint.LocalFrame1 = lf1.WithPosition( lf1.Position * body1.Component.WorldScale );
+		newJoint.LocalFrame2 = lf2.WithPosition( lf2.Position * body2.Component.WorldScale );
+		newJoint.EnableCollision = enableCollision;
+		newJoint.Enabled = true;
+
+		physics.Joints[jointIdx] = new ModelPhysics.Joint( newJoint, body1, body2, lf1, lf2 );
+		WakeDynamicBodies( physics );
+	}
+
+	Rigidbody FindBodyByBone( ModelPhysics physics, string boneName ) {
+		if ( !physics.IsValid() )
+			return Components.Get<Rigidbody>();
+
+		var boneIndex = physics.Model?.Bones?.GetBone( boneName )?.Index ?? -1;
+		if ( boneIndex >= 0 ) {
+			foreach ( var b in physics.Bodies ) {
+				if ( b.Bone == boneIndex && b.Component.IsValid() )
+					return b.Component;
+			}
+		}
+
+		return physics.Bodies.FirstOrDefault( b => b.Component.IsValid() ).Component;
+	}
+
+	static (int Index, bool Swapped) FindJointIndex( ModelPhysics physics, int preferredIndex, int boneA, int boneB ) {
+		if ( preferredIndex >= 0 && preferredIndex < physics.Joints.Count ) {
+			var j = physics.Joints[preferredIndex];
+			if ( j.Body1.Bone == boneA && j.Body2.Bone == boneB )
+				return (preferredIndex, false);
+			if ( j.Body1.Bone == boneB && j.Body2.Bone == boneA )
+				return (preferredIndex, true);
+		}
+
+		for ( var i = 0; i < physics.Joints.Count; i++ ) {
+			var j = physics.Joints[i];
+			if ( j.Body1.Bone == boneA && j.Body2.Bone == boneB )
+				return (i, false);
+		}
+
+		for ( var i = 0; i < physics.Joints.Count; i++ ) {
+			var j = physics.Joints[i];
+			if ( j.Body1.Bone == boneB && j.Body2.Bone == boneA )
+				return (i, true);
+		}
+
+		return (-1, false);
+	}
+
+	static void WakeDynamicBodies( ModelPhysics physics ) {
+		foreach ( var b in physics.Bodies ) {
+			if ( b.Component.IsValid() && b.Component.Enabled && b.Component.MotionEnabled )
+				b.Component.Sleeping = false;
+		}
+	}
+
+	static Rotation ToRotation( System.Numerics.Quaternion q ) => new( q.X, q.Y, q.Z, q.W );
+
 	internal void DestroyLocal() {
 		_destroyed = true;
 		ClearAttachedEffects();
@@ -495,16 +840,16 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 // Network RPCs for Halo 2 & Halo 3 non-explosive destructible props (supports both networked Sandbox Props and map placements).
 public static class HaloDestructiblePropsNet {
 	[Rpc.Host]
-	public static void ReportNetworkedDamage( GameObject target, float haloPoints, bool areaOfEffect, bool specialDeath, Guid attackerId, string weaponName, Vector3 position, Vector3 direction ) {
+	public static void ReportNetworkedDamage( GameObject target, float haloPoints, bool areaOfEffect, bool specialDeath, Guid attackerId, string weaponName, Vector3 position, Vector3 direction, string globalMaterial = "" ) {
 		if ( !target.IsValid() ) return;
 		var prop = target.GetComponentInParent<HaloDestructibleProp>();
-		prop?.ApplyHaloDamage( haloPoints, areaOfEffect, specialDeath, attackerId, weaponName, position, direction );
+		prop?.ApplyHaloDamage( haloPoints, areaOfEffect, specialDeath, attackerId, weaponName, position, direction, string.IsNullOrEmpty( globalMaterial ) ? null : globalMaterial );
 	}
 
 	[Rpc.Host]
-	public static void ReportSceneDamage( Vector3 initialPosition, string gameIdent, string modelPath, float haloPoints, bool areaOfEffect, bool specialDeath, Guid attackerId, string weaponName, Vector3 position, Vector3 direction ) {
+	public static void ReportSceneDamage( Vector3 initialPosition, string gameIdent, string modelPath, float haloPoints, bool areaOfEffect, bool specialDeath, Guid attackerId, string weaponName, Vector3 position, Vector3 direction, string globalMaterial = "" ) {
 		var prop = Game.ActiveScene?.GetSystem<HaloDestructibleProps>()?.FindSceneProp( initialPosition, gameIdent, modelPath );
-		prop?.ApplyHaloDamage( haloPoints, areaOfEffect, specialDeath, attackerId, weaponName, position, direction );
+		prop?.ApplyHaloDamage( haloPoints, areaOfEffect, specialDeath, attackerId, weaponName, position, direction, string.IsNullOrEmpty( globalMaterial ) ? null : globalMaterial );
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
@@ -575,6 +920,18 @@ public static class HaloDestructiblePropsNet {
 		Halo2.Combat.CameraShake.Impulse( adapter, dir, yaw, scale );
 		Halo.Combat.CameraShake.Apply( adapter, scale );
 		Halo.Combat.CameraShake.Impulse( adapter, dir, yaw, scale );
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	public static void BroadcastNetworkedConstraint( GameObject target, string gameIdent, string modelPath, string constraintName, bool destroy ) {
+		if ( !target.IsValid() ) return;
+		target.GetComponentInParent<HaloDestructibleProp>()?.ApplyLocalConstraint( gameIdent, modelPath, constraintName, destroy );
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	public static void BroadcastSceneConstraint( Vector3 initialPosition, string gameIdent, string modelPath, string constraintName, bool destroy ) {
+		var prop = Game.ActiveScene?.GetSystem<HaloDestructibleProps>()?.FindSceneProp( initialPosition, gameIdent, modelPath );
+		prop?.ApplyLocalConstraint( gameIdent, modelPath, constraintName, destroy );
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]

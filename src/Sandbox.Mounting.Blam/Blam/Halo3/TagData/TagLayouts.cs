@@ -13,6 +13,8 @@ public static partial class TagLayouts
 		[new( "proj" )] = Projectile,
 		[new( "eqip" )] = Equipment,
 		[new( "bipd" )] = Biped,
+		[new( "vehi" )] = Vehicle,
+		[new( "trak" )] = CameraTrack,
 		[new( "jpt!" )] = DamageEffect,
 		[new( "chdt" )] = ChudDefinition,
 	};

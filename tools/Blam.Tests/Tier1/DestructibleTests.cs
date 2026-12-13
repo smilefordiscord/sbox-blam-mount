@@ -303,6 +303,156 @@ public sealed class DestructibleTests
 		new Dictionary<string, BarrelDamageEffect>(),
 		new Dictionary<string, BarrelEffectMeta>() );
 
+	[Fact]
+	public void ZanzibarMainCraneLoosensEntireConstraintGroupAndDestroysPinRegion()
+	{
+		var def = MakeZanzibarMainCrane();
+		var state = new DestructiblePropState( def );
+		var actions = new List<DestructibleAction>();
+
+		// Shooting the invulnerable ramp (hard_metal_thin_hum_grating, sec = -1) with strictMaterial does not trip the pin.
+		state.ApplyDamage( 50, areaOfEffect: false, specialDeath: false, actions, globalMaterial: "hard_metal_thin_hum_grating", strictMaterial: true );
+		Assert.Equal( 1f, state.GetSectionHealth( 0 ), precision: 4 );
+		Assert.Empty( actions );
+
+		// Shooting the pin below threshold (16 / 20 -> 0.2 remaining) destroys region 'pin' and loosens both swing_arm hinges.
+		state.ApplyDamage( 16, areaOfEffect: false, specialDeath: false, actions, globalMaterial: "hard_metal_thin_hum_object", strictMaterial: true );
+		Assert.False( state.Destroyed );
+		Assert.Equal( (int)DestructibleRegionDamageState.Destroyed, state.GetRegionState( "pin" ) );
+		Assert.Contains( actions, a => a.Kind == DestructibleActionKind.Transition && a.EffectMarker == "spooge" );
+		Assert.Contains( actions, a => a.Kind == DestructibleActionKind.RegionState && a.Region == "pin" && a.NewState == 4 );
+		var loosened = actions.Where( a => a.Kind == DestructibleActionKind.LoosenConstraint ).Select( a => a.ConstraintName ).ToList();
+		Assert.Equal( ["b_hinge_arm", "b_hinge_link"], loosened );
+
+		// Additional damage does not re-emit already loosened constraints.
+		actions.Clear();
+		state.ApplyDamage( 50, areaOfEffect: false, specialDeath: false, actions, globalMaterial: "hard_metal_thin_hum_object", strictMaterial: true );
+		Assert.Empty( actions );
+	}
+
+	[Fact]
+	public void ConstraintGroupOneOfAndDestroyResponsesFollowHaloRules()
+	{
+		var def = new DestructiblePropDefinition(
+			"halo3",
+			"objects/test/door/door",
+			MaximumVitality: 100,
+			IndirectDamageSection: 0,
+			GlobalIndirectMaterial: "hard_metal_thin_hum",
+			0, 0, 0, 0,
+			CannotDieFromDamage: true,
+			OnlyDamagedByExplosives: false,
+			[new BarrelMaterial( "hard_metal_thin_hum", "hard_metal_thin_hum", 0 )],
+			[
+				new BarrelDamageSection( "hinge", BarrelDamageSectionFlags.None, 1f, [
+					// Direct damage constraint name match (threshold 0.75) loosens b_hinge_a only.
+					new BarrelInstantResponse( 0, BarrelInstantResponseFlags.None, 0.75f, null, null, null, "", 0, "", "", 0, null, "", 0,
+						DestructibleConstraintDamageType.LoosenOneOfGroup, "hinge_a" ),
+					// Group LoosenOneOfGroup (threshold 0.5) loosens the remaining unloosened member (b_hinge_b).
+					new BarrelInstantResponse( 0, BarrelInstantResponseFlags.None, 0.50f, null, null, null, "", 0, "", "", 0, null, "", 0,
+						DestructibleConstraintDamageType.LoosenOneOfGroup, "hinges" ),
+					// Group DestroyEntireGroup (threshold 0) breaks both hinges.
+					new BarrelInstantResponse( 0, BarrelInstantResponseFlags.None, 0f, null, null, null, "", 0, "", "", 0, null, "", 0,
+						DestructibleConstraintDamageType.DestroyEntireGroup, "hinges" ),
+				] ),
+			],
+			[],
+			new Dictionary<string, BarrelDamageEffect>(),
+			new Dictionary<string, BarrelEffectMeta>(),
+			DamageConstraints:
+			[
+				new DestructibleDamageConstraint( "b_hinge_a", "hinge_a", "hinges", 1f ),
+				new DestructibleDamageConstraint( "b_hinge_b", "hinge_b", "hinges", 1f ),
+			] );
+
+		var state = new DestructiblePropState( def, () => 0.1f );
+		var actions = new List<DestructibleAction>();
+
+		state.ApplyDamage( 25, false, false, actions );
+		var first = Assert.Single( actions, a => a.Kind == DestructibleActionKind.LoosenConstraint );
+		Assert.Equal( "b_hinge_a", first.ConstraintName );
+
+		actions.Clear();
+		state.ApplyDamage( 25, false, false, actions );
+		var second = Assert.Single( actions, a => a.Kind == DestructibleActionKind.LoosenConstraint );
+		Assert.Equal( "b_hinge_b", second.ConstraintName );
+
+		actions.Clear();
+		state.ApplyDamage( 50, false, false, actions );
+		var destroyed = actions.Where( a => a.Kind == DestructibleActionKind.DestroyConstraint ).Select( a => a.ConstraintName ).ToList();
+		Assert.Equal( ["b_hinge_a", "b_hinge_b"], destroyed );
+	}
+
+	[Fact]
+	public void FallbackSectionResolutionSkipsZeroVitalityNullSection()
+	{
+		var def = new DestructiblePropDefinition(
+			"halo2",
+			"scenarios/objects/multi/zanzibar/main_crane/main_crane",
+			MaximumVitality: 20,
+			IndirectDamageSection: -1,
+			GlobalIndirectMaterial: "hard_metal_thick",
+			0, 0, 0, 0,
+			CannotDieFromDamage: false,
+			OnlyDamagedByExplosives: false,
+			[
+				new BarrelMaterial( "hard_metal_thin_hum_grating", "hard_metal_thin_hum_grating", 0 ),
+				new BarrelMaterial( "destructable_metal", "hard_metal_thick_hum", 1 ),
+			],
+			[
+				new BarrelDamageSection( "null", BarrelDamageSectionFlags.None, 0f, [] ),
+				new BarrelDamageSection( "pin", BarrelDamageSectionFlags.None, 1f, [
+					new BarrelInstantResponse( 0, BarrelInstantResponseFlags.None, 0f, "fx/pop", null, null, "pin", 4, "", "", 0, null, "", 0,
+						DestructibleConstraintDamageType.LoosenEntireGroup, "crane_hinges" ),
+				] ),
+			],
+			[],
+			new Dictionary<string, BarrelDamageEffect>(),
+			new Dictionary<string, BarrelEffectMeta>(),
+			DamageConstraints: [new DestructibleDamageConstraint( "hinge01", "", "crane_hinges", 1f )] );
+
+		var state = new DestructiblePropState( def );
+		var actions = new List<DestructibleAction>();
+
+		// Area damage with no global material skips the zero-vitality 'null' section and triggers 'pin'.
+		state.ApplyDamage( 20, areaOfEffect: true, specialDeath: false, actions );
+		Assert.Equal( 4, state.GetRegionState( "pin" ) );
+		Assert.Contains( actions, a => a.Kind == DestructibleActionKind.LoosenConstraint && a.ConstraintName == "hinge01" );
+	}
+
+	static DestructiblePropDefinition MakeZanzibarMainCrane() => new(
+		"halo3",
+		"objects/levels/multi/zanzibar/main_crane/main_crane",
+		MaximumVitality: 20,
+		IndirectDamageSection: -1,
+		GlobalIndirectMaterial: "hard_metal_thick",
+		0, 0, 0, 0,
+		CannotDieFromDamage: false,
+		OnlyDamagedByExplosives: false,
+		[
+			new BarrelMaterial( "hard_metal_thick", "", -1 ),
+			new BarrelMaterial( "hard_metal_thin_hum_grating", "", -1 ),
+			new BarrelMaterial( "hard_metal_thin_hum_object", "", 0 ),
+		],
+		[
+			new BarrelDamageSection( "pin", BarrelDamageSectionFlags.None, 1f, [
+				new BarrelInstantResponse( 0, BarrelInstantResponseFlags.SkipSoundsOnGenericEffect, 0.2f,
+					"fx/scenery_fx/explosions/human_explosion_small/human_explosion_small",
+					"objects/levels/multi/zanzibar/main_crane/fx/main_crane_destroyed_for_sound",
+					null, "pin", 4, "spooge", "", 0f, null, "", 0f,
+					DestructibleConstraintDamageType.LoosenEntireGroup, "swing_arm" ),
+			] ),
+		],
+		[],
+		new Dictionary<string, BarrelDamageEffect>(),
+		new Dictionary<string, BarrelEffectMeta>(),
+		DamageConstraints:
+		[
+			new DestructibleDamageConstraint( "b_hinge_arm", "hinge_arm", "swing_arm", 1f ),
+			new DestructibleDamageConstraint( "b_hinge_link", "hinge_link", "swing_arm", 1f ),
+		],
+		RegionExclusiveBones: new Dictionary<string, IReadOnlyList<string>> { ["pin"] = ["pin"] } );
+
 	static DestructiblePropDefinition MakeRechargingShieldPanel() => new(
 		"halo3",
 		"objects/gear/covenant/military/shield_panel/shield_panel",

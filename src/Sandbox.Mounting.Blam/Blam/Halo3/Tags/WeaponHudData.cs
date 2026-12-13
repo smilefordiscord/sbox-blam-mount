@@ -10,6 +10,7 @@ public sealed class WeaponHudData
 	readonly Dictionary<string, TagEntry> _tags = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, WeaponHud> _parsed = new( StringComparer.OrdinalIgnoreCase );
 	public TagEntry Digits { get; private set; }
+	public uint[] Palette { get; private set; }
 
 	public void Collect( CacheFile cache )
 	{
@@ -17,7 +18,37 @@ public sealed class WeaponHudData
 			if ( tag.Address != 0 && !string.IsNullOrEmpty( tag.Path ) )
 				_tags.TryAdd( tag.Path.Replace( '\\', '/' ) + ".chdt", tag );
 		Digits ??= cache.FindTag( @"objects\weapons\rifle\battle_rifle\bitmaps\numbers_plate", "bitm" );
+		if ( Palette is null && cache.FindTag( @"ui\chud\globals", "chgd" ) is { Address: not 0 } globals )
+		{
+			// First row of chgd block 0 is the Spartan HUD skin; 28 ARGB32 palette colours start at +4 (outputs 14..41).
+			var row = globals.Data.Element( 0, 0x74, 0 );
+			if ( !row.IsNull )
+			{
+				var colors = new uint[28];
+				for ( var i = 0; i < colors.Length; i++ )
+					colors[i] = row.U32( 4 + i * 4 );
+				Palette = colors;
+			}
+		}
 	}
+
+	// Resolves a chud_render_data color_input index to ARGB32 (chud_render_data_fetch_color_output).
+	public uint ResolveColor( int outputIndex, uint customA, uint customB, uint customC, uint customD ) => outputIndex switch
+	{
+		0 => customA,
+		1 => customB,
+		2 => customC,
+		3 => customD,
+		>= 14 when Palette is not null && outputIndex - 14 < Palette.Length => Palette[outputIndex - 14],
+		14 => 0x00031C38u,
+		15 => 0x00248BFFu,
+		16 => 0x005DA9FFu,
+		17 => 0x00F02525u,
+		18 => 0x003795FFu,
+		19 => 0x00F60606u,
+		20 => 0x0000FF00u,
+		_ => 0u,
+	};
 
 	public WeaponHud Get( string path )
 	{
@@ -28,7 +59,7 @@ public sealed class WeaponHudData
 }
 
 public enum HudAnchor { TopLeft, TopRight, Crosshair = 4, Frag = 6, Plasma, Spike, Fire, Parent = 12, Center }
-public enum HudInput { Loaded = 8, Reserve, Heat, Battery, GrenadeSelected = 14, GrenadeCount, Charge, Pitch = 27, Yaw = 28 }
+public enum HudInput { Loaded = 8, Reserve, Heat, Battery, GrenadeSelected = 14, GrenadeCount, Charge, Yaw = 28, Pitch = 29 }
 public enum HudShader { Simple, Meter, Text, Gradient = 4, Crosshair }
 public enum HudTarget { Normal = 1, Enemy = 4, Headshot = 8, PlasmaTrack = 128 }
 
@@ -182,6 +213,8 @@ public sealed record HudAnimation(
 // A stand-alone bitmap can carry an unused sequence index (e.g. the laser's outer ring).
 public sealed record HudSprite( TagEntry Bitmap, int Image, int Width, int Height, float Left, float Top, float Right, float Bottom )
 {
+	public int Sequence { get; init; }
+
 	public static HudSprite Read( TagEntry bitmap, int sequence )
 	{
 		if ( bitmap is null || bitmap.Address == 0 ) return null;
@@ -205,7 +238,10 @@ public sealed record HudSprite( TagEntry Bitmap, int Image, int Width, int Heigh
 		var image = data.Element( 0x60, 0x38, index );
 		if ( image.IsNull || !(right > left && bottom > top) ) return null;
 		return new( bitmap, index, (int)MathF.Round( (right - left) * image.U16( 4 ) ),
-			(int)MathF.Round( (bottom - top) * image.U16( 6 ) ), left, top, right, bottom );
+			(int)MathF.Round( (bottom - top) * image.U16( 6 ) ), left, top, right, bottom )
+		{
+			Sequence = sequence,
+		};
 	}
 }
 
@@ -223,7 +259,14 @@ public sealed class WeaponHud
 		public int ZoomLabel { get; init; }
 		public HudInput Input2 { get; init; }
 		public bool Wrap { get; init; }
+		public int ColorInputA { get; init; }
+		public int ColorInputB { get; init; }
 		public int ColorInputC { get; init; }
+		public int ColorInputD { get; init; }
+		public uint CustomColorA { get; init; }
+		public uint CustomColorB { get; init; }
+		public uint CustomColorC { get; init; }
+		public uint CustomColorD { get; init; }
 		public HudAnimation ActiveAnim { get; init; }
 
 		public bool Visible( int zoom, bool left, HudTarget target = HudTarget.Normal ) =>
@@ -306,7 +349,14 @@ public sealed class WeaponHud
 		else anchor = (HudAnchor)placement.I16( 0 );
 		var state = w.Element( 8, 0x2C, 0 );
 		var input2 = (HudInput)render.I16( 6 );
-		var colorInputC = render.U16( 0x28 + 4 );
+		var customA = render.U32( 0x08 );
+		var customB = render.U32( 0x0C );
+		var customC = render.U32( 0x10 );
+		var customD = render.U32( 0x14 );
+		var colorInputA = render.U16( 0x28 );
+		var colorInputB = render.U16( 0x2A );
+		var colorInputC = render.U16( 0x2C );
+		var colorInputD = render.U16( 0x2E );
 		var anim = text ? null : HudAnimation.Read( w );
 		widgets.Add( new( anchor, zoom, hands, state.IsNull ? 0 : state.U16( 0x20 ), shader, input, x, y, placement.F32( 4 ), placement.F32( 8 ), sx, sy,
 			(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, sprite )
@@ -314,7 +364,14 @@ public sealed class WeaponHud
 			ZoomLabel = zoomLabel,
 			Input2 = input2,
 			Wrap = (flags & 0x10) != 0,
+			ColorInputA = colorInputA,
+			ColorInputB = colorInputB,
 			ColorInputC = colorInputC,
+			ColorInputD = colorInputD,
+			CustomColorA = customA,
+			CustomColorB = customB,
+			CustomColorC = customC,
+			CustomColorD = customD,
 			ActiveAnim = anim,
 		} );
 	}

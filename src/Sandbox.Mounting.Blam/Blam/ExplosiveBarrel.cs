@@ -54,6 +54,16 @@ public enum BarrelInstantResponseFlags : uint
 	SkipSoundsOnGenericEffect = 1u << 27,
 }
 
+// Halo 2 / Halo 3 hlmt instant response constraint damage type (TagLayouts.ModelInstantResponse).
+public enum DestructibleConstraintDamageType
+{
+	None = 0,
+	DestroyOneOfGroup = 1,
+	DestroyEntireGroup = 2,
+	LoosenOneOfGroup = 3,
+	LoosenEntireGroup = 4,
+}
+
 // One instant response of a damage section: Halo 2 uses TransitionEffect; Halo 3 uses GenericTransitionEffect and SpecificTransitionEffect.
 public sealed record BarrelInstantResponse(
 	int ResponseType,
@@ -69,7 +79,11 @@ public sealed record BarrelInstantResponse(
 	float ResponseDelay,
 	string DelayEffect,
 	string DelayEffectMarker,
-	float SkipFraction );
+	float SkipFraction,
+	DestructibleConstraintDamageType ConstraintDamageType = DestructibleConstraintDamageType.None,
+	string ConstraintName = null,
+	string SecondaryRegion = null,
+	int SecondaryNewState = 0 );
 
 // A region's damaged state looping effect from hlmt variants (e.g. Halo 2 fusion_coil_major, battery_damage_perm).
 public sealed record BarrelVariantState( string Region, int State, string LoopingEffect, string Marker );

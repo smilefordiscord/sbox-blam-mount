@@ -1157,9 +1157,99 @@ PS
 	static float3 s_vShadedAlbedo;
 	static float3 s_vShadedNormalTs;
 	static float3 s_vShadedLight;
+	static float s_flShadedAo;
+
+	// Whether a Halo 2 object has neither a level table row nor per-object Halo lighting (rendered outside Halo maps),
+	// so s&box's scene lighting (directional sun with shadows, dynamic lights, light probes and envmaps) should shade it.
+	bool IsH2SceneLit( float3 tint )
+	{
+		return g_flObjectLit > 0.5 && ObjectIndex( tint ) < 0 && g_vHaloObjectAmbient.a <= 0.5;
+	}
+
+	// Shades a Halo 2 object with s&box's scene lighting when outside a Halo map (returns gamma-encoded HDR colour so
+	// MainPs's camouflage pass and GammaToLinear finish work seamlessly).
+	float3 H2SceneLighting( PixelInput i, float2 uv, float4 base, float4 detailA, float3 albedo, float objectGloss, float3 n, float3 tangentWs, float3 binormalWs, float3 normalWs )
+	{
+		float3 objectNormalWs = normalize( n.x * tangentWs + n.y * binormalWs + n.z * normalWs );
+		float3 toCameraWs = normalize( -i.vPositionWithOffsetWs.xyz );
+		float facing = saturate( dot( objectNormalWs, toCameraWs ) );
+
+		float roughness = 0.85;
+		float3 specScale = 0.0;
+		if ( g_flPrtMode > 0.5 )
+		{
+			float prtGloss = g_flPrtMode < 2.5 ? base.a * detailA.a : base.a;
+			roughness = lerp( 0.85, 0.35, prtGloss );
+			float3 specTint = g_flPrtMode > 2.5
+				? saturate( lerp( g_vSpecularColorGrazing, g_vSpecularColor, facing * facing ) )
+				: g_vSpecularColor;
+			specScale = SrgbGammaToLinear( specTint ) * prtGloss;
+		}
+		else
+		{
+			bool hasSpec = g_flObjectSpecularType > 0.5 && s_flGlossMode > 0.5;
+			bool hasEnv = s_flEnvMode > 0.5 && s_flGlossMode > 0.5;
+			if ( hasSpec )
+			{
+				float specRoughness = g_flObjectSpecularType < 1.5 ? 0.38 : g_flObjectSpecularType < 2.5 ? 0.62 : 0.22;
+				roughness = lerp( 0.85, specRoughness, objectGloss );
+				float3 specTint = saturate( lerp( g_vSpecularColorGrazing, g_vSpecularColor, facing ) );
+				specScale = SrgbGammaToLinear( specTint ) * saturate( objectGloss * g_flLightmapSpecularBrightness );
+			}
+			if ( hasEnv )
+			{
+				float4 envTint = lerp( saturate( g_vEnvParallel ), saturate( g_vEnvPerpendicular ), facing );
+				float3 envScale = SrgbGammaToLinear( envTint.rgb ) * envTint.a * objectGloss;
+				specScale = max( specScale, envScale );
+				if ( !hasSpec )
+					roughness = lerp( 0.85, 0.35, objectGloss * envTint.a );
+			}
+		}
+
+		Material m = Material::Init( i.vPositionWithOffsetWs.xyz, i.vPositionSs );
+		m.Albedo = SrgbGammaToLinear( albedo );
+		m.Normal = objectNormalWs;
+		m.TangentNormal = normalize( n );
+		m.GeometricNormal = normalWs;
+		m.WorldTangentU = tangentWs;
+		m.WorldTangentV = binormalWs;
+		m.Roughness = roughness;
+		m.Metalness = 0.0;
+		m.AmbientOcclusion = 1.0;
+		m.Opacity = 1.0;
+		m.Emission = 0.0;
+		m.Transmission = 0.0;
+		m.TextureCoords = uv;
+
+		LightingTerms_t lightingTerms = InitLightingTerms();
+		CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
+
+		ComputeDirectLighting( lightingTerms, combinerInput );
+		CalculateIndirectLighting( lightingTerms, combinerInput );
+
+		float3 vDiffuseAO = CalculateDiffuseAmbientOcclusion( combinerInput, lightingTerms );
+		lightingTerms.vIndirectDiffuse.rgb *= vDiffuseAO.rgb;
+		lightingTerms.vDiffuse.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vDiffuseAO.rgb, combinerInput.flAmbientOcclusionDirectDiffuse );
+
+		float3 vSpecularAO = CalculateSpecularAmbientOcclusion( combinerInput, lightingTerms );
+		lightingTerms.vIndirectSpecular.rgb *= vSpecularAO.rgb;
+		lightingTerms.vSpecular.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vSpecularAO.rgb, combinerInput.flAmbientOcclusionDirectSpecular );
+
+		float3 vDiffuse = ( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) * combinerInput.vDiffuseColor.rgb;
+		float3 vSpecular = ( lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb ) * specScale;
+		float3 litLinear = vDiffuse + vSpecular;
+		if ( s_flIllumMode > 0.5 )
+			litLinear += SrgbGammaToLinear( SelfIllumination( uv ) );
+
+		s_vShadedAlbedo = albedo;
+		s_vShadedNormalTs = n;
+		s_vShadedLight = lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb;
+		s_flShadedAo = lightingTerms.flDynamicAmbientOcclusion;
+		return LinearToGamma( litLinear );
+	}
 
 	// The surface's colour by the modes UseLod set, before the fog.
-	float3 ShadeColor( PixelInput i, float ao )
+	float3 ShadeColor( PixelInput i, float ao, bool useSceneLighting )
 	{
 		float2 uv = Transform( i.vTextureCoords.xy, AnimatedTransform( 1, g_vBaseTransform ) );
 		float4 base = SampleClampable( g_tBaseMap, uv );
@@ -1238,6 +1328,10 @@ PS
 		bool flat = s_flBumpMode > 0.5;
 		bool flatPlain = flat && s_flBumpMode < 1.5;
 		float3 n = flat ? float3( 0, 0, 1 ) : bump.xyz * 2 - 1;
+		float objectGloss = abs( s_flGlossMode - 1 ) < 0.5 ? base.a * detailA.a : specularGloss;
+
+		[branch] if ( useSceneLighting )
+			return H2SceneLighting( i, uv, base, detailA, albedo, objectGloss, n, tangentWs, binormalWs, normalWs );
 
 		float3 incident = i.vIncidentLightWs;
 		float d = saturate( length( incident ) );
@@ -1270,7 +1364,6 @@ PS
 		// Objects' specular from their direct light (see g_flObjectSpecularType), against the eye vector. Their
 		// gloss: where the lightmap pass takes the base map's alpha, the object pass multiplies in the detail map's.
 		float3 toCameraWs = normalize( -i.vPositionWithOffsetWs.xyz );
-		float objectGloss = abs( s_flGlossMode - 1 ) < 0.5 ? base.a * detailA.a : specularGloss;
 		if ( g_flObjectLit > 0.5 && g_flObjectSpecularType > 0.5 && s_flGlossMode > 0.5 )
 		{
 			float3 ld = normalize( float3( dot( tangentWs, objectLight.ToDirect ), dot( binormalWs, objectLight.ToDirect ), dot( normalWs, objectLight.ToDirect ) ) );
@@ -1396,6 +1489,7 @@ PS
 		s_vShadedAlbedo = albedo;
 		s_vShadedNormalTs = n;
 		s_vShadedLight = light;
+		s_flShadedAo = ao;
 		return color;
 	}
 
@@ -1431,7 +1525,8 @@ PS
 		#else
 
 		// Level geometry fading between its LODs shades with both (the fade is the same over a whole part), LOD1 first; a loop keeps ShadeColor in the SPIR-V once.
-		float ao = g_flHaloSky > 0.5 ? 1.0 : HaloAmbientOcclusion( i.vPositionSs );
+		bool useSceneLighting = IsH2SceneLit( i.vVertexColor.rgb );
+		float ao = ( g_flHaloSky > 0.5 || useSceneLighting ) ? 1.0 : HaloAmbientOcclusion( i.vPositionSs );
 		float fade = i.vHaloLod;
 		float3 color = 0;
 		[loop]
@@ -1441,7 +1536,7 @@ PS
 			[branch] if ( weight > 0 )
 			{
 				UseLod( lod == 1 );
-				color += weight * ShadeColor( i, ao );
+				color += weight * ShadeColor( i, ao, useSceneLighting );
 			}
 		}
 
@@ -1449,12 +1544,20 @@ PS
 		float3 tangentWs = normalize( i.vTangentUWs );
 		float3 binormalWs = normalize( i.vTangentVWs );
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		color = lerp( color, g_vHaloPlanarFogColor.rgb, HaloPlanarFogAmount( positionWs, i.vHaloInPlanarFog ) );
-		color = lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, g_flHaloSky > 0.5 ) );
+		if ( useSceneLighting )
+		{
+			if ( g_bFogEnabled )
+				color = LinearToGamma( Fog::Apply( positionWs, i.vPositionSs.xy, GammaToLinear( color ) ) );
+		}
+		else
+		{
+			color = lerp( color, g_vHaloPlanarFogColor.rgb, HaloPlanarFogAmount( positionWs, i.vHaloInPlanarFog ) );
+			color = lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, g_flHaloSky > 0.5 ) );
+		}
 		#if HALO2_OPAQUE_CAMO
 			color = HaloCamouflage( i, color, normalWs, tangentWs, binormalWs );
 		#endif
-		float4 result = float4( g_flObjectLit > 0.5 && g_flHaloObjectLightScale > 1.0001 ? GammaToLinear( color ) : SrgbGammaToLinear( color ), 1 );
+		float4 result = float4( ( useSceneLighting || ( g_flObjectLit > 0.5 && g_flHaloObjectLightScale > 1.0001 ) ) ? GammaToLinear( color ) : SrgbGammaToLinear( color ), 1 );
 
 		// The editor's view modes: the lightmap stands in for the diffuse lighting.
 		if ( ToolsVis::WantsToolsVis() )
@@ -1471,8 +1574,8 @@ PS
 			m.GeometricNormal = normalWs;
 
 			LightingTerms_t lightingTerms = InitLightingTerms();
-			lightingTerms.vDiffuse = SrgbGammaToLinear( saturate( 2.0 * s_vShadedLight ) );
-			lightingTerms.flDynamicAmbientOcclusion = ao;
+			lightingTerms.vDiffuse = useSceneLighting ? s_vShadedLight : SrgbGammaToLinear( saturate( 2.0 * s_vShadedLight ) );
+			lightingTerms.flDynamicAmbientOcclusion = s_flShadedAo;
 			return ShadingModelStandard::DoToolsVis( result, m, lightingTerms );
 		}
 

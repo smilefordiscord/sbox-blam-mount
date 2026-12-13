@@ -633,23 +633,9 @@ PS
 		lightingTerms.vSpecular = float3( 0.0, 0.0, 0.0 );
 		lightingTerms.vTransmissive = float3( 0.0, 0.0, 0.0 );
 
-		// Uses screen space derivatives, so it's taken outside any branch.
-		const float3 vReceiverNormalWs = ComputeShadowReceiverNormal( combinerInput.vPositionWs.xyz );
-
 		if ( !haloLit )
 		{
-			ComputeDirectionalLight( combinerInput, vReceiverNormalWs, lightingTerms.vDiffuse.rgb, lightingTerms.vSpecular.rgb, lightingTerms.vTransmissive.rgb );
-
-			ClusterRange lightRange = Cluster::Query( ClusterItemType_Light, combinerInput.vPositionSs );
-
-			[loop]
-			for ( uint li = 0; li < lightRange.Count; li++ )
-			{
-				const uint lightIndex = Cluster::LoadItem( lightRange, li );
-				const BinnedLight lightData = DynamicLightConstantByIndex( lightIndex );
-				ComputeDirectLightingForLight( combinerInput, vReceiverNormalWs, lightData, lightingTerms.vDiffuse.rgb, lightingTerms.vSpecular.rgb, lightingTerms.vTransmissive.rgb );
-			}
-
+			ComputeDirectLighting( lightingTerms, combinerInput );
 			CalculateIndirectLighting( lightingTerms, combinerInput );
 		}
 
@@ -671,7 +657,7 @@ PS
 		}
 		else
 		{
-			addedGamma += reflectedGamma;
+			addedGamma += reflectedGamma * saturate( LinearToGamma( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) );
 		}
 
 		// Lit diffuse to gamma space and back with the same curve, so it's unchanged where nothing is added.
@@ -686,8 +672,11 @@ PS
 		if ( ToolsVis::WantsToolsVis() )
 			return ShadingModelStandard::DoToolsVis( color, m, lightingTerms );
 
-		// Halo's atmospheric fog blends in gamma space (as in halo1_environment.shader).
-		color.rgb = GammaToLinear( lerp( LinearToGamma( color.rgb ), HaloFogColor(), Halo1FogAmount( m.WorldPosition ) ) );
+		// Halo's atmospheric fog blends in gamma space (as in halo1_environment.shader); outside Halo maps, apply s&box's scene fog.
+		if ( haloLit )
+			color.rgb = GammaToLinear( lerp( LinearToGamma( color.rgb ), HaloFogColor(), Halo1FogAmount( m.WorldPosition ) ) );
+		else if ( g_bFogEnabled )
+			color.rgb = Fog::Apply( m.WorldPosition, m.ScreenPosition.xy, color.rgb );
 		return color;
 	}
 
@@ -942,7 +931,12 @@ PS
 		m.WorldPositionWithOffset = i.vPositionWithOffsetWs;
 		m.WorldPosition = positionWs;
 		m.ScreenPosition = i.vPositionSs;
-		m.GeometricNormal = i.vNormalWs.xyz;
+		float3 geometricNormal = i.vNormalWs.xyz;
+		#if S_TWO_SIDED
+			if ( !i.bFrontFacing && ( g_flTwoSidedNearDistance <= 0 || i.vTextureCoords.w <= g_flTwoSidedNearDistance ) )
+				geometricNormal = -geometricNormal;
+		#endif
+		m.GeometricNormal = geometricNormal;
 
 		// Halo's object lighting, as its model vertex shaders do it (per pixel here): ambient, the
 		// main light and the bounce light from below, each on the side facing it, and the point

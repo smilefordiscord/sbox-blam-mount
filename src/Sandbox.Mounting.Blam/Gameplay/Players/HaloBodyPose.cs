@@ -106,7 +106,7 @@ public sealed class HaloBodyPose {
 		public bool Valid;
 	}
 
-	readonly Model _halo;
+	readonly string _haloName;
 	// The animation posing Halo's skeleton: Halo CE's unit animation, or Halo 2's.
 	readonly UnitAnimation _animation;
 	readonly Halo2.Combat.SpartanAnimation _halo2;
@@ -132,15 +132,15 @@ public sealed class HaloBodyPose {
 
 	public Halo2.Combat.SpartanAnimation Halo2Animation => _halo2;
 
-	HaloBodyPose( Model halo, string graph, UnitAnimation animation, Halo2.Combat.SpartanAnimation halo2, SkeletonKind kind ) {
-		_halo = halo;
+	HaloBodyPose( HaloSkeleton skeleton, string graph, UnitAnimation animation, Halo2.Combat.SpartanAnimation halo2, SkeletonKind kind ) {
+		_haloName = skeleton.Name;
 		GraphPath = graph;
 		_animation = animation;
 		_halo2 = halo2;
-		var bones = halo.Bones.AllBones;
-		_haloRest = new Transform[bones.Count];
-		for ( var i = 0; i < bones.Count; i++ ) {
-			_haloRest[i] = bones[i].LocalTransform;
+		var bones = skeleton.Bones;
+		_haloRest = new Transform[bones.Length];
+		for ( var i = 0; i < bones.Length; i++ ) {
+			_haloRest[i] = bones[i].ModelTransform;
 			_haloNodes.TryAdd( Normalize( bones[i].Name ), i );
 		}
 		_links = BuildLinks( kind );
@@ -152,7 +152,7 @@ public sealed class HaloBodyPose {
 		var graph = biped?.AnimationGraph ?? "characters/cyborg/cyborg.antr";
 		var model = HaloResources.LoadModel( biped?.Model ?? "characters/cyborg/cyborg.gbxmodel" );
 		var animation = model is null ? null : UnitAnimation.CreateHeadless( model, graph );
-		return animation is null ? null : new HaloBodyPose( model, graph, animation, null, SkeletonKind.Halo1 );
+		return animation is null ? null : new HaloBodyPose( HaloSkeleton.FromModel( model ), graph, animation, null, SkeletonKind.Halo1 );
 	}
 
 	// Halo 2's multiplayer Spartan and its graph, facing where the player's body does; null without Halo 2 mounted.
@@ -161,16 +161,18 @@ public sealed class HaloBodyPose {
 		var model = Halo2.Combat.HaloResources.LoadModel( tag );
 		if ( model is null || Halo2.Combat.SpartanAnimation.Create( model, tag ) is not { } animation ) return null;
 		animation.FixedFacing = true;
-		return new HaloBodyPose( model, tag, null, animation, SkeletonKind.Halo2 );
+		return new HaloBodyPose( HaloSkeleton.FromModel( model ), tag, null, animation, SkeletonKind.Halo2 );
 	}
 
 	// Halo 3's multiplayer Spartan and its graph, facing where the player's body does; null without Halo 3 mounted.
+	// Reads only the skeleton and markers from the tag header instead of loading mp_masterchief.vmdl (which builds 42 armor
+	// permutations, 130 textures and 821 animations that headless posing never uses).
 	public static HaloBodyPose CreateHalo3() {
 		const string tag = "objects/characters/masterchief/mp_masterchief/mp_masterchief.hlmt";
-		var model = MountResources<Halo3Game>.LoadModel( tag );
-		if ( model is null || Halo2.Combat.SpartanAnimation.Create( model, tag, Halo3Game.Ident, MountData<Halo3Game>.ReadMount ) is not { } animation ) return null;
+		var skeleton = Sandbox.Mounting.Blam.Halo3.Halo3Mount.Current?.LoadSkeleton( tag );
+		if ( skeleton is null || Halo2.Combat.SpartanAnimation.Create( skeleton, tag, Halo3Game.Ident, MountData<Halo3Game>.ReadMount ) is not { } animation ) return null;
 		animation.FixedFacing = true;
-		return new HaloBodyPose( model, tag, null, animation, SkeletonKind.Halo3 );
+		return new HaloBodyPose( skeleton, tag, null, animation, SkeletonKind.Halo3 );
 	}
 
 	// "bip01 l upperarm", "Bip01_L_UpperArm" and "l upperarm" are the same node.
@@ -182,6 +184,10 @@ public sealed class HaloBodyPose {
 	int HaloNode( string name ) => name is not null && _haloNodes.TryGetValue( Normalize( name ), out var i ) ? i : -1;
 
 	public bool HasSeat( string label ) => _animation?.HasSeat( label ) ?? false;
+
+	public bool HasHalo2Seat( string label ) => _halo2?.HasSeatMode( label ) ?? false;
+
+	public float Halo2EnterSeconds( string label ) => _halo2?.SeatEnterSeconds( label ) ?? 0f;
 
 	// Seconds of the seat's getting in animation, 0 without one.
 	public float EnterSeconds( string label ) {
@@ -224,6 +230,27 @@ public sealed class HaloBodyPose {
 		if ( _halo2World.Length != drawn.Length ) _halo2World = new Transform[drawn.Length];
 		for ( var i = 0; i < drawn.Length; i++ ) _halo2World[i] = _root.ToWorld( drawn[i] );
 		Settle( input.Throttle );
+		return Retarget( renderer, rig, _halo2World );
+	}
+
+	// Halo 2 / Halo 3 seated rider pose: whole body retargeted onto seat root with limb IK.
+	public bool ApplySeat( SkinnedModelRenderer renderer, Transform root, string seatLabel, float yawRadians, float pitchRadians, bool entering, float enterSeconds ) {
+		_posed = null;
+		if ( _halo2 is null || RigFor( renderer, upperBody: false ) is not { } rig ) return false;
+
+		var yawDegrees = yawRadians.RadianToDegree();
+		var pitchDegrees = pitchRadians.RadianToDegree();
+		var ticks = HaloTick.Advanced;
+		if ( ticks == 0 && _halo2.DrawnWorld.IsEmpty ) ticks = 1;
+		for ( var i = 0; i < ticks; i++ )
+			_halo2.TickSeat( seatLabel, yawDegrees, pitchDegrees, entering, enterSeconds );
+
+		_halo2.Draw();
+		var drawn = _halo2.DrawnWorld;
+		if ( drawn.Length != _haloRest.Length ) return false;
+		_root = root.WithScale( 1 );
+		if ( _halo2World.Length != drawn.Length ) _halo2World = new Transform[drawn.Length];
+		for ( var i = 0; i < drawn.Length; i++ ) _halo2World[i] = _root.ToWorld( drawn[i] );
 		return Retarget( renderer, rig, _halo2World );
 	}
 
@@ -487,7 +514,7 @@ public sealed class HaloBodyPose {
 
 		// Pelvis, spine, head, arms and legs at the least; spine, head and arms for an upper body.
 		rig.Valid = rig.Pelvis >= 0 && rig.SourcePelvis >= 0 && matched >= (upperBody ? 10 : 14);
-		Log.Info( $"Halo {(upperBody ? "upper body" : "rider")} pose on {model.ResourcePath}: {matched} bones follow {_halo.ResourcePath}, legs {legs:0.#} vs {haloLegs:0.#}, arms x{rig.ArmScale:0.##}{(rig.Valid ? "" : " (too few, keeping Sandbox's own pose)")}" );
+		Log.Info( $"Halo {(upperBody ? "upper body" : "rider")} pose on {model.ResourcePath}: {matched} bones follow {_haloName}, legs {legs:0.#} vs {haloLegs:0.#}, arms x{rig.ArmScale:0.##}{(rig.Valid ? "" : " (too few, keeping Sandbox's own pose)")}" );
 		return rig;
 	}
 

@@ -278,9 +278,10 @@ public static class ResourceFiles
 }
 
 // Inflated pages, shared by all maps (they all use the same shared.map pages), dropping the least recently used beyond a budget.
+// MCC's Halo 3 shared.map holds a single 510.5 MiB uncompressed multiplayer resource page (page 228), so the budget must comfortably exceed it plus another map/shared page to avoid re-inflating it on every texture read.
 public static class PageCache
 {
-	public static long Budget { get; set; } = 512L << 20;
+	public static long Budget { get; set; } = 1024L << 20;
 
 	sealed class Item
 	{

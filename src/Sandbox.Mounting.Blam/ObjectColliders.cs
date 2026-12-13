@@ -44,7 +44,12 @@ static class ObjectColliders
 			physics.Model = model;
 			physics.Renderer = skinned;
 			if ( held )
+			{
+				// Anchored/fixed-base multi-body props (Zanzibar's bridge/awnings, Icebox's bridge, High Ground's hatch)
+				// must keep their root GameObject transform stationary when hinged child bodies swing down.
+				physics.IgnoreRoot = true;
 				AddHeld( go, fixedBones, worldJoints );
+			}
 			return;
 		}
 

@@ -75,7 +75,7 @@ public sealed class SpartanAnimation {
 	const float DefaultMaximumSoftLandingTime = 0.6f, DefaultMinimumSoftLandingVelocity = 1.5f, DefaultMinimumHardLandingVelocity = 7;
 
 	readonly UnitGraph _graph;
-	Model _model;
+	readonly HaloSkeleton _skeleton;
 	string[] _boneNames;
 	int[] _parents;
 	// The graph's arm masks: the right hand's arm offset and grip move only right arm nodes, the left hand's only left ones.
@@ -142,17 +142,20 @@ public sealed class SpartanAnimation {
 	// The body facing to draw, between the last two ticks.
 	public float DrawnBodyYaw => _previousBodyYaw + Angles.NormalizeAngle( _bodyYaw - _previousBodyYaw ) * HaloTick.Fraction;
 
-	SpartanAnimation( UnitGraph graph, Model model ) {
+	SpartanAnimation( UnitGraph graph, HaloSkeleton skeleton ) {
 		_graph = graph;
-		_model = model;
+		_skeleton = skeleton;
 	}
 
 	// Headless: the pose is only computed, for a caller that reads it (DrawnWorld, Marker) and draws it on a model of its own.
 	public static SpartanAnimation Create( Model model, string modelTag ) => Create( model, modelTag, null, null );
 
-	public static SpartanAnimation Create( Model model, string modelTag, string mountIdent, Func<string, string> readMount ) {
-		if ( model is null || UnitGraph.For( modelTag, mountIdent, readMount ) is not { } graph ) return null;
-		var animation = new SpartanAnimation( graph, model );
+	public static SpartanAnimation Create( Model model, string modelTag, string mountIdent, Func<string, string> readMount ) =>
+		model is null ? null : Create( HaloSkeleton.FromModel( model ), modelTag, mountIdent, readMount );
+
+	public static SpartanAnimation Create( HaloSkeleton skeleton, string modelTag, string mountIdent = null, Func<string, string> readMount = null ) {
+		if ( skeleton is null || UnitGraph.For( modelTag, mountIdent, readMount ) is not { } graph ) return null;
+		var animation = new SpartanAnimation( graph, skeleton );
 		return animation.TakeBones() ? animation : null;
 	}
 
@@ -160,24 +163,26 @@ public sealed class SpartanAnimation {
 	public bool FixedFacing { get; set; }
 
 	bool TakeBones() {
-		var bones = _model.Bones.AllBones.ToList();
-		var count = bones.Count;
+		var bones = _skeleton.Bones;
+		var count = bones.Length;
 		if ( count == 0 ) return false;
 		if ( _boneNames?.Length == count ) return true;
 
-		_boneNames = bones.Select( x => x.Name ).ToArray();
-		_parents = bones.Select( x => x.Parent is { } p ? bones.IndexOf( p ) : -1 ).ToArray();
+		_boneNames = new string[count];
+		_parents = new int[count];
 		_leftArm = new bool[count];
 		_rightArm = new bool[count];
 		for ( var i = 0; i < count; i++ ) {
+			_boneNames[i] = bones[i].Name;
+			_parents[i] = bones[i].Parent;
 			_leftArm[i] = _graph.LeftArmNodes?.Contains( _boneNames[i] ) == true;
 			_rightArm[i] = _graph.RightArmNodes?.Contains( _boneNames[i] ) == true;
 		}
 
-		// Bone.LocalTransform is in model space.
+		// ModelTransform is in model space.
 		_bind = new Transform[count];
 		for ( var i = 0; i < count; i++ )
-			_bind[i] = _parents[i] >= 0 ? bones[_parents[i]].LocalTransform.ToLocal( bones[i].LocalTransform ) : bones[i].LocalTransform;
+			_bind[i] = _parents[i] >= 0 ? bones[_parents[i]].ModelTransform.ToLocal( bones[i].ModelTransform ) : bones[i].ModelTransform;
 
 		_stage = new Transform[count];
 		_snapshot = new Transform[count];
@@ -912,9 +917,9 @@ public sealed class SpartanAnimation {
 
 	// A model marker's transform in this frame's pose, relative to the renderer.
 	public Transform? Marker( string name ) {
-		if ( !_hasPose || _model?.Attachments?.Get( name ) is not { Bone: { } bone } attachment ) return null;
-		var index = Array.IndexOf( _boneNames, bone.Name );
-		return index < 0 ? null : _world[index].ToWorld( attachment.LocalTransform );
+		if ( !_hasPose || !_skeleton.TryGetMarker( name, out var marker ) ) return null;
+		var index = Array.IndexOf( _boneNames, marker.Bone );
+		return index < 0 ? null : _world[index].ToWorld( marker.LocalTransform );
 	}
 
 	// The body facing this tick, degrees left.
@@ -926,13 +931,13 @@ public sealed class SpartanAnimation {
 
 	// A marker's offset from node 0 in this tick's pose, in the renderer's axes; null without a pose or the marker.
 	public Vector3? MarkerFromRoot( string name ) =>
-		_model?.Attachments?.Get( name ) is { Bone: { } bone } attachment ? FromRoot( bone.Name, attachment.LocalTransform.Position ) : null;
+		_skeleton.TryGetMarker( name, out var marker ) ? FromRoot( marker.Bone, marker.LocalTransform.Position ) : null;
 
 	Vector3? FromRoot( string bone, Vector3 local ) => TickNode( bone )?.PointToWorld( local ) - _current[0].Position;
 
 	// A model marker's transform in this tick's pose, relative to the renderer; null without a pose or the marker.
 	public Transform? TickMarker( string name ) =>
-		_model?.Attachments?.Get( name ) is { Bone: { } bone } attachment ? TickNode( bone.Name )?.ToWorld( attachment.LocalTransform ) : null;
+		_skeleton.TryGetMarker( name, out var marker ) ? TickNode( marker.Bone )?.ToWorld( marker.LocalTransform ) : null;
 
 	// A bone relative to the renderer in this tick's pose.
 	Transform? TickNode( string bone ) {
@@ -956,5 +961,103 @@ public sealed class SpartanAnimation {
 		for ( var i = 0; i < _current.Length; i++ )
 			into[i] = _parents[i] >= 0 ? into[_parents[i]].ToWorld( _current[i] ) : _current[i];
 		return true;
+	}
+
+	// Vehicle seat posing (Halo 2 and Halo 3 Spartan animation graphs).
+	static readonly string[] SeatWeaponClasses = ["any", "unarmed", "rifle", "pistol", "support"];
+
+	FirstPersonGraph.Animation FindSeatAnimation( string seatLabel, string label, bool overlay ) {
+		if ( string.IsNullOrEmpty( seatLabel ) ) return null;
+		foreach ( var wc in SeatWeaponClasses ) {
+			var found = _graph.Find( seatLabel, wc, "any", label, overlay );
+			if ( found is null ) continue;
+			var fallback = _graph.Find( "any", wc, "any", label, overlay );
+			if ( found != fallback ) return found;
+		}
+		var named = _graph.Named( $"{seatLabel}:{label}" );
+		return named is not null && (named.Type == "overlay") == overlay ? named : null;
+	}
+
+	// True when the graph has a seat mode with an idle or enter animation.
+	public bool HasSeatMode( string seatLabel ) =>
+		FindSeatAnimation( seatLabel, "idle", false ) is { Resource: not null }
+		|| FindSeatAnimation( seatLabel, "enter", false ) is { Resource: not null };
+
+	// Duration in seconds of the seat's enter animation, or 0 without one.
+	public float SeatEnterSeconds( string seatLabel ) {
+		var anim = FindSeatAnimation( seatLabel, "enter", false );
+		if ( anim is null ) return 0f;
+		var clip = _graph.Clip( anim );
+		return clip is { FrameCount: > 0 } ? clip.FrameCount / HaloUnits.TicksPerSecond : 0f;
+	}
+
+	// Steps a seated rider through the seat's enter clip, then loops idle with its aim overlay.
+	public void TickSeat( string seatLabel, float yawDegrees, float pitchDegrees, bool entering, float enterSeconds ) {
+		if ( string.IsNullOrEmpty( seatLabel ) ) return;
+
+		if ( _hasPose ) Array.Copy( _current, _previous, _current.Length );
+		_previousBodyYaw = _bodyYaw = 0f;
+
+		var wanted = entering ? "enter" : "idle";
+		var anim = FindSeatAnimation( seatLabel, wanted, false );
+		if ( anim is null && entering ) {
+			wanted = "idle";
+			anim = FindSeatAnimation( seatLabel, "idle", false );
+		}
+		if ( anim is null || _graph.Clip( anim ) is not { } clip ) return;
+
+		var switched = _mode != seatLabel || _label != wanted || _run?.Clip != clip;
+		if ( switched ) {
+			var blend = _hasPose && _mode == seatLabel ? ShortBlend : 0f;
+			_mode = seatLabel;
+			_class = "any";
+			_type = "any";
+			_label = wanted;
+			_walk = null;
+			_walkWeight = 0f;
+			_action = _leftAction = null;
+			_pending.Clear();
+			_grip = _leftGrip = _armOffsets = _leftArmOffsets = null;
+			_run = new Channel { Clip = clip, Label = wanted, Frame = 0f };
+			StartInterpolation( blend );
+
+			if ( wanted == "idle" ) {
+				var up = FindSeatAnimation( seatLabel, "aim_still_up", true )
+					?? FindSeatAnimation( seatLabel, "aim_still", true );
+				var down = FindSeatAnimation( seatLabel, "aim_still_down", true );
+				_aimUp = up is not null ? _graph.Clip( up ) : null;
+				_aimDown = down is not null ? _graph.Clip( down ) : null;
+			}
+			else {
+				_aimUp = _aimDown = null;
+			}
+		}
+
+		if ( _run is not null ) {
+			if ( wanted == "enter" ) {
+				_run.Frame = Math.Clamp( enterSeconds * HaloUnits.TicksPerSecond, 0f, MathF.Max( 0f, clip.FrameCount - 1f ) );
+			}
+			else if ( !switched ) {
+				if ( clip.FrameCount <= 1 ) {
+					_run.Frame = 0f;
+				}
+				else {
+					_run.Frame += 1f;
+					var end = clip.FrameCount - 0.0001f;
+					if ( _run.Frame >= end ) {
+						var loop = Math.Clamp( clip.Animation.LoopFrame, 0, clip.FrameCount - 1 );
+						_run.Frame = loop + (_run.Frame - end);
+					}
+				}
+			}
+		}
+
+		_aimFader.Set( wanted == "idle", ShortBlend );
+		_aimFader.Tick();
+		_aimYaw = MathX.DegreeToRadian( Angles.NormalizeAngle( yawDegrees ) );
+		_aimPitch = MathX.DegreeToRadian( pitchDegrees );
+
+		if ( _interpolationCount > 0 && ++_interpolationIndex > _interpolationCount ) _interpolationCount = 0;
+		ComputePose();
 	}
 }

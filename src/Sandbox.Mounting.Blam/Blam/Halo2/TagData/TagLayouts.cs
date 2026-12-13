@@ -22,6 +22,7 @@ public static partial class TagLayouts
 		[new( "phmo" )] = PhysicsModel,
 		[new( "itmc" )] = ItemCollection,
 		[new( "vehc" )] = VehicleCollection,
+		[new( "trak" )] = CameraTrack,
 		[new( "foot" )] = MaterialEffects,
 		[new( "effe" )] = Effect,
 		[new( "cont" )] = Contrail,

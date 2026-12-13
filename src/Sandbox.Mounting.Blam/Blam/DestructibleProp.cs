@@ -4,6 +4,9 @@ using System.Linq;
 
 namespace Blam;
 
+using Quaternion = System.Numerics.Quaternion;
+using Vector3 = System.Numerics.Vector3;
+
 // Halo 2 / Halo 3 model region damage states (TagLayouts.Options.ModelState).
 public enum DestructibleRegionDamageState
 {
@@ -22,8 +25,41 @@ public sealed record DestructibleVariantState(
 	string LoopingEffect,
 	string Marker );
 
+// One entry in hlmt new_damage_info.damage_constraints: links a damage constraint / group name to a phmo constraint name.
+public sealed record DestructibleDamageConstraint(
+	string PhysicsConstraintName,
+	string DamageConstraintName,
+	string GroupName,
+	float GroupProbabilityScale );
+
+public enum DestructiblePhysicsJointKind
+{
+	Hinge,
+	LimitedHinge,
+	Ragdoll,
+	BallAndSocket,
+}
+
+// One phmo constraint of a destructible prop, so runtime can loosen a rigid FixedJoint into its underlying Hinge/Ball joint
+// (or anchor a world-jointed body) without re-reading the map file. World frames are in Halo world units (only used when BoneB is null).
+public sealed record DestructiblePhysicsConstraint(
+	string Name,
+	DestructiblePhysicsJointKind Kind,
+	int JointIndex,
+	string BoneA,
+	string BoneB,
+	bool Rigid,
+	float LimitMin,
+	float LimitMax,
+	float SwingLimit,
+	float Friction,
+	Vector3 WorldFramePosition = default,
+	Quaternion WorldFrameRotation = default,
+	Vector3 WorldAnchorPosition = default,
+	Quaternion WorldAnchorRotation = default );
+
 // Engine-free definition of a non-explosive destructible Halo 2 or Halo 3 crate/scenery object
-// (barricades, glass panels, bridge latches, shutters, pallets, crates, shields), read from its hlmt, jpt! and effe tags.
+// (barricades, glass panels, bridge latches, shutters, pallets, crates, shields), read from its hlmt, jpt!, effe and phmo tags.
 // Explosive barrels (objects that both destroy themselves and detonate a damaging jpt!) are explicitly excluded.
 public sealed record DestructiblePropDefinition(
 	string GameIdent,
@@ -41,7 +77,10 @@ public sealed record DestructiblePropDefinition(
 	IReadOnlyList<BarrelDamageSection> DamageSections,
 	IReadOnlyList<DestructibleVariantState> VariantStates,
 	IReadOnlyDictionary<string, BarrelDamageEffect> DamageEffects,
-	IReadOnlyDictionary<string, BarrelEffectMeta> Effects );
+	IReadOnlyDictionary<string, BarrelEffectMeta> Effects,
+	IReadOnlyList<DestructibleDamageConstraint> DamageConstraints = null,
+	IReadOnlyList<DestructiblePhysicsConstraint> PhysicsConstraints = null,
+	IReadOnlyDictionary<string, IReadOnlyList<string>> RegionExclusiveBones = null );
 
 // What DestructiblePropState asks its host to perform on a tick or hit.
 public enum DestructibleActionKind
@@ -52,6 +91,10 @@ public enum DestructibleActionKind
 	DelayEffect,
 	// Region damage state transition (updates body group / damaged permutation and plays optional looping effect).
 	RegionState,
+	// Loosens a rigid Havok constraint into its underlying hinge / ball joint (e.g. Zanzibar bridge drop, awnings, hatches).
+	LoosenConstraint,
+	// Destroys/breaks a Havok constraint so the bodies detach freely.
+	DestroyConstraint,
 }
 
 public readonly record struct DestructibleAction(
@@ -64,7 +107,8 @@ public readonly record struct DestructibleAction(
 	string DamageMarker,
 	string Region,
 	int NewState,
-	string PermutationName );
+	string PermutationName,
+	string ConstraintName = null );
 
 // Pure Halo 2 / Halo 3 non-explosive destructible prop damage state machine (30 Hz ticks), shared by runtime and headless tests.
 public sealed class DestructiblePropState
@@ -84,6 +128,8 @@ public sealed class DestructiblePropState
 	readonly DestructiblePropDefinition _def;
 	readonly SectionState[] _sections;
 	readonly Dictionary<string, int> _regionStates = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _loosenedConstraints = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _destroyedConstraints = new( StringComparer.OrdinalIgnoreCase );
 	readonly Func<float> _nextRandom;
 	float _body = 1f;
 	int _bodyStunTicks;
@@ -94,6 +140,8 @@ public sealed class DestructiblePropState
 	public bool Destroyed { get; private set; }
 	public float BodyHealth => _body;
 	public IReadOnlyDictionary<string, int> RegionStates => _regionStates;
+	public IReadOnlyCollection<string> LoosenedConstraints => _loosenedConstraints;
+	public IReadOnlyCollection<string> DestroyedConstraints => _destroyedConstraints;
 
 	public DestructiblePropState( DestructiblePropDefinition definition, Func<float> nextRandom = null )
 	{
@@ -110,9 +158,10 @@ public sealed class DestructiblePropState
 	public float GetSectionHealth( int sectionIndex ) =>
 		sectionIndex >= 0 && sectionIndex < _sections.Length ? _sections[sectionIndex].Health : 0f;
 
-	// Applies Halo damage points. Direct hits strike the matching material's damage section (or first material's section);
-	// area damage strikes the indirect section.
-	public void ApplyDamage( float damagePoints, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions, string globalMaterial = null )
+	// Applies Halo damage points. Direct hits strike the matching material's damage section (or first active section);
+	// area damage strikes the indirect section. When strictMaterial is true, hitting an explicitly invulnerable
+	// material (damage_section < 0) on a prop that also has vulnerable parts does not redirect damage to the weak spot.
+	public void ApplyDamage( float damagePoints, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions, string globalMaterial = null, bool strictMaterial = false )
 	{
 		if ( Destroyed || !(damagePoints > 0) || !(_def.MaximumVitality > 0) )
 			return;
@@ -120,7 +169,7 @@ public sealed class DestructiblePropState
 			return;
 
 		var fraction = damagePoints / _def.MaximumVitality;
-		var sectionIndex = ResolveSection( areaOfEffect, globalMaterial );
+		var sectionIndex = ResolveSection( areaOfEffect, globalMaterial, strictMaterial );
 		if ( sectionIndex >= 0 && sectionIndex < _sections.Length )
 		{
 			var section = _def.DamageSections[sectionIndex];
@@ -193,30 +242,35 @@ public sealed class DestructiblePropState
 		}
 	}
 
-	int ResolveSection( bool areaOfEffect, string globalMaterial )
+	int ResolveSection( bool areaOfEffect, string globalMaterial, bool strictMaterial )
 	{
 		if ( areaOfEffect )
 		{
-			if ( _def.IndirectDamageSection >= 0 && _def.IndirectDamageSection < _sections.Length )
+			if ( IsValidActiveSection( _def.IndirectDamageSection ) )
 				return _def.IndirectDamageSection;
 		}
 
 		if ( !string.IsNullOrEmpty( globalMaterial ) )
 		{
+			var matchedInvulnerable = false;
 			for ( var i = 0; i < _def.Materials.Count; i++ )
 			{
-				if ( string.Equals( _def.Materials[i].GlobalMaterial, globalMaterial, StringComparison.OrdinalIgnoreCase )
-					&& _def.Materials[i].DamageSection >= 0
-					&& _def.Materials[i].DamageSection < _sections.Length )
-					return _def.Materials[i].DamageSection;
+				if ( string.Equals( _def.Materials[i].GlobalMaterial, globalMaterial, StringComparison.OrdinalIgnoreCase ) )
+				{
+					if ( IsValidSection( _def.Materials[i].DamageSection ) )
+						return _def.Materials[i].DamageSection;
+					matchedInvulnerable = true;
+				}
 			}
 
 			for ( var i = 0; i < _def.Materials.Count; i++ )
 			{
-				if ( string.Equals( _def.Materials[i].Name, globalMaterial, StringComparison.OrdinalIgnoreCase )
-					&& _def.Materials[i].DamageSection >= 0
-					&& _def.Materials[i].DamageSection < _sections.Length )
-					return _def.Materials[i].DamageSection;
+				if ( string.Equals( _def.Materials[i].Name, globalMaterial, StringComparison.OrdinalIgnoreCase ) )
+				{
+					if ( IsValidSection( _def.Materials[i].DamageSection ) )
+						return _def.Materials[i].DamageSection;
+					matchedInvulnerable = true;
+				}
 			}
 
 			for ( var i = 0; i < _def.DamageSections.Count; i++ )
@@ -224,17 +278,55 @@ public sealed class DestructiblePropState
 				if ( string.Equals( _def.DamageSections[i].Name, globalMaterial, StringComparison.OrdinalIgnoreCase ) )
 					return i;
 			}
+
+			// When strictMaterial is set (a multi-body prop whose weak spot has its own physics body, like Zanzibar
+			// main_crane's pin vs ramp), hitting an explicitly invulnerable material does not redirect to the weak spot.
+			if ( strictMaterial && matchedInvulnerable && HasAnyVulnerableMaterial() )
+				return -1;
+		}
+
+		// Prefer a material-linked section that actually has vitality and responses (skips Halo 2 dummy 'null' sections).
+		for ( var i = 0; i < _def.Materials.Count; i++ )
+		{
+			if ( IsValidActiveSection( _def.Materials[i].DamageSection ) )
+				return _def.Materials[i].DamageSection;
 		}
 
 		for ( var i = 0; i < _def.Materials.Count; i++ )
 		{
-			if ( _def.Materials[i].DamageSection >= 0 && _def.Materials[i].DamageSection < _sections.Length )
+			if ( IsValidSection( _def.Materials[i].DamageSection ) )
 				return _def.Materials[i].DamageSection;
 		}
 
-		return _def.IndirectDamageSection >= 0 && _def.IndirectDamageSection < _sections.Length
+		if ( IsValidActiveSection( _def.IndirectDamageSection ) )
+			return _def.IndirectDamageSection;
+
+		for ( var i = 0; i < _def.DamageSections.Count; i++ )
+		{
+			if ( IsValidActiveSection( i ) )
+				return i;
+		}
+
+		return IsValidSection( _def.IndirectDamageSection )
 			? _def.IndirectDamageSection
 			: (_def.DamageSections.Count > 0 ? 0 : -1);
+	}
+
+	bool IsValidSection( int index ) => index >= 0 && index < _sections.Length;
+
+	bool IsValidActiveSection( int index ) =>
+		index >= 0 && index < _sections.Length
+		&& _def.DamageSections[index].VitalityPercentage > 0
+		&& _def.DamageSections[index].InstantResponses.Count > 0;
+
+	bool HasAnyVulnerableMaterial()
+	{
+		for ( var i = 0; i < _def.Materials.Count; i++ )
+		{
+			if ( IsValidSection( _def.Materials[i].DamageSection ) )
+				return true;
+		}
+		return false;
 	}
 
 	void DamageSection( int index, float sectionFraction, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions )
@@ -430,7 +522,12 @@ public sealed class DestructiblePropState
 		}
 
 		if ( response.ResponseDelay <= 0 )
-			EmitRegionState( response, actions );
+		{
+			EmitRegionState( response.Region, response.NewState, response.DelayEffect, actions );
+			EmitRegionState( response.SecondaryRegion, response.SecondaryNewState, response.DelayEffect, actions );
+		}
+
+		EmitConstraintDamage( response, actions );
 
 		if ( response.Flags.HasFlag( BarrelInstantResponseFlags.KillsObject ) )
 			Kill( areaOfEffect: false, specialDeath, actions );
@@ -441,22 +538,28 @@ public sealed class DestructiblePropState
 
 	void EmitRegionState( BarrelInstantResponse response, List<DestructibleAction> actions )
 	{
-		if ( string.IsNullOrEmpty( response.Region ) || response.NewState <= 0 )
+		EmitRegionState( response.Region, response.NewState, response.DelayEffect, actions );
+		EmitRegionState( response.SecondaryRegion, response.SecondaryNewState, response.DelayEffect, actions );
+	}
+
+	void EmitRegionState( string region, int newState, string delayEffect, List<DestructibleAction> actions )
+	{
+		if ( string.IsNullOrEmpty( region ) || newState <= 0 )
 			return;
 
-		var current = GetRegionState( response.Region );
-		if ( response.NewState <= current )
+		var current = GetRegionState( region );
+		if ( newState <= current )
 			return;
 
-		_regionStates[response.Region] = response.NewState;
+		_regionStates[region] = newState;
 
 		var variantState = _def.VariantStates.FirstOrDefault( v =>
-			string.Equals( v.Region, response.Region, StringComparison.OrdinalIgnoreCase )
-			&& v.State == response.NewState );
+			string.Equals( v.Region, region, StringComparison.OrdinalIgnoreCase )
+			&& v.State == newState );
 
 		var loopingEffect = variantState?.LoopingEffect;
 		if ( !string.IsNullOrEmpty( loopingEffect )
-			&& string.Equals( loopingEffect, response.DelayEffect, StringComparison.OrdinalIgnoreCase ) )
+			&& string.Equals( loopingEffect, delayEffect, StringComparison.OrdinalIgnoreCase ) )
 		{
 			loopingEffect = null;
 		}
@@ -469,9 +572,110 @@ public sealed class DestructiblePropState
 			variantState?.Marker ?? "",
 			null,
 			null,
-			response.Region,
-			response.NewState,
+			region,
+			newState,
 			variantState?.PermutationName ?? "" ) );
+	}
+
+	void EmitConstraintDamage( BarrelInstantResponse response, List<DestructibleAction> actions )
+	{
+		var kind = response.ConstraintDamageType;
+		var targetName = response.ConstraintName;
+		if ( kind == DestructibleConstraintDamageType.None || string.IsNullOrEmpty( targetName ) )
+			return;
+
+		var destroy = kind is DestructibleConstraintDamageType.DestroyOneOfGroup or DestructibleConstraintDamageType.DestroyEntireGroup;
+		var oneOnly = kind is DestructibleConstraintDamageType.DestroyOneOfGroup or DestructibleConstraintDamageType.LoosenOneOfGroup;
+		var tracked = destroy ? _destroyedConstraints : _loosenedConstraints;
+		var actionKind = destroy ? DestructibleActionKind.DestroyConstraint : DestructibleActionKind.LoosenConstraint;
+
+		void Emit( string phmoName )
+		{
+			if ( string.IsNullOrEmpty( phmoName ) || !tracked.Add( phmoName ) )
+				return;
+			actions.Add( new DestructibleAction(
+				actionKind,
+				null,
+				null,
+				SkipGenericSounds: false,
+				null,
+				null,
+				null,
+				null,
+				0,
+				null,
+				phmoName ) );
+		}
+
+		var constraints = _def.DamageConstraints;
+		if ( constraints is { Count: > 0 } )
+		{
+			// 1. Direct match by damage constraint name (Halo 3 damage_handle_section_response checks this first).
+			for ( var i = 0; i < constraints.Count; i++ )
+			{
+				if ( string.Equals( constraints[i].DamageConstraintName, targetName, StringComparison.OrdinalIgnoreCase ) )
+				{
+					Emit( constraints[i].PhysicsConstraintName );
+					return;
+				}
+			}
+
+			// 2. Match by constraint group name: either every undamaged member of the group or one weighted random member.
+			List<DestructibleDamageConstraint> candidates = null;
+			var totalWeight = 0f;
+			for ( var i = 0; i < constraints.Count; i++ )
+			{
+				var c = constraints[i];
+				if ( !string.Equals( c.GroupName, targetName, StringComparison.OrdinalIgnoreCase ) )
+					continue;
+				if ( string.IsNullOrEmpty( c.PhysicsConstraintName ) || tracked.Contains( c.PhysicsConstraintName ) )
+					continue;
+
+				if ( !oneOnly )
+				{
+					Emit( c.PhysicsConstraintName );
+				}
+				else
+				{
+					(candidates ??= new()).Add( c );
+					totalWeight += MathF.Max( c.GroupProbabilityScale, 0f );
+				}
+			}
+
+			if ( oneOnly && candidates is { Count: > 0 } )
+			{
+				var pick = candidates[0];
+				if ( totalWeight > 0f )
+				{
+					var threshold = _nextRandom() * totalWeight;
+					var sum = 0f;
+					for ( var i = 0; i < candidates.Count; i++ )
+					{
+						sum += MathF.Max( candidates[i].GroupProbabilityScale, 0f );
+						if ( sum >= threshold )
+						{
+							pick = candidates[i];
+							break;
+						}
+					}
+				}
+				Emit( pick.PhysicsConstraintName );
+				return;
+			}
+		}
+
+		// Fallback: direct physics constraint name if no damage_constraints block entry matched.
+		if ( _def.PhysicsConstraints is { Count: > 0 } phys )
+		{
+			for ( var i = 0; i < phys.Count; i++ )
+			{
+				if ( string.Equals( phys[i].Name, targetName, StringComparison.OrdinalIgnoreCase ) )
+				{
+					Emit( phys[i].Name );
+					return;
+				}
+			}
+		}
 	}
 
 	static bool Fired( in SectionState s, int r ) => r < 32 && (s.Fired & (1u << r)) != 0;

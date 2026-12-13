@@ -6,6 +6,9 @@ using Blam.Halo2.Tags;
 
 namespace Blam.Halo2;
 
+using Quaternion = System.Numerics.Quaternion;
+using Vector3 = System.Numerics.Vector3;
+
 // Reads Halo 2 non-explosive destructible crate/scenery definitions (Zanzibar bridge latches & glass panels,
 // Turf/Burial Mounds barricades, shutters, crates, wooden pallets, glass shields) from a cache file.
 // Explicitly skips models that qualify as explosive barrels (handled by ExplosiveBarrelReader).
@@ -96,6 +99,7 @@ public static class DestructiblePropReader
 		var hasDamagingExplosion = false;
 		var hasRegionStateTransition = false;
 		var hasBreakEffect = false;
+		var hasConstraintDamage = false;
 
 		foreach ( var se in data.Elements( dmgElem + (uint)secBlock.Offset, sl.Size ) )
 		{
@@ -107,6 +111,8 @@ public static class DestructiblePropReader
 			foreach ( var re in data.Elements( se + (uint)respBlock.Offset, rl.Size ) )
 			{
 				var rType = data.I16( re + (uint)rl.Offset( "response type" ) );
+				var rConstraintType = (DestructibleConstraintDamageType)data.I16( re + (uint)rl.Offset( "constraint damage type" ) );
+				var rConstraintName = cache.GetString( data.U32( re + (uint)rl.Offset( "constraint/group name" ) ) ) ?? "";
 				var rFlags = (BarrelInstantResponseFlags)data.U32( re + (uint)rl.Offset( "flags" ) );
 				var rThresh = data.F32( re + (uint)rl.Offset( "damage threshold" ) );
 				var rEff = cache.GetTagReference( re + (uint)rl.Offset( "transition effect" ) );
@@ -124,6 +130,8 @@ public static class DestructiblePropReader
 					hasDestroyingResponse = true;
 				if ( !string.IsNullOrEmpty( rRegion ) && rState > 0 )
 					hasRegionStateTransition = true;
+				if ( rConstraintType != DestructibleConstraintDamageType.None && !string.IsNullOrEmpty( rConstraintName ) )
+					hasConstraintDamage = true;
 
 				string effPath = null;
 				if ( EffectTag.IsEffect( rEff ) && !string.IsNullOrEmpty( rEff.Path ) )
@@ -155,7 +163,8 @@ public static class DestructiblePropReader
 
 				responses.Add( new BarrelInstantResponse(
 					rType, rFlags, rThresh, effPath, null, dmgPath, rRegion, rState,
-					rEffMarker, rDmgMarker, rDelay, delayEffPath, rDelayMarker, rSkip ) );
+					rEffMarker, rDmgMarker, rDelay, delayEffPath, rDelayMarker, rSkip,
+					rConstraintType, rConstraintName ) );
 			}
 
 			sections.Add( new BarrelDamageSection( sName, sFlags, sVit, responses ) );
@@ -165,8 +174,8 @@ public static class DestructiblePropReader
 		if ( hasDestroyingResponse && hasDamagingExplosion )
 			return null;
 
-		// Require at least one observable destructible behavior (destroys object, transitions a region state, or plays a break/shatter effect).
-		if ( !hasDestroyingResponse && !hasRegionStateTransition && !hasBreakEffect )
+		// Require at least one observable destructible behavior (destroys object, transitions a region state, damages a constraint, or plays a break/shatter effect).
+		if ( !hasDestroyingResponse && !hasRegionStateTransition && !hasBreakEffect && !hasConstraintDamage )
 			return null;
 
 		var matBlock = ml.Field( "materials" );
@@ -179,6 +188,24 @@ public static class DestructiblePropReader
 			var sec = data.I16( m + (uint)matL.Offset( "damage section" ) );
 			materials.Add( new BarrelMaterial( name, gmat, sec ) );
 		}
+
+		var dcBlock = dl.Field( "damage constraints" );
+		var dcl = dcBlock.Struct;
+		var damageConstraints = new List<DestructibleDamageConstraint>();
+		foreach ( var dc in data.Elements( dmgElem + (uint)dcBlock.Offset, dcl.Size ) )
+		{
+			var phmoName = cache.GetString( data.U32( dc + (uint)dcl.Offset( "physics model constraint name" ) ) ) ?? "";
+			var dmgName = cache.GetString( data.U32( dc + (uint)dcl.Offset( "damage constraint name" ) ) ) ?? "";
+			var grpName = cache.GetString( data.U32( dc + (uint)dcl.Offset( "damage constraint group name" ) ) ) ?? "";
+			var weight = data.F32( dc + (uint)dcl.Offset( "group probability scale" ) );
+			if ( !string.IsNullOrEmpty( phmoName ) )
+				damageConstraints.Add( new DestructibleDamageConstraint( phmoName, dmgName, grpName, weight ) );
+		}
+
+		List<DestructiblePhysicsConstraint> physicsConstraints = null;
+		Dictionary<string, IReadOnlyList<string>> regionExclusiveBones = null;
+		if ( hasConstraintDamage || damageConstraints.Count > 0 || hasRegionStateTransition )
+			ReadPhysicsConstraintsAndRegions( hlmt, out physicsConstraints, out regionExclusiveBones );
 
 		var variantStates = ReadVariantStates( hlmt, effects );
 
@@ -198,7 +225,149 @@ public static class DestructiblePropReader
 			sections,
 			variantStates,
 			damageEffects,
-			effects );
+			effects,
+			damageConstraints.Count > 0 ? damageConstraints : null,
+			physicsConstraints,
+			regionExclusiveBones );
+	}
+
+	static void ReadPhysicsConstraintsAndRegions(
+		TagEntry hlmtTag,
+		out List<DestructiblePhysicsConstraint> physicsConstraints,
+		out Dictionary<string, IReadOnlyList<string>> regionExclusiveBones )
+	{
+		physicsConstraints = null;
+		regionExclusiveBones = null;
+
+		var modelTag = new ModelTag( hlmtTag );
+		if ( !PhysicsModelTag.IsPhysicsModel( modelTag.PhysicsModel ) )
+			return;
+
+		var plan = PhysicsModelPlan.For( modelTag );
+		if ( plan is null || plan.Bodies.Count == 0 )
+			return;
+
+		if ( plan.Joints.Count > 0 )
+		{
+			var list = new List<DestructiblePhysicsConstraint>( plan.Joints.Count );
+			var bodyJointIdx = 0;
+			foreach ( var joint in plan.Joints )
+			{
+				var supported = joint.Kind switch
+				{
+					PhysicsModelConstraintKind.Hinge => (DestructiblePhysicsJointKind?)DestructiblePhysicsJointKind.Hinge,
+					PhysicsModelConstraintKind.LimitedHinge => DestructiblePhysicsJointKind.LimitedHinge,
+					PhysicsModelConstraintKind.Ragdoll => DestructiblePhysicsJointKind.Ragdoll,
+					PhysicsModelConstraintKind.BallAndSocket => DestructiblePhysicsJointKind.BallAndSocket,
+					_ => null,
+				};
+				if ( supported is not { } kind )
+					continue;
+
+				var boneA = joint.BodyA >= 0 && joint.BodyA < plan.Bodies.Count ? plan.Bodies[joint.BodyA].Node : null;
+				var isWorld = joint.BodyB < 0;
+				var boneB = !isWorld && joint.BodyB < plan.Bodies.Count ? plan.Bodies[joint.BodyB].Node : null;
+				var idx = isWorld ? -1 : bodyJointIdx++;
+				var swing = kind == DestructiblePhysicsJointKind.Ragdoll
+					? MathF.Max( MathF.Abs( joint.Cone.X ), MathF.Abs( joint.Cone.Y ) )
+					: 0f;
+
+				Vector3 worldFramePos = default;
+				Quaternion worldFrameRot = Quaternion.Identity;
+				Vector3 worldAnchorPos = default;
+				Quaternion worldAnchorRot = Quaternion.Identity;
+				if ( isWorld && joint.BodyA >= 0 && joint.BodyA < plan.Bodies.Count )
+				{
+					var body = plan.Bodies[joint.BodyA];
+					worldFramePos = body.BindPosition + Vector3.Transform( joint.PositionA, body.BindRotation );
+					worldFrameRot = Quaternion.Normalize( Quaternion.Concatenate( joint.RotationA, body.BindRotation ) );
+					worldAnchorPos = joint.PositionB;
+					worldAnchorRot = joint.RotationB;
+				}
+
+				list.Add( new DestructiblePhysicsConstraint(
+					joint.Name ?? "",
+					kind,
+					idx,
+					boneA ?? "",
+					boneB,
+					joint.Rigid,
+					joint.Limit.X,
+					joint.Limit.Y,
+					swing,
+					joint.Friction,
+					worldFramePos,
+					worldFrameRot,
+					worldAnchorPos,
+					worldAnchorRot ) );
+			}
+
+			if ( list.Count > 0 )
+				physicsConstraints = list;
+		}
+
+		// Map each phmo rigid body index to the phmo region names whose first permutation owns it.
+		var cache = hlmtTag.Cache;
+		var data = cache.TagData;
+		var phmoAddr = modelTag.PhysicsModel.Address;
+		var pl = TagLayouts.PhysicsModel;
+		var regBlock = pl.Field( "regions" );
+		var rgl = regBlock.Struct;
+		var permBlock = rgl.Field( "permutations" );
+		var prl = permBlock.Struct;
+		var rbBlock = prl.Field( "rigid bodies" );
+		var rbl = rbBlock.Struct;
+
+		var regionsOfRb = new Dictionary<int, HashSet<string>>();
+		foreach ( var r in data.Elements( phmoAddr + (uint)regBlock.Offset, rgl.Size ) )
+		{
+			var rName = cache.GetString( data.U32( r + (uint)rgl.Offset( "name" ) ) ) ?? "";
+			if ( string.IsNullOrEmpty( rName ) )
+				continue;
+
+			var firstPerm = data.Elements( r + (uint)permBlock.Offset, prl.Size ).FirstOrDefault();
+			if ( firstPerm == 0 )
+				continue;
+
+			foreach ( var entry in data.Elements( firstPerm + (uint)rbBlock.Offset, rbl.Size ) )
+			{
+				int rbIdx = data.I16( entry );
+				if ( !regionsOfRb.TryGetValue( rbIdx, out var set ) )
+					regionsOfRb[rbIdx] = set = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+				set.Add( rName );
+			}
+		}
+
+		if ( regionsOfRb.Count > 0 )
+		{
+			var byRegion = new Dictionary<string, List<string>>( StringComparer.OrdinalIgnoreCase );
+			foreach ( var body in plan.Bodies )
+			{
+				if ( string.IsNullOrEmpty( body.Node ) || body.RigidBodies.Count == 0 )
+					continue;
+
+				HashSet<string> bodyRegions = null;
+				foreach ( var rbIdx in body.RigidBodies )
+				{
+					if ( !regionsOfRb.TryGetValue( rbIdx, out var set ) )
+						continue;
+					bodyRegions ??= new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+					bodyRegions.UnionWith( set );
+				}
+
+				if ( bodyRegions is { Count: 1 } )
+				{
+					var soleRegion = bodyRegions.First();
+					if ( !byRegion.TryGetValue( soleRegion, out var list ) )
+						byRegion[soleRegion] = list = new List<string>();
+					if ( !list.Contains( body.Node, StringComparer.OrdinalIgnoreCase ) )
+						list.Add( body.Node );
+				}
+			}
+
+			if ( byRegion.Count > 0 )
+				regionExclusiveBones = byRegion.ToDictionary( kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value, StringComparer.OrdinalIgnoreCase );
+		}
 	}
 
 	static List<DestructibleVariantState> ReadVariantStates( TagEntry hlmt, Dictionary<string, BarrelEffectMeta> effects )

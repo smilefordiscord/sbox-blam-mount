@@ -197,12 +197,9 @@ sealed class FirstPersonViews
 			var cache = Host.GetCache( map );
 			if ( FirstPersonWeapon.Find( cache.GetTag( weapon ), cache.GetTag( hands ) ) is not { } view ) return null;
 			var model = arms ? view.Arms : view.Weapon;
-			var prepared = RenderModelBuilder.Prepare( Path, model, null, Halo3Mount.WorldScale );
-			if ( prepared is not { Skinned: true } ) return null;
 			// Only the original Spartan arm and undersuit permutations are used in first person.
-			if ( arms )
-				foreach ( var region in prepared.Regions )
-					if ( region.Choices.Count > 1 ) region.Choices.RemoveRange( 1, region.Choices.Count - 1 );
+			var prepared = RenderModelBuilder.Prepare( Path, model, null, Halo3Mount.WorldScale, maxChoicesPerRegion: arms ? 1 : 0 );
+			if ( prepared is not { Skinned: true } ) return null;
 
 			var singleClips = AllClips( view.Actions );
 			var dualClips = AllClips( view.DualActions );

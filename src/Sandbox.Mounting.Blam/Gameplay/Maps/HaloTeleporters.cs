@@ -1,4 +1,5 @@
 using System;
+using Blam.Vehicles;
 using Halo.Vehicles;
 using HaloShared;
 using Sandbox.Mounting.Blam;
@@ -18,6 +19,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		LightLandVehicles = 1 << 1,
 		HeavyLandVehicles = 1 << 2,
 		FlyingVehicles = 1 << 3,
+		AllVehicles = LightLandVehicles | HeavyLandVehicles | FlyingVehicles,
 		Projectiles = 1 << 4,
 	}
 
@@ -39,14 +41,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 
 		public bool CanPassPlayers => (Passability & Passability.DisallowPlayers) == 0;
 		public bool CanPassProjectiles => (Passability & Passability.Projectiles) != 0;
-		public bool AllowsAnyVehicle => (Passability & (Passability.LightLandVehicles | Passability.HeavyLandVehicles | Passability.FlyingVehicles)) != 0;
-
-		public bool CanPassVehicle( VehicleKind kind ) => kind switch {
-			VehicleKind.Jeep or VehicleKind.Scout => (Passability & Passability.LightLandVehicles) != 0,
-			VehicleKind.Tank => (Passability & Passability.HeavyLandVehicles) != 0,
-			VehicleKind.Fighter or VehicleKind.Plane => (Passability & Passability.FlyingVehicles) != 0,
-			_ => false,
-		};
+		public bool CanPassVehicle( Passability kind ) => (Passability & kind) != 0;
 	}
 
 	sealed class PlayerState {
@@ -93,7 +88,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	readonly List<Node> _receivers = new();
 	readonly Dictionary<GameObject, Node> _byObject = new();
 	readonly Dictionary<PlayerController, PlayerState> _players = new();
-	readonly HashSet<HaloVehicle> _teleportedVehicles = new();
+	readonly HashSet<Component> _teleportedVehicles = new();
 	readonly Dictionary<object, float> _teleportedProjectiles = new();
 	readonly List<Node> _candidates = new();
 	bool _anyVehicleSender;
@@ -147,7 +142,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			_byObject[go] = node;
 			if ( node.IsSender ) {
 				_senders.Add( node );
-				if ( node.AllowsAnyVehicle ) _anyVehicleSender = true;
+				if ( node.CanPassVehicle( Passability.AllVehicles ) ) _anyVehicleSender = true;
 				if ( node.CanPassProjectiles ) _anyProjectileSender = true;
 			}
 			if ( node.IsReceiver ) _receivers.Add( node );
@@ -181,6 +176,8 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 					Channel = id,
 					IsSender = h2Src,
 					IsReceiver = h2Dst,
+					// Halo 2's netgame flags have no per-class vehicle restrictions.
+					Passability = Passability.AllVehicles,
 					Shape = BoundaryShape.Sphere,
 					Width = CeH2Radius,
 					RechargeSeconds = (IntTag( go, "tp_cd_" ) ?? 0) * 0.001f,
@@ -330,50 +327,66 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 
 		foreach ( var vehicle in Scene.GetAllComponents<HaloVehicle>() ) {
 			if ( !vehicle.IsValid() || !vehicle.Active ) continue;
-			var kind = vehicle.Definition?.Kind;
-			if ( kind is null or VehicleKind.Turret ) continue;
+			var kind = vehicle.Definition?.Kind switch {
+				VehicleKind.Jeep or VehicleKind.Scout => Passability.LightLandVehicles,
+				VehicleKind.Tank => Passability.HeavyLandVehicles,
+				VehicleKind.Fighter or VehicleKind.Plane => Passability.FlyingVehicles,
+				_ => Passability.None,
+			};
+			UpdateVehicle( vehicle, kind, !vehicle.Frozen && vehicle.Driver.IsValid() );
+		}
 
-			var inAnyZone = false;
-			for ( var i = 0; i < _senders.Count; i++ ) {
-				var s = _senders[i];
-				if ( s.Game == TeleporterGame.Halo3 && s.CanPassVehicle( kind.Value ) && ContainsPoint( s, vehicle.WorldPosition, expanded: true ) ) {
-					inAnyZone = true;
-					break;
-				}
-			}
-			if ( !inAnyZone ) _teleportedVehicles.Remove( vehicle );
-
-			if ( _teleportedVehicles.Contains( vehicle ) || vehicle.Frozen || !vehicle.Driver.IsValid() ) continue;
-
-			for ( var i = 0; i < _senders.Count; i++ ) {
-				var sender = _senders[i];
-				if ( sender.Game != TeleporterGame.Halo3 || sender.ReadyAt > 0 || !sender.CanPassVehicle( kind.Value ) ) continue;
-				if ( !ContainsPoint( sender, vehicle.WorldPosition, expanded: false ) ) continue;
-
-				var receiver = ChooseReceiver( sender, kind.Value );
-				if ( receiver is null ) continue;
-
-				TeleportVehicle( sender, receiver, vehicle );
-				break;
-			}
+		foreach ( var vehicle in Scene.GetAllComponents<HavokVehicle>() ) {
+			if ( !vehicle.IsValid() || !vehicle.Active || vehicle.IsAttachedTurret ) continue;
+			var kind = vehicle.Definition?.Kind switch {
+				HavokVehicleKind.HumanJeep or HavokVehicleKind.AlienScout or HavokVehicleKind.Chopper => Passability.LightLandVehicles,
+				HavokVehicleKind.HumanTank => Passability.HeavyLandVehicles,
+				HavokVehicleKind.AlienFighter or HavokVehicleKind.Vtol or HavokVehicleKind.HumanPlane => Passability.FlyingVehicles,
+				_ => Passability.None,
+			};
+			UpdateVehicle( vehicle, kind, !vehicle.Frozen && vehicle.Driver.IsValid() );
 		}
 	}
 
-	void TeleportVehicle( Node sender, Node receiver, HaloVehicle vehicle ) {
+	void UpdateVehicle( Component vehicle, Passability kind, bool canTeleport ) {
+		if ( kind == Passability.None ) return;
+		if ( _teleportedVehicles.Contains( vehicle ) ) {
+			foreach ( var sender in _senders )
+				if ( sender.CanPassVehicle( kind ) && ContainsPoint( sender, vehicle.WorldPosition, expanded: true ) ) return;
+			_teleportedVehicles.Remove( vehicle );
+		}
+		if ( !canTeleport ) return;
+
+		foreach ( var sender in _senders ) {
+			if ( sender.ReadyAt > 0 || !sender.CanPassVehicle( kind ) ) continue;
+			if ( !ContainsPoint( sender, vehicle.WorldPosition, expanded: false ) ) continue;
+
+			var receiver = ChooseReceiver( sender, kind );
+			if ( receiver is null ) continue;
+
+			TeleportVehicle( sender, receiver, vehicle );
+			break;
+		}
+	}
+
+	void TeleportVehicle( Node sender, Node receiver, Component vehicle ) {
 		var entryPos = vehicle.WorldPosition;
 		var exitRot = receiver.Object.WorldRotation;
 		var exitForward = exitRot.Forward.Normal;
 		var lift = MathF.Max( VehicleExitLift, MathF.Abs( entryPos.z - sender.Object.WorldPosition.z ) );
 		var destination = receiver.Object.WorldPosition + Vector3.Up * lift;
-		var newVelocity = exitForward * vehicle.SimVelocity.Length;
 		var exitYaw = HorizontalYaw( exitForward );
 
 		_teleportedVehicles.Add( vehicle );
 		if ( sender.RechargeSeconds > 0 ) sender.ReadyAt = sender.RechargeSeconds;
 
-		vehicle.Teleport( destination, exitRot, newVelocity );
+		if ( vehicle is HaloVehicle ce )
+			ce.Teleport( destination, exitRot, exitForward * ce.SimVelocity.Length );
+		else if ( vehicle is HavokVehicle havok )
+			havok.Teleport( destination, exitRot, exitForward * havok.SimVelocity.Length );
 
-		foreach ( var seat in vehicle.Seats ) {
+		// Include passengers on child turrets.
+		foreach ( var seat in vehicle.GameObject.GetComponentsInChildren<BaseChair>() ) {
 			if ( !seat.IsValid() || seat.GetOccupant() is not { IsValid: true } rider ) continue;
 			StateFor( rider ).JustTeleported = true;
 			TurnSeatedRider( rider, exitYaw );
@@ -498,7 +511,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		if ( !go.IsValid() ) return false;
 		if ( !(go.Tags.Has( "projectile", false ) || go.Tags.Has( "grenade", false ) || go.Tags.Has( "bolt", false )) )
 			return false;
-		return go.GetComponent<PlayerController>() is null && go.GetComponent<HaloVehicle>() is null;
+		return go.GetComponent<PlayerController>() is null && go.GetComponent<HaloVehicle>() is null && go.GetComponent<HavokVehicle>() is null;
 	}
 
 	bool IsProjectileOnCooldown( object key ) =>
@@ -521,7 +534,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		BroadcastTeleportEffect( (int)sender.Game, entryPos, exitPos, isProjectile: true );
 	}
 
-	Node ChooseReceiver( Node sender, VehicleKind? vehicleKind ) {
+	Node ChooseReceiver( Node sender, Passability? vehicleKind ) {
 		_candidates.Clear();
 		for ( var i = 0; i < _receivers.Count; i++ ) {
 			var r = _receivers[i];

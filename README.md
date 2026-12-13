@@ -8,9 +8,9 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
 
 | Game | Mount | Status | Maps | Shaders | Models | Effects | Audio | Weapons | Vehicles | NPCs |
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Halo: Combat Evolved** | `haloce` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(10)* | ⬜ | ⬜ |
-| **Halo 2** *(Classic)* | `halo2` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(WIP)* | ⬜ | ⬜ |
-| **Halo 3** | `halo3` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(27 WIP)* | ⬜ | ⬜ |
+| **Halo: Combat Evolved** | `haloce` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(10)* | ✅ *(6)* | ⬜ |
+| **Halo 2** *(Classic)* | `halo2` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(WIP)* | 🚧 *(WIP)* | ⬜ |
+| **Halo 3** | `halo3` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(27 WIP)* | 🚧 *(WIP)* | ⬜ |
 | **Halo 3: ODST** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Halo: Reach** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Halo 4** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -29,6 +29,7 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
   - **Models & Objects**: skinned models, animations, LODs, ragdolls, first-person view models, scenery, vehicles, weapons, machines, bipeds, lights, lightning, and flags.
   - **Effects & Audio**: particles, particle systems, contrails, decals, lens flares, light volumes, all sound tags, and level ambience.
   - **Sandbox Weapons**: 10 multiplayer weapons in the spawn menu with Halo combat rules, first-person animations, and HUD.
+  - **Sandbox vehicles** are available under Entities. Drive the Warthog, Rocket Warthog, Scorpion or Ghost, fly the Banshee, or operate the Shade Turret.
 
 - **Halo 2 (`mount://halo2/`)**
   - **Maps**: all campaign and multiplayer maps with collision, spawn points, atmospheric/planar/patchy fog, weather, water, decals, decorators, and sky.
@@ -36,6 +37,7 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
   - **Models & Objects**: skinned models, animations, ragdolls, first-person view models (including dual wield), first-person bodies, scenery, vehicles, weapons, machines, bipeds, crates with physics, multiplayer items, and lights.
   - **Effects & Audio**: particles, contrails, lens flares, light volumes, sun glare, all sound tags, looping sounds, and level ambience.
   - **Sandbox Weapons**: work in progress (early multiplayer weapon prefabs; not fully working yet).
+  - **Sandbox vehicles** are a work in progress. Entities includes both Warthogs, the Ghost, Spectre, Scorpion, Wraith, Banshee and both AP turrets.
 
 - **Halo 3 (`mount://halo3/`)**
   - **Maps**: all campaign and multiplayer maps with collision, spawn points, atmospheric/patchy fog, weather, water, decals, decorators, and sky.
@@ -44,6 +46,7 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
   - **Effects & Audio**: particles, particle systems, distortion, lens flares, light volumes, effect lights, all sound tags, looping sounds, and level ambience.
   - **Level scripts**: multiplayer maps run their own HaloScript, translated to C# and compiled at map load, on a clock shared by every machine in a networked session (campaign scripts are not supported yet).
   - **Sandbox weapons** include 27 equippable multiplayer weapons. The mount reads Halo 3's magazines, charging, heat, projectiles, damage effects, reticles, and animation timings from the installed maps. The Missile Pod, Flamethrower, Machine Gun Turret and Plasma Cannon use a third-person camera. The other 23 have first-person views. Enable `halo_map_items 1` for pickups at supported map placements.
+  - **Sandbox vehicles** are a work in progress. Spawn 14 vehicles and turrets under Entities, including the Mongoose, Chopper, Hornet and Elephant. Enable `halo_map_items 1` to drive supported vehicles where the map places them.
   - **Dual wielding** works with the Magnum, Plasma Pistol, Mauler, SMG, Spiker and both Plasma Rifles. With two compatible weapons in your inventory, press mouse 4 to equip or put away the second one. Secondary attack fires the left weapon. Reload works on both hands. Melee and grenade throws put the second weapon away.
   - **Grenades** use the existing `halo_grenades 1` setting. Press G to cycle available types and middle mouse to throw. Frag, Plasma, Spike and Firebomb pickups appear under Items. You start with two frags.
   - **Tag data**: weapons, projectiles, damage effects, equipment, bipeds, and weapon/unit HUDs (chud) as JSON (`game.json`, `hud.json`, `tags/<tag path>.<class>.json`) in the same shape as the other games' documents.

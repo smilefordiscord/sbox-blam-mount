@@ -1,5 +1,7 @@
 using Blam.Halo2;
 using Blam.Halo2.Tags;
+using Blam.Vehicles;
+using HaloWeapons;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -27,6 +29,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 
 	string _sharedPath;
 	readonly CacheFiles<CacheFile> _caches;
+	SandboxVehicles.HavokSources _vehicles;
 
 	// The font the weapon icons take their glyphs from (Halo2Fonts.WeaponGlyphFont), read on first use.
 	internal FontFile WeaponGlyphFont
@@ -77,6 +80,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		var modelFunctions = new Dictionary<string, IReadOnlyList<string>>( StringComparer.OrdinalIgnoreCase );
 		var physicsModels = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		var meshHullModels = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		_vehicles = new();
 		FindModels( shared, models, modelFunctions, physicsModels, meshHullModels );
 		var overlays = new ModelOverlayMaterials();
 		overlays.Find( shared );
@@ -151,6 +155,8 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		Halo2Fonts.Register( context, GameDirectory, fontTable );
 		tagData.Register( context, sharedPath, fontTable );
 		HaloWeapons.SandboxEquipment.RegisterHalo2( context );
+		HavokVehicleCatalog.RegisterReader( Ident, ReadVehicleDefinition );
+		_vehicles.Register( context, Ident, SandboxVehicles.Halo2 );
 		Halo2ParticleWorld.Watch();
 		HaloMotionBlurScene.Watch();
 
@@ -247,7 +253,18 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		}
 	}
 
-	static void FindModels( CacheFile cache, Dictionary<string, (string MapPath, uint Id, int Variants)> models, Dictionary<string, IReadOnlyList<string>> functions,
+	internal HavokVehicleDefinition ReadVehicleDefinition( string tagPath, string variant = null )
+	{
+		if ( string.IsNullOrEmpty( tagPath ) || IsClosed ) return null;
+		return Read( () =>
+		{
+			if ( _vehicles?.Find( tagPath ) is not { } source ) return null;
+			var tag = GetCache( source.MapPath ).GetTag( source.TagId );
+			return global::Blam.Halo2.VehicleReader.Read( tag, variant );
+		} );
+	}
+
+	void FindModels( CacheFile cache, Dictionary<string, (string MapPath, uint Id, int Variants)> models, Dictionary<string, IReadOnlyList<string>> functions,
 		HashSet<string> physicsModels, HashSet<string> meshHullModels )
 	{
 		var bipeds = cache.Type is CacheType.Shared or CacheType.Multiplayer;
@@ -256,6 +273,13 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 			if ( tag.Cache == cache && ObjectTag.IsObject( tag ) )
 			{
 				var obje = new ObjectTag( tag );
+				if ( tag.Class == VehicleClass && !string.IsNullOrEmpty( tag.Path ) && cache.Type != CacheType.MainMenu )
+				{
+					// shared.map is scanned first, then multiplayer takes precedence over campaign copies.
+					var preview = obje.Model is { Address: not 0, Path.Length: > 0 } model ? ModelPath( model.Path ) : null;
+					_vehicles.Add( tag.Path, cache.FilePath, tag.Id, preview, preferred: cache.Type is CacheType.Shared or CacheType.Multiplayer );
+				}
+
 				var shape = new MovingObjectLights.ObjectShape( obje.BoundingOffset, obje.BoundingRadius, obje.Type, obje.SearchesCardinalDirections );
 				if ( !string.IsNullOrEmpty( tag.Path ) )
 					MovingObjectLights.RegisterObjectShape( ResourcePath( tag.Path ), shape );
@@ -269,7 +293,13 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 					if ( tag.Class == MachineTag.Class )
 						RenderModelBuilder.MarkMachineModel( modelPath );
 
-					if ( tag.Class == CrateClass || (bipeds && tag.Class == BipedClass) )
+					// Vehicles use the normal model's coll hulls, with render hulls only when coll is missing.
+					if ( tag.Class == VehicleClass && objectModel.Class == ModelTag.Class )
+					{
+						if ( !CollisionModelTag.IsCollisionModel( new ModelTag( objectModel ).CollisionModel ) )
+							meshHullModels.Add( modelPath );
+					}
+					else if ( tag.Class == CrateClass || (bipeds && tag.Class == BipedClass) )
 						physicsModels.Add( modelPath );
 					else if ( tag.Class == WeaponClass && objectModel.Class == ModelTag.Class )
 					{
@@ -308,6 +338,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 	static readonly global::Blam.TagClass CrateClass = new( "bloc" );
 	static readonly global::Blam.TagClass BipedClass = new( "bipd" );
 	static readonly global::Blam.TagClass WeaponClass = new( "weap" );
+	static readonly global::Blam.TagClass VehicleClass = new( "vehi" );
 
 	// A crate's, biped's or weapon's model with Halo's physics (PhysicsModelBodies), by its model's resource name, and its resource path.
 	internal static string PhysicsModelName( string modelResource ) => $"{modelResource}_physics";
@@ -331,6 +362,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 
 	protected override void ShutdownGame()
 	{
+		HavokVehicleCatalog.Clear( Ident );
 		ExplosiveBarrelCatalog.Clear( Ident );
 		DestructiblePropCatalog.Clear( Ident );
 		DeviceCatalog.Clear( Ident );
@@ -350,5 +382,6 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 			_weaponGlyphFontRead = false;
 		}
 		_caches.Close();
+		_vehicles = null;
 	}
 }

@@ -236,8 +236,11 @@ public sealed partial class Halo3Weapon
 		Model arms = null, gun = null;
 		if ( part.Clip( "idle" ) is not null )
 		{
-			arms = Model.Load( FirstPersonViews.ModelPath( weapon, true ) );
-			gun = Model.Load( FirstPersonViews.ModelPath( weapon, false ) );
+			var armsPath = FirstPersonViews.ModelPath( weapon, true );
+			var gunPath = FirstPersonViews.ModelPath( weapon, false );
+			using var prewarm = ModelPrewarm.Start( [armsPath, gunPath] );
+			arms = Model.Load( armsPath );
+			gun = Model.Load( gunPath );
 		}
 		var animated = arms is { IsError: false, AnimationCount: > 0 } && gun is { IsError: false, AnimationCount: > 0 };
 		if ( !animated ) gun = MountResources<Halo3Game>.LoadModel( tag.Model );

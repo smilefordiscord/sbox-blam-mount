@@ -1951,19 +1951,8 @@ PS
 
 		LightingTerms_t lightingTerms = InitLightingTerms();
 		CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
-		const float3 vReceiverNormalWs = ComputeShadowReceiverNormal( combinerInput.vPositionWs.xyz );
 
-		ComputeDirectionalLight( combinerInput, vReceiverNormalWs, lightingTerms.vDiffuse.rgb, lightingTerms.vSpecular.rgb, lightingTerms.vTransmissive.rgb );
-
-		ClusterRange lightRange = Cluster::Query( ClusterItemType_Light, combinerInput.vPositionSs );
-		[loop]
-		for ( uint li = 0; li < lightRange.Count; li++ )
-		{
-			const uint lightIndex = Cluster::LoadItem( lightRange, li );
-			const BinnedLight lightData = DynamicLightConstantByIndex( lightIndex );
-			ComputeDirectLightingForLight( combinerInput, vReceiverNormalWs, lightData, lightingTerms.vDiffuse.rgb, lightingTerms.vSpecular.rgb, lightingTerms.vTransmissive.rgb );
-		}
-
+		ComputeDirectLighting( lightingTerms, combinerInput );
 		CalculateIndirectLighting( lightingTerms, combinerInput );
 
 		float3 vDiffuseAO = CalculateDiffuseAmbientOcclusion( combinerInput, lightingTerms );
@@ -2537,14 +2526,50 @@ PS
 			// Fog: additive light only fades; everything else also gains the inscattered light. Premultiplied blends then scale the whole colour by the opacity, as MCC's templates do after fog and exposure (lockout's _0_0_0_0_0_0_4_5 and Valhalla's glass_wall alike).
 			#if H3_SHARED_BLEND
 				int blend = (int)round( g_flBlendMode );
+				if ( useSceneLighting )
+				{
+					if ( g_bFogEnabled )
+					{
+						float3 fogPosWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+						if ( blend == 0 )
+							color *= Fog::Transmittance( fogPosWs, i.vPositionSs.xy );
+						else
+							color = Fog::Apply( fogPosWs, i.vPositionSs.xy, color );
+					}
+					if ( blend == 4 )
+						color *= opacity;
+					return float4( color, blend == 0 ? 1 : opacity );
+				}
 				if ( blend == 0 )
 					color *= fogExtinction;
 				else if ( blend == 4 )
 					color = ( color * fogExtinction + fogInscatter ) * opacity;
 				else
 					color = color * fogExtinction + fogInscatter;
-				return float4( useSceneLighting ? color : H3FinishColor( color ), blend == 0 ? 1 : opacity );
+				return float4( H3FinishColor( color ), blend == 0 ? 1 : opacity );
 			#else
+				if ( useSceneLighting )
+				{
+					if ( g_bFogEnabled )
+					{
+						float3 fogPosWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+						#if HALO3_BLEND == 0
+							color *= Fog::Transmittance( fogPosWs, i.vPositionSs.xy );
+						#else
+							color = Fog::Apply( fogPosWs, i.vPositionSs.xy, color );
+						#endif
+					}
+					#if HALO3_BLEND == 4
+						color *= opacity;
+					#endif
+					#if HALO3_BLEND == 0
+						return float4( color, 1 );
+					#elif HALO3_BLEND == 4
+						return float4( color, opacity );
+					#else
+						return float4( color, HALO3_BLEND < 0 ? 1 : opacity );
+					#endif
+				}
 				#if HALO3_BLEND == 0
 					color *= fogExtinction;
 				#elif HALO3_BLEND == 4
@@ -2552,7 +2577,7 @@ PS
 				#else
 					color = color * fogExtinction + fogInscatter;
 				#endif
-				float3 finished = useSceneLighting ? color : H3FinishColor( color );
+				float3 finished = H3FinishColor( color );
 
 				#if HALO3_BLEND == 0
 					return float4( finished, 1 );

@@ -16,6 +16,7 @@ public static class TagExport
 		("DamageEffects", new( "jpt!" )),
 		("Equipment", new( "eqip" )),
 		("Bipeds", new( "bipd" )),
+		("Vehicles", new( "vehi" )),
 	];
 
 	static readonly (string Section, TagClass Class)[] HudSections =

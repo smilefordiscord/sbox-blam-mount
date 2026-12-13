@@ -1,6 +1,7 @@
 using Blam.Halo3;
 using Blam.Halo3.TagData;
 using Blam.Halo3.Tags;
+using Blam.Vehicles;
 using HaloWeapons;
 
 namespace Sandbox.Mounting.Blam.Halo3;
@@ -13,6 +14,9 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 	protected override string GameFolder => "halo3";
 
 	readonly CacheFiles<CacheFile> _caches;
+	readonly Dictionary<string, HaloShared.HaloSkeleton> _skeletons = new( StringComparer.OrdinalIgnoreCase );
+	Halo3Models _models;
+	SandboxVehicles.HavokSources _vehicles;
 	internal Halo3CombatData Combat { get; private set; }
 
 	public Halo3Mount() => _caches = new( this );
@@ -39,6 +43,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		var animationData = new Halo3AnimationData();
 		var tagData = new TagDataResources();
 		Combat = new();
+		_vehicles = new();
 		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Order() )
 		{
 			try
@@ -49,6 +54,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 
 				Halo3Textures.Register( context, cache, registered );
 				models.Find( cache );
+				FindVehicles( cache );
 				playerModels.Find( cache );
 				animationData.Collect( cache );
 				tagData.Collect( cache );
@@ -74,11 +80,18 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		}
 
 		models.Register( context );
+		_models = models;
 		playerModels.Register( context, Ident );
 		firstPerson.Register( context );
 		animationData.Register( context );
 		tagData.Register( context );
 		SandboxEquipment.RegisterHalo3( context );
+		HavokVehicleCatalog.RegisterReader( Ident, ReadVehicleDefinition );
+		_vehicles.Register( context, Ident, SandboxVehicles.Halo3, unlisted: new( StringComparer.OrdinalIgnoreCase )
+		{
+			"warthog_snow", "warthog_gauss_snow", "mongoose_snow", "ghost_snow", "scorpion_snow",
+			"hornet_lite", "machinegun_turret", "plasma_cannon", "missile_pod",
+		} );
 		ShowInSpawnMenus( models.Paths );
 		IsMounted = true;
 		return Task.CompletedTask;
@@ -104,6 +117,29 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		}
 	}
 
+	// Include child turrets in the index even when they have no standalone prefab.
+	void FindVehicles( CacheFile cache )
+	{
+		if ( cache.Type is not (CacheType.Multiplayer or CacheType.Campaign) ) return;
+		foreach ( var tag in cache.TagsOf( "vehi" ) )
+		{
+			if ( tag.Address == 0 || string.IsNullOrEmpty( tag.Path ) ) continue;
+			var preview = new ObjectTag( tag ).Model is { Address: not 0, Path.Length: > 0 } model ? ModelPath( model.Path ) : null;
+			_vehicles.Add( tag.Path, cache.FilePath, tag.Id, preview, preferred: cache.Type == CacheType.Multiplayer );
+		}
+	}
+
+	internal HavokVehicleDefinition ReadVehicleDefinition( string tagPath, string variant = null )
+	{
+		if ( string.IsNullOrEmpty( tagPath ) || IsClosed ) return null;
+		return Read( () =>
+		{
+			if ( _vehicles?.Find( tagPath ) is not { } source ) return null;
+			var tag = GetCache( source.MapPath ).GetTag( source.TagId );
+			return global::Blam.Halo3.VehicleReader.Read( tag, variant );
+		} );
+	}
+
 	// The resource path of an object model (an hlmt's path).
 	internal static string ModelPath( string tagPath ) => $"mount://halo3/{ResourcePath( tagPath )}.vmdl";
 
@@ -118,9 +154,60 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		return File.Exists( path ) ? GetCache( path ) : null;
 	}
 
+	// Reads only a model tag's skeleton and markers from tag headers (no resource pages, geometry, textures or animations).
+	internal HaloShared.HaloSkeleton LoadSkeleton( string hlmtTagPath )
+	{
+		if ( string.IsNullOrEmpty( hlmtTagPath ) || IsClosed )
+			return null;
+
+		var path = ResourcePath( hlmtTagPath );
+		var dot = path.LastIndexOf( '.' );
+		if ( dot > path.LastIndexOf( '/' ) )
+			path = path[..dot];
+
+		lock ( _skeletons )
+		{
+			if ( _skeletons.TryGetValue( path, out var cached ) )
+				return cached;
+		}
+
+		var sources = _models?.Sources( path );
+		if ( sources is not { Count: > 0 } )
+			return null;
+
+		HaloShared.HaloSkeleton skeleton = null;
+		try
+		{
+			skeleton = Read( () =>
+			{
+				foreach ( var (mapPath, tagId) in sources )
+				{
+					var tag = GetCache( mapPath ).GetTag( tagId );
+					if ( tag is null || new ModelTag( tag ).RenderModel is not { } renderModel )
+						continue;
+					if ( RenderModelBuilder.BuildSkeleton( ModelPath( path ), new RenderModelTag( renderModel ), WorldScale ) is { } built )
+						return built;
+				}
+				return null;
+			} );
+		}
+		catch ( Exception e )
+		{
+			Log.Warning( e, $"Couldn't read skeleton for {hlmtTagPath}: {e.Message}" );
+		}
+
+		lock ( _skeletons )
+			_skeletons[path] = skeleton;
+		return skeleton;
+	}
+
 	protected override void ShutdownGame()
 	{
+		HavokVehicleCatalog.Clear( Ident );
 		Combat = null;
+		_models = null;
+		lock ( _skeletons )
+			_skeletons.Clear();
 		FirstPersonViews.Clear();
 		ExplosiveBarrelCatalog.Clear( Ident );
 		DestructiblePropCatalog.Clear( Ident );
@@ -134,6 +221,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 	protected override void CloseFiles()
 	{
 		_caches.Close();
+		_vehicles = null;
 		ResourceFiles.Close();
 	}
 }

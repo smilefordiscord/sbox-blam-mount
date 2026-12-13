@@ -63,8 +63,41 @@ public sealed class Halo3HudTests
 			}
 			var unit = data.Get( "ui/chud/spartan.chdt" );
 			Assert.Equal( new[] { 0, 1, 2, 3 }, unit.Widgets.Where( w => w.Input == HudInput.GrenadeCount ).Select( w => w.Grenade ) );
+			Assert.NotNull( data.Palette );
+			Assert.Equal( 28, data.Palette.Length );
+			Assert.Equal( 0x005DA9FFu, data.ResolveColor( 16, 0, 0, 0, 0 ) );
+			var binocMask = Assert.Single( unit.Widgets, w => w.Anchor == HudAnchor.Center && w.Extend );
+			Assert.Equal( 0u, data.ResolveColor( binocMask.ColorInputA, binocMask.CustomColorA, binocMask.CustomColorB, binocMask.CustomColorC, binocMask.CustomColorD ) );
+			Assert.Equal( 0u, data.ResolveColor( binocMask.ColorInputB, binocMask.CustomColorA, binocMask.CustomColorB, binocMask.CustomColorC, binocMask.CustomColorD ) );
+			Assert.Equal( 0u, data.ResolveColor( binocMask.ColorInputC, binocMask.CustomColorA, binocMask.CustomColorB, binocMask.CustomColorC, binocMask.CustomColorD ) );
+			Assert.Contains( unit.Widgets, w => w.Anchor == HudAnchor.Center && w.Input == HudInput.Yaw && w.Wrap );
+			Assert.Contains( unit.Widgets, w => w.Anchor == HudAnchor.Center && w.Input == HudInput.Pitch && w.Wrap );
 			tested++;
 		}
 		Skip.If( tested == 0, $"no multiplayer maps match {Tier2Settings.MapsVariable}" );
+	}
+
+	[SkippableFact]
+	public void HighResScopesLoadFromHalo2WhenInstalled()
+	{
+		Tier2Settings.SkipUnlessEnabled();
+		var h2 = Mcc.Game( "halo2" );
+		Skip.If( h2 is null, "Halo 2 isn't installed" );
+		var scopes = HighResScopes.LoadFromMcc( Path.GetDirectoryName( h2 ) );
+		Assert.Equal( 6, scopes.Count );
+		Assert.True( scopes.TryGet( @"ui\chud\bitmaps\scopes\battle_rifle_scope", 0, out var brMask ) );
+		Assert.Equal( (246, 242), (brMask.Width, brMask.Height) );
+		Assert.Equal( 0, brMask.Rgba[3] ); // center of scope is transparent
+		Assert.True( brMask.Rgba[^1] > 100 ); // outer corner is vignette
+		Assert.True( scopes.TryGet( @"ui\chud\bitmaps\scopes\battle_rifle_scope_elements", 0, out var brH ) );
+		Assert.Equal( (194, 60), (brH.Width, brH.Height) );
+		Assert.True( scopes.TryGet( @"ui\chud\bitmaps\scopes\battle_rifle_scope_elements", 1, out var brV ) );
+		Assert.Equal( (42, 192), (brV.Width, brV.Height) );
+		Assert.True( scopes.TryGet( @"ui\chud\bitmaps\scopes\battle_rifle_scope_elements", 2, out var brD ) );
+		Assert.Equal( (162, 124), (brD.Width, brD.Height) );
+		Assert.True( scopes.TryGet( @"ui\chud\bitmaps\scopes\sniper_rifle_scope", 0, out var sniper ) );
+		Assert.Equal( (392, 246), (sniper.Width, sniper.Height) );
+		Assert.True( scopes.TryGet( @"ui\chud\bitmaps\scopes\carbine_scope", 0, out var carbine ) );
+		Assert.Equal( (388, 270), (carbine.Width, carbine.Height) );
 	}
 }

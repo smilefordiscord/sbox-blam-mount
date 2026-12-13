@@ -6,11 +6,8 @@ using HaloShared;
 
 namespace HaloWeapons;
 
-// The weapons, vehicles and equipment Halo maps place (CE, Halo 2 and Halo 3) in Sandbox, which the mount draws as plain models tagged with their kind.
-// halo_map_items 0 (the default) hides them on every machine, so a map starts with only what players spawn. With 1 the host spawns networked Sandbox
-// weapons and HaloVehicles in place of the ones the mount has prefabs for (all three games' supported weapons and Halo CE's vehicles), multiplayer
-// item spawns bring theirs back as Halo does, and the rest stay as models. Other game types' objects never show: the scene loaders place them off.
-// Only in Sandbox, since a game of its own (halo1sbox) handles a map's items itself. Sandbox's cleanup can't reach it (its events are a game type a mount can't implement), so cleaned up items stay gone.
+// In Sandbox, halo_map_items 0 hides map items. With 1 the host replaces supported placements with networked prefabs.
+// Unsupported items stay as models. The scene loaders already disable placements for other game types.
 public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	[ConVar( "halo_map_items", ConVarFlags.Replicated | ConVarFlags.Saved, Help = "Halo maps' own weapons and vehicles in Sandbox: 0 leaves them out, 1 makes them real ones to pick up and drive." )]
 	public static bool Enabled { get; set; }
@@ -127,7 +124,17 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 				item.Prefab = Prefab<HaloCeGame>( eqPath );
 			}
 		}
-		// Halo 2's weapon prefabs are named after the tag's file, as the object is.
+		else if ( vehicle ) {
+			var file = PlacementName( placed );
+			// Halo 2 uses one Warthog tag and places the variant's turret as a named child.
+			if ( game == MapGame.Halo2 && file.Contains( "warthog", StringComparison.OrdinalIgnoreCase )
+				&& (placed.Name.Contains( "gauss", StringComparison.OrdinalIgnoreCase ) || placed.Tags.Has( "variant_gauss" )
+					|| placed.Children.Any( child => child.Tags.Has( "attached" ) && child.Name.Equals( "gauss", StringComparison.OrdinalIgnoreCase ) )) )
+				file = "warthog_gauss";
+
+			var path = SandboxVehicles.PrefabPath( file );
+			item.Prefab = game == MapGame.Halo2 ? Prefab<Halo2.Combat.Halo2Game>( path ) : Prefab<Halo3Game>( path );
+		}
 		else if ( game == MapGame.Halo2 ) {
 			if ( weapon )
 				item.Prefab = Prefab<Halo2.Combat.Halo2Game>( $"entities/weapons/{placed.Name.Replace( ' ', '_' )}.prefab" );
@@ -135,17 +142,19 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 				item.Prefab = Prefab<Halo2.Combat.Halo2Game>( eqPath );
 		}
 		else if ( game == MapGame.Halo3 ) {
-			if ( weapon ) {
-				// ScenarioObjectsBuilder adds " (scenario name)" to named placements.
-				var suffix = placed.Name.IndexOf( " (", StringComparison.Ordinal );
-				var file = suffix < 0 ? placed.Name : placed.Name[..suffix];
-				item.Prefab = Prefab<Halo3Game>( SandboxWeapons.PrefabPath( file ) );
-			}
+			if ( weapon )
+				item.Prefab = Prefab<Halo3Game>( SandboxWeapons.PrefabPath( PlacementName( placed ) ) );
 			else if ( equipment && EquipmentPrefabPath( game, placed.Name ) is { } h3Path )
 				item.Prefab = Prefab<Halo3Game>( h3Path );
 		}
 
 		return item;
+	}
+
+	// Halo 3 appends " (scenario name)" to the tag's filename.
+	static string PlacementName( GameObject placed ) {
+		var suffix = placed.Name.IndexOf( " (", StringComparison.Ordinal );
+		return suffix < 0 ? placed.Name : placed.Name[..suffix];
 	}
 
 	// Maps a placed Halo CE, Halo 2 or Halo 3 equipment/powerup tag or object name to its SandboxEquipment prefab path, or null.
@@ -260,6 +269,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		return go;
 	}
 
+	// The placement flag covers both HaloVehicle and HavokVehicle, including mounted turrets.
 	static bool Lying( Item item ) => item.Current.IsValid()
 		&& (item.Vehicle
 			|| item.Current.GetComponent<BaseCombatWeapon>() is { IsHeld: false }
@@ -274,8 +284,11 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 
 			if ( Lying( item ) ) {
 				var away = WorldUnits.ToWorldUnits( item.Current.WorldPosition.Distance( item.At.Position ) ) > SpawnRadius;
-				var moving = item.Current.GetComponent<Rigidbody>() is { } body && body.Velocity.Length > 1;
-				if ( !away || moving ) continue;
+				if ( !away || item.Current.GetComponent<Rigidbody>() is { Velocity.Length: > 1 } ) continue;
+				// A keyframed hull can be moving, and stopped vehicles can still have riders.
+				if ( item.Vehicle && (item.Current.GetComponent<HaloVehicle>() is { SimVelocity.Length: > 1 }
+					|| item.Current.GetComponent<HavokVehicle>() is { SimVelocity.Length: > 1 }
+					|| item.Current.GetComponentsInChildren<BaseChair>().Any( seat => seat.IsOccupied )) ) continue;
 				item.Current.Destroy();
 			}
 			Spawn( item );

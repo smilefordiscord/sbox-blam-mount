@@ -25,6 +25,14 @@ public static partial class TagLayouts
 		.Block( 0x0, "vehicle permutations", VehiclePermutation )
 		.Int16( 0x8, "spawn time" );
 
+	static TagStruct CameraControlPoint => field ??= new TagStruct( "camera control point", 0x1C )
+		.Point3( 0x0, "position" )
+		.Quaternion( 0xC, "orientation" );
+
+	public static TagStruct CameraTrack => field ??= new TagStruct( "camera track", 0xC )
+		.UInt32( 0x0, "flags" )
+		.Block( 0x4, "control points", CameraControlPoint );
+
 	static TagStruct MaterialEffectOldMaterial => field ??= new TagStruct( "material effect old material", 0x1C )
 		.Reference( 0x0, "effect" )
 		.Reference( 0x8, "sound" )

@@ -8,6 +8,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 sealed class Halo3Models
 {
 	readonly Dictionary<string, List<(string MapPath, uint TagId, bool Live, int Variants, int Order)>> _models = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, List<(string MapPath, uint TagId)>> _ordered = new( StringComparer.OrdinalIgnoreCase );
 	int _order;
 
 	// Reads only tag data (no resource pages), so it's quick at mount time.
@@ -32,11 +33,14 @@ sealed class Halo3Models
 
 	public IEnumerable<string> Paths => _models.Keys;
 
+	public IReadOnlyList<(string MapPath, uint TagId)> Sources( string path ) => _ordered.GetValueOrDefault( path );
+
 	public void Register( MountContext context )
 	{
 		foreach ( var (path, sources) in _models )
 		{
 			var ordered = sources.OrderByDescending( s => s.Live ).ThenByDescending( s => s.Variants ).ThenBy( s => s.Order ).Select( s => (s.MapPath, s.TagId) ).ToList();
+			_ordered[path] = ordered;
 			context.Add( ResourceType.Model, path, new RenderModelLoader( ordered ) );
 		}
 	}

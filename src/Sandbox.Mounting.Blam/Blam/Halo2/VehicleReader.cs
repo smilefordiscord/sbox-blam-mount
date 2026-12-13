@@ -1,0 +1,316 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Blam.Halo2.TagData;
+using Blam.Halo2.Tags;
+using Blam.Vehicles;
+
+namespace Blam.Halo2;
+
+using Quaternion = System.Numerics.Quaternion;
+using Vector2 = System.Numerics.Vector2;
+using Vector3 = System.Numerics.Vector3;
+
+public static class VehicleReader
+{
+	static readonly TagClass Vehicle = new( "vehi" );
+	static readonly TagClass CameraTrack = new( "trak" );
+
+	// Keep the cache with the address. A reference from a level may land in shared.map.
+	readonly struct Fields( CacheFile cache, uint address, TagStruct layout )
+	{
+		public float Float( string name ) => cache.TagData.F32( address + layout[name] );
+		public short Enum( string name ) => cache.TagData.I16( address + layout[name] );
+		public uint Flags( string name ) => cache.TagData.U32( address + layout[name] );
+		public string Id( string name ) => cache.GetString( cache.TagData.U32( address + layout[name] ) ) ?? "";
+		public Vector2 Bounds( string name ) => cache.TagData.Vec2( address + layout[name] );
+		public TagEntry Reference( string name ) => cache.GetTagReference( address + layout[name] );
+
+		public IEnumerable<Fields> Block( string name )
+		{
+			var element = layout.Element( name );
+			foreach ( var at in cache.TagData.Elements( address + layout[name], element.Size ) )
+				yield return new Fields( cache, at, element );
+		}
+
+		// Only the flat vehicle steering and gun fields are in degrees. Unit and seat angles are radians.
+		public float Radians( string name ) => Float( name ) * (MathF.PI / 180f);
+	}
+
+	public static HavokVehicleDefinition Read( TagEntry vehicleTag, string variant = null )
+	{
+		if ( vehicleTag is not { Address: not 0 } || vehicleTag.Class != Vehicle )
+			return null;
+
+		var v = new Fields( vehicleTag.Cache, vehicleTag.Address, TagLayouts.Vehicle );
+		var obj = new ObjectTag( vehicleTag );
+		var model = obj.Model is { Address: not 0 } hlmt && hlmt.Class == ModelTag.Class ? new ModelTag( hlmt ) : null;
+		var render = model?.RenderModel is { Address: not 0 } mode && mode.Class == RenderModelTag.Class ? new RenderModelTag( mode ) : null;
+		var selected = model?.FindVariant( variant ?? obj.DefaultVariant );
+		var markers = Markers( render );
+		var body = PrimaryBody( model );
+		var kind = v.Enum( "type" ) switch
+		{
+			0 => HavokVehicleKind.HumanTank,
+			1 => HavokVehicleKind.HumanJeep,
+			3 => HavokVehicleKind.HumanPlane,
+			4 => HavokVehicleKind.AlienScout,
+			5 => HavokVehicleKind.AlienFighter,
+			6 => HavokVehicleKind.Turret,
+			var type => throw new NotSupportedException( $"Unsupported Halo 2 vehicle type {type} on {vehicleTag}." ),
+		};
+
+		var flags = v.Flags( "vehicle flags" );
+		var unitFlags = (HavokUnitFlags)v.Flags( "unit flags" );
+		var powered = v.Block( "powered seats" ).ToArray();
+		var camera = v.Id( "camera marker name" );
+		var track = Track( v );
+		var hud = Hud( v, "new hud interfaces" );
+		var steering = new SteeringControlDefinition( v.Radians( "overdampen cusp angle" ), v.Float( "overdampen exponent" ) );
+		var turning = new TurningControlDefinition( v.Radians( "maximum left turn" ), v.Radians( "maximum right turn (negative)" ), v.Radians( "turn rate" ) );
+		var gravity = v.Float( "gravity scale" );
+		var aimSpeed = v.Float( "aiming velocity maximum" );
+		var aimAcceleration = v.Float( "aiming acceleration maximum" );
+
+		return new HavokVehicleDefinition
+		{
+			Game = "halo2",
+			TagPath = TagPath( vehicleTag ),
+			DisplayName = DisplayName( vehicleTag.Path, selected?.Name ),
+			ModelPath = TagPath( obj.Model ),
+			Variant = selected?.Name ?? "",
+			AnimationGraphPath = TagPath( model?.Animations ),
+			Kind = kind,
+			UnitFlags = unitFlags,
+			CausesCollisionDamage = (flags & (1 << 7)) != 0,
+			NoFrictionWithDriver = (flags & (1 << 19)) != 0,
+
+			Mass = body?.Mass ?? 1000f,
+			CenterOfMass = body is null ? Vector3.Zero : body.BindPosition + Vector3.Transform( body.CenterOfMass, body.BindRotation ),
+			InertiaDiagonal = body?.Inertia ?? new Vector3( 500f ),
+			InertiaRotation = body is null ? Quaternion.Identity : Quaternion.Normalize( body.BindRotation * body.InertiaRotation ),
+			LinearDamping = body?.LinearDamping ?? 0f,
+			AngularDamping = body?.AngularDamping ?? 0f,
+			BoundingRadius = obj.BoundingRadius,
+			AccelerationScale = v.Float( "acceleration scale" ),
+
+			GroundFriction = v.Float( "ground friction" ),
+			GroundDepth = v.Float( "ground depth" ),
+			GroundDampFactor = v.Float( "ground damp factor" ),
+			GroundMovingFriction = v.Float( "ground moving friction" ),
+			// MCC has already converted both slope limits to normal.z.
+			MinimumSlopeK = v.Float( "ground maximum slope 1" ),
+			MaximumSlopeK = v.Float( "ground maximum slope 0" ),
+			AntiGravityBankLift = v.Float( "anti gravity bank lift" ),
+			SteeringBankReactionScale = v.Float( "steering bank reaction scale" ),
+			GravityScale = gravity == 0f ? 1f : gravity,
+			PhysicsRadius = v.Float( "physics radius" ),
+			MinFlipAngularVelocity = v.Float( "minimum flipping angular velocity" ),
+			MaxFlipAngularVelocity = v.Float( "maximum flipping angular velocity" ),
+
+			DriverPowerupTime = powered.Length > 0 ? powered[0].Float( "driver powerup time" ) : 0.5f,
+			DriverPowerdownTime = powered.Length > 0 ? powered[0].Float( "driver powerdown time" ) : 0.5f,
+			GunnerPowerupTime = powered.Length > 1 ? powered[1].Float( "driver powerup time" ) : 0.5f,
+			GunnerPowerdownTime = powered.Length > 1 ? powered[1].Float( "driver powerdown time" ) : 0.5f,
+			// The Ghost leaves both zero. A literal zero would prevent the controller turning at all.
+			AimingVelocityMax = aimSpeed > 0f ? aimSpeed : 3.5f,
+			AimingAccelerationMax = aimAcceleration > 0f ? aimAcceleration : 20f,
+			CameraMarkerName = camera,
+			DefaultCameraTrack = track,
+
+			Jeep = kind == HavokVehicleKind.HumanJeep ? new( steering, turning, Engine( v ), v.Float( "wheel circumference" ), 0f, (flags & (1 << 17)) != 0 ) : null,
+			Tank = kind == HavokVehicleKind.HumanTank ? Tank( v ) : null,
+			Scout = kind == HavokVehicleKind.AlienScout ? Scout( v, steering ) : null,
+			Fighter = kind == HavokVehicleKind.AlienFighter ? Fighter( v, steering, turning ) : null,
+			Plane = kind == HavokVehicleKind.HumanPlane ? Plane( v ) : null,
+			Boost = new( (unitFlags & HavokUnitFlags.UnitHasBoost) != 0, v.Float( "boost peak power" ), v.Float( "boost rise power" ),
+				v.Float( "boost peak time" ), v.Float( "boost fall power" ), v.Float( "boost dead time" ) ),
+
+			AntiGravityPoints = v.Block( "anti gravity points" ).Select( p => AntiGravityPoint( p, Contact( p, markers ) ) ).ToArray(),
+			FrictionPoints = FrictionPoints( v, markers ),
+			Seats = v.Block( "seats" ).Select( (s, i) => Seat( s, i, camera, track, hud ) ).ToArray(),
+			WeaponPaths = obj.UnitWeapons.Select( TagPath ).ToArray(),
+			ChildTurrets = Turrets( vehicleTag, selected ),
+			Markers = markers,
+			Attachments = Attachments( v ).ToArray(),
+			SuspensionSoundPath = TagPath( v.Reference( "suspension sound" ) ),
+			CrashSoundPath = TagPath( v.Reference( "crash sound" ) ),
+			SpecialEffectPath = TagPath( v.Reference( "special effect" ) ),
+		};
+	}
+
+	static string TagPath( TagEntry tag ) => TagJsonWriter.TagName( tag ) ?? "";
+
+	static string DisplayName( string path, string variant )
+	{
+		var name = path[(path.LastIndexOf( '\\' ) + 1)..];
+		return name switch
+		{
+			"warthog" when variant == "gauss" => "Gauss Warthog",
+			"warthog" when variant == "troop" => "Troop Warthog",
+			"c_turret_ap" => "Covenant Turret",
+			"h_turret_ap" or "h_turret_mp" => "Human Turret",
+			_ => string.Join( " ", name.Split( '_' ).Where( word => word.Length > 0 && word != "mp" )
+				.Select( word => char.ToUpperInvariant( word[0] ) + word[1..] ) ),
+		};
+	}
+
+	static PhysicsPlanBody PrimaryBody( ModelTag model )
+	{
+		// The Warthog's first body is its bumper. Stationary turrets can have only a fixed body.
+		if ( model is null || PhysicsModelPlan.For( model ) is not { } plan ) return null;
+		return plan.Bodies.Where( b => b.Mass > 0f )
+			.OrderBy( b => b.Motion is PhysicsModelMotion.Fixed or PhysicsModelMotion.Keyframed )
+			.ThenByDescending( b => b.Mass ).FirstOrDefault();
+	}
+
+	static HavokMarkerPose[] Markers( RenderModelTag render )
+	{
+		if ( render is null ) return [];
+		var pose = render.DefaultPose();
+		return render.Markers.Select( m =>
+		{
+			var frame = m.Node >= 0 && m.Node < pose.Length
+				? new ObjectFrame( pose[m.Node].Translation, pose[m.Node].Rotation, 1f )
+				: new ObjectFrame( Vector3.Zero, Quaternion.Identity, 1f );
+			var marker = frame.Then( m.Rotation, m.Translation );
+			return new HavokMarkerPose( m.Name, m.Node, marker.Position, marker.Rotation );
+		} ).ToArray();
+	}
+
+	static IReadOnlyList<HavokChildTurretDefinition> Turrets( TagEntry vehicle, ModelVariant variant )
+	{
+		if ( variant is not { Objects.Count: > 0 } ) return [];
+		var attached = AttachedObjects.For( vehicle, new ObjectFrame( Vector3.Zero, Quaternion.Identity, 1f ), variant.Name );
+		var turrets = new List<HavokChildTurretDefinition>();
+		foreach ( var child in variant.Objects )
+		{
+			if ( child.Object.Class != Vehicle ) continue;
+			// Consume each placement once. The Wraith uses the same tag for both miniguns.
+			var index = attached.FindIndex( a => a.Object == child.Object );
+			if ( index < 0 ) continue;
+			var frame = attached[index].Frame;
+			attached.RemoveAt( index );
+			turrets.Add( new( TagPath( child.Object ), child.ParentMarker ?? "", child.ChildMarker ?? "", frame.Position, frame.Rotation ) );
+		}
+		return turrets;
+	}
+
+	static IEnumerable<HavokVehicleAttachmentDefinition> Attachments( Fields vehicle )
+	{
+		foreach ( var a in vehicle.Block( "attachments" ) )
+			if ( a.Reference( "type" ) is { } tag )
+				yield return new( TagPath( tag ), tag.Class.ToString(), a.Id( "marker" ), a.Id( "primary scale" ), a.Id( "secondary scale" ) );
+	}
+
+	static TagEntry Hud( Fields owner, string name ) =>
+		owner.Block( name ).Select( h => h.Reference( "new unit hud interface" ) ).FirstOrDefault( h => h is not null );
+
+	static HavokSeatDefinition Seat( Fields s, int index, string unitCamera, IReadOnlyList<Vector3> unitTrack, TagEntry unitHud )
+	{
+		var pitch = s.Bounds( "pitch range" );
+		var yaw = s.Bounds( "yaw range" );
+		var camera = s.Id( "camera marker name" );
+		var track = Track( s );
+		return new( index, (HavokSeatFlags)s.Flags( "flags" ), s.Id( "seat animation" ), s.Id( "seat marker name" ),
+			s.Id( "entry markers name" ), camera.Length > 0 ? camera : unitCamera, track.Count > 0 ? track : unitTrack, s.Float( "pitch auto-level" ),
+			pitch.X, pitch.Y, yaw.X, yaw.Y, s.Float( "entry radius" ), s.Float( "turnover time" ), TagPath( Hud( s, "unit hud interface" ) ?? unitHud ) );
+	}
+
+	static IReadOnlyList<Vector3> Track( Fields owner )
+	{
+		foreach ( var reference in owner.Block( "camera tracks" ) )
+		{
+			if ( reference.Reference( "track" ) is not { Address: not 0 } track || track.Class != CameraTrack ) continue;
+			var data = track.Cache.TagData;
+			var layout = TagLayouts.CameraTrack;
+			var point = layout.Element( "control points" );
+			return data.Elements( track.Address + layout["control points"], point.Size ).Select( p => data.Vec3( p + point["position"] ) ).ToArray();
+		}
+		return [];
+	}
+
+	static HavokMarkerPose Contact( Fields p, HavokMarkerPose[] markers )
+	{
+		var name = p.Id( "marker name" );
+		foreach ( var marker in markers )
+			if ( string.Equals( marker.Name, name, StringComparison.OrdinalIgnoreCase ) ) return marker;
+		return new( name, -1, Vector3.Zero, Quaternion.Identity );
+	}
+
+	static HavokAntiGravityPointDefinition AntiGravityPoint( Fields p, HavokMarkerPose marker ) =>
+		new( marker.Name, marker.Position, marker.Rotation, p.Float( "antigrav strength" ), p.Float( "antigrav offset" ),
+			p.Float( "antigrav height" ), p.Float( "antigrav damp factor" ), p.Float( "antigrav normal k1" ), p.Float( "antigrav normal k0" ), p.Float( "radius" ) );
+
+	static HavokFrictionPointDefinition[] FrictionPoints( Fields v, HavokMarkerPose[] markers )
+	{
+		// MCC stores relative loads (14, 14, 13, 13 on the Warthog). The solver expects fractions.
+		var points = v.Block( "friction points" ).ToArray();
+		var total = Math.Max( 1f, points.Sum( p => p.Float( "fraction of total mass" ) ) );
+		return points.Select( p => FrictionPoint( p, Contact( p, markers ), p.Float( "fraction of total mass" ) / total ) ).ToArray();
+	}
+
+	static HavokFrictionPointDefinition FrictionPoint( Fields p, HavokMarkerPose marker, float load ) =>
+		new( marker.Name, marker.Position, marker.Rotation, (HavokFrictionPointFlags)p.Flags( "flags" ), load,
+			p.Float( "radius" ), p.Float( "damaged radius" ), (HavokFrictionPointKind)p.Enum( "friction type" ), p.Float( "moving friction velocity diff" ),
+			p.Float( "e-brake moving friction" ), p.Float( "e-brake friction" ), p.Float( "e-brake moving friction velocity diff" ) );
+
+	static HavokVehicleEngineDefinition Engine( Fields v )
+	{
+		static TorqueCurveDefinition Curve( Fields g, string prefix ) =>
+			new( g.Float( prefix + " minimum torque" ), g.Float( prefix + " maximum torque" ), g.Float( prefix + " peak torque scale" ),
+				g.Float( prefix + " past peak torque exponent" ), g.Float( prefix + " torque at max angular velocity" ), g.Float( prefix + " torque at 2x max angular velocity" ) );
+
+		var gears = v.Block( "gears" ).Select( g => new HavokVehicleGearDefinition( Curve( g, "loaded" ), Curve( g, "cruising" ),
+			g.Float( "minimum time to upshift" ), g.Float( "engine upshift scale" ), g.Float( "gear ratio" ),
+			g.Float( "minimum time to downshift" ), g.Float( "engine downshift scale" ) ) ).ToArray();
+		return new( v.Float( "engine moment" ), v.Float( "engine max angular velocity" ), gears );
+	}
+
+	static HumanTankParams Tank( Fields v )
+	{
+		// Halo 2 shares one set of differential controls in both directions. Use the Halo 3 Scorpion's reversal arc.
+		var left = v.Float( "maximum left slide" );
+		var right = v.Float( "maximum right slide" );
+		var acceleration = v.Float( "slide acceleration" );
+		var deceleration = v.Float( "slide deceleration" );
+		return new( 100f * MathF.PI / 180f, v.Float( "turn scale" ), 1f, left, right, acceleration, deceleration,
+			left, right, acceleration, deceleration, Engine( v ), v.Float( "wheel circumference" ), 0f );
+	}
+
+	static AlienScoutParams Scout( Fields v, SteeringControlDefinition steering )
+	{
+		// Wraith and Spectre traded enum values between games.
+		var specific = v.Enum( "specific type" ) switch
+		{
+			1 => AlienScoutSpecificKind.Ghost,
+			2 => AlienScoutSpecificKind.Wraith,
+			3 => AlienScoutSpecificKind.Spectre,
+			4 => AlienScoutSpecificKind.HoverCraft,
+			_ => AlienScoutSpecificKind.None,
+		};
+		var forward = v.Float( "maximum forward speed" );
+		return new( steering, forward, v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
+			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
+			specific, DragCoefficient: 0f, ConstantDeceleration: 0f, TorqueScale: 1f, EngineSpeedMin: 0.5f, EngineSpeedMax: 2f,
+			EngineSpeedAcceleration: 0.5f, MaxVehicleSpeed: forward );
+	}
+
+	static AlienFighterParams Fighter( Fields v, SteeringControlDefinition steering, TurningControlDefinition turning )
+	{
+		// Use Halo 3's trick timings. Reach full lift before the stick returns to cruising speed.
+		var forward = v.Float( "maximum forward speed" );
+		return new( steering, turning, forward, v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
+			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
+			v.Float( "flying torque scale" ), v.Radians( "fixed gun yaw" ), v.Radians( "fixed gun pitch" ),
+			MaximumTrickFrequency: 2.2f, LoopTrickDuration: 1.8f, RollTrickDuration: 1.8f, ZeroGravitySpeed: forward * 0.7f,
+			FullGravitySpeed: forward * 0.5f, StrafeBoostScale: 7.5f, OffStickDecelerationScale: 0.1f, CruisingThrottle: 0.75f, DiveSpeedScale: 0.1f );
+	}
+
+	// No separate vertical controls in Halo 2. Use the plane's lateral limits for rise and fall.
+	static HumanPlaneParams Plane( Fields v ) =>
+		new( v.Float( "maximum forward speed" ), v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
+			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
+			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
+			v.Float( "flying torque scale" ), v.Float( "air friction deceleration" ), v.Float( "thrust scale" ), MaximumRoll: 0f );
+}

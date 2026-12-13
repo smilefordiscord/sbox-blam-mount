@@ -38,10 +38,14 @@ public sealed class Halo3WeaponHud : Component
 		go.AddComponent<Halo3WeaponHud>();
 	}
 
-	enum PageMode { Raw, MeterBlue, GradientU, Digits }
+	enum PageMode { Raw, Simple, MeterBlue, GradientU, Digits }
+
+	readonly record struct PageKey( TagEntry Tag, int Image, PageMode Mode, uint ColorA = 0, uint ColorB = 0, uint ColorC = 0 );
 
 	readonly List<HaloHudRenderer.Quad> _quads = new();
-	readonly Dictionary<(TagEntry, int, PageMode), Texture> _textures = new();
+	readonly Dictionary<PageKey, Texture> _textures = new();
+	readonly Dictionary<(string Path, int Sequence), Texture> _highResScopes = new();
+	HighResScopes _scopeSource;
 	HaloHudRenderer _renderer;
 	WeaponHudData _data;
 	Vector2 _screen;
@@ -149,10 +153,26 @@ public sealed class Halo3WeaponHud : Component
 			}
 
 			var meter = w.Shader is HudShader.Meter or HudShader.Gradient;
-			var pageMode = w.Shader == HudShader.Gradient ? PageMode.GradientU
-				: w.Shader == HudShader.Meter ? PageMode.MeterBlue
-				: PageMode.Raw;
-			var page = Page( w.Sprite.Bitmap, w.Sprite.Image, pageMode );
+			var highRes = w.Shader == HudShader.Simple ? HighResScope( w.Sprite ) : null;
+			Texture page;
+			if ( highRes is not null )
+			{
+				page = highRes;
+			}
+			else if ( w.Shader == HudShader.Simple )
+			{
+				var cA = _data.ResolveColor( w.ColorInputA, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
+				var cB = _data.ResolveColor( w.ColorInputB, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
+				var cC = _data.ResolveColor( w.ColorInputC, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
+				page = Page( new PageKey( w.Sprite.Bitmap, w.Sprite.Image, PageMode.Simple, cA, cB, cC ) );
+			}
+			else
+			{
+				var pageMode = w.Shader == HudShader.Gradient ? PageMode.GradientU
+					: w.Shader == HudShader.Meter ? PageMode.MeterBlue
+					: PageMode.Raw;
+				page = Page( new PageKey( w.Sprite.Bitmap, w.Sprite.Image, pageMode ) );
+			}
 			if ( page is null ) continue;
 			// Only the sight and its charge indicator cover a fixed angle. Scope
 			// masks and rulers stay in HUD coordinates at every zoom level.
@@ -183,11 +203,13 @@ public sealed class Halo3WeaponHud : Component
 				if ( low ) effect.B = effect.C = new Vector4( 255, 61, 38, 255 );
 				color = Color.White;
 			}
-			else if ( grenade < 0 )
+			else
 			{
-				// chud_simple channel C tinting (e.g. sniper_rifle v_rulers uses HUD primary cyan color index 16).
-				color = w.ColorInputC == 16 ? Highlight : Color.White;
-				if ( unit && !w.Extend ) _reticle = true;
+				// chud_simple colours are already baked into the page; keep only alpha modulation (e.g. unselected grenades).
+				color = grenade >= 0 && grenade != weapon.SelectedGrenade
+					? Color.White.WithAlpha( count > 0 ? 0.7f : 0.3f )
+					: Color.White;
+				if ( grenade < 0 && unit && !w.Extend ) _reticle = true;
 			}
 
 			// Evaluate active .chad animation (rotation, scale, alpha, texture UV transform).
@@ -217,10 +239,10 @@ public sealed class Halo3WeaponHud : Component
 			if ( animAlpha < 0.999f ) color = color.WithAlpha( color.a * animAlpha );
 
 			var s = w.Sprite;
-			var u0 = s.Left;
-			var v0 = s.Top;
-			var uSpan = s.Right - s.Left;
-			var vSpan = s.Bottom - s.Top;
+			var u0 = highRes is not null ? 0f : s.Left;
+			var v0 = highRes is not null ? 0f : s.Top;
+			var uSpan = highRes is not null ? 1f : s.Right - s.Left;
+			var vSpan = highRes is not null ? 1f : s.Bottom - s.Top;
 			if ( animTex is { } tex )
 			{
 				var su = tex.Su != 0 ? tex.Su : 1f;
@@ -256,28 +278,81 @@ public sealed class Halo3WeaponHud : Component
 					var centerX = anchor.x + offset.x + localCx * cos - localCy * sin;
 					var centerY = anchor.y + offset.y + localCx * sin + localCy * cos;
 					var rect = new Rect( centerX - rw * 0.5f, centerY - rh * 0.5f, rw, rh );
-					_quads.Add( new( page, rect, color, false, yawDeg ) { Region = region, Effect = effect } );
-					if ( w.Extend ) Extend( page, rect, region, dx, dy );
+					if ( w.Wrap && yawRad == 0f && (u0 + uSpan > 1f || v0 + vSpan > 1f) )
+						AddWrapped( page, rect, u0, v0, uSpan, vSpan, color, effect );
+					else
+						_quads.Add( new( page, rect, color, false, yawDeg ) { Region = region, Effect = effect } );
+					if ( w.Extend ) Extend( page, rect, region, dx, dy, color );
 				}
 		}
 	}
 
+	// HaloHudRenderer's sampler clamps UVs; split scrolling wrapped rulers when their span crosses 1.0.
+	void AddWrapped( Texture page, Rect rect, float u0, float v0, float uSpan, float vSpan, Color color, HaloHudRenderer.QuadEffect effect )
+	{
+		Span<(float U, float Span, float Frac0, float Frac1)> uParts = stackalloc (float, float, float, float)[2];
+		int uCount;
+		if ( u0 + uSpan > 1f && uSpan > 1e-5f )
+		{
+			var first = 1f - u0;
+			var split = first / uSpan;
+			uParts[0] = (u0, first, 0f, split);
+			uParts[1] = (0f, uSpan - first, split, 1f);
+			uCount = 2;
+		}
+		else
+		{
+			uParts[0] = (u0, uSpan, 0f, 1f);
+			uCount = 1;
+		}
+
+		Span<(float V, float Span, float Frac0, float Frac1)> vParts = stackalloc (float, float, float, float)[2];
+		int vCount;
+		if ( v0 + vSpan > 1f && vSpan > 1e-5f )
+		{
+			var first = 1f - v0;
+			var split = first / vSpan;
+			vParts[0] = (v0, first, 0f, split);
+			vParts[1] = (0f, vSpan - first, split, 1f);
+			vCount = 2;
+		}
+		else
+		{
+			vParts[0] = (v0, vSpan, 0f, 1f);
+			vCount = 1;
+		}
+
+		for ( var ui = 0; ui < uCount; ui++ )
+			for ( var vi = 0; vi < vCount; vi++ )
+			{
+				var u = uParts[ui];
+				var v = vParts[vi];
+				var subRect = new Rect(
+					rect.Left + rect.Width * u.Frac0,
+					rect.Top + rect.Height * v.Frac0,
+					rect.Width * (u.Frac1 - u.Frac0),
+					rect.Height * (v.Frac1 - v.Frac0) );
+				var subRegion = new Rect( u.U * page.Width, v.V * page.Height, u.Span * page.Width, v.Span * page.Height );
+				_quads.Add( new( page, subRect, color, false, 0 ) { Region = subRegion, Effect = effect } );
+			}
+	}
+
 	// Scope masks describe one quadrant. Continue the outside row and column to
 	// the viewport edges so the tint covers even very wide screens.
-	void Extend( Texture texture, Rect r, Rect uv, int dx, int dy )
+	void Extend( Texture texture, Rect r, Rect uv, int dx, int dy, Color color )
 	{
 		var x = r.Left + r.Width;
 		var y = r.Top + r.Height;
 		var width = (dx > 0 ? _screen.x : 0) - x;
 		var height = (dy > 0 ? _screen.y : 0) - y;
 		if ( width * dx > 0 )
-			_quads.Add( new( texture, new Rect( x, r.Top, width, r.Height ), Color.White, false, 0 )
+			_quads.Add( new( texture, new Rect( x, r.Top, width, r.Height ), color, false, 0 )
 				{ Region = new Rect( uv.Right - 1, uv.Top, 1, uv.Height ) } );
 		if ( height * dy > 0 )
-			_quads.Add( new( texture, new Rect( r.Left, y, r.Width, height ), Color.White, false, 0 )
+			_quads.Add( new( texture, new Rect( r.Left, y, r.Width, height ), color, false, 0 )
 				{ Region = new Rect( uv.Left, uv.Bottom - 1, uv.Width, 1 ) } );
 		if ( width * dx > 0 && height * dy > 0 )
-			_quads.Add( new( texture, new Rect( x, y, width, height ), Color.White, false, 0 )
+			_quads.Add( new( texture, new Rect( x, y, width, height ), color, false, 0 )
 				{ Region = new Rect( uv.Right - 1, uv.Bottom - 1, 1, 1 ) } );
 	}
 
@@ -290,58 +365,105 @@ public sealed class Halo3WeaponHud : Component
 		var x = at.x - (divisor == 100 ? step : divisor == 10 ? step * 0.5f : 0);
 		for ( ; divisor > 0; divisor /= 10, x += step )
 		{
-			var digit = Page( _data.Digits, value / divisor % 10, PageMode.Digits );
+			var digit = Page( new PageKey( _data.Digits, value / divisor % 10, PageMode.Digits ) );
 			if ( digit is null ) continue;
 			_quads.Add( new( digit, new Rect( x - step, at.y - step, step * 2, step * 2 ), color, false, 0 )
 				{ Region = new Rect( 0, 0, digit.Width, digit.Height ) } );
 		}
 	}
 
-	Texture Page( TagEntry tag, int image, PageMode mode )
+	Texture HighResScope( HudSprite sprite )
 	{
-		var key = (tag, image, mode);
+		var path = sprite?.Bitmap?.Path;
+		if ( string.IsNullOrEmpty( path ) ) return null;
+		var key = (path, sprite.Sequence);
+		if ( _highResScopes.TryGetValue( key, out var cached ) ) return cached;
+		_scopeSource ??= HighResScopes.LoadFromMcc( Halo3Mount.Current?.MccDirectory );
+		Texture texture = null;
+		if ( _scopeSource.TryGet( path, sprite.Sequence, out var pixels ) )
+		{
+			try
+			{
+				texture = Texture.Create( pixels.Width, pixels.Height, ImageFormat.RGBA8888 ).WithData( pixels.Rgba ).Finish();
+			}
+			catch ( Exception e ) { Log.Warning( $"Halo 3 HUD: couldn't build high-res scope {path}#{sprite.Sequence}: {e.Message}" ); }
+		}
+		return _highResScopes[key] = texture is { IsError: false, Width: > 0, Height: > 0 } ? texture : null;
+	}
+
+	static (float R, float G, float B) UnpackLinearRgb( uint argb ) =>
+		(((argb >> 16) & 0xFF) * (1f / 255f), ((argb >> 8) & 0xFF) * (1f / 255f), (argb & 0xFF) * (1f / 255f));
+
+	static byte Gamma2Byte( float v ) =>
+		(byte)Math.Clamp( (int)MathF.Round( MathF.Sqrt( MathF.Max( 0f, v ) ) * 255f ), 0, 255 );
+
+	Texture Page( PageKey key )
+	{
 		if ( _textures.TryGetValue( key, out var page ) ) return page;
 		try
 		{
-			if ( mode == PageMode.Raw ) page = Halo3Textures.Load( tag, image );
+			if ( key.Mode == PageMode.Raw ) page = Halo3Textures.Load( key.Tag, key.Image );
 			else
 			{
-				// Shared HUD meter shader tests the red channel:
-				// - MeterBlue (Shader 1): copy blue channel (round index) into red.
-				// - GradientU (Shader 4, chud_meter_gradient): write horizontal UV u*255 into red so bars fill bottom->top after -90 deg rotation.
-				var pixels = BitmapPixels.Read( BitmapTag.ImagesOf( tag )[image] );
+				var pixels = BitmapPixels.Read( BitmapTag.ImagesOf( key.Tag )[key.Image] );
 				var bytes = new byte[pixels.Width * pixels.Height * 4];
 				BitmapDecoder.ToRgba8888( pixels.Format, pixels.Levels[0][0].Span, bytes, pixels.Width, pixels.Height );
-				var w = pixels.Width;
-				var denom = Math.Max( 1, w - 1 );
-				for ( int i = 0, px = 0; i < bytes.Length; i += 4, px++ )
+				if ( key.Mode == PageMode.Simple )
 				{
-					if ( mode == PageMode.Digits )
+					// Exact chud_simple.pixl channel evaluation:
+					// rgb = sqrt(lerp(colorB, colorA, tex.g) + colorC * tex.b), alpha = tex.a.
+					var (ar, ag, ab) = UnpackLinearRgb( key.ColorA );
+					var (br, bg, bb) = UnpackLinearRgb( key.ColorB );
+					var (cr, cg, cb) = UnpackLinearRgb( key.ColorC );
+					for ( var i = 0; i < bytes.Length; i += 4 )
 					{
-						bytes[i + 3] = (byte)Math.Min( 255, bytes[i + 2] * 2 );
-						bytes[i] = bytes[i + 1] = bytes[i + 2] = 255;
+						var g = bytes[i + 1] * (1f / 255f);
+						var b = bytes[i + 2] * (1f / 255f);
+						bytes[i] = Gamma2Byte( br + (ar - br) * g + cr * b );
+						bytes[i + 1] = Gamma2Byte( bg + (ag - bg) * g + cg * b );
+						bytes[i + 2] = Gamma2Byte( bb + (ab - bb) * g + cb * b );
 					}
-					else if ( mode == PageMode.GradientU )
+				}
+				else
+				{
+					// Shared HUD meter shader tests the red channel:
+					// - MeterBlue (Shader 1): copy blue channel (round index) into red.
+					// - GradientU (Shader 4, chud_meter_gradient): write horizontal UV u*255 into red so bars fill bottom->top after -90 deg rotation.
+					var w = pixels.Width;
+					var denom = Math.Max( 1, w - 1 );
+					for ( int i = 0, px = 0; i < bytes.Length; i += 4, px++ )
 					{
-						bytes[i] = (byte)((px % w) * 255 / denom);
-					}
-					else
-					{
-						bytes[i] = bytes[i + 2];
+						if ( key.Mode == PageMode.Digits )
+						{
+							bytes[i + 3] = (byte)Math.Min( 255, bytes[i + 2] * 2 );
+							bytes[i] = bytes[i + 1] = bytes[i + 2] = 255;
+						}
+						else if ( key.Mode == PageMode.GradientU )
+						{
+							bytes[i] = (byte)((px % w) * 255 / denom);
+						}
+						else
+						{
+							bytes[i] = bytes[i + 2];
+						}
 					}
 				}
 				page = Texture.Create( pixels.Width, pixels.Height, ImageFormat.RGBA8888 ).WithData( bytes ).Finish();
 			}
 		}
-		catch ( Exception e ) { Log.Warning( $"Halo 3 HUD: couldn't load {tag}: {e.Message}" ); }
+		catch ( Exception e ) { Log.Warning( $"Halo 3 HUD: couldn't load {key.Tag}: {e.Message}" ); }
 		return _textures[key] = page is { IsError: false, Width: > 0, Height: > 0 } ? page : null;
 	}
 
 	void ReleaseTextures()
 	{
 		foreach ( var pair in _textures )
-			if ( pair.Key.Item3 != PageMode.Raw ) pair.Value?.Dispose();
+			if ( pair.Key.Mode != PageMode.Raw ) pair.Value?.Dispose();
 		_textures.Clear();
+		foreach ( var texture in _highResScopes.Values )
+			texture?.Dispose();
+		_highResScopes.Clear();
+		_scopeSource = null;
 	}
 
 	protected override void OnDisabled() => _renderer?.Clear();

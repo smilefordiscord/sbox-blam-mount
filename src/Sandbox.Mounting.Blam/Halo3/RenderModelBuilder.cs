@@ -70,7 +70,7 @@ static class RenderModelBuilder
 	public readonly record struct PreparedMarker( string Name, Vector3 Position, Rotation Rotation, string Bone );
 
 	// Decodes a Halo 3 render model, its decal splits, animations, markers and collision/physics bodies off the main thread.
-	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0, PhysicsModelPlan physics = null )
+	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0, PhysicsModelPlan physics = null, int maxChoicesPerRegion = 0 )
 	{
 		var geometry = model.Geometry();
 		if ( !geometry.Load() )
@@ -80,9 +80,11 @@ static class RenderModelBuilder
 		var materialBase = System.IO.Path.ChangeExtension( name, null );
 		var compression = geometry.Compression.Count > 0 ? geometry.Compression[0] : GeometryCompression.Identity;
 		var pose = DefaultPose( model, scale );
-		var surfaces = skyScale > 0 ? null : SurfaceTriangles( model, geometry, compression, scale );
-		var hideable = HideableRegions( hlmt );
+		var hideable = HideableRegions( model, hlmt );
 		var perRegion = ChoicesPerRegion( model, hideable );
+		if ( maxChoicesPerRegion > 0 )
+			perRegion = Math.Min( perRegion, maxChoicesPerRegion );
+		var surfaces = skyScale > 0 ? null : SurfaceTriangles( model, geometry, compression, scale, perRegion );
 
 		var regions = new List<PreparedRegion>( model.Regions.Count );
 		var hasAnyPart = false;
@@ -398,6 +400,28 @@ static class RenderModelBuilder
 		if ( placeholder is not null )
 			held.Add( placeholder );
 		return builder.Create().HoldMaterials( held );
+	}
+
+	// Builds a lightweight skeleton and marker table directly from tag headers (no geometry pages, textures, animations or physics).
+	public static HaloShared.HaloSkeleton BuildSkeleton( string name, RenderModelTag model, float scale )
+	{
+		if ( !HasSkeleton( model ) )
+			return null;
+
+		var pose = DefaultPose( model, scale );
+		var boneNames = global::Blam.UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
+		var bones = new HaloShared.HaloSkeleton.Bone[boneNames.Length];
+		for ( var i = 0; i < bones.Length; i++ )
+			bones[i] = new HaloShared.HaloSkeleton.Bone( boneNames[i], model.Nodes[i].Parent, pose[i] );
+
+		var markers = new Dictionary<string, HaloShared.HaloSkeleton.Marker>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var m in PrepareMarkers( model, boneNames, pose, scale ) )
+		{
+			if ( m.Bone is not null )
+				markers.TryAdd( m.Name, new HaloShared.HaloSkeleton.Marker( m.Bone, new Transform( m.Position, m.Rotation ) ) );
+		}
+
+		return new HaloShared.HaloSkeleton( name, bones, markers );
 	}
 
 	// skyScale > 0 builds a sky for a 3D skybox drawn that many times larger: meshes with a vertex colour stream (slot 2, the sky's baked light: MCC draws them with static_per_vertex_color) are lit by it (Halo3Lighting.VertexColor, colour in Sh0), and the fog measures distances that many times larger.
@@ -801,8 +825,8 @@ static class RenderModelBuilder
 	// The body group choice of a region a variant hides.
 	public const string NoChoice = "none";
 
-	// Render model regions some variant of the hlmt shows nothing for (a permutation the render model doesn't have).
-	static HashSet<int> HideableRegions( ModelTag hlmt )
+	// Render model regions some variant or damage-destroyed state of the hlmt hides (a permutation the render model doesn't have, or a region destroyed by damage).
+	static HashSet<int> HideableRegions( RenderModelTag model, ModelTag hlmt )
 	{
 		var result = new HashSet<int>();
 		if ( hlmt is null )
@@ -815,6 +839,38 @@ static class RenderModelBuilder
 					result.Add( region.RenderModelRegion );
 			}
 		}
+
+		// Regions that a damage instant response transitions to Destroyed (state >= 4) need a "none" body group choice
+		// when the render model has no destroyed permutation (e.g. Zanzibar main_crane's pin and awning_def's support).
+		void MarkByName( string name )
+		{
+			if ( string.IsNullOrEmpty( name ) )
+				return;
+			for ( var i = 0; i < model.Regions.Count; i++ )
+			{
+				if ( string.Equals( model.Regions[i].Name, name, StringComparison.OrdinalIgnoreCase ) )
+				{
+					result.Add( model.Regions[i].Index );
+					return;
+				}
+			}
+		}
+
+		var dmgInfos = hlmt.Tag.Data.Block( 0x88, 0xA4 );
+		if ( dmgInfos.Count > 0 )
+		{
+			foreach ( var se in dmgInfos[0].Block( 0x68, 0x2C ) )
+			{
+				foreach ( var re in se.Block( 0xC, 0x88 ) )
+				{
+					if ( re.I16( 0x44 ) >= (int)global::Blam.DestructibleRegionDamageState.Destroyed )
+						MarkByName( re.StringId( 0x40 ) );
+					if ( re.I16( 0x4C ) >= (int)global::Blam.DestructibleRegionDamageState.Destroyed )
+						MarkByName( re.StringId( 0x48 ) );
+				}
+			}
+		}
+
 		return result;
 	}
 
@@ -879,11 +935,23 @@ static class RenderModelBuilder
 	// An opaque triangle (bind pose, s&box units), a sphere around it, its material index and its vertices.
 	readonly record struct SurfaceTriangle( Vector3 A, Vector3 B, Vector3 C, Vector3 Center, float Radius, int Material, Halo3SkinnedVertex VA, Halo3SkinnedVertex VB, Halo3SkinnedVertex VC );
 
-	// Every opaque, non-decal triangle of the model, or null when it has no decals drawn with the surface under them.
-	static List<SurfaceTriangle> SurfaceTriangles( RenderModelTag model, RenderGeometry geometry, GeometryCompression compression, float scale )
+	// Every opaque, non-decal triangle of the model's chosen permutations, grouped by mesh with bounds, or null when it has no decals drawn with the surface under them.
+	static List<(BBox Bounds, List<SurfaceTriangle> Triangles)> SurfaceTriangles( RenderModelTag model, RenderGeometry geometry, GeometryCompression compression, float scale, int perRegion )
 	{
 		if ( !Enumerable.Range( 0, model.Materials.Count ).Any( i => IsSurfaceDecal( model, i ) || IsAlbedoDecal( model, i ) ) )
 			return null;
+
+		var chosenMeshes = new HashSet<int>();
+		foreach ( var region in model.Regions )
+		{
+			var choiceCount = Math.Min( region.Permutations.Count, perRegion );
+			for ( var choice = 0; choice < choiceCount; choice++ )
+			{
+				var permutation = region.Permutations[choice];
+				for ( var m = Math.Max( 0, permutation.Mesh ); permutation.Mesh >= 0 && m < permutation.Mesh + permutation.MeshCount && m < geometry.Meshes.Count; m++ )
+					chosenMeshes.Add( m );
+			}
+		}
 
 		var opaque = new Dictionary<int, bool>();
 		bool IsOpaque( int index )
@@ -894,13 +962,17 @@ static class RenderModelBuilder
 			return opaque[index] = tag?.Definition is not null && tag.Kind != "decal" && tag.Option( "blend_mode" ) is null or "opaque";
 		}
 
-		var triangles = new List<SurfaceTriangle>();
-		foreach ( var mesh in geometry.Meshes )
+		var groups = new List<(BBox Bounds, List<SurfaceTriangle> Triangles)>();
+		foreach ( var m in chosenMeshes )
 		{
+			var mesh = geometry.Meshes[m];
 			var parts = mesh.Parts.Where( p => p.IsDrawn && IsOpaque( p.Material ) ).ToList();
 			if ( parts.Count == 0 || geometry.Vertices( mesh, compression ) is not { Count: > 0 } source )
 				continue;
 			var vertices = ReadVertices( geometry, mesh, source, model.Nodes.Count, scale );
+			var triangles = new List<SurfaceTriangle>();
+			var hasBounds = false;
+			BBox bounds = default;
 			foreach ( var part in parts )
 			{
 				foreach ( var (a, b, c) in geometry.Triangles( mesh, part ) )
@@ -908,53 +980,70 @@ static class RenderModelBuilder
 					if ( a >= vertices.Count || b >= vertices.Count || c >= vertices.Count )
 						continue;
 					var (pa, pb, pc) = (vertices[a].Position, vertices[b].Position, vertices[c].Position);
+					if ( !hasBounds )
+					{
+						bounds = new BBox( pa, pa ).AddPoint( pb ).AddPoint( pc );
+						hasBounds = true;
+					}
+					else
+					{
+						bounds = bounds.AddPoint( pa ).AddPoint( pb ).AddPoint( pc );
+					}
 					var center = (pa + pb + pc) / 3;
 					var radius = MathF.Max( center.Distance( pa ), MathF.Max( center.Distance( pb ), center.Distance( pc ) ) );
 					triangles.Add( new SurfaceTriangle( pa, pb, pc, center, radius, part.Material, vertices[a], vertices[b], vertices[c] ) );
 				}
 			}
+			if ( triangles.Count > 0 )
+				groups.Add( (bounds, triangles) );
 		}
-		return triangles.Count > 0 ? triangles : null;
+		return groups.Count > 0 ? groups : null;
 	}
 
-	// The opaque triangle nearest p (-1 for none).
-	static int Nearest( Vector3 p, List<SurfaceTriangle> surfaces )
+	// The opaque triangle nearest p (null for none).
+	static SurfaceTriangle? Nearest( Vector3 p, List<(BBox Bounds, List<SurfaceTriangle> Triangles)> surfaces )
 	{
 		var best = float.MaxValue;
-		var nearest = -1;
-		for ( var k = 0; k < surfaces.Count; k++ )
+		SurfaceTriangle? nearest = null;
+		for ( var g = 0; g < surfaces.Count; g++ )
 		{
-			var s = surfaces[k];
-			var bound = p.Distance( s.Center ) - s.Radius;
-			if ( bound > 0 && bound * bound >= best )
+			var (bounds, tris) = surfaces[g];
+			var clamped = Vector3.Clamp( p, bounds.Mins, bounds.Maxs );
+			if ( p.DistanceSquared( clamped ) >= best )
 				continue;
-			var d = p.DistanceSquared( ClosestPoint( p, s.A, s.B, s.C ) );
-			if ( d < best )
+			for ( var k = 0; k < tris.Count; k++ )
 			{
-				best = d;
-				nearest = k;
+				var s = tris[k];
+				var bound = p.Distance( s.Center ) - s.Radius;
+				if ( bound > 0 && bound * bound >= best )
+					continue;
+				var d = p.DistanceSquared( ClosestPoint( p, s.A, s.B, s.C ) );
+				if ( d < best )
+				{
+					best = d;
+					nearest = s;
+				}
 			}
 		}
 		return nearest;
 	}
 
 	// A multiply decal's triangles grouped by the material of the opaque triangle nearest each one's centre, each vertex moved onto that triangle's plane with its uv, normal, tangent and skinning, its own uv kept in the second set.
-	static List<(int Surface, List<Halo3SkinnedVertex> Vertices)> AlbedoPieces( List<int> indices, List<Halo3SkinnedVertex> vertices, List<SurfaceTriangle> surfaces )
+	static List<(int Surface, List<Halo3SkinnedVertex> Vertices)> AlbedoPieces( List<int> indices, List<Halo3SkinnedVertex> vertices, List<(BBox Bounds, List<SurfaceTriangle> Triangles)> surfaces )
 	{
 		var groups = new Dictionary<int, List<Halo3SkinnedVertex>>();
 		for ( var t = 0; t + 2 < indices.Count; t += 3 )
 		{
 			var p = (vertices[indices[t]].Position + vertices[indices[t + 1]].Position + vertices[indices[t + 2]].Position) / 3;
 			var nearest = Nearest( p, surfaces );
-			var material = nearest < 0 ? -1 : surfaces[nearest].Material;
+			var material = nearest is { } hit ? hit.Material : -1;
 			if ( !groups.TryGetValue( material, out var list ) )
 				groups[material] = list = new List<Halo3SkinnedVertex>();
 			for ( var k = 0; k < 3; k++ )
 			{
 				var v = vertices[indices[t + k]];
-				if ( nearest >= 0 )
+				if ( nearest is { } s )
 				{
-					var s = surfaces[nearest];
 					var (u, w0, w1) = Barycentric( v.Position, s.A, s.B, s.C );
 					// On the surface's plane and skinned as its first vertex, so the copy lies exactly over it (the decal's own mesh floats a little off it, and lost or won the depth test by chance).
 					v.Position = s.A * u + s.B * w0 + s.C * w1;
@@ -988,14 +1077,14 @@ static class RenderModelBuilder
 	}
 
 	// A decal's triangles grouped by the material of the opaque triangle nearest each one's centre.
-	static List<(int Surface, List<int> Indices)> SplitBySurface( List<int> indices, List<Halo3SkinnedVertex> vertices, List<SurfaceTriangle> surfaces )
+	static List<(int Surface, List<int> Indices)> SplitBySurface( List<int> indices, List<Halo3SkinnedVertex> vertices, List<(BBox Bounds, List<SurfaceTriangle> Triangles)> surfaces )
 	{
 		var groups = new Dictionary<int, List<int>>();
 		for ( var t = 0; t + 2 < indices.Count; t += 3 )
 		{
 			var p = (vertices[indices[t]].Position + vertices[indices[t + 1]].Position + vertices[indices[t + 2]].Position) / 3;
 			var nearest = Nearest( p, surfaces );
-			var material = nearest < 0 ? -1 : surfaces[nearest].Material;
+			var material = nearest is { } hit ? hit.Material : -1;
 			if ( !groups.TryGetValue( material, out var list ) )
 				groups[material] = list = new List<int>();
 			list.Add( indices[t] );

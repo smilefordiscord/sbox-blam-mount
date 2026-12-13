@@ -124,7 +124,7 @@ public static class ModelPermutations
 			if ( region.Permutations.Count == 0 )
 				continue;
 
-			var hideable = hlmt is not null && hlmt.Variants.Any( v => CanHide( v, region ) );
+			var hideable = hlmt is not null && (hlmt.Variants.Any( v => CanHide( v, region ) ) || CanHideByDamage( hlmt, region ));
 			if ( region.Permutations.Count < 2 && !hideable )
 				continue;
 
@@ -173,6 +173,40 @@ public static class ModelPermutations
 	static bool CanHide( ModelVariant variant, RenderModelRegion region ) =>
 		variant.Regions.FirstOrDefault( v => string.Equals( v.Name, region.Name, StringComparison.OrdinalIgnoreCase ) ) is { } listed
 		&& listed.Permutations.Any( p => Find( region, p.Name ) < 0 );
+
+	// Whether a damage instant response transitions this region to Destroyed (state >= 4), so it needs a "none" choice to hide.
+	static bool CanHideByDamage( ModelTag hlmt, RenderModelRegion region )
+	{
+		var cache = hlmt.Tag.Cache;
+		var data = cache.TagData;
+		var ml = TagData.TagLayouts.Model;
+		var dmgBlock = ml.Field( "new damage info" );
+		var dmgElem = data.Elements( hlmt.Tag.Address + (uint)dmgBlock.Offset, dmgBlock.Struct.Size ).FirstOrDefault();
+		if ( dmgElem == 0 )
+			return false;
+
+		var dl = dmgBlock.Struct;
+		var secBlock = dl.Field( "damage sections" );
+		var sl = secBlock.Struct;
+		var respBlock = sl.Field( "instant responses" );
+		var rl = respBlock.Struct;
+		var regOff = (uint)rl.Offset( "region" );
+		var stOff = (uint)rl.Offset( "new state" );
+
+		foreach ( var se in data.Elements( dmgElem + (uint)secBlock.Offset, sl.Size ) )
+		{
+			foreach ( var re in data.Elements( se + (uint)respBlock.Offset, rl.Size ) )
+			{
+				if ( data.I16( re + stOff ) < (int)DestructibleRegionDamageState.Destroyed )
+					continue;
+				var rName = cache.GetString( data.U32( re + regOff ) );
+				if ( string.Equals( rName, region.Name, StringComparison.OrdinalIgnoreCase ) )
+					return true;
+			}
+		}
+
+		return false;
+	}
 
 	// A permutation of the region by name, -1 for none (an empty name, or one the region doesn't have).
 	static int Find( RenderModelRegion region, string name )
