@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Blam.Vehicles;
 using HaloShared;
 using Point = System.Numerics.Vector3;
@@ -9,55 +10,75 @@ public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle ) : IVehi
 {
 	static readonly string[] Ignored = ["trigger", "projectile", "viewmodel", "player", "playercontroller"];
 
+	// Each shape's triangles in its body's space, built once from the engine's triangulation.
+	static readonly ConditionalWeakTable<PhysicsShape, VehicleTriangleMesh> Meshes = new();
+
+	const float CellSize = 64f;
+
 	public VehicleTraceHit Raycast( Point start, Point end )
 	{
 		var hit = Run( scene.Trace.Ray( start * WorldUnits.WorldScale, end * WorldUnits.WorldScale ) );
-		return hit.Hit && !hit.StartedSolid ? Convert( hit, hit.HitPosition, hit.Normal, hit.Fraction, WorldUnits.ToWorldUnits( hit.Distance ) ) : default;
+		return hit.Hit && !hit.StartedSolid ? Convert( hit.Body, hit.HitPosition, hit.Normal, hit.Fraction, WorldUnits.ToWorldUnits( hit.Distance ), hit.Surface ) : default;
 	}
 
-	// The engine has no closest-point query against meshes, so a sphere comes down onto the surface and the touch is refined to the true closest point on a face.
+	// Havok's sphere closest-point query: every mesh triangle within reach is its own candidate, a convex shape gives its one closest point, and the closest candidate whose normal z is above minimumNormalZ wins.
 	public VehicleTraceHit ClosestPoint( Point center, float radius, float minimumNormalZ )
 	{
 		var c = (Vector3)center * WorldUnits.WorldScale;
 		var r = WorldUnits.ToInches( radius );
-		var sweep = Run( scene.Trace.Sphere( r, c + Vector3.Up * r, c ) );
-		if ( !sweep.Hit || sweep.StartedSolid )
+		var found = false;
+		var best = default( (PhysicsBody Body, Vector3 Point, Vector3 Normal, float Distance) );
+		foreach ( var overlap in Filter( scene.Trace.Sphere( r, c, c ) ).RunAll() )
 		{
-			// Sunk below a surface: the ray straight down finds the face the wheel is in.
-			var down = Run( scene.Trace.Ray( c + Vector3.Up * r, c - Vector3.Up * r ) );
-			if ( !down.Hit || down.StartedSolid || down.Normal.z <= minimumNormalZ ) return default;
-			var depth = Vector3.Dot( c - down.HitPosition, down.Normal );
-			return Convert( down, c - down.Normal * depth, down.Normal, depth / r, WorldUnits.ToWorldUnits( depth ) );
+			if ( overlap.Shape is not { } shape || overlap.Body is not { } body || !body.IsValid() ) continue;
+			var transform = body.Transform;
+			var convex = !shape.IsMeshShape && !shape.IsHeightfieldShape;
+			var nearest = default( (Vector3 Point, Vector3 Normal, float Distance) );
+			var any = false;
+			Meshes.GetValue( shape, Build ).Query( (Point)transform.PointToLocal( c ), r / transform.UniformScale, hit =>
+			{
+				var point = transform.PointToWorld( (Vector3)hit.Point );
+				var normal = transform.NormalToWorld( (Vector3)hit.Normal ).Normal;
+				var distance = (c - point).Length;
+				// A convex shape touches once, at its closest point, which then passes the normal test or not; each mesh triangle is its own candidate.
+				if ( !convex && normal.z <= minimumNormalZ ) return;
+				if ( any && distance >= nearest.Distance ) return;
+				nearest = (point, normal, distance);
+				any = true;
+			} );
+			if ( !any || nearest.Normal.z <= minimumNormalZ || nearest.Distance > r || (found && nearest.Distance >= best.Distance) ) continue;
+			best = (body, nearest.Point, nearest.Normal, nearest.Distance);
+			found = true;
 		}
+		if ( !found ) return default;
 
-		// A face's closest point lies along its normal; when a ray that way misses the face the touch was on an edge or corner, which is its own closest point.
-		var normal = sweep.Normal;
-		var planeDistance = Vector3.Dot( c - sweep.HitPosition, normal );
-		var foot = c - normal * planeDistance;
-		var face = planeDistance > 0 ? Run( scene.Trace.Ray( c, foot - normal * 0.5f ) ) : default;
-		Vector3 closest;
-		if ( face.Hit && !face.StartedSolid && face.HitPosition.Distance( foot ) < 0.5f )
-			closest = foot;
-		else
-		{
-			closest = sweep.HitPosition;
-			var offset = c - closest;
-			if ( offset.Length > 0.001f ) normal = offset.Normal;
-		}
-		var distance = (c - closest).Length;
-		if ( distance > r || normal.z <= minimumNormalZ ) return default;
-		return Convert( sweep, closest, normal, distance / r, WorldUnits.ToWorldUnits( distance ) );
+		// The engine's triangles carry no surface, so a short ray onto the closest point reads it.
+		var probe = Run( scene.Trace.Ray( c, best.Point - best.Normal ) );
+		var surface = probe.Hit && probe.Body == best.Body ? probe.Surface : null;
+		return Convert( best.Body, best.Point, best.Normal, best.Distance / r, WorldUnits.ToWorldUnits( best.Distance ), surface );
 	}
 
-	SceneTraceResult Run( SceneTrace trace ) => trace.IgnoreGameObjectHierarchy( vehicle ).WithoutTags( Ignored ).Run();
-
-	static VehicleTraceHit Convert( in SceneTraceResult hit, Vector3 position, Vector3 normal, float fraction, float distance )
+	static VehicleTriangleMesh Build( PhysicsShape shape )
 	{
-		var body = hit.Collider?.Rigidbody ?? hit.GameObject?.GetComponentInParent<Rigidbody>();
+		shape.Triangulate( out var positions, out var indices );
+		var vertices = new Point[positions.Length];
+		for ( var i = 0; i < positions.Length; i++ ) vertices[i] = positions[i];
+		var triangles = new int[indices.Length];
+		for ( var i = 0; i < indices.Length; i++ ) triangles[i] = (int)indices[i];
+		return new VehicleTriangleMesh( vertices, triangles, CellSize );
+	}
+
+	SceneTrace Filter( SceneTrace trace ) => trace.IgnoreGameObjectHierarchy( vehicle ).WithoutTags( Ignored );
+
+	SceneTraceResult Run( SceneTrace trace ) => Filter( trace ).Run();
+
+	static VehicleTraceHit Convert( PhysicsBody physics, Vector3 position, Vector3 normal, float fraction, float distance, Surface surface )
+	{
+		var body = physics?.Component switch { Rigidbody rigidbody => rigidbody, Collider collider => collider.Rigidbody, _ => null } ?? physics?.GameObject?.GetComponentInParent<Rigidbody>();
 		var dynamic = body.IsValid() && body.MotionEnabled && body.PhysicsBody is { BodyType: PhysicsBodyType.Dynamic };
 		var velocity = body.IsValid() ? body.GetVelocityAtPoint( position ) : Vector3.Zero;
 		var moving = dynamic || velocity.LengthSquared > 0.01f;
 		return new VehicleTraceHit( true, fraction, distance, (Point)(position / WorldUnits.WorldScale), (Point)normal, (Point)(velocity / WorldUnits.WorldScale), moving,
-			dynamic ? body : null, hit.Surface?.ResourceName );
+			dynamic ? body : null, surface?.ResourceName );
 	}
 }

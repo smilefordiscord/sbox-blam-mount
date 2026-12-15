@@ -213,7 +213,7 @@ public sealed class VehicleTraceReplay
 {
 	public VehicleTraceReplay( HavokVehicleDefinition definition, VehicleTrace trace, float ground ) : this( definition, trace, new FlatGround( ground ) ) { }
 
-	public VehicleTraceReplay( HavokVehicleDefinition definition, VehicleTrace trace, FlatGround world )
+	public VehicleTraceReplay( HavokVehicleDefinition definition, VehicleTrace trace, IVehiclePhysicsWorld world )
 	{
 		Definition = definition;
 		Trace = trace;
@@ -222,7 +222,7 @@ public sealed class VehicleTraceReplay
 
 	public HavokVehicleDefinition Definition { get; }
 	public VehicleTrace Trace { get; }
-	public FlatGround World { get; }
+	public IVehiclePhysicsWorld World { get; }
 	public HavokVehicleSimulation Simulation { get; private set; }
 	public HavokVehicleBodyState Body;
 	public List<(int Row, VehicleTraceSample Sample)> Samples { get; } = [];
@@ -276,7 +276,7 @@ public sealed class VehicleTraceReplay
 			}
 			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
 			AfterTick?.Invoke( row );
-			if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
+			if ( HullContact && World is FlatGround flat ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, flat.Height + flat.ConvexRadius, Simulation.TickLength );
 			var internals = Snapshot();
 			HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
 			Samples.Add( (row, internals with { Body = Body }) );
@@ -287,7 +287,7 @@ public sealed class VehicleTraceReplay
 	void Step( HavokVehicleControls controls )
 	{
 		Simulation.Tick( ref Body, World, controls );
-		if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
+		if ( HullContact && World is FlatGround flat ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, flat.Height + flat.ConvexRadius, Simulation.TickLength );
 		HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
 	}
 
