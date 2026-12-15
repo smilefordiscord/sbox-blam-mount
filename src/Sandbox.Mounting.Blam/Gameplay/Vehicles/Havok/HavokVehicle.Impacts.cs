@@ -15,12 +15,15 @@ public sealed partial class HavokVehicle
 		public GameObject Other;
 		public PhysicsBody Body;
 		public bool Dynamic;
-		public float Impulse, Slip;
+		public float Impulse, Slip, Approach;
 		public Vector3 Point, Normal;
 		public string Material;
 	}
 
 	readonly Dictionary<GameObject, Contact> _contacts = new();
+
+	// The velocity the hull carried into the engine step, before the solver resolved its contacts.
+	Vector3 _stepVelocity;
 
 	// The loudest held contact's rolling or scraping loop, as every machine plays it.
 	[Sync( SyncFlags.FromHost )] int ImpactLoopKind { get; set; }
@@ -71,6 +74,9 @@ public sealed partial class HavokVehicle
 			contact.Normal = normal;
 		}
 		contact.Slip = MathF.Max( contact.Slip, slip );
+		// Havok's impact sees the speed before the hit: a contact made this step would otherwise only know the speed the solver left.
+		var before = _stepVelocity - (contact.Dynamic && contact.Body.IsValid() ? contact.Body.Velocity : Vector3.Zero);
+		contact.Approach = MathF.Max( contact.Approach, WorldUnits.ToWorldUnits( before.Length ) );
 		contact.Material ??= HaloMaterial( collision.Other.Surface );
 	}
 
@@ -93,7 +99,7 @@ public sealed partial class HavokVehicle
 				continue;
 			}
 			var otherVelocity = contact.Body.IsValid() && contact.Dynamic ? contact.Body.Velocity / WorldUnits.WorldScale : Vector3.Zero;
-			var speed = (bodySpeed - otherVelocity).Length;
+			var speed = MathF.Max( (bodySpeed - otherVelocity).Length, contact.Approach );
 			var result = contact.Tracker.Tick( contact.Impulse, speed, angular, contact.Slip );
 			if ( result.Scale > 0 ) PlayImpact( SweetenerKind( def ), contact.Material ?? "", contact.Point, contact.Normal, result.Scale );
 			if ( result.Loop != VehicleImpactLoop.None && result.LoopScale >= loudestScale )
@@ -110,6 +116,7 @@ public sealed partial class HavokVehicle
 			}
 			contact.Impulse = 0;
 			contact.Slip = 0;
+			contact.Approach = 0;
 		}
 
 		if ( dynamic is not null ) StruckByObject( def, dynamic );
@@ -134,7 +141,8 @@ public sealed partial class HavokVehicle
 	// A unit the hull runs into takes the impact Halo gives a keyframed body: the hull's whole approach, its own velocity counted as still.
 	void StrikeUnit( HavokVehicleDefinition def, Halo2Unit unit, Contact contact )
 	{
-		if ( !def.CausesCollisionDamage || Dead ) return;
+		// Halo 2 gates unit damage on its vehicle flag; Halo 3's flag of that name is set only on turrets, its hulls ram through their cddf.
+		if ( (IsHalo2 && !def.CausesCollisionDamage) || Dead ) return;
 		var impact = VehicleCollisionDamage.Impact( contact.Impulse, Point.Zero, (Point)(SimVelocity / WorldUnits.WorldScale), HitterDamage( def ), allies: false );
 		var amount = VehicleCollisionDamage.ImpactAmount( impact, def.PlayerCollisionDamage );
 		DamageUnit( unit, amount, contact.Point, Driver?.GameObject ?? GameObject );
