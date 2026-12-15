@@ -62,7 +62,7 @@ public sealed class HavokVehiclePhysics
 	readonly HavokVehicleDefinition definition;
 	readonly HavokVehicleRules rules;
 	readonly VehicleInertia inertia;
-	int lastGroundUpdate = int.MinValue;
+	int? lastGroundUpdate;
 
 	public HavokVehiclePhysics( HavokVehicleDefinition definition, HavokVehicleRules rules )
 	{
@@ -162,7 +162,7 @@ public sealed class HavokVehiclePhysics
 		AntiGravity( body, world, com, up, gameTick, ref force, ref torque );
 
 		var period = localDriver ? definition.MaximumUpdatePeriod : definition.MaximumRemoteUpdatePeriod;
-		var update = gameTick - lastGroundUpdate >= Math.Max( 1, (int)MathF.Round( period * HavokVehicleRules.TicksPerSecond ) );
+		var update = lastGroundUpdate is not { } last || gameTick - last >= Math.Max( 1, (int)MathF.Round( period * HavokVehicleRules.TicksPerSecond ) );
 		if ( update ) lastGroundUpdate = gameTick;
 
 		var onMoving = false;
@@ -175,7 +175,7 @@ public sealed class HavokVehiclePhysics
 			var point = FrictionPoints[i];
 			var d = point.Definition;
 			point.Grounded = point.Sliding = false;
-			point.Compression = point.NormalForce = point.LateralSpeed = 0f;
+			point.Compression = point.NormalForce = point.LateralSpeed = point.RollingSpeed = 0f;
 			point.Force = Vector3.Zero;
 			if ( i < 32 ) mask |= 1 << i;
 			if ( point.Destroyed ) continue;

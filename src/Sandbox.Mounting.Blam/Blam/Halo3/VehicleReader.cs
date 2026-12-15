@@ -252,21 +252,6 @@ public static class VehicleReader
 		return IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) };
 	}
 
-	static int FindRenderNode( IReadOnlyList<string> physicsNodes, RenderModelTag render, int physicsNode )
-	{
-		var name = physicsNode >= 0 && physicsNode < physicsNodes.Count ? physicsNodes[physicsNode] : null;
-		if ( !string.IsNullOrEmpty( name ) )
-		{
-			for ( var i = 0; i < render.Nodes.Count; i++ )
-			{
-				if ( string.Equals( render.Nodes[i].Name, name, StringComparison.OrdinalIgnoreCase ) )
-					return i;
-			}
-			return -1;
-		}
-		return physicsNode >= 0 && physicsNode < render.Nodes.Count ? physicsNode : -1;
-	}
-
 	static List<HavokChildTurretDefinition> ReadChildTurrets( ObjectModel.Variant variant, RenderModelTag parentRender )
 	{
 		if ( variant is null || variant.Objects.Count == 0 )

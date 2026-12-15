@@ -110,7 +110,9 @@ public sealed class Halo3VehicleTests
 		{
 			Assert.True( warthog.Jeep.HasEBrake );
 			Assert.Contains( warthog.ChildTurrets, t => t.VehicleTagPath.Contains( "chaingun", StringComparison.OrdinalIgnoreCase ) );
-			Assert.InRange( warthog.FrictionPoints.Sum( p => p.FractionOfTotalMass ), 0.99f, 1.01f );
+			// Raw weights (7, 7, 6, 6): Halo multiplies by the stored value.
+			Assert.Equal( new[] { 7f, 7f, 6f, 6f }, warthog.FrictionPoints.Select( p => p.FractionOfTotalMass ) );
+			Assert.All( warthog.FrictionPoints, p => Assert.True( p.DamageRegionIndex >= 0 ) );
 			Assert.InRange( warthog.MinimumSlopeK, 0.60f, 0.68f );
 			Assert.InRange( warthog.MaximumSlopeK, 0.72f, 0.80f );
 		}
@@ -127,11 +129,16 @@ public sealed class Halo3VehicleTests
 		{
 			Assert.True( MathF.Abs( chopper.CenterOfMass.Y ) < 0.05f, $"chopper COM should be symmetric in Y, got {chopper.CenterOfMass}" );
 			Assert.Equal( "antigrav_rotation", chopper.Chopper.RotationMarker );
+			Assert.True( chopper.Chopper.MinimumRadiusScale > 0f && chopper.Chopper.MinimumRadiusScale < 1f );
 		}
 		if ( ghost is not null )
 		{
 			Assert.Equal( AlienScoutSpecificKind.Ghost, ghost.Scout.SpecificKind );
-			Assert.True( ghost.Scout.MaximumForwardSpeed > 0f );
+			Assert.Equal( 5f, ghost.Scout.MaximumForwardSpeed );
+			// +0x48 is the engine sound's speed scale, not a speed cap.
+			Assert.Equal( 4f, ghost.Scout.EngineFunctionSpeedScale );
+			Assert.Equal( 1.5f, ghost.Scout.TurningScale );
+			Assert.All( ghost.AntiGravityPoints, p => Assert.Equal( 5, p.DamageStateErrors.Count ) );
 		}
 		if ( mauler is not null )
 		{
@@ -150,6 +157,7 @@ public sealed class Halo3VehicleTests
 			Assert.Equal( "thrust_l", hornet.Vtol.LeftLiftMarker );
 			Assert.Equal( "thrust_r", hornet.Vtol.RightLiftMarker );
 			Assert.True( hornet.Vtol.LeftLiftPosition.Y > 0.5f && hornet.Vtol.RightLiftPosition.Y < -0.5f );
+			Assert.True( hornet.Vtol.MaximumRotorSpeed >= hornet.Vtol.MinimumRotorSpeed );
 		}
 		if ( scorpion is not null )
 			Assert.Contains( scorpion.ChildTurrets, t => t.VehicleTagPath.Contains( "cannon", StringComparison.OrdinalIgnoreCase ) );
