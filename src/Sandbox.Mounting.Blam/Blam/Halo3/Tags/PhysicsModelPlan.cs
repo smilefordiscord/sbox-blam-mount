@@ -360,13 +360,13 @@ public sealed class PhysicsModelPlan
 	}
 
 	// The plan for a Halo 3 PhysicsModelTag and optional RenderModelTag.
-	public static PhysicsModelPlan For( PhysicsModelTag physics, RenderModelTag render = null )
+	public static PhysicsModelPlan For( PhysicsModelTag physics, RenderModelTag render = null, IReadOnlyDictionary<string, string> permutations = null )
 	{
 		if ( physics is null )
 			return null;
 
 		var reader = PhysicsTagReader.FromTag( physics.Tag.Data );
-		var bodies = ReadRigidBodies( physics, reader );
+		var bodies = ReadRigidBodies( physics, reader, permutations );
 		var constraints = ReadConstraints( reader );
 		return new PhysicsModelPlan( physics, physics.Nodes, bodies, constraints, physics.Phantoms, render );
 	}
@@ -378,10 +378,10 @@ public sealed class PhysicsModelPlan
 		new( null, physicsNodes, rigidBodies, constraints, [], null, renderNodeNames, renderNodeParents, renderPose );
 
 	// Decodes the rigid bodies from a Halo 3 phmo tag together with their shapes, inertia tensors, flags and default-permutation membership.
-	static List<PhysicsModelBodyData> ReadRigidBodies( PhysicsModelTag physics, PhysicsTagReader data )
+	static List<PhysicsModelBodyData> ReadRigidBodies( PhysicsModelTag physics, PhysicsTagReader data, IReadOnlyDictionary<string, string> permutations )
 	{
 		var rawBodies = data.Block( RigidBodiesBlockOffset, RigidBodySize );
-		var defaults = ReadDefaultBodies( data, physics.RigidBodies );
+		var defaults = ReadDefaultBodies( data, physics.RigidBodies, permutations );
 
 		// Map PhysicsModelTag.ReadBodyShapes() back to rigid body indices in order.
 		var shapesByBody = new IReadOnlyList<PhysicsSolidShape>[physics.RigidBodies.Count];
@@ -414,8 +414,8 @@ public sealed class PhysicsModelPlan
 		return result;
 	}
 
-	// Rigid body indices in each region's first permutation (plus any body not listed by any permutation), or null for all bodies.
-	public static HashSet<int> ReadDefaultBodies( PhysicsTagReader data, IReadOnlyList<PhysicsRigidBody> rigidBodies = null )
+	// Rigid body indices in each region's chosen permutation (the one permutations names for the region, else its first), plus any body no permutation lists; null for all bodies.
+	public static HashSet<int> ReadDefaultBodies( PhysicsTagReader data, IReadOnlyList<PhysicsRigidBody> rigidBodies = null, IReadOnlyDictionary<string, string> permutations = null )
 	{
 		var regions = data.Block( RegionsBlockOffset, RegionSize );
 		if ( regions.Count == 0 )
@@ -425,17 +425,20 @@ public sealed class PhysicsModelPlan
 		var listed = new HashSet<int>();
 		foreach ( var region in regions )
 		{
-			var first = true;
-			foreach ( var permutation in region.Block( 0x04, PermutationSize ) )
+			var choices = region.Block( 0x04, PermutationSize );
+			var wanted = permutations is not null && permutations.TryGetValue( region.StringId( 0 ), out var name ) ? name : null;
+			var chosen = 0;
+			for ( var i = 0; wanted is not null && i < choices.Count; i++ )
+				if ( string.Equals( choices[i].StringId( 0 ), wanted, StringComparison.OrdinalIgnoreCase ) ) chosen = i;
+			for ( var i = 0; i < choices.Count; i++ )
 			{
-				foreach ( var entry in permutation.Block( 0x04, 0x02 ) )
+				foreach ( var entry in choices[i].Block( 0x04, 0x02 ) )
 				{
 					int index = entry.I16( 0 );
 					listed.Add( index );
-					if ( first )
+					if ( i == chosen )
 						bodies.Add( index );
 				}
-				first = false;
 			}
 		}
 

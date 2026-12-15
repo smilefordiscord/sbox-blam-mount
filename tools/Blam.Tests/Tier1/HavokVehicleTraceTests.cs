@@ -20,7 +20,7 @@ public sealed class HavokVehicleTraceTests( ITestOutputHelper output )
 	{
 		var definition = VehicleFixtures.Halo3( vehicle );
 		var trace = VehicleTrace.Load( Path.Combine( VehicleFixtures.Directory, "traces", $"halo3_{vehicle}_{manoeuvre}.csv" ) );
-		var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[0, "pos_x"] ) ).Run( 0, trace.Count, 150 );
+		var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[0, "pos_x"] ) ).FitGroundQuerySlot( 0, trace.Count, 150 );
 		var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
 		output.WriteLine( VehicleTraceReplay.Table( $"{vehicle} {manoeuvre}", stats ) );
 		float Max( string signal ) => stats.First( s => s.Signal == signal ).Max;

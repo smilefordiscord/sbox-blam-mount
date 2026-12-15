@@ -47,6 +47,9 @@ public sealed record HavokVehicleRules
 	// Halo 2 is assumed to turn the driver's aim at the unit's aiming limits; Halo 3's unit aim takes the driver's look on the same tick (telemetry).
 	public bool LimitsDriverAim { get; init; }
 
+	// Halo 3 queries the ground through the vehicle's phantom of 8-sphere multispheres, and a hit lands in the slot of its sphere index whichever multisphere it came from: points past the first 8 never ground, but on a query tick their sphere stands in for point i mod 8 when closer. Between queries each point keeps its cached plane, grounded even when it has lifted off.
+	public bool GroundPhantom { get; init; }
+
 	// Halo 3 boosting forces the stick to full forward.
 	public bool BoostForcesThrottle { get; init; }
 
@@ -76,6 +79,7 @@ public sealed record HavokVehicleRules
 		EngineShiftFade = true,
 		FighterLiftIsForce = false,
 		BoostForcesThrottle = true,
+		GroundPhantom = true,
 	};
 
 	// BodyDamping is assumed on until Halo 2 telemetry settles it; flip it here.

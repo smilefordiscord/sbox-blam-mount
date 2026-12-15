@@ -142,10 +142,14 @@ public sealed class VehicleTraceReplay
 	public HavokVehicleBodyState Body;
 	public List<(int Row, VehicleTraceSample Sample)> Samples { get; } = [];
 
+	// The object's ground-query stagger slot in MCC's scheduler; recordings do not carry it, so FitGroundQuerySlot finds it.
+	public int? GroundQuerySlot { get; set; }
+
 	// Starts from the recorded state of row start after settle quiet ticks with the driver in, then replays rows start+1 .. start+count.
 	public VehicleTraceReplay Run( int start, int count, int settle )
 	{
 		Simulation = new HavokVehicleSimulation( Definition );
+		Simulation.Physics.GroundQuerySlot = GroundQuerySlot;
 		Body = Trace.Body( start );
 		var quiet = new HavokVehicleControls { HasDriver = true, LocalDriver = true, DesiredFacing = Body.Forward with { Z = 0f } };
 		for ( var i = 0; i < settle; i++ )
@@ -163,6 +167,29 @@ public sealed class VehicleTraceReplay
 			Samples.Add( (row, internals with { Body = Body }) );
 		}
 		return this;
+	}
+
+	// Vehicles that re-query the ground every few ticks (the Scorpion, every 4) depend on which ticks MCC queried; picks the stagger slot whose replay follows the recorded compressions best.
+	public VehicleTraceReplay FitGroundQuerySlot( int start, int count, int settle )
+	{
+		var ticks = (int)MathF.Round( Definition.MaximumUpdatePeriod * HavokVehicleRules.For( Definition.Game ).TicksPerSecond );
+		if ( ticks <= 1 || Definition.FrictionPoints.Count == 0 ) return Run( start, count, settle );
+		var best = (Slot: 0, Error: double.MaxValue);
+		for ( var slot = 0; slot < ticks; slot++ )
+		{
+			GroundQuerySlot = slot;
+			Run( start, count, settle );
+			var error = 0.0;
+			foreach ( var (row, sample) in Samples )
+			{
+				if ( !Trace.Fresh( row ) ) continue;
+				for ( var i = 0; i < sample.Compression.Length; i++ )
+					if ( Trace[row, $"fp{i}_compression"] is var c && !float.IsNaN( c ) ) error += MathF.Abs( sample.Compression[i] - c );
+			}
+			if ( error < best.Error ) best = (slot, error);
+		}
+		GroundQuerySlot = best.Slot;
+		return Run( start, count, settle );
 	}
 
 	VehicleTraceSample Snapshot()

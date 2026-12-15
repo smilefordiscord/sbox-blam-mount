@@ -37,7 +37,7 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 				if ( only is { Length: > 0 } && !only.Contains( vehicle ) && !only.Contains( $"{vehicle}/{manoeuvre}" ) ) continue;
 				var trace = VehicleTrace.Load( file );
 				var (start, settle) = StartOf( manoeuvre );
-				var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) ).Run( start, trace.Count, settle );
+				var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) ).FitGroundQuerySlot( start, trace.Count, settle );
 				var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
 				File.WriteAllText( Path.Combine( Output, $"{vehicle}_{manoeuvre}.csv" ), replay.Dump() );
 				VehicleTraceStats Get( string name ) => stats.FirstOrDefault( s => s.Signal == name ) ?? new( name, "", 0f, 0f, 0f, -1, 0 );
