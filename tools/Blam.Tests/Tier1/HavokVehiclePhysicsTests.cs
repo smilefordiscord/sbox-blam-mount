@@ -9,9 +9,9 @@ namespace Blam.Tests.Tier1;
 public sealed class HavokVehiclePhysicsTests
 {
 	const float G = HavokVehicleRules.Gravity;
-	static readonly HavokVehicleControls Idle = VehicleScriptRunner.Driver;
-	static readonly HavokVehicleControls Gas = Idle with { Throttle = Vector2.UnitX };
-	static readonly HavokVehicleControls Reverse = Idle with { Throttle = -Vector2.UnitX };
+	internal static readonly HavokVehicleControls Idle = VehicleScriptRunner.Driver;
+	internal static readonly HavokVehicleControls Gas = Idle with { Throttle = Vector2.UnitX };
+	internal static readonly HavokVehicleControls Reverse = Idle with { Throttle = -Vector2.UnitX };
 
 	static TorqueCurveDefinition Curve( float min, float max, float peak, float exponent, float atMax, float at2x ) => new( min, max, peak, exponent, atMax, at2x );
 
@@ -28,7 +28,7 @@ public sealed class HavokVehiclePhysicsTests
 		HavokFrictionPointFlags.Powered | HavokFrictionPointFlags.CanBeDestroyed | (front ? HavokFrictionPointFlags.FrontTurning : HavokFrictionPointFlags.AttachedToEBrake),
 		front ? 7f : 6f, 0.25f, 0.1f, HavokFrictionPointKind.Forward, front ? 7f : 1.1f, front ? 0f : 0.0075f, front ? 0f : 1f, front ? 0f : 3f );
 
-	static HavokVehicleDefinition Warthog( string game = "halo3", float comX = 0.1418558f ) => new()
+	internal static HavokVehicleDefinition Warthog( string game = "halo3", float comX = 0.1418558f ) => new()
 	{
 		Game = game,
 		Kind = HavokVehicleKind.HumanJeep,
@@ -53,7 +53,7 @@ public sealed class HavokVehiclePhysicsTests
 	static HavokAntiGravityPointDefinition Pad( float x, float y, float strength, float height, float damp, float radius ) =>
 		new( "", new Vector3( x, y, 0.1f ), Quaternion.Identity, strength, 0f, height, damp, 0.4f, 0.2f, radius );
 
-	static HavokVehicleDefinition Ghost() => new()
+	internal static HavokVehicleDefinition Ghost() => new()
 	{
 		Game = "halo3",
 		Kind = HavokVehicleKind.AlienScout,
@@ -84,14 +84,14 @@ public sealed class HavokVehiclePhysicsTests
 		return (total * rear / (front + rear), total * front / (front + rear));
 	}
 
-	static VehicleScriptRunner Parked( HavokVehicleDefinition d, IVehiclePhysicsWorld world = null )
+	internal static VehicleScriptRunner Parked( HavokVehicleDefinition d, IVehiclePhysicsWorld world = null )
 	{
 		var (front, rear) = RestCompression( d );
 		var height = 0.25f - (front + rear) / 2f - 0.19f;
 		return new VehicleScriptRunner( d, world ?? VehicleTestWorld.Flat, new HavokVehicleBodyState { Position = new Vector3( 0f, 0f, height ) } );
 	}
 
-	static VehicleScriptRunner Hovering( HavokVehicleDefinition d, IVehiclePhysicsWorld world = null ) =>
+	internal static VehicleScriptRunner Hovering( HavokVehicleDefinition d, IVehiclePhysicsWorld world = null ) =>
 		new( d, world ?? VehicleTestWorld.Flat, new HavokVehicleBodyState { Position = new Vector3( 0f, 0f, 0.25f ) } );
 
 	[Fact]
@@ -320,14 +320,13 @@ public sealed class HavokVehiclePhysicsTests
 	[Fact]
 	public void RigidlyLinkedPartsMergeIntoOneBody()
 	{
-		var chassis = new VehicleMassPart( 0, true, 100f, new Vector3( 0f, 0f, 0f ), new Vector3( 10f ), Quaternion.Identity, 0f, 0.5f, 0.8f, 0.1f );
-		var bumper = new VehicleMassPart( 1, true, 20f, new Vector3( 1.2f, 0f, 0f ), new Vector3( 1f ), Quaternion.Identity, 0f, 0f, 1f, 0f );
-		var loose = new VehicleMassPart( 2, true, 30f, new Vector3( -1f, 0f, 0f ), new Vector3( 1f ), Quaternion.Identity, 0f, 0f, 1f, 0f );
+		var chassis = new VehicleMassPart( 0, true, 100f, new Vector3( 0f, 0f, 0f ), new Vector3( 10f ), Quaternion.Identity, 0f, 0.5f );
+		var bumper = new VehicleMassPart( 1, true, 20f, new Vector3( 1.2f, 0f, 0f ), new Vector3( 1f ), Quaternion.Identity, 0f, 0f );
+		var loose = new VehicleMassPart( 2, true, 30f, new Vector3( -1f, 0f, 0f ), new Vector3( 1f ), Quaternion.Identity, 0f, 0f );
 		var merged = VehicleMassProperties.Merge( [chassis, bumper, loose], [(0, 1)] ).Value;
 		Assert.Equal( 120f, merged.Mass, 4 );
 		Assert.Equal( 0.2f, merged.Center.X, 4 );
 		Assert.Equal( new[] { 0, 1 }, merged.Parts );
 		Assert.Equal( 0.5f, merged.AngularDamping );
-		Assert.Equal( 0.8f, merged.Friction );
 	}
 }

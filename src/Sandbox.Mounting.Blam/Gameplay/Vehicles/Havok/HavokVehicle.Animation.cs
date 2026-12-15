@@ -111,14 +111,9 @@ public sealed partial class HavokVehicle
 		AimPitch = Math.Clamp( AimPitch + step.y, -MathF.PI / 2, MathF.PI / 2 );
 	}
 
-	float WheelCompression( int index )
-	{
-		if ( Networking.IsHost && _sim is not null ) return _sim.Current.WheelCompressionFraction[index];
-		return index < 16 ? ((Suspension >> (4 * index)) & 15) / 15f : 0;
-	}
-
 	void UpdateAnimation()
 	{
+		UpdateDrawn();
 		UpdateAim( Time.Delta );
 		var yaw = Rotation.FromYaw( AimYaw.RadianToDegree() );
 		var pitch = Rotation.FromPitch( -AimPitch.RadianToDegree() );

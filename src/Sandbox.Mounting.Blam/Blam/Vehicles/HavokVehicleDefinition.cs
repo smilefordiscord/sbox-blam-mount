@@ -8,6 +8,58 @@ using Quaternion = System.Numerics.Quaternion;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 
+public enum HavokHullShapeKind
+{
+	Sphere,
+	Capsule,
+	Hull,
+}
+
+// One solid shape of the vehicle's Havok body in model space (world units), with its own contact friction, restitution and global material.
+public sealed record HavokHullShape( HavokHullShapeKind Kind, Vector3 Center, float Radius, Vector3 Bottom, Vector3 Top, IReadOnlyList<Vector3> Points,
+	float Friction, float Restitution, string Material )
+{
+	public static HavokHullShape Sphere( Vector3 center, float radius, float friction, float restitution, string material ) =>
+		new( HavokHullShapeKind.Sphere, center, radius, default, default, [], friction, restitution, material );
+
+	public static HavokHullShape Capsule( Vector3 bottom, Vector3 top, float radius, float friction, float restitution, string material ) =>
+		new( HavokHullShapeKind.Capsule, (bottom + top) * 0.5f, radius, bottom, top, [], friction, restitution, material );
+
+	// A box grown by Havok's convex shell, as its eight corners.
+	public static HavokHullShape Box( Vector3 center, Quaternion rotation, Vector3 halfExtents, float shell, float friction, float restitution, string material )
+	{
+		var half = halfExtents + new Vector3( MathF.Max( shell, 0f ) );
+		var corners = new Vector3[8];
+		for ( var i = 0; i < 8; i++ )
+			corners[i] = center + Vector3.Transform( new Vector3( (i & 1) != 0 ? half.X : -half.X, (i & 2) != 0 ? half.Y : -half.Y, (i & 4) != 0 ? half.Z : -half.Z ), rotation );
+		return new HavokHullShape( HavokHullShapeKind.Hull, center, 0f, default, default, corners, friction, restitution, material );
+	}
+
+	// A convex hull with Havok's shell approximated by pushing each point out from the centroid.
+	public static HavokHullShape ConvexHull( IReadOnlyList<Vector3> points, float shell, float friction, float restitution, string material )
+	{
+		var centroid = Vector3.Zero;
+		foreach ( var point in points ) centroid += point;
+		centroid /= Math.Max( points.Count, 1 );
+		var grown = new Vector3[points.Count];
+		for ( var i = 0; i < grown.Length; i++ )
+		{
+			var outward = points[i] - centroid;
+			grown[i] = shell > 0f && outward.LengthSquared() > 1e-12f ? points[i] + Vector3.Normalize( outward ) * shell : points[i];
+		}
+		return new HavokHullShape( HavokHullShapeKind.Hull, centroid, 0f, default, default, grown, friction, restitution, material );
+	}
+
+	// The shape moved from a body's space into the model by the body's bind pose.
+	public HavokHullShape Placed( Vector3 position, Quaternion rotation )
+	{
+		Vector3 Move( Vector3 p ) => position + Vector3.Transform( p, rotation );
+		var points = new Vector3[Points.Count];
+		for ( var i = 0; i < points.Length; i++ ) points[i] = Move( Points[i] );
+		return this with { Center = Move( Center ), Bottom = Move( Bottom ), Top = Move( Top ), Points = points };
+	}
+}
+
 // Which Havok vehicle controller runs this vehicle (shared across Halo 2 and Halo 3).
 public enum HavokVehicleKind
 {
@@ -372,9 +424,8 @@ public sealed class HavokVehicleDefinition
 	public Quaternion InertiaRotation { get; init; } = Quaternion.Identity;
 	public float LinearDamping { get; init; }
 	public float AngularDamping { get; init; }
-	// Surface response of the hull's shapes (the chassis body's first shape).
-	public float HullFriction { get; init; } = 1f;
-	public float HullRestitution { get; init; }
+	// The chassis body's solid shapes, the hull Havok collides; wheels and pads are queries, not shapes.
+	public IReadOnlyList<HavokHullShape> HullShapes { get; init; } = Array.Empty<HavokHullShape>();
 	public float BoundingRadius { get; init; } = 2f;
 	public float AccelerationScale { get; init; } = 1f;
 

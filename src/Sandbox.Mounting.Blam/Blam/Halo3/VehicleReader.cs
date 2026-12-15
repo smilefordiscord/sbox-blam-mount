@@ -38,7 +38,7 @@ public static class VehicleReader
 			resolvedVariant = activeVariant.Name ?? "";
 
 		var markers = ReadMarkers( render, activeVariant );
-		var body = ReadRigidBody( hlmt, render );
+		var (body, hull) = ReadRigidBody( hlmt, render );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
 
 		var unitFlags = MapUnitFlags( data.U32( 0xF8 ) );
@@ -94,8 +94,7 @@ public static class VehicleReader
 			InertiaRotation = body.Axes,
 			LinearDamping = body.LinearDamping,
 			AngularDamping = body.AngularDamping,
-			HullFriction = body.Friction,
-			HullRestitution = body.Restitution,
+			HullShapes = hull,
 			BoundingRadius = obj.BoundingRadius > 0f ? obj.BoundingRadius : 2f,
 			AccelerationScale = accelScale > 0f ? accelScale : 1f,
 			GroundFriction = data.F32( 0x33C ),
@@ -230,27 +229,43 @@ public static class VehicleReader
 		return primary;
 	}
 
-	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), in model space.
-	static VehicleMass ReadRigidBody( ObjectModel hlmt, RenderModelTag render )
+	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), and those bodies' solid shapes, in model space.
+	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull) ReadRigidBody( ObjectModel hlmt, RenderModelTag render )
 	{
-		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, 1f, 0f, [] );
+		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, [] );
 		if ( hlmt?.PhysicsModel is not { Address: not 0 } phmoTag || PhysicsModelTag.For( phmoTag ) is not { } phmo )
-			return fallback;
+			return (fallback, []);
 		var plan = PhysicsModelPlan.For( phmo, render );
 		var parts = new List<VehicleMassPart>();
 		for ( var i = 0; i < plan.Bodies.Count; i++ )
 		{
 			var b = plan.Bodies[i];
-			var shape = b.Shapes.Count > 0 ? b.Shapes[0] : null;
 			parts.Add( new VehicleMassPart( i, b.Motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed), b.Mass,
 				b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, SafeNormalize( b.BindRotation * b.InertiaRotation ),
-				b.LinearDamping, b.AngularDamping, shape?.Friction ?? 1f, shape?.Restitution ?? 0f ) );
+				b.LinearDamping, b.AngularDamping ) );
 		}
 		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
 		if ( VehicleMassProperties.Merge( parts, links ) is not { } merged )
-			return fallback with { Mass = phmo.Mass > 0f ? phmo.Mass : 1000f };
-		return IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) };
+			return (fallback with { Mass = phmo.Mass > 0f ? phmo.Mass : 1000f }, []);
+
+		var hull = new List<HavokHullShape>();
+		foreach ( var index in merged.Parts )
+		{
+			var b = plan.Bodies[index];
+			foreach ( var shape in b.Shapes )
+				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( b.BindPosition, SafeNormalize( b.BindRotation ) ) );
+		}
+		return (IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) }, hull);
 	}
+
+	static HavokHullShape HullShape( PhysicsSolidShape s ) => s.Kind switch
+	{
+		PhysicsPhantomShapeKind.Sphere => HavokHullShape.Sphere( s.Center, s.Radius, s.Friction, s.Restitution, s.Material ),
+		PhysicsPhantomShapeKind.Pill => HavokHullShape.Capsule( s.Bottom, s.Top, s.Radius, s.Friction, s.Restitution, s.Material ),
+		PhysicsPhantomShapeKind.Box => HavokHullShape.Box( s.Center, SafeNormalize( s.Rotation ), s.HalfExtents, s.Radius, s.Friction, s.Restitution, s.Material ),
+		PhysicsPhantomShapeKind.Hull when s.Points.Count >= 4 => HavokHullShape.ConvexHull( s.Points, s.Radius, s.Friction, s.Restitution, s.Material ),
+		_ => null,
+	};
 
 	static List<HavokChildTurretDefinition> ReadChildTurrets( ObjectModel.Variant variant, RenderModelTag parentRender )
 	{

@@ -6,8 +6,9 @@ using Quaternion = System.Numerics.Quaternion;
 using Vector3 = System.Numerics.Vector3;
 
 // A ray hit (Fraction along the segment) or a closest-point hit (Distance from the query centre to the surface). Velocity is the hit body's at the point.
+// Moving marks a body that moves (Halo's early mover); Body is a dynamic body to push back on; Material names the hit surface.
 public readonly record struct VehicleTraceHit( bool Hit, float Fraction, float Distance, Vector3 Position, Vector3 Normal,
-	Vector3 ContactVelocity, bool IsDynamicBody );
+	Vector3 ContactVelocity, bool Moving, object Body = null, string Material = null );
 
 // The world as the vehicle code sees it, in world units. The vehicle itself must be excluded.
 public interface IVehiclePhysicsWorld
@@ -34,16 +35,9 @@ public struct HavokVehicleBodyState
 
 	public Vector3 CenterOfMass( HavokVehicleDefinition definition ) => Position + Vector3.Transform( definition.CenterOfMass, Rotation );
 
-	// What Havok does between vehicle ticks for a body with no contacts: phmo damping (when the rules say so), then position and rotation about the centre of mass.
-	public static void Integrate( ref HavokVehicleBodyState body, HavokVehicleDefinition definition, float dt )
+	// Moves the body for dt at its current velocities, rotating about the centre of mass; damping and gravity are part of the vehicle tick.
+	public static void Advance( ref HavokVehicleBodyState body, HavokVehicleDefinition definition, float dt )
 	{
-		var rules = HavokVehicleRules.For( definition.Game );
-		if ( rules.BodyDamping )
-		{
-			body.LinearVelocity *= MathF.Max( 0f, 1f - dt * definition.LinearDamping );
-			body.AngularVelocity *= MathF.Max( 0f, 1f - dt * definition.AngularDamping );
-		}
-
 		var center = body.CenterOfMass( definition ) + body.LinearVelocity * dt;
 		var angle = body.AngularVelocity.Length() * dt;
 		if ( angle > 1e-9f )

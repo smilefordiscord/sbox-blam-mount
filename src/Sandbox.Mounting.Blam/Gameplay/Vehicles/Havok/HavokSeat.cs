@@ -108,8 +108,8 @@ public sealed class HavokSeat : BaseChair
 	internal void PlaceExits( PlayerController rider )
 	{
 		var vehicle = Vehicle?.ParentVehicle ?? Vehicle;
-		if ( !vehicle.IsValid() || vehicle.GetComponent<ModelCollider>()?.Model is not { } model ) return;
-		var bounds = model.Physics is { Parts.Count: > 0 } ? model.PhysicsBounds : model.Bounds;
+		if ( !vehicle.IsValid() ) return;
+		var bounds = vehicle.HullBounds;
 		var root = vehicle.WorldTransform;
 		var seat = root.PointToLocal( WorldPosition );
 		var near = seat.y >= 0 ? bounds.Maxs.y + 24 : bounds.Mins.y - 24;
