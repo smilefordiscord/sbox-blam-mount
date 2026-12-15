@@ -4,7 +4,7 @@ using Point = System.Numerics.Vector3;
 
 namespace HaloWeapons;
 
-// The rigid body as Havok: the engine integrates it and resolves the hull, Halo's 30 Hz vehicle ticks change its velocity (HavokVehicleStepper).
+// The rigid body as Havok: the engine integrates it and resolves the hull, Halo's ticks change its velocity and steer the engine's rotation step onto Havok's (HavokVehicleStepper).
 public sealed partial class HavokVehicle : Component.ICollisionListener
 {
 	const int StillTicksToPark = 15;
@@ -149,7 +149,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		// Stillness is judged on what the solver left, before a tick adds its gravity: a hull resting on the ground gains g * dt each tick.
 		var settled = (_body.Velocity, _body.AngularVelocity);
 		ApplyInertia();
-		_stepper.Step( BodyState(), Time.NowDouble, Time.Delta, _world, _readControls );
+		_stepper.Step( BodyState(), Time.NowDouble, Time.Delta, _world, _readControls, EngineRotation.Substeps( Time.Delta, Scene.PhysicsWorld?.SubSteps ?? 1 ) );
 		ApplyStep();
 		SimVelocity = _body.Velocity;
 		PublishDrawn( Time.NowDouble + Time.Delta );
@@ -162,11 +162,13 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 	void ApplyStep()
 	{
 		var linear = (Vector3)_stepper.LinearChange * WorldUnits.WorldScale;
-		Vector3 angular = _stepper.AngularChange;
-		if ( !linear.IsNearlyZero( 1e-6f ) || !angular.IsNearlyZero( 1e-8f ) )
+		Vector3 angular = _stepper.AngularVelocity;
+		if ( !linear.IsNearlyZero( 1e-6f ) || !(angular - _body.AngularVelocity).IsNearlyZero( 1e-8f ) )
 		{
+			// Setting a velocity doesn't wake a body the engine put to sleep, so a driven vehicle could stay frozen.
+			if ( _body.Sleeping ) _body.Sleeping = false;
 			_body.Velocity += linear;
-			_body.AngularVelocity += angular;
+			_body.AngularVelocity = angular;
 		}
 		foreach ( var reaction in _stepper.Reactions )
 		{

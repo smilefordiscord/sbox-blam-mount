@@ -242,6 +242,39 @@ public sealed class VehicleTraceReplay
 	// Starts from the recorded state of row start after settle quiet ticks with the driver in, then replays rows start+1 .. start+count.
 	public VehicleTraceReplay Run( int start, int count, int settle )
 	{
+		Prepare( start, settle );
+		var end = Math.Min( Trace.Count - 1, start + count );
+		for ( var row = start + 1; row <= end; row++ )
+		{
+			// A recorded Halo 2 flip (type 2 from the left) starts before the row's tick; vehtel's flip call costs the game ticks the row's tick_gap counts.
+			if ( Trace.IsHalo2 && Trace.Has( "flip_type" ) && Trace[row, "flip_type"] > 0f && Trace[row - 1, "flip_type"] == 0f )
+			{
+				Simulation.StartFlip( Trace[row, "flip_type"] == 2f );
+				for ( var gap = Trace.Has( "tick_gap" ) && !float.IsNaN( Trace[row, "tick_gap"] ) ? (int)Trace[row, "tick_gap"] : 1; gap > 1; gap-- )
+					Step( Trace.Controls( row ) );
+			}
+			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
+			AfterTick?.Invoke( row );
+			if ( HullContact && World is FlatGround flat ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, flat.Height + flat.ConvexRadius, Simulation.TickLength );
+			var internals = Snapshot();
+			HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
+			Samples.Add( (row, internals with { Body = Body }) );
+		}
+		return this;
+	}
+
+	// The same rows through the host's fixed step at stepRate (HavokVehicleStepper and the engine's integrator), with no hull contact.
+	public VehicleHostRunner RunHost( int start, int count, int settle, double stepRate )
+	{
+		Prepare( start, settle );
+		var end = Math.Min( Trace.Count - 1, start + count );
+		var script = Enumerable.Range( start + 1, end - start ).Select( Trace.Controls ).ToList();
+		return new VehicleHostRunner( Simulation, World, Body, stepRate, script ).RunScript();
+	}
+
+	// The simulation and body as row start leaves them, after settle quiet ticks with the driver in.
+	void Prepare( int start, int settle )
+	{
 		Simulation = new HavokVehicleSimulation( Definition );
 		Simulation.Physics.GroundQuerySlot = GroundQuerySlot;
 		Body = Trace.Body( start );
@@ -261,27 +294,9 @@ public sealed class VehicleTraceReplay
 		if ( Trace.Has( "vtol_target_altitude" ) && !float.IsNaN( Trace[start, "vtol_target_altitude"] ) )
 			Simulation.VtolAltitudeTarget = Trace[start, "vtol_target_altitude"];
 		Samples.Clear();
-		var end = Math.Min( Trace.Count - 1, start + count );
 		// The anti-gravity noise follows the game tick: the vehicle update of a row runs on the tick count the row recorded before the step.
-		if ( Trace.Has( "game_tick" ) && start + 1 <= end && !float.IsNaN( Trace[start + 1, "game_tick"] ) )
+		if ( Trace.Has( "game_tick" ) && start + 1 < Trace.Count && !float.IsNaN( Trace[start + 1, "game_tick"] ) )
 			Simulation.GameTick = (int)double.Parse( Trace.Text( start + 1, "game_tick" ), CultureInfo.InvariantCulture ) - 1 + GameTickOffset;
-		for ( var row = start + 1; row <= end; row++ )
-		{
-			// A recorded Halo 2 flip (type 2 from the left) starts before the row's tick; vehtel's flip call costs the game ticks the row's tick_gap counts.
-			if ( Trace.IsHalo2 && Trace.Has( "flip_type" ) && Trace[row, "flip_type"] > 0f && Trace[row - 1, "flip_type"] == 0f )
-			{
-				Simulation.StartFlip( Trace[row, "flip_type"] == 2f );
-				for ( var gap = Trace.Has( "tick_gap" ) && !float.IsNaN( Trace[row, "tick_gap"] ) ? (int)Trace[row, "tick_gap"] : 1; gap > 1; gap-- )
-					Step( Trace.Controls( row ) );
-			}
-			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
-			AfterTick?.Invoke( row );
-			if ( HullContact && World is FlatGround flat ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, flat.Height + flat.ConvexRadius, Simulation.TickLength );
-			var internals = Snapshot();
-			HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
-			Samples.Add( (row, internals with { Body = Body }) );
-		}
-		return this;
 	}
 
 	void Step( HavokVehicleControls controls )

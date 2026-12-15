@@ -7,22 +7,28 @@ namespace Blam.Tests.Support;
 // The s&box host as the mount runs it: a rigid body stepped at a fixed rate with no gravity or damping of its own, Halo's ticks applied through HavokVehicleStepper.
 public sealed class VehicleHostRunner
 {
-	// Sandbox's physics substeps per fixed step.
-	public const int SubSteps = 4;
+	// Sandbox's physics world SubSteps (its Physics.config).
+	public const int WorldSubSteps = 4;
 
 	readonly HavokVehicleDefinition definition;
 	readonly IReadOnlyList<HavokVehicleControls> script;
 	int ticks;
 
 	public VehicleHostRunner( HavokVehicleDefinition definition, IVehiclePhysicsWorld world, HavokVehicleBodyState body, double stepRate, IReadOnlyList<HavokVehicleControls> script )
+		: this( new HavokVehicleSimulation( definition ), world, body, stepRate, script ) { }
+
+	public VehicleHostRunner( HavokVehicleSimulation simulation, IVehiclePhysicsWorld world, HavokVehicleBodyState body, double stepRate, IReadOnlyList<HavokVehicleControls> script )
 	{
-		this.definition = definition;
+		definition = simulation.Definition;
 		this.script = script;
 		World = world;
 		Body = body;
 		StepLength = 1.0 / stepRate;
-		Stepper = new HavokVehicleStepper( new HavokVehicleSimulation( definition ) );
+		Stepper = new HavokVehicleStepper( simulation );
+		inertia = new VehicleInertia( definition.InertiaDiagonal, definition.InertiaRotation );
 	}
+
+	readonly VehicleInertia inertia;
 
 	public HavokVehicleStepper Stepper { get; }
 	public HavokVehicleSimulation Simulation => Stepper.Simulation;
@@ -44,31 +50,24 @@ public sealed class VehicleHostRunner
 	public void Step( double? length = null )
 	{
 		var h = length ?? StepLength;
-		Stepper.Step( Body, Time, h, World, NextControls );
+		var substeps = EngineRotation.Substeps( h, WorldSubSteps );
+		Stepper.Step( Body, Time, h, World, NextControls, substeps );
 		TickBodies.AddRange( Stepper.TickBodies );
 		AppliedReactions.AddRange( Stepper.Reactions );
 		Body.LinearVelocity += Stepper.LinearChange;
-		Body.AngularVelocity += Stepper.AngularChange;
-		Integrate( ref Body, definition, (float)h );
+		Body.AngularVelocity = Stepper.AngularVelocity;
+		Integrate( ref Body, definition, inertia, (float)h, substeps );
 		Time += h;
 	}
 
 	HavokVehicleControls NextControls() => script[Math.Min( ticks++, script.Count - 1 )];
 
-	// Semi-implicit Euler as the engine's solver runs a body with no forces: the centre of mass moves at its velocity, the rotation takes one normalized quaternion step per substep.
-	static void Integrate( ref HavokVehicleBodyState body, HavokVehicleDefinition definition, float h )
+	// The engine's step of a body with no forces: the centre of mass moves at its velocity, the rotation as EngineRotation measured it (gyroscopic term included).
+	static void Integrate( ref HavokVehicleBodyState body, HavokVehicleDefinition definition, in VehicleInertia inertia, float h, int substeps )
 	{
 		var center = body.CenterOfMass( definition ) + body.LinearVelocity * h;
-		var sub = h / SubSteps;
-		var q = body.Rotation;
-		var w = new Quaternion( body.AngularVelocity, 0f );
-		for ( var i = 0; i < SubSteps; i++ )
-		{
-			var dq = w * q;
-			q = Quaternion.Normalize( new Quaternion( q.X + 0.5f * sub * dq.X, q.Y + 0.5f * sub * dq.Y, q.Z + 0.5f * sub * dq.Z, q.W + 0.5f * sub * dq.W ) );
-		}
-		body.Rotation = q;
-		body.Position = center - Vector3.Transform( definition.CenterOfMass, q );
+		EngineRotation.Step( ref body.Rotation, ref body.AngularVelocity, inertia, h, substeps );
+		body.Position = center - Vector3.Transform( definition.CenterOfMass, body.Rotation );
 	}
 
 	public static List<HavokVehicleControls> Script( params (HavokVehicleControls Controls, int Ticks)[] parts )
