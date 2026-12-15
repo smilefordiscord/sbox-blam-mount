@@ -1,12 +1,15 @@
+using global::Blam.Audio;
 using CeLoopingSoundDetail = global::Blam.Halo1.Tags.LoopingSoundDetail;
 
 namespace Sandbox.Mounting.Blam;
 
 // Sound and looping sound tags as resources the way Halo 2 plays them, which Halo 3 does too: every snd! is a sound event <tag path>.sound picking one of its permutations at random, each permutation a sound file <tag path>.vsnd (first) or <tag path>_<n>.vsnd.
-// Looping sounds (lsnd) get <tag>__track<n>.sound, <tag>__detail<n>.sound and <tag>.sndscape (see AddLoopingSound). Each game reads its own tags and hands the numbers here.
-sealed class SoundRegistry
+// Looping sounds (lsnd) get <tag>__track<n>.sound, <tag>__detail<n>.sound and <tag>.sndscape (see AddLoopingSound), and for LoopingSoundPlayback each track's loop, start and end by pitch range. Each game reads its own tags and hands the numbers here.
+sealed class SoundRegistry( string ident )
 {
 	readonly System.Threading.Lock _lock = new();
+	readonly Dictionary<string, LoopingSoundAsset> _playables = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<(string Loop, int Range), LoopTrackFileLoader> _rangeLoops = new();
 	readonly HashSet<string> _fileNames = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, LoopableSound> _sounds = new( StringComparer.OrdinalIgnoreCase );
 
@@ -20,18 +23,28 @@ sealed class SoundRegistry
 	readonly Dictionary<(string Start, string Loop, float Rate), LoopTrackFileLoader> _trackFiles = new();
 
 	// A sound tag's event as a looping sound's detail plays it (scale 1, not registered itself), the sound class's gain at scale 1 (dB), its rate as a track (scale 1, the random pitch's lower bound) and the chance it's dropped at scale 1.
-	public sealed record LoopableSound( SoundEventLoader Event, float ClassGain1, float TrackRate, float Skip );
+	// Part is the sound as LoopingSoundPlayback plays it, Ranges its files by pitch range at rate 1 and gain 1 (null for a range without samples).
+	public sealed record LoopableSound( SoundEventLoader Event, float ClassGain1, float TrackRate, float Skip, LoopSoundPart Part = null, IReadOnlyList<SoundEventLoader> Ranges = null );
 
 	// A sound's gain range, random rates and chosen pitch range at a scale.
 	public readonly record struct Playing( float Gain, float MaxGain, float MinRate, float MaxRate, int Range );
 
-	// One track of a looping sound: its start sound (null for none), its loop, optional end ("out") sound and its gain.
-	public readonly record struct Track( int Index, string StartPath, string LoopPath, float GainDecibels, string EndPath = null );
+	// One track of a looping sound: its start sound (null for none), its loop, optional end ("out") sound, its gain and fades.
+	public readonly record struct Track( int Index, string StartPath, string LoopPath, float GainDecibels, string EndPath = null,
+		float FadeIn = 0, float FadeOut = 0, bool FadeInAtStart = false, bool FadeOutAtStop = false, bool Spatialized = false );
 
 	// One detail sound of a looping sound, one that plays without the alternate loop.
 	public readonly record struct Detail( int Index, string SoundPath, CeLoopingSoundDetail Values );
 
 	public static float Decibels( float decibels ) => MathF.Pow( 10, decibels / 20 );
+
+	// A looping sound as LoopingSoundPlayback plays it, or null.
+	public LoopingSoundAsset GetPlayable( string tagPath )
+	{
+		var key = NormalizeKey( tagPath );
+		lock ( _lock )
+			return key is not null && _playables.TryGetValue( key, out var asset ) ? asset : null;
+	}
 
 	static string NormalizeKey( string tagPath ) => tagPath?.Replace( '/', '\\' );
 
@@ -97,8 +110,9 @@ sealed class SoundRegistry
 	}
 
 	// The sound's events: <tag>.sound at scale 0 from the pitch range it plays (as effects and scripts start most sounds), what looping sounds play it with at scale 1, and with several pitch ranges (vehicle engines) <tag>__pitch<n>.sound at each range's rates, for a game to cross-fade between as its pitch changes.
+	// part is the sound as a looping sound plays it (LoopingSoundPlayback).
 	public void AddSound( MountContext context, string tagPath, List<List<DecodedSoundLoader>> rangeFiles, List<List<float>> skipFractions, int playing, Func<float, Playing> at,
-		float classGain1, float skip, float minimumDistance, float maximumDistance, Func<int, (float MinRate, float MaxRate)> rangeRates, float dontPlayDistance = 0, float attackDistance = 0 )
+		float classGain1, float skip, float minimumDistance, float maximumDistance, Func<int, (float MinRate, float MaxRate)> rangeRates, float dontPlayDistance = 0, float attackDistance = 0, LoopSoundPart part = null )
 	{
 		var basePath = MccMount.ResourcePath( tagPath );
 		var zero = at( 0 );
@@ -107,10 +121,11 @@ sealed class SoundRegistry
 
 		var one = at( 1 );
 		var loopEvent = new SoundEventLoader( rangeFiles[one.Range], skipFractions[one.Range], one.MinRate, one.MaxRate, minimumDistance, maximumDistance, one.Gain, one.MaxGain, dontPlayDistance, attackDistance );
+		var ranges = rangeFiles.Select( ( files, r ) => files.Count == 0 ? null : new SoundEventLoader( files, skipFractions[r], 1, 1, minimumDistance, maximumDistance, 1, 0, dontPlayDistance, attackDistance ) ).ToList();
 		lock ( _lock )
 		{
 			_events[tagPath] = soundEvent;
-			_sounds[tagPath] = new LoopableSound( loopEvent, classGain1, MathF.Min( one.MinRate, one.MaxRate ), skip );
+			_sounds[tagPath] = new LoopableSound( loopEvent, classGain1, MathF.Min( one.MinRate, one.MaxRate ), skip, part, ranges );
 		}
 
 		if ( rangeFiles.Count <= 1 )
@@ -160,8 +175,10 @@ sealed class SoundRegistry
 	// <tag>__track<n>.sound, a track at the track's gain plus its loop's class gain at scale 1, the loop's lowest random pitch and its distances: one sound file, the start ("in") sound, then a sequence of the loop's permutations that repeats.
 	// <tag>__detail<n>.sound, a detail as a one-shot at scale 1; <tag>.sndscape, all of it as a soundscape for cluster background sounds.
 	// Alternate loops and end sounds are left out (placed looping sounds never switch or stop); markLoops marks each track's loop as looping seamlessly.
-	public void AddLoopingSound( MountContext context, string tagPath, IEnumerable<Track> tracks, IEnumerable<Detail> details, bool markLoops )
+	public void AddLoopingSound( MountContext context, string tagPath, IEnumerable<Track> trackList, IEnumerable<Detail> detailList, bool markLoops )
 	{
+		var tracks = trackList.ToList();
+		var details = detailList.ToList();
 		var basePath = MccMount.ResourcePath( tagPath );
 		var resources = new LoopingSoundResources();
 
@@ -219,6 +236,8 @@ sealed class SoundRegistry
 			resources.Details.Add( new LoopingDetailResource( detail.Index, detailEvent, MathF.Max( 0, values.PeriodMin ) * stretch, MathF.Max( values.PeriodMin, values.PeriodMax ) * stretch, values ) );
 		}
 
+		AddPlayable( context, tagPath, tracks, details );
+
 		if ( resources.Tracks.Count == 0 && resources.Details.Count == 0 )
 			return;
 
@@ -260,6 +279,100 @@ sealed class SoundRegistry
 		}
 	}
 
+	// <tag>__track<n>__range<r>.sound loops the range's permutations in a seamless sequence at rate 1, gain 1; __start<r> and __end<r> play one permutation of the start and end sounds' ranges.
+	// LoopingSoundPlayback sets every voice's rate and amplitude itself, from the definition registered with them.
+	void AddPlayable( MountContext context, string tagPath, List<Track> tracks, List<Detail> details )
+	{
+		var basePath = MccMount.ResourcePath( tagPath );
+		var count = tracks.Count == 0 ? 0 : tracks.Max( t => t.Index ) + 1;
+		var definitions = new LoopTrackDefinition[count];
+		var loops = new string[count][];
+		var starts = new string[count][];
+		var ends = new string[count][];
+		var loopTags = new string[count];
+		var spatialized = new bool[count];
+		var distant = new bool[count];
+		var playable = false;
+		for ( var n = 0; n < count; n++ )
+		{
+			definitions[n] = new LoopTrackDefinition( 0, 0, 0, false, false, null, null, null );
+			loops[n] = starts[n] = ends[n] = [];
+		}
+
+		foreach ( var track in tracks )
+		{
+			var loop = GetSound( track.LoopPath );
+			if ( loop?.Part is null || loop.Ranges is null || loop.Ranges.All( r => r is null ) )
+				continue;
+
+			var start = GetSound( track.StartPath );
+			var end = GetSound( track.EndPath );
+			var stem = $"{basePath}__track{track.Index}";
+			loops[track.Index] = new string[loop.Ranges.Count];
+			for ( var r = 0; r < loop.Ranges.Count; r++ )
+			{
+				if ( loop.Ranges[r] is { } files )
+					loops[track.Index][r] = AddRangeLoop( context, $"{stem}__range{r}", track.LoopPath, r, files );
+			}
+			starts[track.Index] = AddRangeOneShots( context, $"{stem}__start", start );
+			ends[track.Index] = AddRangeOneShots( context, $"{stem}__end", end );
+			loopTags[track.Index] = track.LoopPath;
+			spatialized[track.Index] = track.Spatialized;
+			distant[track.Index] = loop.Event.DontPlayDistance > 0;
+			definitions[track.Index] = new LoopTrackDefinition( track.GainDecibels, track.FadeIn, track.FadeOut, track.FadeInAtStart, track.FadeOutAtStop,
+				starts[track.Index].Length > 0 ? start.Part with { Seconds = start.Ranges.Where( r => r is not null ).Max( r => r.LongestSeconds ) } : null, loop.Part, ends[track.Index].Length > 0 ? end.Part : null );
+			playable = true;
+		}
+
+		var detailDefinitions = details.Where( d => GetSound( d.SoundPath ) is not null ).Select( d => new LoopDetailDefinition( d.SoundPath, d.Values.PeriodMin, d.Values.PeriodMax, (d.Values.Flags & 4) != 0,
+			d.Values.YawMin, d.Values.YawMax, d.Values.PitchMin, d.Values.PitchMax, d.Values.DistanceMin, d.Values.DistanceMax ) ).ToList();
+		if ( !playable && detailDefinitions.Count == 0 )
+			return;
+
+		var asset = new LoopingSoundAsset( new LoopingSoundDefinition( definitions, detailDefinitions ), loops, starts, ends, loopTags, spatialized, distant );
+		lock ( _lock )
+			_playables[tagPath] = asset;
+	}
+
+	string AddRangeLoop( MountContext context, string name, string loopPath, int range, SoundEventLoader files )
+	{
+		LoopTrackFileLoader file;
+		lock ( _lock )
+			_rangeLoops.TryGetValue( (loopPath, range), out file );
+		if ( file is null )
+		{
+			var fileName = $"{MccMount.ResourcePath( loopPath )}__range{range}__loop";
+			if ( !ClaimFileName( fileName ) )
+				return null;
+			file = new LoopTrackFileLoader( null, files );
+			context.Add( ResourceType.Sound, fileName, file );
+			lock ( _lock )
+				_rangeLoops[(loopPath, range)] = file;
+		}
+
+		context.Add( ResourceType.GameResource, $"{name}.sound", new SoundEventLoader( [file], null, 1, 1, files.MinimumDistance, files.MaximumDistance, 1, 0, files.DontPlayDistance, files.AttackDistance ) );
+		return EventPath( name );
+	}
+
+	// One event per pitch range of a start or end sound, empty without one.
+	string[] AddRangeOneShots( MountContext context, string name, LoopableSound sound )
+	{
+		if ( sound?.Part is null || sound.Ranges is null || sound.Ranges.All( r => r is null ) )
+			return [];
+
+		var paths = new string[sound.Ranges.Count];
+		for ( var r = 0; r < paths.Length; r++ )
+		{
+			if ( sound.Ranges[r] is not { } e )
+				continue;
+			context.Add( ResourceType.GameResource, $"{name}{r}.sound", new SoundEventLoader( e.Files, e.SkipFractions, 1, 1, e.MinimumDistance, e.MaximumDistance, 1, 0, e.DontPlayDistance, e.AttackDistance ) );
+			paths[r] = EventPath( name + r );
+		}
+		return paths;
+	}
+
+	string EventPath( string resourcePath ) => $"mount://{ident}/{resourcePath}.sound";
+
 	bool ClaimFileName( string name )
 	{
 		lock ( _lock )
@@ -280,3 +393,7 @@ sealed class SoundRegistry
 		}
 	}
 }
+
+// A looping sound as LoopingSoundPlayback plays it: its definition and, per track, the events of its loop's, start's and end's pitch ranges (null for a range without samples), the loop's sound tag,
+// whether first-person playback keeps it spatialized and whether it's a distant layer (a dont-play distance) first-person playback leaves out.
+sealed record LoopingSoundAsset( LoopingSoundDefinition Definition, string[][] Loops, string[][] Starts, string[][] Ends, string[] LoopTags, bool[] Spatialized, bool[] Distant );

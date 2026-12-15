@@ -1,3 +1,4 @@
+using Blam.Audio;
 using Blam.Halo2;
 using Blam.Halo2.Tags;
 using CeLoopingSoundDetail = global::Blam.Halo1.Tags.LoopingSoundDetail;
@@ -15,7 +16,7 @@ sealed class Halo2Sounds : IDisposable
 	readonly Dictionary<string, bool> _sampleFiles = new( StringComparer.OrdinalIgnoreCase );
 	readonly HashSet<string> _registered = new( StringComparer.OrdinalIgnoreCase );
 	readonly HashSet<string> _registeredLoopingSounds = new( StringComparer.OrdinalIgnoreCase );
-	readonly SoundRegistry _registry = new();
+	readonly SoundRegistry _registry = new( "halo2" );
 
 	Halo2Sounds( SoundSamples samples ) => _samples = samples;
 
@@ -136,8 +137,15 @@ sealed class Halo2Sounds : IDisposable
 		// pitch's lower bound (live: zanzibar\loop plays at -400 cents, -24 dB = the track gain).
 		var skip = Math.Clamp( playback.SkipFraction * sound.Scale.SkipMax, 0, 0.95f );
 		_registry.AddSound( context, tag.Path, rangeFiles, skipFractions, playing, At, sound.ClassGainAt( soundClass, 1 ), skip, minimumDistance, maximumDistance,
-			r => (sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMin ), sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMax )) );
+			r => (sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMin ), sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMax )),
+			part: LoopPart( sound, soundClass, rangeFiles ) );
 	}
+
+	// The sound as a looping sound plays it (LoopingSoundPlayback).
+	static LoopSoundPart LoopPart( SoundTag sound, SoundClass soundClass, List<List<DecodedSoundLoader>> rangeFiles ) => new(
+		sound.PitchRanges.Select( ( r, i ) => new LoopPitchRange( r.NaturalPitch, r.BendMin, r.BendMax, r.MaxGainMin, r.MaxGainMax, rangeFiles[i].Count > 0 ) ).ToList(),
+		sound.BlendsPitchRanges, sound.Playback.MaximumBendPerSecond, sound.Scale.PitchMin, sound.Scale.PitchMax, sound.Scale.GainMin, sound.Scale.GainMax,
+		soundClass?.GainMin ?? 0, soundClass?.GainMax ?? 0, sound.Playback.RandomPitchMin, sound.Playback.RandomPitchMax, sound.SoundClass, 0 );
 
 	// Remastered-only looping sounds are left out (the classic one is the tag levels reference; its remastered twin is at +0x0), as are details flagged for the alternate loop only; Halo 2 never reads the detail's gain field (+0x14).
 	void RegisterLoopingSound( MountContext context, LoopingSoundTag lsnd )
@@ -145,7 +153,8 @@ sealed class Halo2Sounds : IDisposable
 		if ( lsnd.IsRemasteredOnly )
 			return;
 
-		var tracks = lsnd.Tracks.Select( ( t, i ) => new SoundRegistry.Track( i, t.Start?.Path, t.GetLoop( alternate: false )?.Path, t.GainDecibels ) );
+		var tracks = lsnd.Tracks.Select( ( t, i ) => new SoundRegistry.Track( i, t.Start?.Path, t.GetLoop( alternate: false )?.Path, t.GainDecibels, t.End?.Path,
+			t.FadeInDuration, t.FadeOutDuration, (t.Flags & 1) != 0, (t.Flags & 2) != 0 ) );
 		var details = lsnd.DetailSounds.Select( ( d, i ) => (Detail: d, Index: i) ).Where( d => d.Detail.PlaysWith( alternate: false ) ).Select( d => new SoundRegistry.Detail( d.Index, d.Detail.Sound.Path,
 			new CeLoopingSoundDetail( null, d.Detail.PeriodMin, d.Detail.PeriodMax, 1, d.Detail.Flags, d.Detail.YawMin, d.Detail.YawMax, d.Detail.PitchMin, d.Detail.PitchMax, d.Detail.DistanceMin, d.Detail.DistanceMax ) ) );
 		_registry.AddLoopingSound( context, lsnd.Tag.Path, tracks, details, markLoops: false );
@@ -161,6 +170,9 @@ sealed class Halo2Sounds : IDisposable
 	/// The resources registered for a looping sound tag, or null if none of its sounds have samples.
 	/// </summary>
 	public LoopingSoundResources GetLoopingSound( string tagPath ) => _registry.GetLoopingSound( tagPath );
+
+	// A looping sound as LoopingSoundPlayback plays it, or null.
+	public LoopingSoundAsset GetPlayable( string tagPath ) => _registry.GetPlayable( tagPath );
 
 	public bool IsLooped( string tagPath ) => _registry.IsLooped( tagPath );
 

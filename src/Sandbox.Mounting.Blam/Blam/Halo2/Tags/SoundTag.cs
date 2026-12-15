@@ -123,7 +123,7 @@ public sealed class SoundGestaltTag
 		var data = Tag.Cache.TagData;
 		var a = Element( 0x8, 0x38, index );
 		return new SoundPlayback( data.F32( a ), data.F32( a + 4 ), data.F32( a + 0x10 ), data.F32( a + 0x14 ), data.I16( a + 0x18 ), data.I16( a + 0x1A ),
-			data.F32( a + 0x8 ), data.F32( a + 0x1C ), data.F32( a + 0x20 ), data.F32( a + 0x24 ) );
+			data.F32( a + 0x8 ), data.F32( a + 0x1C ), data.F32( a + 0x20 ), data.F32( a + 0x24 ), data.F32( a + 0xC ) );
 	}
 
 	/// <summary>
@@ -214,8 +214,9 @@ public sealed class SoundGestaltTag
 /// <param name="SkipFraction">Chance the whole sound isn't played (times the scale's skip modifier).</param>
 /// <param name="InnerConeAngle">A directional sound plays at full gain within this angle of its direction (radians).</param>
 /// <param name="OuterConeAngle">Outside this angle it plays at <paramref name="OuterConeGain"/>; 0 means it isn't directional.</param>
+/// <param name="MaximumBendPerSecond">How fast a looping sound's choice of pitch range follows its scale (+0xC, scale per second).</param>
 public sealed record SoundPlayback( float MinimumDistance, float MaximumDistance, float GainBase, float GainVariance, short RandomPitchMin, short RandomPitchMax,
-	float SkipFraction = 0, float InnerConeAngle = 0, float OuterConeAngle = 0, float OuterConeGain = 0 );
+	float SkipFraction = 0, float InnerConeAngle = 0, float OuterConeAngle = 0, float OuterConeGain = 0, float MaximumBendPerSecond = 0 );
 
 /// <summary>
 /// How a sound changes with the scale it's played at (0..1, from an object function, a looping sound's scale...):
@@ -324,6 +325,9 @@ public sealed class SoundTag
 	/// Only played with MCC's remastered audio; the classic sounds are the rest.
 	/// </summary>
 	public bool IsRemasteredOnly => (Flags & RemasteredOnlyFlag) != 0;
+
+	// Bit 15: a looping sound plays every pitch range whose bend bounds hold its pitch, blended, instead of switching between them.
+	public bool BlendsPitchRanges => (Flags & 0x8000) != 0;
 
 	public SoundTag( TagEntry tag, SoundLanguage language = SoundLanguage.English )
 	{
