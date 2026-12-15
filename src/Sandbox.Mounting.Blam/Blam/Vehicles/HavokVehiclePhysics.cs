@@ -132,7 +132,8 @@ public sealed class HavokVehiclePhysics
 		foreach ( var point in FrictionPoints )
 		{
 			var d = point.Definition;
-			point.Frame = rules.FrictionFrameFromMarker ? Quaternion.Normalize( body.Rotation * d.LocalRotation ) : body.Rotation;
+			// Both games steer the wheel heading from the vehicle's frame; the markers' own rotations (the H2 Warthog's are yawed 90 degrees) play no part.
+			point.Frame = body.Rotation;
 			point.Position = body.Position + Vector3.Transform( d.LocalPosition, body.Rotation );
 			point.CurrentRadius = d.Radius;
 			point.EBraked = (d.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0 && eBrake;
@@ -308,10 +309,7 @@ public sealed class HavokVehiclePhysics
 			var byThrottle = -Throttle.Y * lateral;
 			var bySteering = MathF.Sign( steer ) * steer * steer * lateral;
 			var m = MathF.Abs( byThrottle ) > MathF.Abs( bySteering ) ? byThrottle : bySteering;
-			if ( rules.BankLiftDeadZoneSubtracts )
-				m = m > 0f ? Math.Clamp( m - 0.1f, 0f, 1f ) : Math.Clamp( m + 0.1f, -1f, 0f );
-			else
-				m = MathF.Abs( m ) < 0.1f ? 0f : Math.Clamp( m, -1f, 1f );
+			m = m > 0f ? Math.Clamp( m - 0.1f, 0f, 1f ) : Math.Clamp( m + 0.1f, -1f, 0f );
 			var scale = 1f + m * definition.AntiGravityBankLift;
 			var radius = d.Radius * scale;
 			var height = d.Height * scale;
@@ -330,10 +328,10 @@ public sealed class HavokVehiclePhysics
 			var magnitude = point.Strength * d.Strength * slope * definition.Mass * (Gravity * c * c - d.DampFactor * Vector3.Dot( velocity, normal ));
 			if ( point.Oscillation > 0f )
 			{
-				var step = rules.IntegerOscillationFrequency ? (float)((i + 1) / count) : (i + 1) / (float)count;
-				var frequency = 0.1f * step + 0.9f;
-				var phase = 42f * i + frequency * 0.3f * gameTick * Dt;
-				magnitude *= 1f - point.Oscillation * (0.45f + 0.55f * MathF.Sin( MathF.Tau * phase ));
+				var frequency = 0.1f * ((i + 1) / count) + 0.9f;
+				var phase = frequency * 0.3f * gameTick * Dt + 42f * i;
+				var wave = rules.NoiseOscillation ? Noise( phase ) : MathF.Sin( MathF.Tau * phase );
+				magnitude *= 1f - point.Oscillation * (0.45f + 0.55f * wave);
 			}
 
 			point.Active = true;
@@ -348,6 +346,17 @@ public sealed class HavokVehiclePhysics
 		}
 		MeanAntiGravityCompression = compressionSum / count;
 	}
+
+	// Halo 2's periodic "noise" function: 1024 bytes per 28 units of t, read with linear interpolation.
+	static float Noise( float t )
+	{
+		var x = (t * 36.57143f) % 1024f;
+		var fraction = x % 1f;
+		var index = (int)(x - fraction) & 1023;
+		return (1f - fraction) * (NoiseTable[index] * (1f / 255f)) + fraction * (NoiseTable[(index + 1) & 1023] * (1f / 255f));
+	}
+
+	static readonly byte[] NoiseTable = Convert.FromBase64String( "3BQG+ku5NERbqUHagMX1XjGYvE2oEsQxNer6iSE5RTcwHdpQN4Cql1pJIgzmos433gufSKdm0w91RM9uVQVc1w2pIN0YX0oEgiG4R2oDGgxp8NdoKATAB+O8wQaspCaWjVU4QwbFJSBwWYxDNzIiVxCeORqDtTAagXQMENH9wZmSseg3Hlfx1gWQD0j5Mlho1GH62hh1aJyPBtHg9aht2sBBWoGB6gpnZ9aPNeK1TGV9dbg8SXZXOJZ6FF7J9ZApf34b/VKKamX9sUZ7qSO3RZQOcOd9HIrpYFK9BYfksSX61Bydu3W1t3YbTR+FmHLTaFGGlR4BNwP8gZnl6Sx+RyKjsWXoHjKYwoCiuzXlfbIKWsIVm/A0Kb5tWKEwNsfXq0GWbQksx5kYwyh++oz6VE82T0lm7P5UPPOOch4hgvQN9ebjVHsGm+04pCiaxzAC0+m7KPYptdNSYrMj+r7HkoP8JAcAGB7WAqnBEF+Aitf0aPu9xRAcRh59JBSSlNJ0DoYzLUpI5dVWVA4eFlmXxdOeZSdSPZqhA3whODTbBTZyt1+/c4DWeC/p/NEPowqPVmm1mCCDPS+pCs4Ws4PkRjepUzm/bA7xFY/jOiJpuM0onAtXtOSzjfpGNMtnLRnlqGciK3bqT8fV3vsAp2Wd7LX96L2anFCrJ8M/By0vbyvX8UA65g//14LlZFp8B9grMkc1PGAXDc+gi74MYpPYAZc+hyBfHydObiQgGANzrJ+TJz5UmfSEkh8XaLLrFmgmgDM1pzWXdrA1kBWaIYKAMZNBsJzaCvbhnFfSZzArWSvtr+mzwSU81bKUDdc/v92bryugv8BhR/5ZrnsoHPcHdgGBqjZfrHHnBw22WUxqc24qboV85zb9fdf0wokeVvJDnG7hOnBDrWWZTKQ8uHYWEAmLOqXz+kdI3nXssinTwJ5qLlzaWTYuJBAWTDN5jbq2F/L9IopS8Zt57yFgtrE6a9RuS0mBAtdIWqUIgwkJe27hC3XsVxdxCfeWbODB50xfDM5DylZaLU+ophcGZfuZGbsvpRMJVt516xK/GMcfBgUF4j+2SCdZCG88mikQJ3Zpua37uFFP9Rorfu1/zrSeuXY0m3vMgiqUaPma7Q0EmOe2yUYT5ngVg9RpsCBdu22w3T8Zl1q7EWyQ6v7q572q8FC3uG6DeUGUQ9aim3747+96c92hblQkWiiLl0msNXy06KLpKeYwIoAdPkYkwufFUVA1ckGJBB5+tM0Wxuz9ADamqtS106wD0UeM/YM9tLSCKN7EMzG3WkwAFhG1vl9MT3Lf2pkPNdRk7R4TEoVBpQaNuiVI7IrciRU/A/m7Vpyr+0q8cGVBKWt/ybDCtiWjMg==" );
 
 	// Linear 0..1 between k0 and k1; a degenerate band is a step at k0.
 	static float Pin( float value, float k0, float k1 )

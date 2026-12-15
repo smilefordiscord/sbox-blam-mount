@@ -36,7 +36,8 @@ public sealed partial class HavokVehicleSimulation
 	public HavokVehicleEngine Engine { get; }
 	public HavokVehicleOutputs Current { get; private set; }
 	public HavokVehicleOutputs Previous { get; private set; }
-	public int GameTick { get; private set; }
+	// The game's tick count; the anti-gravity noise is a function of it. A host may set it to the game clock.
+	public int GameTick { get; set; }
 
 	// The gravity Havok applied to the body this tick (wu/s^2).
 	public Vector3 AppliedGravity { get; private set; }
@@ -45,7 +46,6 @@ public sealed partial class HavokVehicleSimulation
 	HavokVehicleControls input;
 	HavokVehicleBodyState state;
 	Vector3 forward, left, up, aim;
-	Vector2 aimRate;
 	bool aimInitialised;
 	float seatPower, gunnerPower;
 	int brakingTicks, stopTicks, airborneTicks, contactTicks;
@@ -62,7 +62,7 @@ public sealed partial class HavokVehicleSimulation
 
 	// Each push the last tick's friction and anti-gravity points gave a dynamic body they stand on, opposite to the vehicle's.
 	public IReadOnlyList<VehicleReaction> Reactions => Physics.Reactions;
-	public float SeatPower => seatPower;
+	public float SeatPower { get => seatPower; set => seatPower = Math.Clamp( value, 0f, 1f ); }
 
 	// Starts the flip a player asks for from beside the vehicle; fromLeft is the side the player stands on.
 	public void StartFlip( bool fromLeft )
@@ -91,9 +91,8 @@ public sealed partial class HavokVehicleSimulation
 		left = body.Left;
 		up = body.Up;
 		input = controls.HasDriver ? controls : new HavokVehicleControls { HasGunner = controls.HasGunner };
-		var stick = input.Throttle;
-		if ( Rules.NormalizesThrottle && stick.LengthSquared() > 1f ) stick = Vector2.Normalize( stick );
-		input.Throttle = Vector2.Clamp( stick, -Vector2.One, Vector2.One );
+		// The unit throttle is the raw square stick in both games ((1, -1) on a diagonal).
+		input.Throttle = Vector2.Clamp( input.Throttle, -Vector2.One, Vector2.One );
 		input.Vertical = Math.Clamp( input.Vertical, -1f, 1f );
 		UpdateAim( controls.HasDriver ? controls.DesiredFacing : Vector3.Zero );
 
@@ -152,16 +151,21 @@ public sealed partial class HavokVehicleSimulation
 		Physics.Apply( ref state, damping, force, torque );
 	}
 
-	// What Havok does to the body each tick after the vehicle code: gravity (scaled by Halo 3 while powered), the velocity caps, then phmo damping.
+	// What Havok does to the body each tick after the vehicle code: gravity (the vehicle's gravity hook while powered), the velocity caps, then phmo damping.
 	void ApplyGravity()
 	{
 		var g = new Vector3( 0f, 0f, -Gravity );
-		if ( Rules.PoweredGravityScale && seatPower != 0f )
+		if ( seatPower != 0f )
 		{
 			g *= Definition.GravityScale;
-			if ( Definition.Jeep is { } jeep ) g = AdjustGravity( g, contactUp, jeep.GravityAdjust );
+			if ( Definition.Jeep is { } jeep ) g = AdjustGravity( g, Rules.IsHalo3 ? contactUp : up, jeep.GravityAdjust );
 			else if ( Definition.Tank is { } tank ) g = AdjustGravity( g, up, tank.GravityAdjust );
-			else if ( Definition.Kind == HavokVehicleKind.AlienFighter ) g *= 1f - seatPower * fighterLift;
+			else if ( Definition.Kind == HavokVehicleKind.AlienFighter )
+			{
+				// Halo 3 lifts by the fighter's lift fraction; Halo 2 only while boosting, by the forward stick.
+				if ( Rules.IsHalo3 ) g *= 1f - seatPower * fighterLift;
+				else if ( BoostFraction > 0f ) g *= 1f - MathF.Abs( input.Throttle.X );
+			}
 		}
 		AppliedGravity = g;
 		state.LinearVelocity += g * Dt;
@@ -317,44 +321,12 @@ public sealed partial class HavokVehicleSimulation
 		flipTicks++;
 	}
 
-	// The unit's aiming vector follows the driver's look at the unit's aiming limits; no limit turns it at once.
+	// The unit's aim takes the driver's look on the same tick in both games; with no look it keeps the last one.
 	void UpdateAim( Vector3 desired )
 	{
-		var heading = Horizontal( forward, Vector3.UnitX );
-		if ( desired.LengthSquared() < 1e-6f ) desired = aimInitialised ? aim : heading;
-		desired = Vector3.Normalize( desired );
-		var velocity = Definition.AimingVelocityMax;
-		var acceleration = Definition.AimingAccelerationMax;
-		if ( !aimInitialised || velocity <= 0f || !Rules.LimitsDriverAim )
-		{
-			aim = desired;
-			aimRate = Vector2.Zero;
-			aimInitialised = true;
-			return;
-		}
-		var yaw = MathF.Atan2( aim.Y, aim.X );
-		var pitch = MathF.Asin( Math.Clamp( aim.Z, -1f, 1f ) );
-		var error = new Vector2( MathF.IEEERemainder( MathF.Atan2( desired.Y, desired.X ) - yaw, MathF.Tau ), MathF.Asin( Math.Clamp( desired.Z, -1f, 1f ) ) - pitch );
-		var distance = error.Length();
-		if ( distance < 1e-6f )
-		{
-			aimRate = Vector2.Zero;
-			return;
-		}
-		var speed = acceleration > 0f ? MathF.Min( velocity, MathF.Sqrt( 2f * acceleration * distance ) ) : velocity;
-		var target = error / distance * speed;
-		var change = target - aimRate;
-		var limit = acceleration > 0f ? acceleration * Dt : float.MaxValue;
-		aimRate += change.Length() > limit ? Vector2.Normalize( change ) * limit : change;
-		var step = aimRate * Dt;
-		if ( step.Length() >= distance )
-		{
-			step = error;
-			aimRate = Vector2.Zero;
-		}
-		yaw += step.X;
-		pitch = Math.Clamp( pitch + step.Y, -MathF.PI / 2f, MathF.PI / 2f );
-		aim = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) );
+		if ( desired.LengthSquared() < 1e-6f ) desired = aimInitialised ? aim : Horizontal( forward, Vector3.UnitX );
+		aim = Vector3.Normalize( desired );
+		aimInitialised = true;
 	}
 
 	// The driver's stick turned from the facing frame into the vehicle frame (relative_throttle): by the flat angle from the hull's heading to the aim, whatever the roll.

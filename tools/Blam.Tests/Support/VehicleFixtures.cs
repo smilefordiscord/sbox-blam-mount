@@ -22,6 +22,17 @@ public static class VehicleFixtures
 		["hornet"] = @"objects\vehicles\hornet\hornet",
 	};
 
+	// The six Halo 2 vehicles the telemetry recorded, all in shared.map.
+	public static readonly IReadOnlyDictionary<string, string> Halo2Tags = new Dictionary<string, string>
+	{
+		["warthog"] = @"objects\vehicles\warthog\warthog",
+		["ghost"] = @"objects\vehicles\ghost\ghost",
+		["scorpion"] = @"objects\vehicles\scorpion\scorpion",
+		["wraith"] = @"objects\vehicles\wraith\wraith",
+		["spectre"] = @"objects\vehicles\spectre\spectre",
+		["banshee"] = @"objects\vehicles\banshee\banshee",
+	};
+
 	public static string Directory => Path.Combine( Golden.SourceDirectory, "Fixtures", "vehicles" );
 
 	// What the vehicle simulation reads; seats, hull shapes, sounds and turrets belong to the host and stay out of the fixture.
@@ -41,14 +52,18 @@ public static class VehicleFixtures
 
 	static readonly Dictionary<string, HavokVehicleDefinition> Cache = new();
 
-	public static HavokVehicleDefinition Halo3( string vehicle )
+	public static HavokVehicleDefinition Halo3( string vehicle ) => Load( "halo3", vehicle );
+
+	public static HavokVehicleDefinition Halo2( string vehicle ) => Load( "halo2", vehicle );
+
+	public static HavokVehicleDefinition Load( string game, string vehicle )
 	{
 		lock ( Cache )
 		{
-			if ( Cache.TryGetValue( vehicle, out var cached ) ) return cached;
-			var path = Path.Combine( Directory, $"halo3_{vehicle}.json" );
-			var definition = Deserialize( File.ReadAllText( path ) );
-			Cache[vehicle] = definition;
+			var key = $"{game}_{vehicle}";
+			if ( Cache.TryGetValue( key, out var cached ) ) return cached;
+			var definition = Deserialize( File.ReadAllText( Path.Combine( Directory, $"{key}.json" ) ) );
+			Cache[key] = definition;
 			return definition;
 		}
 	}

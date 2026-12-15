@@ -14,25 +14,16 @@ public sealed record HavokVehicleRules
 	// Halo 3 clamps the gripping branch's normal force by maximum friction acceleration times mass.
 	public bool ClampGripNormalForce { get; init; }
 
-	// Halo 2 builds each friction point's frame from its marker rotation; Halo 3 uses the vehicle's.
-	public bool FrictionFrameFromMarker { get; init; }
-
-	// Halo 3 bank lift subtracts 0.1 then clamps; Halo 2 zeroes |m| < 0.1 and keeps the rest.
-	public bool BankLiftDeadZoneSubtracts { get; init; }
-
-	// Halo 3 computes the pad oscillation frequency step with integer division.
-	public bool IntegerOscillationFrequency { get; init; }
+	// Halo 2 modulates damaged pads with its periodic noise function; Halo 3 with a sine.
+	public bool NoiseOscillation { get; init; }
 
 	// Parked damping touches only yaw in Halo 3 and every angular axis in Halo 2.
 	public bool ParkedDampingYawOnly { get; init; }
 
-	// Halo 3 scales gravity (gravity scale, jeep/tank adjust, fighter lift) while the vehicle is powered; Halo 2 never does.
-	public bool PoweredGravityScale { get; init; }
-
 	// Halo 3's havok component caps each body at 100 wu/s and 50 rad/s.
 	public bool ClampBodyVelocity { get; init; }
 
-	// The phmo linear/angular damping acts on the Havok body as max(0, 1 - dt * damping) per step. Halo 3 confirmed; Halo 2 unresolved.
+	// The phmo linear/angular damping acts on the Havok body as max(0, 1 - dt * damping) per step, in both games.
 	public bool BodyDamping { get; init; }
 
 	// Halo 3 fades the engine function after a gear change; Halo 2 has no fade.
@@ -40,12 +31,6 @@ public sealed record HavokVehicleRules
 
 	// Halo 2's fighter lift is an upward force of lift * g * gravity scale; Halo 3 scales gravity down by it instead.
 	public bool FighterLiftIsForce { get; init; }
-
-	// Halo 2 is assumed to cap the stick at length 1; Halo 3's unit throttle is the raw square stick ((1, -1) on a diagonal, per telemetry).
-	public bool NormalizesThrottle { get; init; }
-
-	// Halo 2 is assumed to turn the driver's aim at the unit's aiming limits; Halo 3's unit aim takes the driver's look on the same tick (telemetry).
-	public bool LimitsDriverAim { get; init; }
 
 	// Halo 3 boosting forces the stick to full forward.
 	public bool BoostForcesThrottle { get; init; }
@@ -66,11 +51,7 @@ public sealed record HavokVehicleRules
 		TicksPerSecond = 60,
 		GripGain = 0.033f,
 		ClampGripNormalForce = true,
-		FrictionFrameFromMarker = false,
-		BankLiftDeadZoneSubtracts = true,
-		IntegerOscillationFrequency = true,
 		ParkedDampingYawOnly = true,
-		PoweredGravityScale = true,
 		ClampBodyVelocity = true,
 		BodyDamping = true,
 		EngineShiftFade = true,
@@ -78,26 +59,20 @@ public sealed record HavokVehicleRules
 		BoostForcesThrottle = true,
 	};
 
-	// BodyDamping is assumed on until Halo 2 telemetry settles it; flip it here.
 	public static readonly HavokVehicleRules Halo2 = new()
 	{
 		Game = "halo2",
 		IsHalo3 = false,
-		TicksPerSecond = 30,
+		TicksPerSecond = 60,
 		GripGain = 1f / 30f,
 		ClampGripNormalForce = false,
-		FrictionFrameFromMarker = true,
-		BankLiftDeadZoneSubtracts = false,
-		IntegerOscillationFrequency = false,
+		NoiseOscillation = true,
 		ParkedDampingYawOnly = false,
-		PoweredGravityScale = false,
 		ClampBodyVelocity = false,
 		BodyDamping = true,
 		EngineShiftFade = false,
 		FighterLiftIsForce = true,
 		BoostForcesThrottle = false,
-		NormalizesThrottle = true,
-		LimitsDriverAim = true,
 	};
 
 	public static HavokVehicleRules For( string game ) => game == "halo2" ? Halo2 : Halo3;

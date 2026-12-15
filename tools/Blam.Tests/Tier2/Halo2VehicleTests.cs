@@ -33,13 +33,13 @@ public sealed class Halo2VehicleTests
 		var tags = Vehicles( map );
 		(string Name, HavokVehicleKind Kind, float Mass, int Seats, int Hover, int Wheels, int CameraPoints, string Weapon)[] expected =
 		[
-			("warthog", HumanJeep, 3794.245f, 6, 0, 4, 13, "warthog_horn"),
-			("scorpion", HumanTank, 24774.209f, 8, 0, 12, 13, null),
-			("ghost", AlienScout, 619.056f, 5, 3, 0, 13, "ghost_gun"),
+			("warthog", HumanJeep, 3855.397f, 6, 0, 4, 13, "warthog_horn"),
+			("scorpion", HumanTank, 27237.09f, 8, 0, 12, 13, null),
+			("ghost", AlienScout, 907.066f, 5, 3, 0, 13, "ghost_gun"),
 			("spectre", AlienScout, 5718.233f, 6, 4, 0, 13, null),
-			("wraith", AlienScout, 21239.72f, 3, 6, 0, 13, null),
-			("banshee", AlienFighter, 2254.78f, 5, 0, 0, 13, "banshee_gun"),
-			("c_turret_ap", Turret, 42.293f, 1, 0, 0, 13, "big_needler"),
+			("wraith", AlienScout, 26569f, 3, 6, 0, 13, null),
+			("banshee", AlienFighter, 1107.95f, 5, 0, 0, 13, "banshee_gun"),
+			("c_turret_ap", Turret, 1764.37f, 1, 0, 0, 13, "big_needler"),
 			("h_turret_ap", Turret, 240.218f, 1, 0, 0, 15, "h_turret_ap"),
 			("h_turret_mp", Turret, 16.689f, 1, 0, 0, 15, "h_turret_ap"),
 			("plasma_cannon", Turret, 30.736f, 1, 0, 0, 15, "plasma_cannon"),

@@ -105,7 +105,8 @@ public sealed partial class HavokVehicleSimulation
 		}
 		var referenceUp = Normalized( Vector3.UnitZ - facing * facing.Z, up );
 		var referenceLeft = Normalized( Vector3.Cross( referenceUp, facing ), left );
-		var desired = facing * (fighterForward * pitchScale * boost);
+		// Halo 3 thrusts along the facing; Halo 2 along the hull, leaving the facing to the attitude.
+		var desired = (Rules.IsHalo3 ? facing : forward) * (fighterForward * pitchScale * boost);
 
 		var trickInput = input.Trick || input.Jump;
 		var accelerationScale = boosting && !running && !trickInput ? 1f

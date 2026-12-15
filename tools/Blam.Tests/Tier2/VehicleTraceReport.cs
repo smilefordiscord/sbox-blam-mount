@@ -11,8 +11,10 @@ namespace Blam.Tests.Tier2;
 public sealed class VehicleTraceReport( ITestOutputHelper output )
 {
 
-	static string Recordings => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_DIR" ) ?? @"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\mcchost\vehtel\h3";
-	static string Output => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_OUT" ) ?? @"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\vehtel_fixtures\report";
+	// BLAM_VEHTEL_GAME=halo2 replays the Halo 2 recordings (vehtel/h2) into report_h2.
+	static bool Halo2 => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_GAME" ) == "halo2";
+	static string Recordings => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_DIR" ) ?? $@"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\mcchost\vehtel\{(Halo2 ? "h2" : "h3")}";
+	static string Output => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_OUT" ) ?? $@"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\vehtel_fixtures\{(Halo2 ? "report_h2" : "report")}";
 
 	// Where each manoeuvre starts: the last of the 30 quiet ticks, or for the drop the first tick after the driver's entry transient.
 	public static (int Start, int Settle) StartOf( string manoeuvre ) => manoeuvre == "drop" ? (11, 0) : (29, 150);
@@ -25,11 +27,11 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 		Directory.CreateDirectory( Output );
 		var summary = new StringBuilder( "| vehicle | manoeuvre | ticks | pos max (wu) | pos rms | pos out at | yaw max (deg) | vel max (wu/s) | first internal out |\n|---|---|---|---|---|---|---|---|---|\n" );
 		var detail = new StringBuilder();
-		foreach ( var vehicle in VehicleFixtures.Halo3Tags.Keys )
+		foreach ( var vehicle in (Halo2 ? VehicleFixtures.Halo2Tags : VehicleFixtures.Halo3Tags).Keys )
 		{
 			var folder = Path.Combine( Recordings, vehicle );
 			if ( !Directory.Exists( folder ) ) continue;
-			var definition = VehicleFixtures.Halo3( vehicle );
+			var definition = Halo2 ? VehicleFixtures.Halo2( vehicle ) : VehicleFixtures.Halo3( vehicle );
 			foreach ( var file in Directory.EnumerateFiles( folder, "*.csv" ).Order() )
 			{
 				var manoeuvre = Path.GetFileNameWithoutExtension( file );
@@ -37,7 +39,8 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 				if ( only is { Length: > 0 } && !only.Contains( vehicle ) && !only.Contains( $"{vehicle}/{manoeuvre}" ) ) continue;
 				var trace = VehicleTrace.Load( file );
 				var (start, settle) = StartOf( manoeuvre );
-				var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) ).Run( start, trace.Count, settle );
+				var world = trace.IsHalo2 ? FlatGround.For( trace ) : new FlatGround( FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) );
+				var replay = new VehicleTraceReplay( definition, trace, world ).Run( start, trace.Count, settle );
 				var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
 				File.WriteAllText( Path.Combine( Output, $"{vehicle}_{manoeuvre}.csv" ), replay.Dump() );
 				VehicleTraceStats Get( string name ) => stats.FirstOrDefault( s => s.Signal == name ) ?? new( name, "", 0f, 0f, 0f, -1, 0 );

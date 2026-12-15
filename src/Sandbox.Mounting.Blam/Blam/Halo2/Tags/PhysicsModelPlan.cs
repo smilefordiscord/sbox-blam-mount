@@ -237,6 +237,22 @@ public sealed class PhysicsModelPlan
 		return new PhysicsModelPlan( new PhysicsModelTag( model.PhysicsModel ), render );
 	}
 
+	// The plan with the bodies an object of this variant gets: each physics region keeps the permutation named as the object's (the variant's, else the render model's first), else its first.
+	public static PhysicsModelPlan For( ModelTag model, ModelVariant variant )
+	{
+		if ( !PhysicsModelTag.IsPhysicsModel( model.PhysicsModel ) )
+			return null;
+
+		var render = model.RenderModel is { Address: not 0 } r && r.Class == RenderModelTag.Class ? new RenderModelTag( r ) : null;
+		string PermutationOf( string region )
+		{
+			var chosen = variant?.Regions.FirstOrDefault( v => string.Equals( v.Name, region, StringComparison.OrdinalIgnoreCase ) )?.Permutations.FirstOrDefault()?.Name;
+			if ( !string.IsNullOrEmpty( chosen ) ) return chosen;
+			return render?.Regions.FirstOrDefault( v => string.Equals( v.Name, region, StringComparison.OrdinalIgnoreCase ) )?.Permutations.FirstOrDefault()?.Name ?? "";
+		}
+		return new PhysicsModelPlan( new PhysicsModelTag( model.PhysicsModel, PermutationOf ), render );
+	}
+
 	// A frame's rotation with its forward, left and up as x, y and z, a hinge turning about up.
 	// A ragdoll twists about its left and limits its plane against its up, so those go to z and x.
 	static Quaternion FrameRotation( PhysicsModelConstraintFrame frame, bool ragdoll )
