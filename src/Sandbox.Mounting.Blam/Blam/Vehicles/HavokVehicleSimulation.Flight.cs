@@ -97,6 +97,12 @@ public sealed partial class HavokVehicleSimulation
 		var boost = BoostScale;
 		var maximumForward = p.MaximumForwardSpeed * pitchScale * boost;
 		var facing = aim;
+		// A driver's facing rises by the fixed gun pitch, for attitude and velocity alike (Banshee 0.25 rad: MCC flies 14.36 degrees nose up with a level aim).
+		if ( Rules.IsHalo3 && input.HasDriver && p.FixedGunPitch != 0f )
+		{
+			var side = Normalized( Vector3.Cross( Vector3.UnitZ, facing ), left );
+			facing = Vector3.Normalize( Vector3.Transform( facing, Quaternion.CreateFromAxisAngle( side, -p.FixedGunPitch ) ) );
+		}
 		var referenceUp = Normalized( Vector3.UnitZ - facing * facing.Z, up );
 		var referenceLeft = Normalized( Vector3.Cross( referenceUp, facing ), left );
 		var desired = facing * (fighterForward * pitchScale * boost);
@@ -141,8 +147,6 @@ public sealed partial class HavokVehicleSimulation
 
 		// Dead-beat attitude: the angular velocity that closes the rotation to the target frame in pi / turn rate seconds.
 		var target3 = running ? TrickFrame( facing, referenceLeft, referenceUp, progress ) : Frame( facing, referenceLeft, referenceUp );
-		if ( Rules.IsHalo3 && input.HasDriver && p.FixedGunPitch != 0f )
-			target3 = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( referenceLeft, p.FixedGunPitch ) * target3 );
 		if ( !(running && trickType == 3) )
 		{
 			var slideBound = fighterSlide >= 0f ? p.MaximumLeftSlide : p.MaximumRightSlide;
@@ -180,11 +184,14 @@ public sealed partial class HavokVehicleSimulation
 		};
 	}
 
-	// vehicle_compute_acceleration: close the velocity error in a tick, limited by the accelerate or decelerate rate.
+	// vehicle_compute_acceleration: the limit runs from the decelerate rate to the accelerate rate by cos^2 of the angle between the correction and the desired velocity.
 	Vector3 TowardVelocity( Vector3 desired, Vector3 velocity, float accelerate, float decelerate )
 	{
+		accelerate = MathF.Abs( accelerate );
+		decelerate = MathF.Abs( decelerate );
 		var acceleration = (desired - velocity) / Dt;
-		var limit = MathF.Abs( desired.LengthSquared() >= velocity.LengthSquared() ? accelerate : decelerate );
+		var along = Vector3.Dot( acceleration, desired );
+		var limit = along > 1e-4f ? decelerate + along * along / (acceleration.LengthSquared() * desired.LengthSquared()) * (accelerate - decelerate) : decelerate;
 		var size = acceleration.Length();
 		return size > limit && size > 0f ? acceleration * (limit / size) : acceleration;
 	}
