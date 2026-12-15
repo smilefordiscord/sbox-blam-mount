@@ -1,0 +1,279 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+using Blam.Vehicles;
+
+namespace Blam.Tests.Support;
+
+// One vehtel recording (scratch/mcchost/vehtel.py): a row per game tick with the inputs the vehicle received and its state after the tick.
+public sealed class VehicleTrace
+{
+	readonly Dictionary<string, int> columns;
+	readonly string[][] rows;
+
+	VehicleTrace( string name, Dictionary<string, int> columns, string[][] rows )
+	{
+		Name = name;
+		this.columns = columns;
+		this.rows = rows;
+	}
+
+	public string Name { get; }
+	public int Count => rows.Length;
+	public IEnumerable<string> Columns => columns.Keys;
+
+	public static VehicleTrace Load( string path ) => Parse( Path.GetFileNameWithoutExtension( path ), File.ReadAllText( path ) );
+
+	public static VehicleTrace Parse( string name, string text )
+	{
+		var lines = text.Split( '\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries );
+		var header = lines[0].Split( ',' );
+		var columns = new Dictionary<string, int>();
+		for ( var i = 0; i < header.Length; i++ ) columns[header[i]] = i;
+		return new VehicleTrace( name, columns, lines.Skip( 1 ).Select( l => l.Split( ',' ) ).ToArray() );
+	}
+
+	public bool Has( string column ) => columns.ContainsKey( column );
+
+	public string Text( int row, string column ) => columns.TryGetValue( column, out var i ) && i < rows[row].Length ? rows[row][i] : "";
+
+	// NaN when the column is missing or blank (the physics capture is blank on ticks the vehicle slept).
+	public float this[int row, string column] => float.TryParse( Text( row, column ), NumberStyles.Float, CultureInfo.InvariantCulture, out var v ) ? v : float.NaN;
+
+	public bool Fresh( int row ) => this[row, "phys_fresh"] == 1f;
+
+	public HavokVehicleBodyState Body( int row )
+	{
+		var forward = new Vector3( this[row, "fwd_x"], this[row, "fwd_y"], this[row, "fwd_z"] );
+		var up = new Vector3( this[row, "up_x"], this[row, "up_y"], this[row, "up_z"] );
+		return new HavokVehicleBodyState
+		{
+			Position = new Vector3( this[row, "pos_x"], this[row, "pos_y"], this[row, "pos_z"] ),
+			Rotation = Frame( forward, up ),
+			LinearVelocity = new Vector3( this[row, "vel_x"], this[row, "vel_y"], this[row, "vel_z"] ),
+			AngularVelocity = new Vector3( this[row, "angvel_x"], this[row, "angvel_y"], this[row, "angvel_z"] ),
+		};
+	}
+
+	public static Quaternion Frame( Vector3 forward, Vector3 up )
+	{
+		forward = Vector3.Normalize( forward );
+		var left = Vector3.Normalize( Vector3.Cross( up, forward ) );
+		up = Vector3.Cross( forward, left );
+		var basis = new Matrix4x4( forward.X, forward.Y, forward.Z, 0f, left.X, left.Y, left.Z, 0f, up.X, up.Y, up.Z, 0f, 0f, 0f, 0f, 1f );
+		return Quaternion.Normalize( Quaternion.CreateFromRotationMatrix( basis ) );
+	}
+
+	// The inputs as the vehicle received them: the unit's throttle (stick in the facing frame), its aim, and the held buttons.
+	public HavokVehicleControls Controls( int row )
+	{
+		var yaw = this[row, "unit_aim_yaw_deg"] * MathF.PI / 180f;
+		var pitch = this[row, "aim_pitch_deg"] * MathF.PI / 180f;
+		var buttons = Text( row, "in_buttons" ).Split( '+', StringSplitOptions.RemoveEmptyEntries );
+		var lt = this[row, "in_lt"];
+		return new HavokVehicleControls
+		{
+			HasDriver = this[row, "driver_in"] == 1f,
+			LocalDriver = true,
+			Throttle = new Vector2( this[row, "unit_throttle_x"], this[row, "unit_throttle_y"] ),
+			Vertical = Zero( this[row, "unit_throttle_z"] ),
+			DesiredFacing = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
+			Boost = lt > 0f,
+			Trick = buttons.Contains( "x" ),
+			Jump = buttons.Contains( "a" ),
+		};
+	}
+
+	static float Zero( float value ) => float.IsNaN( value ) ? 0f : value;
+}
+
+// The analytic plane the recordings were made on. Rays hit the triangles; Havok's closest-point query sees them grown by the landscape's convex radius (0.05 m).
+public sealed class FlatGround( float height ) : IVehiclePhysicsWorld
+{
+	public const float ConvexRadius = 0.05f / 3.048f;
+
+	public float Height { get; } = height;
+
+	public VehicleTraceHit Raycast( Vector3 start, Vector3 end )
+	{
+		if ( start.Z < Height || end.Z > Height || start.Z == end.Z ) return default;
+		var t = (start.Z - Height) / (start.Z - end.Z);
+		var at = Vector3.Lerp( start, end, t );
+		return new VehicleTraceHit( true, t, t * Vector3.Distance( start, end ), at, Vector3.UnitZ, Vector3.Zero, false );
+	}
+
+	public VehicleTraceHit ClosestPoint( Vector3 center, float radius, float minimumNormalZ )
+	{
+		var surface = Height + ConvexRadius;
+		var distance = center.Z - surface;
+		if ( distance > radius || distance < 0f ) return default;
+		return new VehicleTraceHit( true, distance / MathF.Max( radius, 1e-6f ), distance, center with { Z = surface }, Vector3.UnitZ, Vector3.Zero, false );
+	}
+}
+
+// What the sim produced on one tick: the body after the world advance, the internals as the vehicle update left them.
+public sealed record VehicleTraceSample( HavokVehicleBodyState Body, float Rpm, int Gear, float Steer, float[] Compression, bool[] Grounded, bool[] Sliding, int Mask,
+	float[] AntiGravityCompression, bool[] AntiGravityActive, float Hover, float[] NormalForce );
+
+// One signal compared between the recording and the sim; Error is NaN on ticks the recording has nothing to compare.
+public sealed record VehicleTraceSignal( string Name, string Unit, float Tolerance, Func<VehicleTrace, int, VehicleTraceSample, float> Error );
+
+public sealed record VehicleTraceStats( string Signal, string Unit, float Tolerance, float Max, float Rms, int FirstOut, int Compared );
+
+public sealed class VehicleTraceReplay
+{
+	public VehicleTraceReplay( HavokVehicleDefinition definition, VehicleTrace trace, float ground )
+	{
+		Definition = definition;
+		Trace = trace;
+		World = new FlatGround( ground );
+	}
+
+	public HavokVehicleDefinition Definition { get; }
+	public VehicleTrace Trace { get; }
+	public FlatGround World { get; }
+	public HavokVehicleSimulation Simulation { get; private set; }
+	public HavokVehicleBodyState Body;
+	public List<(int Row, VehicleTraceSample Sample)> Samples { get; } = [];
+
+	// Starts from the recorded state of row start after settle quiet ticks with the driver in, then replays rows start+1 .. start+count.
+	public VehicleTraceReplay Run( int start, int count, int settle )
+	{
+		Simulation = new HavokVehicleSimulation( Definition );
+		Body = Trace.Body( start );
+		var quiet = new HavokVehicleControls { HasDriver = true, LocalDriver = true, DesiredFacing = Body.Forward with { Z = 0f } };
+		for ( var i = 0; i < settle; i++ )
+		{
+			var hold = Trace.Body( start );
+			Simulation.Tick( ref hold, World, quiet );
+		}
+		Samples.Clear();
+		var end = Math.Min( Trace.Count - 1, start + count );
+		for ( var row = start + 1; row <= end; row++ )
+		{
+			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
+			var internals = Snapshot();
+			HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
+			Samples.Add( (row, internals with { Body = Body }) );
+		}
+		return this;
+	}
+
+	VehicleTraceSample Snapshot()
+	{
+		var physics = Simulation.Physics;
+		var points = physics.FrictionPoints;
+		var pads = physics.AntiGravityPoints;
+		return new VehicleTraceSample( Body, Simulation.Engine?.AngularVelocity ?? 0f, Simulation.Engine?.Gear ?? -1, Simulation.Current.SteeringAngle,
+			points.Select( p => p.Grounded ? p.Compression : 0f ).ToArray(), points.Select( p => p.Grounded ).ToArray(), points.Select( p => p.Sliding ).ToArray(),
+			physics.NotFirmlyGroundedMask, pads.Select( p => p.Active ? p.Compression : 0f ).ToArray(), pads.Select( p => p.Active ).ToArray(),
+			Simulation.Current.Hover, points.Select( p => p.NormalForce ).ToArray() );
+	}
+
+	public List<VehicleTraceStats> Stats( IEnumerable<VehicleTraceSignal> signals ) => signals.Select( s =>
+	{
+		var max = 0f;
+		var sum = 0.0;
+		var n = 0;
+		var first = -1;
+		foreach ( var (row, sample) in Samples )
+		{
+			var e = MathF.Abs( s.Error( Trace, row, sample ) );
+			if ( float.IsNaN( e ) ) continue;
+			max = MathF.Max( max, e );
+			sum += e * e;
+			n++;
+			if ( first < 0 && e > s.Tolerance ) first = (int)Trace[row, "tick"];
+		}
+		return new VehicleTraceStats( s.Name, s.Unit, s.Tolerance, max, n > 0 ? (float)Math.Sqrt( sum / n ) : float.NaN, first, n );
+	} ).Where( s => s.Compared > 0 ).ToList();
+
+	// Per tick, each signal's recorded and simulated values side by side, for working out which term departs first.
+	public string Dump()
+	{
+		var text = new StringBuilder( "tick,seg,pos_err,yaw_t,yaw_s,pitch_t,pitch_s,roll_t,roll_s,vx_t,vx_s,vy_t,vy_s,vz_t,vz_s,wx_t,wx_s,wy_t,wy_s,wz_t,wz_s,rpm_t,rpm_s,gear_t,gear_s,steer_t,steer_s,mask_t,mask_s" );
+		var points = Definition.FrictionPoints.Count;
+		var pads = Definition.AntiGravityPoints.Count;
+		for ( var i = 0; i < points; i++ ) text.Append( $",c{i}_t,c{i}_s,sl{i}_t,sl{i}_s,n{i}_t,n{i}_s" );
+		for ( var i = 0; i < pads; i++ ) text.Append( $",ag{i}_t,ag{i}_s" );
+		text.Append( '\n' );
+		static string F( float v ) => float.IsNaN( v ) ? "" : v.ToString( "0.######", CultureInfo.InvariantCulture );
+		foreach ( var (row, s) in Samples )
+		{
+			var t = Trace;
+			var b = s.Body;
+			var (yaw, pitch, roll) = Angles( b );
+			var cells = new List<string>
+			{
+				t.Text( row, "tick" ), t.Text( row, "segment" ), F( Vector3.Distance( b.Position, t.Body( row ).Position ) ),
+				F( t[row, "yaw_deg"] ), F( yaw ), F( t[row, "pitch_deg"] ), F( pitch ), F( t[row, "roll_deg"] ), F( roll ),
+				F( t[row, "vel_x"] ), F( b.LinearVelocity.X ), F( t[row, "vel_y"] ), F( b.LinearVelocity.Y ), F( t[row, "vel_z"] ), F( b.LinearVelocity.Z ),
+				F( t[row, "angvel_x"] ), F( b.AngularVelocity.X ), F( t[row, "angvel_y"] ), F( b.AngularVelocity.Y ), F( t[row, "angvel_z"] ), F( b.AngularVelocity.Z ),
+				F( t[row, "eng_rpm"] ), F( s.Rpm ), F( t[row, "gear"] ), s.Gear.ToString(), F( t[row, "steer_angle"] ), F( s.Steer ),
+				F( t[row, "grounded_mask"] ), s.Mask.ToString(),
+			};
+			for ( var i = 0; i < points; i++ )
+				cells.AddRange( [F( t[row, $"fp{i}_compression"] ), F( s.Compression[i] ), F( t[row, $"fp{i}_sliding"] ), s.Sliding[i] ? "1" : "0", F( t[row, $"fp{i}_normal_force"] ), F( s.NormalForce[i] )] );
+			for ( var i = 0; i < pads; i++ )
+				cells.AddRange( [F( t[row, $"ag{i}_compression"] ), F( s.AntiGravityCompression[i] )] );
+			text.Append( string.Join( ',', cells ) ).Append( '\n' );
+		}
+		return text.ToString();
+	}
+
+	// Yaw, pitch (nose up +) and roll in degrees, as vehtel writes them.
+	public static (float Yaw, float Pitch, float Roll) Angles( in HavokVehicleBodyState body )
+	{
+		var f = body.Forward;
+		var l = body.Left;
+		var u = body.Up;
+		const float D = 180f / MathF.PI;
+		return (MathF.Atan2( f.Y, f.X ) * D, MathF.Asin( Math.Clamp( f.Z, -1f, 1f ) ) * D, MathF.Atan2( -l.Z, u.Z ) * D);
+	}
+
+	static float Wrap( float degrees ) => degrees - 360f * MathF.Round( degrees / 360f );
+
+	static float Fresh( VehicleTrace t, int row, float value ) => t.Fresh( row ) ? value : float.NaN;
+
+	// The signals every vehicle has, then the per-type internals the recording decodes.
+	public static List<VehicleTraceSignal> Signals( HavokVehicleDefinition definition )
+	{
+		var list = new List<VehicleTraceSignal>
+		{
+			new( "position", "wu", 0.02f, ( t, r, s ) => Vector3.Distance( s.Body.Position, t.Body( r ).Position ) ),
+			new( "yaw", "deg", 1f, ( t, r, s ) => Wrap( Angles( s.Body ).Yaw - t[r, "yaw_deg"] ) ),
+			new( "pitch", "deg", 0.25f, ( t, r, s ) => Angles( s.Body ).Pitch - t[r, "pitch_deg"] ),
+			new( "roll", "deg", 0.25f, ( t, r, s ) => Wrap( Angles( s.Body ).Roll - t[r, "roll_deg"] ) ),
+			new( "velocity", "wu/s", 0.05f, ( t, r, s ) => Vector3.Distance( s.Body.LinearVelocity, t.Body( r ).LinearVelocity ) ),
+			new( "angular velocity", "deg/s", 2f, ( t, r, s ) => Vector3.Distance( s.Body.AngularVelocity, t.Body( r ).AngularVelocity ) * 180f / MathF.PI ),
+		};
+		if ( definition.Jeep is not null )
+		{
+			list.Add( new( "engine rpm", "rad/s", 0.1f, ( t, r, s ) => s.Rpm - t[r, "eng_rpm"] ) );
+			list.Add( new( "gear", "ticks off", 0.5f, ( t, r, s ) => s.Gear == (int)t[r, "gear"] ? 0f : 1f ) );
+			list.Add( new( "steer angle", "rad", 0.01f, ( t, r, s ) => s.Steer - t[r, "steer_angle"] ) );
+		}
+		for ( var i = 0; i < definition.FrictionPoints.Count; i++ )
+		{
+			var p = i;
+			list.Add( new( $"fp{p} compression", "wu", 0.003f, ( t, r, s ) => Fresh( t, r, s.Compression[p] - t[r, $"fp{p}_compression"] ) ) );
+			list.Add( new( $"fp{p} sliding", "ticks off", 0.5f, ( t, r, s ) => Fresh( t, r, (s.Sliding[p] ? 1f : 0f) - t[r, $"fp{p}_sliding"] ) ) );
+		}
+		if ( definition.FrictionPoints.Count > 0 )
+			list.Add( new( "grounded mask", "ticks off", 0.5f, ( t, r, s ) => Fresh( t, r, s.Mask == (int)t[r, "grounded_mask"] ? 0f : 1f ) ) );
+		for ( var i = 0; i < definition.AntiGravityPoints.Count; i++ )
+		{
+			var p = i;
+			list.Add( new( $"ag{p} compression", "", 0.01f, ( t, r, s ) => Fresh( t, r, s.AntiGravityCompression[p] - t[r, $"ag{p}_compression"] ) ) );
+		}
+		return list;
+	}
+
+	public static string Table( string title, IEnumerable<VehicleTraceStats> stats )
+	{
+		var text = new StringBuilder( $"| {title} | unit | max | rms | first tick out (tol) |\n|---|---|---|---|---|\n" );
+		foreach ( var s in stats )
+			text.Append( CultureInfo.InvariantCulture, $"| {s.Signal} | {s.Unit} | {s.Max:0.####} | {s.Rms:0.####} | {(s.FirstOut < 0 ? "-" : s.FirstOut.ToString( CultureInfo.InvariantCulture ))} ({s.Tolerance:0.###}) |\n" );
+		return text.ToString();
+	}
+}

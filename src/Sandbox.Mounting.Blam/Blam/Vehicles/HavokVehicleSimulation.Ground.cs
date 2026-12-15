@@ -188,7 +188,7 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// The velocity change toward zero lateral speed the Chopper's marker force asks for this tick.
-	static float SeekMagnitude( float value, float acceleration, float maximum, float exponent )
+	float SeekMagnitude( float value, float acceleration, float maximum, float exponent )
 	{
 		var size = MathF.Abs( value );
 		if ( size <= 0f ) return 0f;

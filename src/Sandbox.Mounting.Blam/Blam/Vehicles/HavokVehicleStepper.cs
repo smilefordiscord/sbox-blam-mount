@@ -8,10 +8,9 @@ using Vector3 = System.Numerics.Vector3;
 // A push on another body in world units (kg wu/s) at a world point; Body is the host's handle.
 public readonly record struct VehicleReaction( object Body, Vector3 Position, Vector3 Impulse );
 
-// Runs Halo's 30 Hz vehicle ticks on a fixed host step of any length, splitting each tick's velocity change so the body lands where Halo's tick-then-advance puts it.
+// Runs Halo's vehicle ticks (Rules.TicksPerSecond) on a fixed host step of any length, splitting each tick's velocity change so the body lands where Halo's tick-then-advance puts it.
 public sealed class HavokVehicleStepper( HavokVehicleSimulation simulation )
 {
-	public const double TickLength = 1.0 / HavokVehicleRules.TicksPerSecond;
 	const double Epsilon = 1e-9;
 
 	readonly List<VehicleReaction> reactions = new();
@@ -21,6 +20,7 @@ public sealed class HavokVehicleStepper( HavokVehicleSimulation simulation )
 	Vector3 carriedLinear, carriedAngular;
 
 	public HavokVehicleSimulation Simulation { get; } = simulation;
+	public double TickLength { get; } = 1.0 / simulation.Rules.TicksPerSecond;
 
 	// Host clock times of the ticks Simulation.Previous and Current came from.
 	public double PreviousTickTime { get; private set; } = double.NaN;

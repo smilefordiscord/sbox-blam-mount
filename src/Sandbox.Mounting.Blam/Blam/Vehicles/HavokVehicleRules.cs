@@ -1,3 +1,5 @@
+using System;
+
 namespace Blam.Vehicles;
 
 // Every place the Halo 2 and Halo 3 vehicle code differs, so the shared sim reads one table instead of testing the game.
@@ -42,14 +44,20 @@ public sealed record HavokVehicleRules
 	// Halo 3 boosting forces the stick to full forward.
 	public bool BoostForcesThrottle { get; init; }
 
+	// Game ticks per second; the vehicle update and the Havok world advance run once per tick.
+	public int TicksPerSecond { get; init; } = 30;
+	public float TickLength => 1f / TicksPerSecond;
+
+	// Halo 3 writes its tick-count thresholds for 30 Hz and multiplies them by floor(ticks per second / 30).
+	public int TickCountScale => Math.Max( 1, TicksPerSecond / 30 );
+
 	public const float Gravity = 4.1712594f;
-	public const float TicksPerSecond = 30f;
-	public const float TickLength = 1f / TicksPerSecond;
 
 	public static readonly HavokVehicleRules Halo3 = new()
 	{
 		Game = "halo3",
 		IsHalo3 = true,
+		TicksPerSecond = 60,
 		GripGain = 0.033f,
 		ClampGripNormalForce = true,
 		FrictionFrameFromMarker = false,
@@ -69,6 +77,7 @@ public sealed record HavokVehicleRules
 	{
 		Game = "halo2",
 		IsHalo3 = false,
+		TicksPerSecond = 30,
 		GripGain = 1f / 30f,
 		ClampGripNormalForce = false,
 		FrictionFrameFromMarker = true,

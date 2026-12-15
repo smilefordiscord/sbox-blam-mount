@@ -230,7 +230,7 @@ public sealed class HavokVehiclePhysicsTests
 		physics.Apply( ref free, 0f, Vector3.Zero, Vector3.Zero );
 		var damped = body;
 		physics.Apply( ref damped, 1f, Vector3.Zero, Vector3.Zero );
-		var tick = HavokVehicleRules.TickLength;
+		var tick = HavokVehicleRules.For( game ).TickLength;
 		// Under 0.5 wu/s needs at most 15 wu/s^2, under the 270 cap: removed in one tick. 0.7 rad/s needs 21 rad/s^2, capped at 18.
 		Assert.True( free.LinearVelocity.X > 0.3f );
 		Assert.Equal( 0f, damped.LinearVelocity.X, 4 );

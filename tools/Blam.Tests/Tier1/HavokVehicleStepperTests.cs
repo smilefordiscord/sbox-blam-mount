@@ -7,10 +7,10 @@ using static Blam.Tests.Tier1.HavokVehiclePhysicsTests;
 
 namespace Blam.Tests.Tier1;
 
-// The host's fixed step carrying Halo's 30 Hz ticks: the body must follow the pure 30 Hz tick-then-advance path at any step rate.
+// The host's fixed step carrying Halo's ticks: the body must follow the pure tick-then-advance path at any step rate.
 public sealed class HavokVehicleStepperTests( ITestOutputHelper output )
 {
-	const float T = HavokVehicleRules.TickLength;
+	static readonly float T = HavokVehicleRules.Halo3.TickLength;
 
 	// Full throttle while the driver looks 45 degrees left: Halo 3 steers toward the view.
 	static readonly HavokVehicleControls GasLeft = Gas with { DesiredFacing = Vector3.Normalize( new Vector3( 1f, 1f, 0f ) ) };

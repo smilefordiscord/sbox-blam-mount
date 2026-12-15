@@ -7,12 +7,10 @@ using Quaternion = System.Numerics.Quaternion;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 
-// Halo 2 / Halo 3 vehicle motor program, one whole 30 Hz tick at a time. The host owns position integration and hull collision.
+// Halo 2 / Halo 3 vehicle motor program, one whole game tick at a time (Rules.TicksPerSecond). The host owns position integration and hull collision.
 public sealed partial class HavokVehicleSimulation
 {
-	public const float TickLength = HavokVehicleRules.TickLength;
 	public const float Gravity = HavokVehicleRules.Gravity;
-	const float Dt = TickLength;
 	const float StopSpeedSquared = 3.0625f;
 
 	readonly Dictionary<int, int> regionDamage = new();
@@ -32,6 +30,8 @@ public sealed partial class HavokVehicleSimulation
 
 	public HavokVehicleDefinition Definition { get; }
 	public HavokVehicleRules Rules { get; }
+	public float TickLength => Rules.TickLength;
+	float Dt => Rules.TickLength;
 	public HavokVehiclePhysics Physics { get; }
 	public HavokVehicleEngine Engine { get; }
 	public HavokVehicleOutputs Current { get; private set; }
@@ -48,7 +48,7 @@ public sealed partial class HavokVehicleSimulation
 	Vector2 aimRate;
 	bool aimInitialised;
 	float seatPower, gunnerPower;
-	int brakingTicks, stopTicks, airborneTicks;
+	int brakingTicks, stopTicks, airborneTicks, contactTicks;
 	bool braking, boosting, boostWanted;
 	float boostTimer, boostMark;
 	Vector3 contactUp = Vector3.UnitZ;
@@ -138,6 +138,8 @@ public sealed partial class HavokVehicleSimulation
 
 		var touching = Physics.AnyFrictionPointGrounded || Physics.ActiveAntiGravityCount > 0;
 		airborneTicks = touching ? 0 : Math.Min( airborneTicks + 1, 255 );
+		// Ticks in a row with a friction point on the ground (Halo also counts hull contacts here); the scout's sharp-turn grip fades with it.
+		contactTicks = Physics.AnyFrictionPointGrounded ? Math.Min( contactTicks + 1, 255 ) : 0;
 		ApplyGravity();
 		body = state;
 		WriteOutputs();
@@ -287,7 +289,7 @@ public sealed partial class HavokVehicleSimulation
 		{
 			var slow = state.LinearVelocity.LengthSquared() < StopSpeedSquared;
 			var enabled = Rules.IsHalo3 ? seatPower == 0f || slow : !input.HasDriver || slow;
-			if ( stopTicks <= 14 || !enabled ) return 0f;
+			if ( stopTicks <= (int)MathF.Round( 0.45f * Rules.TicksPerSecond ) || !enabled ) return 0f;
 			return Math.Clamp( (stopTicks * Dt - 0.45f) / 0.8f, 0f, 1f );
 		}
 	}
@@ -373,7 +375,7 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// physics_variable_position: move toward the target at a fixed rate inside [right, left], landing on it when the step passes it.
-	static float SeekPosition( float value, float target, float rate, float maximumLeft, float maximumRight )
+	float SeekPosition( float value, float target, float rate, float maximumLeft, float maximumRight )
 	{
 		var low = MathF.Min( maximumLeft, maximumRight );
 		var high = MathF.Max( maximumLeft, maximumRight );
@@ -384,7 +386,7 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// physics_variable_speed: accelerate away from zero, decelerate toward it, blended across zero inside one tick.
-	static float SeekSpeed( float value, float target, in VariableSpeedDefinition limits )
+	float SeekSpeed( float value, float target, in VariableSpeedDefinition limits )
 	{
 		var toward = MathF.Abs( limits.TowardRate ) * Dt;
 		var away = MathF.Abs( limits.AwayRate ) * Dt;

@@ -237,11 +237,16 @@ public static class VehicleReader
 			return (fallback, []);
 		var plan = PhysicsModelPlan.For( phmo, render );
 		var parts = new List<VehicleMassPart>();
+		// Rigid bodies on node -1 live in the object's own frame (the telemetry's centre of mass is their tag value), not on the node the plan hangs them from.
+		var (positions, rotations) = (new Vector3[plan.Bodies.Count], new Quaternion[plan.Bodies.Count]);
 		for ( var i = 0; i < plan.Bodies.Count; i++ )
 		{
 			var b = plan.Bodies[i];
+			var objectSpace = b.RigidBodies.Count > 0 && b.RigidBodies.All( r => r < phmo.RigidBodies.Count && phmo.RigidBodies[r].Node < 0 );
+			positions[i] = objectSpace ? Vector3.Zero : b.BindPosition;
+			rotations[i] = objectSpace ? Quaternion.Identity : SafeNormalize( b.BindRotation );
 			parts.Add( new VehicleMassPart( i, b.Motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed), b.Mass,
-				b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, SafeNormalize( b.BindRotation * b.InertiaRotation ),
+				positions[i] + Vector3.Transform( b.CenterOfMass, rotations[i] ), b.Inertia, SafeNormalize( rotations[i] * b.InertiaRotation ),
 				b.LinearDamping, b.AngularDamping ) );
 		}
 		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
@@ -253,7 +258,7 @@ public static class VehicleReader
 		{
 			var b = plan.Bodies[index];
 			foreach ( var shape in b.Shapes )
-				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( b.BindPosition, SafeNormalize( b.BindRotation ) ) );
+				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( positions[index], rotations[index] ) );
 		}
 		return (IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) }, hull);
 	}

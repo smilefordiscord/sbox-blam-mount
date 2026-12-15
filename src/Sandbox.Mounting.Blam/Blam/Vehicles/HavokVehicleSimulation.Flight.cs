@@ -50,7 +50,7 @@ public sealed partial class HavokVehicleSimulation
 		var p = Definition.Fighter;
 		var stick = new Vector2( throttle.X, throttle.Y );
 		trickTicks = Math.Min( trickTicks + 1, 254 );
-		if ( trickTicks > MathF.Round( TrickFrequency * HavokVehicleRules.TicksPerSecond ) && input.Trick && !BoostHeld
+		if ( trickTicks > MathF.Round( TrickFrequency * Rules.TicksPerSecond ) && input.Trick && !BoostHeld
 			&& (MathF.Abs( stick.X ) > 0.75f || MathF.Abs( stick.Y ) > 0.7f) )
 		{
 			var a = (MathF.Atan2( stick.Y, stick.X ) + 4f * MathF.PI) % MathF.Tau;
@@ -181,7 +181,7 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// vehicle_compute_acceleration: close the velocity error in a tick, limited by the accelerate or decelerate rate.
-	static Vector3 TowardVelocity( Vector3 desired, Vector3 velocity, float accelerate, float decelerate )
+	Vector3 TowardVelocity( Vector3 desired, Vector3 velocity, float accelerate, float decelerate )
 	{
 		var acceleration = (desired - velocity) / Dt;
 		var limit = MathF.Abs( desired.LengthSquared() >= velocity.LengthSquared() ? accelerate : decelerate );
@@ -189,7 +189,7 @@ public sealed partial class HavokVehicleSimulation
 		return size > limit && size > 0f ? acceleration * (limit / size) : acceleration;
 	}
 
-	static float StopOvershoot( float velocity, float acceleration )
+	float StopOvershoot( float velocity, float acceleration )
 	{
 		var next = velocity + acceleration * Dt;
 		return velocity != 0f && MathF.Sign( next ) != MathF.Sign( velocity ) ? -velocity / Dt : acceleration;
@@ -290,7 +290,7 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// Upward acceleration (gravity included) that reaches the target height without overshooting, clamped to the rotor limits.
-	static float AltitudeAcceleration( float velocity, float gravity, float minimum, float maximum, float distance )
+	float AltitudeAcceleration( float velocity, float gravity, float minimum, float maximum, float distance )
 	{
 		var desired = distance / Dt - Dt * gravity;
 		var brake = velocity > 0f ? gravity : gravity + maximum;
@@ -362,7 +362,7 @@ public sealed partial class HavokVehicleSimulation
 		return new Vector2( MathF.Atan2( Vector3.Dot( thrust, left ), vertical ), MathF.Atan2( Vector3.Dot( thrust, forward ), vertical ) );
 	}
 
-	static Vector2 SeekAngles( Vector2 current, Vector2 target, float rate )
+	Vector2 SeekAngles( Vector2 current, Vector2 target, float rate )
 	{
 		if ( rate <= 0f ) return target;
 		var step = rate * Dt;
@@ -412,7 +412,7 @@ public sealed partial class HavokVehicleSimulation
 			{
 				var limits = i == 0 ? p.Forward : i == 1 ? p.Left : p.Vertical;
 				var brake = -MathF.Sign( along ) * p.Drag * MathF.Abs( limits.TowardRate ) * (i == 0 ? p.VelocityScale : 1f);
-				var cap = MathF.Abs( along ) * 0.1f * HavokVehicleRules.TicksPerSecond;
+				var cap = MathF.Abs( along ) * 0.1f * Rules.TicksPerSecond;
 				force += axes[i] * (Math.Clamp( brake, -cap, cap ) * mass);
 			}
 		}
