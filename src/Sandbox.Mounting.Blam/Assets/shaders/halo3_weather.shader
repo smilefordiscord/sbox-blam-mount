@@ -5,30 +5,17 @@
 // Vertex: position = particle centre (world), normal = velocity (world, for streaks), TexCoord0.xy = corner (0-1, also the uv), TexCoord1 = (width, height in world units, alpha, additive).
 //
 
-HEADER
-{
-	Description = "Halo 3 weather particles";
-	DevShader = true;
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-	#include "sbox/common_features.slangh"
-}
+Mode( Forward );
 
-MODES
-{
-	Forward();
-}
+#include "sbox/common_features.slangh"
 
-COMMON
-{
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#include "sbox/shared.slangh"
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#include "sbox/shared.slangh"
 
-	#define CUSTOM_MATERIAL_INPUTS
-}
+#define CUSTOM_MATERIAL_INPUTS
 
 struct VertexInput
 {
@@ -45,94 +32,88 @@ struct PixelInput
 	float2 vAlpha : TEXCOORD1;
 };
 
-VS
+float g_flMinimumPixels < Attribute( "HaloMinimumPixels" ); Default( 1.5 ); >;
+float g_flStreak < Attribute( "Halo3WeatherStreak" ); Default( 0.0 ); >;
+
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	float g_flMinimumPixels < Attribute( "HaloMinimumPixels" ); Default( 1.5 ); >;
-	float g_flStreak < Attribute( "Halo3WeatherStreak" ); Default( 0.0 ); >;
+	PixelInput o = (PixelInput)0;
+	float3 toCamera = g_vCameraPositionWs - v.vPosition;
+	float distance = max( length( toCamera ), 1e-3 );
+	float3 view = toCamera / distance;
 
-	PixelInput MainVs( VertexInput v )
+	// World units per pixel at this distance.
+	float perPixel = 2.0 * distance * g_vInvViewportSize.y / max( g_matViewToProjection[1][1], 1e-3 );
+	float width = max( v.vParticle.x, g_flMinimumPixels * perPixel );
+	float height = max( v.vParticle.y, g_flMinimumPixels * perPixel );
+
+	float3 up = g_vCameraUpDirWs;
+	float3 right = normalize( cross( up, view ) );
+	if ( g_flStreak > 0.5 && dot( v.vVelocity, v.vVelocity ) > 1e-6 )
 	{
-		PixelInput o = (PixelInput)0;
-		float3 toCamera = g_vCameraPositionWs - v.vPosition;
-		float distance = max( length( toCamera ), 1e-3 );
-		float3 view = toCamera / distance;
-
-		// World units per pixel at this distance.
-		float perPixel = 2.0 * distance * g_vInvViewportSize.y / max( g_matViewToProjection[1][1], 1e-3 );
-		float width = max( v.vParticle.x, g_flMinimumPixels * perPixel );
-		float height = max( v.vParticle.y, g_flMinimumPixels * perPixel );
-
-		float3 up = g_vCameraUpDirWs;
-		float3 right = normalize( cross( up, view ) );
-		if ( g_flStreak > 0.5 && dot( v.vVelocity, v.vVelocity ) > 1e-6 )
+		// Long axis along the velocity as seen from the camera, short axis across it.
+		float3 along = normalize( v.vVelocity );
+		float3 across = cross( along, view );
+		if ( dot( across, across ) > 1e-6 )
 		{
-			// Long axis along the velocity as seen from the camera, short axis across it.
-			float3 along = normalize( v.vVelocity );
-			float3 across = cross( along, view );
-			if ( dot( across, across ) > 1e-6 )
-			{
-				up = along;
-				right = normalize( across );
-			}
+			up = along;
+			right = normalize( across );
 		}
-		else
-			up = normalize( cross( view, right ) );
-
-		float2 corner = v.vCorner.xy * 2 - 1;
-		float3 position = v.vPosition + right * ( corner.x * width * 0.5 ) - up * ( corner.y * height * 0.5 );
-		o.vPositionPs = Position3WsToPs( position );
-		o.vUv = v.vCorner.xy;
-		o.vAlpha = v.vParticle.zw;
-		return o;
 	}
+	else
+		up = normalize( cross( view, right ) );
+
+	float2 corner = v.vCorner.xy * 2 - 1;
+	float3 position = v.vPosition + right * ( corner.x * width * 0.5 ) - up * ( corner.y * height * 0.5 );
+	o.vPositionPs = Position3WsToPs( position );
+	o.vUv = v.vCorner.xy;
+	o.vAlpha = v.vParticle.zw;
+	return o;
 }
 
-PS
+#include "halo/color.slangh"
+
+RenderState( CullMode, NONE );
+RenderState( DepthEnable, true );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, true );
+RenderState( BlendOp, ADD );
+RenderState( SrcBlend, ONE );
+RenderState( DstBlend, INV_SRC_ALPHA );
+RenderState( SrcBlendAlpha, ZERO );
+RenderState( DstBlendAlpha, ONE );
+
+// The sprite's bindless index, its sRGB view's for an sRGB sprite whose format has one (then g_flSrgb is 0, else 1 decodes it here).
+float g_flSprite < Attribute( "Halo3WeatherSprite" ); Default( -1.0 ); >;
+SamplerState g_sSprite < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+float g_flSrgb < Attribute( "Halo3WeatherSrgb" ); Default( 1.0 ); >;
+float3 g_vTint < Attribute( "Halo3WeatherTint" ); Default3( 1.0, 1.0, 1.0 ); >;
+
+// Exposure as the other Halo 3 shaders: while Halo 3's post-processing runs (Halo3Hdr) the sprite goes out as x = colour * 2^E / 1.4938 with E from its state (bindless index), else through the tone curve here at the map's exposure.
+float g_flHdr < Attribute( "Halo3Hdr" ); Default( 0.0 ); >;
+float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
+float g_flSceneExposureStops < Attribute( "Halo3SceneExposureStops" ); Default( 0.0 ); >;
+
+#include "halo/halo3_tone.slangh"
+#include "halo/halo3_exposure.slangh"
+
+float3 Finish( float3 c )
 {
-	#include "halo/color.slangh"
+	bool live = H3LiveExposure();
+	float stops = live ? H3LiveStops() : g_flSceneExposureStops;
+	float3 x = max( c * exp2( stops ) / H3WhitePoint, 0 );
+	if ( live )
+		return min( x, 128 );
+	x = saturate( x );
+	return x * ( 1.5 - 0.5 * x * x ) * ( 15.0 / 16.0 );
+}
 
-	RenderState( CullMode, NONE );
-	RenderState( DepthEnable, true );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, true );
-	RenderState( BlendOp, ADD );
-	RenderState( SrcBlend, ONE );
-	RenderState( DstBlend, INV_SRC_ALPHA );
-	RenderState( SrcBlendAlpha, ZERO );
-	RenderState( DstBlendAlpha, ONE );
-
-	// The sprite's bindless index, its sRGB view's for an sRGB sprite whose format has one (then g_flSrgb is 0, else 1 decodes it here).
-	float g_flSprite < Attribute( "Halo3WeatherSprite" ); Default( -1.0 ); >;
-	SamplerState g_sSprite < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-	float g_flSrgb < Attribute( "Halo3WeatherSrgb" ); Default( 1.0 ); >;
-	float3 g_vTint < Attribute( "Halo3WeatherTint" ); Default3( 1.0, 1.0, 1.0 ); >;
-
-	// Exposure as the other Halo 3 shaders: while Halo 3's post-processing runs (Halo3Hdr) the sprite goes out as x = colour * 2^E / 1.4938 with E from its state (bindless index), else through the tone curve here at the map's exposure.
-	float g_flHdr < Attribute( "Halo3Hdr" ); Default( 0.0 ); >;
-	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
-	float g_flSceneExposureStops < Attribute( "Halo3SceneExposureStops" ); Default( 0.0 ); >;
-
-	#include "halo/halo3_tone.slangh"
-	#include "halo/halo3_exposure.slangh"
-
-	float3 Finish( float3 c )
-	{
-		bool live = H3LiveExposure();
-		float stops = live ? H3LiveStops() : g_flSceneExposureStops;
-		float3 x = max( c * exp2( stops ) / H3WhitePoint, 0 );
-		if ( live )
-			return min( x, 128 );
-		x = saturate( x );
-		return x * ( 1.5 - 0.5 * x * x ) * ( 15.0 / 16.0 );
-	}
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float4 sprite = saturate( Bindless::GetTexture2D( max( (int)round( g_flSprite ), 0 ) ).Sample( g_sSprite, i.vUv ) );
-		if ( g_flSrgb > 0.5 )
-			sprite.rgb = SrgbCurveToLinear( sprite.rgb );
-		float a = sprite.a * saturate( i.vAlpha.x );
-		clip( a > 1.0 / 512 ? 1 : -1 );
-		return float4( Finish( sprite.rgb * g_vTint ) * a, i.vAlpha.y > 0.5 ? 0 : a );
-	}
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
+{
+	float4 sprite = saturate( Bindless::GetTexture2D( max( (int)round( g_flSprite ), 0 ) ).Sample( g_sSprite, i.vUv ) );
+	if ( g_flSrgb > 0.5 )
+		sprite.rgb = SrgbCurveToLinear( sprite.rgb );
+	float a = sprite.a * saturate( i.vAlpha.x );
+	clip( a > 1.0 / 512 ? 1 : -1 );
+	return float4( Finish( sprite.rgb * g_vTint ) * a, i.vAlpha.y > 0.5 ? 0 : a );
 }
