@@ -181,7 +181,8 @@ public sealed class HavokVehiclePhysics
 		var ticks = Math.Max( 1, (int)MathF.Round( period * rules.TicksPerSecond ) );
 		var update = lastGroundUpdate is not { } last || gameTick - last >= ticks || (GroundQuerySlot is { } slot && (gameTick + slot) % ticks == 0);
 		if ( update ) lastGroundUpdate = gameTick;
-		var slots = rules.GroundPhantom ? rules.FrictionSphereLimit : 0;
+		// Both games query 8-sphere multispheres, and a hit lands in the slot of its sphere index whichever multisphere it came from: a later point's sphere stands in for point i mod 8 when closer.
+		var slots = rules.FrictionSphereLimit < int.MaxValue ? rules.FrictionSphereLimit : 0;
 
 		var onMoving = false;
 		var grounded = 0;
@@ -237,7 +238,7 @@ public sealed class HavokVehiclePhysics
 
 			var normal = point.PlaneNormal;
 			var distance = update && slots > 0 ? point.QueryDistance : Vector3.Dot( point.Position - point.PlanePoint, normal );
-			if ( distance > QueryRadius( point ) && !(slots > 0 && !update) ) continue;
+			if ( distance > QueryRadius( point ) && !(rules.GroundPhantom && !update) ) continue;
 			var compression = Math.Clamp( point.CurrentRadius - distance, 0.001f, MathF.Max( point.CurrentRadius, 0.001f ) );
 			if ( compression <= 0.0001f || point.CurrentRadius <= 0.0001f ) continue;
 			if ( point.PlaneMoving )
