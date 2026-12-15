@@ -89,7 +89,9 @@ public sealed class VehicleTrace
 				LocalDriver = true,
 				Throttle = new Vector2( this[row, "unit_throttle_x"], this[row, "unit_throttle_y"] ),
 				Vertical = Zero( this[row, "unit_throttle_z"] ),
-				DesiredFacing = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
+				// The vehicle unit's facing (+0x15C) is the driver's look as the unit control delivers it, a few 2^-14 turns off the raw look.
+				DesiredFacing = Has( "unit_facing_x" ) ? Vector3.Normalize( new Vector3( this[row, "unit_facing_x"], this[row, "unit_facing_y"], this[row, "unit_facing_z"] ) )
+					: new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
 				Boost = lt > 0f,
 				EBrake = lt > 0f,
 				Brake = buttons.Contains( "lb" ),

@@ -19,8 +19,12 @@ public sealed partial class HavokVehicleSimulation
 		UpdateBoost( ref throttle, false );
 		scoutSteering = SteeringTarget( p.Steering, false );
 		scoutTrick = input.Jump;
-		var stick = ProwlerControl ? new Vector2( throttle.X, 0f ) : RelativeStick( new Vector2( throttle.X, throttle.Y ) );
-		throttle = new Vector3( stick, throttle.Z );
+		// Halo 3 writes the stick turned into the hull frame to the physics instance; Halo 2 keeps the unit's throttle there (the pads bank by it) and turns it in the scout physics.
+		if ( Rules.IsHalo3 )
+		{
+			var stick = ProwlerControl ? new Vector2( throttle.X, 0f ) : RelativeStick( new Vector2( throttle.X, throttle.Y ) );
+			throttle = new Vector3( stick, throttle.Z );
+		}
 		Current.SteeringAngle = scoutSteering;
 		Current.SteeringFraction = Math.Clamp( scoutSteering / (MathF.PI / 2f), -1f, 1f );
 	}
@@ -31,7 +35,7 @@ public sealed partial class HavokVehicleSimulation
 		var mass = Definition.Mass;
 		var force = Vector3.Zero;
 		var torque = Vector3.Zero;
-		var stick = new Vector2( throttle.X, throttle.Y );
+		var stick = Rules.IsHalo3 ? new Vector2( throttle.X, throttle.Y ) : RelativeStick( new Vector2( throttle.X, throttle.Y ) );
 		var inertia = Physics.Inertia;
 		var boost = BoostScale;
 
