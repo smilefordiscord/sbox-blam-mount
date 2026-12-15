@@ -214,5 +214,9 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		}
 	}
 
-	void Component.ICollisionListener.OnCollisionStart( Collision collision ) => Wake();
+	// Only a parked body wakes on touch: a hull resting on the ground starts contacts every tick, which kept hover vehicles from ever parking.
+	void Component.ICollisionListener.OnCollisionStart( Collision collision )
+	{
+		if ( _parked ) Wake();
+	}
 }
