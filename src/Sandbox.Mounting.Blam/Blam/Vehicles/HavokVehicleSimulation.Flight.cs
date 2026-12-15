@@ -15,7 +15,7 @@ public sealed partial class HavokVehicleSimulation
 	const float Halo2StrafeBoost = 7.5f, Halo2OffStickDeceleration = 0.1f, Halo2CruisingThrottle = 0.4f, Halo2DiveScale = 0.4f;
 
 	float fighterTurn, fighterForward, fighterSlide, fighterLift;
-	// Halo 3's classic control reads the jump flag it latched last tick, then latches this tick's.
+	// Halo 3's classic control reads the brake flag it latched last tick, then latches this tick's.
 	bool fighterJumpLatched;
 	int trickType, trickTicks = 254;
 	float vtolAltitude;
@@ -76,8 +76,8 @@ public sealed partial class HavokVehicleSimulation
 
 		var target = SteeringTarget( p.Steering, false );
 		fighterTurn = SeekPosition( fighterTurn, target, p.Turning.TurnRate, p.Turning.MaximumLeftTurn, p.Turning.MaximumRightTurn );
-		var stopped = (Rules.IsHalo3 ? fighterJumpLatched : input.Jump) && !running && !boostWanted;
-		fighterJumpLatched = input.Jump;
+		var stopped = (Rules.IsHalo3 ? fighterJumpLatched : ExplicitBrake) && !running && !boostWanted;
+		fighterJumpLatched = ExplicitBrake;
 		fighterForward = SeekSpeed( fighterForward, stopped ? 0f : Target( throttle.X, p.Forward ), p.Forward );
 		fighterSlide = SeekSpeed( fighterSlide, stopped && Rules.IsHalo3 ? 0f : Target( throttle.Y, p.Slide ), p.Slide );
 		Current.SteeringAngle = fighterTurn;
@@ -102,7 +102,8 @@ public sealed partial class HavokVehicleSimulation
 		var facing = aim;
 		var referenceUp = Normalized( Vector3.UnitZ - facing * facing.Z, up );
 		var referenceLeft = Normalized( Vector3.Cross( referenceUp, facing ), left );
-		var desired = (Rules.IsHalo3 ? forward : facing) * (fighterForward * pitchScale * boost);
+		// Both games thrust along the hull, leaving the facing to the attitude.
+		var desired = forward * (fighterForward * pitchScale * boost);
 
 		var trickInput = input.Trick || input.Jump;
 		var accelerationScale = boosting && !running && !trickInput ? 1f

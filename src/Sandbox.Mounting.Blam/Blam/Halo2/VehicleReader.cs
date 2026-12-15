@@ -48,7 +48,7 @@ public static class VehicleReader
 		var render = model?.RenderModel is { Address: not 0 } mode && mode.Class == RenderModelTag.Class ? new RenderModelTag( mode ) : null;
 		var selected = model?.FindVariant( variant ?? obj.DefaultVariant );
 		var markers = Markers( render );
-		var (body, hull) = RigidBody( model );
+		var (body, hull) = RigidBody( model, selected );
 		var kind = v.Enum( "type" ) switch
 		{
 			0 => HavokVehicleKind.HumanTank,
@@ -119,7 +119,7 @@ public static class VehicleReader
 			CameraMarkerName = camera,
 			DefaultCameraTrack = track,
 
-			Jeep = kind == HavokVehicleKind.HumanJeep ? new( steering, turning, Engine( v ), v.Float( "wheel circumference" ), 0f, (flags & (1 << 17)) != 0 ) : null,
+			Jeep = kind == HavokVehicleKind.HumanJeep ? new( steering, turning, Engine( v ), v.Float( "wheel circumference" ), GravityAdjust, (flags & (1 << 17)) != 0 ) : null,
 			Tank = kind == HavokVehicleKind.HumanTank ? Tank( v ) : null,
 			Scout = kind == HavokVehicleKind.AlienScout ? Scout( v, steering ) : null,
 			Fighter = kind == HavokVehicleKind.AlienFighter ? Fighter( v, steering, turning ) : null,
@@ -157,10 +157,10 @@ public static class VehicleReader
 	}
 
 	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), and those bodies' solid shapes, in model space.
-	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull) RigidBody( ModelTag model )
+	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull) RigidBody( ModelTag model, ModelVariant variant )
 	{
 		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, [] );
-		if ( model is null || PhysicsModelPlan.For( model ) is not { } plan ) return (fallback, []);
+		if ( model is null || PhysicsModelPlan.For( model, variant ) is not { } plan ) return (fallback, []);
 		var parts = plan.Bodies.Select( ( b, i ) => new VehicleMassPart( i, b.Motion is not (PhysicsModelMotion.Fixed or PhysicsModelMotion.Keyframed), b.Mass,
 			b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, Quaternion.Normalize( b.BindRotation * b.InertiaRotation ),
 			b.LinearDamping, b.AngularDamping ) ).ToList();
@@ -298,8 +298,11 @@ public static class VehicleReader
 		var deceleration = v.Float( "slide deceleration" );
 		var scale = v.Float( "turn scale" );
 		return new( 1.91986f, scale, scale, left, right, acceleration, deceleration,
-			left, right, acceleration, deceleration, Engine( v ), v.Float( "wheel circumference" ), 0f );
+			left, right, acceleration, deceleration, Engine( v ), v.Float( "wheel circumference" ), GravityAdjust );
 	}
+
+	// Halo 2's gravity hook keeps 0.45 of the along-ground gravity on a mostly grounded jeep or tank; Halo 3 moved it into the tag.
+	const float GravityAdjust = 0.45f;
 
 	static AlienScoutParams Scout( Fields v, SteeringControlDefinition steering )
 	{
