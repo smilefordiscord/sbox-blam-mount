@@ -145,6 +145,9 @@ public sealed class VehicleTraceReplay
 	public HavokVehicleBodyState Body;
 	public List<(int Row, VehicleTraceSample Sample)> Samples { get; } = [];
 
+	// Holds the hull above the plain (a stand-in for Havok's contacts) for drops and landings.
+	public bool HullContact { get; set; } = true;
+
 	// The object's ground-query stagger slot in MCC's scheduler; recordings do not carry it, so FitGroundQuerySlot finds it.
 	public int? GroundQuerySlot { get; set; }
 
@@ -165,12 +168,18 @@ public sealed class VehicleTraceReplay
 		for ( var row = start + 1; row <= end; row++ )
 		{
 			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
+			if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + FlatGround.ConvexRadius, Simulation.TickLength );
 			var internals = Snapshot();
 			HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
 			Samples.Add( (row, internals with { Body = Body }) );
 		}
 		return this;
 	}
+
+	// Quiet ticks that bring the driver seat's power to what the recording shows at row (drops start mid-powerup).
+	public int PoweredTicks( int row ) => Trace.Has( "unit_power" )
+		? (int)MathF.Round( Trace[row, "unit_power"] * Definition.DriverPowerupTime * HavokVehicleRules.For( Definition.Game ).TicksPerSecond )
+		: 0;
 
 	// Vehicles that re-query the ground every few ticks (the Scorpion, every 4) depend on which ticks MCC queried; picks the stagger slot whose replay follows the recorded compressions best.
 	public VehicleTraceReplay FitGroundQuerySlot( int start, int count, int settle )

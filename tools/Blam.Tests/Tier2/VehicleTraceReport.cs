@@ -15,7 +15,7 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 	static string Output => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_OUT" ) ?? @"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\vehtel_fixtures\report";
 
 	// Where each manoeuvre starts: the last of the 30 quiet ticks, or for the drop the first tick after the driver's entry transient.
-	public static (int Start, int Settle) StartOf( string manoeuvre ) => manoeuvre == "drop" ? (11, 0) : (29, 150);
+	public static (int Start, int? Settle) StartOf( string manoeuvre ) => manoeuvre == "drop" ? (11, null) : (29, 150);
 
 	[SkippableFact]
 	public void ReplayAllRecordings()
@@ -37,7 +37,8 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 				if ( only is { Length: > 0 } && !only.Contains( vehicle ) && !only.Contains( $"{vehicle}/{manoeuvre}" ) ) continue;
 				var trace = VehicleTrace.Load( file );
 				var (start, settle) = StartOf( manoeuvre );
-				var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) ).FitGroundQuerySlot( start, trace.Count, settle );
+				var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) );
+				replay.FitGroundQuerySlot( start, trace.Count, settle ?? replay.PoweredTicks( start ) );
 				var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
 				File.WriteAllText( Path.Combine( Output, $"{vehicle}_{manoeuvre}.csv" ), replay.Dump() );
 				VehicleTraceStats Get( string name ) => stats.FirstOrDefault( s => s.Signal == name ) ?? new( name, "", 0f, 0f, 0f, -1, 0 );
