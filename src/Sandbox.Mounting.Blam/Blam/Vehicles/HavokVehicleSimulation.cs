@@ -432,6 +432,14 @@ public sealed partial class HavokVehicleSimulation
 			o.ClutchIn = Engine.ClutchIn;
 			o.ShiftCount = Engine.ShiftCount;
 			o.EngineFunction = Engine.MaximumAngularVelocity > 0f ? Math.Clamp( Engine.ShiftDip * Engine.AngularVelocity / Engine.MaximumAngularVelocity, 0f, 1f ) : 0f;
+			if ( Definition.Tank is { } tank )
+			{
+				// Halo 3 takes the left differential limit of the current gear, Halo 2 the larger of left and right.
+				var limit = Rules.IsHalo3
+					? (Engine.Gear == 0 ? tank.MaxLeftReverseDifferential : tank.MaxLeftDifferential)
+					: MathF.Max( MathF.Abs( tank.MaxLeftDifferential ), MathF.Abs( tank.MaxRightDifferential ) );
+				o.TreadGrind = VehicleAudioFormulas.TreadGrind( Engine.Gear, differential, limit, Engine.AngularVelocity, Engine.MaximumAngularVelocity );
+			}
 		}
 
 		var velocity = state.LinearVelocity;

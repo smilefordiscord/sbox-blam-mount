@@ -49,6 +49,9 @@ public sealed class HavokVehicleOutputs
 	public float EngineThrottle { get; internal set; }
 	public float EngineShiftDip { get; internal set; } = 1f;
 	public float EngineFunction { get; internal set; }
+	// Halo 3's scout wingtip contrail function, and a tank's tread grind.
+	public float ContrailFunction { get; internal set; }
+	public float TreadGrind { get; internal set; }
 	public float EngineLoadTorque { get; internal set; }
 	public int Gear { get; internal set; } = -1;
 	public bool ClutchIn { get; internal set; }
@@ -125,6 +128,8 @@ public sealed class HavokVehicleOutputs
 		EngineThrottle = other.EngineThrottle;
 		EngineShiftDip = other.EngineShiftDip;
 		EngineFunction = other.EngineFunction;
+		ContrailFunction = other.ContrailFunction;
+		TreadGrind = other.TreadGrind;
 		EngineLoadTorque = other.EngineLoadTorque;
 		Gear = other.Gear;
 		ClutchIn = other.ClutchIn;

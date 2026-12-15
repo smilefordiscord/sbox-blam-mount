@@ -19,6 +19,8 @@ public static class VehicleReader
 	static readonly TagClass VehicleClass = new( "vehi" );
 	static readonly TagClass RenderModelClass = new( "mode" );
 	static readonly TagClass CameraTrackClass = new( "trak" );
+	static readonly TagClass GlobalsClass = new( "matg" );
+	static readonly TagClass CollisionDamageClass = new( "cddf" );
 
 	public static HavokVehicleDefinition Read( TagEntry vehicleTag, string variant = null )
 	{
@@ -75,6 +77,7 @@ public static class VehicleReader
 		var accelScale = data.F32( 0x14 );
 		var aimingVelMax = data.F32( 0x188 );
 		var aimingAccelMax = data.F32( 0x18C );
+		var collision = ReadCollisionDamage( vehicleTag, data );
 
 		return new HavokVehicleDefinition
 		{
@@ -139,7 +142,37 @@ public static class VehicleReader
 			SuspensionSoundPath = TagPath( data.Reference( 0x3BC ) ),
 			CrashSoundPath = "",
 			SpecialEffectPath = TagPath( data.Reference( 0x3CC ) ),
+			CollisionDamage = collision.Own,
+			BoostCollisionDamage = collision.Boost,
+			PlayerCollisionDamage = collision.Player,
+			DefaultCollisionDamage = collision.Default,
+			CollisionDamageUpperBound = collision.UpperBound,
+			MaterialEffectsPath = TagPath( data.Reference( 0x80 ) ),
+			SweetenerSize = data.U8( 0x1A ),
+			DamageInfo = DestructiblePropReader.ReadDamageInfo( obj.Model ),
+			RegionNames = render?.Regions.Select( r => r.Name ?? "" ).ToArray() ?? Array.Empty<string>(),
 		};
+	}
+
+	// The object's cddf (+0x54) and boost cddf (+0x278), and the multiplayer biped's, each resolved against the globals' default cddf (+0x4FC); the globals' collision damage effect (+0x4EC) gives the upper bound.
+	static (CollisionDamageDefinition Own, CollisionDamageDefinition? Boost, CollisionDamageDefinition Player, CollisionDamageDefinition Default, float UpperBound) ReadCollisionDamage( TagEntry vehicleTag, TagView data )
+	{
+		var matg = vehicleTag.Cache.Tags.FirstOrDefault( t => t.Address != 0 && t.Class == GlobalsClass );
+		var globals = matg?.Data ?? default;
+		var defaults = matg is null ? default : Cddf( globals.Reference( 0x4FC ) ) ?? default;
+		var effect = matg is null ? null : globals.Reference( 0x4EC );
+		var upper = effect is { Address: not 0 } ? MathF.Max( effect.Data.F32( 0x20 ), effect.Data.F32( 0x24 ) ) : 100f;
+		var biped = matg is null ? null : globals.Block( 0x440, 0x5C ).Select( r => r.Reference( 0x28 ) ).FirstOrDefault( u => u is { Address: not 0 } );
+		var player = (biped is not null ? Cddf( biped.Data.Reference( 0x54 ) ) : null) ?? default;
+		return ((Cddf( data.Reference( 0x54 ) ) ?? default).Resolve( defaults ), Cddf( data.Reference( 0x278 ) )?.Resolve( defaults ), player.Resolve( defaults ), defaults, upper);
+	}
+
+	static CollisionDamageDefinition? Cddf( TagEntry tag )
+	{
+		if ( tag is not { Address: not 0 } || tag.Class != CollisionDamageClass ) return null;
+		Span<float> values = stackalloc float[10];
+		for ( var i = 0; i < values.Length; i++ ) values[i] = tag.Data.F32( i * 4 );
+		return CollisionDamageDefinition.FromFloats( values );
 	}
 
 	// Maps Halo 3 unit flags (+0xF8) to the shared HavokUnitFlags bit layout (which matches Halo 2's bit indices).
@@ -528,7 +561,11 @@ public static class VehicleReader
 				EngineFunctionMinimum: b.F32( 0x3C ),
 				EngineFunctionMaximum: b.F32( 0x40 ),
 				EngineFunctionResponse: b.F32( 0x44 ),
-				EngineFunctionSpeedScale: b.F32( 0x48 ) );
+				EngineFunctionSpeedScale: b.F32( 0x48 ),
+				ContrailFunctionMinimum: b.F32( 0x50 ),
+				ContrailFunctionMaximum: b.F32( 0x54 ),
+				ContrailFunctionResponse: b.F32( 0x58 ),
+				ContrailFunctionSpeedScale: b.F32( 0x5C ) );
 			return (HavokVehicleKind.AlienScout, null, null, scout, null, null, null, null);
 		}
 

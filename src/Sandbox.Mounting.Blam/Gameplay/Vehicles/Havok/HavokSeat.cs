@@ -40,7 +40,7 @@ public sealed class HavokSeat : BaseChair
 	{
 		if ( !base.CanEnter( player ) || !Vehicle.IsValid() || Tag is not { CanPlayerEnter: true } tag ) return false;
 		var root = Vehicle.ParentVehicle ?? Vehicle;
-		return !root.IsFlipped && !root.IsUpending && (!tag.NotValidWithoutDriver || root.Driver.IsValid());
+		return !root.Dead && !root.IsFlipped && !root.IsUpending && (!tag.NotValidWithoutDriver || root.Driver.IsValid());
 	}
 
 	// The rider looks in world space while the hull turns underneath.

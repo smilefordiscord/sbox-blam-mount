@@ -15,6 +15,7 @@ public static class VehicleReader
 {
 	static readonly TagClass Vehicle = new( "vehi" );
 	static readonly TagClass CameraTrack = new( "trak" );
+	static readonly TagClass Globals = new( "matg" );
 
 	// Keep the cache with the address. A reference from a level may land in shared.map.
 	readonly struct Fields( CacheFile cache, uint address, TagStruct layout )
@@ -71,6 +72,7 @@ public static class VehicleReader
 		var gravity = v.Float( "gravity scale" );
 		var aimSpeed = v.Float( "aiming velocity maximum" );
 		var aimAcceleration = v.Float( "aiming acceleration maximum" );
+		var collision = CollisionDamage( vehicleTag, v.Float( "apply collision damage scale" ) );
 
 		return new HavokVehicleDefinition
 		{
@@ -137,7 +139,32 @@ public static class VehicleReader
 			SuspensionSoundPath = TagPath( v.Reference( "suspension sound" ) ),
 			CrashSoundPath = TagPath( v.Reference( "crash sound" ) ),
 			SpecialEffectPath = TagPath( v.Reference( "special effect" ) ),
+			CollisionDamage = collision.Own,
+			PlayerCollisionDamage = collision.Player,
+			DefaultCollisionDamage = collision.Player,
+			CollisionDamageUpperBound = collision.UpperBound,
+			MaterialEffectsPath = TagPath( v.Reference( "material effects" ) ),
+			SweetenerSize = vehicleTag.Cache.TagData.U8( vehicleTag.Address + TagLayouts.Vehicle["sweetener size"] ),
+			DamageInfo = DestructiblePropReader.ReadDamageInfo( obj.Model ),
+			RegionNames = render?.Regions.Select( r => r.Name ?? "" ).ToArray() ?? Array.Empty<string>(),
 		};
+	}
+
+	// Halo 2 keeps one collision damage block in the globals for every object; an object's apply collision damage scale weights the impacts it deals.
+	static (CollisionDamageDefinition Own, CollisionDamageDefinition Player, float UpperBound) CollisionDamage( TagEntry vehicleTag, float applyScale )
+	{
+		var cache = vehicleTag.Cache;
+		var globals = cache.Tags.FirstOrDefault( t => t.Address != 0 && t.Class == Globals );
+		if ( globals is null ) return default;
+		var block = new Fields( cache, globals.Address, TagLayouts.Globals ).Block( "collision damage" ).FirstOrDefault();
+		var effect = block.Reference( "collision damage" );
+		var upper = effect is { Address: not 0 } ? MathF.Max( cache.TagData.F32( effect.Address + 0x20 ), cache.TagData.F32( effect.Address + 0x24 ) ) : 100f;
+		CollisionDamageDefinition With( float scale ) => new( scale, scale,
+			block.Float( "minimum game acceleration" ), block.Float( "maximum game acceleration" ),
+			block.Float( "minimum game scale" ), block.Float( "maximum game scale" ),
+			block.Float( "minimum absolute acceleration" ), block.Float( "maximum absolute acceleration" ),
+			block.Float( "minimum absolute scale" ), block.Float( "maximum absolute scale" ) );
+		return (With( applyScale > 0 ? applyScale : 1 ), With( 1 ), upper);
 	}
 
 	static string TagPath( TagEntry tag ) => TagJsonWriter.TagName( tag ) ?? "";
