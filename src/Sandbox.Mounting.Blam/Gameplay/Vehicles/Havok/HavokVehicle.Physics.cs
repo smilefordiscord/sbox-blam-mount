@@ -33,8 +33,9 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		_body.MassOverride = def.Mass > 0 ? def.Mass : 1000;
 		_body.MassCenterOverride = def.CenterOfMass * WorldUnits.WorldScale;
 		_body.OverrideMassCenter = true;
-		// Halo's collision damage isn't researched, so hits deal none (the engine's would pass to every rider).
+		// Halo's impacts and collision damage replace the engine's (HavokVehicle.Impacts), which would pass to every rider.
 		_body.EnableImpactDamage = false;
+		_body.RigidbodyFlags |= RigidbodyFlags.DisableCollisionSounds;
 		_body.CollisionEventsEnabled = true;
 		ApplyInertia();
 		if ( def.Kind == HavokVehicleKind.Turret ) return;
@@ -155,6 +156,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		PublishDrawn( Time.NowDouble + Time.Delta );
 		if ( _stepper.TicksThisStep == 0 ) return;
 		PublishTick( _sim.Current );
+		TickImpacts();
 		Park( settled.Velocity, settled.AngularVelocity );
 		CheckOverturned();
 	}
@@ -220,5 +222,6 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 	void Component.ICollisionListener.OnCollisionStart( Collision collision )
 	{
 		if ( _parked ) Wake();
+		RecordContact( collision );
 	}
 }

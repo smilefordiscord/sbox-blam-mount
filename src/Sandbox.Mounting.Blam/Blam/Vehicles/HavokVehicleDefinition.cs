@@ -252,7 +252,15 @@ public sealed record AlienScoutParams(
 	float EngineFunctionMinimum,
 	float EngineFunctionMaximum,
 	float EngineFunctionResponse,
-	float EngineFunctionSpeedScale );
+	float EngineFunctionSpeedScale,
+	float ContrailFunctionMinimum = 0,
+	float ContrailFunctionMaximum = 0,
+	float ContrailFunctionResponse = 0,
+	float ContrailFunctionSpeedScale = 0 )
+{
+	public ScoutThrottleFunction EngineFunction => new( EngineFunctionMinimum, EngineFunctionMaximum, EngineFunctionResponse, EngineFunctionSpeedScale );
+	public ScoutThrottleFunction ContrailFunction => new( ContrailFunctionMinimum, ContrailFunctionMaximum, ContrailFunctionResponse, ContrailFunctionSpeedScale );
+}
 
 // Alien fighter (Banshee). Speeds are Halo's physics_variable_speed blocks: forward {max, reverse limit, away, toward}.
 public sealed record AlienFighterParams(
@@ -482,6 +490,21 @@ public sealed class HavokVehicleDefinition
 	public string SuspensionSoundPath { get; init; } = "";
 	public string CrashSoundPath { get; init; } = "";
 	public string SpecialEffectPath { get; init; } = "";
+
+	// Collision damage: the vehicle's own definition, the one it uses while boosting, a multiplayer biped's, and the collision damage effect's upper bound.
+	public CollisionDamageDefinition CollisionDamage { get; init; }
+	public CollisionDamageDefinition? BoostCollisionDamage { get; init; }
+	public CollisionDamageDefinition PlayerCollisionDamage { get; init; }
+	// What an object without its own definition deals, the globals' default.
+	public CollisionDamageDefinition DefaultCollisionDamage { get; init; }
+	public float CollisionDamageUpperBound { get; init; } = 100f;
+	// Impacts play this material effects tag's kinds 10 + sweetener size, 13 (grinding) and 14 (rolling).
+	public string MaterialEffectsPath { get; init; } = "";
+	public int SweetenerSize { get; init; }
+	// The model's damage info: vitality, sections, responses and region states.
+	public DestructiblePropDefinition DamageInfo { get; init; }
+	// The render model's region names by index, which anti-gravity and friction points name their damage regions by.
+	public IReadOnlyList<string> RegionNames { get; init; } = Array.Empty<string>();
 
 	public bool HasBoost => Boost.Enabled || (UnitFlags & HavokUnitFlags.UnitHasBoost) != 0;
 	public bool ControlledByParentGunner => (UnitFlags & HavokUnitFlags.ControlledByParentGunner) != 0;

@@ -499,7 +499,7 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 		}
 	}
 
-	static void ApplyRegionBodyGroup( ModelRenderer renderer, Model model, string region, int newState, string permutationName ) {
+	internal static void ApplyRegionBodyGroup( ModelRenderer renderer, Model model, string region, int newState, string permutationName ) {
 		var bit = 0;
 		foreach ( var part in model.Parts.All ) {
 			var choices = part.Choices;

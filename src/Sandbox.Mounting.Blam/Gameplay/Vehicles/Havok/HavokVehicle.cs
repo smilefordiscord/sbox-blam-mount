@@ -310,6 +310,8 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		}
 		UpdateAnimation();
 		UpdateAudio();
+		UpdateImpactLoop();
+		TickDamage();
 		DrawWeaponHud();
 	}
 
@@ -364,6 +366,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			return;
 		}
 		Wake();
+		TakeDamage( damage );
 		var blast = damage.Tags.Has( "explosion" );
 		// The normalized vehicle tags have no rider damage fraction.
 		var fraction = blast ? 1f : 0.5f;

@@ -11,6 +11,7 @@ public sealed partial class HavokVehicle
 	{
 		public float WheelTurns, RearWheelTurns, Steering, SteeringFraction, LeftTreadTurns, RightTreadTurns;
 		public float EngineRpm, ShiftDip = 1, EngineThrottle, Boost, Hover, TrickProgress, GroundSpeed;
+		public float EngineFunction, ContrailFunction, TreadGrind;
 		public Vector2 LiftLeft, LiftRight, RotorPower, SpeedState;
 		public readonly float[] Compression = new float[SyncedContacts];
 	}
@@ -26,6 +27,7 @@ public sealed partial class HavokVehicle
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncLiftLeft { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncLiftRight { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSpeed { get; set; }
+	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncFunctions { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionA { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionB { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionC { get; set; }
@@ -39,6 +41,10 @@ public sealed partial class HavokVehicle
 	public float Hover => _drawn.Hover;
 	public float TrickProgress => _drawn.TrickProgress;
 	public float GroundSpeed => _drawn.GroundSpeed;
+	// The simulation's engine function (Halo 3's scout throttle seek), the scout contrail and a tank's tread grind.
+	public float EngineFunction => _drawn.EngineFunction;
+	public float ContrailFunction => _drawn.ContrailFunction;
+	public float TreadGrind => _drawn.TreadGrind;
 	public float Steering => _drawn.Steering;
 	public float NormalizedSteering => _drawn.SteeringFraction;
 	public Vector2 RotorPower => _drawn.RotorPower;
@@ -77,6 +83,9 @@ public sealed partial class HavokVehicle
 		into.Hover = Math.Clamp( Lerp( a.Hover, b.Hover, t ), 0, 1 );
 		into.TrickProgress = b.TrickType == a.TrickType ? Lerp( a.TrickProgress, b.TrickProgress, t ) : b.TrickProgress;
 		into.GroundSpeed = MathF.Max( 0, Lerp( GroundSpeedOf( a ), GroundSpeedOf( b ), t ) );
+		into.EngineFunction = Lerp( a.EngineFunction, b.EngineFunction, t );
+		into.ContrailFunction = Lerp( a.ContrailFunction, b.ContrailFunction, t );
+		into.TreadGrind = Lerp( a.TreadGrind, b.TreadGrind, t );
 		into.LiftLeft = Lerp2( a.LeftLiftAngles, b.LeftLiftAngles, t );
 		into.LiftRight = Lerp2( a.RightLiftAngles, b.RightLiftAngles, t );
 		into.RotorPower = new Vector2( Lerp( a.LeftRotorPower, b.LeftRotorPower, t ), Lerp( a.RightRotorPower, b.RightRotorPower, t ) );
@@ -112,6 +121,7 @@ public sealed partial class HavokVehicle
 		SyncLiftLeft = new Vector3( d.LiftLeft.x, d.LiftLeft.y, d.RotorPower.x );
 		SyncLiftRight = new Vector3( d.LiftRight.x, d.LiftRight.y, d.RotorPower.y );
 		SyncSpeed = new Vector3( d.SpeedState.x, d.SpeedState.y, d.GroundSpeed );
+		SyncFunctions = new Vector3( d.EngineFunction, d.ContrailFunction, d.TreadGrind );
 		var c = d.Compression;
 		SyncSuspensionA = new Vector3( c[0], c[1], c[2] );
 		SyncSuspensionB = new Vector3( c[3], c[4], c[5] );
@@ -137,6 +147,7 @@ public sealed partial class HavokVehicle
 		d.RotorPower = new Vector2( SyncLiftLeft.z, SyncLiftRight.z );
 		d.SpeedState = new Vector2( SyncSpeed.x, SyncSpeed.y );
 		d.GroundSpeed = SyncSpeed.z;
+		(d.EngineFunction, d.ContrailFunction, d.TreadGrind) = (SyncFunctions.x, SyncFunctions.y, SyncFunctions.z);
 		ReadOnlySpan<Vector3> suspension = [SyncSuspensionA, SyncSuspensionB, SyncSuspensionC, SyncSuspensionD];
 		for ( var i = 0; i < suspension.Length; i++ )
 		{

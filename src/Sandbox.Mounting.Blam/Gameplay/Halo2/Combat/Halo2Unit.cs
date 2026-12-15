@@ -78,11 +78,11 @@ public sealed class Halo2Unit : IValid {
 	// What a shot strikes before the damage says otherwise: the Spartan's indirect material.
 	public int HitMaterial => HaloSurfaces.MaterialIndex( HaloDataStore.SpartanDamage?.GlobalIndirectMaterialName );
 
-	float Health {
+	public float Health {
 		get => _owner switch { PlayerController p => p.Health, Sandbox.Npcs.BaseNpc n => n.Health, _ => 0 };
 	}
 
-	float MaximumHealth => _owner switch { PlayerController p => p.MaxHealth > 0 ? p.MaxHealth : 100, _ => 100 };
+	public float MaximumHealth => _owner switch { PlayerController p => p.MaxHealth > 0 ? p.MaxHealth : 100, _ => 100 };
 
 	// Host only.
 	public DamageResult TakeDamage( DamageEvent e ) {

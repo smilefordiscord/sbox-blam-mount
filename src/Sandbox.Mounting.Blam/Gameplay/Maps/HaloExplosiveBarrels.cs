@@ -379,16 +379,19 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 		}
 	}
 
-	void ApplyAreaDamage( BarrelDamageEffect damage, Vector3 epicenter ) {
+	void ApplyAreaDamage( BarrelDamageEffect damage, Vector3 epicenter ) => ApplyAreaDamage( GameObject, damage, epicenter, LastAttackerId, LastWeaponName );
+
+	// A damage effect's area damage around an epicenter, from source (a barrel, or a vehicle's destruction).
+	internal static void ApplyAreaDamage( GameObject source, BarrelDamageEffect damage, Vector3 epicenter, Guid attackerId, string weaponName ) {
 		var cutoffWu = damage.CutoffRadius;
 		if ( !(cutoffWu > 0) ) return;
 		var cutoffInches = WorldUnits.ToInches( cutoffWu );
-		var attacker = LastAttackerId != Guid.Empty ? Scene.Directory.FindByGuid( LastAttackerId ) : null;
+		var attacker = attackerId != Guid.Empty ? source.Scene.Directory.FindByGuid( attackerId ) : null;
 
 		var damaged = new HashSet<GameObject>();
 
 		// 1. Living players and NPCs.
-		foreach ( var player in Scene.GetAllComponents<PlayerController>().ToArray() ) {
+		foreach ( var player in source.Scene.GetAllComponents<PlayerController>().ToArray() ) {
 			if ( !player.IsValid() || !player.Active || player.Health <= 0 ) continue;
 			var go = player.GameObject;
 			if ( !damaged.Add( go ) ) continue;
@@ -398,16 +401,16 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 			var closest = ClosestOnSegment( go.WorldPosition + Vector3.Up * 8f, head, epicenter );
 			var distWu = WorldUnits.ToWorldUnits( closest.Distance( epicenter ) );
 			if ( distWu > cutoffWu ) continue;
-			if ( !InSight( epicenter, center, go ) && !InSight( epicenter, head, go ) ) continue;
+			if ( !InSight( source, epicenter, center, go ) && !InSight( source, epicenter, head, go ) ) continue;
 
 			var points = RollDamage( damage, distWu );
 			if ( points <= 0 ) continue;
 			var dir = (center - epicenter).LengthSquared > 1e-4f ? (center - epicenter).Normal : Vector3.Up;
-			var info = MakeDamageInfo( points * SandboxDamagePerHaloPoint, attacker, closest, dir );
+			var info = MakeDamageInfo( source, points * SandboxDamagePerHaloPoint, attacker, closest, dir );
 			go.GetComponentInParent<Component.IDamageable>()?.OnDamage( info );
 		}
 
-		foreach ( var npc in Scene.GetAllComponents<Sandbox.Npcs.BaseNpc>().ToArray() ) {
+		foreach ( var npc in source.Scene.GetAllComponents<Sandbox.Npcs.BaseNpc>().ToArray() ) {
 			if ( !npc.IsValid() || !npc.Active || npc.Health <= 0 ) continue;
 			var go = npc.GameObject;
 			if ( !damaged.Add( go ) ) continue;
@@ -417,24 +420,24 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 			var closest = ClosestOnSegment( go.WorldPosition + Vector3.Up * 8f, head, epicenter );
 			var distWu = WorldUnits.ToWorldUnits( closest.Distance( epicenter ) );
 			if ( distWu > cutoffWu ) continue;
-			if ( !InSight( epicenter, center, go ) && !InSight( epicenter, head, go ) ) continue;
+			if ( !InSight( source, epicenter, center, go ) && !InSight( source, epicenter, head, go ) ) continue;
 
 			var points = RollDamage( damage, distWu );
 			if ( points <= 0 ) continue;
 			var dir = (center - epicenter).LengthSquared > 1e-4f ? (center - epicenter).Normal : Vector3.Up;
-			var info = MakeDamageInfo( points * SandboxDamagePerHaloPoint, attacker, closest, dir );
+			var info = MakeDamageInfo( source, points * SandboxDamagePerHaloPoint, attacker, closest, dir );
 			go.GetComponentInParent<Component.IDamageable>()?.OnDamage( info );
 		}
 
 		// 2. Other explosive barrels, vehicles, props, ragdolls and loose bodies.
-		foreach ( var found in Scene.FindInPhysics( new Sphere( epicenter, cutoffInches ) ) ) {
-			if ( !found.IsValid() || found == GameObject || GameObject.IsDescendant( found ) ) continue;
+		foreach ( var found in source.Scene.FindInPhysics( new Sphere( epicenter, cutoffInches ) ) ) {
+			if ( !found.IsValid() || found == source || source.IsDescendant( found ) ) continue;
 			if ( found.Tags.Has( "debris", false ) || found.Tags.Has( "trigger", false ) || found.Tags.Has( "projectile", false ) ) continue;
 
 			var targetBarrel = found.GetComponentInParent<HaloExplosiveBarrel>();
 			var target = targetBarrel.IsValid() ? targetBarrel.GameObject
 				: HaloPush.Pushable( found ) ?? (found.GetComponentInParent<Component.IDamageable>() as Component)?.GameObject;
-			if ( !target.IsValid() || target == GameObject || GameObject.IsDescendant( target ) ) continue;
+			if ( !target.IsValid() || target == source || source.IsDescendant( target ) ) continue;
 			if ( !damaged.Add( target ) ) continue;
 			if ( target.GetComponentInParent<PlayerController>( true ) is not null || target.GetComponentInParent<Sandbox.Npcs.BaseNpc>( true ) is not null ) continue;
 
@@ -443,7 +446,7 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 				?? (target.GetComponent<ModelRenderer>() is { IsValid: true } mr ? mr.Bounds.ClosestPoint( epicenter ) : target.WorldPosition);
 			var distWu = WorldUnits.ToWorldUnits( closest.Distance( epicenter ) );
 			if ( distWu > cutoffWu ) continue;
-			if ( !InSight( epicenter, closest, target ) ) continue;
+			if ( !InSight( source, epicenter, closest, target ) ) continue;
 
 			var massVec = (body?.MassCenter ?? target.WorldPosition) - epicenter;
 			var nearVec = closest - epicenter;
@@ -451,12 +454,12 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 			var dir = through.LengthSquared > 0.0001f ? through.Normal : Vector3.Up;
 			var points = RollDamage( damage, distWu );
 
-			if ( targetBarrel.IsValid() && targetBarrel != this ) {
+			if ( targetBarrel.IsValid() && targetBarrel.GameObject != source ) {
 				if ( points > 0 )
-					targetBarrel.ApplyHaloDamage( points, areaOfEffect: true, specialDeath: true, LastAttackerId, LastWeaponName ?? GameObject.Name, closest, dir );
+					targetBarrel.ApplyHaloDamage( points, areaOfEffect: true, specialDeath: true, attackerId, weaponName ?? source.Name, closest, dir );
 			}
 			else if ( points > 0 ) {
-				var info = MakeDamageInfo( points * SandboxDamagePerHaloPoint, attacker, closest, dir );
+				var info = MakeDamageInfo( source, points * SandboxDamagePerHaloPoint, attacker, closest, dir );
 				target.GetComponentInParent<Component.IDamageable>()?.OnDamage( info );
 			}
 
@@ -472,8 +475,8 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 		}
 	}
 
-	DamageInfo MakeDamageInfo( float healthDamage, GameObject attacker, Vector3 position, Vector3 direction ) {
-		var info = new DamageInfo( healthDamage, attacker, GameObject ) {
+	static DamageInfo MakeDamageInfo( GameObject source, float healthDamage, GameObject attacker, Vector3 position, Vector3 direction ) {
+		var info = new DamageInfo( healthDamage, attacker, source ) {
 			Position = position,
 			Origin = position - direction * 32f,
 		};
@@ -492,10 +495,10 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 		return (1f - scale) * tag.DamageLowerBound + scale * upper;
 	}
 
-	bool InSight( Vector3 from, Vector3 to, GameObject target ) {
-		var trace = Scene.Trace.Ray( from, to )
+	static bool InSight( GameObject source, Vector3 from, Vector3 to, GameObject target ) {
+		var trace = source.Scene.Trace.Ray( from, to )
 			.WithoutTags( BlastSightSkip )
-			.IgnoreGameObjectHierarchy( GameObject )
+			.IgnoreGameObjectHierarchy( source )
 			.IgnoreGameObjectHierarchy( target );
 		var tr = trace.Run();
 		return !tr.Hit || tr.StartedSolid || tr.Fraction > 0.98f;

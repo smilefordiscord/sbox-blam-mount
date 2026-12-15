@@ -36,7 +36,7 @@ public static class VehicleFixtures
 	public static string Directory => Path.Combine( Golden.SourceDirectory, "Fixtures", "vehicles" );
 
 	// What the vehicle simulation reads, plus the hull shapes the replay's ground contact uses; seats, sounds and turrets belong to the host and stay out of the fixture.
-	static readonly string[] HostOnly = ["Seats", "Attachments", "ChildTurrets", "DefaultCameraTrack", "WeaponPaths"];
+	static readonly string[] HostOnly = ["Seats", "Attachments", "ChildTurrets", "DefaultCameraTrack", "WeaponPaths", "DamageInfo", "RegionNames"];
 
 	public static string Serialize( HavokVehicleDefinition definition )
 	{
