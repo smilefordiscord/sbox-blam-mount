@@ -18,34 +18,20 @@
 // Vertex: position (world, just off the surface); TexCoord0 = uv; TexCoord4 = colour (rgb gamma, alpha).
 //
 
-HEADER
-{
-	Description = "Halo 2 decal";
-	DevShader = true;
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-	#include "sbox/common_features.slangh"
+Mode( Forward );
 
-	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
-	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-	Feature( F_DECAL_MODE, 0..4( 0="Alpha Blend", 1="Double Multiply", 2="Multiply", 3="Max", 4="Add" ), "Blending" );
-}
+#include "sbox/common_features.slangh"
 
-MODES
-{
-	Forward();
-}
+Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+Feature( F_DECAL_MODE, 0..4( 0="Alpha Blend", 1="Double Multiply", 2="Multiply", 3="Max", 4="Add" ), "Blending" );
 
-COMMON
-{
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#include "sbox/shared.slangh"
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#include "sbox/shared.slangh"
 
-	#define CUSTOM_MATERIAL_INPUTS
-}
+#define CUSTOM_MATERIAL_INPUTS
 
 struct VertexInput
 {
@@ -59,93 +45,85 @@ struct PixelInput
 	#include "sbox/common_pixel_input.slangh"
 };
 
-VS
+#include "sbox/vertex.slangh"
+
+float g_flFadeK < Default( 0.0 ); >;
+
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	#include "sbox/vertex.slangh"
+	// Halo's depth bias: a little toward the camera, more with distance.
+	float3 toCamera = g_vCameraPositionWs - v.vPositionOs;
+	float distance = length( toCamera );
+	v.vPositionOs += toCamera / max( distance, 1e-3 ) * ( 0.25 + 0.0008 * distance );
 
-	float g_flFadeK < Default( 0.0 ); >;
-
-	PixelInput MainVs( VertexInput v )
-	{
-		// Halo's depth bias: a little toward the camera, more with distance.
-		float3 toCamera = g_vCameraPositionWs - v.vPositionOs;
-		float distance = length( toCamera );
-		v.vPositionOs += toCamera / max( distance, 1e-3 ) * ( 0.25 + 0.0008 * distance );
-
-		PixelInput i = ProcessVertex( v );
-		i.vDecalColor = v.vDecalColor;
-		i.vDecalColor.a *= g_flFadeK > 0 ? saturate( 3 - g_flFadeK * distance ) : 1;
-		return FinalizeVertex( i );
-	}
+	PixelInput i = ProcessVertex( v );
+	i.vDecalColor = v.vDecalColor;
+	i.vDecalColor.a *= g_flFadeK > 0 ? saturate( 3 - g_flFadeK * distance ) : 1;
+	return FinalizeVertex( i );
 }
 
-PS
+#include "sbox/pixel.slangh"
+
+RenderState( CullMode, NONE );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, true );
+RenderState( SrcBlendAlpha, ZERO );
+RenderState( DstBlendAlpha, ONE );
+
+#if S_DECAL_MODE == 0
+	RenderState( BlendOp, ADD );
+	RenderState( SrcBlend, ONE );
+	RenderState( DstBlend, INV_SRC_ALPHA );
+#elif S_DECAL_MODE == 1 || S_DECAL_MODE == 2
+	RenderState( BlendOp, ADD );
+	RenderState( SrcBlend, DEST_COLOR );
+	RenderState( DstBlend, ZERO );
+#elif S_DECAL_MODE == 3
+	RenderState( BlendOp, MAX );
+	RenderState( SrcBlend, ONE );
+	RenderState( DstBlend, ONE );
+#else
+	RenderState( BlendOp, ADD );
+	RenderState( SrcBlend, ONE );
+	RenderState( DstBlend, ONE );
+#endif
+
+SamplerState g_sClamp < Filter( TRILINEAR ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+Texture2D g_tMap < SrgbRead( false ); >;
+
+float g_flColorScale < Default( 1.0 ); >;
+float g_flTextureAlpha < Default( 1.0 ); >;
+
+#include "halo/fog.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#include "sbox/pixel.slangh"
-
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
-
 	StaticCombo( S_DECAL_MODE, F_DECAL_MODE, Sys( ALL ) );
 
-	RenderState( CullMode, NONE );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, true );
-	RenderState( SrcBlendAlpha, ZERO );
-	RenderState( DstBlendAlpha, ONE );
+	float4 t = saturate( g_tMap.Sample( g_sClamp, i.vTextureCoords.xy ) );
+	float3 colour = saturate( i.vDecalColor.rgb );
+	float alpha = saturate( i.vDecalColor.a );
+
+	float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+	float fog = Halo2FogAmount( positionWs, false );
 
 	#if S_DECAL_MODE == 0
-		RenderState( BlendOp, ADD );
-		RenderState( SrcBlend, ONE );
-		RenderState( DstBlend, INV_SRC_ALPHA );
-	#elif S_DECAL_MODE == 1 || S_DECAL_MODE == 2
-		RenderState( BlendOp, ADD );
-		RenderState( SrcBlend, DEST_COLOR );
-		RenderState( DstBlend, ZERO );
+		float a = t.a * alpha;
+		float3 c = lerp( min( g_flColorScale * t.rgb * colour, 1 ), HaloFogColor(), fog );
+		return float4( SrgbGammaToLinear( c ) * a, a );
+	#elif S_DECAL_MODE == 1
+		// 2 lerp( 0.5, t, a ) in gamma space is ( 2 lerp( 0.5, t, a ) )^2.2 in linear; fog pulls it to 1.
+		float3 m = 2 * lerp( 0.5, t.rgb, t.a * alpha );
+		return float4( pow( max( lerp( m, 1, fog ), 0 ), 2.2 ), 0 );
+	#elif S_DECAL_MODE == 2
+		float a = alpha * ( g_flTextureAlpha > 0.5 ? t.a : 1 );
+		float3 m = lerp( 1, t.rgb, a );
+		return float4( pow( max( lerp( m, 1, fog ), 0 ), 2.2 ), 0 );
 	#elif S_DECAL_MODE == 3
-		RenderState( BlendOp, MAX );
-		RenderState( SrcBlend, ONE );
-		RenderState( DstBlend, ONE );
+		return float4( SrgbGammaToLinear( t.rgb * colour * ( 1 - fog ) ), 0 );
 	#else
-		RenderState( BlendOp, ADD );
-		RenderState( SrcBlend, ONE );
-		RenderState( DstBlend, ONE );
+		return float4( SrgbGammaToLinear( t.rgb * colour * t.a * alpha ) * ( 1 - fog ), 0 );
 	#endif
-
-	SamplerState g_sClamp < Filter( TRILINEAR ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	CreateInputTexture2D( Map, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	Texture2D g_tMap < Channel( RGBA, Box( Map ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-
-	float g_flColorScale < Default( 1.0 ); >;
-	float g_flTextureAlpha < Default( 1.0 ); >;
-
-	#include "halo/fog.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float4 t = saturate( g_tMap.Sample( g_sClamp, i.vTextureCoords.xy ) );
-		float3 colour = saturate( i.vDecalColor.rgb );
-		float alpha = saturate( i.vDecalColor.a );
-
-		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		float fog = Halo2FogAmount( positionWs, false );
-
-		#if S_DECAL_MODE == 0
-			float a = t.a * alpha;
-			float3 c = lerp( min( g_flColorScale * t.rgb * colour, 1 ), HaloFogColor(), fog );
-			return float4( SrgbGammaToLinear( c ) * a, a );
-		#elif S_DECAL_MODE == 1
-			// 2 lerp( 0.5, t, a ) in gamma space is ( 2 lerp( 0.5, t, a ) )^2.2 in linear; fog pulls it to 1.
-			float3 m = 2 * lerp( 0.5, t.rgb, t.a * alpha );
-			return float4( pow( max( lerp( m, 1, fog ), 0 ), 2.2 ), 0 );
-		#elif S_DECAL_MODE == 2
-			float a = alpha * ( g_flTextureAlpha > 0.5 ? t.a : 1 );
-			float3 m = lerp( 1, t.rgb, a );
-			return float4( pow( max( lerp( m, 1, fog ), 0 ), 2.2 ), 0 );
-		#elif S_DECAL_MODE == 3
-			return float4( SrgbGammaToLinear( t.rgb * colour * ( 1 - fog ) ), 0 );
-		#else
-			return float4( SrgbGammaToLinear( t.rgb * colour * t.a * alpha ) * ( 1 - fog ), 0 );
-		#endif
-	}
 }

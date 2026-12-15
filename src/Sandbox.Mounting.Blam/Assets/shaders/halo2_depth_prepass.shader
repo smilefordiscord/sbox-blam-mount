@@ -4,32 +4,19 @@
 // cover her eyes, her hair covers her head). The colour is blended away (ZERO / ONE) rather than masked off.
 //
 
-HEADER
-{
-	Description = "Halo 2 depth prepass";
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-	#include "sbox/common_features.slangh"
+Mode( Forward );
 
-	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
-	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-}
+#include "sbox/common_features.slangh"
 
-MODES
-{
-	Forward();
-}
+Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
-COMMON
-{
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#include "sbox/shared.slangh"
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#include "sbox/shared.slangh"
 
-	#define CUSTOM_MATERIAL_INPUTS
-}
+#define CUSTOM_MATERIAL_INPUTS
 
 struct VertexInput
 {
@@ -41,33 +28,27 @@ struct PixelInput
 	#include "sbox/common_pixel_input.slangh"
 };
 
-VS
-{
-	#include "sbox/vertex.slangh"
+#include "sbox/vertex.slangh"
 
-	PixelInput MainVs( VertexInput v )
-	{
-		PixelInput i = ProcessVertex( v );
-		return FinalizeVertex( i );
-	}
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
+{
+	PixelInput i = ProcessVertex( v );
+	return FinalizeVertex( i );
 }
 
-PS
-{
-	#include "sbox/pixel.slangh"
+#include "sbox/pixel.slangh"
 
+RenderState( DepthWriteEnable, true );
+RenderState( BlendEnable, true );
+RenderState( BlendOp, ADD );
+RenderState( SrcBlend, ZERO );
+RenderState( DstBlend, ONE );
+RenderState( SrcBlendAlpha, ZERO );
+RenderState( DstBlendAlpha, ONE );
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
+{
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
-	RenderState( DepthWriteEnable, true );
-	RenderState( BlendEnable, true );
-	RenderState( BlendOp, ADD );
-	RenderState( SrcBlend, ZERO );
-	RenderState( DstBlend, ONE );
-	RenderState( SrcBlendAlpha, ZERO );
-	RenderState( DstBlendAlpha, ONE );
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		return 0;
-	}
+	return 0;
 }
