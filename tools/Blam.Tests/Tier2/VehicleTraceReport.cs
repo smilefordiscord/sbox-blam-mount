@@ -17,7 +17,7 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 	static string Output => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_OUT" ) ?? $@"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\vehtel_fixtures\{(Halo2 ? "report_h2" : "report")}";
 
 	// Where each manoeuvre starts: the last of the 30 quiet ticks, or for the drop the first tick after the driver's entry transient.
-	public static (int Start, int? Settle) StartOf( string manoeuvre ) => manoeuvre == "drop" ? (11, null) : (29, 150);
+	public static (int Start, int? Settle) StartOf( string manoeuvre ) => manoeuvre is "drop" or "landed_entry" ? (11, null) : (29, 150);
 
 	[SkippableFact]
 	public void ReplayAllRecordings()

@@ -258,6 +258,17 @@ public sealed partial class HavokVehicleSimulation
 		return velocity != 0f && MathF.Sign( next ) != MathF.Sign( velocity ) ? -velocity / Dt : acceleration;
 	}
 
+	// The VTOL's held altitude target (world z of the centre of mass); it carries over from before a driver enters, so a resumed vehicle needs it.
+	public float? VtolAltitudeTarget
+	{
+		get => vtolAltitudeSet ? vtolAltitude : null;
+		set
+		{
+			vtolAltitudeSet = value.HasValue;
+			vtolAltitude = value ?? 0f;
+		}
+	}
+
 	void VtolControl( ref Vector3 throttle )
 	{
 		var p = Definition.Vtol;

@@ -204,6 +204,9 @@ public sealed class VehicleTraceReplay
 		// A drop starts while the driver's power is still rising.
 		if ( Trace.Has( "driver_power" ) && !float.IsNaN( Trace[start, "driver_power"] ) )
 			Simulation.SeatPower = Trace[start, "driver_power"];
+		// The VTOL's altitude target was set before the driver entered.
+		if ( Trace.Has( "vtol_target_altitude" ) && !float.IsNaN( Trace[start, "vtol_target_altitude"] ) )
+			Simulation.VtolAltitudeTarget = Trace[start, "vtol_target_altitude"];
 		Samples.Clear();
 		var end = Math.Min( Trace.Count - 1, start + count );
 		// The anti-gravity noise follows the game tick: the vehicle update of a row runs on the tick count the row recorded before the step.
