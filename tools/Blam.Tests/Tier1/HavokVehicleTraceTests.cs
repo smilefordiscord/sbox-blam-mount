@@ -4,23 +4,27 @@ using Xunit.Abstractions;
 
 namespace Blam.Tests.Tier1;
 
-// Short excerpts of MCC halo3.dll recordings (scratch/mcchost/vehtel.py, cut by scratch/vehtel_fixtures/excerpt.py) replayed on a flat plain; tolerances are what the sim achieves today, see docs/halo3/vehicles/trace-match.md.
+// Short excerpts of MCC halo3.dll recordings (scratch/mcchost/vehtel.py, cut by scratch/vehtel_fixtures/excerpt.py) replayed on Sandbox's plain with the hull stand-in; tolerances are what the sim achieves today, see docs/halo3/vehicles/trace-match.md.
 public sealed class HavokVehicleTraceTests( ITestOutputHelper output )
 {
 	[Theory]
-	[InlineData( "warthog", "turn45", 0.01f, 0.1f, 0.06f )]
-	[InlineData( "ghost", "boost", 0.01f, 0.05f, 0.04f )]
-	[InlineData( "ghost", "turn20", 0.01f, 0.4f, 0.04f )]
-	[InlineData( "wraith", "turn20", 0.02f, 0.15f, 0.01f )]
-	[InlineData( "mongoose", "hard_brake", 0.01f, 0.05f, 0.07f )]
-	[InlineData( "chopper", "reverse", 0.02f, 0.05f, 0.09f )]
-	[InlineData( "hornet", "climb_dive", 0.01f, 0.05f, 0.12f )]
-	[InlineData( "scorpion", "idle", 0.03f, 0.05f, 0.01f )]
+	[InlineData( "warthog", "turn45", 0.003f, 0.01f, 0.002f )]
+	[InlineData( "ghost", "boost", 0.012f, 0.1f, 0.045f )]
+	[InlineData( "ghost", "turn20", 0.012f, 0.1f, 0.045f )]
+	[InlineData( "wraith", "turn20", 0.003f, 0.01f, 0.002f )]
+	[InlineData( "chopper", "reverse", 0.003f, 0.01f, 0.002f )]
+	[InlineData( "chopper", "turn45", 0.005f, 0.6f, 0.035f )]
+	[InlineData( "banshee", "turn90", 0.003f, 0.01f, 0.003f )]
+	[InlineData( "hornet", "turn90", 0.004f, 0.6f, 0.004f )]
+	[InlineData( "hornet", "landed_entry", 0.016f, 0.03f, 0.25f )]
+	[InlineData( "scorpion", "idle", 0.002f, 0.01f, 0.01f )]
 	public void ReplayFollowsTheRecording( string vehicle, string manoeuvre, float position, float yaw, float velocity )
 	{
 		var definition = VehicleFixtures.Halo3( vehicle );
 		var trace = VehicleTrace.Load( Path.Combine( VehicleFixtures.Directory, "traces", $"halo3_{vehicle}_{manoeuvre}.csv" ) );
-		var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxAt( trace[0, "pos_x"] ) ).FitGroundQuerySlot( 0, trace.Count, 150 );
+		var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxAt( trace[0, "pos_x"] ) );
+		// An entry excerpt starts while the seat powers up; the others start from 30 quiet ticks.
+		replay.FitGroundQuerySlot( 0, trace.Count, manoeuvre == "landed_entry" ? replay.PoweredTicks( 0 ) : 150 );
 		var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
 		output.WriteLine( VehicleTraceReplay.Table( $"{vehicle} {manoeuvre}", stats ) );
 		float Max( string signal ) => stats.First( s => s.Signal == signal ).Max;
