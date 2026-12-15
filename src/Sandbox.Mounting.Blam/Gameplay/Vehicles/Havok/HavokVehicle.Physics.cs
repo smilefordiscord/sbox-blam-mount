@@ -40,7 +40,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		if ( def.Kind == HavokVehicleKind.Turret ) return;
 		_sim = new HavokVehicleSimulation( def );
 		_stepper = new HavokVehicleStepper( _sim );
-		_world = new HavokVehicleWorld( Scene, GameObject );
+		_world = new HavokVehicleWorld( Scene, GameObject, _sim.Rules.LandscapeShell );
 		_readControls = ReadControls;
 	}
 
@@ -86,7 +86,8 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 			}
 			collider.Static = false;
 			collider.Friction = shape.Friction;
-			collider.Elasticity = shape.Restitution;
+			// The tag's restitution never bounces in Halo: its Havok world's contact resting velocity is FLT_MAX, so no contact takes the restitution path.
+			collider.Elasticity = 0f;
 			if ( SurfaceOf( shape.Material ) is { } surface ) collider.Surface = surface;
 			_hull.Add( (collider, shape.Friction) );
 		}

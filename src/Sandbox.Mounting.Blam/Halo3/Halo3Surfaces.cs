@@ -66,6 +66,9 @@ static class Halo3Surfaces
 
 	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
+		foreach ( var material in cache.Globals?.Data.Block( 0x464, 0x170 ) ?? [] )
+			Surfaces.SetFriction( material.StringId( 0 ), material.F32( 0x18 ) );
+
 		foreach ( var material in MaterialNames( cache ) )
 		{
 			if ( !string.IsNullOrEmpty( material ) && registered.Add( Surfaces.ResourcePath( material ) ) )

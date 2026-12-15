@@ -35,6 +35,9 @@ public sealed class VehicleTrace
 
 	public bool Has( string column ) => columns.ContainsKey( column );
 
+	// Leaves the recorded unit aiming vector out of the inputs, so the sim clips the aim to the vehicle's aiming screen itself.
+	public bool WithoutAimingVector { get; set; }
+
 	// Halo 2 recordings carry the vehicle's own not-firmly-grounded mask (+0x3D6) where Halo 3's have grounded_mask.
 	public bool IsHalo2 => Has( "ungrounded_mask" );
 	public string MaskColumn => IsHalo2 ? "ungrounded_mask" : "grounded_mask";
@@ -106,7 +109,7 @@ public sealed class VehicleTrace
 			Vertical = Zero( this[row, "unit_throttle_z"] ),
 			DesiredFacing = Has( "unit_aim_x" ) ? Vector3.Normalize( new Vector3( this[row, "unit_aim_x"], this[row, "unit_aim_y"], this[row, "unit_aim_z"] ) )
 				: new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
-			AimingVector = Has( "unit_v1ac_x" ) ? new Vector3( this[row, "unit_v1ac_x"], this[row, "unit_v1ac_y"], this[row, "unit_v1ac_z"] ) : default,
+			AimingVector = Has( "unit_v1ac_x" ) && !WithoutAimingVector ? new Vector3( this[row, "unit_v1ac_x"], this[row, "unit_v1ac_y"], this[row, "unit_v1ac_z"] ) : default,
 			Boost = lt > 0f,
 			Trick = buttons.Contains( "x" ),
 			// MCC's trick button also raises the jump control bit: holding X sets vehicle flags 0x400 and 0x8.

@@ -84,6 +84,7 @@ public static class VehicleReader
 			ModelPath = TagPath( obj.Model ),
 			Variant = resolvedVariant,
 			AnimationGraphPath = TagPath( hlmt?.Animation ),
+			AimingScreen = ReadAimingScreen( hlmt?.Animation ),
 			Kind = kind,
 			UnitFlags = unitFlags,
 			CausesCollisionDamage = causesCollisionDamage,
@@ -708,6 +709,17 @@ public static class VehicleReader
 
 	static string TagPath( TagEntry tag ) =>
 		tag is { Address: not 0 } && !string.IsNullOrEmpty( tag.Path ) ? TagJsonWriter.TagName( tag ) : "";
+
+	// The blend screen of the graph's aim animation (<mode>:<class>:aim_still_up), the primary aiming screen the unit's aiming vector is clipped to.
+	static VehicleAimingScreen? ReadAimingScreen( TagEntry graphTag )
+	{
+		if ( graphTag is not { Address: not 0 } || graphTag.Class != AnimationGraphTag.Class ) return null;
+		var graph = new AnimationGraphTag( graphTag );
+		var animation = graph.Animations.FirstOrDefault( a => a.Name.EndsWith( ":aim_still_up", StringComparison.Ordinal ) && a.BlendScreen >= 0 && a.BlendScreen < graph.BlendScreens.Count );
+		if ( animation is null ) return null;
+		var bounds = graph.BlendScreens[animation.BlendScreen].Bounds;
+		return new VehicleAimingScreen( bounds.MinYaw, bounds.MaxYaw, bounds.MinPitch, bounds.MaxPitch );
+	}
 
 	static Quaternion SafeNormalize( Quaternion q )
 	{

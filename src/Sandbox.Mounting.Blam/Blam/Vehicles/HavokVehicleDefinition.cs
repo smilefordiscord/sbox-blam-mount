@@ -304,6 +304,9 @@ public sealed record ChopperParams(
 	float Damping );
 
 // VTOL (Hornet). The lift/drop angles feed the player's vertical input; the lift angle rates and rotor speeds only animate.
+// Yaw and pitch bounds of an aiming screen relative to the vehicle's forward, radians.
+public readonly record struct VehicleAimingScreen( float MinYaw, float MaxYaw, float MinPitch, float MaxPitch );
+
 public sealed record VtolParams(
 	TurningControlDefinition Turning,
 	string LeftLiftMarker,
@@ -458,6 +461,9 @@ public sealed class HavokVehicleDefinition
 	// Unit aiming limits (rad/s, rad/s^2); 0 turns the aim instantly.
 	public float AimingVelocityMax { get; init; }
 	public float AimingAccelerationMax { get; init; }
+
+	// The aim animation's blend screen in radians (the Hornet's: yaw 0, pitch -5..35 degrees), which clips the unit's aiming vector; null for none.
+	public VehicleAimingScreen? AimingScreen { get; init; }
 	public string CameraMarkerName { get; init; } = "";
 	public IReadOnlyList<Vector3> DefaultCameraTrack { get; init; } = Array.Empty<Vector3>();
 

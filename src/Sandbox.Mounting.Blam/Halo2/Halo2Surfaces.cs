@@ -84,6 +84,7 @@ static class Halo2Surfaces
 			if ( string.IsNullOrEmpty( material.Name ) )
 				continue;
 
+			Surfaces.SetFriction( material.Name, material.Friction );
 			Surfaces.Add( context, material.Name );
 			var climbablePath = $"surfaces/{ResourceName( material.Name, true )}.surface";
 			if ( registeredClimbable.Add( climbablePath ) )
@@ -167,19 +168,7 @@ static class Halo2Surfaces
 		return triangles;
 	}
 
-	static MaterialSurfaces<Halo2Mount>.Kind KindOf( string material )
-	{
-		if ( !string.IsNullOrEmpty( material ) )
-		{
-			foreach ( var kind in Kinds )
-			{
-				if ( material.StartsWith( kind.Prefix, StringComparison.Ordinal ) )
-					return kind;
-			}
-		}
-
-		return new MaterialSurfaces<Halo2Mount>.Kind( null, 0.6f, 0.2f, 1000f, AudioSurface.Generic, "generic" );
-	}
+	static MaterialSurfaces<Halo2Mount>.Kind KindOf( string material ) => Surfaces.KindOf( material );
 
 	sealed class ClimbableSurfaceLoader( string material ) : MccLoader<Halo2Mount>
 	{

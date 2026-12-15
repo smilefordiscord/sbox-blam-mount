@@ -35,6 +35,9 @@ public sealed class CollisionBsp
 
 	public IReadOnlyList<(Vector3 Normal, float Distance)> Planes { get; }
 	public IReadOnlyList<Vector3> Vertices { get; }
+
+	// Each vertex's soft-surface sink (u16 after the first edge): Havok's copy of the surface sits 0.2 * sink / 32767 lower, capped by the scenario's maximum for the body's sink class.
+	public IReadOnlyList<ushort> Sinks { get; }
 	public IReadOnlyList<CollisionSurface> Surfaces { get; }
 
 	CollisionBsp( Func<int, int, ReadOnlyMemory<byte>> block )
@@ -57,9 +60,14 @@ public sealed class CollisionBsp
 
 		var vertexData = block( 7, 16 ).Span;
 		var vertices = new Vector3[vertexData.Length / 16];
+		var sinks = new ushort[vertices.Length];
 		for ( var i = 0; i < vertices.Length; i++ )
+		{
 			vertices[i] = new Vector3( F32( vertexData, i * 16 ), F32( vertexData, i * 16 + 4 ), F32( vertexData, i * 16 + 8 ) );
+			sinks[i] = (ushort)U16( vertexData, i * 16 + 14 );
+		}
 		Vertices = vertices;
+		Sinks = sinks;
 
 		var edges = block( 6, 12 ).Span;
 		var edgeCount = edges.Length / 12;
