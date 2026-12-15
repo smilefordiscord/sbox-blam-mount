@@ -74,7 +74,7 @@ public sealed partial class HavokVehicleSimulation
 
 		var target = SteeringTarget( p.Steering, false );
 		fighterTurn = SeekPosition( fighterTurn, target, p.Turning.TurnRate, p.Turning.MaximumLeftTurn, p.Turning.MaximumRightTurn );
-		var stopped = input.Jump && !running && !boostWanted;
+		var stopped = ExplicitBrake && !running && !boostWanted;
 		fighterForward = SeekSpeed( fighterForward, stopped ? 0f : Target( throttle.X, p.Forward ), p.Forward );
 		fighterSlide = SeekSpeed( fighterSlide, Target( throttle.Y, p.Slide ), p.Slide );
 		Current.SteeringAngle = fighterTurn;
