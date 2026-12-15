@@ -18,6 +18,8 @@ public record struct HavokVehicleControls
 	public bool EBrake { get; set; }
 	public bool Brake { get; set; }
 	public Vector3 DesiredFacing { get; set; }
+	// Halo 3's unit aiming vector where the host tracks it apart from the facing (the VTOL's thrust frame reads it); zero uses the facing.
+	public Vector3 AimingVector { get; set; }
 	public bool HasDriver { get; set; }
 	public bool HasGunner { get; set; }
 

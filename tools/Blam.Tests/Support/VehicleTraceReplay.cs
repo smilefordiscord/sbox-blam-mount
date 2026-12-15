@@ -80,10 +80,13 @@ public sealed class VehicleTrace
 			LocalDriver = true,
 			Throttle = new Vector2( this[row, "unit_throttle_x"], this[row, "unit_throttle_y"] ),
 			Vertical = Zero( this[row, "unit_throttle_z"] ),
-			DesiredFacing = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
+			DesiredFacing = Has( "unit_aim_x" ) ? Vector3.Normalize( new Vector3( this[row, "unit_aim_x"], this[row, "unit_aim_y"], this[row, "unit_aim_z"] ) )
+				: new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
+			AimingVector = Has( "unit_v1ac_x" ) ? new Vector3( this[row, "unit_v1ac_x"], this[row, "unit_v1ac_y"], this[row, "unit_v1ac_z"] ) : default,
 			Boost = lt > 0f,
 			Trick = buttons.Contains( "x" ),
-			Jump = buttons.Contains( "a" ),
+			// MCC's trick button also raises the jump control bit: holding X sets vehicle flags 0x400 and 0x8.
+			Jump = buttons.Contains( "a" ) || buttons.Contains( "x" ),
 		};
 	}
 
