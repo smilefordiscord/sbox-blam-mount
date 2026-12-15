@@ -168,8 +168,8 @@ public sealed partial class HavokVehicleSimulation
 		}
 		if ( fighterForward <= 0f )
 		{
-			acceleration.X = StopOvershoot( velocity.X, acceleration.X );
-			acceleration.Y = StopOvershoot( velocity.Y, acceleration.Y );
+			acceleration.X = Halo2StopOvershoot( velocity.X, acceleration.X );
+			acceleration.Y = Halo2StopOvershoot( velocity.Y, acceleration.Y );
 			acceleration.Z = 0f;
 		}
 		if ( !boosting || rolling )
@@ -257,6 +257,10 @@ public sealed partial class HavokVehicleSimulation
 		var next = velocity + acceleration * Dt;
 		return velocity != 0f && MathF.Sign( next ) != MathF.Sign( velocity ) ? -velocity / Dt : acceleration;
 	}
+
+	// Halo 2 adds the acceleration to the velocity without dt and swaps in -velocity (per second) when the sum's sign disagrees with the acceleration's, so with no acceleration a negative component decays by 1 - dt per tick and a positive one holds.
+	static float Halo2StopOvershoot( float velocity, float acceleration ) =>
+		(acceleration + velocity >= 0f) != (acceleration <= 0f) ? -velocity : acceleration;
 
 	// The VTOL's held altitude target (world z of the centre of mass); it carries over from before a driver enters, so a resumed vehicle needs it.
 	public float? VtolAltitudeTarget
