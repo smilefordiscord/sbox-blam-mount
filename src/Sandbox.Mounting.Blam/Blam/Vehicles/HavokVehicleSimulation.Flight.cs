@@ -47,21 +47,30 @@ public sealed partial class HavokVehicleSimulation
 		return true;
 	}
 
-	void FighterControl( ref Vector3 throttle )
+	// Starts a trick from the stick's direction once the last one is long enough ago.
+	void StartTrick( Vector3 throttle )
 	{
-		var p = Definition.Fighter;
-		var stick = new Vector2( throttle.X, throttle.Y );
-		trickTicks = Math.Min( trickTicks + 1, 254 );
 		if ( trickTicks > MathF.Round( TrickFrequency * Rules.TicksPerSecond ) && input.Trick && !BoostHeld
-			&& (MathF.Abs( stick.X ) > 0.75f || MathF.Abs( stick.Y ) > 0.7f) )
+			&& (MathF.Abs( throttle.X ) > 0.75f || MathF.Abs( throttle.Y ) > 0.7f) )
 		{
-			var a = (MathF.Atan2( stick.Y, stick.X ) + 4f * MathF.PI) % MathF.Tau;
+			var a = (MathF.Atan2( throttle.Y, throttle.X ) + 4f * MathF.PI) % MathF.Tau;
 			var type = a is >= 2.51327f and <= 3.76991f ? 3 : a < 0.0872665f || a > 6.19592f ? 0 : a <= 2.51327f ? 1 : 2;
 			if ( type != 0 )
 			{
 				trickType = type;
 				trickTicks = 0;
 			}
+		}
+	}
+
+	void FighterControl( ref Vector3 throttle )
+	{
+		var p = Definition.Fighter;
+		// Halo 3 starts tricks in the control update; Halo 2 in the physics update, from the throttle this update leaves.
+		if ( Rules.IsHalo3 )
+		{
+			trickTicks = Math.Min( trickTicks + 1, 254 );
+			StartTrick( throttle );
 		}
 
 		var running = TrickRunning( out _ );
@@ -76,10 +85,11 @@ public sealed partial class HavokVehicleSimulation
 
 		var target = SteeringTarget( p.Steering, false );
 		fighterTurn = SeekPosition( fighterTurn, target, p.Turning.TurnRate, p.Turning.MaximumLeftTurn, p.Turning.MaximumRightTurn );
-		var stopped = (Rules.IsHalo3 ? fighterJumpLatched : ExplicitBrake) && !running && !boostWanted;
+		// The brake stops the speed and the slide; Halo 3 reads the bit it latched last tick and holds off while boost is wanted, Halo 2 while the boost fraction is up.
+		var stopped = Rules.IsHalo3 ? fighterJumpLatched && !running && !boostWanted : ExplicitBrake && !running && BoostFraction <= 0f;
 		fighterJumpLatched = ExplicitBrake;
 		fighterForward = SeekSpeed( fighterForward, stopped ? 0f : Target( throttle.X, p.Forward ), p.Forward );
-		fighterSlide = SeekSpeed( fighterSlide, stopped && Rules.IsHalo3 ? 0f : Target( throttle.Y, p.Slide ), p.Slide );
+		fighterSlide = SeekSpeed( fighterSlide, stopped ? 0f : Target( throttle.Y, p.Slide ), p.Slide );
 		Current.SteeringAngle = fighterTurn;
 		Current.ForwardSpeedState = fighterForward;
 		Current.SlideSpeedState = fighterSlide;
@@ -92,6 +102,16 @@ public sealed partial class HavokVehicleSimulation
 		var p = Definition.Fighter;
 		var mass = Definition.Mass;
 		var running = TrickRunning( out var progress );
+		// The trick frame and the lift read the progress before the tick's timer step; Halo 2 starts tricks here and steps the timer between the two.
+		var trickFrame = running;
+		var frameProgress = progress;
+		if ( !Rules.IsHalo3 )
+		{
+			StartTrick( throttle );
+			trickFrame = TrickRunning( out frameProgress ) && frameProgress > 0f;
+			trickTicks = Math.Min( trickTicks + 1, 254 );
+			running = TrickRunning( out progress );
+		}
 		var rolling = running && trickType is 1 or 2;
 		var velocity = state.LinearVelocity;
 
@@ -105,40 +125,32 @@ public sealed partial class HavokVehicleSimulation
 		// Both games thrust along the hull, leaving the facing to the attitude.
 		var desired = forward * (fighterForward * pitchScale * boost);
 
-		var trickInput = input.Trick || input.Jump;
-		var accelerationScale = boosting && !running && !trickInput ? 1f
+		// Boosting accelerates at the full rate unless a trick is flying or (Halo 2's brake bit, Halo 3's jump bit) the brake is held.
+		var brakeBit = Rules.IsHalo3 ? input.Trick || input.Jump : ExplicitBrake;
+		var accelerationScale = boosting && !trickFrame && !brakeBit ? 1f
 			: fighterForward >= 0f ? fighterForward / MathF.Max( MathF.Abs( maximumForward ), 0.001f )
 			: -fighterForward / MathF.Max( MathF.Abs( p.MaximumReverseSpeed ), 0.001f );
-		var acceleration = Rules.IsHalo3 ? Halo3FighterAcceleration( desired, velocity, referenceLeft, accelerationScale, rolling, progress, boost )
-			: Halo2FighterAcceleration( desired, velocity, facing, referenceLeft, accelerationScale, rolling, progress, boost );
+		var acceleration = FighterAcceleration( desired, velocity, referenceLeft, accelerationScale, rolling, progress, boost );
 
 		var speed = Math.Clamp( MathF.Max( MathF.Max( MathF.Abs( fighterForward ), MathF.Abs( fighterSlide ) ), new Vector2( velocity.X, velocity.Y ).Length() ), 0f, ZeroGravitySpeed );
 		var range = ZeroGravitySpeed - FullGravitySpeed;
 		var lift = range != 0f ? Math.Clamp( (speed - FullGravitySpeed) / range, 0f, 1f ) : 1f;
-		if ( running ) lift = 1f;
-		else if ( fighterForward == 0f ) lift *= 1f - Math.Clamp( velocity.Z, 0f, 1f ) * 0.2f;
+		// Halo 3 lifts fully through a trick; Halo 2 only skips the stopped climb damping.
+		if ( running && Rules.IsHalo3 ) lift = 1f;
+		else if ( fighterForward == 0f && !trickFrame ) lift *= 1f - Math.Clamp( velocity.Z, 0f, 1f ) * 0.2f;
 		fighterLift = lift;
 		if ( Rules.FighterLiftIsForce ) acceleration.Z += lift * Gravity * Definition.GravityScale;
 		else acceleration.Z *= lift;
 		var force = acceleration * (mass * seatPower);
 
 		// Dead-beat attitude: the angular velocity that closes the rotation to the target frame in pi / turn rate seconds.
-		var target3 = running ? TrickFrame( facing, referenceLeft, referenceUp, progress ) : Frame( facing, referenceLeft, referenceUp );
+		var target3 = trickFrame ? TrickFrame( facing, referenceLeft, referenceUp, frameProgress ) : Frame( facing, referenceLeft, referenceUp );
 		// A driver's target frame, trick included, pitches up by the fixed gun pitch about its own left (Banshee 0.25 rad: MCC flies 14.36 degrees nose up with a level aim).
 		if ( Rules.IsHalo3 && input.HasDriver && p.FixedGunPitch != 0f )
 			target3 = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( Vector3.Transform( Vector3.UnitY, target3 ), -p.FixedGunPitch ) * target3 );
-		if ( !(running && trickType == 3) )
+		if ( !(trickFrame && trickType == 3) )
 		{
-			var slideBound = fighterSlide >= 0f ? p.MaximumLeftSlide : p.MaximumRightSlide;
-			var slideFraction = MathF.Abs( slideBound ) > 1e-6f ? fighterSlide / MathF.Abs( slideBound ) : 0f;
-			var bank = -0.7f * slideFraction * p.Turning.MaximumLeftTurn;
-			if ( Rules.IsHalo3 ) bank = Halo3FighterBank( Vector3.Transform( Vector3.UnitX, target3 ), velocity, maximumForward );
-			else
-			{
-				var yawError = MathF.Atan2( Vector3.Dot( facing, left ), Vector3.Dot( facing, forward ) );
-				var share = MathF.Max( MathF.Abs( fighterForward ) / MathF.Max( p.MaximumForwardSpeed, 0.001f ), MathF.Abs( fighterTurn ) / MathF.Max( p.Turning.MaximumLeftTurn, 0.001f ) );
-				bank = Math.Clamp( bank - share * yawError, -p.Turning.MaximumLeftTurn, p.Turning.MaximumLeftTurn );
-			}
+			var bank = FighterBank( Vector3.Transform( Vector3.UnitX, target3 ), velocity, maximumForward );
 			var targetForward = Vector3.Transform( Vector3.UnitX, target3 );
 			target3 = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( targetForward, bank ) * target3 );
 		}
@@ -154,37 +166,8 @@ public sealed partial class HavokVehicleSimulation
 		Current.EngineFunction = Math.Clamp( MathF.Abs( fighterForward ) / MathF.Max( p.MaximumForwardSpeed * MathF.Max( Definition.Boost.PeakPower, 1f ), 0.001f ), 0f, 1f ) * seatPower;
 	}
 
-	Vector3 Halo2FighterAcceleration( Vector3 desired, Vector3 velocity, Vector3 facing, Vector3 referenceLeft, float accelerationScale, bool rolling, float progress, float boost )
-	{
-		var p = Definition.Fighter;
-		var main = velocity - referenceLeft * Vector3.Dot( velocity, referenceLeft );
-		var acceleration = TowardVelocity( desired, main, p.SpeedAcceleration * accelerationScale, p.SpeedDeceleration * accelerationScale );
-		if ( fighterForward == 0f )
-		{
-			var flat = new Vector3( velocity.X, velocity.Y, 0f );
-			var facingFlat = Horizontal( facing, forward );
-			var sideways = flat - facingFlat * Vector3.Dot( flat, facingFlat );
-			acceleration -= Normalized( sideways, Vector3.Zero ) * (OffStickDeceleration * MathF.Abs( p.SpeedDeceleration ));
-		}
-		if ( fighterForward <= 0f )
-		{
-			acceleration.X = StopOvershoot( velocity.X, acceleration.X );
-			acceleration.Y = StopOvershoot( velocity.Y, acceleration.Y );
-			acceleration.Z = 0f;
-		}
-		if ( !boosting || rolling )
-		{
-			var scale = rolling ? StrafeBoost * boost * (1f - progress) : 1f;
-			var lateral = Vector3.Dot( velocity, referenceLeft );
-			var target = fighterSlide * scale;
-			var rate = MathF.Abs( target ) > MathF.Abs( lateral ) ? p.SlideAcceleration : p.SlideDeceleration;
-			acceleration += referenceLeft * Math.Clamp( (target - lateral) / Dt, -MathF.Abs( rate ), MathF.Abs( rate ) );
-		}
-		return acceleration;
-	}
-
-	// Halo 3 seeks the whole velocity toward the body's forward, then the slide: its rates scale with the slide's share of the forward limit, and that share of the forward seek's sideways part is dropped.
-	Vector3 Halo3FighterAcceleration( Vector3 desired, Vector3 velocity, Vector3 referenceLeft, float accelerationScale, bool rolling, float progress, float boost )
+	// Both games seek the whole velocity toward the body's forward, then the slide: its rates scale with the slide's share of the forward limit, and that share of the forward seek's sideways part is dropped.
+	Vector3 FighterAcceleration( Vector3 desired, Vector3 velocity, Vector3 referenceLeft, float accelerationScale, bool rolling, float progress, float boost )
 	{
 		var p = Definition.Fighter;
 		var acceleration = TowardVelocity( desired, velocity, p.SpeedAcceleration * accelerationScale, p.SpeedDeceleration * accelerationScale );
@@ -197,8 +180,8 @@ public sealed partial class HavokVehicleSimulation
 		}
 		if ( fighterForward <= 0f )
 		{
-			acceleration.X = StopOvershoot( velocity.X, acceleration.X );
-			acceleration.Y = StopOvershoot( velocity.Y, acceleration.Y );
+			acceleration.X = Rules.IsHalo3 ? StopOvershoot( velocity.X, acceleration.X ) : Halo2StopOvershoot( velocity.X, acceleration.X );
+			acceleration.Y = Rules.IsHalo3 ? StopOvershoot( velocity.Y, acceleration.Y ) : Halo2StopOvershoot( velocity.Y, acceleration.Y );
 			acceleration.Z = 0f;
 		}
 		if ( boosting && !rolling ) return acceleration;
@@ -213,8 +196,8 @@ public sealed partial class HavokVehicleSimulation
 		return acceleration;
 	}
 
-	// Halo 3 banks by the slide and by the skid (the velocity across the facing, at least twice the turn share): bank and skid of one sign take the larger, of opposite signs they add.
-	float Halo3FighterBank( Vector3 facing, Vector3 velocity, float maximumForward )
+	// Both games bank by the slide and by the skid (the velocity across the facing, at least twice the turn share): bank and skid of one sign take the larger, of opposite signs they add.
+	float FighterBank( Vector3 facing, Vector3 velocity, float maximumForward )
 	{
 		var p = Definition.Fighter;
 		var upper = p.Turning.MaximumLeftTurn;
@@ -257,6 +240,10 @@ public sealed partial class HavokVehicleSimulation
 		var next = velocity + acceleration * Dt;
 		return velocity != 0f && MathF.Sign( next ) != MathF.Sign( velocity ) ? -velocity / Dt : acceleration;
 	}
+
+	// Halo 2 adds the acceleration to the velocity without dt and swaps in -velocity (per second) when the sum's sign disagrees with the acceleration's, so with no acceleration a negative component decays by 1 - dt per tick and a positive one holds.
+	static float Halo2StopOvershoot( float velocity, float acceleration ) =>
+		(acceleration + velocity >= 0f) != (acceleration <= 0f) ? -velocity : acceleration;
 
 	// The VTOL's held altitude target (world z of the centre of mass); it carries over from before a driver enters, so a resumed vehicle needs it.
 	public float? VtolAltitudeTarget

@@ -70,7 +70,9 @@ public sealed partial class HavokVehicleSimulation
 		if ( flipping ) return;
 		flipping = true;
 		flipTicks = 0;
-		flipType = MathF.Abs( state.Forward.Z ) > 0.70710677f ? (state.Forward.Z > 0f ? 3 : 4) : (fromLeft ? 1 : 2);
+		// Halo 2 numbers a flip from the left 2, the type that turns the left side up.
+		var leftType = Rules.IsHalo3 ? 1 : 2;
+		flipType = MathF.Abs( state.Forward.Z ) > 0.70710677f ? (state.Forward.Z > 0f ? 3 : 4) : (fromLeft ? leftType : 3 - leftType);
 	}
 
 	// The damage state (0 default .. 4 destroyed) of a model region, as anti-gravity oscillation and destroyable wheels read it.
@@ -198,7 +200,7 @@ public sealed partial class HavokVehicleSimulation
 	// Halo 3's explicit brake is control bit 1 (jump); Halo 2's is its own brake bit.
 	bool ExplicitBrake => Rules.IsHalo3 ? input.Jump || input.Brake : input.Brake;
 
-	// vehicle_update_boost plus the unit's boost timer: returns whether boost is held, forcing the stick forward in Halo 3.
+	// vehicle_update_boost plus the unit's boost timer: returns whether boost is held, forcing the stick forward.
 	bool UpdateBoost( ref Vector3 throttle, bool force )
 	{
 		var want = force || BoostHeld;
@@ -210,7 +212,7 @@ public sealed partial class HavokVehicleSimulation
 		if ( want || boostTimer > 0f )
 		{
 			if ( boostTimer > boostMark ) boosting = true;
-			if ( want && Rules.BoostForcesThrottle ) throttle = new Vector3( 1f, 0f, 0f );
+			if ( want ) throttle = new Vector3( 1f, 0f, 0f );
 		}
 		return want;
 	}
@@ -303,8 +305,8 @@ public sealed partial class HavokVehicleSimulation
 	void Flip()
 	{
 		if ( !flipping ) return;
-		// Halo 3 stops after 2 s of ticks (Halo 2 keeps 60 ticks until its own code is read) or once nearly upright.
-		var limit = Rules.IsHalo3 ? (int)MathF.Round( 2f * Rules.TicksPerSecond ) : 60;
+		// Both games stop after 2 s of ticks or once nearly upright.
+		var limit = (int)MathF.Round( 2f * Rules.TicksPerSecond );
 		if ( flipTicks >= limit || up.Z > 0.9f )
 		{
 			flipping = false;
@@ -314,9 +316,10 @@ public sealed partial class HavokVehicleSimulation
 		var axis = flipType >= 3 ? pitchAxis : forward - forward.Z * pitchAxis;
 		if ( axis.LengthSquared() > 1e-8f ) axis = Vector3.Normalize( axis );
 		var speed = Math.Clamp( -2f * up.Z / Dt, Definition.MinFlipAngularVelocity, MathF.Max( Definition.MaxFlipAngularVelocity, Definition.MinFlipAngularVelocity ) ) * 0.3f;
-		// Turn whichever way raises the up axis; the side the player stood on breaks a tie when fully inverted.
+		// Halo 2 turns by the flip type alone, over the roof if need be; Halo 3 turns whichever way raises the up axis, the type breaking a tie.
 		var rising = Vector3.Cross( axis, up ).Z;
-		var sign = MathF.Abs( rising ) > 0.05f ? MathF.Sign( rising ) : (flipType is 2 or 4 ? 1f : -1f);
+		var typeSign = flipType is 2 or 4 ? 1f : -1f;
+		var sign = Rules.IsHalo3 && MathF.Abs( rising ) > 0.05f ? MathF.Sign( rising ) : typeSign;
 		state.AngularVelocity = axis * speed * sign;
 		// The body keeps its linear velocity, so contacts can lift it while it turns; a tank's is cut to its forward part.
 		if ( Definition.Kind == HavokVehicleKind.HumanTank ) state.LinearVelocity = forward * Vector3.Dot( state.LinearVelocity, forward );

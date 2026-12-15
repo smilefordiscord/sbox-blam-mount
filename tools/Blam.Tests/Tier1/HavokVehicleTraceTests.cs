@@ -33,15 +33,18 @@ public sealed class HavokVehicleTraceTests( ITestOutputHelper output )
 		Assert.InRange( stats.FirstOrDefault( s => s.Signal == "velocity" )?.Max ?? 0f, 0f, velocity );
 	}
 
-	// Halo 2 excerpts (halo2.dll on Gemini's floor, cut by scratch/vehtel_fixtures/excerpt_h2.py); docs/halo2/vehicles/trace-match.md.
+	// Halo 2 excerpts (halo2.dll on Gemini's floor, cut by scratch/vehtel_fixtures/excerpt_h2.py); docs/halo2/vehicles/trace-match.md. The flip leans on the hull stand-in.
 	[Theory]
-	[InlineData( "warthog", "accel_coast", 0.005f, 0.01f, 0.005f )]
-	[InlineData( "ghost", "strafe", 0.002f, 0.05f, 0.01f )]
-	[InlineData( "ghost", "exit", 0.002f, 0.05f, 0.005f )]
-	[InlineData( "wraith", "turn45", 0.002f, 0.01f, 0.002f )]
-	[InlineData( "spectre", "turn90", 0.002f, 0.01f, 0.005f )]
-	[InlineData( "scorpion", "turn20", 0.002f, 0.01f, 0.03f )]
-	[InlineData( "banshee", "boost", 0.01f, 0.05f, 0.005f )]
+	[InlineData( "warthog", "accel_coast", 0.002f, 0.002f, 0.002f )]
+	[InlineData( "warthog", "drop", 0.015f, 0.1f, 0.2f )]
+	[InlineData( "warthog", "flip180", 0.2f, 1f, 0.8f )]
+	[InlineData( "ghost", "strafe", 0.001f, 0.01f, 0.005f )]
+	[InlineData( "ghost", "exit", 0.001f, 0.01f, 0.003f )]
+	[InlineData( "wraith", "turn45", 0.001f, 0.001f, 0.001f )]
+	[InlineData( "spectre", "turn90", 0.001f, 0.001f, 0.002f )]
+	[InlineData( "scorpion", "turn20", 0.001f, 0.001f, 0.02f )]
+	[InlineData( "scorpion", "reverse", 0.006f, 0.15f, 0.02f )]
+	[InlineData( "banshee", "boost", 0.001f, 0.001f, 0.001f )]
 	public void Halo2ReplayFollowsTheRecording( string vehicle, string manoeuvre, float position, float yaw, float velocity )
 	{
 		var definition = VehicleFixtures.Halo2( vehicle );

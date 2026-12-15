@@ -35,14 +35,11 @@ public sealed record HavokVehicleRules
 	// Halo 2's fighter lift is an upward force of lift * g * gravity scale; Halo 3 scales gravity down by it instead.
 	public bool FighterLiftIsForce { get; init; }
 
-	// Halo 3 queries the ground through the vehicle's phantom of 8-sphere multispheres, and a hit lands in the slot of its sphere index whichever multisphere it came from: on a query tick a later point's sphere stands in for point i mod 8 when closer. Between queries each point keeps its cached plane, grounded even when it has lifted off.
+	// Halo 3 queries the ground through the vehicle's phantom: between queries each point keeps its cached plane, grounded even when it has lifted off.
 	public bool GroundPhantom { get; init; }
 
-	// Halo 3's phantom query reports ground this far past a point's tag radius, grounding it at the minimum compression: the Warthog and Chopper drops bracket it at 0.045-0.066 m, and 0.05 m (the landscape convex radius' size) fits both.
+	// The ground query reports ground this far past a point's sphere, grounding it at the minimum compression. Halo 3: the Warthog and Chopper drops bracket it at 0.045-0.066 m, and 0.05 m (the landscape convex radius' size) fits both. Halo 2: eleven Warthog drops bracket it at 0.0326-0.0332 wu, Havok's default 0.1 m collision tolerance.
 	public float GroundQueryTolerance { get; init; }
-
-	// Halo 3 boosting forces the stick to full forward.
-	public bool BoostForcesThrottle { get; init; }
 
 	// Game ticks per second; the vehicle update and the Havok world advance run once per tick.
 	public int TicksPerSecond { get; init; } = 30;
@@ -65,7 +62,6 @@ public sealed record HavokVehicleRules
 		BodyDamping = true,
 		EngineShiftFade = true,
 		FighterLiftIsForce = false,
-		BoostForcesThrottle = true,
 		FrictionSphereLimit = 8,
 		GroundPhantom = true,
 		GroundQueryTolerance = 0.05f / 3.048f,
@@ -80,12 +76,12 @@ public sealed record HavokVehicleRules
 		ClampGripNormalForce = false,
 		NoiseOscillation = true,
 		FrictionSphereLimit = 8,
+		GroundQueryTolerance = 0.1f / 3.048f,
 		ParkedDampingYawOnly = false,
 		ClampBodyVelocity = false,
 		BodyDamping = true,
 		EngineShiftFade = false,
 		FighterLiftIsForce = true,
-		BoostForcesThrottle = false,
 	};
 
 	public static HavokVehicleRules For( string game ) => game == "halo2" ? Halo2 : Halo3;

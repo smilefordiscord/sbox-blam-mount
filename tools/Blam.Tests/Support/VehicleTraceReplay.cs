@@ -89,7 +89,9 @@ public sealed class VehicleTrace
 				LocalDriver = true,
 				Throttle = new Vector2( this[row, "unit_throttle_x"], this[row, "unit_throttle_y"] ),
 				Vertical = Zero( this[row, "unit_throttle_z"] ),
-				DesiredFacing = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
+				// The vehicle unit's facing (+0x15C) is the driver's look as the unit control delivers it, a few 2^-14 turns off the raw look.
+				DesiredFacing = Has( "unit_facing_x" ) ? Vector3.Normalize( new Vector3( this[row, "unit_facing_x"], this[row, "unit_facing_y"], this[row, "unit_facing_z"] ) )
+					: new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
 				Boost = lt > 0f,
 				EBrake = lt > 0f,
 				Brake = buttons.Contains( "lb" ),
@@ -252,6 +254,9 @@ public sealed class VehicleTraceReplay
 		// A drop starts while the driver's power is still rising.
 		if ( Trace.Has( "driver_power" ) && !float.IsNaN( Trace[start, "driver_power"] ) )
 			Simulation.SeatPower = Trace[start, "driver_power"];
+		// A Halo 2 tank keeps its differential (+0x3A0) from before the run; the resting game tank does not update it.
+		if ( Definition.Tank is not null && Trace.IsHalo2 && !float.IsNaN( Trace[start, "slide_target"] ) )
+			Simulation.TankDifferential = Trace[start, "slide_target"];
 		// The VTOL's altitude target was set before the driver entered.
 		if ( Trace.Has( "vtol_target_altitude" ) && !float.IsNaN( Trace[start, "vtol_target_altitude"] ) )
 			Simulation.VtolAltitudeTarget = Trace[start, "vtol_target_altitude"];
@@ -262,6 +267,13 @@ public sealed class VehicleTraceReplay
 			Simulation.GameTick = (int)double.Parse( Trace.Text( start + 1, "game_tick" ), CultureInfo.InvariantCulture ) - 1 + GameTickOffset;
 		for ( var row = start + 1; row <= end; row++ )
 		{
+			// A recorded Halo 2 flip (type 2 from the left) starts before the row's tick; vehtel's flip call costs the game ticks the row's tick_gap counts.
+			if ( Trace.IsHalo2 && Trace.Has( "flip_type" ) && Trace[row, "flip_type"] > 0f && Trace[row - 1, "flip_type"] == 0f )
+			{
+				Simulation.StartFlip( Trace[row, "flip_type"] == 2f );
+				for ( var gap = Trace.Has( "tick_gap" ) && !float.IsNaN( Trace[row, "tick_gap"] ) ? (int)Trace[row, "tick_gap"] : 1; gap > 1; gap-- )
+					Step( Trace.Controls( row ) );
+			}
 			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
 			AfterTick?.Invoke( row );
 			if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
@@ -270,6 +282,13 @@ public sealed class VehicleTraceReplay
 			Samples.Add( (row, internals with { Body = Body }) );
 		}
 		return this;
+	}
+
+	void Step( HavokVehicleControls controls )
+	{
+		Simulation.Tick( ref Body, World, controls );
+		if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
+		HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
 	}
 
 	// Quiet ticks with the driver in that bring the seat's power to what the recording shows at row, so a drop's controllers warm up as long as the game's did.
