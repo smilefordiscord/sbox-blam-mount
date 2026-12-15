@@ -41,6 +41,9 @@ public sealed record HavokVehicleRules
 	// Halo 2's fighter lift is an upward force of lift * g * gravity scale; Halo 3 scales gravity down by it instead.
 	public bool FighterLiftIsForce { get; init; }
 
+	// Halo 2 is assumed to cap the stick at length 1; Halo 3's unit throttle is the raw square stick ((1, -1) on a diagonal, per telemetry).
+	public bool NormalizesThrottle { get; init; }
+
 	// Halo 3 boosting forces the stick to full forward.
 	public bool BoostForcesThrottle { get; init; }
 
@@ -90,6 +93,7 @@ public sealed record HavokVehicleRules
 		EngineShiftFade = false,
 		FighterLiftIsForce = true,
 		BoostForcesThrottle = false,
+		NormalizesThrottle = true,
 	};
 
 	public static HavokVehicleRules For( string game ) => game == "halo2" ? Halo2 : Halo3;

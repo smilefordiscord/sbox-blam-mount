@@ -92,8 +92,8 @@ public sealed partial class HavokVehicleSimulation
 		up = body.Up;
 		input = controls.HasDriver ? controls : new HavokVehicleControls { HasGunner = controls.HasGunner };
 		var stick = input.Throttle;
-		if ( stick.LengthSquared() > 1f ) stick = Vector2.Normalize( stick );
-		input.Throttle = stick;
+		if ( Rules.NormalizesThrottle && stick.LengthSquared() > 1f ) stick = Vector2.Normalize( stick );
+		input.Throttle = Vector2.Clamp( stick, -Vector2.One, Vector2.One );
 		input.Vertical = Math.Clamp( input.Vertical, -1f, 1f );
 		UpdateAim( controls.HasDriver ? controls.DesiredFacing : Vector3.Zero );
 
@@ -201,12 +201,13 @@ public sealed partial class HavokVehicleSimulation
 		boostWanted = want;
 		boosting = false;
 		if ( !Definition.HasBoost ) return false;
+		// The unit's boost timer runs in the unit update, before the vehicle's: boost acts on the tick the button goes down.
+		AdvanceBoostTimer( want );
 		if ( want || boostTimer > 0f )
 		{
 			if ( boostTimer > boostMark ) boosting = true;
 			if ( want && Rules.BoostForcesThrottle ) throttle = new Vector3( 1f, 0f, 0f );
 		}
-		AdvanceBoostTimer( want );
 		return want;
 	}
 
@@ -356,13 +357,17 @@ public sealed partial class HavokVehicleSimulation
 		aim = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) );
 	}
 
-	// The driver's stick turned from the facing frame into the vehicle frame (relative_throttle).
+	// The driver's stick turned from the facing frame into the vehicle frame (relative_throttle): by the flat angle from the hull's heading to the aim, whatever the roll.
 	Vector2 RelativeStick( Vector2 stick )
 	{
-		var angle = MathF.Atan2( Vector3.Dot( aim, left ), Vector3.Dot( aim, forward ) );
-		var (sin, cos) = MathF.SinCos( angle );
-		return new Vector2( stick.X * cos - stick.Y * sin, stick.X * sin + stick.Y * cos );
+		var a = Vector2.Normalize( Flat( aim, new Vector2( forward.X, forward.Y ) ) );
+		var f = Vector2.Normalize( Flat( forward, Vector2.UnitX ) );
+		var cos = Vector2.Dot( a, f );
+		var sin = f.X * a.Y - f.Y * a.X;
+		return new Vector2( stick.X * cos - stick.Y * sin, stick.Y * cos + stick.X * sin );
 	}
+
+	static Vector2 Flat( Vector3 value, Vector2 fallback ) => value.X * value.X + value.Y * value.Y > 1e-12f ? new Vector2( value.X, value.Y ) : fallback;
 
 	// Classic control's steering target: yaw from the hull to the aim, through the overdampen curve, negated in reverse gear.
 	float SteeringTarget( SteeringControlDefinition steering, bool reverse )
