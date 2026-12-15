@@ -14,7 +14,7 @@ public sealed partial class HavokVehicle
 		public VehicleImpactTracker Tracker;
 		public GameObject Other;
 		public PhysicsBody Body;
-		public bool Dynamic;
+		public bool Dynamic, Ended;
 		public float Impulse, Slip, Approach;
 		public Vector3 Point, Normal;
 		public string Material;
@@ -38,7 +38,8 @@ public sealed partial class HavokVehicle
 
 	void Component.ICollisionListener.OnCollisionStop( CollisionStop collision )
 	{
-		if ( collision.Other.GameObject is { } other && _contacts.Remove( other, out var contact ) ) contact.Tracker.End();
+		// The engine drops and remakes a resting contact many times a second: the tracker lets its loop run out its hold instead.
+		if ( collision.Other.GameObject is { } other && _contacts.TryGetValue( other, out var contact ) ) contact.Ended = true;
 	}
 
 	// Host: the strongest approach and slip each object makes against the hull this tick.
@@ -58,6 +59,7 @@ public sealed partial class HavokVehicle
 			contact = new Contact { Tracker = new VehicleImpactTracker( VehicleImpactTracker.RangeOf( IsHalo2, kind ) ), Other = other, Body = body, Dynamic = dynamic };
 			_contacts[other] = contact;
 		}
+		contact.Ended = false;
 
 		var point = collision.Contact.Point;
 		var normal = collision.Contact.Normal;
@@ -100,7 +102,8 @@ public sealed partial class HavokVehicle
 			}
 			var otherVelocity = contact.Body.IsValid() && contact.Dynamic ? contact.Body.Velocity / WorldUnits.WorldScale : Vector3.Zero;
 			var speed = MathF.Max( (bodySpeed - otherVelocity).Length, contact.Approach );
-			var result = contact.Tracker.Tick( contact.Impulse, speed, angular, contact.Slip );
+			var result = contact.Ended ? contact.Tracker.Tick( 0, 0, 0, 0 ) : contact.Tracker.Tick( contact.Impulse, speed, angular, contact.Slip );
+			if ( contact.Ended && result.Loop == VehicleImpactLoop.None ) _contacts.Remove( contact.Other );
 			if ( result.Scale > 0 ) PlayImpact( SweetenerKind( def ), contact.Material ?? "", contact.Point, contact.Normal, result.Scale );
 			if ( result.Loop != VehicleImpactLoop.None && result.LoopScale >= loudestScale )
 			{
