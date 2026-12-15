@@ -38,7 +38,7 @@ public static class VehicleReader
 			resolvedVariant = activeVariant.Name ?? "";
 
 		var markers = ReadMarkers( render, activeVariant );
-		var (mass, centerOfMass, inertiaDiag, inertiaRot, linearDamping, angularDamping) = ReadRigidBody( hlmt, render );
+		var body = ReadRigidBody( hlmt, render );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
 
 		var unitFlags = MapUnitFlags( data.U32( 0xF8 ) );
@@ -71,7 +71,6 @@ public static class VehicleReader
 		var (kind, jeep, tank, scout, fighter, chopper, vtol, plane) = ReadPhysicsType( data, markers, hasEBrake );
 
 		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( 0x34C ), data.F32( 0x350 ) );
-		var maxNormalForce = data.F32( 0x354 );
 		var gravityScale = data.F32( 0x360 );
 		var accelScale = data.F32( 0x14 );
 		var aimingVelMax = data.F32( 0x188 );
@@ -89,12 +88,14 @@ public static class VehicleReader
 			UnitFlags = unitFlags,
 			CausesCollisionDamage = causesCollisionDamage,
 			NoFrictionWithDriver = noFrictionWithDriver,
-			Mass = mass,
-			CenterOfMass = centerOfMass,
-			InertiaDiagonal = inertiaDiag,
-			InertiaRotation = inertiaRot,
-			LinearDamping = linearDamping,
-			AngularDamping = angularDamping,
+			Mass = body.Mass,
+			CenterOfMass = body.Center,
+			InertiaDiagonal = body.Moments,
+			InertiaRotation = body.Axes,
+			LinearDamping = body.LinearDamping,
+			AngularDamping = body.AngularDamping,
+			HullFriction = body.Friction,
+			HullRestitution = body.Restitution,
 			BoundingRadius = obj.BoundingRadius > 0f ? obj.BoundingRadius : 2f,
 			AccelerationScale = accelScale > 0f ? accelScale : 1f,
 			GroundFriction = data.F32( 0x33C ),
@@ -103,7 +104,9 @@ public static class VehicleReader
 			GroundMovingFriction = data.F32( 0x348 ),
 			MinimumSlopeK = minSlopeK,
 			MaximumSlopeK = maxSlopeK,
-			MaximumNormalForceContribution = maxNormalForce > 0f ? maxNormalForce : 3f,
+			MaximumFrictionAcceleration = data.F32( 0x354 ),
+			MaximumUpdatePeriod = data.F32( 0x36C ),
+			MaximumRemoteUpdatePeriod = data.F32( 0x370 ),
 			AntiGravityBankLift = data.F32( 0x358 ),
 			SteeringBankReactionScale = data.F32( 0x35C ),
 			GravityScale = gravityScale > 0f ? gravityScale : 1f,
@@ -114,8 +117,8 @@ public static class VehicleReader
 			DriverPowerdownTime = driverDown,
 			GunnerPowerupTime = gunnerUp,
 			GunnerPowerdownTime = gunnerDown,
-			AimingVelocityMax = aimingVelMax > 0f ? aimingVelMax : 3.5f,
-			AimingAccelerationMax = aimingAccelMax > 0f ? aimingAccelMax : 20f,
+			AimingVelocityMax = aimingVelMax,
+			AimingAccelerationMax = aimingAccelMax,
 			CameraMarkerName = cameraMarkerName,
 			DefaultCameraTrack = defaultCameraTrack,
 			Jeep = jeep,
@@ -227,109 +230,27 @@ public static class VehicleReader
 		return primary;
 	}
 
-	static (float Mass, Vector3 CenterOfMass, Vector3 InertiaDiag, Quaternion InertiaRot, float LinearDamping, float AngularDamping) ReadRigidBody(
-		ObjectModel hlmt, RenderModelTag render )
+	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), in model space.
+	static VehicleMass ReadRigidBody( ObjectModel hlmt, RenderModelTag render )
 	{
-		var defaultInertia = new Vector3( 500f, 500f, 500f );
+		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, 1f, 0f, [] );
 		if ( hlmt?.PhysicsModel is not { Address: not 0 } phmoTag || PhysicsModelTag.For( phmoTag ) is not { } phmo )
-			return (1000f, Vector3.Zero, defaultInertia, Quaternion.Identity, 0f, 0f);
-
-		var rawBodies = phmoTag.Data.Block( PhysicsModelPlan.RigidBodiesBlockOffset, PhysicsModelPlan.RigidBodySize );
-		if ( rawBodies.Count == 0 )
+			return fallback;
+		var plan = PhysicsModelPlan.For( phmo, render );
+		var parts = new List<VehicleMassPart>();
+		for ( var i = 0; i < plan.Bodies.Count; i++ )
 		{
-			var fallbackMass = phmo.Mass > 0f ? phmo.Mass : 1000f;
-			return (fallbackMass, Vector3.Zero, defaultInertia, Quaternion.Identity, 0f, 0f);
+			var b = plan.Bodies[i];
+			var shape = b.Shapes.Count > 0 ? b.Shapes[0] : null;
+			parts.Add( new VehicleMassPart( i, b.Motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed), b.Mass,
+				b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, SafeNormalize( b.BindRotation * b.InertiaRotation ),
+				b.LinearDamping, b.AngularDamping, shape?.Friction ?? 1f, shape?.Restitution ?? 0f ) );
 		}
-
-		// Combine default-permutation rigid bodies per physics node directly from phmo (avoiding shape-decoder filtering and preserving node -1 as model space).
-		var defaults = PhysicsModelPlan.ReadDefaultBodies( PhysicsTagReader.FromTag( phmoTag.Data ), phmo.RigidBodies );
-		var groups = new Dictionary<int, List<RawRigidBody>>();
-		for ( var i = 0; i < rawBodies.Count; i++ )
-		{
-			if ( defaults is not null && !defaults.Contains( i ) )
-				continue;
-
-			var r = rawBodies[i];
-			var node = (int)r.I16( 0 );
-			var motion = (PhysicsMotion)r.U16( 0x1A );
-			var body = new RawRigidBody(
-				node,
-				motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed),
-				r.F32( 0x60 ),
-				r.Vec3( 0x70 ),
-				r.Vec3( 0x80 ),
-				r.Vec3( 0x90 ),
-				r.Vec3( 0xA0 ),
-				r.F32( 0x24 ),
-				r.F32( 0x28 ) );
-			if ( !groups.TryGetValue( node, out var list ) )
-				groups[node] = list = new List<RawRigidBody>();
-			list.Add( body );
-		}
-
-		if ( groups.Count == 0 )
-		{
-			var fallbackMass = phmo.Mass > 0f ? phmo.Mass : 1000f;
-			return (fallbackMass, Vector3.Zero, defaultInertia, Quaternion.Identity, 0f, 0f);
-		}
-
-		// Pick the primary chassis node group: heaviest simulated group, falling back to heaviest any group.
-		var chosen = groups
-			.Where( g => g.Value.Any( b => b.Simulated ) && g.Value.Sum( b => b.Mass ) > 0f )
-			.OrderByDescending( g => g.Value.Sum( b => b.Mass ) )
-			.FirstOrDefault();
-		if ( chosen.Value is null )
-		{
-			chosen = groups
-				.Where( g => g.Value.Sum( b => b.Mass ) > 0f )
-				.OrderByDescending( g => g.Value.Sum( b => b.Mass ) )
-				.FirstOrDefault();
-		}
-		if ( chosen.Value is null )
-		{
-			var fallbackMass = phmo.Mass > 0f ? phmo.Mass : 1000f;
-			return (fallbackMass, Vector3.Zero, defaultInertia, Quaternion.Identity, 0f, 0f);
-		}
-
-		var bodies = chosen.Value;
-		var totalMass = bodies.Sum( b => b.Mass );
-		var center = bodies.Aggregate( Vector3.Zero, ( s, b ) => s + b.CenterOfMass * b.Mass ) / totalMass;
-		var ix = Vector3.Zero;
-		var iy = Vector3.Zero;
-		var iz = Vector3.Zero;
-		foreach ( var b in bodies )
-		{
-			var d = b.CenterOfMass - center;
-			var dd = d.LengthSquared();
-			ix += b.InertiaX + b.Mass * new Vector3( dd - d.X * d.X, -d.X * d.Y, -d.X * d.Z );
-			iy += b.InertiaY + b.Mass * new Vector3( -d.Y * d.X, dd - d.Y * d.Y, -d.Y * d.Z );
-			iz += b.InertiaZ + b.Mass * new Vector3( -d.Z * d.X, -d.Z * d.Y, dd - d.Z * d.Z );
-		}
-
-		var (moments, axes) = PhysicsModelPlan.PrincipalInertia( ix, iy, iz );
-		axes = SafeNormalize( axes );
-
-		// Node -1 bodies are already in model space; non-negative nodes transform via their render node default pose.
-		if ( chosen.Key >= 0 && render is not null && render.Nodes.Count > 0 )
-		{
-			var renderNode = FindRenderNode( phmo.Nodes, render, chosen.Key );
-			if ( renderNode >= 0 )
-			{
-				var pose = render.DefaultPose();
-				var (nodeT, nodeR) = pose[renderNode];
-				center = nodeT + Vector3.Transform( center, nodeR );
-				axes = SafeNormalize( nodeR * axes );
-			}
-		}
-
-		if ( !IsPositiveFinite( moments ) )
-			moments = defaultInertia;
-
-		return (totalMass, center, moments, axes, bodies[0].LinearDamping, bodies[0].AngularDamping);
+		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
+		if ( VehicleMassProperties.Merge( parts, links ) is not { } merged )
+			return fallback with { Mass = phmo.Mass > 0f ? phmo.Mass : 1000f };
+		return IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) };
 	}
-
-	readonly record struct RawRigidBody( int Node, bool Simulated, float Mass, Vector3 CenterOfMass,
-		Vector3 InertiaX, Vector3 InertiaY, Vector3 InertiaZ, float LinearDamping, float AngularDamping );
 
 	static int FindRenderNode( IReadOnlyList<string> physicsNodes, RenderModelTag render, int physicsNode )
 	{
@@ -489,59 +410,50 @@ public static class VehicleReader
 		var result = new List<HavokAntiGravityPointDefinition>( block.Count );
 		foreach ( var p in block )
 		{
-			var name = p.StringId( 0x0 ) ?? "";
-			var (pos, rot) = ResolveMarker( markers, name );
+			var marker = FindMarker( markers, p.StringId( 0x0 ) ?? "" );
 			result.Add( new HavokAntiGravityPointDefinition(
-				MarkerName: name,
-				LocalPosition: pos,
-				LocalRotation: rot,
+				MarkerName: marker.Name,
+				LocalPosition: marker.Position,
+				LocalRotation: marker.Rotation,
 				Strength: p.F32( 0x8 ),
 				Offset: p.F32( 0xC ),
 				Height: p.F32( 0x10 ),
 				DampFactor: p.F32( 0x14 ),
 				NormalK1: p.F32( 0x18 ),
 				NormalK0: p.F32( 0x1C ),
-				Radius: p.F32( 0x20 ) ) );
+				Radius: p.F32( 0x20 ),
+				NodeIndex: marker.NodeIndex,
+				GetsDamageFromRegion: (p.U32( 0x4 ) & 1) != 0,
+				DamageRegionIndex: p.I16( 0x32 ),
+				DamageStateErrors: [p.F32( 0x38 ), p.F32( 0x3C ), p.F32( 0x40 ), p.F32( 0x44 ), p.F32( 0x48 )] ) );
 		}
 		return result;
 	}
 
+	// Halo multiplies friction by the raw fraction of total mass (7/7/6/6 on the Warthog), so it is kept as stored.
 	static List<HavokFrictionPointDefinition> ReadFrictionPoints( TagView data, IReadOnlyList<HavokMarkerPose> markers )
 	{
 		var block = data.Block( 0x380, 0x4C );
-		if ( block.Count == 0 )
-			return [];
-
-		// Halo 3 tags store relative weights (e.g. 7, 7, 6, 6 on Warthog or 40x12 on Scorpion); normalize to sum to 1 when unnormalized.
-		var rawFractions = new float[block.Count];
-		var totalFraction = 0f;
-		for ( var i = 0; i < block.Count; i++ )
-		{
-			rawFractions[i] = block[i].F32( 0x8 );
-			if ( rawFractions[i] > 0f )
-				totalFraction += rawFractions[i];
-		}
-		var scale = totalFraction > 1.01f ? 1f / totalFraction : 1f;
-
 		var result = new List<HavokFrictionPointDefinition>( block.Count );
-		for ( var i = 0; i < block.Count; i++ )
+		foreach ( var p in block )
 		{
-			var p = block[i];
-			var name = p.StringId( 0x0 ) ?? "";
-			var (pos, rot) = ResolveMarker( markers, name );
+			var marker = FindMarker( markers, p.StringId( 0x0 ) ?? "" );
 			result.Add( new HavokFrictionPointDefinition(
-				MarkerName: name,
-				LocalPosition: pos,
-				LocalRotation: rot,
+				MarkerName: marker.Name,
+				LocalPosition: marker.Position,
+				LocalRotation: marker.Rotation,
 				Flags: (HavokFrictionPointFlags)p.U32( 0x4 ),
-				FractionOfTotalMass: rawFractions[i] * scale,
+				FractionOfTotalMass: p.F32( 0x8 ),
 				Radius: p.F32( 0xC ),
 				DamagedRadius: p.F32( 0x10 ),
 				FrictionType: (HavokFrictionPointKind)p.U16( 0x14 ),
 				MovingFrictionVelocityDiff: p.F32( 0x18 ),
 				EBrakeMovingFriction: p.F32( 0x1C ),
 				EBrakeFriction: p.F32( 0x20 ),
-				EBrakeMovingFrictionVelocityDiff: p.F32( 0x24 ) ) );
+				EBrakeMovingFrictionVelocityDiff: p.F32( 0x24 ),
+				CollisionMaterial: p.StringId( 0x3C ) ?? "",
+				DestroyedState: p.I16( 0x42 ),
+				DamageRegionIndex: p.I16( 0x48 ) ) );
 		}
 		return result;
 	}
@@ -587,7 +499,6 @@ public static class VehicleReader
 		if ( data.Block( 0x2E4, 0x70 ) is { Count: > 0 } scoutBlock )
 		{
 			var b = scoutBlock[0];
-			var torqueScale = b.F32( 0x34 );
 			var scout = new AlienScoutParams(
 				Steering: new SteeringControlDefinition( b.F32( 0x0 ), b.F32( 0x4 ) ),
 				MaximumForwardSpeed: b.F32( 0x8 ),
@@ -601,11 +512,11 @@ public static class VehicleReader
 				SpecificKind: (AlienScoutSpecificKind)b.U8( 0x28 ),
 				DragCoefficient: b.F32( 0x2C ),
 				ConstantDeceleration: b.F32( 0x30 ),
-				TorqueScale: torqueScale > 0f ? torqueScale : 1f,
-				EngineSpeedMin: b.F32( 0x3C ),
-				EngineSpeedMax: b.F32( 0x40 ),
-				EngineSpeedAcceleration: b.F32( 0x44 ),
-				MaxVehicleSpeed: b.F32( 0x48 ) );
+				TurningScale: b.F32( 0x34 ),
+				EngineFunctionMinimum: b.F32( 0x3C ),
+				EngineFunctionMaximum: b.F32( 0x40 ),
+				EngineFunctionResponse: b.F32( 0x44 ),
+				EngineFunctionSpeedScale: b.F32( 0x48 ) );
 			return (HavokVehicleKind.AlienScout, null, null, scout, null, null, null, null);
 		}
 
@@ -648,18 +559,18 @@ public static class VehicleReader
 				Engine: ReadEngine( b, 0x14, 0x18, 0x1C, 0x28 ),
 				WheelCircumference: b.F32( 0x38 ),
 				RotationMarker: b.StringId( 0x3C ) ?? "",
-				MagicTurningScale: b.F32( 0x40 ),
-				MagicTurningAcceleration: b.F32( 0x44 ),
-				MagicTurningMaxVelocity: b.F32( 0x48 ),
-				MagicTurningExponent: b.F32( 0x4C ),
-				BankToSlideRatio: b.F32( 0x50 ),
-				BankSlideExponent: b.F32( 0x54 ),
-				BankToTurnRatio: b.F32( 0x58 ),
-				BankTurnExponent: b.F32( 0x5C ),
-				BankFraction: b.F32( 0x60 ),
-				BankRate: b.F32( 0x64 ),
+				LateralForceScale: b.F32( 0x40 ),
+				LateralAcceleration: b.F32( 0x44 ),
+				MaximumLateralVelocity: b.F32( 0x48 ),
+				LateralAccelerationExponent: b.F32( 0x4C ),
+				LateralSlipVelocity: b.F32( 0x50 ),
+				LateralSlipExponent: b.F32( 0x54 ),
+				ForwardSlipVelocity: b.F32( 0x58 ),
+				ForwardSlipExponent: b.F32( 0x5C ),
+				MinimumRadiusScale: b.F32( 0x60 ),
+				SteeringResponseRate: b.F32( 0x64 ),
 				WheelAcceleration: b.F32( 0x68 ),
-				GyroscopicDamping: b.F32( 0x6C ) );
+				Damping: b.F32( 0x6C ) );
 			return (HavokVehicleKind.Chopper, null, null, null, null, chopper, null, null);
 		}
 
@@ -678,55 +589,45 @@ public static class VehicleReader
 				ThrustMarker: thrustMarker,
 				LeftLiftPosition: leftPos,
 				RightLiftPosition: rightPos,
-				FullLiftAngleUp: b.F32( 0x18 ),
-				LiftDeadAngleUp: b.F32( 0x1C ),
-				FullLiftAngleDown: b.F32( 0x20 ),
-				LiftDeadAngleDown: b.F32( 0x24 ),
-				RiseTargetLagIdle: b.F32( 0x28 ),
-				RiseTargetLagActive: b.F32( 0x2C ),
-				MinUpAcceleration: b.F32( 0x30 ),
-				MaxUpAcceleration: b.F32( 0x34 ),
-				MaxTurnAcceleration: b.F32( 0x38 ),
-				TurnAccelerationGain: b.F32( 0x3C ),
-				RotorDamping: b.F32( 0x40 ),
-				MaxLeftAcceleration: b.F32( 0x44 ),
-				MaxForwardAcceleration: b.F32( 0x48 ),
-				LiftArmPivotLength: b.F32( 0x4C ),
-				DragCoefficient: b.F32( 0x50 ),
-				ConstantDeceleration: b.F32( 0x54 ),
+				LiftAngle: b.F32( 0x18 ),
+				LiftDeadAngle: b.F32( 0x1C ),
+				DropAngle: b.F32( 0x20 ),
+				DropDeadAngle: b.F32( 0x24 ),
+				AltitudeRange: b.F32( 0x28 ),
+				ActiveAltitudeRange: b.F32( 0x2C ),
+				MinimumAcceleration: b.F32( 0x30 ),
+				MaximumAcceleration: b.F32( 0x34 ),
+				TurnAcceleration: b.F32( 0x38 ),
+				TurnScale: b.F32( 0x3C ),
+				Damping: b.F32( 0x40 ),
+				LateralAcceleration: b.F32( 0x44 ),
+				ForwardAcceleration: b.F32( 0x48 ),
+				MarkerOffset: b.F32( 0x4C ),
+				Drag: b.F32( 0x50 ),
+				ConstantDrag: b.F32( 0x54 ),
 				UprightExponent: b.F32( 0x58 ),
 				UprightScale: b.F32( 0x5C ),
 				UprightAcceleration: b.F32( 0x60 ),
-				LiftAnglesAcceleration: b.F32( 0x64 ),
-				RenderLiftAnglesAcceleration: b.F32( 0x68 ),
-				PropellerSpeedMin: b.F32( 0x6C ),
-				PropellerSpeedMax: b.F32( 0x70 ) );
+				MaximumLiftAngleAcceleration: b.F32( 0x64 ),
+				MaximumBoostedLiftAngleAcceleration: b.F32( 0x68 ),
+				MinimumRotorSpeed: b.F32( 0x6C ),
+				MaximumRotorSpeed: b.F32( 0x70 ) );
 			return (HavokVehicleKind.Vtol, null, null, null, null, null, vtol, null);
 		}
 
 		if ( data.Block( 0x2D8, 0x4C ) is { Count: > 0 } planeBlock )
 		{
 			var b = planeBlock[0];
-			var flyingTorque = b.F32( 0x30 );
-			var thrustScale = b.F32( 0x38 );
-			var maxRoll = b.F32( 0x40 );
+			VariableSpeedDefinition Speed( int at ) => new( b.F32( at ), b.F32( at + 4 ), b.F32( at + 8 ), b.F32( at + 0xC ) );
 			var plane = new HumanPlaneParams(
-				MaximumForwardSpeed: b.F32( 0x0 ),
-				MaximumReverseSpeed: b.F32( 0x4 ),
-				SpeedAcceleration: b.F32( 0x8 ),
-				SpeedDeceleration: b.F32( 0xC ),
-				MaximumLeftSlide: b.F32( 0x10 ),
-				MaximumRightSlide: b.F32( 0x14 ),
-				SlideAcceleration: b.F32( 0x18 ),
-				SlideDeceleration: b.F32( 0x1C ),
-				MaximumUpRise: b.F32( 0x20 ),
-				MaximumDownRise: b.F32( 0x24 ),
-				RiseAcceleration: b.F32( 0x28 ),
-				RiseDeceleration: b.F32( 0x2C ),
-				FlyingTorqueScale: flyingTorque > 0f ? flyingTorque : 1f,
-				AirFrictionDeceleration: b.F32( 0x34 ),
-				ThrustScale: thrustScale > 0f ? thrustScale : 1f,
-				MaximumRoll: maxRoll > 0f ? maxRoll : MathF.PI * 0.5f );
+				Forward: Speed( 0x0 ),
+				Left: Speed( 0x10 ),
+				Vertical: Speed( 0x20 ),
+				AngularAcceleration: b.F32( 0x30 ),
+				Drag: b.F32( 0x34 ),
+				VelocityScale: b.F32( 0x38 ),
+				BoostedTurnScale: b.F32( 0x3C ),
+				MaximumBankAngle: b.F32( 0x40 ) );
 			return (HavokVehicleKind.HumanPlane, null, null, null, null, null, null, plane);
 		}
 
@@ -758,6 +659,16 @@ public static class VehicleReader
 			MaximumAngularVelocity: block.F32( maxVelOffset ),
 			Gears: gears,
 			GearShiftSoundPath: string.IsNullOrEmpty( soundPath ) ? null : soundPath );
+	}
+
+	static HavokMarkerPose FindMarker( IReadOnlyList<HavokMarkerPose> markers, string name )
+	{
+		for ( var i = 0; i < markers.Count; i++ )
+		{
+			if ( !string.IsNullOrEmpty( name ) && string.Equals( markers[i].Name, name, StringComparison.OrdinalIgnoreCase ) )
+				return markers[i];
+		}
+		return new HavokMarkerPose( name, -1, Vector3.Zero, Quaternion.Identity );
 	}
 
 	static (Vector3 Position, Quaternion Rotation) ResolveMarker( IReadOnlyList<HavokMarkerPose> markers, string name )

@@ -5,263 +5,368 @@ namespace Blam.Vehicles;
 using Quaternion = System.Numerics.Quaternion;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
-using Matrix4x4 = System.Numerics.Matrix4x4;
 
-public readonly record struct VehicleTraceHit( bool Hit, float Fraction, float Distance, Vector3 Position,
-	Vector3 Normal, Vector3 ContactVelocity, bool IsDynamicBody );
-
-// Fraction measures travel along the segment, using the sphere center for sweeps. Exclude the vehicle itself.
-public interface IVehiclePhysicsWorld
+// One friction point as Halo's physics instance holds it for a tick, and what the tick found.
+public sealed class FrictionPointState
 {
-	VehicleTraceHit Raycast( Vector3 start, Vector3 end );
-	VehicleTraceHit Spherecast( Vector3 start, Vector3 end, float radius );
+	internal FrictionPointState( HavokFrictionPointDefinition definition ) => Definition = definition;
+
+	public HavokFrictionPointDefinition Definition { get; }
+
+	// Set by the vehicle type before the forces are computed.
+	public Quaternion Frame { get; internal set; } = Quaternion.Identity;
+	public float CurrentRadius { get; internal set; }
+	public float WheelSpeed { get; internal set; }
+	public bool Braking { get; internal set; }
+	public bool EBraked { get; internal set; }
+	public bool Destroyed { get; internal set; }
+
+	public Vector3 Position { get; internal set; }
+	public bool Grounded { get; internal set; }
+	public bool Sliding { get; internal set; }
+	public float Compression { get; internal set; }
+	public float NormalForce { get; internal set; }
+	public Vector3 Normal { get; internal set; }
+	public Vector3 ContactPosition { get; internal set; }
+	public Vector3 Force { get; internal set; }
+	public float LateralSpeed { get; internal set; }
+	public float RollingSpeed { get; internal set; }
+
+	// Halo plays impact effects with max(lateral speed - threshold, 0).
+	public float SlipVolume => MathF.Max( LateralSpeed - Definition.MovingFrictionVelocityDiff, 0f );
+
+	public bool HasGround { get; internal set; }
+	internal Vector3 PlanePoint, PlaneNormal, PlaneVelocity;
+	internal bool PlaneMoving;
 }
 
-// Position is the model origin. Velocities are world space at the center of mass.
-public struct HavokVehicleBodyState
+public sealed class AntiGravityPointState
 {
-	public Vector3 Position;
-	public Quaternion Rotation;
-	public Vector3 LinearVelocity;
-	public Vector3 AngularVelocity;
+	internal AntiGravityPointState( HavokAntiGravityPointDefinition definition ) => Definition = definition;
 
-	public HavokVehicleBodyState() => Rotation = Quaternion.Identity;
+	public HavokAntiGravityPointDefinition Definition { get; }
+	public float Strength { get; internal set; }
+	public float Oscillation { get; internal set; }
+	public Vector3 Position { get; internal set; }
+	public bool Active { get; internal set; }
+	public float Compression { get; internal set; }
+	public float Force { get; internal set; }
 }
 
-public readonly record struct HavokVehiclePointState( float Compression, bool Grounded, bool Sliding, float NormalForce );
-
-internal struct VehicleDrive
-{
-	public Vector3 Force, Torque;
-	public float Steering, LeftSpeed, RightSpeed, Stop, Power, GravityAdjust, Lift;
-	public Vector2 Throttle;
-	public bool Brake, EBrake;
-}
-
+// Halo's havok_vehicle_physics instance: friction-point and anti-gravity forces summed once per tick and applied as a velocity change.
 public sealed class HavokVehiclePhysics
 {
-	public const float Gravity = 4.1712594f;
+	public const float Gravity = HavokVehicleRules.Gravity;
+	const float Dt = HavokVehicleRules.TickLength;
+
 	readonly HavokVehicleDefinition definition;
-	readonly Contact[] contacts;
-	readonly float inverseMass;
-	Matrix4x4 inverseInertia;
-	Matrix4x4 inertia;
-	int count;
+	readonly HavokVehicleRules rules;
+	readonly VehicleInertia inertia;
+	int lastGroundUpdate = int.MinValue;
 
-	public HavokVehiclePointState[] FrictionPoints { get; }
-	public HavokVehiclePointState[] AntiGravityPoints { get; }
-	public bool Grounded => count > 0;
-	public Vector3 GroundNormal { get; private set; } = Vector3.UnitZ;
-	public float LoadTorque { get; private set; }
-
-	struct Contact
-	{
-		public int Index;
-		public bool Hover, Driven, Locked, Sliding;
-		public Vector3 Arm, Normal, Forward, Side, Surface;
-		public float Compression, Bias, Softness, NormalImpulse, Speed, Grip;
-		public Vector2 TangentImpulse;
-	}
-
-	public HavokVehiclePhysics( HavokVehicleDefinition definition )
+	public HavokVehiclePhysics( HavokVehicleDefinition definition, HavokVehicleRules rules )
 	{
 		this.definition = definition;
-		inverseMass = 1f / Math.Max( definition.Mass, 0.001f );
-		FrictionPoints = new HavokVehiclePointState[definition.FrictionPoints.Count];
-		AntiGravityPoints = new HavokVehiclePointState[definition.AntiGravityPoints.Count];
-		contacts = new Contact[FrictionPoints.Length + AntiGravityPoints.Length];
-	}
-
-	internal void Orient( Quaternion rotation )
-	{
-		var principal = rotation * definition.InertiaRotation;
-		var axes = Matrix4x4.CreateFromQuaternion( principal.LengthSquared() > 0f ? Quaternion.Normalize( principal ) : rotation );
-		var diagonal = Vector3.Max( definition.InertiaDiagonal, new Vector3( 0.001f ) );
-		inertia = Matrix4x4.Transpose( axes ) * Matrix4x4.CreateScale( diagonal ) * axes;
-		inverseInertia = Matrix4x4.Transpose( axes ) * Matrix4x4.CreateScale( Vector3.One / diagonal ) * axes;
-	}
-
-	internal Vector3 Torque( Vector3 acceleration ) => Vector3.TransformNormal( acceleration, inertia );
-	Vector3 Acceleration( Vector3 torque ) => Vector3.TransformNormal( torque, inverseInertia );
-
-	static float Ramp( float x, float a, float b ) =>
-		a == b ? (x >= a ? 1f : 0f) : Math.Clamp( (x - a) / (b - a), 0f, 1f );
-
-	// Linearize F(x - v*dt, v) at the current compression. Solve for end-of-step velocity.
-	static void Spring( ref Contact c, float force, float stiffness, float damping, float dt )
-	{
-		var resistance = Math.Max( 0.0001f, damping + dt * stiffness );
-		c.Bias = force / resistance;
-		c.Softness = 1f / (dt * resistance);
-	}
-
-	void HoverContacts( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, in VehicleDrive drive, float dt )
-	{
-		if ( drive.Power <= 0f ) return;
-		var steer = Math.Clamp( definition.SteeringBankReactionScale * drive.Steering / MathF.PI, -1f, 1f );
-		var bank = -steer * MathF.Abs( steer ) * (drive.Throttle.X < 0f ? -1f : 1f);
-		if ( MathF.Abs( drive.Throttle.Y ) > MathF.Abs( bank ) ) bank = -drive.Throttle.Y;
-
+		this.rules = rules;
+		inertia = new VehicleInertia( definition.InertiaDiagonal, definition.InertiaRotation );
+		FrictionPoints = new FrictionPointState[definition.FrictionPoints.Count];
+		for ( var i = 0; i < FrictionPoints.Length; i++ )
+			FrictionPoints[i] = new FrictionPointState( definition.FrictionPoints[i] ) { CurrentRadius = definition.FrictionPoints[i].Radius };
+		AntiGravityPoints = new AntiGravityPointState[definition.AntiGravityPoints.Count];
 		for ( var i = 0; i < AntiGravityPoints.Length; i++ )
-		{
-			var p = definition.AntiGravityPoints[i];
-			var modulation = bank * p.LocalPosition.Y;
-			modulation -= Math.Clamp( modulation, -0.1f, 0.1f );
-			var scale = 1f + Math.Clamp( modulation, -1f, 1f ) * definition.AntiGravityBankLift;
-			var height = p.Height * scale;
-			var reach = p.Offset + p.Radius * scale + height;
-			if ( height <= 0f || reach <= 0f ) continue;
+			AntiGravityPoints[i] = new AntiGravityPointState( definition.AntiGravityPoints[i] );
+	}
 
-			var start = body.Position + Vector3.Transform( p.LocalPosition, body.Rotation );
-			var hit = world.Raycast( start, start - Vector3.UnitZ * reach );
-			if ( !hit.Hit || hit.Normal.Z <= 0f ) continue;
-			// The slope gate uses chassis up. Marker orientations often point sideways or down.
-			var up = Vector3.Transform( Vector3.UnitZ, body.Rotation );
-			var strength = drive.Power * p.Strength * Ramp( up.Z, p.NormalK0, p.NormalK1 ) / inverseMass;
-			if ( strength <= 0f ) continue;
-			var x = Math.Clamp( reach * (1f - hit.Fraction) / height, 0f, 1f );
-			ref var c = ref contacts[count++];
-			c = new Contact
-			{
-				Index = i, Hover = true, Compression = x, Normal = hit.Normal, Surface = hit.ContactVelocity,
-				Arm = Vector3.Transform( p.LocalPosition - definition.CenterOfMass, body.Rotation )
-			};
-			Spring( ref c, strength * Gravity * x * x, strength * Gravity * 2f * x / height, strength * p.DampFactor, dt );
+	public FrictionPointState[] FrictionPoints { get; }
+	public AntiGravityPointState[] AntiGravityPoints { get; }
+	public VehicleInertia Inertia => inertia;
+
+	// Inputs Halo copies into the instance.
+	public Vector3 Throttle { get; set; }
+	public float Steering { get; set; }
+
+	// Results of the last Compute/Apply.
+	public Vector3 Force { get; private set; }
+	public Vector3 Torque { get; private set; }
+	public float LoadTorque { get; private set; }
+	public bool GroundedForDamping { get; private set; }
+	public int GroundedCount { get; private set; }
+	public int GripCount { get; private set; }
+	public int ActiveAntiGravityCount { get; private set; }
+	public int NotFirmlyGroundedMask { get; private set; }
+	public float MeanAntiGravityCompression { get; private set; }
+
+	// Points whose contact is firm (grounded and not sliding), as the object's mask counts them.
+	public int FirmlyGroundedCount
+	{
+		get
+		{
+			var count = 0;
+			for ( var i = 0; i < FrictionPoints.Length; i++ )
+				if ( (NotFirmlyGroundedMask & (1 << i)) == 0 ) count++;
+			return count;
 		}
 	}
 
-	void WheelContacts( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, in VehicleDrive drive, float dt )
+	public bool AnyFrictionPointGrounded
 	{
+		get
+		{
+			foreach ( var point in FrictionPoints )
+				if ( point.Grounded ) return true;
+			return false;
+		}
+	}
+
+	// Fresh instance for the tick: frames, radii and flags back to the tag's, before the type writes its own.
+	public void Begin( in HavokVehicleBodyState body, bool eBrake )
+	{
+		Steering = 0f;
+		foreach ( var point in FrictionPoints )
+		{
+			var d = point.Definition;
+			point.Frame = rules.FrictionFrameFromMarker ? Quaternion.Normalize( body.Rotation * d.LocalRotation ) : body.Rotation;
+			point.Position = body.Position + Vector3.Transform( d.LocalPosition, body.Rotation );
+			point.CurrentRadius = d.Radius;
+			point.EBraked = (d.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0 && eBrake;
+			point.Braking = false;
+			point.WheelSpeed = 0f;
+		}
+		foreach ( var point in AntiGravityPoints )
+			point.Position = body.Position + Vector3.Transform( point.Definition.LocalPosition, body.Rotation );
+	}
+
+	// Steering rotation about the vehicle's up axis for front (+angle) and rear (-angle) turning points.
+	public void SteerPoints( in HavokVehicleBodyState body, float angle )
+	{
+		foreach ( var point in FrictionPoints )
+		{
+			var flags = point.Definition.Flags;
+			var turn = (flags & HavokFrictionPointFlags.FrontTurning) != 0 ? angle : (flags & HavokFrictionPointFlags.RearTurning) != 0 ? -angle : 0f;
+			if ( turn != 0f ) point.Frame = Quaternion.Normalize( point.Frame * Quaternion.CreateFromAxisAngle( Vector3.UnitZ, turn ) );
+		}
+	}
+
+	// havok_vehicle_physics_compute: returns whether the friction points hold the vehicle firmly enough for parked damping.
+	public bool Compute( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, int gameTick, bool localDriver )
+	{
+		var force = Vector3.Zero;
+		var torque = Vector3.Zero;
+		var load = 0f;
+		var mass = definition.Mass;
+		var com = body.CenterOfMass( definition );
+		var up = body.Up;
+		var minK = definition.MinimumSlopeK;
+		var maxK = definition.MaximumSlopeK;
+
+		AntiGravity( body, world, com, up, gameTick, ref force, ref torque );
+
+		var period = localDriver ? definition.MaximumUpdatePeriod : definition.MaximumRemoteUpdatePeriod;
+		var update = gameTick - lastGroundUpdate >= Math.Max( 1, (int)MathF.Round( period * HavokVehicleRules.TicksPerSecond ) );
+		if ( update ) lastGroundUpdate = gameTick;
+
+		var onMoving = false;
+		var grounded = 0;
+		var grip = 0;
+		var active = 0;
+		var mask = 0;
 		for ( var i = 0; i < FrictionPoints.Length; i++ )
 		{
-			var p = definition.FrictionPoints[i];
-			if ( p.Radius <= 0f ) continue;
-			var center = body.Position + Vector3.Transform( p.LocalPosition, body.Rotation );
-			var sweep = Vector3.UnitZ * p.Radius;
-			var hit = world.Spherecast( center + sweep, center, p.Radius );
-			if ( !hit.Hit || hit.Normal.Z <= 0f ) continue;
+			var point = FrictionPoints[i];
+			var d = point.Definition;
+			point.Grounded = point.Sliding = false;
+			point.Compression = point.NormalForce = point.LateralSpeed = 0f;
+			point.Force = Vector3.Zero;
+			if ( i < 32 ) mask |= 1 << i;
+			if ( point.Destroyed ) continue;
+			active++;
 
-			var depth = Math.Clamp( 1f - hit.Fraction, 0f, 1f ) * hit.Normal.Z * p.Radius;
-			var k = Gravity / (inverseMass * Math.Max( 0.001f, definition.GroundDepth ));
-			ref var c = ref contacts[count++];
-			c = new Contact
+			var offset = point.Position - com;
+			var velocity = body.LinearVelocity + Vector3.Cross( body.AngularVelocity, offset );
+			if ( update )
 			{
-				Index = i, Compression = depth / p.Radius, Normal = hit.Normal, Surface = hit.ContactVelocity,
-				Arm = Vector3.Transform( p.LocalPosition - definition.CenterOfMass, body.Rotation )
-			};
-			Spring( ref c, k * depth, k, definition.GroundDampFactor / inverseMass, dt );
+				var hit = world.ClosestPoint( point.Position, point.CurrentRadius, minK );
+				point.HasGround = hit.Hit && hit.Normal.Z > minK;
+				if ( point.HasGround )
+				{
+					point.PlaneNormal = Vector3.Normalize( hit.Normal );
+					point.PlanePoint = point.Position - point.PlaneNormal * hit.Distance;
+					point.PlaneVelocity = hit.ContactVelocity;
+					point.PlaneMoving = hit.IsDynamicBody;
+				}
+			}
+			if ( !point.HasGround ) continue;
 
-			var angle = (p.Flags & HavokFrictionPointFlags.FrontTurning) != 0 ? drive.Steering :
-				(p.Flags & HavokFrictionPointFlags.RearTurning) != 0 ? -drive.Steering : 0f;
-			var forward = Vector3.Transform( new Vector3( MathF.Cos( angle ), MathF.Sin( angle ), 0f ), body.Rotation );
-			var side = Vector3.Cross( hit.Normal, forward );
-			if ( side.LengthSquared() < 1e-8f ) continue;
-			c.Side = Vector3.Normalize( side );
-			c.Forward = Vector3.Cross( c.Side, c.Normal );
-			var handbrake = drive.EBrake && (p.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0;
-			c.Locked = handbrake || drive.Brake;
-			c.Driven = !c.Locked && (p.Flags & HavokFrictionPointFlags.Powered) != 0;
-			if ( c.Driven ) c.Speed = p.LocalPosition.Y > 0f ? drive.LeftSpeed : drive.RightSpeed;
+			var normal = point.PlaneNormal;
+			var distance = Vector3.Dot( point.Position - point.PlanePoint, normal );
+			if ( distance > point.CurrentRadius ) continue;
+			var compression = Math.Clamp( point.CurrentRadius - distance, 0.001f, MathF.Max( point.CurrentRadius, 0.001f ) );
+			if ( compression <= 0.0001f || point.CurrentRadius <= 0.0001f ) continue;
+			if ( point.PlaneMoving )
+			{
+				velocity -= point.PlaneVelocity;
+				onMoving = true;
+			}
 
-			var slip = RelativeVelocity( body, c );
-			var longitudinal = c.Driven || c.Locked ? Vector3.Dot( slip, c.Forward ) - c.Speed : 0f;
-			var lateral = Vector3.Dot( slip, c.Side );
-			var threshold = handbrake ? p.EBrakeMovingFrictionVelocityDiff : p.MovingFrictionVelocityDiff;
-			var speed = MathF.Sqrt( longitudinal * longitudinal + lateral * lateral );
-			c.Sliding = speed > threshold;
-			// Blend at breakaway to avoid a discontinuous loss of steering force at high speed.
-			var slipFraction = Ramp( speed, threshold, 1.5f * threshold );
-			var coefficient = handbrake ? float.Lerp( p.EBrakeFriction, p.EBrakeMovingFriction, slipFraction ) :
-				float.Lerp( definition.GroundFriction, definition.GroundMovingFriction, slipFraction );
-			var weight = p.FractionOfTotalMass > 0f ? Math.Min( p.FractionOfTotalMass * FrictionPoints.Length, 1f ) : 1f;
-			c.Grip = MathF.Sqrt( 0.9f * Math.Max( 0f, coefficient ) ) * weight *
-				Ramp( hit.Normal.Z, definition.MinimumSlopeK, definition.MaximumSlopeK );
+			var depth = rules.IsHalo3 && d.Radius > 0.0001f ? definition.GroundDepth * point.CurrentRadius / d.Radius : definition.GroundDepth;
+			var normalForce = MathF.Abs( depth ) >= 0.0001f ? mass * (Gravity * compression / depth - definition.GroundDampFactor * Vector3.Dot( velocity, normal )) : 0f;
+			var pointForce = normal * normalForce;
+			point.Normal = normal;
+			point.Compression = compression;
+			point.NormalForce = normalForce;
+			point.ContactPosition = point.Position - normal * distance;
+			point.Grounded = true;
+			grounded++;
+
+			var frameForward = Vector3.Transform( Vector3.UnitX, point.Frame );
+			var heading = frameForward - normal * Vector3.Dot( frameForward, normal );
+			var friction = Vector3.Zero;
+			if ( heading.LengthSquared() > 1e-12f )
+			{
+				heading = Vector3.Normalize( heading );
+				var tangent = velocity - normal * Vector3.Dot( velocity, normal );
+				var powered = (d.Flags & HavokFrictionPointFlags.Powered) != 0;
+				var rolling = Vector3.Dot( tangent, heading );
+				point.RollingSpeed = powered ? point.WheelSpeed : rolling;
+				var side = powered ? tangent - heading * point.WheelSpeed : tangent - heading * rolling;
+				point.LateralSpeed = side.Length();
+
+				var allAxes = point.EBraked || point.Braking;
+				var dynamic = point.EBraked ? d.EBrakeMovingFriction : definition.GroundMovingFriction;
+				var threshold = point.EBraked ? d.EBrakeMovingFrictionVelocityDiff : d.MovingFrictionVelocityDiff;
+				var stat = point.EBraked ? d.EBrakeFriction : definition.GroundFriction;
+				var slip = allAxes ? tangent : side;
+				var speed = slip.Length();
+				var slope = maxK - minK != 0f ? 1f - Math.Clamp( (maxK - normal.Z) / (maxK - minK), 0f, 1f ) : (normal.Z >= maxK ? 1f : 0f);
+				var fraction = d.FractionOfTotalMass;
+				if ( speed > threshold )
+				{
+					friction = -MathF.Sqrt( 0.9f * MathF.Max( dynamic, 0f ) ) * fraction * normalForce * slope * (slip / speed);
+					point.Sliding = true;
+				}
+				else
+				{
+					var clamped = normalForce;
+					if ( rules.ClampGripNormalForce && definition.MaximumFrictionAcceleration > 0f )
+					{
+						var cap = definition.MaximumFrictionAcceleration * mass;
+						clamped = Math.Clamp( normalForce, -cap, cap );
+					}
+					friction = -rules.GripGain * MathF.Sqrt( 0.9f * MathF.Max( stat, 0f ) ) * fraction * clamped * slope * slip;
+					grip++;
+				}
+				if ( powered ) load -= Vector3.Dot( friction, frameForward );
+			}
+
+			pointForce += friction;
+			point.Force = pointForce;
+			force += pointForce;
+			torque += Vector3.Cross( offset, pointForce );
+			if ( point.Grounded && !point.Sliding && i < 32 ) mask &= ~(1 << i);
 		}
+
+		Force = force;
+		Torque = torque;
+		LoadTorque = load;
+		GroundedCount = grounded;
+		GripCount = grip;
+		NotFirmlyGroundedMask = mask;
+		GroundedForDamping = !onMoving && FrictionPoints.Length > 0 && grip > active / 2 && up.Z > minK;
+		return GroundedForDamping;
 	}
 
-	static Vector3 RelativeVelocity( in HavokVehicleBodyState body, in Contact c ) =>
-		body.LinearVelocity + Vector3.Cross( body.AngularVelocity, c.Arm ) - c.Surface;
-
-	float EffectiveInverseMass( Vector3 arm, Vector3 axis )
+	void AntiGravity( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, Vector3 com, Vector3 up, int gameTick, ref Vector3 force, ref Vector3 torque )
 	{
-		var moment = Vector3.Cross( arm, axis );
-		return inverseMass + Vector3.Dot( moment, Acceleration( moment ) );
-	}
+		var count = AntiGravityPoints.Length;
+		ActiveAntiGravityCount = 0;
+		MeanAntiGravityCompression = 0f;
+		if ( count == 0 ) return;
 
-	void Apply( ref HavokVehicleBodyState body, Vector3 arm, Vector3 impulse )
-	{
-		body.LinearVelocity += impulse * inverseMass;
-		body.AngularVelocity += Acceleration( Vector3.Cross( arm, impulse ) );
-	}
-
-	void Solve( ref HavokVehicleBodyState body, ref Contact c, float normalLimit )
-	{
-		var speed = Vector3.Dot( RelativeVelocity( body, c ), c.Normal );
-		var delta = (c.Bias - speed - c.Softness * c.NormalImpulse) / (EffectiveInverseMass( c.Arm, c.Normal ) + c.Softness);
-		var normal = Math.Max( 0f, c.NormalImpulse + delta );
-		Apply( ref body, c.Arm, (normal - c.NormalImpulse) * c.Normal );
-		c.NormalImpulse = normal;
-		if ( c.Grip <= 0f ) return;
-
-		var velocity = RelativeVelocity( body, c );
-		var tangent = c.TangentImpulse;
-		if ( c.Driven || c.Locked )
-			tangent.X += (c.Speed - Vector3.Dot( velocity, c.Forward )) / EffectiveInverseMass( c.Arm, c.Forward );
-		// Allow lateral scrub at speed, especially for treads pivoting around the hull center.
-		var scrub = definition.Kind == HavokVehicleKind.HumanTank ? 12f : Math.Min( 2f, MathF.Abs( c.Speed ) * 0.25f );
-		var compliance = scrub * inverseMass;
-		tangent.Y -= (Vector3.Dot( velocity, c.Side ) + compliance * tangent.Y) /
-			(EffectiveInverseMass( c.Arm, c.Side ) + compliance);
-		var limit = c.Grip * Math.Min( normal, normalLimit );
-		if ( tangent.LengthSquared() > limit * limit ) tangent *= limit / tangent.Length();
-		var change = tangent - c.TangentImpulse;
-		Apply( ref body, c.Arm, c.Forward * change.X + c.Side * change.Y );
-		c.TangentImpulse = tangent;
-	}
-
-	internal void Step( ref HavokVehicleBodyState body, IVehiclePhysicsWorld world, in VehicleDrive drive, float dt )
-	{
-		count = 0;
-		LoadTorque = 0f;
-		Array.Clear( AntiGravityPoints );
-		Array.Clear( FrictionPoints );
-		if ( Vector3.Transform( Vector3.UnitZ, body.Rotation ).Z > 0f )
-			HoverContacts( body, world, drive, dt );
-		WheelContacts( body, world, drive, dt );
-
-		var normal = Vector3.Zero;
-		var surface = Vector3.Zero;
+		var steer = Math.Clamp( definition.SteeringBankReactionScale * Steering / MathF.PI, -1f, 1f );
+		steer *= Throttle.X >= 0f ? -1f : 1f;
+		var compressionSum = 0f;
 		for ( var i = 0; i < count; i++ )
 		{
-			normal += contacts[i].Normal;
-			surface += contacts[i].Surface;
+			var point = AntiGravityPoints[i];
+			var d = point.Definition;
+			point.Active = false;
+			point.Compression = 0f;
+			point.Force = 0f;
+
+			var lateral = d.LocalPosition.Y;
+			var byThrottle = -Throttle.Y * lateral;
+			var bySteering = MathF.Sign( steer ) * steer * steer * lateral;
+			var m = MathF.Abs( byThrottle ) > MathF.Abs( bySteering ) ? byThrottle : bySteering;
+			if ( rules.BankLiftDeadZoneSubtracts )
+				m = m > 0f ? Math.Clamp( m - 0.1f, 0f, 1f ) : Math.Clamp( m + 0.1f, -1f, 0f );
+			else
+				m = MathF.Abs( m ) < 0.1f ? 0f : Math.Clamp( m, -1f, 1f );
+			var scale = 1f + m * definition.AntiGravityBankLift;
+			var radius = d.Radius * scale;
+			var height = d.Height * scale;
+			if ( d.NodeIndex != 0 || height <= 0f ) continue;
+
+			var length = radius + height;
+			var hit = world.Raycast( point.Position, point.Position - Vector3.UnitZ * length );
+			if ( !hit.Hit ) continue;
+
+			var distance = length * hit.Fraction - radius;
+			var c = distance > 0f ? 1f - distance / height : 1f;
+			var slope = Pin( up.Z, d.NormalK0, d.NormalK1 );
+			var offset = point.Position - com;
+			var velocity = body.LinearVelocity + Vector3.Cross( body.AngularVelocity, offset ) - hit.ContactVelocity;
+			var normal = Vector3.Normalize( hit.Normal );
+			var magnitude = point.Strength * d.Strength * slope * definition.Mass * (Gravity * c * c - d.DampFactor * Vector3.Dot( velocity, normal ));
+			if ( point.Oscillation > 0f )
+			{
+				var step = rules.IntegerOscillationFrequency ? (float)((i + 1) / count) : (i + 1) / (float)count;
+				var frequency = 0.1f * step + 0.9f;
+				var phase = 42f * i + frequency * 0.3f * gameTick * Dt;
+				magnitude *= 1f - point.Oscillation * (0.45f + 0.55f * MathF.Sin( MathF.Tau * phase ));
+			}
+
+			point.Active = true;
+			point.Compression = c;
+			point.Force = magnitude;
+			ActiveAntiGravityCount++;
+			compressionSum += c;
+			force += normal * magnitude;
+			torque += Vector3.Cross( offset, normal * magnitude );
 		}
-		GroundNormal = Grounded ? Vector3.Normalize( normal ) : Vector3.UnitZ;
-		var gravity = -Vector3.UnitZ * (Gravity * definition.GravityScale * (1f - drive.Lift));
-		gravity -= drive.GravityAdjust * (gravity - GroundNormal * Vector3.Dot( gravity, GroundNormal ));
-		body.LinearVelocity += (gravity + drive.Force * inverseMass) * dt;
-		body.AngularVelocity += Acceleration( drive.Torque ) * dt;
-		if ( !Grounded ) return;
+		MeanAntiGravityCompression = compressionSum / count;
+	}
 
-		var limit = definition.MaximumNormalForceContribution > 0f ?
-			definition.MaximumNormalForceContribution * dt / inverseMass : float.MaxValue;
-		for ( var pass = 0; pass < 6; pass++ )
-			for ( var i = 0; i < count; i++ )
-				Solve( ref body, ref contacts[i], limit );
+	// Linear 0..1 between k0 and k1; a degenerate band is a step at k0.
+	static float Pin( float value, float k0, float k1 )
+	{
+		if ( MathF.Abs( k1 - k0 ) < 0.001f ) return value > k0 ? 1f : 0f;
+		return Math.Clamp( (value - k0) / (k1 - k0), 0f, 1f );
+	}
 
-		for ( var i = 0; i < count; i++ )
+	// havok_vehicle_physics_update after compute: integrate the forces into the body's velocities, then any parked damping.
+	public void Apply( ref HavokVehicleBodyState body, float damping, Vector3 extraForce, Vector3 extraTorque )
+	{
+		if ( !GroundedForDamping ) damping = 0f;
+		var force = Force + extraForce;
+		var torque = Torque + extraTorque;
+		if ( definition.Mass > 0f ) body.LinearVelocity += force / definition.Mass * Dt;
+		body.AngularVelocity += inertia.InverseTimes( body.Rotation, torque ) * Dt;
+
+		if ( damping > 0f )
 		{
-			ref var c = ref contacts[i];
-			var states = c.Hover ? AntiGravityPoints : FrictionPoints;
-			states[c.Index] = new( c.Compression, true, c.Sliding, c.NormalImpulse / dt );
-			if ( c.Driven ) LoadTorque -= c.TangentImpulse.X / dt;
+			var linear = -body.LinearVelocity * (damping / Dt);
+			linear.Z = 0f;
+			linear = Limit( linear, 270f );
+			body.LinearVelocity += linear * Dt;
+			var angular = Limit( -body.AngularVelocity * (damping / Dt), 18f );
+			if ( rules.ParkedDampingYawOnly ) body.AngularVelocity.Z += angular.Z * Dt;
+			else body.AngularVelocity += angular * Dt;
 		}
+	}
 
-		surface /= count;
-		var relative = body.LinearVelocity - surface;
-		var horizontal = new Vector3( relative.X, relative.Y, 0f );
-		body.LinearVelocity -= horizontal * (1f - MathF.Exp( -dt * (definition.LinearDamping + 8f * drive.Stop) ));
-		body.AngularVelocity *= MathF.Exp( -dt * definition.AngularDamping );
-		body.AngularVelocity.Z *= MathF.Exp( -dt * 6f * drive.Stop );
+	static Vector3 Limit( Vector3 value, float length )
+	{
+		var size = value.Length();
+		return size > length ? value * (length / size) : value;
 	}
 }
