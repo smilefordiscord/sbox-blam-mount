@@ -130,7 +130,7 @@ public sealed class FlatGround( float height, float convexRadius = FlatGround.Ha
 
 	// The plane under a recording, from the game it was made in.
 	public static FlatGround For( VehicleTrace trace ) =>
-		trace.IsHalo2 ? new FlatGround( GeminiFloor, Halo2ConvexRadius ) : new FlatGround( SandboxPlainAt( trace[0, "pos_x"] ) );
+		trace.IsHalo2 ? new FlatGround( GeminiFloor, Halo2ConvexRadius ) : SandboxAt( trace[0, "pos_x"] );
 
 	public float Height { get; } = height;
 	public float ConvexRadius { get; } = convexRadius;
@@ -139,17 +139,62 @@ public sealed class FlatGround( float height, float convexRadius = FlatGround.Ha
 	{
 		if ( start.Z < Height || end.Z > Height || start.Z == end.Z ) return default;
 		var t = (start.Z - Height) / (start.Z - end.Z);
+		var normal = Vector3.UnitZ;
+		// The ridge's faces sit on the plain; the first one the ray crosses wins.
+		for ( var i = 0; i + 1 < Ridge.Length; i++ )
+		{
+			var a = new Vector2( Ridge[i].X, Height + Ridge[i].Z );
+			var b = new Vector2( Ridge[i + 1].X, Height + Ridge[i + 1].Z );
+			var face = b - a;
+			var n = Vector2.Normalize( new Vector2( -face.Y, face.X ) );
+			var s0 = Vector2.Dot( new Vector2( start.X, start.Z ) - a, n );
+			var s1 = Vector2.Dot( new Vector2( end.X, end.Z ) - a, n );
+			if ( s0 < 0f || s1 >= 0f ) continue;
+			var u = s0 / (s0 - s1);
+			var x = start.X + (end.X - start.X) * u;
+			if ( u >= t || x < a.X || x > b.X ) continue;
+			t = u;
+			normal = new Vector3( n.X, 0f, n.Y );
+		}
 		var at = Vector3.Lerp( start, end, t );
-		return new VehicleTraceHit( true, t, t * Vector3.Distance( start, end ), at, Vector3.UnitZ, Vector3.Zero, false );
+		return new VehicleTraceHit( true, t, t * Vector3.Distance( start, end ), at, normal, Vector3.Zero, false );
 	}
 
 	public VehicleTraceHit ClosestPoint( Vector3 center, float radius, float minimumNormalZ )
 	{
 		var surface = Height + ConvexRadius;
 		var distance = center.Z - surface;
+		var normal = Vector3.UnitZ;
+		var at = center with { Z = surface };
+		// A ridge's faces and kinks, in x-z; the closest one wins.
+		for ( var i = 0; i + 1 < Ridge.Length; i++ )
+		{
+			var a = new Vector2( Ridge[i].X, surface + Ridge[i].Z );
+			var b = new Vector2( Ridge[i + 1].X, surface + Ridge[i + 1].Z );
+			var c = new Vector2( center.X, center.Z );
+			var ab = b - a;
+			var t = Math.Clamp( Vector2.Dot( c - a, ab ) / ab.LengthSquared(), 0f, 1f );
+			var foot = a + ab * t;
+			var d = Vector2.Distance( c, foot );
+			var up = c.Y >= foot.Y;
+			if ( !up || d >= distance ) continue;
+			distance = d;
+			var n = d > 1e-6f ? (c - foot) / d : Vector2.Normalize( new Vector2( -ab.Y, ab.X ) );
+			normal = new Vector3( n.X, 0f, n.Y );
+			at = new Vector3( foot.X, center.Y, foot.Y );
+		}
 		if ( distance > radius || distance < 0f ) return default;
-		return new VehicleTraceHit( true, distance / MathF.Max( radius, 1e-6f ), distance, center with { Z = surface }, Vector3.UnitZ, Vector3.Zero, false );
+		return new VehicleTraceHit( true, distance / MathF.Max( radius, 1e-6f ), distance, at, normal, Vector3.Zero, false );
 	}
+
+	// Height offsets (x, dz) of a ridge across the plain; empty for a flat one.
+	public (float X, float Z)[] Ridge { get; init; } = [];
+
+	// The ridge across Sandbox's runway at x -11.4 .. -6.05, 0.0428 wu high: measured from the Warthog and Mongoose wheel contacts.
+	public static readonly (float X, float Z)[] SandboxRunwayRidge = [(-11.4f, 0f), (-8.675f, 0.0428f), (-6.05f, 0f)];
+
+	// Sandbox's outer plain under a recording that starts at x, with the runway ridge where it applies.
+	public static FlatGround SandboxAt( float x ) => new( SandboxPlainAt( x ) ) { Ridge = x < 0f ? SandboxRunwayRidge : [] };
 }
 
 // What the sim produced on one tick: the body after the world advance, the internals as the vehicle update left them.

@@ -39,7 +39,7 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 				if ( only is { Length: > 0 } && !only.Contains( vehicle ) && !only.Contains( $"{vehicle}/{manoeuvre}" ) ) continue;
 				var trace = VehicleTrace.Load( file );
 				var (start, settle) = StartOf( manoeuvre );
-				var world = trace.IsHalo2 ? FlatGround.For( trace ) : new FlatGround( FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) );
+				var world = trace.IsHalo2 ? FlatGround.For( trace ) : FlatGround.SandboxAt( trace[start, "pos_x"] );
 				var replay = new VehicleTraceReplay( definition, trace, world );
 				replay.FitGroundQuerySlot( start, trace.Count, settle ?? replay.PoweredTicks( start ) );
 				var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
