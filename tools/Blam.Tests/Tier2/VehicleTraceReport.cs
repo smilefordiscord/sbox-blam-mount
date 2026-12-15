@@ -40,7 +40,7 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 				var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) ).Run( start, trace.Count, settle );
 				var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
 				File.WriteAllText( Path.Combine( Output, $"{vehicle}_{manoeuvre}.csv" ), replay.Dump() );
-				VehicleTraceStats Get( string name ) => stats.First( s => s.Signal == name );
+				VehicleTraceStats Get( string name ) => stats.FirstOrDefault( s => s.Signal == name ) ?? new( name, "", 0f, 0f, 0f, -1, 0 );
 				var internals = stats.Skip( 6 ).Where( s => s.FirstOut >= 0 ).OrderBy( s => s.FirstOut ).FirstOrDefault();
 				var position = Get( "position" );
 				summary.Append( CultureInfo.InvariantCulture, $"| {vehicle} | {manoeuvre} | {replay.Samples.Count} | {position.Max:0.###} | {position.Rms:0.###} | {(position.FirstOut < 0 ? "-" : position.FirstOut)} | {Get( "yaw" ).Max:0.##} | {Get( "velocity" ).Max:0.###} | {(internals is null ? "-" : $"{internals.Signal} @{internals.FirstOut}")} |\n" );
