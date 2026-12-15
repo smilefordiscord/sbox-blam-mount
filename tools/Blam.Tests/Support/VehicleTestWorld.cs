@@ -11,6 +11,9 @@ public sealed class VehicleTestWorld : IVehiclePhysicsWorld
 	public float StepHeight { get; init; }
 	public bool Empty { get; set; }
 
+	// What the ground hands back as its body, to push on.
+	public object Body { get; init; }
+
 	Vector3 PlaneNormal => Vector3.Normalize( new Vector3( -Slope, 0f, 1f ) );
 
 	public static VehicleTestWorld Flat => new();
@@ -31,7 +34,7 @@ public sealed class VehicleTestWorld : IVehiclePhysicsWorld
 			var at = Vector3.Lerp( start, end, t );
 			if ( !inside( at ) ) return;
 			bestFraction = t;
-			best = new VehicleTraceHit( true, t, t * Vector3.Distance( start, end ), at, normal, Vector3.Zero, false );
+			best = new VehicleTraceHit( true, t, t * Vector3.Distance( start, end ), at, normal, Vector3.Zero, false, Body );
 		}
 		Consider( PlaneNormal, Vector3.Zero, p => p.X < StepX );
 		if ( float.IsFinite( StepX ) )
@@ -63,7 +66,7 @@ public sealed class VehicleTestWorld : IVehiclePhysicsWorld
 			var normal = distance > 1e-6f ? offset / distance : PlaneNormal;
 			if ( normal.Z <= minimumNormalZ ) continue;
 			bestDistance = distance;
-			best = new VehicleTraceHit( true, distance / MathF.Max( radius, 1e-6f ), distance, point, normal, Vector3.Zero, false );
+			best = new VehicleTraceHit( true, distance / MathF.Max( radius, 1e-6f ), distance, point, normal, Vector3.Zero, false, Body );
 		}
 		return best;
 	}
@@ -86,7 +89,7 @@ public sealed class VehicleTestWorld : IVehiclePhysicsWorld
 	}
 }
 
-// Drives a simulation through a script of held controls, integrating the body as Havok would between ticks (no hull collision).
+// Drives a simulation through a script of held controls at Halo's own 30 Hz: tick, then advance (no hull collision).
 public sealed class VehicleScriptRunner( HavokVehicleDefinition definition, IVehiclePhysicsWorld world, HavokVehicleBodyState body )
 {
 	public HavokVehicleSimulation Simulation { get; } = new( definition );
@@ -108,7 +111,7 @@ public sealed class VehicleScriptRunner( HavokVehicleDefinition definition, IVeh
 	public VehicleTickRecord Step( HavokVehicleControls controls )
 	{
 		Simulation.Tick( ref Body, World, controls );
-		HavokVehicleBodyState.Integrate( ref Body, definition, HavokVehicleRules.TickLength );
+		HavokVehicleBodyState.Advance( ref Body, definition, HavokVehicleRules.TickLength );
 		var o = Simulation.Current;
 		var record = new VehicleTickRecord( o.Tick, Body, o.Gear, o.EngineAngularVelocity, Simulation.Engine?.UpTicks ?? 0, o.Braking, o.StopFraction,
 			o.Hover, o.BoostFraction, o.ForwardSpeed, (float[])o.WheelCompression.Clone(), o.Grounded );
