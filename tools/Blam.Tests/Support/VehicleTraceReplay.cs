@@ -220,6 +220,11 @@ public sealed class VehicleTraceReplay
 		return this;
 	}
 
+	// Quiet ticks with the driver in that bring the seat's power to what the recording shows at row, so a drop's controllers warm up as long as the game's did.
+	public int PoweredTicks( int row ) => Trace.Has( "driver_power" ) && !float.IsNaN( Trace[row, "driver_power"] )
+		? (int)MathF.Round( Trace[row, "driver_power"] * Definition.DriverPowerupTime * HavokVehicleRules.For( Definition.Game ).TicksPerSecond )
+		: 0;
+
 	// Vehicles that re-query the ground every few ticks (the Scorpion, every 4) depend on which ticks MCC queried; picks the stagger slot whose replay follows the recorded compressions best.
 	public VehicleTraceReplay FitGroundQuerySlot( int start, int count, int settle )
 	{
