@@ -8,7 +8,7 @@ namespace Blam.Halo2.Tags;
 /// collision models name: <c>hard_metal_thin_hum</c>, <c>soft_organic_plant_leafy</c>... Each one's parent is the
 /// name with its last part removed (<c>hard_metal_thin</c>), up to <c>default_material</c>.
 /// </summary>
-public sealed record GlobalMaterial( int Index, string Name, string Parent );
+public sealed record GlobalMaterial( int Index, string Name, string Parent, float Friction );
 
 /// <summary>
 /// The Halo 2 globals (<c>matg</c>), as far as the mount needs them. Multiplayer maps use shared.map's.
@@ -19,6 +19,7 @@ public sealed class GlobalsTag
 
 	const uint MaterialsBlock = 0x150;
 	const int MaterialSize = 0xB4;
+	const uint MaterialFriction = 0x1C;
 	const uint MultiplayerGlobalsReference = 0x168;
 	const uint MultiplayerRuntimeBlock = 0x8;
 	const int MultiplayerRuntimeSize = 0x568;
@@ -44,7 +45,7 @@ public sealed class GlobalsTag
 
 		var index = 0;
 		Materials = data.Elements( tag.Address + MaterialsBlock, MaterialSize )
-			.Select( e => new GlobalMaterial( index++, cache.GetString( data.U32( e ) ) ?? "", cache.GetString( data.U32( e + 4 ) ) ?? "" ) )
+			.Select( e => new GlobalMaterial( index++, cache.GetString( data.U32( e ) ) ?? "", cache.GetString( data.U32( e + 4 ) ) ?? "", data.F32( e + MaterialFriction ) ) )
 			.ToList();
 
 		TeleporterRechargeTime = ReadTeleporterRechargeTime( tag );

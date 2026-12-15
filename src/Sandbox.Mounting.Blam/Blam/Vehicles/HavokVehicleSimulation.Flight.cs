@@ -386,11 +386,28 @@ public sealed partial class HavokVehicleSimulation
 		return p.TurnScale * Math.Clamp( output - rate, -step, step );
 	}
 
+	// unit_update_aiming with no aiming velocity limit: the desired aim clipped to the aim animation's screen around the vehicle's forward and up as the tick starts.
+	Vector3 AimingVector()
+	{
+		if ( Definition.AimingScreen is not { } screen ) return aim;
+		var l = Normalized( Vector3.Cross( up, forward ), left );
+		var x = Vector3.Dot( aim, forward );
+		var y = Vector3.Dot( aim, l );
+		var z = Vector3.Dot( aim, up );
+		var yaw = MathF.Atan2( y, x );
+		var pitch = MathF.Atan2( z, MathF.Sqrt( x * x + y * y ) );
+		var clippedYaw = Math.Clamp( yaw, screen.MinYaw, screen.MaxYaw );
+		var clippedPitch = Math.Clamp( pitch, screen.MinPitch, screen.MaxPitch );
+		if ( clippedYaw == yaw && clippedPitch == pitch ) return aim;
+		var c = MathF.Cos( clippedPitch );
+		return forward * (c * MathF.Cos( clippedYaw )) + l * (c * MathF.Sin( clippedYaw )) + up * MathF.Sin( clippedPitch );
+	}
+
 	(Vector3 Lift, Vector3 Position, float Scale) LiftVector( VtolParams p, Vector3 throttle, float altitude, float turn, string markerName, Vector3 fallback, Vector3 com )
 	{
 		var marker = Definition.FindMarker( markerName );
 		var position = state.Position + Vector3.Transform( marker?.Position ?? fallback, state.Rotation );
-		var f = Horizontal( input.AimingVector.LengthSquared() > 1e-6f ? input.AimingVector : aim, Horizontal( forward, Vector3.UnitX ) );
+		var f = Horizontal( input.AimingVector.LengthSquared() > 1e-6f ? input.AimingVector : AimingVector(), Horizontal( forward, Vector3.UnitX ) );
 		Span<Vector3> rows = stackalloc Vector3[4];
 		rows[0] = -Vector3.UnitZ;
 		rows[1] = f;

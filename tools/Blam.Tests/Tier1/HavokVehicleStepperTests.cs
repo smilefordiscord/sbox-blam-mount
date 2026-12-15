@@ -93,6 +93,60 @@ public sealed class HavokVehicleStepperTests( ITestOutputHelper output )
 		}
 	}
 
+	// Recorded Halo 3 turns replayed through the host at engine rates other than Halo's, with the engine's gyroscopic rotation step: every tick must see the body the game's own tick-then-advance gives.
+	[Theory]
+	[InlineData( "hornet", "turn90" )]
+	[InlineData( "chopper", "turn45" )]
+	[InlineData( "ghost", "turn20" )]
+	[InlineData( "banshee", "turn90" )]
+	public void RecordedTurnsFollowTheGamesTicksAtAnyStepRate( string vehicle, string manoeuvre )
+	{
+		var definition = VehicleFixtures.Halo3( vehicle );
+		var trace = VehicleTrace.Load( Path.Combine( VehicleFixtures.Directory, "traces", $"halo3_{vehicle}_{manoeuvre}.csv" ) );
+		var ground = FlatGround.SandboxAt( trace[0, "pos_x"] );
+		var pure = new VehicleTraceReplay( definition, trace, ground ) { HullContact = false }.Run( 0, trace.Count, 150 );
+		var reference = pure.Samples.Select( s => s.Sample.Body ).ToList();
+
+		foreach ( var rate in new[] { 30.0, 50.0, 60.0, 144.0 } )
+		{
+			var host = new VehicleTraceReplay( definition, trace, ground ) { HullContact = false }.RunHost( 0, trace.Count, 150, rate );
+			var count = Math.Min( reference.Count, host.TickBodies.Count - 1 );
+			var position = 0f;
+			var angle = 0f;
+			var spin = 0f;
+			// Tick k+1 sees what tick k plus Halo's advance left.
+			for ( var k = 0; k < count; k++ )
+			{
+				var seen = host.TickBodies[k + 1];
+				position = MathF.Max( position, Vector3.Distance( seen.Position, reference[k].Position ) );
+				angle = MathF.Max( angle, Angle( seen.Rotation, reference[k].Rotation ) );
+				spin = MathF.Max( spin, Vector3.Distance( seen.AngularVelocity, reference[k].AngularVelocity ) );
+			}
+			var turned = Turned( host.TickBodies.Skip( 1 ).Take( count ) ) / Turned( reference.Take( count ) );
+			output.WriteLine( $"{vehicle} {manoeuvre} {rate} Hz over {count} ticks: position {position:E2} wu, rotation {angle * 180 / MathF.PI:F4} deg, angular velocity {spin * 180 / MathF.PI:F3} deg/s, yaw turned {turned:F4} of the game's" );
+			// Within 0.002 wu, 0.05 degrees and 0.5 deg/s at every tick: float rounding and the engine's substep quaternion step against Halo's axis-angle advance.
+			Assert.InRange( position, 0f, 0.002f );
+			Assert.InRange( angle, 0f, 0.05f * MathF.PI / 180f );
+			Assert.InRange( spin, 0f, 0.5f * MathF.PI / 180f );
+		}
+	}
+
+	static float Yaw( in HavokVehicleBodyState body ) => MathF.Atan2( body.Forward.Y, body.Forward.X );
+
+	// Total yaw turned over a run of bodies, unwrapped.
+	static float Turned( IEnumerable<HavokVehicleBodyState> bodies )
+	{
+		var total = 0f;
+		float? last = null;
+		foreach ( var body in bodies )
+		{
+			var yaw = Yaw( body );
+			if ( last is { } before ) total += MathF.IEEERemainder( yaw - before, 2f * MathF.PI );
+			last = yaw;
+		}
+		return total;
+	}
+
 	[Fact]
 	public void ReactionsOnTheGroundAddUpToWhatTheTicksPushed()
 	{

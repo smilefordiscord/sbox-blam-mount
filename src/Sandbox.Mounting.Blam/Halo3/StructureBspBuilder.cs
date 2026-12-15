@@ -32,7 +32,10 @@ static class StructureBspBuilder
 					mount.Logger.Warning( $"{reference.Bsp}: its lightmap BSP's geometry is stripped" );
 					continue;
 				}
-				loaded.Add( new Loaded( reference, bsp, lightmapBsp, geometry, bsp.LoadResources() ) );
+				var resources = bsp.LoadResources();
+				if ( resources?.Collision is { } collision )
+					Halo3SoftSurfaces.Add( collision, Halo3SoftSurfaces.VehicleMaximum( cache ), Halo3Mount.WorldScale );
+				loaded.Add( new Loaded( reference, bsp, lightmapBsp, geometry, resources ) );
 			}
 			catch ( Exception e )
 			{

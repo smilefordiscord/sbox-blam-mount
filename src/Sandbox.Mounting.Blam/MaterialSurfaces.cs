@@ -12,6 +12,14 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 
 	public string ResourcePath( string material ) => $"surfaces/{ResourceName( material )}.surface";
 
+	// Each global material's friction as its tag gives it, set while mounting; the first value for a name holds.
+	readonly Dictionary<string, float> _tagFriction = new( StringComparer.Ordinal );
+
+	public void SetFriction( string material, float friction )
+	{
+		if ( !string.IsNullOrEmpty( material ) && float.IsFinite( friction ) ) _tagFriction.TryAdd( material, friction );
+	}
+
 	public void Add( MountContext context, string material ) => context.Add( ResourceType.GameResource, ResourcePath( material ), new SurfaceLoader( this, material ) );
 
 	// The surface of a global material, or null (the default surface) for none. Main thread only.
@@ -62,12 +70,22 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 	string Game => game;
 	string Prefix => prefix;
 
-	Kind KindOf( string material )
+	// The table's kind for a material, with the tag's friction where the game set one and no elasticity, because Halo's Havok world never bounces a contact (docs/sbox/vehicle-host-fidelity.md).
+	public Kind KindOf( string material )
 	{
-		foreach ( var kind in kinds )
+		var kind = TableKind( material );
+		return material is not null && _tagFriction.TryGetValue( material, out var friction ) ? kind with { Friction = friction, Elasticity = 0f } : kind;
+	}
+
+	Kind TableKind( string material )
+	{
+		if ( !string.IsNullOrEmpty( material ) )
 		{
-			if ( material.StartsWith( kind.Prefix, StringComparison.Ordinal ) )
-				return kind;
+			foreach ( var kind in kinds )
+			{
+				if ( material.StartsWith( kind.Prefix, StringComparison.Ordinal ) )
+					return kind;
+			}
 		}
 
 		return new Kind( null, 0.6f, 0.2f, 1000f, AudioSurface.Generic, "generic" );

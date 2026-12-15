@@ -41,6 +41,9 @@ public sealed record HavokVehicleRules
 	// The ground query reports ground this far past a point's sphere, grounding it at the minimum compression. Halo 3: the Warthog and Chopper drops bracket it at 0.045-0.066 m, and 0.05 m (the landscape convex radius' size) fits both. Halo 2: eleven Warthog drops bracket it at 0.0326-0.0332 wu, Havok's default 0.1 m collision tolerance.
 	public float GroundQueryTolerance { get; init; }
 
+	// The shell Havok's level shape keeps around its polygons, which closest-point queries see and rays don't. Halo 3: the collision surface shape's radius, 0.05 * 0.328 wu. Halo 2: every recording's friction-point contacts sit 0.0100 wu above the BSP.
+	public float LandscapeShell { get; init; }
+
 	// Game ticks per second; the vehicle update and the Havok world advance run once per tick.
 	public int TicksPerSecond { get; init; } = 30;
 	public float TickLength => 1f / TicksPerSecond;
@@ -65,6 +68,7 @@ public sealed record HavokVehicleRules
 		FrictionSphereLimit = 8,
 		GroundPhantom = true,
 		GroundQueryTolerance = 0.05f / 3.048f,
+		LandscapeShell = 0.05f * 0.328f,
 	};
 
 	public static readonly HavokVehicleRules Halo2 = new()
@@ -77,6 +81,7 @@ public sealed record HavokVehicleRules
 		NoiseOscillation = true,
 		FrictionSphereLimit = 8,
 		GroundQueryTolerance = 0.1f / 3.048f,
+		LandscapeShell = 0.01f,
 		ParkedDampingYawOnly = false,
 		ClampBodyVelocity = false,
 		BodyDamping = true,

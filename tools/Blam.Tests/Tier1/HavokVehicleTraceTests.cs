@@ -33,6 +33,22 @@ public sealed class HavokVehicleTraceTests( ITestOutputHelper output )
 		Assert.InRange( stats.FirstOrDefault( s => s.Signal == "velocity" )?.Max ?? 0f, 0f, velocity );
 	}
 
+	// The Hornet's lift frame follows the unit aiming vector, the aim clipped to its aim animation's screen (yaw 0, pitch -5..35 degrees); the sim's own clip matches the recorded one.
+	[Fact]
+	public void HornetClipsItsAimToTheAimingScreen()
+	{
+		var definition = VehicleFixtures.Halo3( "hornet" );
+		Assert.NotNull( definition.AimingScreen );
+		var trace = VehicleTrace.Load( Path.Combine( VehicleFixtures.Directory, "traces", "halo3_hornet_turn90.csv" ) );
+		trace.WithoutAimingVector = true;
+		var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxAt( trace[0, "pos_x"] ) );
+		replay.FitGroundQuerySlot( 0, trace.Count, 150 );
+		var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
+		output.WriteLine( VehicleTraceReplay.Table( "hornet turn90, own aiming vector", stats ) );
+		Assert.InRange( stats.First( s => s.Signal == "position" ).Max, 0f, 0.004f );
+		Assert.InRange( stats.First( s => s.Signal == "yaw" ).Max, 0f, 0.6f );
+	}
+
 	// Halo 2 excerpts (halo2.dll on Gemini's floor, cut by scratch/vehtel_fixtures/excerpt_h2.py); docs/halo2/vehicles/trace-match.md. The flip leans on the hull stand-in.
 	[Theory]
 	[InlineData( "warthog", "accel_coast", 0.002f, 0.002f, 0.002f )]
