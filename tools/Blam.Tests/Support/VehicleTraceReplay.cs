@@ -155,7 +155,7 @@ public sealed class FlatGround( float height, float convexRadius = FlatGround.Ha
 // What the sim produced on one tick: the body after the world advance, the internals as the vehicle update left them.
 public sealed record VehicleTraceSample( HavokVehicleBodyState Body, float Rpm, int Gear, float Steer, float[] Compression, bool[] Grounded, bool[] Sliding, int Mask,
 	float[] AntiGravityCompression, bool[] AntiGravityActive, float Hover, float[] NormalForce, float[] AntiGravityForce = null, float[] LateralSpeed = null,
-	float LoadTorque = 0f, float EngineThrottle = 0f, float StopFraction = 0f );
+	float LoadTorque = 0f, float EngineThrottle = 0f, float StopFraction = 0f, float Lean = 0f );
 
 // One signal compared between the recording and the sim; Error is NaN on ticks the recording has nothing to compare.
 public sealed record VehicleTraceSignal( string Name, string Unit, float Tolerance, Func<VehicleTrace, int, VehicleTraceSample, float> Error );
@@ -260,7 +260,7 @@ public sealed class VehicleTraceReplay
 			points.Select( p => p.Grounded ? p.Compression : 0f ).ToArray(), points.Select( p => p.Grounded ).ToArray(), points.Select( p => p.Sliding ).ToArray(),
 			physics.NotFirmlyGroundedMask, pads.Select( p => p.Active ? p.Compression : 0f ).ToArray(), pads.Select( p => p.Active ).ToArray(),
 			Simulation.Current.Hover, points.Select( p => p.NormalForce ).ToArray(), pads.Select( p => p.Active ? p.Force : 0f ).ToArray(),
-			points.Select( p => p.LateralSpeed ).ToArray(), physics.LoadTorque, Simulation.Engine?.Throttle ?? 0f, Simulation.Current.StopFraction );
+			points.Select( p => p.LateralSpeed ).ToArray(), physics.LoadTorque, Simulation.Engine?.Throttle ?? 0f, Simulation.Current.StopFraction, Simulation.Current.Lean );
 	}
 
 	public List<VehicleTraceStats> Stats( IEnumerable<VehicleTraceSignal> signals ) => signals.Select( s =>
@@ -284,7 +284,7 @@ public sealed class VehicleTraceReplay
 	// Per tick, each signal's recorded and simulated values side by side, for working out which term departs first.
 	public string Dump()
 	{
-		var text = new StringBuilder( "tick,seg,pos_err,yaw_t,yaw_s,pitch_t,pitch_s,roll_t,roll_s,vx_t,vx_s,vy_t,vy_s,vz_t,vz_s,wx_t,wx_s,wy_t,wy_s,wz_t,wz_s,rpm_t,rpm_s,gear_t,gear_s,steer_t,steer_s,mask_t,mask_s,load_t,load_s,thr_t,thr_s,park_t,damp_s" );
+		var text = new StringBuilder( "tick,seg,pos_err,yaw_t,yaw_s,pitch_t,pitch_s,roll_t,roll_s,vx_t,vx_s,vy_t,vy_s,vz_t,vz_s,wx_t,wx_s,wy_t,wy_s,wz_t,wz_s,rpm_t,rpm_s,gear_t,gear_s,steer_t,steer_s,mask_t,mask_s,load_t,load_s,thr_t,thr_s,park_t,damp_s,lean_t,lean_s" );
 		var points = Definition.FrictionPoints.Count;
 		var pads = Definition.AntiGravityPoints.Count;
 		for ( var i = 0; i < points; i++ ) text.Append( $",c{i}_t,c{i}_s,sl{i}_t,sl{i}_s,n{i}_t,n{i}_s,lat{i}_t,lat{i}_s" );
@@ -304,7 +304,7 @@ public sealed class VehicleTraceReplay
 				F( t[row, "angvel_x"] ), F( b.AngularVelocity.X ), F( t[row, "angvel_y"] ), F( b.AngularVelocity.Y ), F( t[row, "angvel_z"] ), F( b.AngularVelocity.Z ),
 				F( t[row, "eng_rpm"] ), F( s.Rpm ), F( t[row, "gear"] ), s.Gear.ToString(), F( t[row, "steer_angle"] ), F( s.Steer ),
 				F( t[row, t.MaskColumn] ), s.Mask.ToString(), F( t[row, "phys_load_torque"] ), F( s.LoadTorque ), F( t[row, "eng_throttle"] ), F( s.EngineThrottle ),
-				F( t[row, "parked_ticks"] ), F( s.StopFraction ),
+				F( t[row, "parked_ticks"] ), F( s.StopFraction ), F( t[row, "lean_fraction"] ), F( s.Lean ),
 			};
 			for ( var i = 0; i < points; i++ )
 				cells.AddRange( [F( t[row, $"fp{i}_compression"] ), F( s.Compression[i] ), F( t[row, $"fp{i}_sliding"] ), s.Sliding[i] ? "1" : "0", F( t[row, $"fp{i}_normal_force"] ), F( s.NormalForce[i] ),

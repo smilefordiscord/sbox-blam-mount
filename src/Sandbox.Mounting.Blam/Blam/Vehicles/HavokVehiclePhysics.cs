@@ -160,6 +160,9 @@ public sealed class HavokVehiclePhysics
 	}
 
 	// havok_vehicle_physics_compute: returns whether the friction points hold the vehicle firmly enough for parked damping.
+	// How far a point's ground query reaches: Halo 3's phantom spheres keep the tag radius while a lean shrinks the point, and hits come out to Havok's collision tolerance.
+	float QueryRadius( FrictionPointState point ) => rules.GroundPhantom ? point.Definition.Radius + rules.GroundQueryTolerance : point.CurrentRadius;
+
 	public bool Compute( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, int gameTick, bool localDriver )
 	{
 		reactions.Clear();
@@ -205,13 +208,13 @@ public sealed class HavokVehiclePhysics
 			}
 			if ( update )
 			{
-				var hit = world.ClosestPoint( point.Position, point.CurrentRadius, minK );
+				var hit = world.ClosestPoint( point.Position, QueryRadius( point ), minK );
 				var from = point.Position;
 				for ( var j = i + slots; slots > 0 && j < FrictionPoints.Length; j += slots )
 				{
 					var other = FrictionPoints[j];
 					if ( other.Destroyed ) continue;
-					var alternative = world.ClosestPoint( other.Position, other.CurrentRadius, minK );
+					var alternative = world.ClosestPoint( other.Position, QueryRadius( other ), minK );
 					if ( alternative.Hit && alternative.Normal.Z > minK && (!hit.Hit || hit.Normal.Z <= minK || alternative.Distance < hit.Distance) )
 					{
 						hit = alternative;
@@ -234,7 +237,7 @@ public sealed class HavokVehiclePhysics
 
 			var normal = point.PlaneNormal;
 			var distance = update && slots > 0 ? point.QueryDistance : Vector3.Dot( point.Position - point.PlanePoint, normal );
-			if ( distance > point.CurrentRadius && !(slots > 0 && !update) ) continue;
+			if ( distance > QueryRadius( point ) && !(slots > 0 && !update) ) continue;
 			var compression = Math.Clamp( point.CurrentRadius - distance, 0.001f, MathF.Max( point.CurrentRadius, 0.001f ) );
 			if ( compression <= 0.0001f || point.CurrentRadius <= 0.0001f ) continue;
 			if ( point.PlaneMoving )
