@@ -198,7 +198,7 @@ public sealed partial class HavokVehicleSimulation
 	// Halo 3's explicit brake is control bit 1 (jump); Halo 2's is its own brake bit.
 	bool ExplicitBrake => Rules.IsHalo3 ? input.Jump || input.Brake : input.Brake;
 
-	// vehicle_update_boost plus the unit's boost timer: returns whether boost is held, forcing the stick forward in Halo 3.
+	// vehicle_update_boost plus the unit's boost timer: returns whether boost is held, forcing the stick forward.
 	bool UpdateBoost( ref Vector3 throttle, bool force )
 	{
 		var want = force || BoostHeld;
@@ -210,7 +210,7 @@ public sealed partial class HavokVehicleSimulation
 		if ( want || boostTimer > 0f )
 		{
 			if ( boostTimer > boostMark ) boosting = true;
-			if ( want && Rules.BoostForcesThrottle ) throttle = new Vector3( 1f, 0f, 0f );
+			if ( want ) throttle = new Vector3( 1f, 0f, 0f );
 		}
 		return want;
 	}

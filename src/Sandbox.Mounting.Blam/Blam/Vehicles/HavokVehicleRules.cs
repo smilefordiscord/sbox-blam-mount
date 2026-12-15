@@ -41,9 +41,6 @@ public sealed record HavokVehicleRules
 	// Halo 3's phantom query reports ground this far past a point's tag radius, grounding it at the minimum compression: the Warthog and Chopper drops bracket it at 0.045-0.066 m, and 0.05 m (the landscape convex radius' size) fits both.
 	public float GroundQueryTolerance { get; init; }
 
-	// Halo 3 boosting forces the stick to full forward.
-	public bool BoostForcesThrottle { get; init; }
-
 	// Game ticks per second; the vehicle update and the Havok world advance run once per tick.
 	public int TicksPerSecond { get; init; } = 30;
 	public float TickLength => 1f / TicksPerSecond;
@@ -65,7 +62,6 @@ public sealed record HavokVehicleRules
 		BodyDamping = true,
 		EngineShiftFade = true,
 		FighterLiftIsForce = false,
-		BoostForcesThrottle = true,
 		FrictionSphereLimit = 8,
 		GroundPhantom = true,
 		GroundQueryTolerance = 0.05f / 3.048f,
@@ -85,7 +81,6 @@ public sealed record HavokVehicleRules
 		BodyDamping = true,
 		EngineShiftFade = false,
 		FighterLiftIsForce = true,
-		BoostForcesThrottle = false,
 	};
 
 	public static HavokVehicleRules For( string game ) => game == "halo2" ? Halo2 : Halo3;
