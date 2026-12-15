@@ -185,10 +185,11 @@ public sealed class PhysicsModelTag
 			return !string.IsNullOrEmpty( global ) ? global : materials[m].StringId( 0x0 ) ?? "";
 		}
 
+		// Only a valid phantom type counts: the Warthog and Ghost hull materials say 0 in tags with no phantom types.
 		bool IsPhantomMaterial( TagView shape )
 		{
 			var m = shape.I16( 0x4 );
-			return m >= 0 && m < materials.Count && materials[m].I16( 0x8 ) >= 0;
+			return m >= 0 && m < materials.Count && materials[m].I16( 0x8 ) is var t && t >= 0 && t < PhantomTypes.Count;
 		}
 
 		static PhysicsSolidShape Surface( PhysicsSolidShape shape, TagView header ) =>
