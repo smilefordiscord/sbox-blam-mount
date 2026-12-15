@@ -124,7 +124,8 @@ sealed class HavokVehiclePrefabLoader( string gameIdent, SandboxVehicles.HavokEn
 
 	protected override Task<object> LoadAsync()
 	{
-		if ( EngineInternals.IsCallbackBatchOpen() )
+		// A blocking main-thread PrefabFile.Load (Sandbox's spawner) never finished awaiting the preview model.
+		if ( EngineInternals.IsCallbackBatchOpen() || ThreadSafe.IsMainThread )
 			return Task.FromResult<object>( BuildPrefab() );
 
 		return LoadPreparedPrefabAsync();
