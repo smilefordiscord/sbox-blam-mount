@@ -17,6 +17,9 @@ public sealed record HavokVehicleRules
 	// Halo 2 modulates damaged pads with its periodic noise function; Halo 3 with a sine.
 	public bool NoiseOscillation { get; init; }
 
+	// Halo 2 builds one 8-sphere multisphere from the friction points, so later points never touch (the Scorpion's four centre points).
+	public int FrictionSphereLimit { get; init; } = int.MaxValue;
+
 	// Parked damping touches only yaw in Halo 3 and every angular axis in Halo 2.
 	public bool ParkedDampingYawOnly { get; init; }
 
@@ -67,6 +70,7 @@ public sealed record HavokVehicleRules
 		GripGain = 1f / 30f,
 		ClampGripNormalForce = false,
 		NoiseOscillation = true,
+		FrictionSphereLimit = 8,
 		ParkedDampingYawOnly = false,
 		ClampBodyVelocity = false,
 		BodyDamping = true,

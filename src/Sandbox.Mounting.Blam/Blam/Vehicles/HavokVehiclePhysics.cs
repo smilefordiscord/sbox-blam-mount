@@ -194,7 +194,7 @@ public sealed class HavokVehiclePhysics
 			var velocity = body.LinearVelocity + Vector3.Cross( body.AngularVelocity, offset );
 			if ( update )
 			{
-				var hit = world.ClosestPoint( point.Position, point.CurrentRadius, minK );
+				var hit = i < rules.FrictionSphereLimit ? world.ClosestPoint( point.Position, point.CurrentRadius, minK ) : default;
 				point.HasGround = hit.Hit && hit.Normal.Z > minK;
 				if ( point.HasGround )
 				{
