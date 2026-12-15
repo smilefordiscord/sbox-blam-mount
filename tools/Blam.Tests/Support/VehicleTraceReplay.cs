@@ -42,6 +42,9 @@ public sealed class VehicleTrace
 
 	public bool Fresh( int row ) => this[row, "phys_fresh"] == 1f;
 
+	// Exactly zero velocity is a sleeping body or a stale read (ghost/boost tick 33 is fresh yet zero mid-launch), never the integrator's velocity.
+	public bool Moving( int row ) => this[row, "vel_x"] != 0f || this[row, "vel_y"] != 0f || this[row, "vel_z"] != 0f || this[row, "angvel_z"] != 0f;
+
 	public HavokVehicleBodyState Body( int row )
 	{
 		var forward = new Vector3( this[row, "fwd_x"], this[row, "fwd_y"], this[row, "fwd_z"] );
@@ -91,6 +94,9 @@ public sealed class VehicleTrace
 public sealed class FlatGround( float height ) : IVehiclePhysicsWorld
 {
 	public const float ConvexRadius = 0.05f / 3.048f;
+
+	// Sandbox's outer plain as Havok's rays see it (the friction-point contacts sit one convex radius higher): the runway end (x -160) and the pad (x 131).
+	public static float SandboxPlainAt( float x ) => x < 0f ? -12.7415f : -12.7425f;
 
 	public float Height { get; } = height;
 
@@ -244,8 +250,8 @@ public sealed class VehicleTraceReplay
 			new( "yaw", "deg", 1f, ( t, r, s ) => Wrap( Angles( s.Body ).Yaw - t[r, "yaw_deg"] ) ),
 			new( "pitch", "deg", 0.25f, ( t, r, s ) => Angles( s.Body ).Pitch - t[r, "pitch_deg"] ),
 			new( "roll", "deg", 0.25f, ( t, r, s ) => Wrap( Angles( s.Body ).Roll - t[r, "roll_deg"] ) ),
-			new( "velocity", "wu/s", 0.05f, ( t, r, s ) => Vector3.Distance( s.Body.LinearVelocity, t.Body( r ).LinearVelocity ) ),
-			new( "angular velocity", "deg/s", 2f, ( t, r, s ) => Vector3.Distance( s.Body.AngularVelocity, t.Body( r ).AngularVelocity ) * 180f / MathF.PI ),
+			new( "velocity", "wu/s", 0.05f, ( t, r, s ) => t.Moving( r ) ? Vector3.Distance( s.Body.LinearVelocity, t.Body( r ).LinearVelocity ) : float.NaN ),
+			new( "angular velocity", "deg/s", 2f, ( t, r, s ) => t.Moving( r ) ? Vector3.Distance( s.Body.AngularVelocity, t.Body( r ).AngularVelocity ) * 180f / MathF.PI : float.NaN ),
 		};
 		if ( definition.Jeep is not null )
 		{

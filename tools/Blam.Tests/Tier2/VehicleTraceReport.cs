@@ -10,8 +10,6 @@ namespace Blam.Tests.Tier2;
 [Trait( "Category", "Mcc" )]
 public sealed class VehicleTraceReport( ITestOutputHelper output )
 {
-	// Sandbox's outer plain as Havok's rays see it (the friction-point contacts sit one convex radius higher): the runway end (x -160) and the pad (x 131).
-	public static float GroundAt( float x ) => x < 0f ? -12.7415f : -12.7425f;
 
 	static string Recordings => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_DIR" ) ?? @"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\mcchost\vehtel\h3";
 	static string Output => Environment.GetEnvironmentVariable( "BLAM_VEHTEL_OUT" ) ?? @"C:\Users\smile4\Desktop\sbox-blam-mount\scratch\vehtel_fixtures\report";
@@ -39,7 +37,7 @@ public sealed class VehicleTraceReport( ITestOutputHelper output )
 				if ( only is { Length: > 0 } && !only.Contains( vehicle ) && !only.Contains( $"{vehicle}/{manoeuvre}" ) ) continue;
 				var trace = VehicleTrace.Load( file );
 				var (start, settle) = StartOf( manoeuvre );
-				var replay = new VehicleTraceReplay( definition, trace, GroundAt( trace[start, "pos_x"] ) ).Run( start, trace.Count, settle );
+				var replay = new VehicleTraceReplay( definition, trace, FlatGround.SandboxPlainAt( trace[start, "pos_x"] ) ).Run( start, trace.Count, settle );
 				var stats = replay.Stats( VehicleTraceReplay.Signals( definition ) );
 				File.WriteAllText( Path.Combine( Output, $"{vehicle}_{manoeuvre}.csv" ), replay.Dump() );
 				VehicleTraceStats Get( string name ) => stats.First( s => s.Signal == name );
