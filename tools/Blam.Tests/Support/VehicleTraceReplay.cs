@@ -180,6 +180,9 @@ public sealed class VehicleTraceReplay
 	public HavokVehicleBodyState Body;
 	public List<(int Row, VehicleTraceSample Sample)> Samples { get; } = [];
 
+	// Called with the row after each replayed tick's vehicle update, before the hull contact and the world advance.
+	public Action<int> AfterTick { get; set; }
+
 	// Holds the hull above the plain (a stand-in for Havok's contacts) for drops and landings.
 	public bool HullContact { get; set; } = true;
 
@@ -215,6 +218,7 @@ public sealed class VehicleTraceReplay
 		for ( var row = start + 1; row <= end; row++ )
 		{
 			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
+			AfterTick?.Invoke( row );
 			if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
 			var internals = Snapshot();
 			HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
