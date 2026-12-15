@@ -303,8 +303,9 @@ public sealed partial class HavokVehicleSimulation
 	void Flip()
 	{
 		if ( !flipping ) return;
-		// Both games stop after 2 s of ticks or once nearly upright.
-		if ( flipTicks >= (int)MathF.Round( 2f * Rules.TicksPerSecond ) || up.Z > 0.9f )
+		// Halo 3 stops after 2 s of ticks (Halo 2 keeps 60 ticks until its own code is read) or once nearly upright.
+		var limit = Rules.IsHalo3 ? (int)MathF.Round( 2f * Rules.TicksPerSecond ) : 60;
+		if ( flipTicks >= limit || up.Z > 0.9f )
 		{
 			flipping = false;
 			return;
