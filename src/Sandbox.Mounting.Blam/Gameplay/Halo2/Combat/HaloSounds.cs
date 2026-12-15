@@ -248,6 +248,36 @@ public static class HaloSounds {
 		return handle;
 	}
 
+	// The Halo 2 rules LoopingSoundPlayer plays looping sounds by: classic gains as they are, doppler (Halo 2's per-frame pitch code applies the class's doppler factor, 1 for every vehicle class), the class's channel limits, details as one-shots.
+	sealed class LoopingGame : ILoopingSoundGame {
+		public static readonly LoopingGame Instance = new();
+
+		public SoundEvents Events => HaloSounds.Events;
+
+		public float MakeupDecibels( int soundClass ) => 0;
+
+		public float DopplerFactor( int soundClass ) => 1;
+
+		public bool Admit( string loopTag, object source, IChannelSound sound ) {
+			var definition = DefinitionOf( loopTag?.Replace( '\\', '/' ) );
+			var limits = LimitsOf( definition );
+			var channel = Channels.Admit( definition, limits, source, RealTime.Now );
+			if ( channel < 0 ) return false;
+			Channels.Assign( channel, definition, limits, source, RealTime.Now, sound );
+			return true;
+		}
+
+		public void PlayDetail( string soundTag, Vector3 position, float scale, object source ) => Play( $"{soundTag.Replace( '\\', '/' )}.snd!", position, source: source, scale: scale );
+	}
+
+	// A looping sound as LoopingSoundPlayer plays it, or null for a tag the mount doesn't play.
+	internal static LoopingSoundPlayer CreateLoop( string lsndTag, object source ) {
+		if ( Application.IsHeadless || string.IsNullOrEmpty( lsndTag ) ) return null;
+		var key = HaloEffects.WithoutExtension( lsndTag ).Replace( '/', '\\' );
+		if ( global::Sandbox.Mounting.Blam.Halo2.Halo2Mount.Current?.Sounds?.GetPlayable( key ) is not { } asset ) return null;
+		return new LoopingSoundPlayer( LoopingGame.Instance, asset, source );
+	}
+
 	// Starts loading a weapon's sounds (first person animations, melee impacts, pickup/zoom) so its first swing and hit don't miss the late-start window.
 	public static void PreloadWeapon( string weaponPath ) {
 		var game = HaloDataStore.Game;
