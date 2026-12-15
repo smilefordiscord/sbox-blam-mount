@@ -8,33 +8,19 @@
 // Vertex: position = particle centre (world), TexCoord0.xy = corner (0-1, also the uv), TexCoord1 = (size, alpha).
 //
 
-HEADER
-{
-	Description = "Halo 2 weather particles";
-	DevShader = true;
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-	#include "sbox/common_features.slangh"
+Mode( Forward );
 
-	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
-	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-}
+#include "sbox/common_features.slangh"
 
-MODES
-{
-	Forward();
-}
+Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
-COMMON
-{
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#include "sbox/shared.slangh"
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#include "sbox/shared.slangh"
 
-	#define CUSTOM_MATERIAL_INPUTS
-}
+#define CUSTOM_MATERIAL_INPUTS
 
 struct VertexInput
 {
@@ -51,59 +37,53 @@ struct PixelInput
 	float vAlpha : TEXCOORD1;
 };
 
-VS
+float g_flWorldScale < Attribute( "HaloWorldScale" ); Default( 103.2258 ); >;
+
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	float g_flWorldScale < Attribute( "HaloWorldScale" ); Default( 103.2258 ); >;
+	PixelInput o = (PixelInput)0;
+	float4 clip = Position3WsToPs( v.vPosition );
+	float height = 1.0 / g_vInvViewportSize.y;
+	float depth = max( clip.w / g_flWorldScale, 0.1 );
+	float pixels = clamp( 1000.0 * v.vParticle.x * height / ( 480.0 * depth ), height / 480.0, 64.0 * height / 480.0 );
 
-	PixelInput MainVs( VertexInput v )
-	{
-		PixelInput o = (PixelInput)0;
-		float4 clip = Position3WsToPs( v.vPosition );
-		float height = 1.0 / g_vInvViewportSize.y;
-		float depth = max( clip.w / g_flWorldScale, 0.1 );
-		float pixels = clamp( 1000.0 * v.vParticle.x * height / ( 480.0 * depth ), height / 480.0, 64.0 * height / 480.0 );
+	// pixels across: half of it each side, 2/W of NDC per pixel.
+	float2 corner = v.vCorner.xy;
+	clip.xy += float2( 2 * corner.x - 1, 1 - 2 * corner.y ) * pixels * g_vInvViewportSize * clip.w;
 
-		// pixels across: half of it each side, 2/W of NDC per pixel.
-		float2 corner = v.vCorner.xy;
-		clip.xy += float2( 2 * corner.x - 1, 1 - 2 * corner.y ) * pixels * g_vInvViewportSize * clip.w;
-
-		o.vPositionPs = clip;
-		o.vUv = corner;
-		o.vAlpha = v.vParticle.y * v.vColor.a;
-		return o;
-	}
+	o.vPositionPs = clip;
+	o.vUv = corner;
+	o.vAlpha = v.vParticle.y * v.vColor.a;
+	return o;
 }
 
-PS
+RenderState( CullMode, NONE );
+RenderState( DepthEnable, true );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, true );
+RenderState( BlendOp, ADD );
+RenderState( SrcBlend, ONE );
+RenderState( DstBlend, ONE );
+RenderState( SrcBlendAlpha, ZERO );
+RenderState( DstBlendAlpha, ONE );
+
+Texture2D g_tSprite < Attribute( "HaloWeatherSprite" ); SrgbRead( false ); >;
+Texture2D g_tFrame < Attribute( "HaloWeatherFrame" ); SrgbRead( false ); >;
+SamplerState g_sSprite < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+#include "halo/color.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
-	RenderState( CullMode, NONE );
-	RenderState( DepthEnable, true );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, true );
-	RenderState( BlendOp, ADD );
-	RenderState( SrcBlend, ONE );
-	RenderState( DstBlend, ONE );
-	RenderState( SrcBlendAlpha, ZERO );
-	RenderState( DstBlendAlpha, ONE );
+	float4 sprite = saturate( g_tSprite.Sample( g_sSprite, i.vUv ) );
+	float a = sprite.a * saturate( i.vAlpha );
+	clip( a > 0 ? 1 : -1 );
 
-	Texture2D g_tSprite < Attribute( "HaloWeatherSprite" ); SrgbRead( false ); >;
-	Texture2D g_tFrame < Attribute( "HaloWeatherFrame" ); SrgbRead( false ); >;
-	SamplerState g_sSprite < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	#include "halo/color.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float4 sprite = saturate( g_tSprite.Sample( g_sSprite, i.vUv ) );
-		float a = sprite.a * saturate( i.vAlpha );
-		clip( a > 0 ? 1 : -1 );
-
-		float2 uv = ( i.vPositionPs.xy - g_vViewportOffset ) * g_vInvViewportSize;
-		float3 behind = saturate( g_tFrame.SampleLevel( g_sPoint, uv, 0 ).rgb );
-		float3 result = GammaToLinear( lerp( LinearToGamma( behind ), sprite.rgb, a ) );
-		return float4( max( result - behind, 0 ), 0 );
-	}
+	float2 uv = ( i.vPositionPs.xy - g_vViewportOffset ) * g_vInvViewportSize;
+	float3 behind = saturate( g_tFrame.SampleLevel( g_sPoint, uv, 0 ).rgb );
+	float3 result = GammaToLinear( lerp( LinearToGamma( behind ), sprite.rgb, a ) );
+	return float4( max( result - behind, 0 ), 0 );
 }

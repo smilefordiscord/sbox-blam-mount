@@ -7,26 +7,12 @@
 // pixels as they were.
 //
 
-HEADER
-{
-	Description = "Halo 2 sky gamma space";
-	DevShader = true;
-}
+#include "sbox/pass.slangh"
 
-MODES
-{
-	Default();
-	Forward();
-}
+Mode( Default );
+Mode( Forward );
 
-FEATURES
-{
-}
-
-COMMON
-{
-	#include "sbox/post/shared.slangh"
-}
+#include "sbox/post/shared.slangh"
 
 struct VertexInput
 {
@@ -38,46 +24,35 @@ struct PixelInput
 {
 	float2 vTexCoord : TEXCOORD0;
 
-	#if ( PROGRAM == VFX_PROGRAM_VS )
-		float4 vPositionPs : SV_Position;
-	#endif
-
-	#if ( PROGRAM == VFX_PROGRAM_PS )
-		float4 vPositionSs : SV_Position;
-	#endif
+	float4 vPositionPs : SV_Position;
+	property float4 vPositionSs { get { return vPositionPs; } }
 };
 
-VS
+[shader( "vertex" )] PixelInput MainVs( VertexInput i )
 {
-	PixelInput MainVs( VertexInput i )
-	{
-		PixelInput o;
-		o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
-		o.vTexCoord = i.vTexCoord;
-		return o;
-	}
+	PixelInput o;
+	o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
+	o.vTexCoord = i.vTexCoord;
+	return o;
 }
 
-PS
+#include "sbox/post/common.slangh"
+
+RenderState( DepthEnable, false );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, false );
+
+Texture2D g_tFrame < Attribute( "HaloSkyGammaFrame" ); SrgbRead( false ); >;
+SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+// 1 to take the frame back to linear, 0 to take it to gamma space: a material of each (a command list's blit reads the list's attributes).
+float g_flToLinear < Default( 0.0 ); >;
+
+#include "halo/color.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#include "sbox/post/common.slangh"
-
-	RenderState( DepthEnable, false );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, false );
-
-	Texture2D g_tFrame < Attribute( "HaloSkyGammaFrame" ); SrgbRead( false ); >;
-	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	// 1 to take the frame back to linear, 0 to take it to gamma space: a material of each (a command list's blit reads the list's attributes).
-	float g_flToLinear < Default( 0.0 ); >;
-
-	#include "halo/color.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float2 screen = ( i.vPositionSs.xy - g_vViewportOffset ) * g_vInvViewportSize;
-		float4 frame = g_tFrame.SampleLevel( g_sPoint, screen, 0 );
-		return float4( g_flToLinear > 0.5 ? GammaToLinear( frame.rgb ) : LinearToGamma( frame.rgb ), frame.a );
-	}
+	float2 screen = ( i.vPositionSs.xy - g_vViewportOffset ) * g_vInvViewportSize;
+	float4 frame = g_tFrame.SampleLevel( g_sPoint, screen, 0 );
+	return float4( g_flToLinear > 0.5 ? GammaToLinear( frame.rgb ) : LinearToGamma( frame.rgb ), frame.a );
 }

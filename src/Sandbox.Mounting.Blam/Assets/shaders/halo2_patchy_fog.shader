@@ -8,26 +8,12 @@
 // Drawn as a blit over the frame grabbed just before it, which is written back lerped.
 //
 
-HEADER
-{
-	Description = "Halo 2 patchy fog";
-	DevShader = true;
-}
+#include "sbox/pass.slangh"
 
-MODES
-{
-	Default();
-	Forward();
-}
+Mode( Default );
+Mode( Forward );
 
-FEATURES
-{
-}
-
-COMMON
-{
-	#include "sbox/post/shared.slangh"
-}
+#include "sbox/post/shared.slangh"
 
 struct VertexInput
 {
@@ -39,100 +25,89 @@ struct PixelInput
 {
 	float2 vTexCoord : TEXCOORD0;
 
-	#if ( PROGRAM == VFX_PROGRAM_VS )
-		float4 vPositionPs : SV_Position;
-	#endif
-
-	#if ( PROGRAM == VFX_PROGRAM_PS )
-		float4 vPositionSs : SV_Position;
-	#endif
+	float4 vPositionPs : SV_Position;
+	property float4 vPositionSs { get { return vPositionPs; } }
 };
 
-VS
+[shader( "vertex" )] PixelInput MainVs( VertexInput i )
 {
-	PixelInput MainVs( VertexInput i )
-	{
-		PixelInput o;
-		o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
-		o.vTexCoord = i.vTexCoord;
-		return o;
-	}
+	PixelInput o;
+	o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
+	o.vTexCoord = i.vTexCoord;
+	return o;
 }
 
-PS
+#include "sbox/post/common.slangh"
+#include "sbox/classes/depth.slangh"
+
+RenderState( DepthEnable, false );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, false );
+
+Texture2D g_tFrame < Attribute( "HaloWeatherFrame" ); SrgbRead( false ); >;
+Texture2D g_tNoise0 < Attribute( "HaloPatchyNoise0" ); SrgbRead( false ); >;
+Texture2D g_tNoise1 < Attribute( "HaloPatchyNoise1" ); SrgbRead( false ); >;
+Texture2D g_tNoise2 < Attribute( "HaloPatchyNoise2" ); SrgbRead( false ); >;
+Texture2D g_tNoise3 < Attribute( "HaloPatchyNoise3" ); SrgbRead( false ); >;
+SamplerState g_sWrap < Filter( Bilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
+SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+// Per layer: the uv rows (x, y, offset), the channel weights (rgb) and the layer's place in the depth range (w).
+float4 g_vU0 < Attribute( "HaloPatchyU0" ); >;
+float4 g_vV0 < Attribute( "HaloPatchyV0" ); >;
+float4 g_vU1 < Attribute( "HaloPatchyU1" ); >;
+float4 g_vV1 < Attribute( "HaloPatchyV1" ); >;
+float4 g_vU2 < Attribute( "HaloPatchyU2" ); >;
+float4 g_vV2 < Attribute( "HaloPatchyV2" ); >;
+float4 g_vU3 < Attribute( "HaloPatchyU3" ); >;
+float4 g_vV3 < Attribute( "HaloPatchyV3" ); >;
+float4 g_vLayer0 < Attribute( "HaloPatchyLayer0" ); >;
+float4 g_vLayer1 < Attribute( "HaloPatchyLayer1" ); >;
+float4 g_vLayer2 < Attribute( "HaloPatchyLayer2" ); >;
+float4 g_vLayer3 < Attribute( "HaloPatchyLayer3" ); >;
+
+// Colour (gamma space), 1 for separate layer depths; min and max density, near and range (s&box units).
+float4 g_vColor < Attribute( "HaloPatchyColor" ); >;
+float4 g_vDensity < Attribute( "HaloPatchyDensity" ); >;
+
+#include "halo/color.slangh"
+#include "halo/scene_depth.slangh"
+
+float Layer( Texture2D noise, float4 u, float4 v, float4 weights, float2 s )
 {
-	#include "sbox/post/common.slangh"
-	#include "sbox/classes/depth.slangh"
+	float2 uv = float2( dot( float3( s, 1 ), u.xyz ), dot( float3( s, 1 ), v.xyz ) );
+	return saturate( dot( noise.Sample( g_sWrap, uv ).rgb, weights.xyz ) );
+}
 
-	RenderState( DepthEnable, false );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, false );
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
+{
+	float2 pixel = i.vPositionSs.xy;
+	float2 screen = ( pixel - g_vViewportOffset ) * g_vInvViewportSize;
+	float3 behind = g_tFrame.SampleLevel( g_sPoint, screen, 0 ).rgb;
 
-	Texture2D g_tFrame < Attribute( "HaloWeatherFrame" ); SrgbRead( false ); >;
-	Texture2D g_tNoise0 < Attribute( "HaloPatchyNoise0" ); SrgbRead( false ); >;
-	Texture2D g_tNoise1 < Attribute( "HaloPatchyNoise1" ); SrgbRead( false ); >;
-	Texture2D g_tNoise2 < Attribute( "HaloPatchyNoise2" ); SrgbRead( false ); >;
-	Texture2D g_tNoise3 < Attribute( "HaloPatchyNoise3" ); SrgbRead( false ); >;
-	SamplerState g_sWrap < Filter( Bilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
-	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	float depth = SceneLinearDepth( pixel );
+	float f = saturate( ( depth - g_vDensity.z ) / g_vDensity.w );
+	if ( f <= 0 )
+		return float4( behind, 1 );
 
-	// Per layer: the uv rows (x, y, offset), the channel weights (rgb) and the layer's place in the depth range (w).
-	float4 g_vU0 < Attribute( "HaloPatchyU0" ); >;
-	float4 g_vV0 < Attribute( "HaloPatchyV0" ); >;
-	float4 g_vU1 < Attribute( "HaloPatchyU1" ); >;
-	float4 g_vV1 < Attribute( "HaloPatchyV1" ); >;
-	float4 g_vU2 < Attribute( "HaloPatchyU2" ); >;
-	float4 g_vV2 < Attribute( "HaloPatchyV2" ); >;
-	float4 g_vU3 < Attribute( "HaloPatchyU3" ); >;
-	float4 g_vV3 < Attribute( "HaloPatchyV3" ); >;
-	float4 g_vLayer0 < Attribute( "HaloPatchyLayer0" ); >;
-	float4 g_vLayer1 < Attribute( "HaloPatchyLayer1" ); >;
-	float4 g_vLayer2 < Attribute( "HaloPatchyLayer2" ); >;
-	float4 g_vLayer3 < Attribute( "HaloPatchyLayer3" ); >;
+	float2 s = float2( 2 * screen.x - 1, 1 - 2 * screen.y );
+	float n0 = Layer( g_tNoise0, g_vU0, g_vV0, g_vLayer0, s );
+	float n1 = Layer( g_tNoise1, g_vU1, g_vV1, g_vLayer1, s );
+	float n2 = Layer( g_tNoise2, g_vU2, g_vV2, g_vLayer2, s );
+	float n3 = Layer( g_tNoise3, g_vU3, g_vV3, g_vLayer3, s );
 
-	// Colour (gamma space), 1 for separate layer depths; min and max density, near and range (s&box units).
-	float4 g_vColor < Attribute( "HaloPatchyColor" ); >;
-	float4 g_vDensity < Attribute( "HaloPatchyDensity" ); >;
-
-	#include "halo/color.slangh"
-	#include "halo/scene_depth.slangh"
-
-	float Layer( Texture2D noise, float4 u, float4 v, float4 weights, float2 s )
+	float n;
+	if ( g_vColor.w > 0.5 )
 	{
-		float2 uv = float2( dot( float3( s, 1 ), u.xyz ), dot( float3( s, 1 ), v.xyz ) );
-		return saturate( dot( noise.Sample( g_sWrap, uv ).rgb, weights.xyz ) );
+		float4 depths = saturate( float4( g_vLayer0.w, g_vLayer1.w, g_vLayer2.w, g_vLayer3.w ) );
+		n = dot( float4( n0, n1, n2, n3 ), max( 0, f - saturate( depths - 0.5 ) ) );
+	}
+	else
+	{
+		n = 1 - ( 1 - n0 ) * ( 1 - n1 ) * ( 1 - n2 ) * ( 1 - n3 );
 	}
 
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float2 pixel = i.vPositionSs.xy;
-		float2 screen = ( pixel - g_vViewportOffset ) * g_vInvViewportSize;
-		float3 behind = g_tFrame.SampleLevel( g_sPoint, screen, 0 ).rgb;
-
-		float depth = SceneLinearDepth( pixel );
-		float f = saturate( ( depth - g_vDensity.z ) / g_vDensity.w );
-		if ( f <= 0 )
-			return float4( behind, 1 );
-
-		float2 s = float2( 2 * screen.x - 1, 1 - 2 * screen.y );
-		float n0 = Layer( g_tNoise0, g_vU0, g_vV0, g_vLayer0, s );
-		float n1 = Layer( g_tNoise1, g_vU1, g_vV1, g_vLayer1, s );
-		float n2 = Layer( g_tNoise2, g_vU2, g_vV2, g_vLayer2, s );
-		float n3 = Layer( g_tNoise3, g_vU3, g_vV3, g_vLayer3, s );
-
-		float n;
-		if ( g_vColor.w > 0.5 )
-		{
-			float4 depths = saturate( float4( g_vLayer0.w, g_vLayer1.w, g_vLayer2.w, g_vLayer3.w ) );
-			n = dot( float4( n0, n1, n2, n3 ), max( 0, f - saturate( depths - 0.5 ) ) );
-		}
-		else
-		{
-			n = 1 - ( 1 - n0 ) * ( 1 - n1 ) * ( 1 - n2 ) * ( 1 - n3 );
-		}
-
-		float amount = saturate( f * lerp( g_vDensity.x, g_vDensity.y, saturate( n ) ) );
-		float3 result = lerp( LinearToGamma( saturate( behind ) ), g_vColor.rgb, amount );
-		return float4( GammaToLinear( result ) + max( behind - saturate( behind ), 0 ), 1 );
-	}
+	float amount = saturate( f * lerp( g_vDensity.x, g_vDensity.y, saturate( n ) ) );
+	float3 result = lerp( LinearToGamma( saturate( behind ) ), g_vColor.rgb, amount );
+	return float4( GammaToLinear( result ) + max( behind - saturate( behind ), 0 ), 1 );
 }

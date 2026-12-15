@@ -19,34 +19,21 @@
 // shell offset, object functions).
 //
 
-HEADER
-{
-	Description = "Halo 2 plasma shader";
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-	#include "sbox/common_features.slangh"
+Mode( Forward );
+Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
-	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-	Feature( F_TWO_SIDED, 0..1, "Rendering" );
-}
+#include "sbox/common_features.slangh"
 
-MODES
-{
-	Forward();
-	ToolsShadingComplexity( "tools_shading_complexity.shader" );
-}
+Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+Feature( F_TWO_SIDED, 0..1, "Rendering" );
 
-COMMON
-{
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#include "sbox/shared.slangh"
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#include "sbox/shared.slangh"
 
-	#define CUSTOM_MATERIAL_INPUTS
-}
+#define CUSTOM_MATERIAL_INPUTS
 
 struct VertexInput
 {
@@ -58,255 +45,243 @@ struct PixelInput
 	#include "sbox/common_pixel_input.slangh"
 };
 
-VS
-{
-	#include "sbox/vertex.slangh"
+#include "sbox/vertex.slangh"
 
-	PixelInput MainVs( VertexInput v )
-	{
-		PixelInput i = ProcessVertex( v );
-		return FinalizeVertex( i );
-	}
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
+{
+	PixelInput i = ProcessVertex( v );
+	return FinalizeVertex( i );
 }
 
-PS
+#include "sbox/pixel.slangh"
+
+RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, true );
+RenderState( SrcBlend, ONE );
+RenderState( DstBlend, ONE );
+RenderState( BlendOp, ADD );
+RenderState( SrcBlendAlpha, ZERO );
+RenderState( DstBlendAlpha, ONE );
+
+SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
+SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+Texture2D g_tMap0 < SrgbRead( false ); >;
+Texture2D g_tMap1 < SrgbRead( false ); >;
+Texture2D g_tMap2 < SrgbRead( false ); >;
+Texture2D g_tMap3 < SrgbRead( false ); >;
+Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
+SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+// Per stage: 1 where the pass clamps the texture instead of wrapping it (the *_clamped templates).
+float4 g_vMapClamp < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+// Texture coordinate sets 0-3: u' = dot( (u, v, 1), U.xyz ), v' = dot( (u, v, 1), V.xyz ).
+float4 g_vUv0U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vUv0V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
+float4 g_vUv1U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vUv1V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
+float4 g_vUv2U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vUv2V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
+float4 g_vUv3U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vUv3V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
+
+// Time curves added to each set's u and v offsets: A = (type + 16 shape, period in seconds, output min,
+// output max), B = the curve's constants; a period of 0 is no curve. See AnimatedFraction.
+float4 g_vAnim0UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim0UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim0VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim0VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim1UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim1UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim1VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim1VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim2UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim2UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim2VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim2VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim3UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim3UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim3VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnim3VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+// Halo's pixel shader constant registers c1-c7 (colours as rgb, scalars in whichever component the
+// template reads).
+float4 g_vC1 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vC2 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vC3 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vC4 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vC5 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vC6 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vC7 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+// Three constants that follow a time curve: the curve (as above, output 0-1), the values at its ends, and
+// the target (register, component 0-3 or 4 for rgb, 1 if used).
+float4 g_vAnimConst0A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vAnimConst0B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst0Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst0Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float3 g_vAnimConst0Target < Default3( 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst1A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vAnimConst1B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst1Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst1Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float3 g_vAnimConst1Target < Default3( 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst2A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vAnimConst2B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst2Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst2Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float3 g_vAnimConst2Target < Default3( 0.0, 0.0, 0.0 ); >;
+
+// The fresnel pair: rgb tint and opacity head on (v10) and at grazing angles (v11).
+float4 g_vV10 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+float4 g_vV11 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+
+// Which program (PlasmaMaterial.Program), and whether it fades with the camouflage.
+float g_flProgram < Default( 0.0 ); >;
+float g_flCamoFade < Default( 0.0 ); >;
+
+// The object's active camouflage (0-1), as on its model.
+float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
+
+// s&box draws a translucent part of an overlay layer renderer twice onto the same frame, in the world's pass and over it.
+// A game sets HaloOverlay on such renderers (first person weapons), and each draw then adds half.
+float g_flHaloOverlay < Attribute( "HaloOverlay" ); Default( 0.0 ); >;
+
+//
+// Parameters that follow the object's functions while a game plays (Halo2/DrivenParameters.cs).
+// The game sets the functions on the renderer as HaloFunction0-7, 0-1, by the model's slots in <model>__functions.json; below 0 or unset, a parameter keeps its value at rest.
+// g_vDriven0-3: x the function's slot (-1 none), y the kind (3 a register, 4 a texture coordinate set's offsets in xy; the target is the register or set), z the target.
+// Row 0-3 of g_tDrivenTable holds the parameter's values over the function, 16 samples from 0 to 1.
+//
+
+float g_flHaloFunction0 < Attribute( "HaloFunction0" ); Default( -1.0 ); >;
+float g_flHaloFunction1 < Attribute( "HaloFunction1" ); Default( -1.0 ); >;
+float g_flHaloFunction2 < Attribute( "HaloFunction2" ); Default( -1.0 ); >;
+float g_flHaloFunction3 < Attribute( "HaloFunction3" ); Default( -1.0 ); >;
+float g_flHaloFunction4 < Attribute( "HaloFunction4" ); Default( -1.0 ); >;
+float g_flHaloFunction5 < Attribute( "HaloFunction5" ); Default( -1.0 ); >;
+float g_flHaloFunction6 < Attribute( "HaloFunction6" ); Default( -1.0 ); >;
+float g_flHaloFunction7 < Attribute( "HaloFunction7" ); Default( -1.0 ); >;
+float4 g_vDriven0 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vDriven1 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vDriven2 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vDriven3 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vDrivenFrame0 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vDrivenFrame1 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vDrivenFrame2 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vDrivenFrame3 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+Texture2D g_tDrivenTable < SrgbRead( false ); >;
+
+#include "halo/halo2_functions.slangh"
+#include "halo/halo2_driven.slangh"
+#include "halo/halo2_combiner.slangh"
+
+// Halo's plasma kernel on two noise values: the band (x1 = sat( 4p ), p = (0.502 - |a - b|)^2, the select
+// done the combiner's way), and the sharpening steps y = (step >= 0.5) * (2x - 1)^2.
+float PlasmaBand( float a, float b, bool saturateDifferences, out float p )
 {
-	#include "sbox/pixel.slangh"
+	float d1 = b - a + 0.50196;
+	float d2 = a - b + 0.50196;
+	if ( saturateDifferences )
+	{
+		float s1 = saturate( d1 );
+		p = round( d1 ) * ( saturate( d2 ) * saturate( d2 ) - s1 * s1 ) + s1 * s1;
+	}
+	else
+	{
+		p = round( d1 ) * ( d2 * d2 - d1 * d1 ) + d1 * d1;
+	}
+	return saturate( 4 * p );
+}
 
+float Sharpen( float step, float x )
+{
+	return round( step ) * ( 2 * x - 1 ) * ( 2 * x - 1 );
+}
+
+#include "halo/color.slangh"
+
+#include "halo/frame_copy.slangh"
+
+// Halo 2's atmospheric fog, as in halo2_opaque.shader (amount by view depth; none on the sky).
+float g_flHaloSky < Default( 0.0 ); >;
+
+#include "halo/fog.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
+{
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
-
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
 
-	RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, true );
-	RenderState( SrcBlend, ONE );
-	RenderState( DstBlend, ONE );
-	RenderState( BlendOp, ADD );
-	RenderState( SrcBlendAlpha, ZERO );
-	RenderState( DstBlendAlpha, ONE );
+	float4 c[8];
+	c[0] = 0;
+	c[1] = g_vC1; c[2] = g_vC2; c[3] = g_vC3; c[4] = g_vC4; c[5] = g_vC5; c[6] = g_vC6; c[7] = g_vC7;
+	ApplyAnimatedConstant( c, g_vAnimConst0A, g_vAnimConst0B, g_vAnimConst0Min, g_vAnimConst0Max, g_vAnimConst0Target );
+	ApplyAnimatedConstant( c, g_vAnimConst1A, g_vAnimConst1B, g_vAnimConst1Min, g_vAnimConst1Max, g_vAnimConst1Target );
+	ApplyAnimatedConstant( c, g_vAnimConst2A, g_vAnimConst2B, g_vAnimConst2Min, g_vAnimConst2Max, g_vAnimConst2Target );
+	[unroll] for ( int driven = 1; driven < 8; driven++ )
+		c[driven] = Driven( 3, driven, c[driven] );
 
-	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
-	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	float2 uv = i.vTextureCoords.xy;
+	float2 uv0 = DrivenFrame( 0, UvSet( uv, DrivenU( 0, g_vUv0U, g_vUv0V ), DrivenV( 0, g_vUv0U, g_vUv0V ), g_vAnim0UA, g_vAnim0UB, g_vAnim0VA, g_vAnim0VB ) );
+	float2 uv1 = DrivenFrame( 1, UvSet( uv, DrivenU( 1, g_vUv1U, g_vUv1V ), DrivenV( 1, g_vUv1U, g_vUv1V ), g_vAnim1UA, g_vAnim1UB, g_vAnim1VA, g_vAnim1VB ) );
+	float2 uv2 = DrivenFrame( 2, UvSet( uv, DrivenU( 2, g_vUv2U, g_vUv2V ), DrivenV( 2, g_vUv2U, g_vUv2V ), g_vAnim2UA, g_vAnim2UB, g_vAnim2VA, g_vAnim2VB ) );
+	float2 uv3 = DrivenFrame( 3, UvSet( uv, DrivenU( 3, g_vUv3U, g_vUv3V ), DrivenV( 3, g_vUv3U, g_vUv3V ), g_vAnim3UA, g_vAnim3UB, g_vAnim3VA, g_vAnim3VB ) );
 
-	CreateInputTexture2D( Map0, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	CreateInputTexture2D( Map1, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( Map2, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	CreateInputTexture2D( Map3, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	Texture2D g_tMap0 < Channel( RGBA, Box( Map0 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tMap1 < Channel( RGBA, Box( Map1 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tMap2 < Channel( RGBA, Box( Map2 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tMap3 < Channel( RGBA, Box( Map3 ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
-	SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	float3 normal = normalize( i.vNormalWs );
+	float3 toCamera = normalize( -i.vPositionWithOffsetWs.xyz );
+	float facing = max( dot( toCamera, normal ), 0 );
+	float4 fr = saturate( facing * g_vV10 + ( 1 - facing ) * g_vV11 );
 
-	// Per stage: 1 where the pass clamps the texture instead of wrapping it (the *_clamped templates).
-	float4 g_vMapClamp < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	float3 o = 0;
+	int program = (int)( g_flProgram + 0.5 );
 
-	// Texture coordinate sets 0-3: u' = dot( (u, v, 1), U.xyz ), v' = dot( (u, v, 1), V.xyz ).
-	float4 g_vUv0U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUv0V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vUv1U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUv1V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vUv2U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUv2V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
-	float4 g_vUv3U < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vUv3V < Default4( 0.0, 1.0, 0.0, 0.0 ); >;
-
-	// Time curves added to each set's u and v offsets: A = (type + 16 shape, period in seconds, output min,
-	// output max), B = the curve's constants; a period of 0 is no curve. See AnimatedFraction.
-	float4 g_vAnim0UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim0UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim0VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim0VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim1UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim1UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim1VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim1VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim2UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim2UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim2VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim2VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim3UA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim3UB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim3VA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnim3VB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-
-	// Halo's pixel shader constant registers c1-c7 (colours as rgb, scalars in whichever component the
-	// template reads).
-	float4 g_vC1 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vC2 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vC3 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vC4 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vC5 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vC6 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vC7 < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-
-	// Three constants that follow a time curve: the curve (as above, output 0-1), the values at its ends, and
-	// the target (register, component 0-3 or 4 for rgb, 1 if used).
-	float4 g_vAnimConst0A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst0B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst0Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst0Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst0Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst1B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst1Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst2B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst2Target < Default3( 0.0, 0.0, 0.0 ); >;
-
-	// The fresnel pair: rgb tint and opacity head on (v10) and at grazing angles (v11).
-	float4 g_vV10 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vV11 < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-
-	// Which program (PlasmaMaterial.Program), and whether it fades with the camouflage.
-	float g_flProgram < Default( 0.0 ); >;
-	float g_flCamoFade < Default( 0.0 ); >;
-
-	// The object's active camouflage (0-1), as on its model.
-	float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
-
-	// s&box draws a translucent part of an overlay layer renderer twice onto the same frame, in the world's pass and over it.
-	// A game sets HaloOverlay on such renderers (first person weapons), and each draw then adds half.
-	float g_flHaloOverlay < Attribute( "HaloOverlay" ); Default( 0.0 ); >;
-
-	//
-	// Parameters that follow the object's functions while a game plays (Halo2/DrivenParameters.cs).
-	// The game sets the functions on the renderer as HaloFunction0-7, 0-1, by the model's slots in <model>__functions.json; below 0 or unset, a parameter keeps its value at rest.
-	// g_vDriven0-3: x the function's slot (-1 none), y the kind (3 a register, 4 a texture coordinate set's offsets in xy; the target is the register or set), z the target.
-	// Row 0-3 of g_tDrivenTable holds the parameter's values over the function, 16 samples from 0 to 1.
-	//
-
-	float g_flHaloFunction0 < Attribute( "HaloFunction0" ); Default( -1.0 ); >;
-	float g_flHaloFunction1 < Attribute( "HaloFunction1" ); Default( -1.0 ); >;
-	float g_flHaloFunction2 < Attribute( "HaloFunction2" ); Default( -1.0 ); >;
-	float g_flHaloFunction3 < Attribute( "HaloFunction3" ); Default( -1.0 ); >;
-	float g_flHaloFunction4 < Attribute( "HaloFunction4" ); Default( -1.0 ); >;
-	float g_flHaloFunction5 < Attribute( "HaloFunction5" ); Default( -1.0 ); >;
-	float g_flHaloFunction6 < Attribute( "HaloFunction6" ); Default( -1.0 ); >;
-	float g_flHaloFunction7 < Attribute( "HaloFunction7" ); Default( -1.0 ); >;
-	float4 g_vDriven0 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDriven1 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDriven2 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDriven3 < Default4( -1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame0 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame1 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame2 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vDrivenFrame3 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
-	CreateInputTexture2D( DrivenTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	Texture2D g_tDrivenTable < Channel( RGBA, Box( DrivenTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-
-	#include "halo/halo2_functions.slangh"
-	#include "halo/halo2_driven.slangh"
-	#include "halo/halo2_combiner.slangh"
-
-	// Halo's plasma kernel on two noise values: the band (x1 = sat( 4p ), p = (0.502 - |a - b|)^2, the select
-	// done the combiner's way), and the sharpening steps y = (step >= 0.5) * (2x - 1)^2.
-	float PlasmaBand( float a, float b, bool saturateDifferences, out float p )
+	if ( program == 0 )
 	{
-		float d1 = b - a + 0.50196;
-		float d2 = a - b + 0.50196;
-		if ( saturateDifferences )
-		{
-			float s1 = saturate( d1 );
-			p = round( d1 ) * ( saturate( d2 ) * saturate( d2 ) - s1 * s1 ) + s1 * s1;
-		}
-		else
-		{
-			p = round( d1 ) * ( d2 * d2 - d1 * d1 ) + d1 * d1;
-		}
-		return saturate( 4 * p );
+		// plasma_alpha: the blue channels of two noise maps (t1, t2); colour from the outer (c3) to the core
+		// colour (c2) across the band, plus the hot core colour (c5); the fresnel opacity, its falloff
+		// reshaped by c4.w, times the shape mask's alpha (t3).
+		float a = SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).b;
+		float b = SampleMap( g_tMap2, g_vMapClamp.z, uv2 ).b;
+		float p;
+		float x1 = PlasmaBand( a, b, false, p );
+		float y1 = Sharpen( 4 * p, x1 );
+		float x2 = saturate( y1 );
+		float y2 = Sharpen( y1, x2 );
+		float x3 = saturate( y2 );
+		float y3 = saturate( Sharpen( y2, x3 ) );
+
+		float3 col = saturate( saturate( lerp( c[3].rgb, c[2].rgb, x2 ) ) * x1 + y3 * c[5].rgb );
+		float f = fr.a;
+		float edge = 1 - pow( 1 - f, 4 );
+		float g = saturate( f * ( 1 - c[4].w ) + edge * c[4].w );
+		o = col * g * SampleMap( g_tMap3, g_vMapClamp.w, uv3 ).a;
+	}
+	else if ( program == 1 )
+	{
+		// plasma_mask_offset: noise A (t0) mixed with an offset map (t2) by c1.w, noise B (t1) around grey by
+		// c1.z, both flattened to grey where the mask's alpha (t3) is; the core lights in the mask's colour
+		// times c3, the mask's transparent parts take c4; brightness c5.w.
+		float4 m = SampleMap( g_tMap3, g_vMapClamp.w, uv3 );
+		float k = c[1].w;
+		float k2 = c[1].z;
+		float a = min( 1, lerp( saturate( SampleMap( g_tMap2, g_vMapClamp.z, uv2 ).a * ( 1 - k ) + SampleMap( g_tMap0, g_vMapClamp.x, uv0 ).a * k ), 0.5, m.a ) );
+		float b = min( 1, lerp( saturate( ( 1 - k2 ) * 0.5 + SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).a * k2 ), 0.5, m.a ) );
+		float p;
+		float x1 = PlasmaBand( a, b, true, p );
+		float y = saturate( Sharpen( 4 * p, x1 ) );
+		y = min( 1, y * ( 2 - y ) );
+		o = min( 1, y * saturate( m.rgb * c[3].rgb ) + saturate( ( 1 - m.a ) * c[4].rgb ) ) * c[5].w;
 	}
 
-	float Sharpen( float step, float x )
-	{
-		return round( step ) * ( 2 * x - 1 ) * ( 2 * x - 1 );
-	}
+	// The needler's and plasma pistol's cores fade out with their holder's camouflage.
+	if ( g_flCamoFade > 0.5 )
+		o *= saturate( 1 - g_flHaloCamo );
 
-	#include "halo/color.slangh"
-
-	#include "halo/frame_copy.slangh"
-
-	// Halo 2's atmospheric fog, as in halo2_opaque.shader (amount by view depth; none on the sky).
-	float g_flHaloSky < Default( 0.0 ); >;
-
-	#include "halo/fog.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float4 c[8];
-		c[0] = 0;
-		c[1] = g_vC1; c[2] = g_vC2; c[3] = g_vC3; c[4] = g_vC4; c[5] = g_vC5; c[6] = g_vC6; c[7] = g_vC7;
-		ApplyAnimatedConstant( c, g_vAnimConst0A, g_vAnimConst0B, g_vAnimConst0Min, g_vAnimConst0Max, g_vAnimConst0Target );
-		ApplyAnimatedConstant( c, g_vAnimConst1A, g_vAnimConst1B, g_vAnimConst1Min, g_vAnimConst1Max, g_vAnimConst1Target );
-		ApplyAnimatedConstant( c, g_vAnimConst2A, g_vAnimConst2B, g_vAnimConst2Min, g_vAnimConst2Max, g_vAnimConst2Target );
-		[unroll] for ( int driven = 1; driven < 8; driven++ )
-			c[driven] = Driven( 3, driven, c[driven] );
-
-		float2 uv = i.vTextureCoords.xy;
-		float2 uv0 = DrivenFrame( 0, UvSet( uv, DrivenU( 0, g_vUv0U, g_vUv0V ), DrivenV( 0, g_vUv0U, g_vUv0V ), g_vAnim0UA, g_vAnim0UB, g_vAnim0VA, g_vAnim0VB ) );
-		float2 uv1 = DrivenFrame( 1, UvSet( uv, DrivenU( 1, g_vUv1U, g_vUv1V ), DrivenV( 1, g_vUv1U, g_vUv1V ), g_vAnim1UA, g_vAnim1UB, g_vAnim1VA, g_vAnim1VB ) );
-		float2 uv2 = DrivenFrame( 2, UvSet( uv, DrivenU( 2, g_vUv2U, g_vUv2V ), DrivenV( 2, g_vUv2U, g_vUv2V ), g_vAnim2UA, g_vAnim2UB, g_vAnim2VA, g_vAnim2VB ) );
-		float2 uv3 = DrivenFrame( 3, UvSet( uv, DrivenU( 3, g_vUv3U, g_vUv3V ), DrivenV( 3, g_vUv3U, g_vUv3V ), g_vAnim3UA, g_vAnim3UB, g_vAnim3VA, g_vAnim3VB ) );
-
-		float3 normal = normalize( i.vNormalWs );
-		float3 toCamera = normalize( -i.vPositionWithOffsetWs.xyz );
-		float facing = max( dot( toCamera, normal ), 0 );
-		float4 fr = saturate( facing * g_vV10 + ( 1 - facing ) * g_vV11 );
-
-		float3 o = 0;
-		int program = (int)( g_flProgram + 0.5 );
-
-		if ( program == 0 )
-		{
-			// plasma_alpha: the blue channels of two noise maps (t1, t2); colour from the outer (c3) to the core
-			// colour (c2) across the band, plus the hot core colour (c5); the fresnel opacity, its falloff
-			// reshaped by c4.w, times the shape mask's alpha (t3).
-			float a = SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).b;
-			float b = SampleMap( g_tMap2, g_vMapClamp.z, uv2 ).b;
-			float p;
-			float x1 = PlasmaBand( a, b, false, p );
-			float y1 = Sharpen( 4 * p, x1 );
-			float x2 = saturate( y1 );
-			float y2 = Sharpen( y1, x2 );
-			float x3 = saturate( y2 );
-			float y3 = saturate( Sharpen( y2, x3 ) );
-
-			float3 col = saturate( saturate( lerp( c[3].rgb, c[2].rgb, x2 ) ) * x1 + y3 * c[5].rgb );
-			float f = fr.a;
-			float edge = 1 - pow( 1 - f, 4 );
-			float g = saturate( f * ( 1 - c[4].w ) + edge * c[4].w );
-			o = col * g * SampleMap( g_tMap3, g_vMapClamp.w, uv3 ).a;
-		}
-		else if ( program == 1 )
-		{
-			// plasma_mask_offset: noise A (t0) mixed with an offset map (t2) by c1.w, noise B (t1) around grey by
-			// c1.z, both flattened to grey where the mask's alpha (t3) is; the core lights in the mask's colour
-			// times c3, the mask's transparent parts take c4; brightness c5.w.
-			float4 m = SampleMap( g_tMap3, g_vMapClamp.w, uv3 );
-			float k = c[1].w;
-			float k2 = c[1].z;
-			float a = min( 1, lerp( saturate( SampleMap( g_tMap2, g_vMapClamp.z, uv2 ).a * ( 1 - k ) + SampleMap( g_tMap0, g_vMapClamp.x, uv0 ).a * k ), 0.5, m.a ) );
-			float b = min( 1, lerp( saturate( ( 1 - k2 ) * 0.5 + SampleMap( g_tMap1, g_vMapClamp.y, uv1 ).a * k2 ), 0.5, m.a ) );
-			float p;
-			float x1 = PlasmaBand( a, b, true, p );
-			float y = saturate( Sharpen( 4 * p, x1 ) );
-			y = min( 1, y * ( 2 - y ) );
-			o = min( 1, y * saturate( m.rgb * c[3].rgb ) + saturate( ( 1 - m.a ) * c[4].rgb ) ) * c[5].w;
-		}
-
-		// The needler's and plasma pistol's cores fade out with their holder's camouflage.
-		if ( g_flCamoFade > 0.5 )
-			o *= saturate( 1 - g_flHaloCamo );
-
-		// Faded by fog, added to what's behind in Halo's gamma space.
-		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		float3 added = AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, saturate( o ) * ( 1 - Halo2FogAmount( positionWs, g_flHaloSky > 0.5 ) ) );
-		return float4( g_flHaloOverlay > 0.5 ? 0.5 * added : added, 0 );
-	}
+	// Faded by fog, added to what's behind in Halo's gamma space.
+	float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+	float3 added = AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, saturate( o ) * ( 1 - Halo2FogAmount( positionWs, g_flHaloSky > 0.5 ) ) );
+	return float4( g_flHaloOverlay > 0.5 ? 0.5 * added : added, 0 );
 }

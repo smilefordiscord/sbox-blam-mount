@@ -15,33 +15,20 @@
 // TexCoord6 = (fade k per s&box unit, kind: 0 model 1 card, card side offset, card up offset (s&box units)).
 //
 
-HEADER
-{
-	Description = "Halo 2 decorators";
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-	#include "sbox/common_features.slangh"
+Mode( Forward );
+Mode( Depth );
 
-	// Borealis reads only features from a shader shipped as source: this tells it a material clips, so its depth prepass clips it too.
-	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
-}
+#include "sbox/common_features.slangh"
 
-MODES
-{
-	Forward();
-	Depth();
-}
+Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
-COMMON
-{
-	#define S_ALPHA_TEST 1
-	#define S_TRANSLUCENT 0
-	#include "sbox/shared.slangh"
+#define S_ALPHA_TEST 1
+#define S_TRANSLUCENT 0
+#include "sbox/shared.slangh"
 
-	#define CUSTOM_MATERIAL_INPUTS
-}
+#define CUSTOM_MATERIAL_INPUTS
 
 struct VertexInput
 {
@@ -57,91 +44,85 @@ struct PixelInput
 	#include "sbox/common_pixel_input.slangh"
 };
 
-VS
+#include "sbox/vertex.slangh"
+
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	#include "sbox/vertex.slangh"
+	float3 anchor = v.vAnchor;
+	float fade = saturate( 3 - v.vDecorator.x * length( anchor - g_vCameraPositionWs ) );
 
-	PixelInput MainVs( VertexInput v )
+	if ( v.vDecorator.y > 0.5 )
 	{
-		float3 anchor = v.vAnchor;
-		float fade = saturate( 3 - v.vDecorator.x * length( anchor - g_vCameraPositionWs ) );
-
-		if ( v.vDecorator.y > 0.5 )
-		{
-			// A card: its side across the view, about world up.
-			float3 up = float3( 0, 0, 1 );
-			float3 side = cross( up, -g_vCameraDirWs );
-			side = dot( side, side ) > 1e-8 ? normalize( side ) : float3( 0, 1, 0 );
-			v.vPositionOs = anchor + side * ( fade * v.vDecorator.z ) + up * ( fade * v.vDecorator.w );
-		}
-		else
-		{
-			v.vPositionOs = anchor + fade * ( v.vPositionOs - anchor );
-		}
-
-		PixelInput i = ProcessVertex( v );
-		i.vDecoratorColor = v.vDecoratorColor;
-		return FinalizeVertex( i );
+		// A card: its side across the view, about world up.
+		float3 up = float3( 0, 0, 1 );
+		float3 side = cross( up, -g_vCameraDirWs );
+		side = dot( side, side ) > 1e-8 ? normalize( side ) : float3( 0, 1, 0 );
+		v.vPositionOs = anchor + side * ( fade * v.vDecorator.z ) + up * ( fade * v.vDecorator.w );
 	}
+	else
+	{
+		v.vPositionOs = anchor + fade * ( v.vPositionOs - anchor );
+	}
+
+	PixelInput i = ProcessVertex( v );
+	i.vDecoratorColor = v.vDecoratorColor;
+	return FinalizeVertex( i );
 }
 
-PS
+#include "sbox/pixel.slangh"
+
+RenderState( CullMode, NONE );
+
+SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
+
+Texture2D g_tMap < SrgbRead( false ); >;
+
+#include "halo/fog.slangh"
+
+// Halo 2's planar fog, as in halo2_opaque.shader (Halo2/PlanarFog.cs sets these on every model).
+float4 g_vHaloPlanarFogPlane < Attribute( "HaloPlanarFogPlane" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
+float4 g_vHaloPlanarFogColor < Attribute( "HaloPlanarFogColor" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vHaloPlanarFogDepths < Attribute( "HaloPlanarFogDepths" ); Default4( 1.0, 1.0, 103.2258, 0.0 ); >;
+Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
+SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+#include "halo/halo2_planar_fog.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#include "sbox/pixel.slangh"
-
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
-	RenderState( CullMode, NONE );
 
-	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
+	float4 t = saturate( g_tMap.Sample( g_sWrap, i.vTextureCoords.xy ) );
+	clip( t.a > 0.50196 ? 1 : -1 );
 
-	CreateInputTexture2D( Map, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
-	Texture2D g_tMap < Channel( RGBA, Box( Map ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
+	// Depth passes (prepasses, shadows) only need the cut-out, so the fogged colour is worked out once per pixel, in forward.
+	#if S_MODE_DEPTH
+	return float4( 0, 0, 0, 1 );
+	#else
 
-	#include "halo/fog.slangh"
+	float3 color = min( 2 * t.rgb * saturate( i.vDecoratorColor ), 1 );
 
-	// Halo 2's planar fog, as in halo2_opaque.shader (Halo2/PlanarFog.cs sets these on every model).
-	float4 g_vHaloPlanarFogPlane < Attribute( "HaloPlanarFogPlane" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
-	float4 g_vHaloPlanarFogColor < Attribute( "HaloPlanarFogColor" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vHaloPlanarFogDepths < Attribute( "HaloPlanarFogDepths" ); Default4( 1.0, 1.0, 103.2258, 0.0 ); >;
-	Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
-	SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+	color = lerp( color, g_vHaloPlanarFogColor.rgb, Halo2PlanarFogAmount( positionWs ) );
+	float4 result = float4( SrgbGammaToLinear( lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, false ) ) ), 1 );
 
-	#include "halo/halo2_planar_fog.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
+	if ( ToolsVis::WantsToolsVis() )
 	{
-		float4 t = saturate( g_tMap.Sample( g_sWrap, i.vTextureCoords.xy ) );
-		clip( t.a > 0.50196 ? 1 : -1 );
+		Material m = Material::From( i );
+		m.Albedo = SrgbGammaToLinear( t.rgb );
+		m.Normal = i.vNormalWs;
+		m.TangentNormal = float3( 0, 0, 1 );
+		m.Roughness = 1;
+		m.Metalness = 0;
+		m.AmbientOcclusion = 1;
+		m.Opacity = 1;
+		m.GeometricNormal = i.vNormalWs;
 
-		// Depth passes (prepasses, shadows) only need the cut-out, so the fogged colour is worked out once per pixel, in forward.
-		#if S_MODE_DEPTH
-		return float4( 0, 0, 0, 1 );
-		#else
-
-		float3 color = min( 2 * t.rgb * saturate( i.vDecoratorColor ), 1 );
-
-		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		color = lerp( color, g_vHaloPlanarFogColor.rgb, Halo2PlanarFogAmount( positionWs ) );
-		float4 result = float4( SrgbGammaToLinear( lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, false ) ) ), 1 );
-
-		if ( ToolsVis::WantsToolsVis() )
-		{
-			Material m = Material::From( i );
-			m.Albedo = SrgbGammaToLinear( t.rgb );
-			m.Normal = i.vNormalWs;
-			m.TangentNormal = float3( 0, 0, 1 );
-			m.Roughness = 1;
-			m.Metalness = 0;
-			m.AmbientOcclusion = 1;
-			m.Opacity = 1;
-			m.GeometricNormal = i.vNormalWs;
-
-			LightingTerms_t lightingTerms = InitLightingTerms();
-			lightingTerms.vDiffuse = SrgbGammaToLinear( saturate( 2.0 * i.vDecoratorColor ) );
-			return ShadingModelStandard::DoToolsVis( result, m, lightingTerms );
-		}
-
-		return result;
-		#endif
+		LightingTerms_t lightingTerms = InitLightingTerms();
+		lightingTerms.vDiffuse = SrgbGammaToLinear( saturate( 2.0 * i.vDecoratorColor ) );
+		return ShadingModelStandard::DoToolsVis( result, m, lightingTerms );
 	}
+
+	return result;
+	#endif
 }

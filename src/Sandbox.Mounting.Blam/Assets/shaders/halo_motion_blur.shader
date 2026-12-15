@@ -6,26 +6,12 @@
 // 2 motion blur, frame -> frame: depth-aware gather along the neighbourhood's longest blur, camera share fading toward the crosshair.
 //
 
-HEADER
-{
-	Description = "Halo per-pixel motion blur";
-	DevShader = true;
-}
+#include "sbox/pass.slangh"
 
-MODES
-{
-	Default();
-	Forward();
-}
+Mode( Default );
+Mode( Forward );
 
-FEATURES
-{
-}
-
-COMMON
-{
-	#include "sbox/post/shared.slangh"
-}
+#include "sbox/post/shared.slangh"
 
 struct VertexInput
 {
@@ -37,62 +23,51 @@ struct PixelInput
 {
 	float2 vTexCoord : TEXCOORD0;
 
-	#if ( PROGRAM == VFX_PROGRAM_VS )
-		float4 vPositionPs : SV_Position;
-	#endif
-
-	#if ( PROGRAM == VFX_PROGRAM_PS )
-		float4 vPositionSs : SV_Position;
-	#endif
+	float4 vPositionPs : SV_Position;
+	property float4 vPositionSs { get { return vPositionPs; } }
 };
 
-VS
+[shader( "vertex" )] PixelInput MainVs( VertexInput i )
 {
-	PixelInput MainVs( VertexInput i )
-	{
-		PixelInput o;
-		o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
-		o.vTexCoord = i.vTexCoord;
-		return o;
-	}
+	PixelInput o;
+	o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
+	o.vTexCoord = i.vTexCoord;
+	return o;
 }
 
-PS
+#include "sbox/post/common.slangh"
+#include "sbox/classes/depth.slangh"
+#include "sbox/classes/motion.slangh"
+
+RenderState( DepthEnable, false );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, false );
+
+Texture2D g_tSource < Attribute( "HaloMotionBlurSource" ); SrgbRead( false ); >;
+Texture2D g_tTiles < Attribute( "HaloMotionBlurTiles" ); SrgbRead( false ); >;
+Texture2D g_tFrameDepth < Attribute( "HaloMotionBlurDepth" ); SrgbRead( false ); >;
+// Per-frame parameters (HaloMotionBlurPass.Update): texel 0 = ( expected / last frame time, 1 to blur, crosshair NDC x, y ), 1 = ( max blur x, y, blur scale x, y ), 2 = ( taps, centre falloff, 0, s&box's motion blur strength ).
+Texture2D g_tParams < Attribute( "HaloMotionBlurParams" ); SrgbRead( false ); >;
+SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+int g_nPass < Attribute( "HaloMotionBlurPass" ); Default( 2 ); >;
+
+#include "halo/motion_blur.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#include "sbox/post/common.slangh"
-	#include "sbox/classes/depth.slangh"
-	#include "sbox/classes/motion.slangh"
+	float4 motion = g_tParams.Load( int3( 0, 0, 0 ) );
+	float4 blur = g_tParams.Load( int3( 1, 0, 0 ) );
+	float4 taps = g_tParams.Load( int3( 2, 0, 0 ) );
 
-	RenderState( DepthEnable, false );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, false );
+	if ( g_nPass == 0 )
+		return HaloMotionTile( g_tFrameDepth, i.vPositionSs.xy, motion, blur, taps, g_sPoint );
+	if ( g_nPass == 1 )
+		return HaloMotionNeighbours( g_tSource, i.vPositionSs.xy );
 
-	Texture2D g_tSource < Attribute( "HaloMotionBlurSource" ); SrgbRead( false ); >;
-	Texture2D g_tTiles < Attribute( "HaloMotionBlurTiles" ); SrgbRead( false ); >;
-	Texture2D g_tFrameDepth < Attribute( "HaloMotionBlurDepth" ); SrgbRead( false ); >;
-	// Per-frame parameters (HaloMotionBlurPass.Update): texel 0 = ( expected / last frame time, 1 to blur, crosshair NDC x, y ), 1 = ( max blur x, y, blur scale x, y ), 2 = ( taps, centre falloff, 0, s&box's motion blur strength ).
-	Texture2D g_tParams < Attribute( "HaloMotionBlurParams" ); SrgbRead( false ); >;
-	SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	int g_nPass < Attribute( "HaloMotionBlurPass" ); Default( 2 ); >;
-
-	#include "halo/motion_blur.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float4 motion = g_tParams.Load( int3( 0, 0, 0 ) );
-		float4 blur = g_tParams.Load( int3( 1, 0, 0 ) );
-		float4 taps = g_tParams.Load( int3( 2, 0, 0 ) );
-
-		if ( g_nPass == 0 )
-			return HaloMotionTile( g_tFrameDepth, i.vPositionSs.xy, motion, blur, taps, g_sPoint );
-		if ( g_nPass == 1 )
-			return HaloMotionNeighbours( g_tSource, i.vPositionSs.xy );
-
-		float2 uv = i.vTexCoord;
-		float4 frame = g_tSource.SampleLevel( g_sPoint, uv, 0 );
-		if ( !HaloMotionBlurOn( motion ) )
-			return frame;
-		return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, g_tFrameDepth, uv, i.vPositionSs.xy, max( frame.rgb, 0 ), motion, blur, taps, false ), frame.a );
-	}
+	float2 uv = i.vTexCoord;
+	float4 frame = g_tSource.SampleLevel( g_sPoint, uv, 0 );
+	if ( !HaloMotionBlurOn( motion ) )
+		return frame;
+	return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, g_tFrameDepth, uv, i.vPositionSs.xy, max( frame.rgb, 0 ), motion, blur, taps, false ), frame.a );
 }

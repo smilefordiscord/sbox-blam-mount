@@ -25,83 +25,69 @@
 // against the frame buffer copy, as halo2_plasma.shader does.
 //
 
-HEADER
+#include "sbox/pass.slangh"
+
+Mode( Forward );
+Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
+
+#include "sbox/common_features.slangh"
+
+Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+Feature( F_TWO_SIDED, 0..1, "Rendering" );
+
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#include "sbox/shared.slangh"
+
+#define CUSTOM_MATERIAL_INPUTS
+
+// The object's functions the shield shaders read (0-1).
+float g_flHaloShieldHit < Attribute( "HaloShieldHit" ); Default( 0.0 ); >;
+float g_flHaloShieldGlowSource < Attribute( "HaloShieldGlowSource" ); Default( 0.0 ); >;
+float g_flHaloOvershieldAmount < Attribute( "HaloOvershieldAmount" ); Default( 0.0 ); >;
+
+// Each value's curve over its function: row r, column = function value * (width - 1) (ShieldMaterial.Row).
+Texture2D g_tShieldCurves < SrgbRead( false ); >;
+float g_flShieldCurveWidth < Default( 33.0 ); >;
+
+// Which function each row follows: 0 shield_hit, 1 shield_glow_source, 2 object_overshield_amount, -1 none.
+float4 g_vShieldDrivers0 < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
+float4 g_vShieldDrivers1 < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
+float4 g_vShieldDrivers2 < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
+
+// s&box units per world unit.
+float g_flShieldWorldScale < Default( 103.2258 ); >;
+
+float ShieldDriver( int row )
 {
-	Description = "Halo 2 shield shader";
+	float4 d = row < 4 ? g_vShieldDrivers0 : row < 8 ? g_vShieldDrivers1 : g_vShieldDrivers2;
+	int k = row % 4;
+	return k == 0 ? d.x : k == 1 ? d.y : k == 2 ? d.z : d.w;
 }
 
-FEATURES
+// A row's value for the object's current function value (linear between columns).
+float4 ShieldCurve( int row )
 {
-	#include "sbox/common_features.slangh"
-
-	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
-	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-	Feature( F_TWO_SIDED, 0..1, "Rendering" );
+	float driver = ShieldDriver( row );
+	float x = driver < -0.5 ? 0 : driver < 0.5 ? g_flHaloShieldHit : driver < 1.5 ? g_flHaloShieldGlowSource : g_flHaloOvershieldAmount;
+	float u = saturate( x ) * ( g_flShieldCurveWidth - 1 );
+	int a = (int)floor( u );
+	int b = min( a + 1, (int)g_flShieldCurveWidth - 1 );
+	return lerp( g_tShieldCurves.Load( int3( a, row, 0 ) ), g_tShieldCurves.Load( int3( b, row, 0 ) ), u - a );
 }
 
-MODES
-{
-	Forward();
-	ToolsShadingComplexity( "tools_shading_complexity.shader" );
-}
-
-COMMON
-{
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#include "sbox/shared.slangh"
-
-	#define CUSTOM_MATERIAL_INPUTS
-
-	// The object's functions the shield shaders read (0-1).
-	float g_flHaloShieldHit < Attribute( "HaloShieldHit" ); Default( 0.0 ); >;
-	float g_flHaloShieldGlowSource < Attribute( "HaloShieldGlowSource" ); Default( 0.0 ); >;
-	float g_flHaloOvershieldAmount < Attribute( "HaloOvershieldAmount" ); Default( 0.0 ); >;
-
-	// Each value's curve over its function: row r, column = function value * (width - 1) (ShieldMaterial.Row).
-	CreateInputTexture2D( ShieldCurves, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
-	Texture2D g_tShieldCurves < Channel( RGBA, Box( ShieldCurves ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
-	float g_flShieldCurveWidth < Default( 33.0 ); >;
-
-	// Which function each row follows: 0 shield_hit, 1 shield_glow_source, 2 object_overshield_amount, -1 none.
-	float4 g_vShieldDrivers0 < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
-	float4 g_vShieldDrivers1 < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
-	float4 g_vShieldDrivers2 < Default4( -1.0, -1.0, -1.0, -1.0 ); >;
-
-	// s&box units per world unit.
-	float g_flShieldWorldScale < Default( 103.2258 ); >;
-
-	float ShieldDriver( int row )
-	{
-		float4 d = row < 4 ? g_vShieldDrivers0 : row < 8 ? g_vShieldDrivers1 : g_vShieldDrivers2;
-		int k = row % 4;
-		return k == 0 ? d.x : k == 1 ? d.y : k == 2 ? d.z : d.w;
-	}
-
-	// A row's value for the object's current function value (linear between columns).
-	float4 ShieldCurve( int row )
-	{
-		float driver = ShieldDriver( row );
-		float x = driver < -0.5 ? 0 : driver < 0.5 ? g_flHaloShieldHit : driver < 1.5 ? g_flHaloShieldGlowSource : g_flHaloOvershieldAmount;
-		float u = saturate( x ) * ( g_flShieldCurveWidth - 1 );
-		int a = (int)floor( u );
-		int b = min( a + 1, (int)g_flShieldCurveWidth - 1 );
-		return lerp( g_tShieldCurves.Load( int3( a, row, 0 ) ), g_tShieldCurves.Load( int3( b, row, 0 ) ), u - a );
-	}
-
-	// Rows (ShieldMaterial.Row).
-	#define ROW_C2 0
-	#define ROW_C3 1
-	#define ROW_C4 2
-	#define ROW_C6 3
-	#define ROW_V10 4
-	#define ROW_V11 5
-	#define ROW_OFFSET 6
-	#define ROW_NOISE0_SCALE 7
-	#define ROW_NOISE0_TRANSLATE 8
-	#define ROW_NOISE1_SCALE 9
-	#define ROW_NOISE1_TRANSLATE 10
-}
+// Rows (ShieldMaterial.Row).
+#define ROW_C2 0
+#define ROW_C3 1
+#define ROW_C4 2
+#define ROW_C6 3
+#define ROW_V10 4
+#define ROW_V11 5
+#define ROW_OFFSET 6
+#define ROW_NOISE0_SCALE 7
+#define ROW_NOISE0_TRANSLATE 8
+#define ROW_NOISE1_SCALE 9
+#define ROW_NOISE1_TRANSLATE 10
 
 struct VertexInput
 {
@@ -116,163 +102,156 @@ struct PixelInput
 	float4 vShieldPositionOs : TEXCOORD14;
 };
 
-VS
+#include "sbox/vertex.slangh"
+
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	#include "sbox/vertex.slangh"
+	PixelInput i = ProcessVertex( v );
 
-	PixelInput MainVs( VertexInput v )
+	// Facing from where the surface is before it's pushed out (MCC: max( N.E, 0 ), E to the eye unnormalised
+	// then normalised).
+	float3 normalWs = normalize( i.vNormalWs );
+	float facing = max( dot( normalize( g_vCameraPositionWs.xyz - i.vPositionWs.xyz ), normalWs ), 0 );
+	i.vShieldPositionOs = float4( v.vPositionOs.xyz / g_flShieldWorldScale, facing );
+
+	float offset = ShieldCurve( ROW_OFFSET ).x;
+	if ( abs( offset ) > 0 )
 	{
-		PixelInput i = ProcessVertex( v );
-
-		// Facing from where the surface is before it's pushed out (MCC: max( N.E, 0 ), E to the eye unnormalised
-		// then normalised).
-		float3 normalWs = normalize( i.vNormalWs );
-		float facing = max( dot( normalize( g_vCameraPositionWs.xyz - i.vPositionWs.xyz ), normalWs ), 0 );
-		i.vShieldPositionOs = float4( v.vPositionOs.xyz / g_flShieldWorldScale, facing );
-
-		float offset = ShieldCurve( ROW_OFFSET ).x;
-		if ( abs( offset ) > 0 )
-		{
-			i.vPositionWs.xyz += normalWs * offset * g_flShieldWorldScale;
-			i.vPositionPs = Position3WsToPs( i.vPositionWs.xyz );
-		}
-
-		return FinalizeVertex( i );
+		i.vPositionWs.xyz += normalWs * offset * g_flShieldWorldScale;
+		i.vPositionPs = Position3WsToPs( i.vPositionWs.xyz );
 	}
+
+	return FinalizeVertex( i );
 }
 
-PS
+#include "sbox/pixel.slangh"
+
+RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, true );
+RenderState( SrcBlend, ONE );
+RenderState( DstBlend, ONE );
+RenderState( BlendOp, ADD );
+RenderState( SrcBlendAlpha, ZERO );
+RenderState( DstBlendAlpha, ONE );
+
+SamplerState g_sVolumeWrap < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); AddressW( WRAP ); >;
+
+// Bindless Texture3D indices for the noise volumes; negative for none (mid grey).
+float g_flNoise0Volume < Default( -1.0 ); >;
+float g_flNoise1Volume < Default( -1.0 ); >;
+Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
+SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+// Time curves added to each noise translation axis (A = (type + 16 shape, period, output min, max), B = the
+// curve's constants, as halo2_plasma.shader's; a period of 0 is no curve).
+float4 g_vNoise0XA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise0XB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise0YA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise0YB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise0ZA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise0ZB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise1XA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise1XB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise1YA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise1YB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise1ZA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoise1ZB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+// Up to three pixel constants following a time curve (the Master Chief's pulsing colours, the overshield's):
+// the curve (output 0-1), the values at its ends, the target (register, component 0-3 or 4 for rgb, 1 if used).
+float4 g_vAnimConst0A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vAnimConst0B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst0Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst0Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float3 g_vAnimConst0Target < Default3( 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst1A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vAnimConst1B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst1Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst1Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float3 g_vAnimConst1Target < Default3( 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst2A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vAnimConst2B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst2Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vAnimConst2Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float3 g_vAnimConst2Target < Default3( 0.0, 0.0, 0.0 ); >;
+
+// 0 plasma_shield, 1 plasma_shield_change_color, 2 overshield (ShieldMaterial.Program).
+float g_flProgram < Default( 0.0 ); >;
+
+float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
+
+// s&box draws a translucent part of an overlay layer renderer twice onto the same frame, in the world's pass and over it.
+// A game sets HaloOverlay on such renderers (first person shield shells), and each draw then adds half.
+float g_flHaloOverlay < Attribute( "HaloOverlay" ); Default( 0.0 ); >;
+
+float4 g_vHaloChangeColor0 < Attribute( "HaloChangeColor0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+//
+// Halo 2's function evaluator for time curves (as in halo2_plasma.shader).
+//
+
+#include "halo/halo2_functions.slangh"
+
+#include "halo/noise_volume.slangh"
+
+#include "halo/color.slangh"
+
+#include "halo/frame_copy.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#include "sbox/pixel.slangh"
-
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
-
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
 
-	RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, true );
-	RenderState( SrcBlend, ONE );
-	RenderState( DstBlend, ONE );
-	RenderState( BlendOp, ADD );
-	RenderState( SrcBlendAlpha, ZERO );
-	RenderState( DstBlendAlpha, ONE );
+	float4 c[8];
+	c[0] = 0; c[1] = 0; c[5] = 0; c[7] = 0;
+	c[2] = ShieldCurve( ROW_C2 );
+	c[3] = ShieldCurve( ROW_C3 );
+	c[4] = ShieldCurve( ROW_C4 );
+	c[6] = ShieldCurve( ROW_C6 );
+	ApplyAnimatedConstant( c, g_vAnimConst0A, g_vAnimConst0B, g_vAnimConst0Min, g_vAnimConst0Max, g_vAnimConst0Target );
+	ApplyAnimatedConstant( c, g_vAnimConst1A, g_vAnimConst1B, g_vAnimConst1Min, g_vAnimConst1Max, g_vAnimConst1Target );
+	ApplyAnimatedConstant( c, g_vAnimConst2A, g_vAnimConst2B, g_vAnimConst2Min, g_vAnimConst2Max, g_vAnimConst2Target );
 
-	SamplerState g_sVolumeWrap < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); AddressW( WRAP ); >;
+	// The fresnel colour: v10 head on to v11 at grazing angles.
+	float facing = i.vShieldPositionOs.w;
+	float3 fr = saturate( facing * ShieldCurve( ROW_V10 ).rgb + ( 1 - facing ) * ShieldCurve( ROW_V11 ).rgb );
+	if ( !any( fr > 0 ) )
+		discard;
 
-	// Bindless Texture3D indices for the noise volumes; negative for none (mid grey).
-	float g_flNoise0Volume < Default( -1.0 ); >;
-	float g_flNoise1Volume < Default( -1.0 ); >;
-	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
-	SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+	// Both noise maps' alpha at the bind pose position through their transforms.
+	float3 p = i.vShieldPositionOs.xyz;
+	float3 t0 = ShieldCurve( ROW_NOISE0_TRANSLATE ).xyz + float3( AnimatedValue( g_vNoise0XA, g_vNoise0XB ), AnimatedValue( g_vNoise0YA, g_vNoise0YB ), AnimatedValue( g_vNoise0ZA, g_vNoise0ZB ) );
+	float3 t1 = ShieldCurve( ROW_NOISE1_TRANSLATE ).xyz + float3( AnimatedValue( g_vNoise1XA, g_vNoise1XB ), AnimatedValue( g_vNoise1YA, g_vNoise1YB ), AnimatedValue( g_vNoise1ZA, g_vNoise1ZB ) );
+	float3 uvw0 = p * ShieldCurve( ROW_NOISE0_SCALE ).xyz + t0;
+	float3 uvw1 = p * ShieldCurve( ROW_NOISE1_SCALE ).xyz + t1;
+	float a = saturate( SampleNoiseVolume( g_flNoise0Volume, uvw0 ).a );
+	float b = saturate( SampleNoiseVolume( g_flNoise1Volume, uvw1 ).a );
 
-	// Time curves added to each noise translation axis (A = (type + 16 shape, period, output min, max), B = the
-	// curve's constants, as halo2_plasma.shader's; a period of 0 is no curve).
-	float4 g_vNoise0XA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise0XB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise0YA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise0YB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise0ZA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise0ZB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise1XA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise1XB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise1YA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise1YB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise1ZA < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vNoise1ZB < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+	// The plasma kernel with saturated differences: the band x1 = sat( 4p ) and one sharpening step.
+	float d1 = a - b + 0.50196;
+	float s2 = saturate( b - a + 0.50196 );
+	float s1 = saturate( d1 );
+	float q = round( d1 ) * ( s2 * s2 - s1 * s1 ) + s1 * s1;
+	float x1 = saturate( 4 * q );
+	float y = saturate( round( 4 * q ) * ( 2 * x1 - 1 ) * ( 2 * x1 - 1 ) );
 
-	// Up to three pixel constants following a time curve (the Master Chief's pulsing colours, the overshield's):
-	// the curve (output 0-1), the values at its ends, the target (register, component 0-3 or 4 for rgb, 1 if used).
-	float4 g_vAnimConst0A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst0B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst0Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst0Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst0Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst1B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst1Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst1Target < Default3( 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2A < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vAnimConst2B < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2Min < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float4 g_vAnimConst2Max < Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vAnimConst2Target < Default3( 0.0, 0.0, 0.0 ); >;
-
-	// 0 plasma_shield, 1 plasma_shield_change_color, 2 overshield (ShieldMaterial.Program).
-	float g_flProgram < Default( 0.0 ); >;
-
-	float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
-
-	// s&box draws a translucent part of an overlay layer renderer twice onto the same frame, in the world's pass and over it.
-	// A game sets HaloOverlay on such renderers (first person shield shells), and each draw then adds half.
-	float g_flHaloOverlay < Attribute( "HaloOverlay" ); Default( 0.0 ); >;
-
-	float4 g_vHaloChangeColor0 < Attribute( "HaloChangeColor0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-
-	//
-	// Halo 2's function evaluator for time curves (as in halo2_plasma.shader).
-	//
-
-	#include "halo/halo2_functions.slangh"
-
-	#include "halo/noise_volume.slangh"
-
-	#include "halo/color.slangh"
-
-	#include "halo/frame_copy.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
+	int program = (int)( g_flProgram + 0.5 );
+	float3 o;
+	if ( program == 1 )
 	{
-		float4 c[8];
-		c[0] = 0; c[1] = 0; c[5] = 0; c[7] = 0;
-		c[2] = ShieldCurve( ROW_C2 );
-		c[3] = ShieldCurve( ROW_C3 );
-		c[4] = ShieldCurve( ROW_C4 );
-		c[6] = ShieldCurve( ROW_C6 );
-		ApplyAnimatedConstant( c, g_vAnimConst0A, g_vAnimConst0B, g_vAnimConst0Min, g_vAnimConst0Max, g_vAnimConst0Target );
-		ApplyAnimatedConstant( c, g_vAnimConst1A, g_vAnimConst1B, g_vAnimConst1Min, g_vAnimConst1Max, g_vAnimConst1Target );
-		ApplyAnimatedConstant( c, g_vAnimConst2A, g_vAnimConst2B, g_vAnimConst2Min, g_vAnimConst2Max, g_vAnimConst2Target );
-
-		// The fresnel colour: v10 head on to v11 at grazing angles.
-		float facing = i.vShieldPositionOs.w;
-		float3 fr = saturate( facing * ShieldCurve( ROW_V10 ).rgb + ( 1 - facing ) * ShieldCurve( ROW_V11 ).rgb );
-		if ( !any( fr > 0 ) )
-			discard;
-
-		// Both noise maps' alpha at the bind pose position through their transforms.
-		float3 p = i.vShieldPositionOs.xyz;
-		float3 t0 = ShieldCurve( ROW_NOISE0_TRANSLATE ).xyz + float3( AnimatedValue( g_vNoise0XA, g_vNoise0XB ), AnimatedValue( g_vNoise0YA, g_vNoise0YB ), AnimatedValue( g_vNoise0ZA, g_vNoise0ZB ) );
-		float3 t1 = ShieldCurve( ROW_NOISE1_TRANSLATE ).xyz + float3( AnimatedValue( g_vNoise1XA, g_vNoise1XB ), AnimatedValue( g_vNoise1YA, g_vNoise1YB ), AnimatedValue( g_vNoise1ZA, g_vNoise1ZB ) );
-		float3 uvw0 = p * ShieldCurve( ROW_NOISE0_SCALE ).xyz + t0;
-		float3 uvw1 = p * ShieldCurve( ROW_NOISE1_SCALE ).xyz + t1;
-		float a = saturate( SampleNoiseVolume( g_flNoise0Volume, uvw0 ).a );
-		float b = saturate( SampleNoiseVolume( g_flNoise1Volume, uvw1 ).a );
-
-		// The plasma kernel with saturated differences: the band x1 = sat( 4p ) and one sharpening step.
-		float d1 = a - b + 0.50196;
-		float s2 = saturate( b - a + 0.50196 );
-		float s1 = saturate( d1 );
-		float q = round( d1 ) * ( s2 * s2 - s1 * s1 ) + s1 * s1;
-		float x1 = saturate( 4 * q );
-		float y = saturate( round( 4 * q ) * ( 2 * x1 - 1 ) * ( 2 * x1 - 1 ) );
-
-		int program = (int)( g_flProgram + 0.5 );
-		float3 o;
-		if ( program == 1 )
-		{
-			// The object's primary change colour for every colour; the hot term untinted.
-			float3 cc = g_vHaloChangeColor0.a > 0.5 ? g_vHaloChangeColor0.rgb : float3( 1, 1, 1 );
-			o = min( 1, saturate( x1 * cc ) * fr + saturate( y * cc ) * fr ) + y * y * fr;
-		}
-		else
-		{
-			o = min( 1, saturate( x1 * c[2].rgb ) * fr + saturate( y * c[3].rgb ) * fr ) + saturate( y * y * c[4].rgb ) * fr;
-			if ( program == 2 )
-				o = min( 1, o ) * saturate( 1 + c[6].w - g_flHaloCamo );
-		}
-
-		float3 added = AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, saturate( o ) );
-		return float4( g_flHaloOverlay > 0.5 ? 0.5 * added : added, 0 );
+		// The object's primary change colour for every colour; the hot term untinted.
+		float3 cc = g_vHaloChangeColor0.a > 0.5 ? g_vHaloChangeColor0.rgb : float3( 1, 1, 1 );
+		o = min( 1, saturate( x1 * cc ) * fr + saturate( y * cc ) * fr ) + y * y * fr;
 	}
+	else
+	{
+		o = min( 1, saturate( x1 * c[2].rgb ) * fr + saturate( y * c[3].rgb ) * fr ) + saturate( y * y * c[4].rgb ) * fr;
+		if ( program == 2 )
+			o = min( 1, o ) * saturate( 1 + c[6].w - g_flHaloCamo );
+	}
+
+	float3 added = AddedInGammaSpace( g_tFrameBufferCopyTexture, g_sBehind, i.vPositionSs.xy, saturate( o ) );
+	return float4( g_flHaloOverlay > 0.5 ? 0.5 * added : added, 0 );
 }
