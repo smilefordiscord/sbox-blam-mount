@@ -236,17 +236,14 @@ public static class VehicleReader
 		if ( hlmt?.PhysicsModel is not { Address: not 0 } phmoTag || PhysicsModelTag.For( phmoTag ) is not { } phmo )
 			return (fallback, []);
 		var plan = PhysicsModelPlan.For( phmo, render );
+		var places = plan.Bodies.Select( b => Place( phmo, b ) ).ToList();
 		var parts = new List<VehicleMassPart>();
-		// Rigid bodies on node -1 live in the object's own frame (the telemetry's centre of mass is their tag value), not on the node the plan hangs them from.
-		var (positions, rotations) = (new Vector3[plan.Bodies.Count], new Quaternion[plan.Bodies.Count]);
 		for ( var i = 0; i < plan.Bodies.Count; i++ )
 		{
 			var b = plan.Bodies[i];
-			var objectSpace = b.RigidBodies.Count > 0 && b.RigidBodies.All( r => r < phmo.RigidBodies.Count && phmo.RigidBodies[r].Node < 0 );
-			positions[i] = objectSpace ? Vector3.Zero : b.BindPosition;
-			rotations[i] = objectSpace ? Quaternion.Identity : SafeNormalize( b.BindRotation );
+			var (at, turn) = places[i];
 			parts.Add( new VehicleMassPart( i, b.Motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed), b.Mass,
-				positions[i] + Vector3.Transform( b.CenterOfMass, rotations[i] ), b.Inertia, SafeNormalize( rotations[i] * b.InertiaRotation ),
+				at + Vector3.Transform( b.CenterOfMass, turn ), b.Inertia, SafeNormalize( turn * b.InertiaRotation ),
 				b.LinearDamping, b.AngularDamping ) );
 		}
 		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
@@ -257,11 +254,18 @@ public static class VehicleReader
 		foreach ( var index in merged.Parts )
 		{
 			var b = plan.Bodies[index];
+			var (at, turn) = places[index];
 			foreach ( var shape in b.Shapes )
-				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( positions[index], rotations[index] ) );
+				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( at, SafeNormalize( turn ) ) );
 		}
 		return (IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) }, hull);
 	}
+
+	// Bodies on node -1 are stored in model space; the plan hangs them on node 0, whose default pose must not move them.
+	static (Vector3 Position, Quaternion Rotation) Place( PhysicsModelTag phmo, PhysicsPlanBody body ) =>
+		body.RigidBodies.All( i => i >= 0 && i < phmo.RigidBodies.Count && phmo.RigidBodies[i].Node < 0 )
+			? (Vector3.Zero, Quaternion.Identity)
+			: (body.BindPosition, body.BindRotation);
 
 	static HavokHullShape HullShape( PhysicsSolidShape s ) => s.Kind switch
 	{
