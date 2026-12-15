@@ -160,8 +160,8 @@ public sealed class HavokVehiclePhysics
 	}
 
 	// havok_vehicle_physics_compute: returns whether the friction points hold the vehicle firmly enough for parked damping.
-	// How far a point's ground query reaches: Halo 3's phantom spheres keep the tag radius while a lean shrinks the point, and hits come out to Havok's collision tolerance.
-	float QueryRadius( FrictionPointState point ) => rules.GroundPhantom ? point.Definition.Radius + rules.GroundQueryTolerance : point.CurrentRadius;
+	// How far a point's ground query reaches: hits come out to Havok's collision tolerance past the sphere, and Halo 3's phantom spheres keep the tag radius while a lean shrinks the point.
+	float QueryRadius( FrictionPointState point ) => (rules.GroundPhantom ? point.Definition.Radius : point.CurrentRadius) + rules.GroundQueryTolerance;
 
 	public bool Compute( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, int gameTick, bool localDriver )
 	{
