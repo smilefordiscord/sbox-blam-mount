@@ -89,7 +89,7 @@ public sealed class VehicleTestWorld : IVehiclePhysicsWorld
 	}
 }
 
-// Drives a simulation through a script of held controls at Halo's own 30 Hz: tick, then advance (no hull collision).
+// Drives a simulation through a script of held controls at the game's own tick rate: tick, then advance (no hull collision).
 public sealed class VehicleScriptRunner( HavokVehicleDefinition definition, IVehiclePhysicsWorld world, HavokVehicleBodyState body )
 {
 	public HavokVehicleSimulation Simulation { get; } = new( definition );
@@ -106,12 +106,12 @@ public sealed class VehicleScriptRunner( HavokVehicleDefinition definition, IVeh
 	}
 
 	public VehicleScriptRunner HoldSeconds( HavokVehicleControls controls, float seconds ) =>
-		Hold( controls, (int)MathF.Round( seconds * HavokVehicleRules.TicksPerSecond ) );
+		Hold( controls, (int)MathF.Round( seconds * Simulation.Rules.TicksPerSecond ) );
 
 	public VehicleTickRecord Step( HavokVehicleControls controls )
 	{
 		Simulation.Tick( ref Body, World, controls );
-		HavokVehicleBodyState.Advance( ref Body, definition, HavokVehicleRules.TickLength );
+		HavokVehicleBodyState.Advance( ref Body, definition, Simulation.TickLength );
 		var o = Simulation.Current;
 		var record = new VehicleTickRecord( o.Tick, Body, o.Gear, o.EngineAngularVelocity, Simulation.Engine?.UpTicks ?? 0, o.Braking, o.StopFraction,
 			o.Hover, o.BoostFraction, o.ForwardSpeed, (float[])o.WheelCompression.Clone(), o.Grounded );

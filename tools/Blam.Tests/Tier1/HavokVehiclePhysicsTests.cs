@@ -128,12 +128,12 @@ public sealed class HavokVehiclePhysicsTests
 	[Fact]
 	public void WarthogReachesItsTopGearSpeedAndTheEngineStaysUnderTheCeiling()
 	{
-		var run = Parked( Warthog() ).Hold( Idle, 30 ).Hold( Gas, 600 );
+		var run = Parked( Warthog() ).Hold( Idle, 60 ).Hold( Gas, 1200 );
 		var maximum = 9.5f;
 		Assert.All( run.Log, r => Assert.InRange( r.EngineAngularVelocity, 0f, 1.3f * maximum + 1e-4f ) );
 		var last = run.Log[^1];
 		Assert.Equal( 3, last.Gear );
-		var settled = run.Log[^31].ForwardSpeed;
+		var settled = run.Log[^61].ForwardSpeed;
 		Assert.InRange( MathF.Abs( last.ForwardSpeed - settled ), 0f, 0.05f );
 		var wheel = 1.2f * last.EngineAngularVelocity;
 		Assert.InRange( last.ForwardSpeed, wheel * 0.9f, wheel * 1.01f );
@@ -171,41 +171,43 @@ public sealed class HavokVehiclePhysicsTests
 	}
 
 	[Fact]
-	public void WarthogUpshiftsTwentyNineTicksAfterTheRpmCrossesTheUpshiftScale()
+	public void WarthogUpshiftsFiftySevenTicksAfterTheRpmCrossesTheUpshiftScale()
 	{
-		var run = Parked( Warthog() ).Hold( Idle, 30 ).Hold( Gas, 300 );
+		// Halo 3 doubles the 30 Hz tick counts at 60 Hz.
+		var run = Parked( Warthog() ).Hold( Idle, 60 ).Hold( Gas, 600 );
 		var first = run.Log.FindIndex( r => r.Gear == 1 && r.UpTicks == 1 );
 		var second = run.Log.FindIndex( r => r.Gear == 2 );
 		Assert.True( first > 0 );
-		Assert.Equal( first + 29, second );
-		Assert.All( run.Log.Skip( first ).Take( 27 ), r => Assert.True( r.EngineAngularVelocity / 9.5f > 0.9f ) );
+		Assert.Equal( first + 57, second );
+		Assert.All( run.Log.Skip( first ).Take( 55 ), r => Assert.True( r.EngineAngularVelocity / 9.5f > 0.9f ) );
 	}
 
 	[Fact]
 	public void WarthogBrakesForHalfASecondThenDrivesInReverse()
 	{
-		var run = Parked( Warthog() ).Hold( Idle, 30 ).Hold( Gas, 150 );
+		var run = Parked( Warthog() ).Hold( Idle, 60 ).Hold( Gas, 300 );
 		Assert.True( run.ForwardSpeed > 5f );
 		var start = run.Log.Count;
-		run.Hold( Reverse, 240 );
+		run.Hold( Reverse, 480 );
 		var after = run.Log.Skip( start ).ToList();
-		Assert.All( after.Take( 14 ), r => Assert.True( r.Braking ) );
-		Assert.False( after[14].Braking );
+		Assert.All( after.Take( 29 ), r => Assert.True( r.Braking ) );
+		Assert.False( after[29].Braking );
 		Assert.Contains( after, r => r.Gear == 0 );
 		Assert.True( run.ForwardSpeed < -1f );
 	}
 
 	[Fact]
-	public void ParkedDampingStartsAfterFifteenTicksAndOnlyBelowTheStopSpeed()
+	public void ParkedDampingStartsAfterTwentyEightTicksAndOnlyBelowTheStopSpeed()
 	{
-		var run = Parked( Warthog() ).Hold( Idle, 40 );
-		Assert.All( run.Log.Take( 14 ), r => Assert.Equal( 0f, r.StopFraction ) );
-		Assert.Equal( 0.0625f, run.Log[14].StopFraction, 4 );
-		Assert.Equal( 1f, run.Log[37].StopFraction );
+		// round(0.45 x 60) = 27 quiet ticks before the ramp, which then runs on time.
+		var run = Parked( Warthog() ).Hold( Idle, 80 );
+		Assert.All( run.Log.Take( 27 ), r => Assert.Equal( 0f, r.StopFraction ) );
+		Assert.Equal( (28f / 60f - 0.45f) / 0.8f, run.Log[27].StopFraction, 4 );
+		Assert.Equal( 1f, run.Log[74].StopFraction );
 
 		var moving = Parked( Warthog() );
 		moving.Body.LinearVelocity = new Vector3( 2f, 0f, 0f );
-		moving.Hold( Idle, 20 );
+		moving.Hold( Idle, 40 );
 		Assert.All( moving.Log.TakeWhile( r => r.Body.LinearVelocity.Length() > 1.75f ), r => Assert.Equal( 0f, r.StopFraction ) );
 	}
 
@@ -230,7 +232,7 @@ public sealed class HavokVehiclePhysicsTests
 		physics.Apply( ref free, 0f, Vector3.Zero, Vector3.Zero );
 		var damped = body;
 		physics.Apply( ref damped, 1f, Vector3.Zero, Vector3.Zero );
-		var tick = HavokVehicleRules.TickLength;
+		var tick = HavokVehicleRules.For( game ).TickLength;
 		// Under 0.5 wu/s needs at most 15 wu/s^2, under the 270 cap: removed in one tick. 0.7 rad/s needs 21 rad/s^2, capped at 18.
 		Assert.True( free.LinearVelocity.X > 0.3f );
 		Assert.Equal( 0f, damped.LinearVelocity.X, 4 );

@@ -61,10 +61,10 @@ public sealed class AntiGravityPointState
 public sealed class HavokVehiclePhysics
 {
 	public const float Gravity = HavokVehicleRules.Gravity;
-	const float Dt = HavokVehicleRules.TickLength;
 
 	readonly HavokVehicleDefinition definition;
 	readonly HavokVehicleRules rules;
+	float Dt => rules.TickLength;
 	readonly VehicleInertia inertia;
 	int? lastGroundUpdate;
 
@@ -170,7 +170,7 @@ public sealed class HavokVehiclePhysics
 		AntiGravity( body, world, com, up, gameTick, ref force, ref torque );
 
 		var period = localDriver ? definition.MaximumUpdatePeriod : definition.MaximumRemoteUpdatePeriod;
-		var update = lastGroundUpdate is not { } last || gameTick - last >= Math.Max( 1, (int)MathF.Round( period * HavokVehicleRules.TicksPerSecond ) );
+		var update = lastGroundUpdate is not { } last || gameTick - last >= Math.Max( 1, (int)MathF.Round( period * rules.TicksPerSecond ) );
 		if ( update ) lastGroundUpdate = gameTick;
 
 		var onMoving = false;

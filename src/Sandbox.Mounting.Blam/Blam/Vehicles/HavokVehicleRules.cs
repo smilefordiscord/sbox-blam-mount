@@ -1,3 +1,5 @@
+using System;
+
 namespace Blam.Vehicles;
 
 // Every place the Halo 2 and Halo 3 vehicle code differs, so the shared sim reads one table instead of testing the game.
@@ -39,17 +41,29 @@ public sealed record HavokVehicleRules
 	// Halo 2's fighter lift is an upward force of lift * g * gravity scale; Halo 3 scales gravity down by it instead.
 	public bool FighterLiftIsForce { get; init; }
 
+	// Halo 2 is assumed to cap the stick at length 1; Halo 3's unit throttle is the raw square stick ((1, -1) on a diagonal, per telemetry).
+	public bool NormalizesThrottle { get; init; }
+
+	// Halo 2 is assumed to turn the driver's aim at the unit's aiming limits; Halo 3's unit aim takes the driver's look on the same tick (telemetry).
+	public bool LimitsDriverAim { get; init; }
+
 	// Halo 3 boosting forces the stick to full forward.
 	public bool BoostForcesThrottle { get; init; }
 
+	// Game ticks per second; the vehicle update and the Havok world advance run once per tick.
+	public int TicksPerSecond { get; init; } = 30;
+	public float TickLength => 1f / TicksPerSecond;
+
+	// Halo 3 writes its tick-count thresholds for 30 Hz and multiplies them by floor(ticks per second / 30).
+	public int TickCountScale => Math.Max( 1, TicksPerSecond / 30 );
+
 	public const float Gravity = 4.1712594f;
-	public const float TicksPerSecond = 30f;
-	public const float TickLength = 1f / TicksPerSecond;
 
 	public static readonly HavokVehicleRules Halo3 = new()
 	{
 		Game = "halo3",
 		IsHalo3 = true,
+		TicksPerSecond = 60,
 		GripGain = 0.033f,
 		ClampGripNormalForce = true,
 		FrictionFrameFromMarker = false,
@@ -69,6 +83,7 @@ public sealed record HavokVehicleRules
 	{
 		Game = "halo2",
 		IsHalo3 = false,
+		TicksPerSecond = 30,
 		GripGain = 1f / 30f,
 		ClampGripNormalForce = false,
 		FrictionFrameFromMarker = true,
@@ -81,6 +96,8 @@ public sealed record HavokVehicleRules
 		EngineShiftFade = false,
 		FighterLiftIsForce = true,
 		BoostForcesThrottle = false,
+		NormalizesThrottle = true,
+		LimitsDriverAim = true,
 	};
 
 	public static HavokVehicleRules For( string game ) => game == "halo2" ? Halo2 : Halo3;

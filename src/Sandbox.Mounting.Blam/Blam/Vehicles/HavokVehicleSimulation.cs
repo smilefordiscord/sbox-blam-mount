@@ -7,12 +7,10 @@ using Quaternion = System.Numerics.Quaternion;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 
-// Halo 2 / Halo 3 vehicle motor program, one whole 30 Hz tick at a time. The host owns position integration and hull collision.
+// Halo 2 / Halo 3 vehicle motor program, one whole game tick at a time (Rules.TicksPerSecond). The host owns position integration and hull collision.
 public sealed partial class HavokVehicleSimulation
 {
-	public const float TickLength = HavokVehicleRules.TickLength;
 	public const float Gravity = HavokVehicleRules.Gravity;
-	const float Dt = TickLength;
 	const float StopSpeedSquared = 3.0625f;
 
 	readonly Dictionary<int, int> regionDamage = new();
@@ -32,6 +30,8 @@ public sealed partial class HavokVehicleSimulation
 
 	public HavokVehicleDefinition Definition { get; }
 	public HavokVehicleRules Rules { get; }
+	public float TickLength => Rules.TickLength;
+	float Dt => Rules.TickLength;
 	public HavokVehiclePhysics Physics { get; }
 	public HavokVehicleEngine Engine { get; }
 	public HavokVehicleOutputs Current { get; private set; }
@@ -48,7 +48,7 @@ public sealed partial class HavokVehicleSimulation
 	Vector2 aimRate;
 	bool aimInitialised;
 	float seatPower, gunnerPower;
-	int brakingTicks, stopTicks, airborneTicks;
+	int brakingTicks, stopTicks, airborneTicks, contactTicks;
 	bool braking, boosting, boostWanted;
 	float boostTimer, boostMark;
 	Vector3 contactUp = Vector3.UnitZ;
@@ -92,8 +92,8 @@ public sealed partial class HavokVehicleSimulation
 		up = body.Up;
 		input = controls.HasDriver ? controls : new HavokVehicleControls { HasGunner = controls.HasGunner };
 		var stick = input.Throttle;
-		if ( stick.LengthSquared() > 1f ) stick = Vector2.Normalize( stick );
-		input.Throttle = stick;
+		if ( Rules.NormalizesThrottle && stick.LengthSquared() > 1f ) stick = Vector2.Normalize( stick );
+		input.Throttle = Vector2.Clamp( stick, -Vector2.One, Vector2.One );
 		input.Vertical = Math.Clamp( input.Vertical, -1f, 1f );
 		UpdateAim( controls.HasDriver ? controls.DesiredFacing : Vector3.Zero );
 
@@ -138,6 +138,8 @@ public sealed partial class HavokVehicleSimulation
 
 		var touching = Physics.AnyFrictionPointGrounded || Physics.ActiveAntiGravityCount > 0;
 		airborneTicks = touching ? 0 : Math.Min( airborneTicks + 1, 255 );
+		// Ticks in a row with a friction point on the ground (Halo also counts hull contacts here); the scout's sharp-turn grip fades with it.
+		contactTicks = Physics.AnyFrictionPointGrounded ? Math.Min( contactTicks + 1, 255 ) : 0;
 		ApplyGravity();
 		body = state;
 		WriteOutputs();
@@ -199,12 +201,13 @@ public sealed partial class HavokVehicleSimulation
 		boostWanted = want;
 		boosting = false;
 		if ( !Definition.HasBoost ) return false;
+		// The unit's boost timer runs in the unit update, before the vehicle's: boost acts on the tick the button goes down.
+		AdvanceBoostTimer( want );
 		if ( want || boostTimer > 0f )
 		{
 			if ( boostTimer > boostMark ) boosting = true;
 			if ( want && Rules.BoostForcesThrottle ) throttle = new Vector3( 1f, 0f, 0f );
 		}
-		AdvanceBoostTimer( want );
 		return want;
 	}
 
@@ -287,7 +290,7 @@ public sealed partial class HavokVehicleSimulation
 		{
 			var slow = state.LinearVelocity.LengthSquared() < StopSpeedSquared;
 			var enabled = Rules.IsHalo3 ? seatPower == 0f || slow : !input.HasDriver || slow;
-			if ( stopTicks <= 14 || !enabled ) return 0f;
+			if ( stopTicks <= (int)MathF.Round( 0.45f * Rules.TicksPerSecond ) || !enabled ) return 0f;
 			return Math.Clamp( (stopTicks * Dt - 0.45f) / 0.8f, 0f, 1f );
 		}
 	}
@@ -322,7 +325,7 @@ public sealed partial class HavokVehicleSimulation
 		desired = Vector3.Normalize( desired );
 		var velocity = Definition.AimingVelocityMax;
 		var acceleration = Definition.AimingAccelerationMax;
-		if ( !aimInitialised || velocity <= 0f )
+		if ( !aimInitialised || velocity <= 0f || !Rules.LimitsDriverAim )
 		{
 			aim = desired;
 			aimRate = Vector2.Zero;
@@ -354,13 +357,17 @@ public sealed partial class HavokVehicleSimulation
 		aim = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) );
 	}
 
-	// The driver's stick turned from the facing frame into the vehicle frame (relative_throttle).
+	// The driver's stick turned from the facing frame into the vehicle frame (relative_throttle): by the flat angle from the hull's heading to the aim, whatever the roll.
 	Vector2 RelativeStick( Vector2 stick )
 	{
-		var angle = MathF.Atan2( Vector3.Dot( aim, left ), Vector3.Dot( aim, forward ) );
-		var (sin, cos) = MathF.SinCos( angle );
-		return new Vector2( stick.X * cos - stick.Y * sin, stick.X * sin + stick.Y * cos );
+		var a = Vector2.Normalize( Flat( aim, new Vector2( forward.X, forward.Y ) ) );
+		var f = Vector2.Normalize( Flat( forward, Vector2.UnitX ) );
+		var cos = Vector2.Dot( a, f );
+		var sin = f.X * a.Y - f.Y * a.X;
+		return new Vector2( stick.X * cos - stick.Y * sin, stick.Y * cos + stick.X * sin );
 	}
+
+	static Vector2 Flat( Vector3 value, Vector2 fallback ) => value.X * value.X + value.Y * value.Y > 1e-12f ? new Vector2( value.X, value.Y ) : fallback;
 
 	// Classic control's steering target: yaw from the hull to the aim, through the overdampen curve, negated in reverse gear.
 	float SteeringTarget( SteeringControlDefinition steering, bool reverse )
@@ -373,7 +380,7 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// physics_variable_position: move toward the target at a fixed rate inside [right, left], landing on it when the step passes it.
-	static float SeekPosition( float value, float target, float rate, float maximumLeft, float maximumRight )
+	float SeekPosition( float value, float target, float rate, float maximumLeft, float maximumRight )
 	{
 		var low = MathF.Min( maximumLeft, maximumRight );
 		var high = MathF.Max( maximumLeft, maximumRight );
@@ -384,7 +391,7 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// physics_variable_speed: accelerate away from zero, decelerate toward it, blended across zero inside one tick.
-	static float SeekSpeed( float value, float target, in VariableSpeedDefinition limits )
+	float SeekSpeed( float value, float target, in VariableSpeedDefinition limits )
 	{
 		var toward = MathF.Abs( limits.TowardRate ) * Dt;
 		var away = MathF.Abs( limits.AwayRate ) * Dt;
