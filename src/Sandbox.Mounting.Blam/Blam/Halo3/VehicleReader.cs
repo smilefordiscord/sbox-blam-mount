@@ -236,12 +236,14 @@ public static class VehicleReader
 		if ( hlmt?.PhysicsModel is not { Address: not 0 } phmoTag || PhysicsModelTag.For( phmoTag ) is not { } phmo )
 			return (fallback, []);
 		var plan = PhysicsModelPlan.For( phmo, render );
+		var places = plan.Bodies.Select( b => Place( phmo, b ) ).ToList();
 		var parts = new List<VehicleMassPart>();
 		for ( var i = 0; i < plan.Bodies.Count; i++ )
 		{
 			var b = plan.Bodies[i];
+			var (at, turn) = places[i];
 			parts.Add( new VehicleMassPart( i, b.Motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed), b.Mass,
-				b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, SafeNormalize( b.BindRotation * b.InertiaRotation ),
+				at + Vector3.Transform( b.CenterOfMass, turn ), b.Inertia, SafeNormalize( turn * b.InertiaRotation ),
 				b.LinearDamping, b.AngularDamping ) );
 		}
 		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
@@ -252,11 +254,18 @@ public static class VehicleReader
 		foreach ( var index in merged.Parts )
 		{
 			var b = plan.Bodies[index];
+			var (at, turn) = places[index];
 			foreach ( var shape in b.Shapes )
-				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( b.BindPosition, SafeNormalize( b.BindRotation ) ) );
+				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( at, SafeNormalize( turn ) ) );
 		}
 		return (IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) }, hull);
 	}
+
+	// Bodies on node -1 are stored in model space; the plan hangs them on node 0, whose default pose must not move them.
+	static (Vector3 Position, Quaternion Rotation) Place( PhysicsModelTag phmo, PhysicsPlanBody body ) =>
+		body.RigidBodies.All( i => i >= 0 && i < phmo.RigidBodies.Count && phmo.RigidBodies[i].Node < 0 )
+			? (Vector3.Zero, Quaternion.Identity)
+			: (body.BindPosition, body.BindRotation);
 
 	static HavokHullShape HullShape( PhysicsSolidShape s ) => s.Kind switch
 	{
