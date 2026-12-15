@@ -68,69 +68,56 @@
 // left out: the skins' maps hold their own detail at four times Halo's size.
 //
 
-HEADER
-{
-	Description = "Halo CE model shader";
-}
+#include "sbox/pass.slangh"
 
-FEATURES
-{
-	#include "sbox/common_features.slangh"
+Mode( Forward );
+Mode( Depth );
+Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-	// Borealis reads only features from a shader shipped as source: these tell it a material blends (a static combo must follow it) or clips, so it keeps the material out of its depth prepass or clips it there.
-	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
+#include "sbox/common_features.slangh"
 
-	Feature( F_TWO_SIDED, 0..1, "Rendering" );
-}
+Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
-MODES
-{
-	Forward();
-	Depth();
-	ToolsShadingComplexity( "tools_shading_complexity.shader" );
-}
+Feature( F_TWO_SIDED, 0..1, "Rendering" );
 
-COMMON
-{
-	// halo1_model_camo.shader defines this: the camouflaged variant is drawn with the translucent
-	// things, after the frame buffer copy (see the camouflage inputs in PS).
-	#ifndef HALO1_MODEL_CAMOUFLAGED
-	#define HALO1_MODEL_CAMOUFLAGED 0
-	#endif
+// halo1_model_camo.shader defines this: the camouflaged variant is drawn with the translucent
+// things, after the frame buffer copy (see the camouflage inputs in PS).
+#ifndef HALO1_MODEL_CAMOUFLAGED
+#define HALO1_MODEL_CAMOUFLAGED 0
+#endif
 
-	// halo1_model_skin.shader defines this: MCC's weapon skins (see the top of the file).
-	#ifndef HALO1_MODEL_SKIN
-	#define HALO1_MODEL_SKIN 0
-	#endif
-	#if HALO1_MODEL_CAMOUFLAGED
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#define DEPTH_STATE_ALREADY_SET 1
-	#endif
+// halo1_model_skin.shader defines this: MCC's weapon skins (see the top of the file).
+#ifndef HALO1_MODEL_SKIN
+#define HALO1_MODEL_SKIN 0
+#endif
+#if HALO1_MODEL_CAMOUFLAGED
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#define DEPTH_STATE_ALREADY_SET 1
+#endif
 
-	// Alpha test is a pixel combo (F_ALPHA_TEST): only cut-outs clip or turn on alpha to coverage, so every other material keeps early depth.
-	#ifndef S_ALPHA_TEST
-	#define S_ALPHA_TEST 0
-	#endif
-	#ifndef S_TRANSLUCENT
-	#define S_TRANSLUCENT 0
-	#endif
+// Alpha test is a pixel combo (F_ALPHA_TEST): only cut-outs clip or turn on alpha to coverage, so every other material keeps early depth.
+#ifndef S_ALPHA_TEST
+#define S_ALPHA_TEST 0
+#endif
+#ifndef S_TRANSLUCENT
+#define S_TRANSLUCENT 0
+#endif
 
-	#include "sbox/shared.slangh"
+#include "sbox/shared.slangh"
 
-	// Every per-material parameter below is a slot of one float4 texture per material (ModelMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
-	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
-	float g_flHalo1Params < Default( -1.0 ); >;
+// Every per-material parameter below is a slot of one float4 texture per material (ModelMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
+float g_flHalo1Params < Default( -1.0 ); >;
 
-	#include "halo/param_table.slangh"
-	#define H1Param( slot, fallback ) HaloParam( g_flHalo1Params, slot, fallback )
+#include "halo/param_table.slangh"
+#define H1Param( slot, fallback ) HaloParam( g_flHalo1Params, slot, fallback )
 
-	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
-	#define H1Texture( slot, empty ) HaloParamTexture( g_flHalo1Params, slot )
+// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
+#define H1Texture( slot, empty ) HaloParamTexture( g_flHalo1Params, slot )
 
-	#define CUSTOM_MATERIAL_INPUTS
-}
+#define CUSTOM_MATERIAL_INPUTS
 
 struct VertexInput
 {
@@ -143,55 +130,532 @@ struct PixelInput
 
 	// Where the object's light is read from the light volume (world, s&box units).
 	float3 vHaloLightProbeWs : TEXCOORD14;
-
-	// Which side of a two-sided shader's faces is drawn (see the normal in MainPs).
-	#if ( PROGRAM == VFX_PROGRAM_PS )
-		bool bFrontFacing : SV_IsFrontFace;
-	#endif
 };
 
-VS
+#include "sbox/vertex.slangh"
+
+float4 g_vHaloLightProbe < Attribute( "HaloLightProbe" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+#define g_flHaloLightProbeHeight H1Param( 0, float4( 25.8, 0.0, 0.0, 0.0 ) ).x
+float g_flHaloCamoVs < Attribute( "HaloCamo" ); Default( 0.0 ); >;
+
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	#include "sbox/vertex.slangh"
+	PixelInput i = ProcessVertex( v );
 
-	float4 g_vHaloLightProbe < Attribute( "HaloLightProbe" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	#define g_flHaloLightProbeHeight H1Param( 0, float4( 25.8, 0.0, 0.0, 0.0 ) ).x
-	float g_flHaloCamoVs < Attribute( "HaloCamo" ); Default( 0.0 ); >;
+	// A random number per object, from where it stands, to start its animations at different
+	// points the way Halo did, and the object's distance from the camera. Passed in the unused
+	// second texture coordinate.
+	float3x4 objectToWorld = GetTransformMatrix( v.nInstanceTransformID );
+	float3 origin = float3( objectToWorld[0][3], objectToWorld[1][3], objectToWorld[2][3] );
+	i.vTextureCoords.zw = float2( frac( sin( dot( floor( origin ), float3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 ), distance( origin, g_vCameraPositionWs ) );
 
-	PixelInput MainVs( VertexInput v )
-	{
-		PixelInput i = ProcessVertex( v );
+	i.vHaloLightProbeWs = g_vHaloLightProbe.w > 0.5 ? g_vHaloLightProbe.xyz : origin + float3( 0, 0, g_flHaloLightProbeHeight );
 
-		// A random number per object, from where it stands, to start its animations at different
-		// points the way Halo did, and the object's distance from the camera. Passed in the unused
-		// second texture coordinate.
-		float3x4 objectToWorld = GetTransformMatrix( v.nInstanceTransformID );
-		float3 origin = float3( objectToWorld[0][3], objectToWorld[1][3], objectToWorld[2][3] );
-		i.vTextureCoords.zw = float2( frac( sin( dot( floor( origin ), float3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 ), distance( origin, g_vCameraPositionWs ) );
+	i = FinalizeVertex( i );
 
-		i.vHaloLightProbeWs = g_vHaloLightProbe.w > 0.5 ? g_vHaloLightProbe.xyz : origin + float3( 0, 0, g_flHaloLightProbeHeight );
+	// Fully camouflaged: not drawn at all, depth included. Halo kept the depth (it drew the level
+	// first, so the colour behind stayed), but s&box lays down every opaque depth before any
+	// colour, so the level behind would never be drawn there; the camouflage material covers the
+	// unit instead. Every vertex on one point leaves no triangle to draw in any pass (a clip in
+	// the pixel shader doesn't reach the depth pass, which skips it for opaque materials).
+	#if !HALO1_MODEL_CAMOUFLAGED
+		if ( g_flHaloCamoVs >= 1 )
+			i.vPositionPs = float4( 0, 0, 0, 1 );
+	#endif
 
-		i = FinalizeVertex( i );
-
-		// Fully camouflaged: not drawn at all, depth included. Halo kept the depth (it drew the level
-		// first, so the colour behind stayed), but s&box lays down every opaque depth before any
-		// colour, so the level behind would never be drawn there; the camouflage material covers the
-		// unit instead. Every vertex on one point leaves no triangle to draw in any pass (a clip in
-		// the pixel shader doesn't reach the depth pass, which skips it for opaque materials).
-		#if !HALO1_MODEL_CAMOUFLAGED
-			if ( g_flHaloCamoVs >= 1 )
-				i.vPositionPs = float4( 0, 0, 0, 1 );
-		#endif
-
-		return i;
-	}
+	return i;
 }
 
-PS
-{
-	#include "sbox/pixel.slangh"
-	#include "halo/frame_copy.slangh"
+#include "sbox/pixel.slangh"
+#include "halo/frame_copy.slangh"
 
+RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
+
+#if HALO1_MODEL_CAMOUFLAGED
+	// Halo copied the frame before drawing camouflaged units, then blended their camouflage
+	// pass, a lookup into that copy bent by a cube map of perturbation vectors, over the model
+	// by the camouflage. s&box copies the frame buffer after opaque things draw, so the
+	// camouflaged variant is translucent (see COMMON), writing its color as is: drawn after
+	// the copy, it finds the level behind the unit there, not the unit.
+
+	// Translucent shaders write no depth by default, which let the model's own farther parts
+	// draw over its nearer ones as dark cracks.
+	RenderState( DepthEnable, true );
+	RenderState( DepthFunc, GREATER_EQUAL );
+	RenderState( DepthWriteEnable, true );
+
+	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
+
+	// Halo's camouflage settings from the globals (see ActiveCamouflageMaterial.SetGlobals):
+	// the distortion cube map's bindless index, refraction amount (320x240 pixels), distance
+	// falloff (s&box units) and tint, normal and hyper stealth.
+	#define g_flDistortionCube H1Param( 2, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+	#define g_vCamoRefraction H1Param( 3, float4( 11.0, 9.0, 0.0, 0.0 ) ).xy
+	#define g_vCamoDistanceFalloff H1Param( 4, float4( 2270.0, 929.0, 0.0, 0.0 ) ).xy
+	#define g_vCamoTint H1Param( 5, float4( 0.84, 0.84, 0.91, 0.0 ) ).xyz
+	#define g_vCamoHyperStealthTint H1Param( 6, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+
+	float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
+	float g_flHaloCamoHyperStealth < Attribute( "HaloCamoHyperStealth" ); Default( 0.0 ); >;
+
+	// Debugging aid, set on the renderer: 1 draws only the shaded model, 2 only the bent level.
+	float g_flHaloCamoDebug < Attribute( "HaloCamoDebug" ); Default( 0.0 ); >;
+#endif
+
+SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
+SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+SamplerState g_sVolumeClamp < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); AddressW( CLAMP ); >;
+
+#define g_tBaseMap H1Texture( 7, float4( 1.0, 1.0, 1.0, 1.0 ) )
+#define g_tDetailMap H1Texture( 8, float4( 0.5, 0.5, 0.5, 1.0 ) )
+#define g_tMultipurposeMap H1Texture( 9, float4( 1.0, 1.0, 1.0, 1.0 ) )
+#define g_tObjectTable H1Texture( 11, float4( 0.0, 0.0, 0.0, 0.0 ) )
+
+#if HALO1_MODEL_SKIN
+	#define g_tSkinNormal H1Texture( 12, float4( 0.5, 0.5, 1.0, 1.0 ) )
+	#define g_tSkinMetallic H1Texture( 13, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_tSkinRoughness H1Texture( 14, float4( 0.5, 0.5, 0.5, 1.0 ) )
+	#define g_tSkinEmissive H1Texture( 15, float4( 0.0, 0.0, 0.0, 1.0 ) )
+
+	// The cube map blurred for roughness 1/n to 1 in mips 1 to n, mip 0 sharp (SkinReflection), by bindless index.
+	#define g_flSkinReflectionLevels H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).x
+	#define g_flSkinReflectionCube H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).y
+
+	// The cube map's average color (display values), what it's divided by to shape Halo's light
+	// in reflections, and how much it shapes them (0 not at all, 1 fully).
+	#define g_vSkinCubeMean H1Param( 18, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
+	#define g_flSkinCubeDetail H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).z
+
+	// Reflection and highlight brightness, how broad Halo's main and bounce lights are (as a
+	// roughness their highlights never go below), and the emissive map's brightness.
+	#define g_flSkinReflectionScale H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).w
+	#define g_flSkinHighlight H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).x
+	#define g_flSkinLightSize H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).y
+
+	#define g_flSkinEmissiveScale H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).z
+
+	// The diffuse color's brightness against Halo's (linear light; WeaponSkins.AlbedoScale): the
+	// skins' physically based colors are lighter than Halo's textures, which had shading painted in.
+	#define g_flSkinAlbedoScale H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).w
+
+	// Debugging aid (see the end of MainPs), set on the renderer.
+	float g_flSkinDebug < Attribute( "HaloSkinDebug" ); Default( 0.0 ); >;
+
+	// 1 flips the normal map's y, for checking its convention.
+	#define g_flSkinNormalFlipY H1Param( 20, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+#endif
+
+// Rows in g_tObjectTable (0 when no map has been built), and the light and reflection tint of
+// objects whose row isn't found: the last built map's average.
+#define g_flObjectCount H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).x
+#define g_vFallbackAmbient H1Param( 22, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
+#define g_vFallbackLight0 H1Param( 23, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+#define g_vFallbackToLight0 H1Param( 24, float4( 0.0, 0.0, 1.0, 0.0 ) ).xyz
+#define g_vFallbackLight1 H1Param( 25, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+#define g_vFallbackToLight1 H1Param( 26, float4( 0.0, 0.0, -1.0, 0.0 ) ).xyz
+#define g_vDefaultReflectionTint H1Param( 27, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
+
+// The last built map's light volume (ObjectLightVolume): the bindless indices of its four 3D
+// textures (negative without one), premultiplied by whether a cell is lit (image 0's alpha).
+// Size is (cells across, cells deep, slices); min and cell in s&box units.
+#define g_flHaloLightVolume H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).y
+#define g_vHaloLightVolume3D H1Param( 32, float4( -1.0, -1.0, -1.0, -1.0 ) )
+#define g_vHaloLightVolumeMin H1Param( 33, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+#define g_vHaloLightVolumeCell H1Param( 34, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+#define g_vHaloLightVolumeSize H1Param( 35, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+
+// Per-object values a game sets (see the top of the file). Change colors below 0 aren't set.
+float3 g_vHaloChangeColorA < Attribute( "HaloChangeColorA" ); Default3( -1.0, -1.0, -1.0 ); >;
+float3 g_vHaloChangeColorB < Attribute( "HaloChangeColorB" ); Default3( -1.0, -1.0, -1.0 ); >;
+float3 g_vHaloChangeColorC < Attribute( "HaloChangeColorC" ); Default3( -1.0, -1.0, -1.0 ); >;
+float3 g_vHaloChangeColorD < Attribute( "HaloChangeColorD" ); Default3( -1.0, -1.0, -1.0 ); >;
+float g_flHaloFunctionA < Attribute( "HaloFunctionA" ); Default( -1.0 ); >;
+float g_flHaloFunctionB < Attribute( "HaloFunctionB" ); Default( -1.0 ); >;
+float g_flHaloFunctionC < Attribute( "HaloFunctionC" ); Default( -1.0 ); >;
+float g_flHaloFunctionD < Attribute( "HaloFunctionD" ); Default( -1.0 ); >;
+float4 g_vHaloObjectAmbient < Attribute( "HaloObjectAmbient" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float3 g_vHaloObjectLight0 < Attribute( "HaloObjectLight0" ); Default3( 0.0, 0.0, 0.0 ); >;
+float3 g_vHaloObjectToLight0 < Attribute( "HaloObjectToLight0" ); Default3( 0.0, 0.0, 1.0 ); >;
+float3 g_vHaloObjectLight1 < Attribute( "HaloObjectLight1" ); Default3( 0.0, 0.0, 0.0 ); >;
+float3 g_vHaloObjectToLight1 < Attribute( "HaloObjectToLight1" ); Default3( 0.0, 0.0, -1.0 ); >;
+float3 g_vHaloObjectReflection < Attribute( "HaloObjectReflection" ); Default3( 0.5, 0.5, 0.5 ); >;
+// How much brighter than Halo CE's range (1) the object's light is, multiplying its lit diffuse and reflection after the gamma: another game's map lights past 1 (Halo3CeObjectLights hands the lights over divided by it).
+float g_flHaloObjectLightScale < Attribute( "HaloObjectLightScale" ); Default( 1.0 ); >;
+float g_flHaloPointLightReflection < Attribute( "HaloPointLightReflection" ); Default( 0.0 ); >;
+float4 g_vHaloModelReflectionTint < Attribute( "HaloModelReflectionTint" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+
+// Set to 1 from a script to see which objects found their row: green found, blue lit by their
+// renderer's lighting (HaloObjectAmbient), red neither (light volume or average).
+// 2 compares the tint the shader receives with g_vDebugTintBytes (0-255 per channel): red if
+// it arrives as is, green if as sRGB converted to linear, blue if as a 2.2 gamma conversion.
+// These two stay material constants, outside the parameter texture, so a script can set them with material.Set.
+float g_flDebugObjectLookup < Default( 0.0 ); >;
+float3 g_vDebugTintBytes < Default3( 0.0, 0.0, 0.0 ); >;
+
+#define g_vMapScale H1Param( 36, float4( 1.0, 1.0, 0.0, 0.0 ) ).xy
+#define g_vDetailScale H1Param( 37, float4( 1.0, 1.0, 0.0, 0.0 ) ).xy
+#define g_flDetailFunction H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).z
+#define g_flAlphaTested H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).w
+
+// Which multipurpose map channel holds each mask, as a one-hot RGBA selector.
+#define g_vReflectionMaskChannel H1Param( 38, float4( 0.0, 0.0, 1.0, 0.0 ) )
+#define g_vSelfIlluminationMaskChannel H1Param( 39, float4( 0.0, 1.0, 0.0, 0.0 ) )
+#define g_vChangeColorMaskChannel H1Param( 40, float4( 0.0, 0.0, 0.0, 1.0 ) )
+#define g_vAuxiliaryMaskChannel H1Param( 41, float4( 1.0, 0.0, 0.0, 0.0 ) )
+
+// Detail mask: x = mask (0 none, 1 reflection, 2 self-illumination, 3 change color, 4 auxiliary),
+// y = 1 to invert it, z = 1 to apply the detail map over the reflection too.
+#define g_vDetailMask H1Param( 42, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+
+// Change colors: x = which one tints the base map (0 none, 1-4 A-D). A is the renderer's tint.
+#define g_flChangeColorSource H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).x
+#define g_vChangeColorB H1Param( 44, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+#define g_vChangeColorC H1Param( 45, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+#define g_vChangeColorD H1Param( 46, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+
+// Self-illumination: the color animates between the bounds, times a change color (x: 0-4).
+// Animation is (function, period in seconds, random phase 0/1, unused).
+#define g_vSelfIlluminationLower H1Param( 47, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+#define g_vSelfIlluminationUpper H1Param( 48, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+#define g_vSelfIlluminationAnimation H1Param( 49, float4( 0.0, 1.0, 0.0, 0.0 ) )
+#define g_flSelfIlluminationSource H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).y
+
+// Texture animation, applied to every map: (function, period, phase, scale) each, function
+// -1 for none. The rotation's scale is in degrees, about g_vRotationCenter. The sources are the
+// object function (0 none, 1-4 A-D out) each of U, V and rotation is scaled by.
+#define g_vUAnimation H1Param( 50, float4( -1.0, 1.0, 0.0, 1.0 ) )
+#define g_vVAnimation H1Param( 51, float4( -1.0, 1.0, 0.0, 1.0 ) )
+#define g_vRotationAnimation H1Param( 52, float4( -1.0, 1.0, 0.0, 360.0 ) )
+#define g_vRotationCenter H1Param( 53, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
+#define g_vAnimationSources H1Param( 54, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+
+// Reflection tint head on and at glancing angles, their brightness (x head on, y glancing), and
+// the distance (s&box units) it starts fading out at and is gone by (x, y; y 0 for never).
+#define g_vPerpendicularReflection H1Param( 55, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+#define g_vParallelReflection H1Param( 56, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+#define g_vReflectionBrightness H1Param( 57, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
+#define g_vReflectionFade H1Param( 58, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
+#define g_flHasReflection H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).z
+#define g_flReflectionCube H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).w
+
+// How much of the main light reaches faces turned away from it (the shader's translucency).
+#define g_flTranslucency H1Param( 59, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+
+// Two-sided shaders flagged "disable two-sided culling": the distance (s&box units) within which
+// back faces are flipped (see MainPs), or 0 for always.
+#define g_flTwoSidedNearDistance H1Param( 59, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
+
+float HaloHash( float x )
+{
+	return frac( sin( x * 12.9898 ) * 43758.5453 );
+}
+
+// Smoothly interpolated random values, one per whole t.
+float HaloNoise( float t )
+{
+	float i = floor( t );
+	float f = frac( t );
+	return lerp( HaloHash( i ), HaloHash( i + 1 ), f * f * ( 3 - 2 * f ) );
+}
+
+// Halo's periodic functions, 0 to 1, of t in periods.
+float HaloFunction( float function, float t )
+{
+	if ( function < 0.5 ) return 1;									// one
+	if ( function < 1.5 ) return 0;									// zero
+	if ( function < 3.5 ) return 0.5 + 0.5 * cos( t * 6.2831853 );		// cosine
+	if ( function < 5.5 ) return 1 - abs( frac( t ) * 2 - 1 );			// diagonal wave
+	if ( function < 7.5 ) return frac( t );							// slide
+	if ( function < 8.5 ) return HaloNoise( t * 4 );					// noise
+	if ( function < 9.5 ) return HaloHash( floor( t * 30 ) );				// jitter
+	if ( function < 10.5 ) return HaloNoise( t );						// wander
+	return pow( saturate( 1 - frac( t ) * 8 ), 2 );					// spark: a quick flash each period
+}
+
+float HaloAnimate( float4 animation, float phase )
+{
+	if ( animation.x < 0 ) return 0;
+	return HaloFunction( animation.x, g_flTime / animation.y + animation.z + phase ) * animation.w;
+}
+
+// How much of an animation plays: all of it, or as much as the object function it follows,
+// which a game sets (nothing until it does).
+float AnimationAmount( float source )
+{
+	if ( source < 0.5 ) return 1;
+	float value = source < 1.5 ? g_flHaloFunctionA : source < 2.5 ? g_flHaloFunctionB : source < 3.5 ? g_flHaloFunctionC : g_flHaloFunctionD;
+	return saturate( value );
+}
+
+float3 ChangeColor( float source, float3 a, float3 b, float3 c, float3 d )
+{
+	if ( source < 0.5 ) return float3( 1, 1, 1 );
+	if ( source < 1.5 ) return a;
+	if ( source < 2.5 ) return b;
+	if ( source < 3.5 ) return c;
+	return d;
+}
+
+// An object's row in the table: 0 ambient, 1 main light color, 2 direction toward it, 3 reflection tint, 4 bounce light color, 5 direction toward it, 6-9 change colors A-D (texel 9's alpha is the row's own index).
+// The renderer tint holds the object's index, 8 bits per channel, and arrives as is (checked with debug mode 2).
+#define HALO_OBJECT_TEXELS 10
+#define HALO_OBJECT_FIRST 0
+#define HALO_OBJECT_CHECK_TEXEL 9
+#include "halo/object_table.slangh"
+
+float3 LinearToSrgb( float3 c )
+{
+	return lerp( 1.055 * pow( max( c, 0.0 ), 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
+}
+
+// Halo's lighting for a moving object centered at a point, from the light volume: trilinear
+// between the lit cells around it. False where none of them is lit.
+bool SampleLightVolume( float3 positionWs, out float3 ambient, out float3 light0, out float3 toLight0, out float3 light1, out float3 toLight1, out float3 reflectionTint )
+{
+	float4 main = 0, direction = 0, bounce = 0, reflection = 0;
+	if ( g_vHaloLightVolume3D.x >= 0 )
+	{
+		// Hardware trilinear clamp matches cell centers at (x + 0.5, y + 0.5, z + 0.5) and half-texel edges.
+		float3 uvw = ( positionWs - g_vHaloLightVolumeMin ) / ( g_vHaloLightVolumeCell * g_vHaloLightVolumeSize );
+		main = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.x ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+		direction = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.y ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+		bounce = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.z ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+		reflection = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.w ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+	}
+
+	// Everything is premultiplied by how lit the cells are, so dividing by it leaves the
+	// average of the lit ones.
+	float lit = main.a;
+	float scale = 1 / max( lit, 1.0 / 255.0 );
+	light0 = main.rgb * scale;
+	ambient = light0 * 0.4 + 0.03;
+	toLight0 = normalize( direction.rgb * scale * 2 - 1 + float3( 0, 0, 1e-4 ) );
+	light1 = bounce.rgb * scale;
+	float2 normalXy = float2( bounce.a, reflection.a ) * scale * 2 - 1;
+	toLight1 = -float3( normalXy, sqrt( saturate( 1 - dot( normalXy, normalXy ) ) ) );
+	reflectionTint = reflection.rgb * scale;
+	return lit > 0.02;
+}
+
+#include "halo/halo1_maps.slangh"
+
+#include "halo/color.slangh"
+#include "halo/ambient_occlusion.slangh"
+
+#include "halo/fog.slangh"
+
+// Objects shadowing themselves and each other, which Halo didn't do: the main light, where it comes
+// from the sun's side, is blocked by the sun's shadow map (which only objects cast into; the level's
+// shadows are in the light Halo works out from the lightmap already). Renderers can turn it off with
+// the HaloSunShadows attribute (first person models drawn away from the world, say).
+float g_flHaloSunShadows < Attribute( "HaloSunShadows" ); Default( 1.0 ); >;
+
+#include "halo/sun_shadow.slangh"
+
+float HaloObjectSunShadow( float3 positionWs, float3 normalWs, float3 toLight0, float4 positionSs )
+{
+	if ( g_flHaloSunShadows < 0.5 || !g_DirectionalLightEnabled )
+		return 1;
+
+	float sunward = smoothstep( 0.25, 0.75, dot( toLight0, -normalize( g_DirectionalLightDirection.xyz ) ) );
+	if ( sunward <= 0 )
+		return 1;
+
+	int cascade;
+	return lerp( 1, SunCascadeVisibility( positionWs, normalWs, cascade ), sunward );
+}
+
+// One of Halo's point lights on an object, as its model vertex shaders lit a vertex: the
+// light's color times 1 - d^2/r^2, the spot cone's linear falloff from the cutoff angle in to
+// the falloff angle, and N.L. Diffuse only, and no gel.
+float3 HaloPointLight( BinnedLight data, float3 positionWs, float3 normalWs )
+{
+	float3 ray = data.GetPosition() - positionWs;
+	float distanceSquared = dot( ray, ray );
+	float3 toLight = ray * rsqrt( max( distanceSquared, 1e-8 ) );
+	float attenuation = saturate( 1 - distanceSquared / ( data.Radius * data.Radius ) );
+	float cone = data.IsSpotLight()
+		? saturate( ( dot( toLight, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z )
+		: 1;
+	return data.Color * attenuation * cone * saturate( dot( normalWs, toLight ) );
+}
+
+// Halo's point lights on an object, in its gamma space units: the two brightest at the
+// object's center (each light's brightness times its 1 - d^2/r^2 there, the dimmer of the two
+// giving way to a brighter one), each lighting the pixel as HaloPointLight.
+float3 HaloPointLights( float3 centerWs, float3 positionWs, float3 normalWs, float4 positionSs )
+{
+	ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
+
+	uint count = 0;
+	uint first = 0;
+	uint second = 0;
+	float firstIntensity = 0;
+	float secondIntensity = 0;
+
+	[loop]
+	for ( uint n = 0; n < range.Count; n++ )
+	{
+		uint index = Cluster::LoadItem( range, n );
+		BinnedLight data = DynamicLightConstantByIndex( index );
+		if ( data.Type == LightType::LightTypeDirectional || data.Radius <= 0 )
+			continue;
+
+		float3 ray = data.GetPosition() - centerWs;
+		float intensity = dot( data.Color, float3( 0.299, 0.587, 0.114 ) ) * ( 1 - dot( ray, ray ) / ( data.Radius * data.Radius ) );
+
+		if ( count == 0 )
+		{
+			first = index;
+			firstIntensity = intensity;
+			count = 1;
+		}
+		else if ( count == 1 )
+		{
+			second = index;
+			secondIntensity = intensity;
+			count = 2;
+		}
+		else if ( firstIntensity <= secondIntensity )
+		{
+			if ( firstIntensity < intensity )
+			{
+				first = index;
+				firstIntensity = intensity;
+			}
+		}
+		else if ( secondIntensity < intensity )
+		{
+			second = index;
+			secondIntensity = intensity;
+		}
+	}
+
+	float3 sum = 0;
+	if ( count > 0 )
+		sum += HaloPointLight( DynamicLightConstantByIndex( first ), positionWs, normalWs );
+	if ( count > 1 )
+		sum += HaloPointLight( DynamicLightConstantByIndex( second ), positionWs, normalWs );
+	return sum;
+}
+
+#if HALO1_MODEL_SKIN
+// The cube map seen by a surface of some roughness: the sharp mip at 0, the blurred mips above it, blended between levels; nothing without one.
+float3 SampleSkinReflection( float3 dir, float roughness )
+{
+	if ( g_flSkinReflectionCube >= 0 )
+		return Bindless::GetTextureCube( (int)round( g_flSkinReflectionCube ) ).SampleLevel( g_sCubeTrilinear, dir, saturate( roughness ) * g_flSkinReflectionLevels ).rgb;
+	return 0;
+}
+
+// GGX highlight of one light: D, the height correlated Smith visibility and Schlick's fresnel,
+// times n.l.
+float3 SkinSpecular( float3 n, float3 v, float3 l, float roughness, float3 f0 )
+{
+	float nl = saturate( dot( n, l ) );
+	if ( nl <= 0 )
+		return 0;
+
+	float3 h = normalize( v + l );
+	float nv = max( dot( n, v ), 1e-4 );
+	float nh = saturate( dot( n, h ) );
+	float a = max( roughness * roughness, 0.002 );
+	float a2 = a * a;
+	float d = a2 / ( 3.14159265 * pow( nh * nh * ( a2 - 1 ) + 1, 2 ) );
+	float vis = 0.5 / ( nl * sqrt( nv * nv * ( 1 - a2 ) + a2 ) + nv * sqrt( nl * nl * ( 1 - a2 ) + a2 ) );
+	float3 f = f0 + ( 1 - f0 ) * pow( 1 - saturate( dot( v, h ) ), 5 );
+	return d * vis * f * nl;
+}
+
+// The split sum's environment BRDF, fitted (Karis, "Physically Based Shading on Mobile").
+float3 SkinEnvironmentBrdf( float3 f0, float roughness, float nv )
+{
+	const float4 c0 = float4( -1, -0.0275, -0.572, 0.022 );
+	const float4 c1 = float4( 1, 0.0425, 1.04, -0.04 );
+	float4 r = roughness * c0 + c1;
+	float a004 = min( r.x * r.x, exp2( -9.28 * nv ) ) * r.x + r.y;
+	float2 ab = float2( -1.04, 1.04 ) * a004 + r.zw;
+	return f0 * ab.x + ab.y;
+}
+#endif
+
+// ShadingModelStandard::Shade, except that the reflection and self-illumination are added to
+// the lit diffuse color in gamma space. Halo added them in its (gamma space) frame buffer, and
+// added in linear space they come out several times weaker next to the lit color: the
+// Warthog lost its sheen, and a Covenant turret's red base won over its purple reflection.
+// Laid out like the custom lighting in core's line.shader.
+//
+// An object with Halo lighting (haloLit) is lit by haloLightGamma alone, in Halo's gamma space
+// units, its point lights included (see HaloPointLights). Other objects get the full engine
+// lighting.
+// The reflection (reflectedGamma) follows the object's light like the lit diffuse color, so on another game's map it's scaled back up with it (HaloObjectLightScale); the self-illumination (addedGamma) isn't.
+// Halo's colors are display values; the frame buffer is encoded with the sRGB curve, so they go
+// to linear and back with that curve (halo/color.slangh). A plain 2.2 power is close for mid tones but crushes the
+// darks: Halo 0.05 came out at 4/255 instead of 13, and objects in shade (b30's forest trunks)
+// were near black next to ground drawn with the sRGB curve.
+float4 ShadeHalo(Material m, float3 colorGamma, float3 reflectedGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0, float ao = 1.0 )
+{
+	LightingTerms_t lightingTerms = InitLightingTerms();
+	CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
+
+	lightingTerms.vDiffuse = float3( 0.0, 0.0, 0.0 );
+	lightingTerms.vSpecular = float3( 0.0, 0.0, 0.0 );
+	lightingTerms.vTransmissive = float3( 0.0, 0.0, 0.0 );
+
+	if ( !haloLit )
+	{
+		ComputeDirectLighting( lightingTerms, combinerInput );
+		CalculateIndirectLighting( lightingTerms, combinerInput );
+	}
+
+	float3 vDiffuseAO = CalculateDiffuseAmbientOcclusion( combinerInput, lightingTerms );
+	lightingTerms.vIndirectDiffuse.rgb *= vDiffuseAO.rgb;
+	lightingTerms.vDiffuse.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vDiffuseAO.rgb, combinerInput.flAmbientOcclusionDirectDiffuse );
+
+	float3 vSpecularAO = CalculateSpecularAmbientOcclusion( combinerInput, lightingTerms );
+	lightingTerms.vIndirectSpecular.rgb *= vSpecularAO.rgb;
+	lightingTerms.vSpecular.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vSpecularAO.rgb, combinerInput.flAmbientOcclusionDirectSpecular );
+
+	float3 vDiffuse = ( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) * combinerInput.vDiffuseColor.rgb;
+	float3 vSpecular = lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb;
+	if ( haloLit )
+	{
+		lightingTerms.flDynamicAmbientOcclusion = ao;
+		vDiffuse = GammaToLinear( colorGamma * haloLightGamma + reflectedGamma ) * g_flHaloObjectLightScale;
+		vSpecular = specularLinear;
+	}
+	else
+	{
+		addedGamma += reflectedGamma * saturate( LinearToGamma( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) );
+	}
+
+	// Lit diffuse to gamma space and back with the same curve, so it's unchanged where nothing is added.
+	float3 vDiffuseGamma = LinearToGamma( vDiffuse );
+	vDiffuse = GammaToLinear( vDiffuseGamma + addedGamma );
+
+	float4 color = float4( vDiffuse + vSpecular, m.Opacity );
+
+	if ( DepthNormals::WantsDepthNormals() )
+		return DepthNormals::Output( m.Normal, m.Roughness, color.a );
+
+	if ( ToolsVis::WantsToolsVis() )
+		return ShadingModelStandard::DoToolsVis( color, m, lightingTerms );
+
+	// Halo's atmospheric fog blends in gamma space (as in halo1_environment.shader); outside Halo maps, apply s&box's scene fog.
+	if ( haloLit )
+		color.rgb = GammaToLinear( lerp( LinearToGamma( color.rgb ), HaloFogColor(), Halo1FogAmount( m.WorldPosition ) ) );
+	else if ( g_bFogEnabled )
+		color.rgb = Fog::Apply( m.WorldPosition, m.ScreenPosition.xy, color.rgb );
+	return color;
+}
+
+#if HALO1_MODEL_CAMOUFLAGED
+#include "halo/halo1_camouflage.slangh"
+#endif
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
+{
 	#if HALO1_MODEL_CAMOUFLAGED
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 	#endif
@@ -199,825 +663,338 @@ PS
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
 	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
-	RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
 
-	#if HALO1_MODEL_CAMOUFLAGED
-		// Halo copied the frame before drawing camouflaged units, then blended their camouflage
-		// pass, a lookup into that copy bent by a cube map of perturbation vectors, over the model
-		// by the camouflage. s&box copies the frame buffer after opaque things draw, so the
-		// camouflaged variant is translucent (see COMMON), writing its color as is: drawn after
-		// the copy, it finds the level behind the unit there, not the unit.
+	float phase = i.vTextureCoords.z;
 
-		// Translucent shaders write no depth by default, which let the model's own farther parts
-		// draw over its nearer ones as dark cracks.
-		RenderState( DepthEnable, true );
-		RenderState( DepthFunc, GREATER_EQUAL );
-		RenderState( DepthWriteEnable, true );
+	// Texture animation: rotate about the center, then scroll.
+	float2 uv = i.vTextureCoords.xy;
+	float angle = radians( HaloAnimate( g_vRotationAnimation, 0 ) * AnimationAmount( g_vAnimationSources.z ) );
+	if ( angle != 0 )
+	{
+		float2 d = uv - g_vRotationCenter;
+		uv = g_vRotationCenter + float2( d.x * cos( angle ) - d.y * sin( angle ), d.x * sin( angle ) + d.y * cos( angle ) );
+	}
+	uv += float2( HaloAnimate( g_vUAnimation, 0 ) * AnimationAmount( g_vAnimationSources.x ), HaloAnimate( g_vVAnimation, 0 ) * AnimationAmount( g_vAnimationSources.y ) );
+	uv *= g_vMapScale;
 
-		Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
-
-		// Halo's camouflage settings from the globals (see ActiveCamouflageMaterial.SetGlobals):
-		// the distortion cube map's bindless index, refraction amount (320x240 pixels), distance
-		// falloff (s&box units) and tint, normal and hyper stealth.
-		#define g_flDistortionCube H1Param( 2, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
-		#define g_vCamoRefraction H1Param( 3, float4( 11.0, 9.0, 0.0, 0.0 ) ).xy
-		#define g_vCamoDistanceFalloff H1Param( 4, float4( 2270.0, 929.0, 0.0, 0.0 ) ).xy
-		#define g_vCamoTint H1Param( 5, float4( 0.84, 0.84, 0.91, 0.0 ) ).xyz
-		#define g_vCamoHyperStealthTint H1Param( 6, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
-
-		float g_flHaloCamo < Attribute( "HaloCamo" ); Default( 0.0 ); >;
-		float g_flHaloCamoHyperStealth < Attribute( "HaloCamoHyperStealth" ); Default( 0.0 ); >;
-
-		// Debugging aid, set on the renderer: 1 draws only the shaded model, 2 only the bent level.
-		float g_flHaloCamoDebug < Attribute( "HaloCamoDebug" ); Default( 0.0 ); >;
+	float4 base = Tex2DS( g_tBaseMap, g_sWrap, uv );
+	#if S_ALPHA_TEST
+	if ( g_flAlphaTested > 0.5 )
+		clip( base.a - 0.5 );
 	#endif
 
-	SamplerState g_sWrap < Filter( Anisotropic ); AddressU( WRAP ); AddressV( WRAP ); >;
-	SamplerState g_sClamp < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-	SamplerState g_sCubeTrilinear < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-	SamplerState g_sVolumeClamp < Filter( Trilinear ); AddressU( CLAMP ); AddressV( CLAMP ); AddressW( CLAMP ); >;
+	// Depth passes (prepasses, shadows) decide coverage only, so the lit shader runs once per pixel, in forward.
+	#if S_MODE_DEPTH
+	return float4( 0, 0, 0, 1 );
+	#else
 
-	#define g_tBaseMap H1Texture( 7, float4( 1.0, 1.0, 1.0, 1.0 ) )
-	#define g_tDetailMap H1Texture( 8, float4( 0.5, 0.5, 0.5, 1.0 ) )
-	#define g_tMultipurposeMap H1Texture( 9, float4( 1.0, 1.0, 1.0, 1.0 ) )
-	#define g_tObjectTable H1Texture( 11, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	float4 multipurpose = Tex2DS( g_tMultipurposeMap, g_sWrap, uv );
+	float reflectionMask = dot( multipurpose, g_vReflectionMaskChannel );
+	float selfIlluminationMask = dot( multipurpose, g_vSelfIlluminationMaskChannel );
+	float changeColorMask = dot( multipurpose, g_vChangeColorMaskChannel );
+	float auxiliaryMask = dot( multipurpose, g_vAuxiliaryMaskChannel );
 
-	#if HALO1_MODEL_SKIN
-		#define g_tSkinNormal H1Texture( 12, float4( 0.5, 0.5, 1.0, 1.0 ) )
-		#define g_tSkinMetallic H1Texture( 13, float4( 0.0, 0.0, 0.0, 1.0 ) )
-		#define g_tSkinRoughness H1Texture( 14, float4( 0.5, 0.5, 0.5, 1.0 ) )
-		#define g_tSkinEmissive H1Texture( 15, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	// The object's row in the table, if it has one (see the top of the file).
+	// Once a map has been built every object is lit Halo's way, by its own row's light, the
+	// lighting on its renderer or the map's; only without a table (no map built) and with no
+	// lighting on the renderer does the scene's lighting take over.
+	int objectIndex = 0;
+	bool objectLight = g_vHaloObjectAmbient.w > 0.5;
+	bool haloLit = g_flObjectCount > 0.5 || objectLight;
+	// Lighting on the renderer wins over the tint. The row is only looked up when the renderer
+	// has no lighting, or w = 2 says its tint is a row (a placed object that moved, lit by
+	// MovingObjectLights but keeping its row's change colors): a game's tint that ever decoded
+	// to some row (a skinned draw's tint hasn't been checked in game) would swap in another
+	// object's change colors.
+	bool foundObject = false;
+	if ( haloLit && ( !objectLight || g_vHaloObjectAmbient.w > 1.5 ) )
+		foundObject = FindObject( i.vVertexColor.rgb, objectIndex );
 
-		// The cube map blurred for roughness 1/n to 1 in mips 1 to n, mip 0 sharp (SkinReflection), by bindless index.
-		#define g_flSkinReflectionLevels H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).x
-		#define g_flSkinReflectionCube H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).y
-
-		// The cube map's average color (display values), what it's divided by to shape Halo's light
-		// in reflections, and how much it shapes them (0 not at all, 1 fully).
-		#define g_vSkinCubeMean H1Param( 18, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
-		#define g_flSkinCubeDetail H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).z
-
-		// Reflection and highlight brightness, how broad Halo's main and bounce lights are (as a
-		// roughness their highlights never go below), and the emissive map's brightness.
-		#define g_flSkinReflectionScale H1Param( 17, float4( 5.0, -1.0, 0.5, 1.0 ) ).w
-		#define g_flSkinHighlight H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).x
-		#define g_flSkinLightSize H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).y
-
-		#define g_flSkinEmissiveScale H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).z
-
-		// The diffuse color's brightness against Halo's (linear light; WeaponSkins.AlbedoScale): the
-		// skins' physically based colors are lighter than Halo's textures, which had shading painted in.
-		#define g_flSkinAlbedoScale H1Param( 19, float4( 1.0, 0.4, 1.0, 1.0 ) ).w
-
-		// Debugging aid (see the end of MainPs), set on the renderer.
-		float g_flSkinDebug < Attribute( "HaloSkinDebug" ); Default( 0.0 ); >;
-
-		// 1 flips the normal map's y, for checking its convention.
-		#define g_flSkinNormalFlipY H1Param( 20, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
-	#endif
-
-	// Rows in g_tObjectTable (0 when no map has been built), and the light and reflection tint of
-	// objects whose row isn't found: the last built map's average.
-	#define g_flObjectCount H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).x
-	#define g_vFallbackAmbient H1Param( 22, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
-	#define g_vFallbackLight0 H1Param( 23, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-	#define g_vFallbackToLight0 H1Param( 24, float4( 0.0, 0.0, 1.0, 0.0 ) ).xyz
-	#define g_vFallbackLight1 H1Param( 25, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-	#define g_vFallbackToLight1 H1Param( 26, float4( 0.0, 0.0, -1.0, 0.0 ) ).xyz
-	#define g_vDefaultReflectionTint H1Param( 27, float4( 0.5, 0.5, 0.5, 0.0 ) ).xyz
-
-	// The last built map's light volume (ObjectLightVolume): the bindless indices of its four 3D
-	// textures (negative without one), premultiplied by whether a cell is lit (image 0's alpha).
-	// Size is (cells across, cells deep, slices); min and cell in s&box units.
-	#define g_flHaloLightVolume H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).y
-	#define g_vHaloLightVolume3D H1Param( 32, float4( -1.0, -1.0, -1.0, -1.0 ) )
-	#define g_vHaloLightVolumeMin H1Param( 33, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-	#define g_vHaloLightVolumeCell H1Param( 34, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
-	#define g_vHaloLightVolumeSize H1Param( 35, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
-
-	// Per-object values a game sets (see the top of the file). Change colors below 0 aren't set.
-	float3 g_vHaloChangeColorA < Attribute( "HaloChangeColorA" ); Default3( -1.0, -1.0, -1.0 ); >;
-	float3 g_vHaloChangeColorB < Attribute( "HaloChangeColorB" ); Default3( -1.0, -1.0, -1.0 ); >;
-	float3 g_vHaloChangeColorC < Attribute( "HaloChangeColorC" ); Default3( -1.0, -1.0, -1.0 ); >;
-	float3 g_vHaloChangeColorD < Attribute( "HaloChangeColorD" ); Default3( -1.0, -1.0, -1.0 ); >;
-	float g_flHaloFunctionA < Attribute( "HaloFunctionA" ); Default( -1.0 ); >;
-	float g_flHaloFunctionB < Attribute( "HaloFunctionB" ); Default( -1.0 ); >;
-	float g_flHaloFunctionC < Attribute( "HaloFunctionC" ); Default( -1.0 ); >;
-	float g_flHaloFunctionD < Attribute( "HaloFunctionD" ); Default( -1.0 ); >;
-	float4 g_vHaloObjectAmbient < Attribute( "HaloObjectAmbient" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-	float3 g_vHaloObjectLight0 < Attribute( "HaloObjectLight0" ); Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vHaloObjectToLight0 < Attribute( "HaloObjectToLight0" ); Default3( 0.0, 0.0, 1.0 ); >;
-	float3 g_vHaloObjectLight1 < Attribute( "HaloObjectLight1" ); Default3( 0.0, 0.0, 0.0 ); >;
-	float3 g_vHaloObjectToLight1 < Attribute( "HaloObjectToLight1" ); Default3( 0.0, 0.0, -1.0 ); >;
-	float3 g_vHaloObjectReflection < Attribute( "HaloObjectReflection" ); Default3( 0.5, 0.5, 0.5 ); >;
-	// How much brighter than Halo CE's range (1) the object's light is, multiplying its lit diffuse and reflection after the gamma: another game's map lights past 1 (Halo3CeObjectLights hands the lights over divided by it).
-	float g_flHaloObjectLightScale < Attribute( "HaloObjectLightScale" ); Default( 1.0 ); >;
-	float g_flHaloPointLightReflection < Attribute( "HaloPointLightReflection" ); Default( 0.0 ); >;
-	float4 g_vHaloModelReflectionTint < Attribute( "HaloModelReflectionTint" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-
-	// Set to 1 from a script to see which objects found their row: green found, blue lit by their
-	// renderer's lighting (HaloObjectAmbient), red neither (light volume or average).
-	// 2 compares the tint the shader receives with g_vDebugTintBytes (0-255 per channel): red if
-	// it arrives as is, green if as sRGB converted to linear, blue if as a 2.2 gamma conversion.
-	// These two stay material constants, outside the parameter texture, so a script can set them with material.Set.
-	float g_flDebugObjectLookup < Default( 0.0 ); >;
-	float3 g_vDebugTintBytes < Default3( 0.0, 0.0, 0.0 ); >;
-
-	#define g_vMapScale H1Param( 36, float4( 1.0, 1.0, 0.0, 0.0 ) ).xy
-	#define g_vDetailScale H1Param( 37, float4( 1.0, 1.0, 0.0, 0.0 ) ).xy
-	#define g_flDetailFunction H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).z
-	#define g_flAlphaTested H1Param( 21, float4( 0.0, 0.0, 0.0, 1.0 ) ).w
-
-	// Which multipurpose map channel holds each mask, as a one-hot RGBA selector.
-	#define g_vReflectionMaskChannel H1Param( 38, float4( 0.0, 0.0, 1.0, 0.0 ) )
-	#define g_vSelfIlluminationMaskChannel H1Param( 39, float4( 0.0, 1.0, 0.0, 0.0 ) )
-	#define g_vChangeColorMaskChannel H1Param( 40, float4( 0.0, 0.0, 0.0, 1.0 ) )
-	#define g_vAuxiliaryMaskChannel H1Param( 41, float4( 1.0, 0.0, 0.0, 0.0 ) )
-
-	// Detail mask: x = mask (0 none, 1 reflection, 2 self-illumination, 3 change color, 4 auxiliary),
-	// y = 1 to invert it, z = 1 to apply the detail map over the reflection too.
-	#define g_vDetailMask H1Param( 42, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-
-	// Change colors: x = which one tints the base map (0 none, 1-4 A-D). A is the renderer's tint.
-	#define g_flChangeColorSource H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).x
-	#define g_vChangeColorB H1Param( 44, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
-	#define g_vChangeColorC H1Param( 45, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
-	#define g_vChangeColorD H1Param( 46, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
-
-	// Self-illumination: the color animates between the bounds, times a change color (x: 0-4).
-	// Animation is (function, period in seconds, random phase 0/1, unused).
-	#define g_vSelfIlluminationLower H1Param( 47, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-	#define g_vSelfIlluminationUpper H1Param( 48, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-	#define g_vSelfIlluminationAnimation H1Param( 49, float4( 0.0, 1.0, 0.0, 0.0 ) )
-	#define g_flSelfIlluminationSource H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).y
-
-	// Texture animation, applied to every map: (function, period, phase, scale) each, function
-	// -1 for none. The rotation's scale is in degrees, about g_vRotationCenter. The sources are the
-	// object function (0 none, 1-4 A-D out) each of U, V and rotation is scaled by.
-	#define g_vUAnimation H1Param( 50, float4( -1.0, 1.0, 0.0, 1.0 ) )
-	#define g_vVAnimation H1Param( 51, float4( -1.0, 1.0, 0.0, 1.0 ) )
-	#define g_vRotationAnimation H1Param( 52, float4( -1.0, 1.0, 0.0, 360.0 ) )
-	#define g_vRotationCenter H1Param( 53, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
-	#define g_vAnimationSources H1Param( 54, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-
-	// Reflection tint head on and at glancing angles, their brightness (x head on, y glancing), and
-	// the distance (s&box units) it starts fading out at and is gone by (x, y; y 0 for never).
-	#define g_vPerpendicularReflection H1Param( 55, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-	#define g_vParallelReflection H1Param( 56, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
-	#define g_vReflectionBrightness H1Param( 57, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
-	#define g_vReflectionFade H1Param( 58, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
-	#define g_flHasReflection H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).z
-	#define g_flReflectionCube H1Param( 43, float4( 0.0, 0.0, 0.0, -1.0 ) ).w
-
-	// How much of the main light reaches faces turned away from it (the shader's translucency).
-	#define g_flTranslucency H1Param( 59, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
-
-	// Two-sided shaders flagged "disable two-sided culling": the distance (s&box units) within which
-	// back faces are flipped (see MainPs), or 0 for always.
-	#define g_flTwoSidedNearDistance H1Param( 59, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
-
-	float HaloHash( float x )
+	if ( g_flDebugObjectLookup > 1.5 )
 	{
-		return frac( sin( x * 12.9898 ) * 43758.5453 );
+		float3 raw = round( saturate( i.vVertexColor.rgb ) * 255.0 );
+		float3 srgb = round( saturate( LinearToSrgb( i.vVertexColor.rgb ) ) * 255.0 );
+		float3 gamma = round( saturate( pow( max( i.vVertexColor.rgb, 0.0 ), 1.0 / 2.2 ) ) * 255.0 );
+		return float4( all( raw == g_vDebugTintBytes ) ? 1 : 0, all( srgb == g_vDebugTintBytes ) ? 1 : 0, all( gamma == g_vDebugTintBytes ) ? 1 : 0, 1 );
 	}
+	if ( g_flDebugObjectLookup > 0.5 )
+		return float4( foundObject ? float3( 0, 1, 0 ) : objectLight ? float3( 0, 0, 1 ) : float3( 1, 0, 0 ), 1 );
 
-	// Smoothly interpolated random values, one per whole t.
-	float HaloNoise( float t )
+	float3 changeColorA = float3( 1, 1, 1 );
+	float3 changeColorB = g_vChangeColorB;
+	float3 changeColorC = g_vChangeColorC;
+	float3 changeColorD = g_vChangeColorD;
+	float3 ambient = g_vFallbackAmbient;
+	float3 light0 = g_vFallbackLight0;
+	float3 toLight0 = g_vFallbackToLight0;
+	float3 light1 = g_vFallbackLight1;
+	float3 toLight1 = g_vFallbackToLight1;
+	float3 reflectionTint = g_vDefaultReflectionTint;
+	if ( foundObject && !objectLight )
 	{
-		float i = floor( t );
-		float f = frac( t );
-		return lerp( HaloHash( i ), HaloHash( i + 1 ), f * f * ( 3 - 2 * f ) );
+		ambient = ObjectTexel( objectIndex, 0 ).rgb;
+		light0 = ObjectTexel( objectIndex, 1 ).rgb;
+		toLight0 = ObjectTexel( objectIndex, 2 ).xyz;
+		reflectionTint = ObjectTexel( objectIndex, 3 ).rgb;
+		light1 = ObjectTexel( objectIndex, 4 ).rgb;
+		toLight1 = ObjectTexel( objectIndex, 5 ).xyz;
 	}
-
-	// Halo's periodic functions, 0 to 1, of t in periods.
-	float HaloFunction( float function, float t )
+	if ( foundObject )
 	{
-		if ( function < 0.5 ) return 1;									// one
-		if ( function < 1.5 ) return 0;									// zero
-		if ( function < 3.5 ) return 0.5 + 0.5 * cos( t * 6.2831853 );		// cosine
-		if ( function < 5.5 ) return 1 - abs( frac( t ) * 2 - 1 );			// diagonal wave
-		if ( function < 7.5 ) return frac( t );							// slide
-		if ( function < 8.5 ) return HaloNoise( t * 4 );					// noise
-		if ( function < 9.5 ) return HaloHash( floor( t * 30 ) );				// jitter
-		if ( function < 10.5 ) return HaloNoise( t );						// wander
-		return pow( saturate( 1 - frac( t ) * 8 ), 2 );					// spark: a quick flash each period
+		changeColorA = ObjectTexel( objectIndex, 6 ).rgb;
+		changeColorB = ObjectTexel( objectIndex, 7 ).rgb;
+		changeColorC = ObjectTexel( objectIndex, 8 ).rgb;
+		changeColorD = ObjectTexel( objectIndex, 9 ).rgb;
 	}
-
-	float HaloAnimate( float4 animation, float phase )
+	if ( objectLight )
 	{
-		if ( animation.x < 0 ) return 0;
-		return HaloFunction( animation.x, g_flTime / animation.y + animation.z + phase ) * animation.w;
+		ambient = g_vHaloObjectAmbient.rgb;
+		light0 = g_vHaloObjectLight0;
+		toLight0 = g_vHaloObjectToLight0;
+		light1 = g_vHaloObjectLight1;
+		toLight1 = g_vHaloObjectToLight1;
+		reflectionTint = g_vHaloObjectReflection;
 	}
-
-	// How much of an animation plays: all of it, or as much as the object function it follows,
-	// which a game sets (nothing until it does).
-	float AnimationAmount( float source )
+	else if ( !foundObject && haloLit && g_flHaloLightVolume > 0.5 )
 	{
-		if ( source < 0.5 ) return 1;
-		float value = source < 1.5 ? g_flHaloFunctionA : source < 2.5 ? g_flHaloFunctionB : source < 3.5 ? g_flHaloFunctionC : g_flHaloFunctionD;
-		return saturate( value );
-	}
-
-	float3 ChangeColor( float source, float3 a, float3 b, float3 c, float3 d )
-	{
-		if ( source < 0.5 ) return float3( 1, 1, 1 );
-		if ( source < 1.5 ) return a;
-		if ( source < 2.5 ) return b;
-		if ( source < 3.5 ) return c;
-		return d;
-	}
-
-	// An object's row in the table: 0 ambient, 1 main light color, 2 direction toward it, 3 reflection tint, 4 bounce light color, 5 direction toward it, 6-9 change colors A-D (texel 9's alpha is the row's own index).
-	// The renderer tint holds the object's index, 8 bits per channel, and arrives as is (checked with debug mode 2).
-	#define HALO_OBJECT_TEXELS 10
-	#define HALO_OBJECT_FIRST 0
-	#define HALO_OBJECT_CHECK_TEXEL 9
-	#include "halo/object_table.slangh"
-
-	float3 LinearToSrgb( float3 c )
-	{
-		return lerp( 1.055 * pow( max( c, 0.0 ), 1.0 / 2.4 ) - 0.055, c * 12.92, step( c, 0.0031308 ) );
-	}
-
-	// Halo's lighting for a moving object centered at a point, from the light volume: trilinear
-	// between the lit cells around it. False where none of them is lit.
-	bool SampleLightVolume( float3 positionWs, out float3 ambient, out float3 light0, out float3 toLight0, out float3 light1, out float3 toLight1, out float3 reflectionTint )
-	{
-		float4 main = 0, direction = 0, bounce = 0, reflection = 0;
-		if ( g_vHaloLightVolume3D.x >= 0 )
+		float3 a, l0, t0, l1, t1, r;
+		if ( SampleLightVolume( i.vHaloLightProbeWs, a, l0, t0, l1, t1, r ) )
 		{
-			// Hardware trilinear clamp matches cell centers at (x + 0.5, y + 0.5, z + 0.5) and half-texel edges.
-			float3 uvw = ( positionWs - g_vHaloLightVolumeMin ) / ( g_vHaloLightVolumeCell * g_vHaloLightVolumeSize );
-			main = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.x ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
-			direction = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.y ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
-			bounce = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.z ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
-			reflection = Bindless::GetTexture3D( (int)round( g_vHaloLightVolume3D.w ) ).SampleLevel( g_sVolumeClamp, uvw, 0 );
+			ambient = a;
+			light0 = l0;
+			toLight0 = t0;
+			light1 = l1;
+			toLight1 = t1;
+			reflectionTint = r;
 		}
-
-		// Everything is premultiplied by how lit the cells are, so dividing by it leaves the
-		// average of the lit ones.
-		float lit = main.a;
-		float scale = 1 / max( lit, 1.0 / 255.0 );
-		light0 = main.rgb * scale;
-		ambient = light0 * 0.4 + 0.03;
-		toLight0 = normalize( direction.rgb * scale * 2 - 1 + float3( 0, 0, 1e-4 ) );
-		light1 = bounce.rgb * scale;
-		float2 normalXy = float2( bounce.a, reflection.a ) * scale * 2 - 1;
-		toLight1 = -float3( normalXy, sqrt( saturate( 1 - dot( normalXy, normalXy ) ) ) );
-		reflectionTint = reflection.rgb * scale;
-		return lit > 0.02;
 	}
 
-	#include "halo/halo1_maps.slangh"
-
-	#include "halo/color.slangh"
-	#include "halo/ambient_occlusion.slangh"
-
-	#include "halo/fog.slangh"
-
-	// Objects shadowing themselves and each other, which Halo didn't do: the main light, where it comes
-	// from the sun's side, is blocked by the sun's shadow map (which only objects cast into; the level's
-	// shadows are in the light Halo works out from the lightmap already). Renderers can turn it off with
-	// the HaloSunShadows attribute (first person models drawn away from the world, say).
-	float g_flHaloSunShadows < Attribute( "HaloSunShadows" ); Default( 1.0 ); >;
-
-	#include "halo/sun_shadow.slangh"
-
-	float HaloObjectSunShadow( float3 positionWs, float3 normalWs, float3 toLight0, float4 positionSs )
+	// Without a row, a tint other than white is the object's color: it replaces all four change
+	// colors, so it reaches whichever one a shader uses (an elite's armor is A, the Chief's C).
+	// The tint may instead be a row index that didn't decode while the table is in use and the
+	// renderer has no lighting of its own, so then it's ignored.
+	float3 tint = i.vVertexColor.rgb;
+	if ( !foundObject && ( !haloLit || objectLight ) && any( abs( tint - 1 ) > 0.002 ) )
 	{
-		if ( g_flHaloSunShadows < 0.5 || !g_DirectionalLightEnabled )
-			return 1;
-
-		float sunward = smoothstep( 0.25, 0.75, dot( toLight0, -normalize( g_DirectionalLightDirection.xyz ) ) );
-		if ( sunward <= 0 )
-			return 1;
-
-		int cascade;
-		return lerp( 1, SunCascadeVisibility( positionWs, normalWs, cascade ), sunward );
+		changeColorA = tint;
+		changeColorB = tint;
+		changeColorC = tint;
+		changeColorD = tint;
 	}
 
-	// One of Halo's point lights on an object, as its model vertex shaders lit a vertex: the
-	// light's color times 1 - d^2/r^2, the spot cone's linear falloff from the cutoff angle in to
-	// the falloff angle, and N.L. Diffuse only, and no gel.
-	float3 HaloPointLight( BinnedLight data, float3 positionWs, float3 normalWs )
+	// A game's own change colors for this object, over the tint.
+	if ( g_vHaloChangeColorA.x >= 0 ) changeColorA = g_vHaloChangeColorA;
+	if ( g_vHaloChangeColorB.x >= 0 ) changeColorB = g_vHaloChangeColorB;
+	if ( g_vHaloChangeColorC.x >= 0 ) changeColorC = g_vHaloChangeColorC;
+	if ( g_vHaloChangeColorD.x >= 0 ) changeColorD = g_vHaloChangeColorD;
+
+	// Change color multiplies the base map where its mask is set.
+	float3 color = lerp( base.rgb, base.rgb * ChangeColor( g_flChangeColorSource, changeColorA, changeColorB, changeColorC, changeColorD ), changeColorMask );
+
+	// Detail map, limited to one of the masks.
+	float detailMask = 1;
+	if ( g_vDetailMask.x > 0.5 )
 	{
-		float3 ray = data.GetPosition() - positionWs;
-		float distanceSquared = dot( ray, ray );
-		float3 toLight = ray * rsqrt( max( distanceSquared, 1e-8 ) );
-		float attenuation = saturate( 1 - distanceSquared / ( data.Radius * data.Radius ) );
-		float cone = data.IsSpotLight()
-			? saturate( ( dot( toLight, -data.GetDirection() ) - data.SpotLightInnerOuterConeCosines.y ) * data.SpotLightInnerOuterConeCosines.z )
-			: 1;
-		return data.Color * attenuation * cone * saturate( dot( normalWs, toLight ) );
-	}
-
-	// Halo's point lights on an object, in its gamma space units: the two brightest at the
-	// object's center (each light's brightness times its 1 - d^2/r^2 there, the dimmer of the two
-	// giving way to a brighter one), each lighting the pixel as HaloPointLight.
-	float3 HaloPointLights( float3 centerWs, float3 positionWs, float3 normalWs, float4 positionSs )
-	{
-		ClusterRange range = Cluster::Query( ClusterItemType_Light, positionSs );
-
-		uint count = 0;
-		uint first = 0;
-		uint second = 0;
-		float firstIntensity = 0;
-		float secondIntensity = 0;
-
-		[loop]
-		for ( uint n = 0; n < range.Count; n++ )
-		{
-			uint index = Cluster::LoadItem( range, n );
-			BinnedLight data = DynamicLightConstantByIndex( index );
-			if ( data.Type == LightType::LightTypeDirectional || data.Radius <= 0 )
-				continue;
-
-			float3 ray = data.GetPosition() - centerWs;
-			float intensity = dot( data.Color, float3( 0.299, 0.587, 0.114 ) ) * ( 1 - dot( ray, ray ) / ( data.Radius * data.Radius ) );
-
-			if ( count == 0 )
-			{
-				first = index;
-				firstIntensity = intensity;
-				count = 1;
-			}
-			else if ( count == 1 )
-			{
-				second = index;
-				secondIntensity = intensity;
-				count = 2;
-			}
-			else if ( firstIntensity <= secondIntensity )
-			{
-				if ( firstIntensity < intensity )
-				{
-					first = index;
-					firstIntensity = intensity;
-				}
-			}
-			else if ( secondIntensity < intensity )
-			{
-				second = index;
-				secondIntensity = intensity;
-			}
-		}
-
-		float3 sum = 0;
-		if ( count > 0 )
-			sum += HaloPointLight( DynamicLightConstantByIndex( first ), positionWs, normalWs );
-		if ( count > 1 )
-			sum += HaloPointLight( DynamicLightConstantByIndex( second ), positionWs, normalWs );
-		return sum;
+		detailMask = g_vDetailMask.x < 1.5 ? reflectionMask
+			: g_vDetailMask.x < 2.5 ? selfIlluminationMask
+			: g_vDetailMask.x < 3.5 ? changeColorMask
+			: auxiliaryMask;
+		if ( g_vDetailMask.y > 0.5 )
+			detailMask = 1 - detailMask;
 	}
 
 	#if HALO1_MODEL_SKIN
-	// The cube map seen by a surface of some roughness: the sharp mip at 0, the blurred mips above it, blended between levels; nothing without one.
-	float3 SampleSkinReflection( float3 dir, float roughness )
-	{
-		if ( g_flSkinReflectionCube >= 0 )
-			return Bindless::GetTextureCube( (int)round( g_flSkinReflectionCube ) ).SampleLevel( g_sCubeTrilinear, dir, saturate( roughness ) * g_flSkinReflectionLevels ).rgb;
-		return 0;
-	}
-
-	// GGX highlight of one light: D, the height correlated Smith visibility and Schlick's fresnel,
-	// times n.l.
-	float3 SkinSpecular( float3 n, float3 v, float3 l, float roughness, float3 f0 )
-	{
-		float nl = saturate( dot( n, l ) );
-		if ( nl <= 0 )
-			return 0;
-
-		float3 h = normalize( v + l );
-		float nv = max( dot( n, v ), 1e-4 );
-		float nh = saturate( dot( n, h ) );
-		float a = max( roughness * roughness, 0.002 );
-		float a2 = a * a;
-		float d = a2 / ( 3.14159265 * pow( nh * nh * ( a2 - 1 ) + 1, 2 ) );
-		float vis = 0.5 / ( nl * sqrt( nv * nv * ( 1 - a2 ) + a2 ) + nv * sqrt( nl * nl * ( 1 - a2 ) + a2 ) );
-		float3 f = f0 + ( 1 - f0 ) * pow( 1 - saturate( dot( v, h ) ), 5 );
-		return d * vis * f * nl;
-	}
-
-	// The split sum's environment BRDF, fitted (Karis, "Physically Based Shading on Mobile").
-	float3 SkinEnvironmentBrdf( float3 f0, float roughness, float nv )
-	{
-		const float4 c0 = float4( -1, -0.0275, -0.572, 0.022 );
-		const float4 c1 = float4( 1, 0.0425, 1.04, -0.04 );
-		float4 r = roughness * c0 + c1;
-		float a004 = min( r.x * r.x, exp2( -9.28 * nv ) ) * r.x + r.y;
-		float2 ab = float2( -1.04, 1.04 ) * a004 + r.zw;
-		return f0 * ab.x + ab.y;
-	}
+		float3 detail = 0.5;
+	#else
+		float3 detail = Tex2DS( g_tDetailMap, g_sWrap, uv * g_vDetailScale ).rgb;
+		color = lerp( color, ApplyDetail( color, detail, g_flDetailFunction ), detailMask );
 	#endif
 
-	// ShadingModelStandard::Shade, except that the reflection and self-illumination are added to
-	// the lit diffuse color in gamma space. Halo added them in its (gamma space) frame buffer, and
-	// added in linear space they come out several times weaker next to the lit color: the
-	// Warthog lost its sheen, and a Covenant turret's red base won over its purple reflection.
-	// Laid out like the custom lighting in core's line.shader.
-	//
-	// An object with Halo lighting (haloLit) is lit by haloLightGamma alone, in Halo's gamma space
-	// units, its point lights included (see HaloPointLights). Other objects get the full engine
-	// lighting.
-	// The reflection (reflectedGamma) follows the object's light like the lit diffuse color, so on another game's map it's scaled back up with it (HaloObjectLightScale); the self-illumination (addedGamma) isn't.
-	// Halo's colors are display values; the frame buffer is encoded with the sRGB curve, so they go
-	// to linear and back with that curve (halo/color.slangh). A plain 2.2 power is close for mid tones but crushes the
-	// darks: Halo 0.05 came out at 4/255 instead of 13, and objects in shade (b30's forest trunks)
-	// were near black next to ground drawn with the sRGB curve.
-	float4 ShadeHalo(Material m, float3 colorGamma, float3 reflectedGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0, float ao = 1.0 )
+	// Self-illumination is light added to the diffuse light, so it's multiplied by the color.
+	float illuminationPhase = g_vSelfIlluminationAnimation.z > 0.5 ? phase : 0;
+	float illuminationT = HaloFunction( g_vSelfIlluminationAnimation.x, g_flTime / g_vSelfIlluminationAnimation.y + illuminationPhase );
+	float3 selfIllumination = lerp( g_vSelfIlluminationLower, g_vSelfIlluminationUpper, illuminationT )
+		* ChangeColor( g_flSelfIlluminationSource, changeColorA, changeColorB, changeColorC, changeColorD );
+
+	// Added to the lit color in gamma space, below.
+	float3 added = saturate( color * selfIllumination * selfIlluminationMask );
+
+	#if HALO1_MODEL_SKIN
+		// A skin's emissive map (its lights and glowing paint), where it's brighter than Halo's
+		// self-illumination, so the two don't add up on the parts both light.
+		added = max( added, saturate( Tex2DS( g_tSkinEmissive, g_sWrap, uv ).rgb * g_flSkinEmissiveScale ) );
+	#endif
+
+	float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+	float3 normal = normalize( i.vNormalWs );
+
+	// Halo draws a two-sided shader twice, the second time culling the other way with the
+	// normal flipped, so the back of a face is lit, tinted and reflects as if it faced out.
+	// Shaders flagged "disable two-sided culling" only get that second pass while the object
+	// is within 8 world units of the camera; further away they're drawn once without culling,
+	// so the back of a face keeps the front's normal.
+	#if S_TWO_SIDED
+		if ( !i.face && ( g_flTwoSidedNearDistance <= 0 || i.vTextureCoords.w <= g_flTwoSidedNearDistance ) )
+			normal = -normal;
+	#endif
+
+	#if HALO1_MODEL_SKIN
+		// Two channels, z rebuilt. The model's binormal is the direction V grows in, which is
+		// where Unreal's normal maps point y.
+		float2 bentXy = Tex2DS( g_tSkinNormal, g_sWrap, uv ).rg * 2 - 1;
+		if ( g_flSkinNormalFlipY > 0.5 )
+			bentXy.y = -bentXy.y;
+		float3 bent = float3( bentXy, sqrt( saturate( 1 - dot( bentXy, bentXy ) ) ) );
+		normal = normalize( bent.x * normalize( i.vTangentUWs ) + bent.y * normalize( i.vTangentVWs ) + bent.z * normal );
+	#endif
+
+	float3 pointLight = 0;
+	if ( haloLit )
+		pointLight = HaloPointLights( i.vHaloLightProbeWs, positionWs, normal, i.vPositionSs );
+
+	// Beyond Halo, when a game asks for it (HaloPointLightReflection): Halo's reflection tint
+	// only follows the lightmap, so a visor stays dull in a headlight's beam at night. This lets
+	// the point lights reaching the surface brighten it as well, sat( 2 P ) sat( 1.5 lum( P ) ),
+	// never below what the lightmap gives.
+	if ( g_flHaloPointLightReflection > 0.5 )
+		reflectionTint = max( reflectionTint, saturate( pointLight * 2 ) * saturate( dot( pointLight, float3( 0.299, 0.587, 0.114 ) ) * 1.5 ) );
+
+	float ao = HaloAmbientOcclusion( i.vPositionSs );
+
+	// Reflection: the cube map seen in the surface, tinted and brightened differently head on
+	// and at glancing angles, and faded out with distance. It's scaled by the reflection tint of
+	// the ground the object stands on (see ObjectLight.DefaultReflectionTint). Like Halo's model
+	// vertex shaders, the tint and the brightness each go linearly with N.V (V toward the camera),
+	// saturated, from parallel at N.V = 0 to perpendicular head on.
+	float3 reflectionGamma = 0;
+	if ( !HALO1_MODEL_SKIN && g_flHasReflection > 0.5 )
 	{
-		LightingTerms_t lightingTerms = InitLightingTerms();
-		CombinerInput combinerInput = ShadingModelStandard::MaterialToCombinerInput( m );
+		float3 toCamera = g_vCameraPositionWs - positionWs;
+		float dist = length( toCamera );
+		toCamera /= max( dist, 0.001 );
 
-		lightingTerms.vDiffuse = float3( 0.0, 0.0, 0.0 );
-		lightingTerms.vSpecular = float3( 0.0, 0.0, 0.0 );
-		lightingTerms.vTransmissive = float3( 0.0, 0.0, 0.0 );
+		float facing = saturate( dot( normal, toCamera ) );
+		float3 tint = any( g_vHaloModelReflectionTint > 0 )
+			? g_vHaloModelReflectionTint.rgb * g_vHaloModelReflectionTint.a
+			: saturate( lerp( g_vParallelReflection, g_vPerpendicularReflection, facing ) )
+				* saturate( lerp( g_vReflectionBrightness.y, g_vReflectionBrightness.x, facing ) );
+		float fade = g_vReflectionFade.y > g_vReflectionFade.x ? 1 - saturate( ( dist - g_vReflectionFade.x ) / ( g_vReflectionFade.y - g_vReflectionFade.x ) ) : 1;
 
-		if ( !haloLit )
+		float3 reflection = SampleReflection( reflect( -toCamera, normal ) ) * tint * reflectionTint * reflectionMask * fade;
+
+		// Detail after reflection: the detail map darkens or brightens the reflection as well.
+		if ( g_vDetailMask.z > 0.5 )
+			reflection = lerp( reflection, ApplyDetail( reflection, detail, g_flDetailFunction ), detailMask );
+
+		reflectionGamma = saturate( reflection );
+		if ( ao < 0.9999 )
+			reflectionGamma = HaloScaleGammaByLinear( reflectionGamma, ao.xxx );
+	}
+
+	Material m = Material::From( i );
+	m.Albedo = SrgbGammaToLinear( color );
+	m.Normal = normal;
+	m.Roughness = 0.85;
+	m.Metalness = 0;
+	m.AmbientOcclusion = 1;
+	m.TintMask = 1;
+	m.Opacity = 1;
+	m.Emission = float3( 0, 0, 0 );
+	m.Transmission = 0;
+	m.WorldTangentU = i.vTangentUWs;
+	m.WorldTangentV = i.vTangentVWs;
+	m.TextureCoords = uv;
+
+	// What ShadingModelStandard::Shade( i, m ) fills in from the pixel input.
+	m.WorldPositionWithOffset = i.vPositionWithOffsetWs;
+	m.WorldPosition = positionWs;
+	m.ScreenPosition = i.vPositionSs;
+	float3 geometricNormal = i.vNormalWs.xyz;
+	#if S_TWO_SIDED
+		if ( !i.face && ( g_flTwoSidedNearDistance <= 0 || i.vTextureCoords.w <= g_flTwoSidedNearDistance ) )
+			geometricNormal = -geometricNormal;
+	#endif
+	m.GeometricNormal = geometricNormal;
+
+	// Halo's object lighting, as its model vertex shaders do it (per pixel here): ambient, the
+	// main light and the bounce light from below, each on the side facing it, and the point
+	// lights, clamped to 1. The shader's translucency lets the main light through to the side
+	// turned away from it: saturate( max( n.l, -n.l * translucency ) ).
+	light0 *= HaloObjectSunShadow( positionWs, normalize( i.vNormalWs.xyz ), toLight0, i.vPositionSs );
+	float facingLight0 = dot( normal, toLight0 );
+	facingLight0 = max( facingLight0, -facingLight0 * g_flTranslucency );
+	float3 bakedLight = saturate( ambient + light0 * saturate( facingLight0 ) + light1 * saturate( dot( normal, toLight1 ) ) );
+	if ( ao < 0.9999 )
+		bakedLight = HaloScaleGammaByLinear( bakedLight, HaloDiffuseAmbientOcclusion( ao, GammaToLinearSaturated( color ) ) );
+	float3 haloLight = saturate( bakedLight + pointLight );
+
+	#if HALO1_MODEL_SKIN
+		// Metal has no diffuse color, only highlights and reflections tinted by its own color;
+		// everything else reflects 4% head on.
+		float metal = saturate( Tex2DS( g_tSkinMetallic, g_sWrap, uv ).r );
+		float roughness = clamp( Tex2DS( g_tSkinRoughness, g_sWrap, uv ).r, 0.02, 1.0 );
+		float3 f0 = lerp( 0.04, GammaToLinear( color ), metal );
+		float3 diffuseColor = LinearToGamma( GammaToLinear( color ) * g_flSkinAlbedoScale ) * ( 1 - metal );
+		float3 toEye = normalize( g_vCameraPositionWs - positionWs );
+		float facingEye = max( dot( normal, toEye ), 1e-4 );
+		float3 reflected = reflect( -toEye, normal );
+
+		// Highlights of Halo's main and bounce lights. They're Halo's guess at where the light
+		// around the object comes from (worked out from the lightmap), not suns, so each is a
+		// broad light: its lobe widened as if the surface were at least that rough. On another game's map they're scaled back up as the diffuse is (HaloObjectLightScale).
+		float lightRoughness = sqrt( saturate( roughness * roughness + g_flSkinLightSize * g_flSkinLightSize ) );
+		float3 specular = ( SkinSpecular( normal, toEye, toLight0, lightRoughness, f0 ) * GammaToLinear( light0 )
+			+ SkinSpecular( normal, toEye, toLight1, lightRoughness, f0 ) * GammaToLinear( light1 ) ) * g_flSkinHighlight * g_flHaloObjectLightScale;
+
+		// What the surface reflects: the scene around it, where an environment probe covers it
+		// (the game puts a realtime one on the view model), so the walls, the sky and their light
+		// show in the metal. Otherwise Halo's light around the object, seen in the direction
+		// reflected: its ambient, and its main and bounce lights from the sides they're on, with
+		// the cube map only shaping it (its light and dark, divided by its average).
+		float3 environment;
+		ClusterRange probes = Cluster::Query( ClusterItemType_EnvMap, i.vPositionSs );
+		if ( probes.Count > 0 )
 		{
-			ComputeDirectLighting( lightingTerms, combinerInput );
-			CalculateIndirectLighting( lightingTerms, combinerInput );
-		}
-
-		float3 vDiffuseAO = CalculateDiffuseAmbientOcclusion( combinerInput, lightingTerms );
-		lightingTerms.vIndirectDiffuse.rgb *= vDiffuseAO.rgb;
-		lightingTerms.vDiffuse.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vDiffuseAO.rgb, combinerInput.flAmbientOcclusionDirectDiffuse );
-
-		float3 vSpecularAO = CalculateSpecularAmbientOcclusion( combinerInput, lightingTerms );
-		lightingTerms.vIndirectSpecular.rgb *= vSpecularAO.rgb;
-		lightingTerms.vSpecular.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), vSpecularAO.rgb, combinerInput.flAmbientOcclusionDirectSpecular );
-
-		float3 vDiffuse = ( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) * combinerInput.vDiffuseColor.rgb;
-		float3 vSpecular = lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb;
-		if ( haloLit )
-		{
-			lightingTerms.flDynamicAmbientOcclusion = ao;
-			vDiffuse = GammaToLinear( colorGamma * haloLightGamma + reflectedGamma ) * g_flHaloObjectLightScale;
-			vSpecular = specularLinear;
+			environment = EnvMap::From( positionWs, i.vPositionSs, normal, roughness * roughness );
 		}
 		else
 		{
-			addedGamma += reflectedGamma * saturate( LinearToGamma( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) );
+			float3 lightSeen = saturate( ambient + light0 * saturate( dot( reflected, toLight0 ) ) + light1 * saturate( dot( reflected, toLight1 ) ) + pointLight );
+			float3 cubeShape = lerp( 1, SampleSkinReflection( reflected, roughness ) / max( g_vSkinCubeMean, 0.05 ), g_flSkinCubeDetail );
+			environment = GammaToLinear( saturate( lightSeen * cubeShape ) ) * g_flHaloObjectLightScale;
 		}
+		specular += environment * g_flSkinReflectionScale * SkinEnvironmentBrdf( f0, roughness, facingEye );
+		specular *= ao;
 
-		// Lit diffuse to gamma space and back with the same curve, so it's unchanged where nothing is added.
-		float3 vDiffuseGamma = LinearToGamma( vDiffuse );
-		vDiffuse = GammaToLinear( vDiffuseGamma + addedGamma );
+		// The scene's own lighting, before any map is built.
+		m.Albedo = SrgbGammaToLinear( color );
+		m.Metalness = metal;
+		m.Roughness = roughness;
 
-		float4 color = float4( vDiffuse + vSpecular, m.Opacity );
+		float4 result = ShadeHalo( m, diffuseColor, reflectionGamma, added, haloLight, haloLit, specular, ao );
 
-		if ( DepthNormals::WantsDepthNormals() )
-			return DepthNormals::Output( m.Normal, m.Roughness, color.a );
-
-		if ( ToolsVis::WantsToolsVis() )
-			return ShadingModelStandard::DoToolsVis( color, m, lightingTerms );
-
-		// Halo's atmospheric fog blends in gamma space (as in halo1_environment.shader); outside Halo maps, apply s&box's scene fog.
-		if ( haloLit )
-			color.rgb = GammaToLinear( lerp( LinearToGamma( color.rgb ), HaloFogColor(), Halo1FogAmount( m.WorldPosition ) ) );
-		else if ( g_bFogEnabled )
-			color.rgb = Fog::Apply( m.WorldPosition, m.ScreenPosition.xy, color.rgb );
-		return color;
-	}
-
-	#if HALO1_MODEL_CAMOUFLAGED
-	#include "halo/halo1_camouflage.slangh"
+		// Debugging aid, set on the renderer: 1 the diffuse part alone, 2 highlights and
+		// reflections alone, 3 the environment reflected, 4 metal, 5 roughness.
+		int skinDebug = (int)round( g_flSkinDebug );
+		if ( skinDebug == 1 ) result.rgb = GammaToLinear( diffuseColor * haloLight );
+		else if ( skinDebug == 2 ) result.rgb = specular;
+		else if ( skinDebug == 3 ) result.rgb = environment;
+		else if ( skinDebug == 4 ) result.rgb = metal;
+		else if ( skinDebug == 5 ) result.rgb = roughness;
+	#else
+		float4 result = ShadeHalo( m, color, reflectionGamma, added, haloLight, haloLit, 0, ao );
 	#endif
 
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float phase = i.vTextureCoords.z;
+	#if HALO1_MODEL_CAMOUFLAGED
+		float camo = saturate( g_flHaloCamo );
+		int debug = (int)round( g_flHaloCamoDebug );
+		if ( debug == 1 )
+			camo = 0;
+		else if ( debug == 2 )
+			camo = 1;
+		result = float4( lerp( result.rgb, Camouflage( i.vPositionSs.xy, positionWs, normal, camo ), camo ), 1 );
+	#endif
 
-		// Texture animation: rotate about the center, then scroll.
-		float2 uv = i.vTextureCoords.xy;
-		float angle = radians( HaloAnimate( g_vRotationAnimation, 0 ) * AnimationAmount( g_vAnimationSources.z ) );
-		if ( angle != 0 )
-		{
-			float2 d = uv - g_vRotationCenter;
-			uv = g_vRotationCenter + float2( d.x * cos( angle ) - d.y * sin( angle ), d.x * sin( angle ) + d.y * cos( angle ) );
-		}
-		uv += float2( HaloAnimate( g_vUAnimation, 0 ) * AnimationAmount( g_vAnimationSources.x ), HaloAnimate( g_vVAnimation, 0 ) * AnimationAmount( g_vAnimationSources.y ) );
-		uv *= g_vMapScale;
-
-		float4 base = Tex2DS( g_tBaseMap, g_sWrap, uv );
-		#if S_ALPHA_TEST
-		if ( g_flAlphaTested > 0.5 )
-			clip( base.a - 0.5 );
-		#endif
-
-		// Depth passes (prepasses, shadows) decide coverage only, so the lit shader runs once per pixel, in forward.
-		#if S_MODE_DEPTH
-		return float4( 0, 0, 0, 1 );
-		#else
-
-		float4 multipurpose = Tex2DS( g_tMultipurposeMap, g_sWrap, uv );
-		float reflectionMask = dot( multipurpose, g_vReflectionMaskChannel );
-		float selfIlluminationMask = dot( multipurpose, g_vSelfIlluminationMaskChannel );
-		float changeColorMask = dot( multipurpose, g_vChangeColorMaskChannel );
-		float auxiliaryMask = dot( multipurpose, g_vAuxiliaryMaskChannel );
-
-		// The object's row in the table, if it has one (see the top of the file).
-		// Once a map has been built every object is lit Halo's way, by its own row's light, the
-		// lighting on its renderer or the map's; only without a table (no map built) and with no
-		// lighting on the renderer does the scene's lighting take over.
-		int objectIndex = 0;
-		bool objectLight = g_vHaloObjectAmbient.w > 0.5;
-		bool haloLit = g_flObjectCount > 0.5 || objectLight;
-		// Lighting on the renderer wins over the tint. The row is only looked up when the renderer
-		// has no lighting, or w = 2 says its tint is a row (a placed object that moved, lit by
-		// MovingObjectLights but keeping its row's change colors): a game's tint that ever decoded
-		// to some row (a skinned draw's tint hasn't been checked in game) would swap in another
-		// object's change colors.
-		bool foundObject = false;
-		if ( haloLit && ( !objectLight || g_vHaloObjectAmbient.w > 1.5 ) )
-			foundObject = FindObject( i.vVertexColor.rgb, objectIndex );
-
-		if ( g_flDebugObjectLookup > 1.5 )
-		{
-			float3 raw = round( saturate( i.vVertexColor.rgb ) * 255.0 );
-			float3 srgb = round( saturate( LinearToSrgb( i.vVertexColor.rgb ) ) * 255.0 );
-			float3 gamma = round( saturate( pow( max( i.vVertexColor.rgb, 0.0 ), 1.0 / 2.2 ) ) * 255.0 );
-			return float4( all( raw == g_vDebugTintBytes ) ? 1 : 0, all( srgb == g_vDebugTintBytes ) ? 1 : 0, all( gamma == g_vDebugTintBytes ) ? 1 : 0, 1 );
-		}
-		if ( g_flDebugObjectLookup > 0.5 )
-			return float4( foundObject ? float3( 0, 1, 0 ) : objectLight ? float3( 0, 0, 1 ) : float3( 1, 0, 0 ), 1 );
-
-		float3 changeColorA = float3( 1, 1, 1 );
-		float3 changeColorB = g_vChangeColorB;
-		float3 changeColorC = g_vChangeColorC;
-		float3 changeColorD = g_vChangeColorD;
-		float3 ambient = g_vFallbackAmbient;
-		float3 light0 = g_vFallbackLight0;
-		float3 toLight0 = g_vFallbackToLight0;
-		float3 light1 = g_vFallbackLight1;
-		float3 toLight1 = g_vFallbackToLight1;
-		float3 reflectionTint = g_vDefaultReflectionTint;
-		if ( foundObject && !objectLight )
-		{
-			ambient = ObjectTexel( objectIndex, 0 ).rgb;
-			light0 = ObjectTexel( objectIndex, 1 ).rgb;
-			toLight0 = ObjectTexel( objectIndex, 2 ).xyz;
-			reflectionTint = ObjectTexel( objectIndex, 3 ).rgb;
-			light1 = ObjectTexel( objectIndex, 4 ).rgb;
-			toLight1 = ObjectTexel( objectIndex, 5 ).xyz;
-		}
-		if ( foundObject )
-		{
-			changeColorA = ObjectTexel( objectIndex, 6 ).rgb;
-			changeColorB = ObjectTexel( objectIndex, 7 ).rgb;
-			changeColorC = ObjectTexel( objectIndex, 8 ).rgb;
-			changeColorD = ObjectTexel( objectIndex, 9 ).rgb;
-		}
-		if ( objectLight )
-		{
-			ambient = g_vHaloObjectAmbient.rgb;
-			light0 = g_vHaloObjectLight0;
-			toLight0 = g_vHaloObjectToLight0;
-			light1 = g_vHaloObjectLight1;
-			toLight1 = g_vHaloObjectToLight1;
-			reflectionTint = g_vHaloObjectReflection;
-		}
-		else if ( !foundObject && haloLit && g_flHaloLightVolume > 0.5 )
-		{
-			float3 a, l0, t0, l1, t1, r;
-			if ( SampleLightVolume( i.vHaloLightProbeWs, a, l0, t0, l1, t1, r ) )
-			{
-				ambient = a;
-				light0 = l0;
-				toLight0 = t0;
-				light1 = l1;
-				toLight1 = t1;
-				reflectionTint = r;
-			}
-		}
-
-		// Without a row, a tint other than white is the object's color: it replaces all four change
-		// colors, so it reaches whichever one a shader uses (an elite's armor is A, the Chief's C).
-		// The tint may instead be a row index that didn't decode while the table is in use and the
-		// renderer has no lighting of its own, so then it's ignored.
-		float3 tint = i.vVertexColor.rgb;
-		if ( !foundObject && ( !haloLit || objectLight ) && any( abs( tint - 1 ) > 0.002 ) )
-		{
-			changeColorA = tint;
-			changeColorB = tint;
-			changeColorC = tint;
-			changeColorD = tint;
-		}
-
-		// A game's own change colors for this object, over the tint.
-		if ( g_vHaloChangeColorA.x >= 0 ) changeColorA = g_vHaloChangeColorA;
-		if ( g_vHaloChangeColorB.x >= 0 ) changeColorB = g_vHaloChangeColorB;
-		if ( g_vHaloChangeColorC.x >= 0 ) changeColorC = g_vHaloChangeColorC;
-		if ( g_vHaloChangeColorD.x >= 0 ) changeColorD = g_vHaloChangeColorD;
-
-		// Change color multiplies the base map where its mask is set.
-		float3 color = lerp( base.rgb, base.rgb * ChangeColor( g_flChangeColorSource, changeColorA, changeColorB, changeColorC, changeColorD ), changeColorMask );
-
-		// Detail map, limited to one of the masks.
-		float detailMask = 1;
-		if ( g_vDetailMask.x > 0.5 )
-		{
-			detailMask = g_vDetailMask.x < 1.5 ? reflectionMask
-				: g_vDetailMask.x < 2.5 ? selfIlluminationMask
-				: g_vDetailMask.x < 3.5 ? changeColorMask
-				: auxiliaryMask;
-			if ( g_vDetailMask.y > 0.5 )
-				detailMask = 1 - detailMask;
-		}
-
-		#if HALO1_MODEL_SKIN
-			float3 detail = 0.5;
-		#else
-			float3 detail = Tex2DS( g_tDetailMap, g_sWrap, uv * g_vDetailScale ).rgb;
-			color = lerp( color, ApplyDetail( color, detail, g_flDetailFunction ), detailMask );
-		#endif
-
-		// Self-illumination is light added to the diffuse light, so it's multiplied by the color.
-		float illuminationPhase = g_vSelfIlluminationAnimation.z > 0.5 ? phase : 0;
-		float illuminationT = HaloFunction( g_vSelfIlluminationAnimation.x, g_flTime / g_vSelfIlluminationAnimation.y + illuminationPhase );
-		float3 selfIllumination = lerp( g_vSelfIlluminationLower, g_vSelfIlluminationUpper, illuminationT )
-			* ChangeColor( g_flSelfIlluminationSource, changeColorA, changeColorB, changeColorC, changeColorD );
-
-		// Added to the lit color in gamma space, below.
-		float3 added = saturate( color * selfIllumination * selfIlluminationMask );
-
-		#if HALO1_MODEL_SKIN
-			// A skin's emissive map (its lights and glowing paint), where it's brighter than Halo's
-			// self-illumination, so the two don't add up on the parts both light.
-			added = max( added, saturate( Tex2DS( g_tSkinEmissive, g_sWrap, uv ).rgb * g_flSkinEmissiveScale ) );
-		#endif
-
-		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		float3 normal = normalize( i.vNormalWs );
-
-		// Halo draws a two-sided shader twice, the second time culling the other way with the
-		// normal flipped, so the back of a face is lit, tinted and reflects as if it faced out.
-		// Shaders flagged "disable two-sided culling" only get that second pass while the object
-		// is within 8 world units of the camera; further away they're drawn once without culling,
-		// so the back of a face keeps the front's normal.
-		#if S_TWO_SIDED
-			if ( !i.bFrontFacing && ( g_flTwoSidedNearDistance <= 0 || i.vTextureCoords.w <= g_flTwoSidedNearDistance ) )
-				normal = -normal;
-		#endif
-
-		#if HALO1_MODEL_SKIN
-			// Two channels, z rebuilt. The model's binormal is the direction V grows in, which is
-			// where Unreal's normal maps point y.
-			float2 bentXy = Tex2DS( g_tSkinNormal, g_sWrap, uv ).rg * 2 - 1;
-			if ( g_flSkinNormalFlipY > 0.5 )
-				bentXy.y = -bentXy.y;
-			float3 bent = float3( bentXy, sqrt( saturate( 1 - dot( bentXy, bentXy ) ) ) );
-			normal = normalize( bent.x * normalize( i.vTangentUWs ) + bent.y * normalize( i.vTangentVWs ) + bent.z * normal );
-		#endif
-
-		float3 pointLight = 0;
-		if ( haloLit )
-			pointLight = HaloPointLights( i.vHaloLightProbeWs, positionWs, normal, i.vPositionSs );
-
-		// Beyond Halo, when a game asks for it (HaloPointLightReflection): Halo's reflection tint
-		// only follows the lightmap, so a visor stays dull in a headlight's beam at night. This lets
-		// the point lights reaching the surface brighten it as well, sat( 2 P ) sat( 1.5 lum( P ) ),
-		// never below what the lightmap gives.
-		if ( g_flHaloPointLightReflection > 0.5 )
-			reflectionTint = max( reflectionTint, saturate( pointLight * 2 ) * saturate( dot( pointLight, float3( 0.299, 0.587, 0.114 ) ) * 1.5 ) );
-
-		float ao = HaloAmbientOcclusion( i.vPositionSs );
-
-		// Reflection: the cube map seen in the surface, tinted and brightened differently head on
-		// and at glancing angles, and faded out with distance. It's scaled by the reflection tint of
-		// the ground the object stands on (see ObjectLight.DefaultReflectionTint). Like Halo's model
-		// vertex shaders, the tint and the brightness each go linearly with N.V (V toward the camera),
-		// saturated, from parallel at N.V = 0 to perpendicular head on.
-		float3 reflectionGamma = 0;
-		if ( !HALO1_MODEL_SKIN && g_flHasReflection > 0.5 )
-		{
-			float3 toCamera = g_vCameraPositionWs - positionWs;
-			float dist = length( toCamera );
-			toCamera /= max( dist, 0.001 );
-
-			float facing = saturate( dot( normal, toCamera ) );
-			float3 tint = any( g_vHaloModelReflectionTint > 0 )
-				? g_vHaloModelReflectionTint.rgb * g_vHaloModelReflectionTint.a
-				: saturate( lerp( g_vParallelReflection, g_vPerpendicularReflection, facing ) )
-					* saturate( lerp( g_vReflectionBrightness.y, g_vReflectionBrightness.x, facing ) );
-			float fade = g_vReflectionFade.y > g_vReflectionFade.x ? 1 - saturate( ( dist - g_vReflectionFade.x ) / ( g_vReflectionFade.y - g_vReflectionFade.x ) ) : 1;
-
-			float3 reflection = SampleReflection( reflect( -toCamera, normal ) ) * tint * reflectionTint * reflectionMask * fade;
-
-			// Detail after reflection: the detail map darkens or brightens the reflection as well.
-			if ( g_vDetailMask.z > 0.5 )
-				reflection = lerp( reflection, ApplyDetail( reflection, detail, g_flDetailFunction ), detailMask );
-
-			reflectionGamma = saturate( reflection );
-			if ( ao < 0.9999 )
-				reflectionGamma = HaloScaleGammaByLinear( reflectionGamma, ao.xxx );
-		}
-
-		Material m = Material::From( i );
-		m.Albedo = SrgbGammaToLinear( color );
-		m.Normal = normal;
-		m.Roughness = 0.85;
-		m.Metalness = 0;
-		m.AmbientOcclusion = 1;
-		m.TintMask = 1;
-		m.Opacity = 1;
-		m.Emission = float3( 0, 0, 0 );
-		m.Transmission = 0;
-		m.WorldTangentU = i.vTangentUWs;
-		m.WorldTangentV = i.vTangentVWs;
-		m.TextureCoords = uv;
-
-		// What ShadingModelStandard::Shade( i, m ) fills in from the pixel input.
-		m.WorldPositionWithOffset = i.vPositionWithOffsetWs;
-		m.WorldPosition = positionWs;
-		m.ScreenPosition = i.vPositionSs;
-		float3 geometricNormal = i.vNormalWs.xyz;
-		#if S_TWO_SIDED
-			if ( !i.bFrontFacing && ( g_flTwoSidedNearDistance <= 0 || i.vTextureCoords.w <= g_flTwoSidedNearDistance ) )
-				geometricNormal = -geometricNormal;
-		#endif
-		m.GeometricNormal = geometricNormal;
-
-		// Halo's object lighting, as its model vertex shaders do it (per pixel here): ambient, the
-		// main light and the bounce light from below, each on the side facing it, and the point
-		// lights, clamped to 1. The shader's translucency lets the main light through to the side
-		// turned away from it: saturate( max( n.l, -n.l * translucency ) ).
-		light0 *= HaloObjectSunShadow( positionWs, normalize( i.vNormalWs.xyz ), toLight0, i.vPositionSs );
-		float facingLight0 = dot( normal, toLight0 );
-		facingLight0 = max( facingLight0, -facingLight0 * g_flTranslucency );
-		float3 bakedLight = saturate( ambient + light0 * saturate( facingLight0 ) + light1 * saturate( dot( normal, toLight1 ) ) );
-		if ( ao < 0.9999 )
-			bakedLight = HaloScaleGammaByLinear( bakedLight, HaloDiffuseAmbientOcclusion( ao, GammaToLinearSaturated( color ) ) );
-		float3 haloLight = saturate( bakedLight + pointLight );
-
-		#if HALO1_MODEL_SKIN
-			// Metal has no diffuse color, only highlights and reflections tinted by its own color;
-			// everything else reflects 4% head on.
-			float metal = saturate( Tex2DS( g_tSkinMetallic, g_sWrap, uv ).r );
-			float roughness = clamp( Tex2DS( g_tSkinRoughness, g_sWrap, uv ).r, 0.02, 1.0 );
-			float3 f0 = lerp( 0.04, GammaToLinear( color ), metal );
-			float3 diffuseColor = LinearToGamma( GammaToLinear( color ) * g_flSkinAlbedoScale ) * ( 1 - metal );
-			float3 toEye = normalize( g_vCameraPositionWs - positionWs );
-			float facingEye = max( dot( normal, toEye ), 1e-4 );
-			float3 reflected = reflect( -toEye, normal );
-
-			// Highlights of Halo's main and bounce lights. They're Halo's guess at where the light
-			// around the object comes from (worked out from the lightmap), not suns, so each is a
-			// broad light: its lobe widened as if the surface were at least that rough. On another game's map they're scaled back up as the diffuse is (HaloObjectLightScale).
-			float lightRoughness = sqrt( saturate( roughness * roughness + g_flSkinLightSize * g_flSkinLightSize ) );
-			float3 specular = ( SkinSpecular( normal, toEye, toLight0, lightRoughness, f0 ) * GammaToLinear( light0 )
-				+ SkinSpecular( normal, toEye, toLight1, lightRoughness, f0 ) * GammaToLinear( light1 ) ) * g_flSkinHighlight * g_flHaloObjectLightScale;
-
-			// What the surface reflects: the scene around it, where an environment probe covers it
-			// (the game puts a realtime one on the view model), so the walls, the sky and their light
-			// show in the metal. Otherwise Halo's light around the object, seen in the direction
-			// reflected: its ambient, and its main and bounce lights from the sides they're on, with
-			// the cube map only shaping it (its light and dark, divided by its average).
-			float3 environment;
-			ClusterRange probes = Cluster::Query( ClusterItemType_EnvMap, i.vPositionSs );
-			if ( probes.Count > 0 )
-			{
-				environment = EnvMap::From( positionWs, i.vPositionSs, normal, roughness * roughness );
-			}
-			else
-			{
-				float3 lightSeen = saturate( ambient + light0 * saturate( dot( reflected, toLight0 ) ) + light1 * saturate( dot( reflected, toLight1 ) ) + pointLight );
-				float3 cubeShape = lerp( 1, SampleSkinReflection( reflected, roughness ) / max( g_vSkinCubeMean, 0.05 ), g_flSkinCubeDetail );
-				environment = GammaToLinear( saturate( lightSeen * cubeShape ) ) * g_flHaloObjectLightScale;
-			}
-			specular += environment * g_flSkinReflectionScale * SkinEnvironmentBrdf( f0, roughness, facingEye );
-			specular *= ao;
-
-			// The scene's own lighting, before any map is built.
-			m.Albedo = SrgbGammaToLinear( color );
-			m.Metalness = metal;
-			m.Roughness = roughness;
-
-			float4 result = ShadeHalo( m, diffuseColor, reflectionGamma, added, haloLight, haloLit, specular, ao );
-
-			// Debugging aid, set on the renderer: 1 the diffuse part alone, 2 highlights and
-			// reflections alone, 3 the environment reflected, 4 metal, 5 roughness.
-			int skinDebug = (int)round( g_flSkinDebug );
-			if ( skinDebug == 1 ) result.rgb = GammaToLinear( diffuseColor * haloLight );
-			else if ( skinDebug == 2 ) result.rgb = specular;
-			else if ( skinDebug == 3 ) result.rgb = environment;
-			else if ( skinDebug == 4 ) result.rgb = metal;
-			else if ( skinDebug == 5 ) result.rgb = roughness;
-		#else
-			float4 result = ShadeHalo( m, color, reflectionGamma, added, haloLight, haloLit, 0, ao );
-		#endif
-
-		#if HALO1_MODEL_CAMOUFLAGED
-			float camo = saturate( g_flHaloCamo );
-			int debug = (int)round( g_flHaloCamoDebug );
-			if ( debug == 1 )
-				camo = 0;
-			else if ( debug == 2 )
-				camo = 1;
-			result = float4( lerp( result.rgb, Camouflage( i.vPositionSs.xy, positionWs, normal, camo ), camo ), 1 );
-		#endif
-
-		return result;
-		#endif
-	}
+	return result;
+	#endif
 }

@@ -25,59 +25,46 @@
 // The noise volumes are bindless 3D textures, sampled with wrapping and trilinear filtering.
 //
 
-HEADER
+#include "sbox/pass.slangh"
+
+Mode( Forward );
+Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
+
+#include "sbox/common_features.slangh"
+
+Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+
+#define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#include "sbox/shared.slangh"
+
+#define CUSTOM_MATERIAL_INPUTS
+
+// The object's functions, A-D out (0-1; below 0 when the game hasn't set them).
+float g_flHaloFunctionA < Attribute( "HaloFunctionA" ); Default( -1.0 ); >;
+float g_flHaloFunctionB < Attribute( "HaloFunctionB" ); Default( -1.0 ); >;
+float g_flHaloFunctionC < Attribute( "HaloFunctionC" ); Default( -1.0 ); >;
+float g_flHaloFunctionD < Attribute( "HaloFunctionD" ); Default( -1.0 ); >;
+
+// The functions driving the intensity and the offset: 0 none, 1-4 A-D out.
+float2 g_vPlasmaSources < Default2( 0.0, 0.0 ); >;
+
+// The offset: amount in s&box units, exponent.
+float2 g_vPlasmaOffset < Default2( 0.0, 1.0 ); >;
+
+// s&box units per world unit (HaloCeMount.WorldScale).
+float g_flPlasmaWorldScale < Default( 103.2258 ); >;
+
+float PlasmaFunction( float source )
 {
-	Description = "Halo CE plasma shader";
+	float value = source < 1.5 ? g_flHaloFunctionA : source < 2.5 ? g_flHaloFunctionB : source < 3.5 ? g_flHaloFunctionC : g_flHaloFunctionD;
+	return saturate( value );
 }
 
-FEATURES
+// How far the shell is pushed out, in s&box units.
+float PlasmaOffset()
 {
-	#include "sbox/common_features.slangh"
-
-	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
-	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-}
-
-MODES
-{
-	Forward();
-	ToolsShadingComplexity( "tools_shading_complexity.shader" );
-}
-
-COMMON
-{
-	#define S_TRANSLUCENT 1
-	#define BLEND_MODE_ALREADY_SET 1
-	#include "sbox/shared.slangh"
-
-	#define CUSTOM_MATERIAL_INPUTS
-
-	// The object's functions, A-D out (0-1; below 0 when the game hasn't set them).
-	float g_flHaloFunctionA < Attribute( "HaloFunctionA" ); Default( -1.0 ); >;
-	float g_flHaloFunctionB < Attribute( "HaloFunctionB" ); Default( -1.0 ); >;
-	float g_flHaloFunctionC < Attribute( "HaloFunctionC" ); Default( -1.0 ); >;
-	float g_flHaloFunctionD < Attribute( "HaloFunctionD" ); Default( -1.0 ); >;
-
-	// The functions driving the intensity and the offset: 0 none, 1-4 A-D out.
-	float2 g_vPlasmaSources < Default2( 0.0, 0.0 ); >;
-
-	// The offset: amount in s&box units, exponent.
-	float2 g_vPlasmaOffset < Default2( 0.0, 1.0 ); >;
-
-	// s&box units per world unit (HaloCeMount.WorldScale).
-	float g_flPlasmaWorldScale < Default( 103.2258 ); >;
-
-	float PlasmaFunction( float source )
-	{
-		float value = source < 1.5 ? g_flHaloFunctionA : source < 2.5 ? g_flHaloFunctionB : source < 3.5 ? g_flHaloFunctionC : g_flHaloFunctionD;
-		return saturate( value );
-	}
-
-	// How far the shell is pushed out, in s&box units.
-	float PlasmaOffset()
-	{
-		return g_vPlasmaSources.y > 0.5 ? pow( PlasmaFunction( g_vPlasmaSources.y ), g_vPlasmaOffset.y ) * g_vPlasmaOffset.x : 0;
-	}
+	return g_vPlasmaSources.y > 0.5 ? pow( PlasmaFunction( g_vPlasmaSources.y ), g_vPlasmaOffset.y ) * g_vPlasmaOffset.x : 0;
 }
 
 struct VertexInput
@@ -93,108 +80,102 @@ struct PixelInput
 	float4 vPlasmaPositionOs : TEXCOORD14;
 };
 
-VS
+#include "sbox/vertex.slangh"
+
+[shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
-	#include "sbox/vertex.slangh"
+	PixelInput i = ProcessVertex( v );
 
-	PixelInput MainVs( VertexInput v )
+	// Facing from where the surface is before it's pushed out, against the skinned normal.
+	float3 normalWs = normalize( i.vNormalWs );
+	float facing = dot( normalize( g_vCameraPositionWs.xyz - i.vPositionWs.xyz ), normalWs );
+	i.vPlasmaPositionOs = float4( v.vPositionOs.xyz / g_flPlasmaWorldScale, facing );
+
+	float offset = PlasmaOffset();
+	if ( offset > 0 )
 	{
-		PixelInput i = ProcessVertex( v );
-
-		// Facing from where the surface is before it's pushed out, against the skinned normal.
-		float3 normalWs = normalize( i.vNormalWs );
-		float facing = dot( normalize( g_vCameraPositionWs.xyz - i.vPositionWs.xyz ), normalWs );
-		i.vPlasmaPositionOs = float4( v.vPositionOs.xyz / g_flPlasmaWorldScale, facing );
-
-		float offset = PlasmaOffset();
-		if ( offset > 0 )
-		{
-			i.vPositionWs.xyz += normalWs * offset;
-			i.vPositionPs = Position3WsToPs( i.vPositionWs.xyz );
-		}
-
-		return FinalizeVertex( i );
+		i.vPositionWs.xyz += normalWs * offset;
+		i.vPositionPs = Position3WsToPs( i.vPositionWs.xyz );
 	}
+
+	return FinalizeVertex( i );
 }
 
-PS
-{
-	#include "sbox/pixel.slangh"
-	#include "halo/scene_fog.slangh"
+#include "sbox/pixel.slangh"
+#include "halo/scene_fog.slangh"
 
+RenderState( CullMode, NONE );
+RenderState( DepthWriteEnable, false );
+RenderState( BlendEnable, true );
+RenderState( SrcBlend, ONE );
+RenderState( DstBlend, ONE );
+RenderState( BlendOp, ADD );
+RenderState( SrcBlendAlpha, ZERO );
+RenderState( DstBlendAlpha, ONE );
+
+SamplerState g_sVolumeWrap < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); AddressW( WRAP ); >;
+
+// Bindless Texture3D indices for the noise volumes; negative reads flat grey.
+float g_flPrimaryNoiseVolume < Default( -1.0 ); >;
+float g_flSecondaryNoiseVolume < Default( -1.0 ); >;
+
+// Each noise map's animation: direction xyz (volumes per period), w = period in seconds; and scale.
+float4 g_vPrimaryAnimation < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vSecondaryAnimation < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float2 g_vNoiseScale < Default2( 1.0, 1.0 ); >;
+
+// Color and brightness ("alpha") head on and at glancing angles, the tint (a change color of the
+// object, white without one), and the intensity's exponent.
+float4 g_vPerpendicularPlasma < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+float4 g_vParallelPlasma < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+float3 g_vPlasmaTint < Default3( 1.0, 1.0, 1.0 ); >;
+float3 g_vHaloPlasmaTint < Attribute( "HaloPlasmaTint" ); Default3( -1.0, -1.0, -1.0 ); >;
+float g_flPlasmaIntensityExponent < Default( 1.0 ); >;
+
+#include "halo/noise_volume.slangh"
+
+#include "halo/color.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
+{
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
-	RenderState( CullMode, NONE );
-	RenderState( DepthWriteEnable, false );
-	RenderState( BlendEnable, true );
-	RenderState( SrcBlend, ONE );
-	RenderState( DstBlend, ONE );
-	RenderState( BlendOp, ADD );
-	RenderState( SrcBlendAlpha, ZERO );
-	RenderState( DstBlendAlpha, ONE );
-
-	SamplerState g_sVolumeWrap < Filter( Trilinear ); AddressU( WRAP ); AddressV( WRAP ); AddressW( WRAP ); >;
-
-	// Bindless Texture3D indices for the noise volumes; negative reads flat grey.
-	float g_flPrimaryNoiseVolume < Default( -1.0 ); >;
-	float g_flSecondaryNoiseVolume < Default( -1.0 ); >;
-
-	// Each noise map's animation: direction xyz (volumes per period), w = period in seconds; and scale.
-	float4 g_vPrimaryAnimation < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float4 g_vSecondaryAnimation < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
-	float2 g_vNoiseScale < Default2( 1.0, 1.0 ); >;
-
-	// Color and brightness ("alpha") head on and at glancing angles, the tint (a change color of the
-	// object, white without one), and the intensity's exponent.
-	float4 g_vPerpendicularPlasma < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float4 g_vParallelPlasma < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
-	float3 g_vPlasmaTint < Default3( 1.0, 1.0, 1.0 ); >;
-	float3 g_vHaloPlasmaTint < Attribute( "HaloPlasmaTint" ); Default3( -1.0, -1.0, -1.0 ); >;
-	float g_flPlasmaIntensityExponent < Default( 1.0 ); >;
-
-	#include "halo/noise_volume.slangh"
-
-	#include "halo/color.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
+	float intensity = 1;
+	if ( g_vPlasmaSources.x > 0.5 )
 	{
-		float intensity = 1;
-		if ( g_vPlasmaSources.x > 0.5 )
-		{
-			float value = PlasmaFunction( g_vPlasmaSources.x );
-			clip( value - 1.0 / 1024.0 );
-			intensity = pow( value, g_flPlasmaIntensityExponent );
-		}
-
-		// Halo also shifts the primary noise across by the offset (in world units) times the height.
-		float3 positionOs = i.vPlasmaPositionOs.xyz;
-		float3 primaryUvw = positionOs * g_vNoiseScale.x + g_flTime / g_vPrimaryAnimation.w * g_vPrimaryAnimation.xyz;
-		primaryUvw.x += PlasmaOffset() / g_flPlasmaWorldScale * positionOs.z;
-		float3 secondaryUvw = positionOs * g_vNoiseScale.y + g_flTime / g_vSecondaryAnimation.w * g_vSecondaryAnimation.xyz;
-		float4 primary = SampleNoiseVolume( g_flPrimaryNoiseVolume, primaryUvw );
-		float4 secondary = SampleNoiseVolume( g_flSecondaryNoiseVolume, secondaryUvw );
-
-		// Halo's combiners: the two fields' gray and alpha differences (biased to 0.5), the square of
-		// one or the other (picked by the gray difference's top bit) boosted 4x, and a hot core
-		// where that passes one half.
-		float grayDifference = saturate( primary.b - secondary.b + 0.5 );
-		float alphaDifference = saturate( secondary.a - primary.a + 0.5 );
-		float band = grayDifference >= 0.5 ? alphaDifference : grayDifference;
-		band = saturate( 4 * band * band );
-		float core = band >= 0.5 ? 0.5 * ( 2 * band - 1 ) * ( 2 * band - 1 ) : 0;
-
-		// Perpendicular minus parallel, plus parallel times the facing: at the silhouette (facing 0)
-		// only the difference is left, and behind it (negative) less still.
-		float facing = i.vPlasmaPositionOs.w;
-		float3 tint = g_vHaloPlasmaTint.x >= 0 ? g_vHaloPlasmaTint : g_vPlasmaTint;
-		float3 color = saturate( ( g_vPerpendicularPlasma.rgb - g_vParallelPlasma.rgb ) * tint + facing * g_vParallelPlasma.rgb * tint );
-		float alpha = saturate( intensity * ( g_vPerpendicularPlasma.a - g_vParallelPlasma.a + facing * g_vParallelPlasma.a ) );
-
-		float3 added = saturate( band * color + core ) * band * band * alpha;
-
-		// Added in Halo's gamma space frame buffer; out linear, faded by fog.
-		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-		float fade = HaloAddedLightFade( positionWs, i.vPositionSs.xy );
-		return float4( GammaToLinear( added ) * fade, 0 );
+		float value = PlasmaFunction( g_vPlasmaSources.x );
+		clip( value - 1.0 / 1024.0 );
+		intensity = pow( value, g_flPlasmaIntensityExponent );
 	}
+
+	// Halo also shifts the primary noise across by the offset (in world units) times the height.
+	float3 positionOs = i.vPlasmaPositionOs.xyz;
+	float3 primaryUvw = positionOs * g_vNoiseScale.x + g_flTime / g_vPrimaryAnimation.w * g_vPrimaryAnimation.xyz;
+	primaryUvw.x += PlasmaOffset() / g_flPlasmaWorldScale * positionOs.z;
+	float3 secondaryUvw = positionOs * g_vNoiseScale.y + g_flTime / g_vSecondaryAnimation.w * g_vSecondaryAnimation.xyz;
+	float4 primary = SampleNoiseVolume( g_flPrimaryNoiseVolume, primaryUvw );
+	float4 secondary = SampleNoiseVolume( g_flSecondaryNoiseVolume, secondaryUvw );
+
+	// Halo's combiners: the two fields' gray and alpha differences (biased to 0.5), the square of
+	// one or the other (picked by the gray difference's top bit) boosted 4x, and a hot core
+	// where that passes one half.
+	float grayDifference = saturate( primary.b - secondary.b + 0.5 );
+	float alphaDifference = saturate( secondary.a - primary.a + 0.5 );
+	float band = grayDifference >= 0.5 ? alphaDifference : grayDifference;
+	band = saturate( 4 * band * band );
+	float core = band >= 0.5 ? 0.5 * ( 2 * band - 1 ) * ( 2 * band - 1 ) : 0;
+
+	// Perpendicular minus parallel, plus parallel times the facing: at the silhouette (facing 0)
+	// only the difference is left, and behind it (negative) less still.
+	float facing = i.vPlasmaPositionOs.w;
+	float3 tint = g_vHaloPlasmaTint.x >= 0 ? g_vHaloPlasmaTint : g_vPlasmaTint;
+	float3 color = saturate( ( g_vPerpendicularPlasma.rgb - g_vParallelPlasma.rgb ) * tint + facing * g_vParallelPlasma.rgb * tint );
+	float alpha = saturate( intensity * ( g_vPerpendicularPlasma.a - g_vParallelPlasma.a + facing * g_vParallelPlasma.a ) );
+
+	float3 added = saturate( band * color + core ) * band * band * alpha;
+
+	// Added in Halo's gamma space frame buffer; out linear, faded by fog.
+	float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
+	float fade = HaloAddedLightFade( positionWs, i.vPositionSs.xy );
+	return float4( GammaToLinear( added ) * fade, 0 );
 }

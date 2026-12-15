@@ -7,22 +7,12 @@
 // unchanged.
 //
 
-HEADER
-{
-	Description = "Halo CE HUD layer composite, gamma space";
-	DevShader = true;
-}
+#include "sbox/pass.slangh"
 
-MODES
-{
-	Default();
-	Forward();
-}
+Mode( Default );
+Mode( Forward );
 
-COMMON
-{
-	#include "sbox/post/shared.slangh"
-}
+#include "sbox/post/shared.slangh"
 
 struct VertexInput
 {
@@ -34,53 +24,40 @@ struct PixelInput
 {
 	float2 uv : TEXCOORD0;
 
-	// VS only
-	#if ( PROGRAM == VFX_PROGRAM_VS )
-		float4 vPositionPs		: SV_Position;
-	#endif
-
-	// PS only
-	#if ( ( PROGRAM == VFX_PROGRAM_PS ) )
-		float4 vPositionSs		: SV_Position;
-	#endif
+	float4 vPositionPs : SV_Position;
+	property float4 vPositionSs { get { return vPositionPs; } }
 };
 
-VS
+[shader( "vertex" )] PixelInput MainVs( VertexInput i )
 {
-	PixelInput MainVs( VertexInput i )
-	{
-		PixelInput o;
-		o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
-		o.uv = i.vTexCoord;
-		return o;
-	}
+	PixelInput o;
+	o.vPositionPs = float4( i.vPositionOs.xy, 0.0f, 1.0f );
+	o.uv = i.vTexCoord;
+	return o;
 }
 
-PS
+#include "sbox/post/common.slangh"
+
+RenderState( BlendEnable, false );
+RenderState( DepthEnable, false );
+RenderState( DepthWriteEnable, false );
+
+SamplerState g_sHaloPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+
+Texture2D g_tColorBuffer < Attribute( "ColorBuffer" ); SrgbRead( true ); >;
+Texture2D g_tHudLayer < Attribute( "HaloHudLayer" ); SrgbRead( false ); >;
+
+#include "halo/color.slangh"
+
+[shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#include "sbox/post/common.slangh"
+	float4 frame = g_tColorBuffer.SampleLevel( g_sHaloPoint, i.uv, 0 );
+	float4 hud = g_tHudLayer.SampleLevel( g_sHaloPoint, i.uv, 0 );
 
-	RenderState( BlendEnable, false );
-	RenderState( DepthEnable, false );
-	RenderState( DepthWriteEnable, false );
+	// Nothing drawn here: the frame exactly as it was (HDR values above 1 included).
+	if ( hud.a <= 0.0 && all( hud.rgb <= 0.0 ) )
+		return frame;
 
-	SamplerState g_sHaloPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
-
-	Texture2D g_tColorBuffer < Attribute( "ColorBuffer" ); SrgbRead( true ); >;
-	Texture2D g_tHudLayer < Attribute( "HaloHudLayer" ); SrgbRead( false ); >;
-
-	#include "halo/color.slangh"
-
-	float4 MainPs( PixelInput i ) : SV_Target0
-	{
-		float4 frame = g_tColorBuffer.SampleLevel( g_sHaloPoint, i.uv, 0 );
-		float4 hud = g_tHudLayer.SampleLevel( g_sHaloPoint, i.uv, 0 );
-
-		// Nothing drawn here: the frame exactly as it was (HDR values above 1 included).
-		if ( hud.a <= 0.0 && all( hud.rgb <= 0.0 ) )
-			return frame;
-
-		float3 gamma = saturate( hud.rgb + LinearToGamma( saturate( frame.rgb ) ) * ( 1.0 - saturate( hud.a ) ) );
-		return float4( GammaToLinear( gamma ), frame.a );
-	}
+	float3 gamma = saturate( hud.rgb + LinearToGamma( saturate( frame.rgb ) ) * ( 1.0 - saturate( hud.a ) ) );
+	return float4( GammaToLinear( gamma ), frame.a );
 }
