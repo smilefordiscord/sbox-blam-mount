@@ -13,10 +13,10 @@ namespace HaloWeapons;
 // Halo 3 runtime sound playback: enforces sncl channel copy limits, non-repeating permutations
 // with skip fractions, 4-point dont_play silence gating (silencing *_lod_far distant echoes at
 // point-blank range), unspatialized 2D first-person playback, scale 0..1 gain/pitch modulation
-// with Halo 3 combat-class makeup gain, and looping tracks with fade-in/out and end ("out") tails.
+// with Halo 3 combat-class makeup gain; looping sounds play through LoopingSoundPlayer.
 internal static class Halo3SoundPlayer
 {
-	static readonly SoundEvents Events = new();
+	internal static readonly SoundEvents Events = new();
 	static readonly SoundChannels Channels = new( SoundStealing.Oldest );
 
 	// Halo 3's sncl authors combat classes (-12..-15 dB) ~10 dB lower than Halo 2 (-2 dB)
@@ -173,158 +173,65 @@ internal static class Halo3SoundPlayer
 		if ( pitch != 1f ) handle.Pitch *= pitch;
 	}
 
-	// Active handle for a Halo 3 looping sound (lsnd) with all tracks, fade-out and end ("out") tails.
-	internal sealed class ActiveLoop
+	// The Halo 3 rules LoopingSoundPlayer plays looping sounds by: the combat makeup, the class's channel limits, details as one-shots; no doppler (halo3.dll's per-frame pitch code isn't read yet).
+	sealed class LoopingGame : ILoopingSoundGame
 	{
-		readonly string _tagPath;
-		readonly Halo3Sounds.LoopTrackMeta[] _tracks;
-		readonly SoundHandle[] _handles;
-		readonly Halo3Sounds.SoundMeta[] _metas;
-		readonly float[] _baseVolumes;
-		readonly float[] _basePitches;
-		readonly bool _local;
-		readonly int _dualPan;
-		readonly object _source;
-		readonly GameObject _follow;
-		bool _stopped;
+		public static readonly LoopingGame Instance = new();
 
-		public bool IsActive => !_stopped && _handles.Any( h => h is not null && h.IsValid && !h.IsStopped && !h.Finished );
+		public SoundEvents Events => Halo3SoundPlayer.Events;
 
-		internal ActiveLoop( string tagPath, Halo3Sounds.LoopTrackMeta[] tracks, bool local, int dualPan, object source, GameObject follow )
+		public float MakeupDecibels( int soundClass ) => IsCombatClass( soundClass ) ? CombatMakeupDb : 0;
+
+		public float DopplerFactor( int soundClass ) => 0;
+
+		public bool Admit( string loopTag, object source, IChannelSound sound )
 		{
-			_tagPath = tagPath;
-			_tracks = tracks;
-			_handles = new SoundHandle[tracks.Length];
-			_metas = new Halo3Sounds.SoundMeta[tracks.Length];
-			_baseVolumes = new float[tracks.Length];
-			_basePitches = new float[tracks.Length];
-			_local = local;
-			_dualPan = dualPan;
-			_source = source;
-			_follow = follow;
+			var key = Halo3Sounds.NormalizeTagKey( loopTag );
+			var limits = LimitsOf( Halo3Sounds.GetMeta( key ) );
+			var channel = Channels.Admit( key, limits, source, RealTime.Now );
+			if ( channel < 0 ) return false;
+			Channels.Assign( channel, key, limits, source, RealTime.Now, sound );
+			return true;
 		}
 
-		internal void SetHandle( int i, SoundHandle handle, Halo3Sounds.SoundMeta meta )
-		{
-			_handles[i] = handle;
-			_metas[i] = meta;
-			_baseVolumes[i] = handle?.Volume ?? 1f;
-			_basePitches[i] = handle?.Pitch ?? 1f;
-		}
+		public void PlayDetail( string soundTag, Vector3 position, float scale, object source ) => Play( soundTag, position, source: source, scale: scale );
+	}
+
+	// A Halo 3 looping sound (lsnd) its owner moves and scales until it stops it.
+	internal sealed class ActiveLoop( LoopingSoundPlayer player )
+	{
+		public bool IsActive => player.Active;
 
 		public void Update( Vector3 position, float scale = 1f )
 		{
-			if ( _stopped ) return;
-			scale = Math.Clamp( scale, 0f, 1f );
-			for ( var i = 0; i < _handles.Length; i++ )
-			{
-				var h = _handles[i];
-				if ( h is null || !h.IsValid || h.IsStopped ) continue;
-				if ( !_local && !_follow.IsValid() ) h.Position = position;
-				var meta = _metas[i];
-				if ( meta is not null )
-				{
-					var gainDelta = ClassGainAt( meta, scale ) - ClassGainAt( meta, 1f );
-					h.Volume = MathF.Min( 1f, _baseVolumes[i] * Decibels( gainDelta ) );
-					var pitchDelta = meta.Scale.PitchAt( scale ) - meta.Scale.PitchAt( 1f );
-					h.Pitch = MathF.Abs( pitchDelta ) > 0.01f ? _basePitches[i] * MathF.Pow( 2f, pitchDelta / 1200f ) : _basePitches[i];
-				}
-			}
+			if ( !player.Active ) return;
+			player.Position = position;
+			player.Scale = scale;
 		}
 
 		public void Stop( Vector3 position, bool playEnd = true )
 		{
-			if ( _stopped ) return;
-			_stopped = true;
-			for ( var i = 0; i < _tracks.Length; i++ )
-			{
-				var t = _tracks[i];
-				var h = _handles[i];
-				if ( h is not null && h.IsValid && !h.IsStopped )
-				{
-					var fadeOut = t.FadeOutAtStop && t.FadeOut > 0 ? t.FadeOut : 0.04f;
-					h.Stop( fadeOut );
-				}
-				_handles[i] = null;
-
-				if ( playEnd && !string.IsNullOrEmpty( t.EndEvent ) )
-				{
-					if ( t.DontPlayDistance > 0 && (_local || SoundEvents.ListenerDistanceSquared( position ) < t.DontPlayDistance * t.DontPlayDistance) )
-						continue;
-					var makeup = IsCombatClass( t.SoundClass ) ? Decibels( CombatMakeupDb ) : 1f;
-					if ( Events.TryLoaded( t.EndEvent, out var endEv ) )
-					{
-						var file = Events.NextPermutation( endEv, (List<float>)null, static s => s );
-						var endHandle = SoundEvents.PlayPermutation( endEv, file, 0f );
-						if ( endHandle is not null )
-						{
-							ConfigureHandle( endHandle, _follow.IsValid() ? _follow.WorldPosition : position, makeup, 1f, _local && !t.AlwaysSpatialize, _dualPan, _follow );
-							if ( endHandle.Volume > 1f ) endHandle.Volume = 1f;
-						}
-					}
-					else
-					{
-						Events.Request( t.EndEvent );
-					}
-				}
-			}
+			player.Position = position;
+			player.Release( fade: true, playEnd );
 		}
 	}
 
-	// Starts a Halo 3 lsnd looping sound (if loaded; requests load otherwise so callers don't stack copies).
+	// A looping sound as LoopingSoundPlayer plays it, or null for a tag the mount doesn't play.
+	internal static LoopingSoundPlayer CreateLoop( string lsndTag, object source, bool firstPerson = false, int dualPan = 0, GameObject follow = null )
+	{
+		if ( Application.IsHeadless || Halo3Sounds.GetPlayable( lsndTag ) is not { } asset ) return null;
+		return new LoopingSoundPlayer( LoopingGame.Instance, asset, source ) { Local = firstPerson, DualPan = dualPan, Follow = follow };
+	}
+
+	// Starts a Halo 3 lsnd looping sound at scale 1.
 	public static ActiveLoop StartLoop( string lsndTag, Vector3 position, bool firstPerson = false, object source = null,
 		int dualPan = 0, GameObject follow = null )
 	{
-		if ( Application.IsHeadless || string.IsNullOrEmpty( lsndTag ) ) return null;
-		var key = Halo3Sounds.NormalizeTagKey( lsndTag );
-		if ( Halo3Sounds.GetLoopMeta( key ) is not { Length: > 0 } tracks ) return null;
-
-		var startedAny = false;
-		var ready = true;
-		foreach ( var t in tracks )
-		{
-			if ( t.DontPlayDistance > 0 && firstPerson ) continue;
-			if ( !Events.TryLoaded( t.TrackEvent, out _ ) )
-			{
-				Events.Request( t.TrackEvent );
-				ready = false;
-			}
-			if ( !string.IsNullOrEmpty( t.EndEvent ) && !Events.TryLoaded( t.EndEvent, out _ ) )
-				Events.Request( t.EndEvent );
-		}
-		if ( !ready ) return null;
-
-		var loop = new ActiveLoop( key, tracks, firstPerson, dualPan, source, follow );
-		for ( var i = 0; i < tracks.Length; i++ )
-		{
-			var t = tracks[i];
-			if ( t.DontPlayDistance > 0 )
-			{
-				if ( firstPerson ) continue;
-				if ( SoundEvents.ListenerDistanceSquared( position ) < t.DontPlayDistance * t.DontPlayDistance )
-					continue;
-			}
-			if ( !Events.TryLoaded( t.TrackEvent, out var ev ) ) continue;
-
-			var loopMeta = Halo3Sounds.GetMeta( t.LoopTagPath );
-			var limits = LimitsOf( loopMeta );
-			var channel = Channels.Admit( t.LoopTagPath, limits, source, RealTime.Now );
-			if ( channel < 0 ) continue;
-
-			var fadeIn = t.FadeInAtStart && t.FadeIn > 0 ? t.FadeIn : 0f;
-			var file = ev.Sounds?.FirstOrDefault();
-			var handle = SoundEvents.PlayPermutation( ev, file, fadeIn );
-			if ( handle is null ) continue;
-
-			var local = firstPerson && !t.AlwaysSpatialize;
-			var makeup = IsCombatClass( t.SoundClass ) ? Decibels( CombatMakeupDb ) : 1f;
-			Channels.Assign( channel, t.LoopTagPath, limits, source, RealTime.Now, new HandleSound( handle, local ) );
-			ConfigureHandle( handle, position, makeup, 1f, local, dualPan, follow );
-			if ( handle.Volume > 1f ) handle.Volume = 1f;
-			loop.SetHandle( i, handle, loopMeta );
-			startedAny = true;
-		}
-		return startedAny ? loop : null;
+		if ( CreateLoop( lsndTag, source, firstPerson, dualPan, follow ) is not { } player ) return null;
+		player.Position = follow.IsValid() ? follow.WorldPosition : position;
+		player.Scale = 1;
+		player.Active = true;
+		return new ActiveLoop( player );
 	}
 
 	// Preloads a weapon's sounds (FP animation cues, firing effects, zoom/pickup/dryfire, lsnd attachments) off-thread.
@@ -341,13 +248,10 @@ internal static class Halo3SoundPlayer
 			var key = Halo3Sounds.NormalizeTagKey( path );
 			if ( path.EndsWith( ".lsnd", StringComparison.OrdinalIgnoreCase ) )
 			{
-				if ( Halo3Sounds.GetLoopMeta( key ) is { } tracks )
+				if ( Halo3Sounds.GetPlayable( key ) is { } asset )
 				{
-					foreach ( var t in tracks )
-					{
-						events.Add( t.TrackEvent );
-						if ( !string.IsNullOrEmpty( t.EndEvent ) ) events.Add( t.EndEvent );
-					}
+					foreach ( var list in asset.Loops.Concat( asset.Starts ).Concat( asset.Ends ) )
+						events.UnionWith( list.Where( x => x is not null ) );
 				}
 				return;
 			}

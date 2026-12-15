@@ -1,0 +1,302 @@
+using System;
+using Blam.Audio;
+using Sandbox.Mounting.Blam;
+
+namespace HaloShared;
+
+// What differs between the games that play looping sounds through LoopingSoundPlayer.
+interface ILoopingSoundGame
+{
+	SoundEvents Events { get; }
+
+	// Level added to a sound class's sounds, in dB.
+	float MakeupDecibels( int soundClass );
+
+	// Doppler for a sound class: 0 for none, 1 for Halo's full shift.
+	float DopplerFactor( int soundClass );
+
+	// Takes one of Halo's channels for a track's loop, false if its class's limits refuse it.
+	bool Admit( string loopTag, object source, IChannelSound sound );
+
+	void PlayDetail( string soundTag, Vector3 position, float scale, object source );
+}
+
+// Plays a looping sound (LoopingSoundPlayback) as s&box sound handles: one per voice and cue, each at the rate and amplitude the playback gives it.
+// The owner sets Active, Scale and Position; LoopingSoundPlayers ticks every player once a frame, also after the owner lets go, until it has faded out.
+sealed class LoopingSoundPlayer
+{
+	// Halo 2's speed of sound, world units per second.
+	const float SpeedOfSound = 111.549f;
+
+	sealed class TrackChannel( LoopingSoundPlayer player, int track ) : IChannelSound
+	{
+		public bool IsPlaying => !player._released && player._voices.Keys.Any( v => v.Track == track );
+
+		public void Stop() => player.Refuse( track );
+	}
+
+	readonly ILoopingSoundGame _game;
+	readonly LoopingSoundAsset _asset;
+	readonly object _source;
+	readonly Dictionary<LoopVoice, SoundHandle> _voices = new();
+	readonly List<SoundHandle> _oneShots = new();
+	readonly bool[] _admitted;
+	readonly bool[] _refused;
+	bool _released;
+
+	public LoopingSoundPlayback Playback { get; }
+	public bool Active { get; set; }
+	public float Scale { get; set; }
+	public Vector3 Position { get; set; }
+
+	// Inches per second, for doppler.
+	public Vector3 Velocity { get; set; }
+
+	// Unspatialized first-person playback, panned for a dual-wielded hand (-1 left, 1 right).
+	public bool Local { get; init; }
+	public int DualPan { get; init; }
+
+	// Handles parented to this object follow it instead of Position.
+	public GameObject Follow { get; init; }
+
+	public bool Finished => _released && Playback.Finished && _oneShots.Count == 0;
+
+	public LoopingSoundPlayer( ILoopingSoundGame game, LoopingSoundAsset asset, object source )
+	{
+		_game = game;
+		_asset = asset;
+		_source = source;
+		Playback = new LoopingSoundPlayback( asset.Definition );
+		_admitted = new bool[asset.Definition.Tracks.Count];
+		_refused = new bool[asset.Definition.Tracks.Count];
+		Preload( game.Events, asset );
+		LoopingSoundPlayers.Register( this );
+	}
+
+	// Starts loading every event the looping sound can play.
+	public static void Preload( SoundEvents events, LoopingSoundAsset asset )
+	{
+		foreach ( var list in asset.Loops.Concat( asset.Starts ).Concat( asset.Ends ) )
+		{
+			foreach ( var path in list )
+			{
+				if ( path is not null && !events.TryLoaded( path, out _ ) )
+					events.Request( path );
+			}
+		}
+	}
+
+	// The owner is done: it stops (fading out and playing its end sounds, or at once) and is dropped once silent.
+	public void Release( bool fade = true, bool playEnd = true )
+	{
+		Active = false;
+		_released = true;
+		if ( !fade )
+		{
+			Playback.Stop( playEnd );
+			PlayCues();
+			Sync();
+		}
+	}
+
+	internal void Tick( float dt )
+	{
+		if ( Application.IsHeadless ) return;
+		Playback.Update( dt, Active && !_released, Scale );
+		PlayCues();
+		Sync();
+	}
+
+	void Refuse( int track )
+	{
+		_refused[track] = true;
+		foreach ( var (voice, handle) in _voices.Where( x => x.Key.Track == track ).ToList() )
+		{
+			handle?.Stop( 0 );
+			_voices.Remove( voice );
+		}
+	}
+
+	void Sync()
+	{
+		var doppler = DopplerRatio();
+		foreach ( var (voice, handle) in _voices.ToList() )
+		{
+			if ( Playback.Voices.Contains( voice ) && handle is { IsValid: true } ) continue;
+			handle?.Stop( 0.02f );
+			_voices.Remove( voice );
+		}
+
+		for ( var t = 0; t < _admitted.Length; t++ )
+		{
+			if ( Playback.Voices.Any( v => v.Track == t ) ) continue;
+			_admitted[t] = false;
+			_refused[t] = false;
+		}
+
+		foreach ( var voice in Playback.Voices )
+		{
+			if ( _refused[voice.Track] || (Local && _asset.Distant[voice.Track]) ) continue;
+			var part = Playback.Definition.Tracks[voice.Track].Loop;
+			if ( !_voices.TryGetValue( voice, out var handle ) )
+			{
+				if ( _asset.Loops[voice.Track].ElementAtOrDefault( voice.Range ) is not { } path || !_game.Events.TryLoaded( path, out var e ) )
+					continue;
+				if ( !_admitted[voice.Track] )
+				{
+					if ( !_game.Admit( _asset.LoopTags[voice.Track], _source, new TrackChannel( this, voice.Track ) ) )
+					{
+						_refused[voice.Track] = true;
+						continue;
+					}
+					_admitted[voice.Track] = true;
+				}
+				handle = SoundEvents.PlayPermutation( e, e.Sounds?.FirstOrDefault(), 0 );
+				if ( handle is null ) continue;
+				Configure( handle, voice.Track );
+				_voices[voice] = handle;
+			}
+
+			if ( !IsLocal( voice.Track ) && !Follow.IsValid() ) handle.Position = Position;
+			handle.Volume = Volume( voice.Amplitude, part.SoundClass );
+			handle.Pitch = voice.Rate * Doppler( doppler, part.SoundClass );
+		}
+
+		for ( var i = _oneShots.Count - 1; i >= 0; i-- )
+		{
+			var handle = _oneShots[i];
+			if ( !handle.IsValid || handle.IsStopped || handle.Finished ) _oneShots.RemoveAt( i );
+			else if ( !handle.ListenLocal && !Follow.IsValid() ) handle.Position = Position;
+		}
+	}
+
+	void PlayCues()
+	{
+		foreach ( var cue in Playback.Cues )
+		{
+			if ( cue.Kind == LoopCueKind.Detail )
+			{
+				var detail = Playback.Definition.Details[cue.Index];
+				var offset = new Vector3( MathF.Cos( cue.Pitch ) * MathF.Cos( cue.Yaw ), MathF.Cos( cue.Pitch ) * MathF.Sin( cue.Yaw ), MathF.Sin( cue.Pitch ) ) * WorldUnits.ToInches( cue.Distance );
+				_game.PlayDetail( detail.SoundPath, Position + offset, Playback.Scale, _source );
+				continue;
+			}
+
+			var track = Playback.Definition.Tracks[cue.Index];
+			var (paths, part) = cue.Kind == LoopCueKind.Start ? (_asset.Starts[cue.Index], track.Start) : (_asset.Ends[cue.Index], track.End);
+			if ( Local && _asset.Distant[cue.Index] ) continue;
+			if ( paths.ElementAtOrDefault( cue.Range ) is not { } path || !_game.Events.TryLoaded( path, out var e ) ) continue;
+			var handle = SoundEvents.PlayPermutation( e, _game.Events.NextPermutation( e, (List<float>)null, static s => s ), 0 );
+			if ( handle is null ) continue;
+			Configure( handle, cue.Index );
+			handle.Volume = Volume( cue.Amplitude, part.SoundClass );
+			handle.Pitch = cue.Rate;
+			_oneShots.Add( handle );
+		}
+	}
+
+	float Volume( float amplitude, int soundClass ) => MathF.Min( 1, amplitude * SoundRegistry.Decibels( _game.MakeupDecibels( soundClass ) ) );
+
+	float Doppler( float ratio, int soundClass )
+	{
+		var factor = _game.DopplerFactor( soundClass );
+		return factor <= 0 || ratio == 1 ? 1 : MathF.Pow( ratio, factor );
+	}
+
+	// Halo 2's doppler: (c - listener velocity) / (c - source velocity) along the line from the sound to the listener, between 1/8 and 4.
+	float DopplerRatio()
+	{
+		if ( Local ) return 1;
+		var listener = Sound.Listener.Position;
+		var toListener = listener - Position;
+		if ( toListener.LengthSquared < 1 ) return 1;
+		var direction = toListener.Normal;
+		var source = WorldUnits.ToWorldUnits( Vector3.Dot( Velocity, direction ) );
+		var heard = WorldUnits.ToWorldUnits( Vector3.Dot( LoopingSoundPlayers.ListenerVelocity, direction ) );
+		return Math.Clamp( (SpeedOfSound - heard) / MathF.Max( 0.001f, SpeedOfSound - source ), 0.125f, 4 );
+	}
+
+	bool IsLocal( int track ) => Local && !_asset.Spatialized[track];
+
+	void Configure( SoundHandle handle, int track )
+	{
+		handle.OcclusionEnabled = false;
+		if ( IsLocal( track ) )
+		{
+			handle.ListenLocal = true;
+			handle.DistanceAttenuation = false;
+			handle.AirAbsorption = false;
+			handle.SpacialBlend = DualPan != 0 ? 0.35f : 0;
+			if ( DualPan != 0 ) handle.Position = new Vector3( 16, -DualPan * 14, 0 );
+			return;
+		}
+		handle.Position = Follow.IsValid() ? Follow.WorldPosition : Position;
+		if ( Follow.IsValid() )
+		{
+			handle.Parent = Follow;
+			handle.FollowParent = true;
+		}
+	}
+
+	internal void StopAll()
+	{
+		foreach ( var handle in _voices.Values ) handle?.Stop( 0 );
+		_voices.Clear();
+		foreach ( var handle in _oneShots ) handle?.Stop( 0 );
+		_oneShots.Clear();
+	}
+}
+
+// Ticks every looping sound player of the scene once a frame.
+sealed class LoopingSoundPlayers : GameObjectSystem<LoopingSoundPlayers>
+{
+	static readonly List<LoopingSoundPlayer> Pending = new();
+	readonly List<LoopingSoundPlayer> _players = new();
+	static Vector3 _listener;
+	static double _listenerTime = -1;
+
+	// Inches per second, smoothed over a few frames.
+	public static Vector3 ListenerVelocity { get; private set; }
+
+	public LoopingSoundPlayers( Scene scene ) : base( scene )
+	{
+		Listen( Stage.FinishUpdate, 0, Tick, "Halo.LoopingSounds" );
+	}
+
+	public static void Register( LoopingSoundPlayer player )
+	{
+		if ( Game.ActiveScene is { } scene && Get( scene ) is { } system ) system._players.Add( player );
+		else Pending.Add( player );
+	}
+
+	void Tick()
+	{
+		if ( Scene != Game.ActiveScene ) return;
+		_players.AddRange( Pending );
+		Pending.Clear();
+
+		var dt = Time.Delta;
+		if ( _listenerTime != Time.Now )
+		{
+			var listener = Sound.Listener.Position;
+			var velocity = dt > 0 && _listenerTime >= 0 ? (listener - _listener) / dt : Vector3.Zero;
+			ListenerVelocity = Vector3.Lerp( ListenerVelocity, velocity, 1 - MathF.Exp( -10 * dt ) );
+			_listener = listener;
+			_listenerTime = Time.Now;
+		}
+
+		for ( var i = _players.Count - 1; i >= 0; i-- )
+		{
+			var player = _players[i];
+			player.Tick( dt );
+			if ( player.Finished ) _players.RemoveAt( i );
+		}
+	}
+
+	public override void Dispose()
+	{
+		foreach ( var player in _players ) player.StopAll();
+		_players.Clear();
+		base.Dispose();
+	}
+}

@@ -129,6 +129,13 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		}
 	}
 
+	// A vehicle's object functions, which its attachments' scales read.
+	internal ObjectFunctionSet ReadVehicleFunctions( string tagPath )
+	{
+		if ( string.IsNullOrEmpty( tagPath ) || IsClosed ) return null;
+		return Read( () => _vehicles?.Find( tagPath ) is { } source ? new ObjectFunctionSet( GetCache( source.MapPath ).GetTag( source.TagId ) ) : null );
+	}
+
 	internal HavokVehicleDefinition ReadVehicleDefinition( string tagPath, string variant = null )
 	{
 		if ( string.IsNullOrEmpty( tagPath ) || IsClosed ) return null;

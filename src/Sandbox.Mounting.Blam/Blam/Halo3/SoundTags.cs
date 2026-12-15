@@ -17,9 +17,9 @@ public sealed record SoundPitchRange( string Name, short NaturalPitch, short Ben
 	public float DistanceTo( float pitch ) => pitch < BendMin ? BendMin - pitch : pitch > BendMax ? pitch - BendMax : 0;
 }
 
-// Playback parameters (ugh! playbacks, 0x44): distance override flags (bits 0-3 = use class dont_play/attack/min/max), distances in world units, gains in dB, random pitch in cents.
+// Playback parameters (ugh! playbacks, 0x44): distance override flags (bits 0-3 = use class dont_play/attack/min/max), distances in world units, gains in dB, random pitch in cents, and how fast a looping sound's range choice follows its scale (+0x18, scale per second).
 public sealed record SoundPlayback( uint DistanceFlags, float DontPlayDistance, float AttackDistance, float MinimumDistance, float MaximumDistance, float SkipFraction,
-	float GainBase, float GainVariance, short RandomPitchMin, short RandomPitchMax )
+	float GainBase, float GainVariance, short RandomPitchMin, short RandomPitchMax, float MaximumBendPerSecond = 0 )
 {
 	public static readonly SoundPlayback None = new( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 );
 }
@@ -106,7 +106,7 @@ public sealed class SoundGestalt
 		if ( p.IsNull )
 			return SoundPlayback.None;
 
-		return new SoundPlayback( p.U32( 0x0 ), p.F32( 0x4 ), p.F32( 0x8 ), p.F32( 0xC ), p.F32( 0x10 ), p.F32( 0x14 ), p.F32( 0x1C ), p.F32( 0x20 ), p.I16( 0x24 ), p.I16( 0x26 ) );
+		return new SoundPlayback( p.U32( 0x0 ), p.F32( 0x4 ), p.F32( 0x8 ), p.F32( 0xC ), p.F32( 0x10 ), p.F32( 0x14 ), p.F32( 0x1C ), p.F32( 0x20 ), p.I16( 0x24 ), p.I16( 0x26 ), p.F32( 0x18 ) );
 	}
 
 	public SoundScale GetScale( int index )
@@ -183,6 +183,9 @@ public sealed class SoundTag
 
 	// Bit 1 of snd! flags forces 3D spatialization even for the local player's first-person sounds.
 	public bool AlwaysSpatialize => (Flags & 2) != 0;
+
+	// Bit 11: a looping sound plays every pitch range whose bend bounds hold its pitch, blended, instead of switching between them (Assembly calls it "fake spatialization with distance").
+	public bool BlendsPitchRanges => (Flags & 0x800) != 0;
 
 	public IEnumerable<SoundPermutation> Permutations => PitchRanges.SelectMany( r => r.Permutations );
 
