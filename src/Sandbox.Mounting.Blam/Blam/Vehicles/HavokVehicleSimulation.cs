@@ -390,7 +390,8 @@ public sealed partial class HavokVehicleSimulation
 
 	float Ramp( float value, bool on, float rise, float fall )
 	{
-		var time = on ? rise : fall;
+		// Halo 2 ramps both ways at the power-up time (an empty Ghost loses its pads in 0.25 s, a Wraith in 2 s).
+		var time = on || !Rules.IsHalo3 ? rise : fall;
 		if ( time <= 0f ) return on ? 1f : 0f;
 		return Math.Clamp( value + (on ? Dt : -Dt) / time, 0f, 1f );
 	}

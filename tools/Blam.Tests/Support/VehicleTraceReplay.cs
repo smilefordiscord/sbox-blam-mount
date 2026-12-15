@@ -79,11 +79,13 @@ public sealed class VehicleTrace
 		var pitch = this[row, "aim_pitch_deg"] * MathF.PI / 180f;
 		var buttons = Text( row, "in_buttons" ).Split( '+', StringSplitOptions.RemoveEmptyEntries );
 		var lt = this[row, "in_lt"];
+		// A row records the seat after its tick: the driver who got out during it was still in for its vehicle update.
+		var driver = this[Math.Max( row - 1, 0 ), "driver_in"] == 1f;
 		// vehtel's Halo 2 pad map: LT vehicle function 1 (boost, e-brake), LB function 2 (brake), D-pad down function 3 (trick), X control bit 1.
 		if ( IsHalo2 )
 			return new HavokVehicleControls
 			{
-				HasDriver = this[row, "driver_in"] == 1f,
+				HasDriver = driver,
 				LocalDriver = true,
 				Throttle = new Vector2( this[row, "unit_throttle_x"], this[row, "unit_throttle_y"] ),
 				Vertical = Zero( this[row, "unit_throttle_z"] ),
@@ -96,7 +98,7 @@ public sealed class VehicleTrace
 			};
 		return new HavokVehicleControls
 		{
-			HasDriver = this[row, "driver_in"] == 1f,
+			HasDriver = driver,
 			LocalDriver = true,
 			Throttle = new Vector2( this[row, "unit_throttle_x"], this[row, "unit_throttle_y"] ),
 			Vertical = Zero( this[row, "unit_throttle_z"] ),
