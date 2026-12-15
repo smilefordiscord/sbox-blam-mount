@@ -44,6 +44,9 @@ public sealed record HavokVehicleRules
 	// Halo 2 is assumed to cap the stick at length 1; Halo 3's unit throttle is the raw square stick ((1, -1) on a diagonal, per telemetry).
 	public bool NormalizesThrottle { get; init; }
 
+	// Halo 2 is assumed to turn the driver's aim at the unit's aiming limits; Halo 3's unit aim takes the driver's look on the same tick (telemetry).
+	public bool LimitsDriverAim { get; init; }
+
 	// Halo 3 boosting forces the stick to full forward.
 	public bool BoostForcesThrottle { get; init; }
 
@@ -94,6 +97,7 @@ public sealed record HavokVehicleRules
 		FighterLiftIsForce = true,
 		BoostForcesThrottle = false,
 		NormalizesThrottle = true,
+		LimitsDriverAim = true,
 	};
 
 	public static HavokVehicleRules For( string game ) => game == "halo2" ? Halo2 : Halo3;

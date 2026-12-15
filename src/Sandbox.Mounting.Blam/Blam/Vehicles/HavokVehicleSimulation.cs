@@ -325,7 +325,7 @@ public sealed partial class HavokVehicleSimulation
 		desired = Vector3.Normalize( desired );
 		var velocity = Definition.AimingVelocityMax;
 		var acceleration = Definition.AimingAccelerationMax;
-		if ( !aimInitialised || velocity <= 0f )
+		if ( !aimInitialised || velocity <= 0f || !Rules.LimitsDriverAim )
 		{
 			aim = desired;
 			aimRate = Vector2.Zero;
