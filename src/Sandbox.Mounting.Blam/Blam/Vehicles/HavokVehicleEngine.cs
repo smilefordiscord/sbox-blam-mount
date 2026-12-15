@@ -10,7 +10,7 @@ public sealed class HavokVehicleEngine
 	const float FadeLength = 0.45f;
 
 	readonly HavokVehicleEngineDefinition definition;
-	readonly bool fade, downshiftOverrides;
+	readonly bool fade;
 	readonly float Dt;
 	readonly int clutchTicks, fadeTicks, countScale;
 
@@ -18,7 +18,6 @@ public sealed class HavokVehicleEngine
 	{
 		this.definition = definition;
 		fade = rules.EngineShiftFade;
-		downshiftOverrides = rules.IsHalo3;
 		Dt = rules.TickLength;
 		countScale = rules.TickCountScale;
 		clutchTicks = 2 * countScale;
@@ -86,8 +85,8 @@ public sealed class HavokVehicleEngine
 				var from = gear;
 				var up = UpTicks > MathF.Ceiling( current.MinimumTimeToUpshift * 30f ) * countScale && throttle >= s && s > current.EngineUpshiftScale;
 				if ( up ) gear = Math.Clamp( from + 1, 1, count - 1 );
-				// Halo 3 tests the downshift after the upshift and lets it win, so a top gear whose upshift scale is 0 still shifts down.
-				if ( (downshiftOverrides || !up) && DownTicks > MathF.Ceiling( current.MinimumTimeToDownshift * 30f ) * countScale && s < current.EngineDownshiftScale )
+				// Both games test the downshift after the upshift and let it win, so a top gear whose upshift scale is 0 still shifts down.
+				if ( DownTicks > MathF.Ceiling( current.MinimumTimeToDownshift * 30f ) * countScale && s < current.EngineDownshiftScale )
 					gear = Math.Clamp( from - 1, 1, count - 1 );
 			}
 		}
