@@ -88,8 +88,16 @@ public sealed partial class HavokVehicle
 		var yaw = MathF.Atan2( look.y, look.x );
 		var pitch = MathF.Asin( Math.Clamp( look.z, -1, 1 ) );
 		var error = new Vector2( MathF.IEEERemainder( yaw - AimYaw, MathF.Tau ), pitch - AimPitch );
-		var acceleration = Definition.AimingAccelerationMax > 0 ? Definition.AimingAccelerationMax : 20f;
-		var speed = Definition.AimingVelocityMax > 0 ? Definition.AimingVelocityMax : 3.5f;
+		var acceleration = Definition.AimingAccelerationMax;
+		var speed = Definition.AimingVelocityMax;
+		// Halo aims instantly when either limit is zero.
+		if ( acceleration <= 0 || speed <= 0 )
+		{
+			_aimRate = Vector2.Zero;
+			AimYaw = yaw;
+			AimPitch = Math.Clamp( pitch, -MathF.PI / 2, MathF.PI / 2 );
+			return;
+		}
 		var target = error.Normal * Math.Min( speed, MathF.Sqrt( 2 * acceleration * error.Length ) );
 		var change = target - _aimRate;
 		_aimRate += change.Normal * Math.Min( change.Length, acceleration * dt );
@@ -105,7 +113,7 @@ public sealed partial class HavokVehicle
 
 	float WheelCompression( int index )
 	{
-		if ( Networking.IsHost && _sim is not null ) return _sim.Outputs.WheelCompressions[index];
+		if ( Networking.IsHost && _sim is not null ) return _sim.Current.WheelCompressionFraction[index];
 		return index < 16 ? ((Suspension >> (4 * index)) & 15) / 15f : 0;
 	}
 
@@ -114,7 +122,8 @@ public sealed partial class HavokVehicle
 		UpdateAim( Time.Delta );
 		var yaw = Rotation.FromYaw( AimYaw.RadianToDegree() );
 		var pitch = Rotation.FromPitch( -AimPitch.RadianToDegree() );
-		_rotorAngle = (_rotorAngle + EngineRpm * Time.Delta * 1440f) % 360f;
+		var spin = Definition.Vtol is not null ? MathF.Max( RotorPower.x, RotorPower.y ) : EngineRpm * EngineShiftDip;
+		_rotorAngle = (_rotorAngle + spin * Time.Delta * 1440f) % 360f;
 		foreach ( var part in _movingBones )
 		{
 			if ( !part.Object.IsValid() ) continue;
@@ -154,8 +163,8 @@ public sealed partial class HavokVehicle
 		foreach ( var seat in _seats )
 			if ( seat.IsValid() ) seat.LocalTransform = _renderer.WorldTransform.ToLocal( MarkerWorld( seat.Tag.MarkerName ) );
 
-		_renderer.Attributes.Set( "HaloFunctionA", Definition.Tank is null ? EngineRpm : LeftTreadPosition );
-		_renderer.Attributes.Set( "HaloFunctionB", Definition.Tank is null ? EnginePower : RightTreadPosition );
+		_renderer.Attributes.Set( "HaloFunctionA", Definition.Tank is null ? Math.Clamp( EngineRpm * EngineShiftDip, 0, 1 ) : LeftTreadPosition );
+		_renderer.Attributes.Set( "HaloFunctionB", Definition.Tank is null ? EngineThrottle : RightTreadPosition );
 		_renderer.Attributes.Set( "HaloFunctionC", BoostFraction );
 		_renderer.Attributes.Set( "HaloFunctionD", GunHeat );
 	}

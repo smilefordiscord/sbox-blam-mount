@@ -19,6 +19,7 @@ public sealed partial class HavokVehicleSimulation
 	float vtolAltitude;
 	bool vtolAltitudeSet;
 	Vector2 leftLiftAngles, rightLiftAngles;
+	readonly float[] leftRotorHistory = new float[4], rightRotorHistory = new float[4];
 	float planeForward, planeLeft, planeVertical;
 
 	float TrickFrequency => Rules.IsHalo3 ? Definition.Fighter.MaximumTrickFrequency : Halo2TrickFrequency;
@@ -77,6 +78,8 @@ public sealed partial class HavokVehicleSimulation
 		fighterForward = SeekSpeed( fighterForward, stopped ? 0f : Target( throttle.X, p.Forward ), p.Forward );
 		fighterSlide = SeekSpeed( fighterSlide, Target( throttle.Y, p.Slide ), p.Slide );
 		Current.SteeringAngle = fighterTurn;
+		Current.ForwardSpeedState = fighterForward;
+		Current.SlideSpeedState = fighterSlide;
 		var bound = fighterTurn >= 0f ? p.Turning.MaximumLeftTurn : p.Turning.MaximumRightTurn;
 		Current.SteeringFraction = MathF.Abs( bound ) > 1e-6f ? fighterTurn / MathF.Abs( bound ) : 0f;
 	}
@@ -278,6 +281,11 @@ public sealed partial class HavokVehicleSimulation
 		Current.RightLiftAngles = rightLiftAngles;
 		Current.LeftLift = leftScale;
 		Current.RightLift = rightScale;
+		var slot = GameTick & 3;
+		leftRotorHistory[slot] = Math.Clamp( leftScale, 0f, 1f );
+		rightRotorHistory[slot] = Math.Clamp( rightScale, 0f, 1f );
+		Current.LeftRotorPower = (leftRotorHistory[0] + leftRotorHistory[1] + leftRotorHistory[2] + leftRotorHistory[3]) / 4f;
+		Current.RightRotorPower = (rightRotorHistory[0] + rightRotorHistory[1] + rightRotorHistory[2] + rightRotorHistory[3]) / 4f;
 		Current.EngineFunction = MathF.Max( leftScale, rightScale );
 	}
 
@@ -369,6 +377,8 @@ public sealed partial class HavokVehicleSimulation
 		UpdateBoost( ref throttle, false );
 		planeForward = SeekSpeed( planeForward, Target( throttle.X, p.Forward ), p.Forward );
 		planeLeft = SeekSpeed( planeLeft, Target( throttle.Y, p.Left ), p.Left );
+		Current.ForwardSpeedState = planeForward;
+		Current.SlideSpeedState = planeLeft;
 	}
 
 	void PlanePhysics( IVehiclePhysicsWorld world, Vector3 throttle )

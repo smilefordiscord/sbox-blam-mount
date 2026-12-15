@@ -612,6 +612,7 @@ public static partial class TagLayouts
 		.Float( 0x18, "antigrav normal k1" )
 		.Float( 0x1C, "antigrav normal k0" )
 		.Float( 0x20, "radius" )
+		.Int16( 0x32, "runtime damage source region index" )
 		.StringId( 0x34, "damage source region name" )
 		.Float( 0x38, "default state error" )
 		.Float( 0x3C, "minor damage error" )
@@ -632,7 +633,8 @@ public static partial class TagLayouts
 		.Float( 0x24, "e-brake moving friction velocity diff" )
 		.StringId( 0x3C, "collision material name" )
 		.Enum( 0x42, "model state destroyed", ModelState )
-		.StringId( 0x44, "region name" );
+		.StringId( 0x44, "region name" )
+		.Int16( 0x48, "runtime region index" );
 
 	public static TagStruct Vehicle => field ??= new TagStruct( "vehicle", 0x300, Unit )
 		.Flags32( 0x1EC, "vehicle flags", ["speed wakes physics", "turn wakes physics", "driver power wakes physics", "gunner power wakes physics", "control opposite speed sets brake", "slide wakes physics", "kills riders at terminal velocity", "causes collision damage", "ai weapon cannot rotate", "ai does not require driver", "ai unused", "ai driver enable", "ai driver flying", "ai driver can-sidestep", "ai driver hovering", "vehicle steers directly", "bit 16", "has e-brake", "noncombat vehicle", "no friction with driver", "can trigger automatic opening doors", "autoaim when teamless"] )

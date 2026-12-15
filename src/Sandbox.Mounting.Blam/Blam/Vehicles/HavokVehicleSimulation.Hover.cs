@@ -122,6 +122,8 @@ public sealed partial class HavokVehicleSimulation
 		if ( scoutTrick ) speed *= 0.8f;
 		speed *= boost;
 		var acceleration = (stick * speed - local) / Dt;
+		Current.ForwardSpeedState = stick.X * speed;
+		Current.SlideSpeedState = stick.Y * speed;
 
 		var hasInput = stick.LengthSquared() > 0f;
 		var direction = hasInput ? acceleration : -acceleration;

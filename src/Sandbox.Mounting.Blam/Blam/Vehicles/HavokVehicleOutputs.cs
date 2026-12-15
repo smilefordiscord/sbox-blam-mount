@@ -79,6 +79,7 @@ public sealed class HavokVehicleOutputs
 
 	public float BoostFraction { get; internal set; }
 	public bool Boosting { get; internal set; }
+	public bool BoostHeld { get; internal set; }
 	public int TrickType { get; internal set; }
 	public float TrickProgress { get; internal set; }
 
@@ -87,6 +88,14 @@ public sealed class HavokVehicleOutputs
 	public Vector2 RightLiftAngles { get; internal set; }
 	public float LeftLift { get; internal set; }
 	public float RightLift { get; internal set; }
+
+	// Each rotor's lift averaged over the last four ticks, as Halo 3 keeps it for engine_power_left/right.
+	public float LeftRotorPower { get; internal set; }
+	public float RightRotorPower { get; internal set; }
+
+	// The speed the type's control law is seeking (fighter and plane speed state, scout stick target), forward and left (wu/s).
+	public float ForwardSpeedState { get; internal set; }
+	public float SlideSpeedState { get; internal set; }
 
 	// Speeds along the vehicle's forward and left axes and world up (wu/s).
 	public float ForwardSpeed { get; internal set; }
@@ -137,12 +146,17 @@ public sealed class HavokVehicleOutputs
 		Hover = other.Hover;
 		BoostFraction = other.BoostFraction;
 		Boosting = other.Boosting;
+		BoostHeld = other.BoostHeld;
 		TrickType = other.TrickType;
 		TrickProgress = other.TrickProgress;
 		LeftLiftAngles = other.LeftLiftAngles;
 		RightLiftAngles = other.RightLiftAngles;
 		LeftLift = other.LeftLift;
 		RightLift = other.RightLift;
+		LeftRotorPower = other.LeftRotorPower;
+		RightRotorPower = other.RightRotorPower;
+		ForwardSpeedState = other.ForwardSpeedState;
+		SlideSpeedState = other.SlideSpeedState;
 		ForwardSpeed = other.ForwardSpeed;
 		SlideSpeed = other.SlideSpeed;
 		VerticalSpeed = other.VerticalSpeed;

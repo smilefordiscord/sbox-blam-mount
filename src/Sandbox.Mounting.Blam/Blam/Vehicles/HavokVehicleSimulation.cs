@@ -444,6 +444,7 @@ public sealed partial class HavokVehicleSimulation
 		o.VerticalSpeed = velocity.Z;
 		o.BoostFraction = BoostFraction;
 		o.Boosting = boosting;
+		o.BoostHeld = boostWanted && Definition.HasBoost;
 		o.SeatPower = seatPower;
 		o.GunnerPower = gunnerPower;
 		o.Grounded = Physics.AnyFrictionPointGrounded || Physics.ActiveAntiGravityCount > 0;
