@@ -1,6 +1,6 @@
 // Halo 3's atmosphere (Halo3Atmosphere.Apply), in Halo world units: Rayleigh + Mie single scattering as MCC's AtmosphereVS.
-#ifndef HALO3_ATMOSPHERE_HLSL
-#define HALO3_ATMOSPHERE_HLSL
+#ifndef HALO3_ATMOSPHERE_SLANGH
+#define HALO3_ATMOSPHERE_SLANGH
 
 // Optical depth along the view through an exponential atmosphere of height scale H above the sea level (heights clamped at 0), as AtmosphereVS.
 float H3OpticalDepth( float dist, float hc, float hp, float h )

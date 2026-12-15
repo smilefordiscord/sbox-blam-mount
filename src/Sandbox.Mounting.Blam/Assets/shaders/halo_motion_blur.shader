@@ -24,7 +24,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -59,9 +59,9 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
-	#include "common/classes/Depth.hlsl"
-	#include "common/classes/Motion.hlsl"
+	#include "sbox/post/common.slangh"
+	#include "sbox/classes/depth.slangh"
+	#include "sbox/classes/motion.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );
@@ -76,7 +76,7 @@ PS
 
 	int g_nPass < Attribute( "HaloMotionBlurPass" ); Default( 2 ); >;
 
-	#include "halo/motion_blur.hlsl"
+	#include "halo/motion_blur.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

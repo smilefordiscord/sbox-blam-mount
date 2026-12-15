@@ -25,7 +25,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -60,7 +60,7 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
+	#include "sbox/post/common.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );
@@ -72,7 +72,7 @@ PS
 	// 1 to take the frame back to linear, 0 to take it to gamma space: a material of each (a command list's blit reads the list's attributes).
 	float g_flToLinear < Default( 0.0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

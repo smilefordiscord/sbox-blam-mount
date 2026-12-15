@@ -88,7 +88,7 @@
     </ItemGroup>
   </Target>
 
-  <!-- Shader sources and other files s&box loads from mounts/blam/Assets; the build output's Assets folder is what gets deployed: these, plus the shader variants. -->
+  <!-- Shader sources and other files for mounts/blam/Assets; the build output's Assets folder is what gets deployed: these, plus the shader variants. -->
   <ItemGroup>
     <MountAsset Include="Assets\**\*" Exclude="Assets\**\*.meta" />
   </ItemGroup>
@@ -112,24 +112,51 @@
     <Copy SourceFiles="@(MountAsset)" DestinationFiles="@(MountAsset->'$(MountAssetsDir)\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
-  <!-- s&box compiles the shipped shader sources itself on first use; the build adds the variants made from them with a define of their own (see tools/write-shader-variants.ps1), which only rewrites the ones that changed. -->
+  <!-- The build adds the variants made from the shader sources with a define of their own (see tools/write-shader-variants.ps1), which only rewrites the ones that changed. -->
   <Target Name="WriteShaderVariants" AfterTargets="Build" DependsOnTargets="GetMountAssetsDir">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\write-shader-variants.ps1&quot; -OutDir &quot;$(MountAssetsDir)\shaders&quot;" />
   </Target>
 
-  <!--
-    s&box loads every mounts/<name>/<name>.dll at startup. Build with -p:DeployToSbox=true to copy
-    the mount into the s&box install.
-  -->
+  <!-- s&box loads every mounts/<name>/<name>.dll at startup. Build with -p:DeployToSbox=true to copy the mount into the s&box install and cook its shaders there. -->
   <Target Name="DeployToSbox" AfterTargets="Build" DependsOnTargets="CopyMountAssets;WriteShaderVariants" Condition="'$(DeployToSbox)' == 'true'">
+    <PropertyGroup>
+      <DeployAssetsDir>$([MSBuild]::NormalizePath('$(SboxDir)', 'mounts', 'blam', 'Assets'))</DeployAssetsDir>
+      <ShaderCookLog>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-cook.log'))</ShaderCookLog>
+    </PropertyGroup>
     <ItemGroup>
       <BuiltMountAsset Include="$(MountAssetsDir)\**\*" />
+      <BuiltMountShader Include="$(MountAssetsDir)\**\*.shader" />
+      <OurDeployedShaderFile Include="@(BuiltMountAsset->'$(DeployAssetsDir)\%(RecursiveDir)%(Filename)%(Extension)')" />
+      <OurDeployedShaderFile Include="@(BuiltMountAsset->'$(DeployAssetsDir)\%(RecursiveDir)%(Filename)%(Extension).meta')" />
+      <OurDeployedShaderFile Include="@(BuiltMountShader->'$(DeployAssetsDir)\%(RecursiveDir)%(Filename).shader_c')" />
+      <StaleDeployedShaderFile Include="$(DeployAssetsDir)\shaders\**\*.shader;$(DeployAssetsDir)\shaders\**\*.shader_c;$(DeployAssetsDir)\shaders\**\*.hlsl;$(DeployAssetsDir)\shaders\**\*.slangh;$(DeployAssetsDir)\shaders\**\*.meta" />
+      <StaleDeployedShaderFile Remove="@(OurDeployedShaderFile)" />
     </ItemGroup>
-    <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(SboxDir)\mounts\blam\Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <!-- The deployed shaders folder mirrors the build: a removed or renamed source would otherwise stay and be cooked. -->
+    <Delete Files="@(StaleDeployedShaderFile)" />
+    <Copy SourceFiles="@(BuiltMountAsset)" DestinationFiles="@(BuiltMountAsset->'$(DeployAssetsDir)\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFiles="$(SboxDir)\mounts\blam\blam.dll" />
+    <!-- s&box only loads cooked .shader_c files, stamped with its own compiler version, so they are cooked in the install (the cooker skips what is up to date); it needs the install as its working directory. -->
+    <Exec Command="&quot;$(SboxDir)\bin\managed\ShaderCompiler.exe&quot; -slang -assets &quot;$(DeployAssetsDir)&quot; &gt; &quot;$(ShaderCookLog)&quot; 2&gt;&amp;1" WorkingDirectory="$(SboxDir)" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="ShaderCookExitCode" />
+    </Exec>
+    <ReadLinesFromFile File="$(ShaderCookLog)" Condition="'$(ShaderCookExitCode)' != '0'">
+      <Output TaskParameter="Lines" ItemName="ShaderCookLine" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <ShaderCookFailure Include="@(ShaderCookLine)" Condition="$([System.String]::Copy('%(Identity)').EndsWith(': Failed'))" />
+    </ItemGroup>
+    <Error Condition="'$(ShaderCookExitCode)' != '0' And '@(ShaderCookFailure)' != ''" Text="ShaderCompiler failed to cook @(ShaderCookFailure->Replace(': Failed', ''), ', '); its log is $(ShaderCookLog)" />
+    <Error Condition="'$(ShaderCookExitCode)' != '0'" Text="ShaderCompiler exited with code $(ShaderCookExitCode); its log is $(ShaderCookLog)" />
+    <!-- The cooker can skip a source without a word and still exit 0, so check its outputs. -->
+    <ItemGroup>
+      <DeployedShader Include="$(DeployAssetsDir)\shaders\**\*.shader" />
+      <UncookedShader Include="@(DeployedShader)" Condition="!Exists('%(DeployedShader.FullPath)_c')" />
+    </ItemGroup>
+    <Error Condition="'@(UncookedShader)' != ''" Text="ShaderCompiler wrote no .shader_c for @(UncookedShader->'%(Filename)%(Extension)', ', ')" />
     <!-- s&box only searches the Assets subfolders that exist when it starts, and SourceVisibility writes each level's network visibility map here at run time. -->
     <MakeDir Directories="$(SboxDir)\mounts\blam\Assets\maps\halo" />
-    <Message Importance="high" Text="Deployed mount to $(SboxDir)\mounts\blam\blam.dll" />
+    <Message Importance="high" Text="Deployed mount to $(SboxDir)\mounts\blam\blam.dll and cooked @(DeployedShader->Count()) shaders" />
   </Target>
 
   <!-- s&box only loads mount assemblies carrying an Ident. -->

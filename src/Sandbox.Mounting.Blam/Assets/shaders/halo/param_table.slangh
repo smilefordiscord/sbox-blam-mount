@@ -1,7 +1,7 @@
 // A material's parameter texture (MaterialParamTable.cs): one float4 texel per slot, reached by the bindless index the material holds.
 // Each shader declares its index and names its own macros over these, since MaterialParamTable reads the layout from that shader's defines.
-#ifndef HALO_PARAM_TABLE_HLSL
-#define HALO_PARAM_TABLE_HLSL
+#ifndef HALO_PARAM_TABLE_SLANGH
+#define HALO_PARAM_TABLE_SLANGH
 
 // A slot's value, or the fallback while the material has no parameter texture (a negative index).
 float4 HaloParam( float table, int slot, float4 fallback )

@@ -21,7 +21,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -40,7 +40,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -80,9 +80,9 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
-	#include "halo/scene_fog.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
+	#include "halo/scene_fog.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -145,7 +145,7 @@ PS
 	// 1: Halo's nonlinear tint (see the top).
 	float g_flNonlinearTint < Default( 0.0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	float3 Behind( float2 pixel )
 	{

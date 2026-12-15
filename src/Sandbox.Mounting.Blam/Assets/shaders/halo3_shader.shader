@@ -21,7 +21,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Decorators (and anything else seen from both sides): no back face culling.
 	Feature( F_TWO_SIDED, 0..1, "Rendering" );
@@ -73,12 +73,12 @@ COMMON
 	#define S_TRANSLUCENT 0
 	#endif
 
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 	// Every per-material parameter below is a slot of one float4 texture per material (Halo3MaterialParams), which the material reaches by g_flHalo3Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
 	// Halo3MaterialParams reads its layout and defaults from this file's H3Param and H3Texture defines: H3Param( slot, its value while the material has no parameter texture ) and a swizzle, H3Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo3Params < Default( -1.0 ); >;
 
-	#include "halo/param_table.hlsl"
+	#include "halo/param_table.slangh"
 	#define H3Param( slot, fallback ) HaloParam( g_flHalo3Params, slot, fallback )
 
 	// A texture slot's texture: its bindless index is the slot's x (Unsigned z); an sRGB texture's x is its sRGB view's index where its format has one (Halo3MaterialParams.SetSrgbTexture), else Srgb y is 1 and GammaToLinearSaturated decodes it.
@@ -146,7 +146,7 @@ COMMON
 		return v;
 	}
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	#if HALO3_WATER
 	// Water (rmw, Halo3Materials.Water), as MCC's water shaders: the wave slope array (bindless index, -1 none) with its transform and scroll; slope ranges x/y, layer count, time warp period; detail slope scale x/y, strength (steepness), aux time warp period; colour (pure, or the texture in BaseMap) and murkiness; fresnel coefficient, reflection scale, bank alpha depth (water units, 0 none).
@@ -246,7 +246,7 @@ struct VertexInput
 	float4 vDecalTexCoords : TEXCOORD8 < Semantic( None ); >;
 	float2 vDecalTexCoord2 : TEXCOORD9 < Semantic( None ); >;
 	#endif
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
@@ -261,12 +261,12 @@ struct PixelInput
 	// MCC's foam heights (H3WaterDisplacement), interpolated as its vertex shader's.
 	float2 vWaterFoam : TEXCOORD5;
 	#endif
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	// Only water's vertices differ in depth passes, so every other material's depth and forward positions come from one compile and match exactly (cut-outs test EQUAL in forward).
 	#if HALO3_WATER
@@ -356,7 +356,7 @@ PS
 	#ifndef H3_FORWARD_EQUAL
 		#define H3_FORWARD_EQUAL 0
 	#endif
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
 	// Transparents clip by their parameters instead (H3AlphaClip), as a clip without depth writes changes no pipeline state; F_ALPHA_TEST still tells Borealis they clip.
@@ -846,8 +846,8 @@ PS
 	float g_flHdr < Attribute( "Halo3Hdr" ); Default( 0.0 ); >;
 	// The exposure state as a bindless index (Texture.Index, -1 none). The 3D skybox's draws only see their renderers' attributes, which Halo3SceneUpkeep sets to the scene's.
 	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
-	#include "halo/halo3_tone.hlsl"
-	#include "halo/halo3_exposure.hlsl"
+	#include "halo/halo3_tone.slangh"
+	#include "halo/halo3_exposure.slangh"
 	// Self-illumination exposure from the camera fx (self illum preferred exposure, exposure change): MCC exposes self-illumination by 2^(preferred + change * (stops - preferred)) instead of 2^stops (g_alt_exposure; Valhalla's capture: 0.28 of the scene's exposure). (0, 1) = the scene's exposure.
 	float2 g_vSelfIllumExposure < Attribute( "Halo3SelfIllumExposure" ); Default2( 0.0, 1.0 ); >;
 
@@ -1099,8 +1099,8 @@ PS
 	}
 
 	// ---- Objects' shadows: the sun's shadow map (Halo3SunLight), which only objects cast into; the level's own shadows are in its lightmaps.
-	#include "halo/sun_shadow.hlsl"
-	#include "halo/ambient_occlusion.hlsl"
+	#include "halo/sun_shadow.slangh"
+	#include "halo/ambient_occlusion.slangh"
 
 	// How much of a shadow on the level counts here: only inside a caster's volume, its bounding sphere's depth along the sun (the caster's sphere holding the blocker), fading over the far half as MCC's shadow_apply fades its projection (1 - (2d - 1)^4, d across the object's bounds, where it draws its volume). The CE reach of four radii past it let Standoff's roof pallet shadow the room below.
 	float H3ShadowReach( float3 positionWs, int cascade )
@@ -2008,7 +2008,7 @@ PS
 		return color;
 	}
 
-	#include "halo/halo3_atmosphere.hlsl"
+	#include "halo/halo3_atmosphere.slangh"
 
 	// Rayleigh + Mie single scattering between the camera and a point (HDR, before exposure): returns the inscattered light, the extinction through out.
 	float3 H3Atmosphere( float3 positionWs, out float3 extinction )

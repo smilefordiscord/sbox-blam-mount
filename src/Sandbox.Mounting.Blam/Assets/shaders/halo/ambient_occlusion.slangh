@@ -1,7 +1,7 @@
-#ifndef HALO_AMBIENT_OCCLUSION_HLSL
-#define HALO_AMBIENT_OCCLUSION_HLSL
+#ifndef HALO_AMBIENT_OCCLUSION_SLANGH
+#define HALO_AMBIENT_OCCLUSION_SLANGH
 
-#include "halo/color.hlsl"
+#include "halo/color.slangh"
 
 // s&box's screen-space ambient occlusion (GTAO, Sandbox.AmbientOcclusion), linear visibility in 0..1.
 // Returns 1 when AO is off, on translucent shaders (which skip the depth prepass), and in 3D skybox

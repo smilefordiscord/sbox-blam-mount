@@ -75,7 +75,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: these tell it a material blends (a static combo must follow it) or clips, so it keeps the material out of its depth prepass or clips it there.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -117,13 +117,13 @@ COMMON
 	#define S_TRANSLUCENT 0
 	#endif
 
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	// Every per-material parameter below is a slot of one float4 texture per material (ModelMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
 	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo1Params < Default( -1.0 ); >;
 
-	#include "halo/param_table.hlsl"
+	#include "halo/param_table.slangh"
 	#define H1Param( slot, fallback ) HaloParam( g_flHalo1Params, slot, fallback )
 
 	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
@@ -134,12 +134,12 @@ COMMON
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 
 	// Where the object's light is read from the light volume (world, s&box units).
 	float3 vHaloLightProbeWs : TEXCOORD14;
@@ -152,7 +152,7 @@ struct PixelInput
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	float4 g_vHaloLightProbe < Attribute( "HaloLightProbe" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 	#define g_flHaloLightProbeHeight H1Param( 0, float4( 25.8, 0.0, 0.0, 0.0 ) ).x
@@ -189,8 +189,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
 
 	#if HALO1_MODEL_CAMOUFLAGED
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
@@ -432,7 +432,7 @@ PS
 	#define HALO_OBJECT_TEXELS 10
 	#define HALO_OBJECT_FIRST 0
 	#define HALO_OBJECT_CHECK_TEXEL 9
-	#include "halo/object_table.hlsl"
+	#include "halo/object_table.slangh"
 
 	float3 LinearToSrgb( float3 c )
 	{
@@ -468,12 +468,12 @@ PS
 		return lit > 0.02;
 	}
 
-	#include "halo/halo1_maps.hlsl"
+	#include "halo/halo1_maps.slangh"
 
-	#include "halo/color.hlsl"
-	#include "halo/ambient_occlusion.hlsl"
+	#include "halo/color.slangh"
+	#include "halo/ambient_occlusion.slangh"
 
-	#include "halo/fog.hlsl"
+	#include "halo/fog.slangh"
 
 	// Objects shadowing themselves and each other, which Halo didn't do: the main light, where it comes
 	// from the sun's side, is blocked by the sun's shadow map (which only objects cast into; the level's
@@ -481,7 +481,7 @@ PS
 	// the HaloSunShadows attribute (first person models drawn away from the world, say).
 	float g_flHaloSunShadows < Attribute( "HaloSunShadows" ); Default( 1.0 ); >;
 
-	#include "halo/sun_shadow.hlsl"
+	#include "halo/sun_shadow.slangh"
 
 	float HaloObjectSunShadow( float3 positionWs, float3 normalWs, float3 toLight0, float4 positionSs )
 	{
@@ -621,7 +621,7 @@ PS
 	// lighting.
 	// The reflection (reflectedGamma) follows the object's light like the lit diffuse color, so on another game's map it's scaled back up with it (HaloObjectLightScale); the self-illumination (addedGamma) isn't.
 	// Halo's colors are display values; the frame buffer is encoded with the sRGB curve, so they go
-	// to linear and back with that curve (halo/color.hlsl). A plain 2.2 power is close for mid tones but crushes the
+	// to linear and back with that curve (halo/color.slangh). A plain 2.2 power is close for mid tones but crushes the
 	// darks: Halo 0.05 came out at 4/255 instead of 13, and objects in shade (b30's forest trunks)
 	// were near black next to ground drawn with the sRGB curve.
 	float4 ShadeHalo(Material m, float3 colorGamma, float3 reflectedGamma, float3 addedGamma, float3 haloLightGamma, bool haloLit, float3 specularLinear = 0, float ao = 1.0 )
@@ -681,7 +681,7 @@ PS
 	}
 
 	#if HALO1_MODEL_CAMOUFLAGED
-	#include "halo/halo1_camouflage.hlsl"
+	#include "halo/halo1_camouflage.slangh"
 	#endif
 
 	float4 MainPs( PixelInput i ) : SV_Target0

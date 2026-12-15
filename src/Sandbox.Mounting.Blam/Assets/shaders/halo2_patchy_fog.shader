@@ -26,7 +26,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -61,8 +61,8 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
-	#include "common/classes/Depth.hlsl"
+	#include "sbox/post/common.slangh"
+	#include "sbox/classes/depth.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );
@@ -94,8 +94,8 @@ PS
 	float4 g_vColor < Attribute( "HaloPatchyColor" ); >;
 	float4 g_vDensity < Attribute( "HaloPatchyDensity" ); >;
 
-	#include "halo/color.hlsl"
-	#include "halo/scene_depth.hlsl"
+	#include "halo/color.slangh"
+	#include "halo/scene_depth.slangh"
 
 	float Layer( Texture2D noise, float4 u, float4 v, float4 weights, float2 s )
 	{

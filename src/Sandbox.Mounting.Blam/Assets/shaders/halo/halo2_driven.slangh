@@ -1,7 +1,7 @@
 // Halo 2 parameters that follow the object's functions while a game plays (Halo2/DrivenParameters.cs).
 // The including shader declares g_flHaloFunction0-7 (the functions the game sets, 0-1, below 0 unset), g_vDriven0-3 (x the function's slot, -1 none; y the kind; z the target), g_vDrivenFrame0-3 (x the image count, y the image at rest) and g_tDrivenTable (row n holds parameter n's values over the function, 16 samples from 0 to 1).
-#ifndef HALO2_DRIVEN_HLSL
-#define HALO2_DRIVEN_HLSL
+#ifndef HALO2_DRIVEN_SLANGH
+#define HALO2_DRIVEN_SLANGH
 
 float ObjectFunction( float slot )
 {

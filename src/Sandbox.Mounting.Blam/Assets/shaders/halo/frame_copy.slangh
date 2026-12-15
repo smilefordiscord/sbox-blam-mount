@@ -1,8 +1,8 @@
 // Reading s&box's copy of the frame (FrameBufferCopyTexture), which can be larger than the viewport.
-#ifndef HALO_FRAME_COPY_HLSL
-#define HALO_FRAME_COPY_HLSL
+#ifndef HALO_FRAME_COPY_SLANGH
+#define HALO_FRAME_COPY_SLANGH
 
-#include "color.hlsl"
+#include "color.slangh"
 
 // Where a point of the viewport (0-1) is in the copy.
 float2 FrameCopyUv( float2 screenUv )

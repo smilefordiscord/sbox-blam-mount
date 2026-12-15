@@ -26,8 +26,8 @@ MODES
 
 COMMON
 {
-	#include "system.fxc"
-	#include "common.fxc"
+	#include "sbox/system.slangh"
+	#include "sbox/view.slangh"
 }
 
 // s&box's Vertex, filled by HudRenderer.

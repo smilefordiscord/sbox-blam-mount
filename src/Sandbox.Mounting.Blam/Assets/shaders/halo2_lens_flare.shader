@@ -27,7 +27,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -42,7 +42,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 
@@ -91,7 +91,7 @@ struct PixelInput
 
 VS
 {
-	#include "instancing.fxc"
+	#include "sbox/instancing.slangh"
 
 	// s&box units in a world unit.
 	static const float WorldUnit = 103.2;
@@ -258,8 +258,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -284,9 +284,9 @@ PS
 	CreateInputTexture2D( Flare, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	Texture2D g_tFlare < Channel( RGBA, Box( Flare ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
-	#include "halo/scene_depth.hlsl"
+	#include "halo/scene_depth.slangh"
 
 	// The fraction of the test square where nothing is nearer than the test point (reversed depth: larger is nearer):
 	// the part on screen, exactly, times the visible share of 8 x 8 samples over that part (off screen counts as

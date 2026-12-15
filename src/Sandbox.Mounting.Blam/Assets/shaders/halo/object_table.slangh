@@ -1,7 +1,7 @@
 // The object lighting table (Halo1/ObjectLightingTable.cs, Halo2/ObjectLightingTable.cs): 128 objects per row, HALO_OBJECT_TEXELS texels each.
 // The including shader defines HALO_OBJECT_TEXELS, HALO_OBJECT_FIRST (the first live row), HALO_OBJECT_CHECK_TEXEL (the texel whose w holds the row's own index), g_tObjectTable and g_flObjectCount first.
-#ifndef HALO_OBJECT_TABLE_HLSL
-#define HALO_OBJECT_TABLE_HLSL
+#ifndef HALO_OBJECT_TABLE_SLANGH
+#define HALO_OBJECT_TABLE_SLANGH
 
 float4 ObjectTexel( int index, int texel )
 {

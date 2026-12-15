@@ -31,7 +31,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -66,8 +66,8 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
-	#include "common/classes/Depth.hlsl"
+	#include "sbox/post/common.slangh"
+	#include "sbox/classes/depth.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );
@@ -85,7 +85,7 @@ PS
 	float3 g_vSunDirection < Attribute( "HaloSunDirection" ); Default3( 0, 0, 1 ); >;
 	float g_flSkyFogClear < Attribute( "HaloSunSkyFogClear" ); Default( 1.0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	// The sun's square in screen uv (y down): its centre and half size; false when the sun is behind the view.
 	bool SunSquare( out float2 centre, out float2 extent, out float c )

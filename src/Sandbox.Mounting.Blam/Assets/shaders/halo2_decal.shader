@@ -26,7 +26,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -42,7 +42,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -50,18 +50,18 @@ COMMON
 struct VertexInput
 {
 	float4 vDecalColor : TEXCOORD4 < Semantic( None ); >;
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
 	float4 vDecalColor : TEXCOORD14;
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	float g_flFadeK < Default( 0.0 ); >;
 
@@ -81,7 +81,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -119,7 +119,7 @@ PS
 	float g_flColorScale < Default( 1.0 ); >;
 	float g_flTextureAlpha < Default( 1.0 ); >;
 
-	#include "halo/fog.hlsl"
+	#include "halo/fog.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

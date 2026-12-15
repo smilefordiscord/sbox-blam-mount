@@ -34,7 +34,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -69,7 +69,7 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
+	#include "sbox/post/common.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );
@@ -86,7 +86,7 @@ PS
 	float g_flInputScale < Attribute( "HaloBloomInputScale" ); Default( 1.0 ); >;
 	float g_flBrightness < Attribute( "HaloBloomBrightness" ); Default( 0.375 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	// Halo's smallest bloom target for a screen of this shape: 120 tall, as wide as the shape makes it.
 	float2 HaloTargetSize( float aspect )

@@ -41,7 +41,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -76,8 +76,8 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
-	#include "common/classes/Depth.hlsl"
+	#include "sbox/post/common.slangh"
+	#include "sbox/classes/depth.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );

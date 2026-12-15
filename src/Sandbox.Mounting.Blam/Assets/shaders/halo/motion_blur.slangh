@@ -1,11 +1,11 @@
-// Halo 3's per-pixel motion blur (pixel shaders, after Depth.hlsl and Motion.hlsl):
+// Halo 3's per-pixel motion blur (pixel shaders, after sbox/classes/depth.slangh and sbox/classes/motion.slangh):
 // Each pixel's own motion, objects' included (s&box's object motion), at Halo's vertical strength both ways and the same 30 fps frame time scale, its length (not each axis) clamped; the camera's share fades toward the crosshair as Halo's does. A 16x16 tile max and a depth-aware gather either side (McGuire et al. 2012) blur a moving object over what's behind it.
 // Parameters:
 //   motion = ( expected / last frame time, 1 to blur, crosshair NDC x, y )
 //   blur   = ( max blur x, y, blur scale x, y )
 //   taps   = ( tap count, centre falloff, 0, s&box's motion blur strength )
-#ifndef HALO_MOTION_BLUR_HLSL
-#define HALO_MOTION_BLUR_HLSL
+#ifndef HALO_MOTION_BLUR_SLANGH
+#define HALO_MOTION_BLUR_SLANGH
 
 // Depths within this (s&box units) of each other are side by side, for the gather.
 static const float HaloMotionBlurSoftDepth = 4.0;

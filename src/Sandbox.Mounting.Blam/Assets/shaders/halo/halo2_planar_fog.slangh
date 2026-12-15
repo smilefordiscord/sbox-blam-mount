@@ -1,6 +1,6 @@
 // Halo 2's planar fog amount at a point (halo2_opaque.shader describes it); the including shader declares the planar fog attributes Halo2/PlanarFog.cs sets (g_vHaloPlanarFogPlane, g_vHaloPlanarFogColor, g_vHaloPlanarFogDepths, g_tHaloPlanarFogGradient, g_sHaloPlanarFogGradient).
-#ifndef HALO2_PLANAR_FOG_HLSL
-#define HALO2_PLANAR_FOG_HLSL
+#ifndef HALO2_PLANAR_FOG_SLANGH
+#define HALO2_PLANAR_FOG_SLANGH
 
 float Halo2PlanarFogAmount( float3 positionWs )
 {

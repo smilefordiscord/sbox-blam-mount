@@ -1,6 +1,6 @@
 // Halo 2's function evaluator for time curves (shader_engine.md section 5.1): texture coordinate scrolling and animated constants.
-#ifndef HALO2_FUNCTIONS_HLSL
-#define HALO2_FUNCTIONS_HLSL
+#ifndef HALO2_FUNCTIONS_SLANGH
+#define HALO2_FUNCTIONS_SLANGH
 
 // A shader that defines HALO2_OWN_TRANSITION_SHAPE brings its own TransitionShape.
 #ifndef HALO2_OWN_TRANSITION_SHAPE

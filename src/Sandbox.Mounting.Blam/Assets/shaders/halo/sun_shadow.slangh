@@ -1,6 +1,6 @@
-// The sun's shadow on objects and the level, shared by Halo 1 and Halo 3 (pixel shaders, after common/pixel.hlsl).
-#ifndef HALO_SUN_SHADOW_HLSL
-#define HALO_SUN_SHADOW_HLSL
+// The sun's shadow on objects and the level, shared by Halo 1 and Halo 3 (pixel shaders, after sbox/pixel.slangh).
+#ifndef HALO_SUN_SHADOW_SLANGH
+#define HALO_SUN_SHADOW_SLANGH
 
 // The sun's shadow, as DirectionalLightShadow::GetVisibility gives it, with three changes:
 // - The cascade is the first whose shadow map square holds the point, not the first whose sphere does. s&box leaves out of each cascade the casters entirely inside a box at the previous one's center (they're in that one), but a point under such a caster can be outside the previous sphere: its shadow went missing whenever the camera moved that boundary across it. Under the box, the previous square always holds it. The point must be inside the cascade's depth range too, as the sphere made sure of: from high up, a near cascade's square falls on ground further along the sunlight than its far plane, where nothing on that ground is in its shadow map (a tank on the far side of another lost its shadow whenever the camera looked down on the two).

@@ -1,6 +1,6 @@
 // Halo 3's auto exposure while its post-processing runs. The including shader declares g_flHdr (1 while it runs) and g_flExposureState (its state's bindless index, negative for none) first.
-#ifndef HALO3_EXPOSURE_HLSL
-#define HALO3_EXPOSURE_HLSL
+#ifndef HALO3_EXPOSURE_SLANGH
+#define HALO3_EXPOSURE_SLANGH
 
 // Whether the exposure comes from the auto exposure's state.
 bool H3LiveExposure()

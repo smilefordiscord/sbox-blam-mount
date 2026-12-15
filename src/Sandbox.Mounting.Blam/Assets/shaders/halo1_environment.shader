@@ -15,7 +15,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material clips, so its depth prepass clips it too.
 	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
@@ -38,13 +38,13 @@ COMMON
 	#define S_TRANSLUCENT 0
 	#endif
 
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	// Every per-material parameter below is a slot of one float4 texture per material (EnvironmentMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
 	// MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo1Params < Default( -1.0 ); >;
 
-	#include "halo/param_table.hlsl"
+	#include "halo/param_table.slangh"
 	#define H1Param( slot, fallback ) HaloParam( g_flHalo1Params, slot, fallback )
 
 	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
@@ -59,18 +59,18 @@ struct VertexInput
 	// The lightmap's incoming light direction (world space, length = how directional), level
 	// geometry only. Zero on models, which turns bump shading off.
 	float3 vIncidentLight : TEXCOORD4 < Semantic( None ); >;
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
 	float3 vIncidentLightWs : TEXCOORD14;
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -82,7 +82,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
@@ -181,7 +181,7 @@ PS
 	// Whether the bump map shades the lightmap (1) or not (0).
 	#define g_flBumpLighting H1Param( 31, float4( 0.0, 1.0, 0.0, 0.0 ) ).y
 
-	#include "halo/fog.hlsl"
+	#include "halo/fog.slangh"
 
 	// Objects' shadows on the level. Halo projected a blurred silhouette of each object along its own
 	// shadow vector and multiplied the level under it by a shadow color worked out from the lightmap
@@ -192,7 +192,7 @@ PS
 	// doesn't come from the sun's side (indoors, lit by lamps) the sun's shadow doesn't apply.
 	float g_flHaloObjectShadows < Attribute( "HaloObjectShadows" ); Default( 1.0 ); >;
 
-	#include "halo/sun_shadow.hlsl"
+	#include "halo/sun_shadow.slangh"
 
 	// Halo shadowed only from 0.5 bounding radii toward the sun to 4 past an object's center (render_object_shadow_end), fading through "rasterizer\linear corner fade", so shadows never fell through floors.
 	StructuredBuffer<float4> g_HaloShadowCasters < Attribute( "HaloShadowCasters" ); >;
@@ -274,11 +274,11 @@ PS
 	#define HALO_OBJECT_TEXELS 10
 	#define HALO_OBJECT_FIRST 0
 	#define HALO_OBJECT_CHECK_TEXEL 9
-	#include "halo/object_table.hlsl"
+	#include "halo/object_table.slangh"
 
-	#include "halo/halo1_maps.hlsl"
+	#include "halo/halo1_maps.slangh"
 
-	#include "halo/halo1_periodic.hlsl"
+	#include "halo/halo1_periodic.slangh"
 
 	// anim = (function, period in seconds, phase, scale).
 	float Animate( float4 anim )
@@ -297,8 +297,8 @@ PS
 		return q * q;
 	}
 
-	#include "halo/stock_light.hlsl"
-	#include "halo/ambient_occlusion.hlsl"
+	#include "halo/stock_light.slangh"
+	#include "halo/ambient_occlusion.slangh"
 
 	// Halo's dynamic lights (fires, flashing lights, glowing machinery) lit the level as well as
 	// objects, on top of the lightmap. ObjectLights marks them by turning their transmissive

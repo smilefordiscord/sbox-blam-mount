@@ -1,6 +1,6 @@
 // Halo 1's detail map blends and reflection cube map. The including shader declares g_flReflectionCube (a bindless cube index, negative for none) and g_sCubeTrilinear first.
-#ifndef HALO1_MAPS_HLSL
-#define HALO1_MAPS_HLSL
+#ifndef HALO1_MAPS_SLANGH
+#define HALO1_MAPS_SLANGH
 
 // A detail map over a color: 0 double biased multiply, 1 multiply, 2 double biased add.
 float3 ApplyDetail( float3 color, float3 detail, float function )

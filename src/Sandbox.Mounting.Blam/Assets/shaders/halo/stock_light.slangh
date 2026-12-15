@@ -1,5 +1,5 @@
-#ifndef HALO_STOCK_LIGHT_HLSL
-#define HALO_STOCK_LIGHT_HLSL
+#ifndef HALO_STOCK_LIGHT_SLANGH
+#define HALO_STOCK_LIGHT_SLANGH
 
 // s&box lights on the Halo CE and Halo 2 shaders. The mount marks a Halo light it makes (Halo CE's dynamic lights, Halo 2's light tags) by turning its transmissive contribution off, and those shaders light it Halo's way.
 // s&box turns transmissive on for every light by default (Sandbox's flashlight has it), so it marks the lights that aren't Halo's; marked by having it, the flashlight was lit Halo's way at its full 12.7 colour.

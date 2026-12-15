@@ -16,7 +16,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 }
 
 MODES
@@ -26,25 +26,25 @@ MODES
 
 COMMON
 {
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 	float3 vSkyDirection : TEXCOORD14;
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	// The skybox mesh is drawn around the camera, scaled out to the far plane. Its object space
 	// position doubles as the view direction for the pixel shader.
@@ -60,7 +60,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	// Drawn behind everything else, like s&box's own sky shaders.
 	RenderState( CullMode, NONE );
@@ -73,7 +73,7 @@ PS
 	CreateInputTexture2D( SkyAtlas, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 1.00 ) );
 	Texture2D g_tSkyAtlas < Channel( RGBA, Box( SkyAtlas ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	#include "halo/cube_face.hlsl"
+	#include "halo/cube_face.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

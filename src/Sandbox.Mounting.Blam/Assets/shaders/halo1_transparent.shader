@@ -30,7 +30,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -54,24 +54,24 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	StaticCombo( S_FLAG_CLOTH, F_FLAG_CLOTH, Sys( ALL ) );
 
@@ -165,7 +165,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -329,9 +329,9 @@ PS
 	// strong. Not for everything: over bright backgrounds Halo's blend covered closer to a.
 	float g_flGammaAlpha < Default( 0.0 ); >;
 
-	#include "halo/frame_copy.hlsl"
+	#include "halo/frame_copy.slangh"
 
-	#include "halo/scene_fog.hlsl"
+	#include "halo/scene_fog.slangh"
 
 	// Halo's atmospheric fog density and gamma color at a point, taken back out of s&box's fog, which holds the density raised to 2.2 (ScenarioSceneLoader.BuildFog).
 	float HaloAtmosphere( float3 positionWs, float2 screen, out float3 colorGamma )

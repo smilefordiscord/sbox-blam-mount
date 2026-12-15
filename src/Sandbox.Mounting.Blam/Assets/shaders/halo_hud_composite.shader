@@ -21,7 +21,7 @@ MODES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -58,7 +58,7 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
+	#include "sbox/post/common.slangh"
 
 	RenderState( BlendEnable, false );
 	RenderState( DepthEnable, false );
@@ -69,7 +69,7 @@ PS
 	Texture2D g_tColorBuffer < Attribute( "ColorBuffer" ); SrgbRead( true ); >;
 	Texture2D g_tHudLayer < Attribute( "HaloHudLayer" ); SrgbRead( false ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

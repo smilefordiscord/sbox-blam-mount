@@ -46,7 +46,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -68,7 +68,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 
@@ -78,17 +78,17 @@ COMMON
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	// Overlays: the fraction of its distance a vertex is pulled toward the camera (s&box's depth is reversed, so
 	// scaling z by 1 + bias brings the depth that much nearer), to draw over the surface it lies on.
@@ -111,7 +111,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -169,7 +169,7 @@ PS
 	// colours, which its blending then mixes as Halo's does.
 	float g_flHaloSkyGamma < Attribute( "HaloSkyGamma" ); Default( 0.0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	// Cropped centre of the frame for the sniper rifle's scope screen (Halo2/ScopeCapture.cs).
 	Texture2D g_tHaloScopeFrame < Attribute( "HaloScopeFrame" ); SrgbRead( false ); >;
@@ -179,7 +179,7 @@ PS
 		Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 		SamplerState g_sBehind < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	#include "halo/frame_copy.hlsl"
+	#include "halo/frame_copy.slangh"
 
 	#endif
 
@@ -288,7 +288,7 @@ PS
 	#define HALO_OBJECT_TEXELS 17
 	#define HALO_OBJECT_FIRST 1
 	#define HALO_OBJECT_CHECK_TEXEL 4
-	#include "halo/object_table.hlsl"
+	#include "halo/object_table.slangh"
 
 	// The primary and secondary change colours exactly as halo2_opaque.shader's ChangeColor (see there).
 	float4 g_vHaloChangeColor0 < Attribute( "HaloChangeColor0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -383,9 +383,9 @@ PS
 	CreateInputTexture2D( DrivenTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
 	Texture2D g_tDrivenTable < Channel( RGBA, Box( DrivenTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	#include "halo/halo2_functions.hlsl"
-	#include "halo/halo2_driven.hlsl"
-	#include "halo/halo2_combiner.hlsl"
+	#include "halo/halo2_functions.slangh"
+	#include "halo/halo2_driven.slangh"
+	#include "halo/halo2_combiner.slangh"
 
 	// The cube stage's cube map (g_flCubeMap) in a direction; black without one.
 	float3 SampleCube( float3 dir )
@@ -395,7 +395,7 @@ PS
 		return saturate( Bindless::GetTextureCube( (int)round( g_flCubeMap ) ).Sample( g_sCubeTrilinear, dir ).rgb );
 	}
 
-	#include "halo/fog.hlsl"
+	#include "halo/fog.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

@@ -34,7 +34,7 @@ MODES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -71,7 +71,7 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
+	#include "sbox/post/common.slangh"
 
 	RenderState( BlendEnable, false );
 
@@ -99,7 +99,7 @@ PS
 	float g_flDesaturationAdditive < Attribute( "HaloDesaturationAdditive" ); Default( 0.0 ); >;
 	float g_flDesaturationMasked < Attribute( "HaloDesaturationMasked" ); Default( 0.0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	// The frame in gamma space.
 	float3 Frame( float2 uv )

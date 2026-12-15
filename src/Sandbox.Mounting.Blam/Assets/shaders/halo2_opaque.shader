@@ -38,7 +38,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: these tell it a material blends (a static combo must follow it) or clips, so it keeps the material out of its depth prepass or clips it there.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -73,13 +73,13 @@ COMMON
 	#define S_TRANSLUCENT 0
 	#endif
 
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	// Every per-material parameter below is a slot of one float4 texture per material (OpaqueMaterial.Params), which the material reaches by g_flHalo2Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
 	// MaterialParamTable reads the layout and defaults from this file's H2Param and H2Texture defines: H2Param( slot, its value while the material has no parameter texture ) and a swizzle, H2Texture( slot, the colour of the 1x1 texture an empty slot holds ).
 	float g_flHalo2Params < Default( -1.0 ); >;
 
-	#include "halo/param_table.hlsl"
+	#include "halo/param_table.slangh"
 	#define H2Param( slot, fallback ) HaloParam( g_flHalo2Params, slot, fallback )
 
 	// A texture slot's texture by its bindless index in the slot's x (Texture.Index, the raw view: these are read without sRGB decoding).
@@ -110,7 +110,7 @@ struct VertexInput
 	float3 vPrtTransferA : TEXCOORD6 < Semantic( None ); >;
 	float3 vPrtTransferB : TEXCOORD7 < Semantic( None ); >;
 	float3 vPrtTransferC : TEXCOORD8 < Semantic( None ); >;
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
@@ -134,12 +134,12 @@ struct PixelInput
 	// make a vector longer than 1, which faced every pixel more to the eye (highlight ~1.1x, more of the facing
 	// specular colour against MCC on Zanzibar's drums).
 	float3 vObjectEyeTs : TEXCOORD5;
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	// MCC's shader LOD for level geometry (docs/halo2: bsp_lod.md): the cluster's or instance's bounding
 	// sphere sized as 480 r / (depth tan(vfov / 2)) (its depth along the view, at least 0.1 world units), in steps of
@@ -183,8 +183,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
 
 	#if HALO2_OPAQUE_CAMO
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
@@ -491,7 +491,7 @@ PS
 	#define HALO_OBJECT_TEXELS 17
 	#define HALO_OBJECT_FIRST 1
 	#define HALO_OBJECT_CHECK_TEXEL 4
-	#include "halo/object_table.hlsl"
+	#include "halo/object_table.slangh"
 
 	// An object's lighting: its row of g_tObjectTable, else what it was lit with as it moved, else the fallback.
 	struct HaloObjectLight
@@ -573,7 +573,7 @@ PS
 			+ saturate( max( bumpZ, 0.0 ) * o.Ambient );
 	}
 
-	#include "halo/halo2_functions.hlsl"
+	#include "halo/halo2_functions.slangh"
 
 	//
 	// Parameters that follow the object's functions while a game plays (Halo2/DrivenParameters.cs).
@@ -601,7 +601,7 @@ PS
 	#define g_tDrivenTable H2Texture( 123, float4( 0.0, 0.0, 0.0, 0.0 ) )
 
 	#define HALO2_DRIVEN_PREPARED
-	#include "halo/halo2_driven.hlsl"
+	#include "halo/halo2_driven.slangh"
 
 	// Each scrolling slot's role and offsets, and each animated constant's target (w its period) and value at the current time, read and worked out once per pixel by AnimationPrepare (see DrivenPrepare).
 	static float s_flUvAnimRole[4];
@@ -897,7 +897,7 @@ PS
 	// bitmap, read bilinearly), and blends in its gamma space frame buffer. It leaves the sky alone (g_flHaloSky).
 	#define g_flHaloSky H2Param( 124, float4( 1.0, 0.0, -1.0, 0.0 ) ).y
 
-	#include "halo/fog.hlsl"
+	#include "halo/fog.slangh"
 
 	// Halo 2's planar fog (Halo2/PlanarFog.cs; docs/halo2: planar_fog.md), drawn by MCC before its
 	// atmospheric fog: u = view depth / opaque distance, v = depth below the plane / opaque depth, both world units;
@@ -911,7 +911,7 @@ PS
 	Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
 	SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	#include "halo/halo2_planar_fog.hlsl"
+	#include "halo/halo2_planar_fog.slangh"
 
 	// None on the sky, or where the vertex shader found the point outside the fog.
 	float HaloPlanarFogAmount( float3 positionWs, float inFog )
@@ -939,9 +939,9 @@ PS
 		return lerp( LightFalloff[i], LightFalloff[i + 1], saturate( x - i ) );
 	}
 
-	#include "halo/stock_light.hlsl"
-	#include "halo/ambient_occlusion.hlsl"
-	#include "halo/sun_shadow.hlsl"
+	#include "halo/stock_light.slangh"
+	#include "halo/ambient_occlusion.slangh"
+	#include "halo/sun_shadow.slangh"
 
 	// Objects' shadows from the sun's shadow map (Halo2SunLight; only objects cast into it, the level's shadows are baked): 0 turns them off for a renderer (first person view models).
 	float g_flHaloSunShadows < Attribute( "HaloSunShadows" ); Default( 1.0 ); >;

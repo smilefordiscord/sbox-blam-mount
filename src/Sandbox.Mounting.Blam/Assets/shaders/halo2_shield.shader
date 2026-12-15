@@ -32,7 +32,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -49,7 +49,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 
@@ -105,12 +105,12 @@ COMMON
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 
 	// The bind pose position in world units, and w = how much the unshifted surface faces the camera (0-1).
 	float4 vShieldPositionOs : TEXCOORD14;
@@ -118,7 +118,7 @@ struct PixelInput
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -143,7 +143,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -214,13 +214,13 @@ PS
 	// Halo 2's function evaluator for time curves (as in halo2_plasma.shader).
 	//
 
-	#include "halo/halo2_functions.hlsl"
+	#include "halo/halo2_functions.slangh"
 
-	#include "halo/noise_volume.hlsl"
+	#include "halo/noise_volume.slangh"
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
-	#include "halo/frame_copy.hlsl"
+	#include "halo/frame_copy.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

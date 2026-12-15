@@ -1,6 +1,6 @@
 // The sRGB curve between Halo's gamma space colours and linear light, shared by every game's shaders.
-#ifndef HALO_COLOR_HLSL
-#define HALO_COLOR_HLSL
+#ifndef HALO_COLOR_SLANGH
+#define HALO_COLOR_SLANGH
 
 // The curve itself, for colours already clamped as the caller needs.
 float3 SrgbCurveToLinear( float3 c )

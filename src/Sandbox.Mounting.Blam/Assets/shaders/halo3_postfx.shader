@@ -37,7 +37,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -72,9 +72,9 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
-	#include "common/classes/Depth.hlsl"
-	#include "common/classes/Motion.hlsl"
+	#include "sbox/post/common.slangh"
+	#include "sbox/classes/depth.slangh"
+	#include "sbox/classes/motion.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );
@@ -117,8 +117,8 @@ PS
 	int g_nDebug < Attribute( "Halo3PostDebug" ); Default( 0 ); >;
 
 	#define Luma float3( 0.299, 0.587, 0.114 )
-	#include "halo/halo3_tone.hlsl"
-	#include "halo/motion_blur.hlsl"
+	#include "halo/halo3_tone.slangh"
+	#include "halo/motion_blur.slangh"
 	static const int History = 60;
 
 	float2 TexelOf( Texture2D t )

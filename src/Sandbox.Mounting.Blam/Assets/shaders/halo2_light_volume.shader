@@ -27,7 +27,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -42,7 +42,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 
@@ -138,12 +138,12 @@ COMMON
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 
 	// The marker's position and the distance fade; its forward (unit) and the object's scale; this pixel's normalized
 	// device coordinates.
@@ -154,7 +154,7 @@ struct PixelInput
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -219,8 +219,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -240,7 +240,7 @@ PS
 	Texture2D g_tLightVolume < Channel( RGBA, Box( LightVolume ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 	Texture2D g_tFrameBufferCopyTexture < Attribute( "FrameBufferCopyTexture" ); SrgbRead( false ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

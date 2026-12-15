@@ -1,10 +1,10 @@
 // Halo 1's active camouflage: the frame copy read off the pixel's own position by a perturbation looked up by the surface's normal as the camera sees it.
 // The including shader declares g_tFrameBufferCopyTexture, g_sClamp, g_flDistortionCube, g_vCamoRefraction, g_vCamoDistanceFalloff, g_vCamoTint, g_vCamoHyperStealthTint and g_flHaloCamoHyperStealth first.
-#ifndef HALO1_CAMOUFLAGE_HLSL
-#define HALO1_CAMOUFLAGE_HLSL
+#ifndef HALO1_CAMOUFLAGE_SLANGH
+#define HALO1_CAMOUFLAGE_SLANGH
 
-#include "color.hlsl"
-#include "frame_copy.hlsl"
+#include "color.slangh"
+#include "frame_copy.slangh"
 
 float4 SampleDistortion( float3 dir )
 {

@@ -1,6 +1,6 @@
 // Halo 1's periodic functions for animated shaders.
-#ifndef HALO1_PERIODIC_HLSL
-#define HALO1_PERIODIC_HLSL
+#ifndef HALO1_PERIODIC_SLANGH
+#define HALO1_PERIODIC_SLANGH
 
 float Hash( float n )
 {

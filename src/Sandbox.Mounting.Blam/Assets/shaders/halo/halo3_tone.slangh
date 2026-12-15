@@ -1,6 +1,6 @@
 // Halo 3's tone curve (final_composite's tone_curve_constants, as MCC sets them).
-#ifndef HALO3_TONE_HLSL
-#define HALO3_TONE_HLSL
+#ifndef HALO3_TONE_SLANGH
+#define HALO3_TONE_SLANGH
 
 // The tone curve's white point: Halo 3 materials write x = colour * 2^stops / H3WhitePoint.
 static const float H3WhitePoint = 1.4938016;

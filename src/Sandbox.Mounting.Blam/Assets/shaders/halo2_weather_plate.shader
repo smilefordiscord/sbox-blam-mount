@@ -28,7 +28,7 @@ FEATURES
 
 COMMON
 {
-	#include "postprocess/shared.hlsl"
+	#include "sbox/post/shared.slangh"
 }
 
 struct VertexInput
@@ -63,8 +63,8 @@ VS
 
 PS
 {
-	#include "postprocess/common.hlsl"
-	#include "common/classes/Depth.hlsl"
+	#include "sbox/post/common.slangh"
+	#include "sbox/classes/depth.slangh"
 
 	RenderState( DepthEnable, false );
 	RenderState( DepthWriteEnable, false );
@@ -87,8 +87,8 @@ PS
 	// View depth where the plate starts, and over how far it comes in (s&box units).
 	float4 g_vDepthBlend < Attribute( "HaloWeatherDepthBlend" ); >;
 
-	#include "halo/color.hlsl"
-	#include "halo/scene_depth.hlsl"
+	#include "halo/color.slangh"
+	#include "halo/scene_depth.slangh"
 
 	float LayerAlpha( Texture2D layer, float4 uv, float2 screen, float planeHeight )
 	{

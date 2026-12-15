@@ -13,7 +13,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 }
 
 MODES
@@ -25,7 +25,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -89,7 +89,7 @@ VS
 
 PS
 {
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	RenderState( CullMode, NONE );
 	RenderState( DepthEnable, true );
@@ -112,8 +112,8 @@ PS
 	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
 	float g_flSceneExposureStops < Attribute( "Halo3SceneExposureStops" ); Default( 0.0 ); >;
 
-	#include "halo/halo3_tone.hlsl"
-	#include "halo/halo3_exposure.hlsl"
+	#include "halo/halo3_tone.slangh"
+	#include "halo/halo3_exposure.slangh"
 
 	float3 Finish( float3 c )
 	{

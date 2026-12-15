@@ -24,7 +24,7 @@ FEATURES
 
 COMMON
 {
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 }
 
 struct VertexInput
@@ -64,7 +64,7 @@ VS
 
 PS
 {
-	#include "common/classes/Depth.hlsl"
+	#include "sbox/classes/depth.slangh"
 
 	RenderState( CullMode, NONE );
 	RenderState( DepthEnable, false );

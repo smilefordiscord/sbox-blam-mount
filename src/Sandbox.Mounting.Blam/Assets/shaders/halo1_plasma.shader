@@ -32,7 +32,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -48,7 +48,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 
@@ -82,12 +82,12 @@ COMMON
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 
 	// Model space position, in world units, and w = how much the vertex faces the camera (signed).
 	float4 vPlasmaPositionOs : TEXCOORD14;
@@ -95,7 +95,7 @@ struct PixelInput
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -119,8 +119,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/scene_fog.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/scene_fog.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -152,9 +152,9 @@ PS
 	float3 g_vHaloPlasmaTint < Attribute( "HaloPlasmaTint" ); Default3( -1.0, -1.0, -1.0 ); >;
 	float g_flPlasmaIntensityExponent < Default( 1.0 ); >;
 
-	#include "halo/noise_volume.hlsl"
+	#include "halo/noise_volume.slangh"
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

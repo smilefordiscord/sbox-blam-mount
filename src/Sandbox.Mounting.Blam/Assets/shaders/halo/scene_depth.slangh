@@ -1,6 +1,6 @@
-// The depth buffer for flare occlusion tests (pixel shaders, after common/pixel.hlsl).
-#ifndef HALO_SCENE_DEPTH_HLSL
-#define HALO_SCENE_DEPTH_HLSL
+// The depth buffer for flare occlusion tests (pixel shaders, after sbox/pixel.slangh).
+#ifndef HALO_SCENE_DEPTH_SLANGH
+#define HALO_SCENE_DEPTH_SLANGH
 
 // s&box keeps reverse-Z depth 0-0.02 for the 3D skybox; the world is drawn over 0.02-1.
 static const float WorldMinZ = 0.02;

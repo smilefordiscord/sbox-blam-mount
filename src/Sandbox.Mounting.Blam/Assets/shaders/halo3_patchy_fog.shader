@@ -24,7 +24,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -53,8 +53,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "common/classes/Depth.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "sbox/classes/depth.slangh"
 
 	RenderState( CullMode, NONE );
 	// Not depth tested: walls nearer than the quad would cut the dust off with a hard edge; each pixel fades its sheets by the scene depth behind them itself.
@@ -100,8 +100,8 @@ PS
 	float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 ); >;
 	float g_flSceneExposureStops < Attribute( "Halo3SceneExposureStops" ); Default( 0.0 ); >;
 
-	#include "halo/halo3_tone.hlsl"
-	#include "halo/halo3_exposure.hlsl"
+	#include "halo/halo3_tone.slangh"
+	#include "halo/halo3_exposure.slangh"
 
 	float Stops()
 	{

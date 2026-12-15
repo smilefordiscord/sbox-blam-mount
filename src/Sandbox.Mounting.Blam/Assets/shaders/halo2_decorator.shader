@@ -22,7 +22,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material clips, so its depth prepass clips it too.
 	Feature( F_ALPHA_TEST, 0..1, "Rendering" );
@@ -38,7 +38,7 @@ COMMON
 {
 	#define S_ALPHA_TEST 1
 	#define S_TRANSLUCENT 0
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -48,18 +48,18 @@ struct VertexInput
 	float3 vAnchor : TEXCOORD4 < Semantic( None ); >;
 	float3 vDecoratorColor : TEXCOORD5 < Semantic( None ); >;
 	float4 vDecorator : TEXCOORD6 < Semantic( None ); >;
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
 	float3 vDecoratorColor : TEXCOORD14;
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -87,7 +87,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 	RenderState( CullMode, NONE );
@@ -97,7 +97,7 @@ PS
 	CreateInputTexture2D( Map, Linear, 8, "None", "_color", ",0/,0/0", Default4( 1.00, 1.00, 1.00, 1.00 ) );
 	Texture2D g_tMap < Channel( RGBA, Box( Map ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	#include "halo/fog.hlsl"
+	#include "halo/fog.slangh"
 
 	// Halo 2's planar fog, as in halo2_opaque.shader (Halo2/PlanarFog.cs sets these on every model).
 	float4 g_vHaloPlanarFogPlane < Attribute( "HaloPlanarFogPlane" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
@@ -106,7 +106,7 @@ PS
 	Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
 	SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
-	#include "halo/halo2_planar_fog.hlsl"
+	#include "halo/halo2_planar_fog.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

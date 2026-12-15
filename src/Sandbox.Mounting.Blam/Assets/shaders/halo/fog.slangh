@@ -1,8 +1,8 @@
 // Halo's atmospheric fog from s&box's gradient fog constants, which the mount sets from the level's fog.
-#ifndef HALO_FOG_HLSL
-#define HALO_FOG_HLSL
+#ifndef HALO_FOG_SLANGH
+#define HALO_FOG_SLANGH
 
-#include "color.hlsl"
+#include "color.slangh"
 
 // How far through the gradient fog a point is, 0-1 by view depth.
 float HaloFogDepth( float3 positionWs )

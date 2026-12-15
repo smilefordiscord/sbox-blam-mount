@@ -30,7 +30,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -51,24 +51,24 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -79,8 +79,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -188,7 +188,7 @@ PS
 	}
 
 	#define HALO2_OWN_TRANSITION_SHAPE 1
-	#include "halo/halo2_functions.hlsl"
+	#include "halo/halo2_functions.slangh"
 
 	// A 2D simple transform (uv * xy + zw) with time curves added to its offsets.
 	float2 SimpleXform( float2 uv, float4 xform, float4 ua, float4 ub, float4 va, float4 vb )
@@ -196,7 +196,7 @@ PS
 		return uv * xform.xy + xform.zw + float2( AnimatedValue( ua, ub ), AnimatedValue( va, vb ) );
 	}
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	// The cube reflection bitmap (g_flReflectionCube) in a direction; black without one.
 	float3 SampleReflectionCube( float3 dir )
@@ -230,7 +230,7 @@ PS
 		return uv + float2( dot( m.xy, d ), dot( m.zw, d ) );
 	}
 
-	#include "halo/cube_face.hlsl"
+	#include "halo/cube_face.slangh"
 
 	// The reflection in a direction, gamma space: the face of the cube it points into, at the point where it meets
 	// that face's view (each face rendered with a 90 degree view: forward and up as below, right = forward x up).

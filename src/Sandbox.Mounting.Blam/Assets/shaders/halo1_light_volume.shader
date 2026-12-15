@@ -29,7 +29,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -44,7 +44,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 
@@ -95,12 +95,12 @@ COMMON
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 
 	// The marker's position (world, no lighting offset) and the brightness scale; its forward
 	// (unit) and the object's scale; this pixel's normalized device coordinates.
@@ -111,7 +111,7 @@ struct PixelInput
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	// Perpendicular and parallel brightness scales, and the brightness scale function's value
 	// (1 when the light volume has none).
@@ -181,8 +181,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/scene_fog.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/scene_fog.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 

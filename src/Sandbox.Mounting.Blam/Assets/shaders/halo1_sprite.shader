@@ -46,7 +46,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -67,7 +67,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -252,8 +252,8 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/scene_fog.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/scene_fog.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -324,7 +324,7 @@ PS
 	// Nearer than this (s&box units, a world unit) a pixel is taken to be a first person view model.
 	static const float FirstPersonDepth = 103.2;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	// What adding (direction 1) or subtracting (-1) a gamma space color over what's behind changes in linear space, as Halo's gamma space blend would.
 	// It's the color itself, scaled so its brightness changes as Halo's would: the per channel difference against the grabbed frame would swap hues wherever the grab isn't the frame (an earlier smoke particle darkening it).

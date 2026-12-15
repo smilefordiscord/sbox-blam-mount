@@ -1,6 +1,6 @@
 // Which of a BSP's fogs a point is in, from the collision tree PlanarFog.cs writes. The including shader declares g_tPlanarFogTree first.
-#ifndef HALO1_FOG_TREE_HLSL
-#define HALO1_FOG_TREE_HLSL
+#ifndef HALO1_FOG_TREE_SLANGH
+#define HALO1_FOG_TREE_SLANGH
 
 // The collision tree's nodes per row of its texture; PlanarFog.cs uses the same.
 static const int TreeNodesPerRow = 1024;

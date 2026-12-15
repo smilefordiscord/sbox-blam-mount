@@ -56,7 +56,7 @@ if not errorlevel 1 (
 )
 
 echo Building and deploying Halo mounts to: %SBOX_DIR%\mounts\blam
-echo ^(The first map load after a build compiles the shaders and takes a while.^)
+echo ^(The build cooks the mount's shaders with s^&box's ShaderCompiler; the first build after an s^&box update takes a while.^)
 echo.
 
 dotnet build "%REPO_DIR%src\Sandbox.Mounting.Blam" -c Release -p:DeployToSbox=true -p:SboxDir="%SBOX_DIR%" %1 %2 %3 %4 %5 %6 %7 %8 %9

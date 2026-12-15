@@ -22,7 +22,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -40,7 +40,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define S_UV2 1
 	#define CUSTOM_MATERIAL_INPUTS
@@ -48,17 +48,17 @@ COMMON
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -69,11 +69,11 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
-	#include "common/classes/DynamicReflections.hlsl"
+	#include "sbox/classes/dynamic_reflections.slangh"
 
 	// Pass 0 (water, and the glass in object models' own resources) draws what's behind from the
 	// frame buffer copy and writes it out opaque. Glass in levels and on placed objects draws like
@@ -211,11 +211,11 @@ PS
 	Texture2D g_tHaloFogPlaneBehind < Attribute( "HaloFogPlaneBehind" ); SrgbRead( false ); >;
 	bool g_bHaloHasFogPlaneBehind < Attribute( "HaloHasFogPlaneBehind" ); Default( 0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
-	#include "halo/scene_fog.hlsl"
+	#include "halo/scene_fog.slangh"
 
-	#include "halo/halo1_fog_tree.hlsl"
+	#include "halo/halo1_fog_tree.slangh"
 
 	// Fogs a color seen at a point by the camera's fog, as halo1_fog_plane.shader fogs the level.
 	// coverage is how much the fog hides it. The density is raised to 2.2 like the fog does, to
@@ -283,7 +283,7 @@ PS
 		return GammaToLinearSaturated( gamma );
 	}
 
-	#include "halo/halo1_maps.hlsl"
+	#include "halo/halo1_maps.slangh"
 
 	// The mirror glass's reflection at a screen position (pixels), gamma space: its mirror, else
 	// s&box's dynamic reflections, else black.

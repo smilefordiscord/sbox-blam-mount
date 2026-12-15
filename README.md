@@ -85,7 +85,7 @@ Or build with `dotnet`:
 dotnet build src/Sandbox.Mounting.Blam -c Release -p:DeployToSbox=true -p:SboxDir="D:\path\to\sbox"
 ```
 
-Start s&box and enable Halo: Combat Evolved, Halo 2 or Halo 3 in the mount list. The first map load after a build or an s&box update takes longer while s&box compiles the shaders.
+Start s&box and enable Halo: Combat Evolved, Halo 2 or Halo 3 in the mount list. The build cooks the mount's shaders into `.shader_c` files with s&box's `ShaderCompiler`, which s&box loads as they are; cooked shaders are tied to the s&box version, so run `build.bat` again after every s&box update.
 
 A Debug build (without `-c Release`) adds developer console variables: `halo_perf`, `halo3_postfx_debug`, `halo3_shadow_debug`, `halo3_particles_by_system`, `halo3_particles_single_pass` and `halo_hold`.
 
@@ -118,7 +118,7 @@ Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_ca
 - `src/Sandbox.Mounting.Blam/Assets/shaders/` — custom shaders for Halo CE, Halo 2, and Halo 3 rendering.
 - `tools/Blam.Tests/` — headless xUnit tests of `Blam/`: synthetic tier 1, opt-in tier 2 against the installed MCC.
 - `tools/GameplayCodeGen/` — build-time wrapper around s&box's code generator so `[Sync]` and `[Rpc]` work in `Gameplay/`.
-- `tools/write-shader-variants.ps1` — writes the shader variants (a shader with a define of its own) during the build; s&box compiles the shader sources itself.
+- `tools/write-shader-variants.ps1` — writes the shader variants (a shader with a define of its own) during the build, which then cooks every shader into a `.shader_c` in the s&box install.
 
 ## Credits
 

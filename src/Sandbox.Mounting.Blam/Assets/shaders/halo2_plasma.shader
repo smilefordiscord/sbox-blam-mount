@@ -26,7 +26,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -43,24 +43,24 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput v )
 	{
@@ -71,7 +71,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -201,9 +201,9 @@ PS
 	CreateInputTexture2D( DrivenTable, Linear, 8, "None", "_color", ",0/,0/0", Default4( 0.00, 0.00, 0.00, 0.00 ) );
 	Texture2D g_tDrivenTable < Channel( RGBA, Box( DrivenTable ), Linear ); OutputFormat( RGBA8888 ); SrgbRead( false ); >;
 
-	#include "halo/halo2_functions.hlsl"
-	#include "halo/halo2_driven.hlsl"
-	#include "halo/halo2_combiner.hlsl"
+	#include "halo/halo2_functions.slangh"
+	#include "halo/halo2_driven.slangh"
+	#include "halo/halo2_combiner.slangh"
 
 	// Halo's plasma kernel on two noise values: the band (x1 = sat( 4p ), p = (0.502 - |a - b|)^2, the select
 	// done the combiner's way), and the sharpening steps y = (step >= 0.5) * (2x - 1)^2.
@@ -228,14 +228,14 @@ PS
 		return round( step ) * ( 2 * x - 1 ) * ( 2 * x - 1 );
 	}
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
-	#include "halo/frame_copy.hlsl"
+	#include "halo/frame_copy.slangh"
 
 	// Halo 2's atmospheric fog, as in halo2_opaque.shader (amount by view depth; none on the sky).
 	float g_flHaloSky < Default( 0.0 ); >;
 
-	#include "halo/fog.hlsl"
+	#include "halo/fog.slangh"
 
 	float4 MainPs( PixelInput i ) : SV_Target0
 	{

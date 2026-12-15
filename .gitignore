@@ -8,6 +8,9 @@ obj/
 # Asset GUIDs the s&box editor writes next to files it opens.
 *.meta
 
+# Cooked shaders: the build makes them in the s&box install, for its version.
+*.shader_c
+
 # Never commit game content extracted from a local install.
 *.map
 *.dds

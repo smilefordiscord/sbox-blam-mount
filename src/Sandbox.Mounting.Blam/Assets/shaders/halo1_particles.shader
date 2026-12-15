@@ -35,7 +35,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 
 	// Borealis reads only features from a shader shipped as source: this tells it a material blends (with the static combo in PS), so it keeps the material out of its depth prepass.
 	Feature( F_TRANSLUCENT, 0..1, "Rendering" );
@@ -57,7 +57,7 @@ COMMON
 {
 	#define S_TRANSLUCENT 1
 	#define BLEND_MODE_ALREADY_SET 1
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 
 	#define CUSTOM_MATERIAL_INPUTS
 }
@@ -140,7 +140,7 @@ VS
 		return frac( sin( float3( r.x * 127.1 + r.y * 311.7, r.x * 269.5 + r.y * 183.3, r.x * 419.2 + r.y * 371.9 ) ) * 43758.5453 );
 	}
 
-	#include "halo/halo1_periodic.hlsl"
+	#include "halo/halo1_periodic.slangh"
 
 	float ObjectFunction( float4 wave, float2 range )
 	{
@@ -369,9 +369,9 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
-	#include "halo/frame_copy.hlsl"
-	#include "halo/scene_fog.hlsl"
+	#include "sbox/pixel.slangh"
+	#include "halo/frame_copy.slangh"
+	#include "halo/scene_fog.slangh"
 
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
@@ -438,7 +438,7 @@ PS
 	Texture2D g_tHaloWeatherBehind < Attribute( "HaloWeatherBehind" ); SrgbRead( false ); >;
 	bool g_bHaloHasWeatherBehind < Attribute( "HaloHasWeatherBehind" ); Default( 0 ); >;
 
-	#include "halo/color.hlsl"
+	#include "halo/color.slangh"
 
 	float3 Behind( float2 pixel )
 	{

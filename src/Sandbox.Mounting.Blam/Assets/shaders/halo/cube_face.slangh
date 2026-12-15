@@ -1,6 +1,6 @@
 // Cube faces rendered or packed as six 90 degree views.
-#ifndef HALO_CUBE_FACE_HLSL
-#define HALO_CUBE_FACE_HLSL
+#ifndef HALO_CUBE_FACE_SLANGH
+#define HALO_CUBE_FACE_SLANGH
 
 // The face a direction points into (+x, -x, +y, -y, +z, -z), with that face's view forward and up; its right is forward x up.
 int CubeFace( float3 dir, out float3 forward, out float3 up )
