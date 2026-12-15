@@ -267,6 +267,13 @@ public sealed class VehicleTraceReplay
 			Simulation.GameTick = (int)double.Parse( Trace.Text( start + 1, "game_tick" ), CultureInfo.InvariantCulture ) - 1 + GameTickOffset;
 		for ( var row = start + 1; row <= end; row++ )
 		{
+			// A recorded Halo 2 flip (type 2 from the left) starts before the row's tick; vehtel's flip call costs the game ticks the row's tick_gap counts.
+			if ( Trace.IsHalo2 && Trace.Has( "flip_type" ) && Trace[row, "flip_type"] > 0f && Trace[row - 1, "flip_type"] == 0f )
+			{
+				Simulation.StartFlip( Trace[row, "flip_type"] == 2f );
+				for ( var gap = Trace.Has( "tick_gap" ) && !float.IsNaN( Trace[row, "tick_gap"] ) ? (int)Trace[row, "tick_gap"] : 1; gap > 1; gap-- )
+					Step( Trace.Controls( row ) );
+			}
 			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
 			AfterTick?.Invoke( row );
 			if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
@@ -275,6 +282,13 @@ public sealed class VehicleTraceReplay
 			Samples.Add( (row, internals with { Body = Body }) );
 		}
 		return this;
+	}
+
+	void Step( HavokVehicleControls controls )
+	{
+		Simulation.Tick( ref Body, World, controls );
+		if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
+		HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
 	}
 
 	// Quiet ticks with the driver in that bring the seat's power to what the recording shows at row, so a drop's controllers warm up as long as the game's did.
