@@ -8,7 +8,7 @@ using Vector3 = System.Numerics.Vector3;
 // Alien scout (Ghost, Wraith, Spectre, Prowler): anti-gravity pads, a 2D target velocity, time-optimal yaw and air attitude.
 public sealed partial class HavokVehicleSimulation
 {
-	float hover, scoutSteering, scoutEngine;
+	float hover, scoutSteering, scoutEngine, scoutContrail;
 	bool scoutTrick;
 
 	bool ProwlerControl => Rules.IsHalo3 && Definition.Scout?.SpecificKind == AlienScoutSpecificKind.HoverCraft;
@@ -99,12 +99,17 @@ public sealed partial class HavokVehicleSimulation
 		ApplyForces( world, 0f, force, torque );
 		UpdateHover();
 
-		// The engine function only drives sound and shaders: hover-weighted speed against the tag's speed scale.
-		var scale = p.EngineFunctionSpeedScale > 0f ? p.EngineFunctionSpeedScale : MathF.Max( p.MaximumForwardSpeed, 1f );
-		var target = hover * Math.Clamp( state.LinearVelocity.Length() / scale, 0f, 1f );
-		var rate = (p.EngineFunctionResponse > 0f ? p.EngineFunctionResponse : 2f) * Dt;
-		scoutEngine += Math.Clamp( target - scoutEngine, -rate, rate );
+		// The engine and contrail functions only drive sound and shaders: Halo 3's throttle seeks from the stick, the speed and the hover just found.
+		var stickAmount = input.Throttle.Length();
+		var boosting = BoostFraction != 0f;
+		var engine = p.EngineFunction;
+		if ( engine.Enabled )
+			scoutEngine = VehicleAudioFormulas.Seek( scoutEngine, VehicleAudioFormulas.ScoutEngineTarget( engine, stickAmount, state.LinearVelocity, hover, boosting ), engine.Response, Dt );
+		var contrail = p.ContrailFunction;
+		if ( contrail.Enabled )
+			scoutContrail = VehicleAudioFormulas.Seek( scoutContrail, VehicleAudioFormulas.ScoutContrailTarget( contrail, stickAmount, state.LinearVelocity, state.Forward, boosting ), contrail.Response, Dt );
 		Current.EngineFunction = scoutEngine;
+		Current.ContrailFunction = scoutContrail;
 		Current.Hover = hover;
 	}
 

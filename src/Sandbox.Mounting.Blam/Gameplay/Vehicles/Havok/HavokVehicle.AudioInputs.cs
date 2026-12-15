@@ -4,7 +4,7 @@ using HaloShared;
 namespace HaloWeapons;
 
 // The engine inputs a vehicle's object functions import, the one place they come from the simulation (docs/halo3/vehicles/audio.md section 2, docs/halo2/vehicles/audio.md section 2).
-// Each reads the simulation's synced outputs; those marked APPROXIMATE stand in for a value Halo computes that the research hasn't traced.
+// Each reads the simulation's synced outputs (docs/halo3/vehicles/collision-damage.md section 4 for the scout throttle, tread grind, aiming change and engine_hack).
 public sealed partial class HavokVehicle
 {
 	sealed class FunctionsFile
@@ -14,10 +14,11 @@ public sealed partial class HavokVehicle
 
 	Func<string, (float Value, bool Active)> _function;
 
-	// State Halo keeps per tick for its inputs: the scout's and fighter's eased values, last rotation for the turn rate.
+	// State Halo keeps per tick for its inputs: the fighter's eased thrust, last rotation for the turn rate, the last aim for its horizontal change.
 	float _tickTime;
-	float _easedPower;
 	float _easedThrust;
+	Vector3? _lastAim;
+	float _aimingChange;
 	Rotation? _lastRotation;
 	float _turnRate;
 
@@ -51,8 +52,8 @@ public sealed partial class HavokVehicle
 			"driver_seat_occupied" => Driver.IsValid() ? 1 : 0,
 			"gunner_seat_occupied" => ActiveGunner is { IsValid: true } gunner && gunner != Driver ? 1 : 0,
 			"driver_seat_power" => SeatPower,
-			// HavokVehicle has no death yet, so the wreck loops (destroyed_audio = invert(alive)) stay off.
-			"alive" => 1,
+			// The wreck loops play from destroyed_audio = invert(alive).
+			"alive" => Dead ? 0 : 1,
 			// Halo 3 answers 1 while the boost control is held, else the boost fraction; Halo 2 the unit's boost envelope.
 			"boost" => !IsHalo2 && BoostHeld ? 1 : BoostFraction,
 			"hover" => Hover,
@@ -62,17 +63,15 @@ public sealed partial class HavokVehicle
 			"engine_power_right" when def.Kind == HavokVehicleKind.Vtol => RotorPower.y,
 			// Halo 3's jeep handler: clamp(1 - engine throttle) x rpm / max.
 			"engine_cruising" when def.Kind == HavokVehicleKind.HumanJeep && !IsHalo2 => Math.Clamp( 1 - MathF.Abs( EngineThrottle ), 0, 1 ) * EngineRpm,
-			// INFERRED: Halo 2's Wraith, Spectre and Creep import engine_hack, which the research hasn't traced; taken as the non-jeep engine_power.
-			"engine_hack" => IsHalo2 ? SpeedPower( def ) : null,
+			// Halo 2's engine_hack is engine_power without the driver seat power gate.
+			"engine_hack" => IsHalo2 ? (def.Kind is HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank ? MathF.Max( EngineFraction( def ), 1e-6f ) : SpeedPower( def )) : null,
 			"thrust" when def.Kind == HavokVehicleKind.AlienFighter => _easedThrust,
 			"wingtip_contrail_new" when def.Fighter is { } fighter => (MathF.Sqrt( LocalVelocity.LengthSquared ) / MathF.Max( fighter.MaximumForwardSpeed, 0.001f ) * _easedThrust - 0.15f) / 0.15f,
-			// APPROXIMATE: Halo 3's scout multiplies the boost fraction by scout state +8, which isn't traced; forward speed over the maximum stands in.
-			"wingtip_contrail" when def.Scout is { } scout && !IsHalo2 => BoostFraction * MathF.Abs( LocalVelocity.x ) / MathF.Max( scout.MaximumForwardSpeed, 0.001f ),
+			// Halo 3's scout: the boost fraction times the contrail throttle seek.
+			"wingtip_contrail" when def.Scout is not null && !IsHalo2 => BoostFraction * ContrailFunction,
 			"speed_forward" => LocalVelocity.x / MathF.Max( MaximumForwardSpeed( def ), 0.001f ),
-			// APPROXIMATE: tread grind isn't traced; the simulation's grounded wheel speed over 6 world units per second.
-			"tread_grind" => Grounded ? GroundSpeed / 6 : 0,
-			// APPROXIMATE: the turret's yaw rate over its aiming limit.
-			"horizontal_aiming_change" => MathF.Abs( _aimRate.x ) / MathF.Max( def.AimingVelocityMax, 0.1f ),
+			"tread_grind" => def.Tank is not null ? TreadGrind : 0,
+			"horizontal_aiming_change" => _aimingChange,
 			_ => null,
 		};
 	}
@@ -103,7 +102,7 @@ public sealed partial class HavokVehicle
 			case HavokVehicleKind.Vtol:
 				return (RotorPower.x + RotorPower.y) / 2;
 			case HavokVehicleKind.AlienScout when !IsHalo2:
-				return _easedPower;
+				return EngineFunction;
 			default:
 				return IsHalo2 ? SpeedPower( def ) : null;
 		}
@@ -137,10 +136,11 @@ public sealed partial class HavokVehicle
 		while ( _tickTime >= tick )
 		{
 			_tickTime -= tick;
-			// Halo 3's scout engine_power eases toward speed over the scout's maximum (INFERRED target, CONFIRMED rates).
-			if ( def.Scout is { } scout )
-				_easedPower = Ease( _easedPower, Math.Clamp( MathF.Sqrt( LocalVelocity.LengthSquared ) / MathF.Max( scout.MaximumForwardSpeed, 0.001f ), 0, 1 ) );
-			// The fighter's thrust eases toward the turn rate over the fighter's (CONFIRMED in Halo 2, the same rates in Halo 3).
+			// The level aim's turn this tick over the unit's aiming speed.
+			var aim = WorldRotation * Rotation.From( -AimPitch.RadianToDegree(), AimYaw.RadianToDegree(), 0 ).Forward;
+			_aimingChange = _lastAim is { } previous ? VehicleAudioFormulas.HorizontalAimingChange( previous, aim, def.AimingVelocityMax, tick ) : 0;
+			_lastAim = aim;
+			// The fighter's thrust eases toward the turn rate over the fighter's (CONFIRMED in both games).
 			if ( def.Fighter is { } fighter )
 				_easedThrust = Ease( _easedThrust, Math.Clamp( _turnRate / MathF.Max( fighter.Turning.TurnRate, 0.001f ), 0, 1 ) );
 		}

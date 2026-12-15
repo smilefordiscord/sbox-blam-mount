@@ -66,7 +66,11 @@ public static class DestructiblePropReader
 	// Damage Section (0x2C: name 0x0, flags 0x4, vitality percentage 0x8, instant responses 0xC (0x88))
 	// Instant Response (0x88: type 0x0, constraint damage type 0x2, constraint name 0x4, flags 0x8, threshold 0xC, generic effect 0x10, specific effect 0x20, damage effect 0x30, region 0x40, new state 0x44, region2 0x48, new state2 0x4C, effect marker 0x58, damage marker 0x5C, delay 0x60, delay effect 0x64, delay marker 0x74, skip fraction 0x7C)
 	// Damage Constraint (0x14: physics constraint name 0x0, damage constraint name 0x4, group name 0x8, group probability scale 0xC)
-	static DestructiblePropDefinition TryReadModel( TagEntry hlmt, string modelPath )
+	// Any object's damage info, such as a vehicle's, without the destructible prop filters.
+	public static DestructiblePropDefinition ReadDamageInfo( TagEntry hlmt ) =>
+		hlmt is { Address: not 0 } && !string.IsNullOrEmpty( hlmt.Path ) ? TryReadModel( hlmt, NormalizePath( hlmt.Path ), filter: false ) : null;
+
+	static DestructiblePropDefinition TryReadModel( TagEntry hlmt, string modelPath, bool filter = true )
 	{
 		var hd = hlmt.Data;
 		var dmgInfos = hd.Block( 0x88, 0xA4 );
@@ -180,11 +184,11 @@ public static class DestructiblePropReader
 		}
 
 		// Exclude explosive barrels (already handled by ExplosiveBarrelReader / ExplosiveBarrelCatalog).
-		if ( hasDestroyingResponse && hasDamagingExplosion )
+		if ( filter && hasDestroyingResponse && hasDamagingExplosion )
 			return null;
 
 		// Require at least one observable destructible behavior (destroys object, transitions a region state, damages a constraint, or plays a break/shatter effect).
-		if ( !hasDestroyingResponse && !hasRegionStateTransition && !hasBreakEffect && !hasConstraintDamage )
+		if ( filter && !hasDestroyingResponse && !hasRegionStateTransition && !hasBreakEffect && !hasConstraintDamage )
 			return null;
 
 		var materials = new List<BarrelMaterial>();

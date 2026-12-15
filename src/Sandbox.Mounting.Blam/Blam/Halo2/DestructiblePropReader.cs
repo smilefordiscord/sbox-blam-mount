@@ -59,7 +59,11 @@ public static class DestructiblePropReader
 		return results;
 	}
 
-	static DestructiblePropDefinition TryReadModel( TagEntry hlmt, string modelPath )
+	// Any object's damage info, such as a vehicle's, without the destructible prop filters.
+	public static DestructiblePropDefinition ReadDamageInfo( TagEntry hlmt ) =>
+		hlmt is { Address: not 0 } && !string.IsNullOrEmpty( hlmt.Path ) ? TryReadModel( hlmt, NormalizePath( hlmt.Path ), filter: false ) : null;
+
+	static DestructiblePropDefinition TryReadModel( TagEntry hlmt, string modelPath, bool filter = true )
 	{
 		var cache = hlmt.Cache;
 		var data = cache.TagData;
@@ -171,11 +175,11 @@ public static class DestructiblePropReader
 		}
 
 		// Exclude explosive barrels (already handled by ExplosiveBarrelReader / ExplosiveBarrelCatalog).
-		if ( hasDestroyingResponse && hasDamagingExplosion )
+		if ( filter && hasDestroyingResponse && hasDamagingExplosion )
 			return null;
 
 		// Require at least one observable destructible behavior (destroys object, transitions a region state, damages a constraint, or plays a break/shatter effect).
-		if ( !hasDestroyingResponse && !hasRegionStateTransition && !hasBreakEffect && !hasConstraintDamage )
+		if ( filter && !hasDestroyingResponse && !hasRegionStateTransition && !hasBreakEffect && !hasConstraintDamage )
 			return null;
 
 		var matBlock = ml.Field( "materials" );

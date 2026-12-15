@@ -113,5 +113,8 @@ public sealed partial class HavokVehicle
 		_tickTime = 0;
 		_suspensionTime = 0;
 		_lastRotation = null;
+		_lastAim = null;
+		CleanupImpacts();
+		CleanupDamage();
 	}
 }
