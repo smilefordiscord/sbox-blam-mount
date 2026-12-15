@@ -252,23 +252,17 @@ public sealed partial class HaloVehicle : Component, Component.IPressable, IHalo
 		_testFor = seconds;
 	}
 
-	// The rider's machine: its own input, or the host's copy of a client's.
-	static Connection InputOf( PlayerController rider ) => rider.Network.Owner ?? Connection.Local;
-
-	static float Axis( Connection input, string positive, string negative ) => (input.Down( positive ) ? 1 : 0) - (input.Down( negative ) ? 1 : 0);
-
 	// Host, each Halo tick.
 	void ReadControls() {
 		Driven = Gunned = false;
 		_gunButtons = 0;
 		foreach ( var seat in _seats ) {
 			if ( !seat.IsValid() || seat.GetOccupant() is not { } rider || !rider.IsValid() ) continue;
-			var input = InputOf( rider );
+			var input = VehicleInput.Of( rider );
 			if ( input is null ) continue;
 
 			if ( seat.IsDriver ) {
-				var throttle = new Vector2( Axis( input, "Forward", "Backward" ), Axis( input, "Left", "Right" ) );
-				if ( _testFor > 0 ) throttle = _testThrottle;
+				var throttle = _testFor > 0 ? _testThrottle : VehicleInput.Stick( input );
 				if ( throttle.Length > 1 ) throttle = throttle.Normal;
 				_controls.Throttle = throttle;
 				_controls.Jump = input.Down( "Jump" );

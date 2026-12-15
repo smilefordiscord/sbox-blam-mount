@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using Halo;
 
 namespace HaloWeapons;
@@ -17,7 +16,7 @@ public sealed partial class HaloVehicle {
 		var body = GetComponent<Rigidbody>();
 		if ( !body.IsValid() ) return false;
 
-		if ( PhysgunHolds( Scene, GameObject ) ) {
+		if ( PhysgunGrab.Holds( Scene, GameObject ) ) {
 			_physgunHeld = true;
 			Frozen = false;
 			Follow();
@@ -64,21 +63,5 @@ public sealed partial class HaloVehicle {
 		_sim.Body.Velocity = velocity / (HaloUnits.WorldScale * HaloUnits.TicksPerSecond);
 		_sim.Body.AngularVelocity = angular / HaloUnits.TicksPerSecond;
 		_sim.Body.AtRest = false;
-	}
-
-	static readonly Dictionary<Type, MethodInfo> GrabTests = new();
-
-	// Sandbox's Physgun is a game type the mount can't reference, so each player's held one is asked by name: IsGrabbing( root ).
-	static bool PhysgunHolds( Scene scene, GameObject root ) {
-		foreach ( var player in scene.GetAllComponents<PlayerController>() ) {
-			foreach ( var weapon in player.GameObject.GetComponentsInChildren<BaseCombatWeapon>() ) {
-				var type = weapon.GetType();
-				if ( type.Name != "Physgun" ) continue;
-				if ( !GrabTests.TryGetValue( type, out var test ) )
-					GrabTests[type] = test = type.GetMethod( "IsGrabbing", BindingFlags.Instance | BindingFlags.Public, [typeof( GameObject )] );
-				if ( test?.Invoke( weapon, [root] ) is true ) return true;
-			}
-		}
-		return false;
 	}
 }

@@ -9,10 +9,10 @@ using Vector3 = System.Numerics.Vector3;
 
 // One physics-model body in model space: principal moments along Axes about Center.
 public readonly record struct VehicleMassPart( int Id, bool Simulated, float Mass, Vector3 Center, Vector3 Moments, Quaternion Axes,
-	float LinearDamping, float AngularDamping, float Friction, float Restitution );
+	float LinearDamping, float AngularDamping );
 
 public readonly record struct VehicleMass( float Mass, Vector3 Center, Vector3 Moments, Quaternion Axes, float LinearDamping, float AngularDamping,
-	float Friction, float Restitution, IReadOnlyList<int> Parts );
+	IReadOnlyList<int> Parts );
 
 // The rigid body the vehicle code reads: the heaviest simulated body plus every simulated body rigidly constrained to it, as Havok holds them as one.
 public static class VehicleMassProperties
@@ -65,8 +65,7 @@ public static class VehicleMassProperties
 			new Vector3( (float)tensor[0], (float)tensor[1], (float)tensor[2] ),
 			new Vector3( (float)tensor[3], (float)tensor[4], (float)tensor[5] ),
 			new Vector3( (float)tensor[6], (float)tensor[7], (float)tensor[8] ) );
-		return new VehicleMass( mass, center, principal, rotation, chassis.LinearDamping, chassis.AngularDamping, chassis.Friction, chassis.Restitution,
-			merged.Select( p => p.Id ).ToList() );
+		return new VehicleMass( mass, center, principal, rotation, chassis.LinearDamping, chassis.AngularDamping, merged.Select( p => p.Id ).ToList() );
 	}
 
 	static float Get( Vector3 v, int axis ) => axis == 0 ? v.X : axis == 1 ? v.Y : v.Z;

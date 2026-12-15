@@ -4,34 +4,60 @@ using Point = System.Numerics.Vector3;
 
 namespace HaloWeapons;
 
+// The world as Halo's vehicle code queries it: everything solid but the vehicle, its riders and live players, with the hit surface and any dynamic body.
 public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle ) : IVehiclePhysicsWorld
 {
-	public VehicleTraceHit Raycast( Point start, Point end ) =>
-		Trace( scene.Trace.Ray( start * WorldUnits.WorldScale, end * WorldUnits.WorldScale ), out _ );
+	static readonly string[] Ignored = ["trigger", "projectile", "viewmodel", "player", "playercontroller"];
 
-	// Halo asks Havok for the closest surface to the sphere; a sphere swept down from one radius above stands in for that query.
-	public VehicleTraceHit ClosestPoint( Point center, float radius, float minimumNormalZ )
+	public VehicleTraceHit Raycast( Point start, Point end )
 	{
-		var from = center + new Point( 0, 0, radius );
-		var hit = Trace( scene.Trace.Sphere( WorldUnits.ToInches( radius ), from * WorldUnits.WorldScale, center * WorldUnits.WorldScale ), out var started );
-		if ( !hit.Hit || started ) hit = Trace( scene.Trace.Ray( center * WorldUnits.WorldScale, (center - new Point( 0, 0, radius )) * WorldUnits.WorldScale ), out _ );
-		if ( !hit.Hit || hit.Normal.Z <= minimumNormalZ ) return default;
-		var distance = Point.Dot( center - hit.Position, hit.Normal );
-		if ( distance > radius ) return default;
-		return hit with { Distance = distance, Fraction = distance / radius };
+		var hit = Run( scene.Trace.Ray( start * WorldUnits.WorldScale, end * WorldUnits.WorldScale ) );
+		return hit.Hit && !hit.StartedSolid ? Convert( hit, hit.HitPosition, hit.Normal, hit.Fraction, WorldUnits.ToWorldUnits( hit.Distance ) ) : default;
 	}
 
-	VehicleTraceHit Trace( SceneTrace trace, out bool startedSolid )
+	// The engine has no closest-point query against meshes, so a sphere comes down onto the surface and the touch is refined to the true closest point on a face.
+	public VehicleTraceHit ClosestPoint( Point center, float radius, float minimumNormalZ )
 	{
-		var hit = trace.IgnoreGameObjectHierarchy( vehicle )
-			.WithoutTags( "trigger", "projectile", "debris", "ragdoll", "viewmodel", "player", "playercontroller" ).Run();
-		startedSolid = hit.StartedSolid;
-		if ( !hit.Hit ) return new( false, 1, WorldUnits.ToWorldUnits( hit.Distance ), hit.EndPosition / WorldUnits.WorldScale, default, default, false );
+		var c = (Vector3)center * WorldUnits.WorldScale;
+		var r = WorldUnits.ToInches( radius );
+		var sweep = Run( scene.Trace.Sphere( r, c + Vector3.Up * r, c ) );
+		if ( !sweep.Hit || sweep.StartedSolid )
+		{
+			// Sunk below a surface: the ray straight down finds the face the wheel is in.
+			var down = Run( scene.Trace.Ray( c + Vector3.Up * r, c - Vector3.Up * r ) );
+			if ( !down.Hit || down.StartedSolid || down.Normal.z <= minimumNormalZ ) return default;
+			var depth = Vector3.Dot( c - down.HitPosition, down.Normal );
+			return Convert( down, c - down.Normal * depth, down.Normal, depth / r, WorldUnits.ToWorldUnits( depth ) );
+		}
 
-		var body = hit.GameObject?.GetComponentInParent<Rigidbody>();
-		var moving = body.IsValid() && body.MotionEnabled;
-		var velocity = moving ? body.GetVelocityAtPoint( hit.HitPosition ) : Vector3.Zero;
-		return new( true, hit.Fraction, WorldUnits.ToWorldUnits( hit.Distance ), hit.HitPosition / WorldUnits.WorldScale,
-			hit.Normal, velocity / WorldUnits.WorldScale, moving );
+		// A face's closest point lies along its normal; when a ray that way misses the face the touch was on an edge or corner, which is its own closest point.
+		var normal = sweep.Normal;
+		var planeDistance = Vector3.Dot( c - sweep.HitPosition, normal );
+		var foot = c - normal * planeDistance;
+		var face = planeDistance > 0 ? Run( scene.Trace.Ray( c, foot - normal * 0.5f ) ) : default;
+		Vector3 closest;
+		if ( face.Hit && !face.StartedSolid && face.HitPosition.Distance( foot ) < 0.5f )
+			closest = foot;
+		else
+		{
+			closest = sweep.HitPosition;
+			var offset = c - closest;
+			if ( offset.Length > 0.001f ) normal = offset.Normal;
+		}
+		var distance = (c - closest).Length;
+		if ( distance > r || normal.z <= minimumNormalZ ) return default;
+		return Convert( sweep, closest, normal, distance / r, WorldUnits.ToWorldUnits( distance ) );
+	}
+
+	SceneTraceResult Run( SceneTrace trace ) => trace.IgnoreGameObjectHierarchy( vehicle ).WithoutTags( Ignored ).Run();
+
+	static VehicleTraceHit Convert( in SceneTraceResult hit, Vector3 position, Vector3 normal, float fraction, float distance )
+	{
+		var body = hit.Collider?.Rigidbody ?? hit.GameObject?.GetComponentInParent<Rigidbody>();
+		var dynamic = body.IsValid() && body.MotionEnabled && body.PhysicsBody is { BodyType: PhysicsBodyType.Dynamic };
+		var velocity = body.IsValid() ? body.GetVelocityAtPoint( position ) : Vector3.Zero;
+		var moving = dynamic || velocity.LengthSquared > 0.01f;
+		return new VehicleTraceHit( true, fraction, distance, (Point)(position / WorldUnits.WorldScale), (Point)normal, (Point)(velocity / WorldUnits.WorldScale), moving,
+			dynamic ? body : null, hit.Surface?.ResourceName );
 	}
 }

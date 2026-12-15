@@ -56,6 +56,12 @@ public sealed partial class HavokVehicleSimulation
 	bool flipping;
 
 	public bool Braking => braking;
+
+	// Nobody powers the vehicle, nothing flips it, and it has no wheels or its parked damping is fully on: the host may put it to sleep once it is still.
+	public bool Resting => seatPower == 0f && !flipping && (Physics.FrictionPoints.Length == 0 || StopFraction >= 1f);
+
+	// Each push the last tick's friction and anti-gravity points gave a dynamic body they stand on, opposite to the vehicle's.
+	public IReadOnlyList<VehicleReaction> Reactions => Physics.Reactions;
 	public float SeatPower => seatPower;
 
 	// Starts the flip a player asks for from beside the vehicle; fromLeft is the side the player stands on.
@@ -144,7 +150,7 @@ public sealed partial class HavokVehicleSimulation
 		Physics.Apply( ref state, damping, force, torque );
 	}
 
-	// Havok's pre-simulation step for the vehicle's body: gravity (scaled by Halo 3 while powered), then the body velocity caps.
+	// What Havok does to the body each tick after the vehicle code: gravity (scaled by Halo 3 while powered), the velocity caps, then phmo damping.
 	void ApplyGravity()
 	{
 		var g = new Vector3( 0f, 0f, -Gravity );
@@ -161,6 +167,11 @@ public sealed partial class HavokVehicleSimulation
 		{
 			state.LinearVelocity = Limit( state.LinearVelocity, 100f );
 			state.AngularVelocity = Limit( state.AngularVelocity, 50f );
+		}
+		if ( Rules.BodyDamping )
+		{
+			state.LinearVelocity *= MathF.Max( 0f, 1f - Dt * Definition.LinearDamping );
+			state.AngularVelocity *= MathF.Max( 0f, 1f - Dt * Definition.AngularDamping );
 		}
 	}
 

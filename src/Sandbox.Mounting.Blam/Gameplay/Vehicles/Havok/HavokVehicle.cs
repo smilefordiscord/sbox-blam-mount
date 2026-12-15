@@ -1,4 +1,3 @@
-using System.Reflection;
 using Blam.Vehicles;
 using Halo.Vehicles;
 using HaloShared;
@@ -16,46 +15,25 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 	[Property] public string Variant { get; set; } = "";
 	[Property] public bool IsAttachedTurret { get; set; }
 
-	[Sync( SyncFlags.FromHost )] public Vector3 SimVelocity { get; set; }
-	// Engine angular velocity over its maximum (Halo clamps it to 0.05..1.3), without the shift dip.
-	[Sync( SyncFlags.FromHost )] public float EngineRpm { get; set; }
-	[Sync( SyncFlags.FromHost )] public float EngineShiftDip { get; set; } = 1;
-	[Sync( SyncFlags.FromHost )] public float EngineThrottle { get; set; }
-	[Sync( SyncFlags.FromHost )] public Vector2 RotorPower { get; set; }
-	[Sync( SyncFlags.FromHost )] public Vector2 SpeedState { get; set; }
-	[Sync( SyncFlags.FromHost )] public float GroundSpeed { get; set; }
+	// The body's velocity in inches per second, interpolated on clients like the hull.
+	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] public Vector3 SimVelocity { get; set; }
+	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] public float SeatPower { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool BoostHeld { get; set; }
 	[Sync( SyncFlags.FromHost )] public int AirborneTicks { get; set; }
-	[Sync( SyncFlags.FromHost )] public float Steering { get; set; }
-	[Sync( SyncFlags.FromHost )] public float NormalizedSteering { get; set; }
-	[Sync( SyncFlags.FromHost )] public float WheelPosition { get; set; }
-	[Sync( SyncFlags.FromHost )] public float RearWheelPosition { get; set; }
-	[Sync( SyncFlags.FromHost )] public float LeftTreadPosition { get; set; }
-	[Sync( SyncFlags.FromHost )] public float RightTreadPosition { get; set; }
-	[Sync( SyncFlags.FromHost )] public float Hover { get; set; }
-	[Sync( SyncFlags.FromHost )] public float BoostFraction { get; set; }
 	[Sync( SyncFlags.FromHost )] public int TrickType { get; set; }
-	[Sync( SyncFlags.FromHost )] public float TrickProgress { get; set; }
-	[Sync( SyncFlags.FromHost )] public Vector2 VtolLiftLeft { get; set; }
-	[Sync( SyncFlags.FromHost )] public Vector2 VtolLiftRight { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool Grounded { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool IsUpending { get; set; }
-	[Sync( SyncFlags.FromHost )] public float SeatPower { get; set; }
 	[Sync( SyncFlags.FromHost )] public Vector3 GunAimDirection { get; set; }
 	[Sync( SyncFlags.FromHost )] public float GunHeat { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool GunOverheated { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool GunReloading { get; set; }
-	[Sync( SyncFlags.FromHost )] public float SlidingFraction { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool Frozen { get; set; }
 	[Sync( SyncFlags.FromHost )] int Gear { get; set; } = -1;
-	[Sync( SyncFlags.FromHost )] ulong Suspension { get; set; }
 
 	HavokVehicleDefinition _definition;
 	HavokVehicleSimulation _sim;
 	HavokVehicleWorld _world;
-	float _simTime;
 	SkinnedModelRenderer _renderer;
-	ModelCollider _collider;
 	Rigidbody _body;
 	float _overturned;
 	readonly List<HavokVehicle> _childTurrets = new();
@@ -151,29 +129,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 
 		if ( !IsAttachedTurret )
 		{
-			var physics = $"{path}_physics.vmdl";
-			if ( GameIdent == "halo2" && Sandbox.Mounting.Directory.Get( GameIdent )?.GetByPath( physics ) is not null
-				&& Model.Load( physics ) is { IsError: false, Physics.Parts.Count: > 0 } hull ) model = hull;
-			_collider = GetOrAddComponent<ModelCollider>();
-			_collider.Model = model;
-			_collider.Static = false;
-			_body = GetOrAddComponent<Rigidbody>();
-			_body.Gravity = false;
-			_body.MotionEnabled = Networking.IsHost && def.Kind != HavokVehicleKind.Turret;
-			_body.MassOverride = Math.Clamp( def.Mass, 50f, 100000f );
-			_body.MassCenterOverride = def.CenterOfMass * WorldUnits.WorldScale;
-			_body.OverrideMassCenter = true;
-			// Halo's Havok body damps by the phmo values only where the game's rules say so; the simulation adds none of its own.
-			var damped = HavokVehicleRules.For( def.Game ).BodyDamping;
-			_body.LinearDamping = damped ? def.LinearDamping : 0;
-			_body.AngularDamping = damped ? def.AngularDamping : 0;
-			_collider.Friction = def.HullFriction;
-			_collider.Elasticity = def.HullRestitution;
-			if ( def.Kind != HavokVehicleKind.Turret )
-			{
-				_sim = new HavokVehicleSimulation( def );
-				_world = new HavokVehicleWorld( Scene, GameObject );
-			}
+			BuildBody( def );
 			BuildTurrets( def );
 		}
 
@@ -317,157 +273,19 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		var side = Vector3.Dot( WorldRotation.Left, player.WorldPosition - Center );
 		_sim.StartFlip( side > 0 );
 		IsUpending = true;
-		_body.Sleeping = false;
+		Wake();
 	}
 
-	static Vector2 _testThrottle;
-	static RealTimeUntil _testFor;
-
-	[ConCmd( "halo_havok_drive" )]
-	public static void TestDrive( float forward, float left, float seconds )
+	// Host, after each tick: the discrete outputs.
+	void PublishTick( HavokVehicleOutputs output )
 	{
-		_testThrottle = new Vector2( forward, left );
-		_testFor = seconds;
-	}
-
-	static float Axis( Connection input, string positive, string negative ) =>
-		(input.Down( positive ) ? 1 : 0) - (input.Down( negative ) ? 1 : 0);
-
-	HavokVehicleControls ReadControls()
-	{
-		var driver = Driver;
-		var gunner = ActiveGunner;
-		var controls = new HavokVehicleControls { HasGunner = gunner.IsValid() && gunner != driver };
-		if ( !driver.IsValid() || (driver.Network.Owner ?? Connection.Local) is not { } input ) return controls;
-		var throttle = _testFor > 0 ? _testThrottle : new Vector2( Axis( input, "Forward", "Backward" ), Axis( input, "Left", "Right" ) );
-		controls.HasDriver = true;
-		controls.Throttle = throttle.Length > 1 ? throttle.Normal : throttle;
-		controls.DesiredFacing = driver.EyeTransform.Forward;
-		controls.LocalDriver = driver.Network.Owner is null || driver.Network.Owner == Connection.Local;
-		controls.Jump = input.Down( "Jump" );
-		controls.Crouch = input.Down( "Duck" );
-		controls.Vertical = Axis( input, "Jump", "Duck" );
-		// Halo binds tricks to jump; Halo 2 also has its own e-brake and brake buttons, which jump and duck stand in for on wheeled vehicles.
-		controls.Trick = controls.Jump;
-		var secondaryBoost = Definition.Kind is HavokVehicleKind.AlienScout or HavokVehicleKind.Chopper;
-		controls.Boost = Definition.HasBoost && (input.Down( "Run" ) || (secondaryBoost && input.Down( "attack2" )));
-		controls.EBrake = IsHalo2 && controls.Jump;
-		return controls;
-	}
-
-	static readonly Dictionary<Type, MethodInfo> GrabTests = new();
-
-	bool PhysgunHolds()
-	{
-		foreach ( var player in Scene.GetAllComponents<PlayerController>() )
-		{
-			foreach ( var weapon in player.GameObject.GetComponentsInChildren<BaseCombatWeapon>() )
-			{
-				var type = weapon.GetType();
-				if ( type.Name != "Physgun" ) continue;
-				if ( !GrabTests.TryGetValue( type, out var test ) )
-					GrabTests[type] = test = type.GetMethod( "IsGrabbing", BindingFlags.Instance | BindingFlags.Public, [typeof( GameObject )] );
-				if ( test?.Invoke( weapon, [GameObject] ) is true ) return true;
-			}
-		}
-		return false;
-	}
-
-	protected override void OnFixedUpdate()
-	{
-		if ( !Networking.IsHost || _sim is null || !_body.IsValid() ) return;
-		Frozen = !_body.MotionEnabled;
-		if ( Frozen || PhysgunHolds() )
-		{
-			SimVelocity = Frozen ? Vector3.Zero : _body.Velocity;
-			_overturned = 0;
-			return;
-		}
-
-		// Halo's vehicle code runs once per 30 Hz tick; the body keeps its velocity between ticks.
-		_simTime += Time.Delta;
-		var tick = 1f / WorldUnits.TicksPerSecond;
-		var ran = false;
-		while ( _simTime >= tick )
-		{
-			_simTime -= tick;
-			var state = new HavokVehicleBodyState
-			{
-				Position = _body.WorldPosition / WorldUnits.WorldScale,
-				Rotation = _body.WorldRotation,
-				LinearVelocity = _body.Velocity / WorldUnits.WorldScale,
-				AngularVelocity = _body.AngularVelocity
-			};
-			_sim.Tick( ref state, _world, ReadControls() );
-			_body.Velocity = state.LinearVelocity * WorldUnits.WorldScale;
-			_body.AngularVelocity = state.AngularVelocity;
-			ran = true;
-		}
-		SimVelocity = _body.Velocity;
-		if ( !ran ) return;
-		PublishOutputs( _sim.Current );
-
-		// Inverted hovercraft have no active suspension. Check the resting hull as well.
-		if ( _sim.Current.UpsideDown && !Grounded )
-		{
-			var bounds = _collider.GetWorldBounds();
-			var floor = _world.Raycast( bounds.Center / WorldUnits.WorldScale, bounds.Center.WithZ( bounds.Mins.z - 3 ) / WorldUnits.WorldScale );
-			Grounded = floor.Hit && floor.Normal.Z > 0;
-		}
-		_overturned = _sim.Current.UpsideDown && Grounded && !IsUpending ? _overturned + Time.Delta : 0;
-		if ( _overturned <= 0 ) return;
-		foreach ( var seat in AllSeats() )
-		{
-			if ( seat.GetOccupant() is not { IsValid: true } rider || _overturned < seat.Tag.TurnoverTime ) continue;
-			seat.PlaceExits( rider );
-			seat.Eject( rider );
-		}
-	}
-
-	void PublishOutputs( HavokVehicleOutputs output )
-	{
-		var maximum = output.EngineMaximumAngularVelocity;
-		EngineRpm = maximum > 0 ? output.EngineAngularVelocity / maximum : 0;
-		EngineShiftDip = output.EngineShiftDip;
-		EngineThrottle = output.EngineThrottle;
 		Gear = output.Gear;
-		Steering = output.SteeringAngle;
-		NormalizedSteering = output.SteeringFraction;
-		WheelPosition = output.WheelTurns - MathF.Floor( output.WheelTurns );
-		RearWheelPosition = output.RearWheelTurns - MathF.Floor( output.RearWheelTurns );
-		var circumference = MathF.Max( output.WheelCircumference, 0.001f );
-		LeftTreadPosition = output.LeftTreadDistance / circumference - MathF.Floor( output.LeftTreadDistance / circumference );
-		RightTreadPosition = output.RightTreadDistance / circumference - MathF.Floor( output.RightTreadDistance / circumference );
-		Hover = output.Hover;
-		BoostFraction = output.BoostFraction;
 		BoostHeld = output.BoostHeld;
 		TrickType = output.TrickType;
-		TrickProgress = output.TrickProgress;
-		VtolLiftLeft = output.LeftLiftAngles;
-		VtolLiftRight = output.RightLiftAngles;
-		RotorPower = new Vector2( output.LeftRotorPower, output.RightRotorPower );
-		SpeedState = new Vector2( output.ForwardSpeedState, output.SlideSpeedState );
 		Grounded = output.Grounded;
-		SeatPower = output.SeatPower;
-		SlidingFraction = output.SlidingFraction;
 		IsUpending = output.Upending;
 		AirborneTicks = output.AirborneTicks;
-
-		var speed = 0f;
-		var grounded = 0;
-		for ( var i = 0; i < output.WheelSpeed.Length; i++ )
-		{
-			if ( !output.WheelGrounded[i] ) continue;
-			speed += MathF.Abs( output.WheelSpeed[i] );
-			grounded++;
-		}
-		GroundSpeed = grounded > 0 ? speed / grounded : 0;
-
-		// Four bits per contact keep suspension travel in a single synced value.
-		ulong packed = 0;
-		for ( var i = 0; i < Math.Min( output.WheelCompressionFraction.Length, 16 ); i++ )
-			packed |= (ulong)MathF.Round( output.WheelCompressionFraction[i] * 15f ) << (4 * i);
-		Suspension = packed;
+		SeatPower = output.SeatPower;
 	}
 
 	protected override void OnUpdate()
@@ -498,7 +316,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 	public void PushVelocity( Vector3 deltaVelocityInchesPerSecond )
 	{
 		if ( !Networking.IsHost || !_body.IsValid() || !_body.MotionEnabled ) return;
-		_body.Sleeping = false;
+		Wake();
 		_body.Velocity += deltaVelocityInchesPerSecond;
 		SimVelocity = _body.Velocity;
 	}
@@ -509,10 +327,11 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		WorldTransform = new Transform( position, rotation, WorldScale );
 		if ( _body.IsValid() )
 		{
-			_body.Sleeping = false;
+			Wake();
 			_body.Velocity = velocityInchesPerSecond;
 			_body.AngularVelocity = Vector3.Zero;
 		}
+		_stepper?.Reset();
 		SimVelocity = velocityInchesPerSecond;
 		_overturned = 0;
 		ClearTeleportInterpolation();
@@ -544,6 +363,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			ParentVehicle.OnDamage( damage );
 			return;
 		}
+		Wake();
 		var blast = damage.Tags.Has( "explosion" );
 		// The normalized vehicle tags have no rider damage fraction.
 		var fraction = blast ? 1f : 0.5f;

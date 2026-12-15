@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Blam.Vehicles;
 
@@ -36,8 +37,10 @@ public sealed class FrictionPointState
 	public float SlipVolume => MathF.Max( LateralSpeed - Definition.MovingFrictionVelocityDiff, 0f );
 
 	public bool HasGround { get; internal set; }
+	public string GroundMaterial { get; internal set; }
 	internal Vector3 PlanePoint, PlaneNormal, PlaneVelocity;
 	internal bool PlaneMoving;
+	internal object PlaneBody;
 }
 
 public sealed class AntiGravityPointState
@@ -51,6 +54,7 @@ public sealed class AntiGravityPointState
 	public bool Active { get; internal set; }
 	public float Compression { get; internal set; }
 	public float Force { get; internal set; }
+	public string GroundMaterial { get; internal set; }
 }
 
 // Halo's havok_vehicle_physics instance: friction-point and anti-gravity forces summed once per tick and applied as a velocity change.
@@ -80,6 +84,9 @@ public sealed class HavokVehiclePhysics
 	public FrictionPointState[] FrictionPoints { get; }
 	public AntiGravityPointState[] AntiGravityPoints { get; }
 	public VehicleInertia Inertia => inertia;
+
+	readonly List<VehicleReaction> reactions = new();
+	public IReadOnlyList<VehicleReaction> Reactions => reactions;
 
 	// Inputs Halo copies into the instance.
 	public Vector3 Throttle { get; set; }
@@ -150,6 +157,7 @@ public sealed class HavokVehiclePhysics
 	// havok_vehicle_physics_compute: returns whether the friction points hold the vehicle firmly enough for parked damping.
 	public bool Compute( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, int gameTick, bool localDriver )
 	{
+		reactions.Clear();
 		var force = Vector3.Zero;
 		var torque = Vector3.Zero;
 		var load = 0f;
@@ -192,7 +200,9 @@ public sealed class HavokVehiclePhysics
 					point.PlaneNormal = Vector3.Normalize( hit.Normal );
 					point.PlanePoint = point.Position - point.PlaneNormal * hit.Distance;
 					point.PlaneVelocity = hit.ContactVelocity;
-					point.PlaneMoving = hit.IsDynamicBody;
+					point.PlaneMoving = hit.Moving;
+					point.PlaneBody = hit.Body;
+					point.GroundMaterial = hit.Material;
 				}
 			}
 			if ( !point.HasGround ) continue;
@@ -260,6 +270,7 @@ public sealed class HavokVehiclePhysics
 
 			pointForce += friction;
 			point.Force = pointForce;
+			if ( point.PlaneBody is not null ) reactions.Add( new VehicleReaction( point.PlaneBody, point.ContactPosition, -pointForce * Dt ) );
 			force += pointForce;
 			torque += Vector3.Cross( offset, pointForce );
 			if ( point.Grounded && !point.Sliding && i < 32 ) mask &= ~(1 << i);
@@ -328,6 +339,8 @@ public sealed class HavokVehiclePhysics
 			point.Active = true;
 			point.Compression = c;
 			point.Force = magnitude;
+			point.GroundMaterial = hit.Material;
+			if ( hit.Body is not null ) reactions.Add( new VehicleReaction( hit.Body, hit.Position, -normal * magnitude * Dt ) );
 			ActiveAntiGravityCount++;
 			compressionSum += c;
 			force += normal * magnitude;

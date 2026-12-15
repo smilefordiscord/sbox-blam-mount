@@ -48,7 +48,7 @@ public static class VehicleReader
 		var render = model?.RenderModel is { Address: not 0 } mode && mode.Class == RenderModelTag.Class ? new RenderModelTag( mode ) : null;
 		var selected = model?.FindVariant( variant ?? obj.DefaultVariant );
 		var markers = Markers( render );
-		var body = RigidBody( model );
+		var (body, hull) = RigidBody( model );
 		var kind = v.Enum( "type" ) switch
 		{
 			0 => HavokVehicleKind.HumanTank,
@@ -91,8 +91,7 @@ public static class VehicleReader
 			InertiaRotation = body.Axes,
 			LinearDamping = body.LinearDamping,
 			AngularDamping = body.AngularDamping,
-			HullFriction = body.Friction,
-			HullRestitution = body.Restitution,
+			HullShapes = hull,
 			BoundingRadius = obj.BoundingRadius,
 			AccelerationScale = v.Float( "acceleration scale" ),
 
@@ -157,21 +156,35 @@ public static class VehicleReader
 		};
 	}
 
-	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), in model space.
-	static VehicleMass RigidBody( ModelTag model )
+	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), and those bodies' solid shapes, in model space.
+	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull) RigidBody( ModelTag model )
 	{
-		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, 1f, 0f, [] );
-		if ( model is null || PhysicsModelPlan.For( model ) is not { } plan ) return fallback;
-		var parts = plan.Bodies.Select( ( b, i ) =>
-		{
-			var shape = b.Shapes.Count > 0 ? b.Shapes[0] : null;
-			return new VehicleMassPart( i, b.Motion is not (PhysicsModelMotion.Fixed or PhysicsModelMotion.Keyframed), b.Mass,
-				b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, Quaternion.Normalize( b.BindRotation * b.InertiaRotation ),
-				b.LinearDamping, b.AngularDamping, shape?.Friction ?? 1f, shape?.Restitution ?? 0f );
-		} ).ToList();
+		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, [] );
+		if ( model is null || PhysicsModelPlan.For( model ) is not { } plan ) return (fallback, []);
+		var parts = plan.Bodies.Select( ( b, i ) => new VehicleMassPart( i, b.Motion is not (PhysicsModelMotion.Fixed or PhysicsModelMotion.Keyframed), b.Mass,
+			b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, Quaternion.Normalize( b.BindRotation * b.InertiaRotation ),
+			b.LinearDamping, b.AngularDamping ) ).ToList();
 		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
-		return VehicleMassProperties.Merge( parts, links ) ?? fallback;
+		if ( VehicleMassProperties.Merge( parts, links ) is not { } merged ) return (fallback, []);
+
+		var hull = new List<HavokHullShape>();
+		foreach ( var index in merged.Parts )
+		{
+			var b = plan.Bodies[index];
+			foreach ( var shape in b.Shapes )
+				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( b.BindPosition, Quaternion.Normalize( b.BindRotation ) ) );
+		}
+		return (merged, hull);
 	}
+
+	static HavokHullShape HullShape( PhysicsModelShape s ) => s.Kind switch
+	{
+		PhysicsModelShapeKind.Sphere => HavokHullShape.Sphere( s.Center, s.Radius, s.Friction, s.Restitution, s.Material ),
+		PhysicsModelShapeKind.Pill => HavokHullShape.Capsule( s.Bottom, s.Top, s.Radius, s.Friction, s.Restitution, s.Material ),
+		PhysicsModelShapeKind.Box => HavokHullShape.Box( s.Center, Quaternion.Normalize( s.Rotation ), s.HalfExtents, s.ConvexRadius, s.Friction, s.Restitution, s.Material ),
+		PhysicsModelShapeKind.Hull or PhysicsModelShapeKind.Triangle when s.Points.Count >= 3 => HavokHullShape.ConvexHull( s.Points, s.ConvexRadius, s.Friction, s.Restitution, s.Material ),
+		_ => null,
+	};
 
 	static HavokMarkerPose[] Markers( RenderModelTag render )
 	{
