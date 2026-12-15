@@ -2,38 +2,47 @@ using System;
 
 namespace Blam.Vehicles;
 
-using Quaternion = System.Numerics.Quaternion;
-using Vector2 = System.Numerics.Vector2;
-using Vector3 = System.Numerics.Vector3;
-using Matrix4x4 = System.Numerics.Matrix4x4;
-
+// Halo's vehicle engine and automatic gearbox, one update per 30 Hz tick. Gear 0 is reverse, -1 neutral.
 public sealed class HavokVehicleEngine
 {
+	public const int Neutral = -1;
 	const int NoShift = -2;
-	const int Neutral = -1;
-	const float FadeDuration = 0.45f;
+	const int ClutchTicks = 2;
+	const int FadeTicks = 14;
+	const float FadeLength = 0.45f;
+	const float Dt = HavokVehicleRules.TickLength;
+
 	readonly HavokVehicleEngineDefinition definition;
-	float fadeTime = FadeDuration;
+	readonly bool fade;
 
-	public int Gear { get; private set; } = Neutral;
-	public int DesiredGear { get; private set; } = NoShift;
-	public float Rpm { get; private set; }
-	public float Throttle { get; private set; }
-	public float LoadTorque { get; set; }
-	public int FadeTicks { get; private set; } = 254;
-	public int IdleTicks { get; private set; }
-	public int UpTicks { get; private set; }
-	public int DownTicks { get; private set; }
-	public int ClutchInTicks { get; private set; }
-
-	public float RpmFunctionScale => 0.5f + MathF.Abs( fadeTime / FadeDuration - 0.5f );
-	public float WheelGroundSpeed => Ratio * Rpm;
-	float Ratio => Gear < 0 ? 0f : definition.Gears[Gear].GearRatio;
-
-	public HavokVehicleEngine( HavokVehicleEngineDefinition definition )
+	public HavokVehicleEngine( HavokVehicleEngineDefinition definition, HavokVehicleRules rules )
 	{
 		this.definition = definition;
+		fade = rules.EngineShiftFade;
 	}
+
+	public HavokVehicleEngineDefinition Definition => definition;
+	public int Gear { get; private set; } = Neutral;
+	public int PendingGear { get; private set; } = NoShift;
+	public float AngularVelocity { get; private set; }
+	public float Throttle { get; private set; }
+	public float LoadTorque { get; set; }
+	public int Clutch { get; private set; }
+	public int GearTicks { get; private set; }
+	public int UpTicks { get; set; }
+	public int DownTicks { get; private set; }
+	public int FadeTicksElapsed { get; private set; } = 254;
+	public int ShiftCount { get; private set; }
+
+	public float MaximumAngularVelocity => definition.MaximumAngularVelocity;
+	public float Ratio => Gear >= 0 && Gear < definition.Gears.Count ? definition.Gears[Gear].GearRatio : 0f;
+	public float WheelSpeed => Ratio * AngularVelocity;
+	public bool ClutchIn => Clutch > 0;
+
+	// The engine function's dip after a shift: 1 normally, falling to 0.5 and back over 0.45 s (Halo 3 only).
+	public float ShiftDip => fade ? 0.5f + MathF.Abs( MathF.Min( FadeTicksElapsed * Dt, FadeLength ) / FadeLength - 0.5f ) : 1f;
+
+	float Scale => definition.MaximumAngularVelocity > 0.001f ? AngularVelocity / definition.MaximumAngularVelocity : 0f;
 
 	public static float EvaluateTorque( in TorqueCurveDefinition curve, float rpm, float maximumRpm )
 	{
@@ -44,88 +53,97 @@ public sealed class HavokVehicleEngine
 			return float.Lerp( curve.MinimumTorque, curve.MaximumTorque, speed / peak );
 		if ( speed >= 1f )
 			return float.Lerp( curve.TorqueAtMaxAngularVelocity, curve.TorqueAt2xMaxAngularVelocity, speed - 1f );
-
 		if ( MathF.Abs( curve.MaximumTorque ) <= 0.001f ) return 0f;
-		var fraction = float.Lerp( 1f, curve.TorqueAtMaxAngularVelocity / curve.MaximumTorque, (speed - peak) / (1f - peak) );
+		var fraction = float.Lerp( 1f, curve.TorqueAtMaxAngularVelocity / curve.MaximumTorque, (speed - peak) / MathF.Max( 0.001f, 1f - peak ) );
 		if ( fraction is >= 0f and <= 1f ) fraction = MathF.Pow( fraction, curve.PastPeakTorqueExponent );
 		return fraction * curve.MaximumTorque;
 	}
 
-	int SelectGear( float input, float speed, bool airborne, float dt )
+	// The gear the engine should be in. Throttle is signed; locked keeps the current gear for any non-zero throttle (tanks).
+	public int DesiredGear( float throttle, bool braking, bool hasDriver, bool locked )
 	{
-		if ( input == 0f )
-			return speed < 0.25f || (!airborne && IdleTicks * dt > 1f) ? Neutral : Gear;
-		if ( input < 0f ) return 0;
-		if ( Gear < 1 ) return 1;
-
-		var gear = definition.Gears[Gear];
-		if ( !airborne && Gear + 1 < definition.Gears.Count && input >= speed &&
-			speed > gear.EngineUpshiftScale && UpTicks * dt > gear.MinimumTimeToUpshift )
-			return Gear + 1;
-		if ( Gear > 1 && speed < gear.EngineDownshiftScale && DownTicks * dt > gear.MinimumTimeToDownshift )
-			return Gear - 1;
-		return Gear;
+		var count = definition.Gears.Count;
+		if ( braking ) throttle = 0f;
+		var gear = Gear;
+		var s = Math.Clamp( Scale, 0f, 1f );
+		if ( throttle == 0f )
+		{
+			if ( AngularVelocity < 0.25f * definition.MaximumAngularVelocity || (!hasDriver && GearTicks * Dt > 1f) )
+				gear = Neutral;
+		}
+		else if ( locked ) { }
+		else if ( throttle < 0f ) gear = 0;
+		else
+		{
+			if ( gear < 1 ) gear = 1;
+			else if ( gear < count )
+			{
+				var current = definition.Gears[gear];
+				if ( UpTicks > MathF.Ceiling( current.MinimumTimeToUpshift * 30f ) && throttle >= s && s > current.EngineUpshiftScale )
+					gear = Math.Clamp( gear + 1, 1, count - 1 );
+				else if ( DownTicks > MathF.Ceiling( current.MinimumTimeToDownshift * 30f ) && s < current.EngineDownshiftScale )
+					gear = Math.Clamp( gear - 1, 1, count - 1 );
+			}
+		}
+		return gear >= count ? Neutral : gear;
 	}
 
-	void Engage( int gear )
-	{
-		Gear = gear;
-		DesiredGear = NoShift;
-		ClutchInTicks = IdleTicks = UpTicks = DownTicks = 0;
-	}
-
-	// Gear ratios convert shaft speed directly to signed wu/s. The reaction is the signed longitudinal force.
-	public void Step( float input, float dt, bool braking = false, bool airborne = false )
+	// Engine update: input is the throttle magnitude, requested the desired gear, braking holds the clutch out.
+	public void Update( float input, int requested, bool braking )
 	{
 		var max = definition.MaximumAngularVelocity;
-		if ( dt <= 0f || max <= 0.001f || definition.Gears.Count < 2 ) return;
+		if ( max <= 0.001f || definition.Gears.Count == 0 ) return;
+		if ( ClutchIn || braking ) input = 0f;
+		var rpmScale = Math.Clamp( AngularVelocity, -0.5f * max, 1.5f * max ) / max;
+		Throttle = Math.Clamp( Throttle + (input - rpmScale) * Dt / 0.022f, 0f, 1f );
+		FadeTicksElapsed = Math.Min( FadeTicksElapsed + 1, 254 );
+		var oldRatio = Ratio;
 
-		input = braking ? 0f : Math.Clamp( input, -1f, 1f );
-		var speed = Rpm / max;
-		var requested = SelectGear( input, Math.Min( speed, 1f ), airborne, dt );
-		var target = ClutchInTicks > 0 ? 0f : MathF.Abs( input );
-		Throttle = Math.Clamp( Throttle + (target - Math.Min( speed, 1.5f )) * dt / 0.022f, 0f, 1f );
-		FadeTicks = Math.Min( 254, FadeTicks + 1 );
-		fadeTime = Math.Min( FadeDuration, fadeTime + dt );
-
-		var previousRatio = Ratio;
-		if ( requested != Gear && (Gear == Neutral || (requested > 0) != (Gear > 0)) )
-			Engage( requested );
-		else if ( DesiredGear != NoShift )
+		if ( requested != Gear && PendingGear == NoShift && (Gear == Neutral || (requested >= 1) != (Gear >= 1)) )
+			Shift( requested );
+		else if ( requested == Gear && PendingGear == NoShift )
 		{
-			if ( ClutchInTicks * dt >= 0.05f - dt * 0.5f )
+			Clutch = 0;
+			GearTicks = Math.Min( GearTicks + 1, 255 );
+			if ( Gear >= 0 && Gear < definition.Gears.Count )
 			{
-				Engage( DesiredGear );
-				if ( fadeTime >= FadeDuration )
-				{
-					FadeTicks = 0;
-					fadeTime = 0f;
-				}
+				var gear = definition.Gears[Gear];
+				UpTicks = rpmScale > gear.EngineUpshiftScale ? Math.Min( UpTicks + 1, 255 ) : 0;
+				DownTicks = rpmScale < gear.EngineDownshiftScale ? Math.Min( DownTicks + 1, 255 ) : 0;
 			}
-			else ClutchInTicks++;
 		}
-		else if ( requested != Gear )
+		else if ( PendingGear == NoShift )
 		{
-			DesiredGear = requested;
-			ClutchInTicks = 1;
+			PendingGear = requested;
+			Clutch = 1;
 		}
-		else if ( Gear >= 0 )
+		else if ( Clutch >= ClutchTicks )
 		{
-			var current = definition.Gears[Gear];
-			IdleTicks = input == 0f ? IdleTicks + 1 : 0;
-			UpTicks = !airborne && speed > current.EngineUpshiftScale ? UpTicks + 1 : 0;
-			DownTicks = speed < current.EngineDownshiftScale ? DownTicks + 1 : 0;
+			Shift( PendingGear );
+			if ( FadeTicksElapsed > FadeTicks ) FadeTicksElapsed = 0;
 		}
+		else Clutch++;
 
-		if ( Gear < 0 )
+		var torque = 0f;
+		if ( Gear >= 0 && Gear < definition.Gears.Count )
 		{
-			Rpm *= MathF.Pow( 0.95f, dt * 30f );
-			return;
+			var gear = definition.Gears[Gear];
+			torque = float.Lerp( EvaluateTorque( gear.Cruising, AngularVelocity, max ), EvaluateTorque( gear.Loaded, AngularVelocity, max ), Throttle );
 		}
+		AngularVelocity += (torque + oldRatio * LoadTorque) / MathF.Max( 0.001f, definition.EngineMoment ) * Dt;
+		AngularVelocity = Math.Clamp( AngularVelocity, 0.05f * max, 1.3f * max );
+		if ( Gear == Neutral ) AngularVelocity *= 0.95f;
+	}
 
-		var gear = definition.Gears[Gear];
-		var torque = float.Lerp( EvaluateTorque( gear.Cruising, Rpm, max ), EvaluateTorque( gear.Loaded, Rpm, max ), Throttle );
-		Rpm += (torque + previousRatio * LoadTorque) * dt / Math.Max( 0.001f, definition.EngineMoment );
-		Rpm = Math.Clamp( Rpm, max * 0.05f, max * 1.5f );
+	// Tank control writes the gear byte directly when the stick picks forward or reverse.
+	public void SetGear( int gear ) => Gear = Math.Clamp( gear, Neutral, definition.Gears.Count - 1 );
+
+	void Shift( int gear )
+	{
+		Gear = gear;
+		PendingGear = NoShift;
+		Clutch = 0;
+		GearTicks = UpTicks = DownTicks = 0;
+		ShiftCount++;
 	}
 }

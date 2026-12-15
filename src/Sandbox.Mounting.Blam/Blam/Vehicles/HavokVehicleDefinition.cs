@@ -112,7 +112,7 @@ public sealed record HavokVehicleEngineDefinition(
 // A marker in model default pose (world units, Halo space: +X forward, +Y left, +Z up).
 public readonly record struct HavokMarkerPose( string Name, int NodeIndex, Vector3 Position, Quaternion Rotation );
 
-// One anti-gravity suspension point (Ghost, Wraith, Spectre, Prowler, Chopper).
+// One anti-gravity point. Offset is read but Halo never uses it; DamageStateErrors are the oscillation per region damage state.
 public sealed record HavokAntiGravityPointDefinition(
 	string MarkerName,
 	Vector3 LocalPosition,
@@ -123,9 +123,13 @@ public sealed record HavokAntiGravityPointDefinition(
 	float DampFactor,
 	float NormalK1,
 	float NormalK0,
-	float Radius );
+	float Radius,
+	int NodeIndex = 0,
+	bool GetsDamageFromRegion = false,
+	int DamageRegionIndex = -1,
+	IReadOnlyList<float> DamageStateErrors = null );
 
-// One wheel/tread friction point (Warthog, Mongoose, Scorpion, Chopper, Elephant).
+// One wheel or tread friction point. FractionOfTotalMass is the raw tag value, which Halo uses as a friction multiplier.
 public sealed record HavokFrictionPointDefinition(
 	string MarkerName,
 	Vector3 LocalPosition,
@@ -138,15 +142,21 @@ public sealed record HavokFrictionPointDefinition(
 	float MovingFrictionVelocityDiff,
 	float EBrakeMovingFriction,
 	float EBrakeFriction,
-	float EBrakeMovingFrictionVelocityDiff );
+	float EBrakeMovingFrictionVelocityDiff,
+	string CollisionMaterial = "",
+	int DestroyedState = 0,
+	int DamageRegionIndex = -1 );
 
-// Steering overdampening parameters shared by jeeps, scouts, fighters and choppers (angles in radians).
+// Steering overdampening parameters (radians).
 public readonly record struct SteeringControlDefinition( float OverdampenCuspAngle, float OverdampenExponent );
 
-// Turning bounds and rate (radians, rad/s).
+// Turning bounds and rate (radians, rad/s); the right bound is negative.
 public readonly record struct TurningControlDefinition( float MaximumLeftTurn, float MaximumRightTurn, float TurnRate );
 
-// Jeep (Warthog, Mongoose).
+// Halo's physics_variable_speed limits: target = input times the limit of its sign, away/toward are rates from and to zero.
+public readonly record struct VariableSpeedDefinition( float PositiveLimit, float NegativeLimit, float AwayRate, float TowardRate );
+
+// Jeep (Warthog, Mongoose). GravityAdjust scales gravity along the contact plane while powered (Halo 3 only).
 public sealed record HumanJeepParams(
 	SteeringControlDefinition Steering,
 	TurningControlDefinition Turning,
@@ -155,7 +165,7 @@ public sealed record HumanJeepParams(
 	float GravityAdjust,
 	bool HasEBrake );
 
-// Tank (Scorpion, Elephant/Behemoth). Angles in radians.
+// Tank (Scorpion, Elephant). Halo 2 has one differential block, so its reverse fields repeat the forward ones.
 public sealed record HumanTankParams(
 	float ForwardArc,
 	float ForwardTurnScale,
@@ -172,7 +182,7 @@ public sealed record HumanTankParams(
 	float WheelCircumference,
 	float GravityAdjust );
 
-// Alien scout (Ghost, Wraith, Spectre, Prowler/Mauler).
+// Alien scout (Ghost, Wraith, Spectre, Prowler). The engine function fields only shape the cosmetic engine value.
 public sealed record AlienScoutParams(
 	SteeringControlDefinition Steering,
 	float MaximumForwardSpeed,
@@ -186,13 +196,13 @@ public sealed record AlienScoutParams(
 	AlienScoutSpecificKind SpecificKind,
 	float DragCoefficient,
 	float ConstantDeceleration,
-	float TorqueScale,
-	float EngineSpeedMin,
-	float EngineSpeedMax,
-	float EngineSpeedAcceleration,
-	float MaxVehicleSpeed );
+	float TurningScale,
+	float EngineFunctionMinimum,
+	float EngineFunctionMaximum,
+	float EngineFunctionResponse,
+	float EngineFunctionSpeedScale );
 
-// Alien fighter (Banshee). Angles in radians.
+// Alien fighter (Banshee). Speeds are Halo's physics_variable_speed blocks: forward {max, reverse limit, away, toward}.
 public sealed record AlienFighterParams(
 	SteeringControlDefinition Steering,
 	TurningControlDefinition Turning,
@@ -215,29 +225,33 @@ public sealed record AlienFighterParams(
 	float StrafeBoostScale,
 	float OffStickDecelerationScale,
 	float CruisingThrottle,
-	float DiveSpeedScale );
+	float DiveSpeedScale )
+{
+	public VariableSpeedDefinition Forward => new( MaximumForwardSpeed, MaximumReverseSpeed, SpeedAcceleration, SpeedDeceleration );
+	public VariableSpeedDefinition Slide => new( MaximumLeftSlide, MaximumRightSlide, SlideAcceleration, SlideDeceleration );
+}
 
-// Brute Chopper (Halo 3). Angles in radians.
+// Brute Chopper (Halo 3): front-wheel steering, an anti-slip force at the rotation marker and lean by shrinking friction spheres.
 public sealed record ChopperParams(
 	SteeringControlDefinition Steering,
 	TurningControlDefinition Turning,
 	HavokVehicleEngineDefinition Engine,
 	float WheelCircumference,
 	string RotationMarker,
-	float MagicTurningScale,
-	float MagicTurningAcceleration,
-	float MagicTurningMaxVelocity,
-	float MagicTurningExponent,
-	float BankToSlideRatio,
-	float BankSlideExponent,
-	float BankToTurnRatio,
-	float BankTurnExponent,
-	float BankFraction,
-	float BankRate,
+	float LateralForceScale,
+	float LateralAcceleration,
+	float MaximumLateralVelocity,
+	float LateralAccelerationExponent,
+	float LateralSlipVelocity,
+	float LateralSlipExponent,
+	float ForwardSlipVelocity,
+	float ForwardSlipExponent,
+	float MinimumRadiusScale,
+	float SteeringResponseRate,
 	float WheelAcceleration,
-	float GyroscopicDamping );
+	float Damping );
 
-// VTOL (Hornet, Halo 3). Angles in radians.
+// VTOL (Hornet). The lift/drop angles feed the player's vertical input; the lift angle rates and rotor speeds only animate.
 public sealed record VtolParams(
 	TurningControlDefinition Turning,
 	string LeftLiftMarker,
@@ -245,48 +259,40 @@ public sealed record VtolParams(
 	string ThrustMarker,
 	Vector3 LeftLiftPosition,
 	Vector3 RightLiftPosition,
-	float FullLiftAngleUp,
-	float LiftDeadAngleUp,
-	float FullLiftAngleDown,
-	float LiftDeadAngleDown,
-	float RiseTargetLagIdle,
-	float RiseTargetLagActive,
-	float MinUpAcceleration,
-	float MaxUpAcceleration,
-	float MaxTurnAcceleration,
-	float TurnAccelerationGain,
-	float RotorDamping,
-	float MaxLeftAcceleration,
-	float MaxForwardAcceleration,
-	float LiftArmPivotLength,
-	float DragCoefficient,
-	float ConstantDeceleration,
+	float LiftAngle,
+	float LiftDeadAngle,
+	float DropAngle,
+	float DropDeadAngle,
+	float AltitudeRange,
+	float ActiveAltitudeRange,
+	float MinimumAcceleration,
+	float MaximumAcceleration,
+	float TurnAcceleration,
+	float TurnScale,
+	float Damping,
+	float LateralAcceleration,
+	float ForwardAcceleration,
+	float MarkerOffset,
+	float Drag,
+	float ConstantDrag,
 	float UprightExponent,
 	float UprightScale,
 	float UprightAcceleration,
-	float LiftAnglesAcceleration,
-	float RenderLiftAnglesAcceleration,
-	float PropellerSpeedMin,
-	float PropellerSpeedMax );
+	float MaximumLiftAngleAcceleration,
+	float MaximumBoostedLiftAngleAcceleration,
+	float MinimumRotorSpeed,
+	float MaximumRotorSpeed );
 
-// Human plane fallback parameters (Falcon / Gravity Throne in Halo 2 if spawned).
+// Human plane (Pelican, Phantom). Halo 2 ships no plane; its reader maps the flat speed fields onto these.
 public sealed record HumanPlaneParams(
-	float MaximumForwardSpeed,
-	float MaximumReverseSpeed,
-	float SpeedAcceleration,
-	float SpeedDeceleration,
-	float MaximumLeftSlide,
-	float MaximumRightSlide,
-	float SlideAcceleration,
-	float SlideDeceleration,
-	float MaximumUpRise,
-	float MaximumDownRise,
-	float RiseAcceleration,
-	float RiseDeceleration,
-	float FlyingTorqueScale,
-	float AirFrictionDeceleration,
-	float ThrustScale,
-	float MaximumRoll );
+	VariableSpeedDefinition Forward,
+	VariableSpeedDefinition Left,
+	VariableSpeedDefinition Vertical,
+	float AngularAcceleration,
+	float Drag,
+	float VelocityScale,
+	float BoostedTurnScale,
+	float MaximumBankAngle );
 
 // Boost parameters from the unit tag.
 public readonly record struct HavokBoostParams(
@@ -358,14 +364,17 @@ public sealed class HavokVehicleDefinition
 	public bool CausesCollisionDamage { get; init; }
 	public bool NoFrictionWithDriver { get; init; }
 
-	// Rigid body properties from phmo (world units; mass in Halo kg).
+	// The chassis rigid body from phmo, rigidly attached parts merged in (world units; mass in Halo kg).
 	public float Mass { get; init; } = 1000f;
 	public Vector3 CenterOfMass { get; init; }
-	// Principal inertia tensor diagonal in body space (or 3x3 rows if off-diagonal matters).
+	// Principal moments of inertia about the centre of mass, along InertiaRotation's axes in model space.
 	public Vector3 InertiaDiagonal { get; init; } = new( 500f, 500f, 500f );
 	public Quaternion InertiaRotation { get; init; } = Quaternion.Identity;
 	public float LinearDamping { get; init; }
 	public float AngularDamping { get; init; }
+	// Surface response of the hull's shapes (the chassis body's first shape).
+	public float HullFriction { get; init; } = 1f;
+	public float HullRestitution { get; init; }
 	public float BoundingRadius { get; init; } = 2f;
 	public float AccelerationScale { get; init; } = 1f;
 
@@ -377,11 +386,15 @@ public sealed class HavokVehicleDefinition
 	// Minimum normal.z (cos of max slope 1) and maximum normal.z (cos of max slope 0).
 	public float MinimumSlopeK { get; init; } = 0.5f;
 	public float MaximumSlopeK { get; init; } = 0.85f;
-	public float MaximumNormalForceContribution { get; init; } = 3f;
+	// Halo 3 clamps the normal force of gripping friction to this times the mass; 0 means no clamp (Halo 2).
+	public float MaximumFrictionAcceleration { get; init; }
 	public float AntiGravityBankLift { get; init; }
 	public float SteeringBankReactionScale { get; init; }
 	public float GravityScale { get; init; } = 1f;
 	public float PhysicsRadius { get; init; }
+	// Seconds between ground queries for a player-driven and for any other vehicle (Halo 3).
+	public float MaximumUpdatePeriod { get; init; }
+	public float MaximumRemoteUpdatePeriod { get; init; }
 	public float MinFlipAngularVelocity { get; init; }
 	public float MaxFlipAngularVelocity { get; init; }
 
@@ -391,9 +404,9 @@ public sealed class HavokVehicleDefinition
 	public float GunnerPowerupTime { get; init; } = 0.5f;
 	public float GunnerPowerdownTime { get; init; } = 0.5f;
 
-	// Unit aiming limits (rad/s, rad/s^2) and camera defaults.
-	public float AimingVelocityMax { get; init; } = 3.5f;
-	public float AimingAccelerationMax { get; init; } = 20f;
+	// Unit aiming limits (rad/s, rad/s^2); 0 turns the aim instantly.
+	public float AimingVelocityMax { get; init; }
+	public float AimingAccelerationMax { get; init; }
 	public string CameraMarkerName { get; init; } = "";
 	public IReadOnlyList<Vector3> DefaultCameraTrack { get; init; } = Array.Empty<Vector3>();
 

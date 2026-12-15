@@ -48,7 +48,7 @@ public static class VehicleReader
 		var render = model?.RenderModel is { Address: not 0 } mode && mode.Class == RenderModelTag.Class ? new RenderModelTag( mode ) : null;
 		var selected = model?.FindVariant( variant ?? obj.DefaultVariant );
 		var markers = Markers( render );
-		var body = PrimaryBody( model );
+		var body = RigidBody( model );
 		var kind = v.Enum( "type" ) switch
 		{
 			0 => HavokVehicleKind.HumanTank,
@@ -85,12 +85,14 @@ public static class VehicleReader
 			CausesCollisionDamage = (flags & (1 << 7)) != 0,
 			NoFrictionWithDriver = (flags & (1 << 19)) != 0,
 
-			Mass = body?.Mass ?? 1000f,
-			CenterOfMass = body is null ? Vector3.Zero : body.BindPosition + Vector3.Transform( body.CenterOfMass, body.BindRotation ),
-			InertiaDiagonal = body?.Inertia ?? new Vector3( 500f ),
-			InertiaRotation = body is null ? Quaternion.Identity : Quaternion.Normalize( body.BindRotation * body.InertiaRotation ),
-			LinearDamping = body?.LinearDamping ?? 0f,
-			AngularDamping = body?.AngularDamping ?? 0f,
+			Mass = body.Mass,
+			CenterOfMass = body.Center,
+			InertiaDiagonal = body.Moments,
+			InertiaRotation = body.Axes,
+			LinearDamping = body.LinearDamping,
+			AngularDamping = body.AngularDamping,
+			HullFriction = body.Friction,
+			HullRestitution = body.Restitution,
 			BoundingRadius = obj.BoundingRadius,
 			AccelerationScale = v.Float( "acceleration scale" ),
 
@@ -112,9 +114,9 @@ public static class VehicleReader
 			DriverPowerdownTime = powered.Length > 0 ? powered[0].Float( "driver powerdown time" ) : 0.5f,
 			GunnerPowerupTime = powered.Length > 1 ? powered[1].Float( "driver powerup time" ) : 0.5f,
 			GunnerPowerdownTime = powered.Length > 1 ? powered[1].Float( "driver powerdown time" ) : 0.5f,
-			// The Ghost leaves both zero. A literal zero would prevent the controller turning at all.
-			AimingVelocityMax = aimSpeed > 0f ? aimSpeed : 3.5f,
-			AimingAccelerationMax = aimAcceleration > 0f ? aimAcceleration : 20f,
+			// Zero (the Ghost) means Halo aims instantly.
+			AimingVelocityMax = aimSpeed,
+			AimingAccelerationMax = aimAcceleration,
 			CameraMarkerName = camera,
 			DefaultCameraTrack = track,
 
@@ -155,13 +157,20 @@ public static class VehicleReader
 		};
 	}
 
-	static PhysicsPlanBody PrimaryBody( ModelTag model )
+	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), in model space.
+	static VehicleMass RigidBody( ModelTag model )
 	{
-		// The Warthog's first body is its bumper. Stationary turrets can have only a fixed body.
-		if ( model is null || PhysicsModelPlan.For( model ) is not { } plan ) return null;
-		return plan.Bodies.Where( b => b.Mass > 0f )
-			.OrderBy( b => b.Motion is PhysicsModelMotion.Fixed or PhysicsModelMotion.Keyframed )
-			.ThenByDescending( b => b.Mass ).FirstOrDefault();
+		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, 1f, 0f, [] );
+		if ( model is null || PhysicsModelPlan.For( model ) is not { } plan ) return fallback;
+		var parts = plan.Bodies.Select( ( b, i ) =>
+		{
+			var shape = b.Shapes.Count > 0 ? b.Shapes[0] : null;
+			return new VehicleMassPart( i, b.Motion is not (PhysicsModelMotion.Fixed or PhysicsModelMotion.Keyframed), b.Mass,
+				b.BindPosition + Vector3.Transform( b.CenterOfMass, b.BindRotation ), b.Inertia, Quaternion.Normalize( b.BindRotation * b.InertiaRotation ),
+				b.LinearDamping, b.AngularDamping, shape?.Friction ?? 1f, shape?.Restitution ?? 0f );
+		} ).ToList();
+		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
+		return VehicleMassProperties.Merge( parts, links ) ?? fallback;
 	}
 
 	static HavokMarkerPose[] Markers( RenderModelTag render )
@@ -240,20 +249,20 @@ public static class VehicleReader
 
 	static HavokAntiGravityPointDefinition AntiGravityPoint( Fields p, HavokMarkerPose marker ) =>
 		new( marker.Name, marker.Position, marker.Rotation, p.Float( "antigrav strength" ), p.Float( "antigrav offset" ),
-			p.Float( "antigrav height" ), p.Float( "antigrav damp factor" ), p.Float( "antigrav normal k1" ), p.Float( "antigrav normal k0" ), p.Float( "radius" ) );
+			p.Float( "antigrav height" ), p.Float( "antigrav damp factor" ), p.Float( "antigrav normal k1" ), p.Float( "antigrav normal k0" ), p.Float( "radius" ),
+			NodeIndex: marker.NodeIndex, GetsDamageFromRegion: (p.Flags( "flags" ) & 1) != 0, DamageRegionIndex: p.Enum( "runtime damage source region index" ),
+			DamageStateErrors: [p.Float( "default state error" ), p.Float( "minor damage error" ), p.Float( "medium damage error" ),
+				p.Float( "major damage error" ), p.Float( "destroyed state error" )] );
 
-	static HavokFrictionPointDefinition[] FrictionPoints( Fields v, HavokMarkerPose[] markers )
-	{
-		// MCC stores relative loads (14, 14, 13, 13 on the Warthog). The solver expects fractions.
-		var points = v.Block( "friction points" ).ToArray();
-		var total = Math.Max( 1f, points.Sum( p => p.Float( "fraction of total mass" ) ) );
-		return points.Select( p => FrictionPoint( p, Contact( p, markers ), p.Float( "fraction of total mass" ) / total ) ).ToArray();
-	}
+	// Halo multiplies friction by the raw fraction of total mass (14/14/13/13 on the Warthog), so it is kept as stored.
+	static HavokFrictionPointDefinition[] FrictionPoints( Fields v, HavokMarkerPose[] markers ) =>
+		v.Block( "friction points" ).Select( p => FrictionPoint( p, Contact( p, markers ) ) ).ToArray();
 
-	static HavokFrictionPointDefinition FrictionPoint( Fields p, HavokMarkerPose marker, float load ) =>
-		new( marker.Name, marker.Position, marker.Rotation, (HavokFrictionPointFlags)p.Flags( "flags" ), load,
+	static HavokFrictionPointDefinition FrictionPoint( Fields p, HavokMarkerPose marker ) =>
+		new( marker.Name, marker.Position, marker.Rotation, (HavokFrictionPointFlags)p.Flags( "flags" ), p.Float( "fraction of total mass" ),
 			p.Float( "radius" ), p.Float( "damaged radius" ), (HavokFrictionPointKind)p.Enum( "friction type" ), p.Float( "moving friction velocity diff" ),
-			p.Float( "e-brake moving friction" ), p.Float( "e-brake friction" ), p.Float( "e-brake moving friction velocity diff" ) );
+			p.Float( "e-brake moving friction" ), p.Float( "e-brake friction" ), p.Float( "e-brake moving friction velocity diff" ),
+			CollisionMaterial: p.Id( "collision material name" ), DestroyedState: p.Enum( "model state destroyed" ), DamageRegionIndex: p.Enum( "runtime region index" ) );
 
 	static HavokVehicleEngineDefinition Engine( Fields v )
 	{
@@ -269,12 +278,13 @@ public static class VehicleReader
 
 	static HumanTankParams Tank( Fields v )
 	{
-		// Halo 2 shares one set of differential controls in both directions. Use the Halo 3 Scorpion's reversal arc.
+		// Halo 2 shares one set of differential controls in both directions and reverses past 110 degrees from its hull/aim reference.
 		var left = v.Float( "maximum left slide" );
 		var right = v.Float( "maximum right slide" );
 		var acceleration = v.Float( "slide acceleration" );
 		var deceleration = v.Float( "slide deceleration" );
-		return new( 100f * MathF.PI / 180f, v.Float( "turn scale" ), 1f, left, right, acceleration, deceleration,
+		var scale = v.Float( "turn scale" );
+		return new( 1.91986f, scale, scale, left, right, acceleration, deceleration,
 			left, right, acceleration, deceleration, Engine( v ), v.Float( "wheel circumference" ), 0f );
 	}
 
@@ -289,28 +299,28 @@ public static class VehicleReader
 			4 => AlienScoutSpecificKind.HoverCraft,
 			_ => AlienScoutSpecificKind.None,
 		};
-		var forward = v.Float( "maximum forward speed" );
-		return new( steering, forward, v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
+		// Halo 2 has no scout drag, turning scale or engine function fields; the simulation reads none of them for Halo 2.
+		return new( steering, v.Float( "maximum forward speed" ), v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
 			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
-			specific, DragCoefficient: 0f, ConstantDeceleration: 0f, TorqueScale: 1f, EngineSpeedMin: 0.5f, EngineSpeedMax: 2f,
-			EngineSpeedAcceleration: 0.5f, MaxVehicleSpeed: forward );
+			specific, DragCoefficient: 0f, ConstantDeceleration: 0f, TurningScale: 1f, EngineFunctionMinimum: 0f, EngineFunctionMaximum: 0f,
+			EngineFunctionResponse: 0f, EngineFunctionSpeedScale: 0f );
 	}
 
 	static AlienFighterParams Fighter( Fields v, SteeringControlDefinition steering, TurningControlDefinition turning )
 	{
-		// Use Halo 3's trick timings. Reach full lift before the stick returns to cruising speed.
-		var forward = v.Float( "maximum forward speed" );
-		return new( steering, turning, forward, v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
+		// Halo 2 keeps the trick, lift and dive numbers in engine globals; they are filled here as the simulation uses them.
+		return new( steering, turning, v.Float( "maximum forward speed" ), v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
 			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
-			v.Float( "flying torque scale" ), v.Radians( "fixed gun yaw" ), v.Radians( "fixed gun pitch" ),
-			MaximumTrickFrequency: 2.2f, LoopTrickDuration: 1.8f, RollTrickDuration: 1.8f, ZeroGravitySpeed: forward * 0.7f,
-			FullGravitySpeed: forward * 0.5f, StrafeBoostScale: 7.5f, OffStickDecelerationScale: 0.1f, CruisingThrottle: 0.75f, DiveSpeedScale: 0.1f );
+			v.Float( "flying torque scale" ), v.Radians( "fixed gun yaw" ), v.Float( "fixed gun pitch" ),
+			MaximumTrickFrequency: 1.5f, LoopTrickDuration: 1.5f, RollTrickDuration: 1.5f, ZeroGravitySpeed: 1.5f,
+			FullGravitySpeed: 0.5f, StrafeBoostScale: 7.5f, OffStickDecelerationScale: 0.1f, CruisingThrottle: 0.4f, DiveSpeedScale: 0.4f );
 	}
 
-	// No separate vertical controls in Halo 2. Use the plane's lateral limits for rise and fall.
-	static HumanPlaneParams Plane( Fields v ) =>
-		new( v.Float( "maximum forward speed" ), v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ),
-			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
-			v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ),
-			v.Float( "flying torque scale" ), v.Float( "air friction deceleration" ), v.Float( "thrust scale" ), MaximumRoll: 0f );
+	// Halo 2's plane controller is undecoded and unused by shipped vehicles; its speed and slide fields fill the plane's speed blocks.
+	static HumanPlaneParams Plane( Fields v )
+	{
+		var forward = new VariableSpeedDefinition( v.Float( "maximum forward speed" ), v.Float( "maximum reverse speed" ), v.Float( "speed acceleration" ), v.Float( "speed deceleration" ) );
+		var side = new VariableSpeedDefinition( v.Float( "maximum left slide" ), v.Float( "maximum right slide" ), v.Float( "slide acceleration" ), v.Float( "slide deceleration" ) );
+		return new( forward, side, side, v.Float( "flying torque scale" ), v.Float( "air friction deceleration" ), v.Float( "thrust scale" ), 1f, 0f );
+	}
 }

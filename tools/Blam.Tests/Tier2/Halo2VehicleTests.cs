@@ -64,7 +64,8 @@ public sealed class Halo2VehicleTests
 			Assert.Equal( "halo2", v.Game );
 			Assert.Equal( TagJsonWriter.TagName( tag ), v.TagPath );
 			Assert.Equal( e.Kind, v.Kind );
-			Assert.InRange( v.Mass, e.Mass - 0.01f, e.Mass + 0.01f );
+			// The heaviest simulated body plus every body rigidly constrained to it.
+			Assert.InRange( v.Mass, e.Mass - 0.01f, float.MaxValue );
 			Assert.True( v.InertiaDiagonal is { X: > 0, Y: > 0, Z: > 0 } );
 			Assert.Equal( 1f, v.InertiaRotation.Length(), 5 );
 			Assert.Equal( 0.05f, v.AngularDamping );
@@ -89,7 +90,9 @@ public sealed class Halo2VehicleTests
 			Assert.Equal( render.Markers.Count, v.Markers.Count );
 			Assert.Equal( e.Hover, v.AntiGravityPoints.Count );
 			Assert.Equal( e.Wheels, v.FrictionPoints.Count );
-			if ( e.Wheels > 0 ) Assert.Equal( 1f, v.FrictionPoints.Sum( p => p.FractionOfTotalMass ), 5 );
+			// Halo multiplies by the raw stored weight; nothing normalizes it.
+			Assert.All( v.FrictionPoints, p => Assert.True( p.FractionOfTotalMass > 0f ) );
+			Assert.All( v.AntiGravityPoints, p => Assert.Equal( 5, p.DamageStateErrors.Count ) );
 			foreach ( var point in v.AntiGravityPoints.Select( p => (p.MarkerName, p.LocalPosition, p.LocalRotation) )
 				.Concat( v.FrictionPoints.Select( p => (p.MarkerName, p.LocalPosition, p.LocalRotation) ) ) )
 			{
@@ -187,7 +190,8 @@ public sealed class Halo2VehicleTests
 		Assert.Equal( new TorqueCurveDefinition( 76500, 85500, 0.26f, 1.6f, 20250, -36000 ), engine.Gears[1].Loaded );
 		Assert.Equal( new TorqueCurveDefinition( 0, -45000, 0.3f, 1.75f, -54000, -135000 ), engine.Gears[1].Cruising );
 		Assert.Equal( 0.25f, hog.FrictionPoints[0].Radius );
-		Assert.Equal( 14f / 54f, hog.FrictionPoints[0].FractionOfTotalMass );
+		Assert.Equal( 14f, hog.FrictionPoints[0].FractionOfTotalMass );
+		Assert.Equal( 13f, hog.FrictionPoints[2].FractionOfTotalMass );
 		Assert.Equal( HavokFrictionPointKind.Forward, hog.FrictionPoints[0].FrictionType );
 		Assert.Equal( 0.0075f, hog.FrictionPoints[2].EBrakeMovingFriction );
 		Assert.EndsWith( "warthog_suspension.snd!", hog.SuspensionSoundPath );
@@ -208,6 +212,8 @@ public sealed class Halo2VehicleTests
 
 		var tank = VehicleReader.Read( tags["scorpion"] );
 		Assert.Equal( 0.5f, tank.Tank.ForwardTurnScale );
+		Assert.Equal( tank.Tank.ForwardTurnScale, tank.Tank.ReverseTurnScale );
+		Assert.Equal( 1.91986f, tank.Tank.ForwardArc, 5 );
 		Assert.Equal( 12000f, tank.Tank.Engine.EngineMoment );
 		Assert.Equal( 2f, tank.Tank.Engine.MaximumAngularVelocity );
 		Assert.Equal( new[] { -1.3f, 1.3f }, tank.Tank.Engine.Gears.Select( g => g.GearRatio ) );
@@ -225,7 +231,10 @@ public sealed class Halo2VehicleTests
 		var tags = Vehicles( map );
 		var ghost = VehicleReader.Read( tags["ghost"] );
 		Assert.Equal( AlienScoutSpecificKind.Ghost, ghost.Scout.SpecificKind );
-		Assert.True( ghost.AimingVelocityMax > 0f );
+		// Zero aim limits: Halo aims instantly.
+		Assert.Equal( 0f, ghost.AimingVelocityMax );
+		Assert.Equal( 0f, ghost.AimingAccelerationMax );
+		Assert.Equal( 0f, ghost.Scout.EngineFunctionSpeedScale );
 		Assert.Equal( 5f, ghost.Scout.MaximumForwardSpeed );
 		Assert.Equal( 2.5f, ghost.Scout.MaximumReverseSpeed );
 		Assert.Equal( 0.7f, ghost.AntiGravityBankLift );
@@ -256,15 +265,18 @@ public sealed class Halo2VehicleTests
 		var banshee = VehicleReader.Read( tags["banshee"] );
 		Assert.Equal( 0.75f, banshee.GravityScale );
 		Assert.Equal( 4.5f, banshee.Fighter.MaximumForwardSpeed );
-		Assert.Equal( -80f * MathF.PI / 180f, banshee.Fighter.FixedGunPitch, 5 );
+		// Halo 2 hands the stored -80 to cos/sin as radians.
+		Assert.Equal( -80f, banshee.Fighter.FixedGunPitch );
 		Assert.Equal( 3f * MathF.PI, banshee.Fighter.Turning.TurnRate, 5 );
-		Assert.True( banshee.Fighter.ZeroGravitySpeed > banshee.Fighter.FullGravitySpeed );
-		Assert.True( banshee.Fighter.ZeroGravitySpeed <= banshee.Fighter.MaximumForwardSpeed * banshee.Fighter.CruisingThrottle );
-		Assert.True( banshee.Fighter.LoopTrickDuration > 0 && banshee.Fighter.RollTrickDuration > 0 );
+		// Halo 2's Banshee globals, not Halo 3 tag values.
+		Assert.Equal( 1.5f, banshee.Fighter.ZeroGravitySpeed );
+		Assert.Equal( 0.5f, banshee.Fighter.FullGravitySpeed );
+		Assert.Equal( 0.4f, banshee.Fighter.CruisingThrottle );
+		Assert.Equal( 1.5f, banshee.Fighter.LoopTrickDuration );
 		var turret = VehicleReader.Read( tags["c_turret_ap"] );
 		Assert.Equal( 1.5f, turret.DriverPowerupTime );
 		Assert.Equal( 1f, turret.GunnerPowerupTime );
 		Assert.Equal( "camera", turret.CameraMarkerName );
-		Assert.Equal( 2f, VehicleReader.Read( tags["gravity_throne_mp"] ).Plane.ThrustScale );
+		Assert.Equal( 2f, VehicleReader.Read( tags["gravity_throne_mp"] ).Plane.VelocityScale );
 	}
 }

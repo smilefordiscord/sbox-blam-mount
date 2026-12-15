@@ -39,8 +39,9 @@ public sealed record PhysicsPhantom( int Index, int Node, PhysicsPhantomShapeKin
 
 // A solid Havok shape of a rigid body in its node's space (world units), with its global material name (empty for none).
 // Sphere: Center and Radius; Pill: Bottom, Top and Radius; Box: Center, Rotation, HalfExtents and Radius (Havok convex shell); Hull: Points and Radius.
+// Friction and Restitution are the shape header's (+0xC, +0x10).
 public sealed record PhysicsSolidShape( PhysicsPhantomShapeKind Kind, string Material, Vector3 Center, Quaternion Rotation, Vector3 HalfExtents,
-	float Radius, Vector3 Bottom, Vector3 Top, IReadOnlyList<Vector3> Points );
+	float Radius, Vector3 Bottom, Vector3 Top, IReadOnlyList<Vector3> Points, float Friction = 1f, float Restitution = 0f );
 
 // One rigid body of a physics model with all solid shapes it carries (phantoms omitted).
 public sealed record PhysicsBodyShapes( PhysicsRigidBody Body, IReadOnlyList<PhysicsSolidShape> Shapes );
@@ -190,6 +191,9 @@ public sealed class PhysicsModelTag
 			return m >= 0 && m < materials.Count && materials[m].I16( 0x8 ) >= 0;
 		}
 
+		static PhysicsSolidShape Surface( PhysicsSolidShape shape, TagView header ) =>
+			shape with { Friction = header.F32( 0xC ), Restitution = header.F32( 0x10 ) };
+
 		var lists = data.Block( 0xDC, 0x60 );
 		var listStarts = Starts( lists, 0x38 );
 		var listShapes = data.Block( 0xE8, 0x20 );
@@ -222,7 +226,7 @@ public sealed class PhysicsModelTag
 				{
 					var r = s.F32( 0x40 );
 					if ( r > 0 )
-						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Sphere, MaterialOf( s ), s.Vec3( 0x90 ), Quaternion.Identity, default, r, default, default, [] ) );
+						shapes.Add( Surface( new PhysicsSolidShape( PhysicsPhantomShapeKind.Sphere, MaterialOf( s ), s.Vec3( 0x90 ), Quaternion.Identity, default, r, default, default, [] ), s ) );
 					return;
 				}
 
@@ -230,7 +234,7 @@ public sealed class PhysicsModelTag
 				{
 					var r = s.F32( 0x40 );
 					if ( r > 0 )
-						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Pill, MaterialOf( s ), default, Quaternion.Identity, default, r, s.Vec3( 0x50 ), s.Vec3( 0x60 ), [] ) );
+						shapes.Add( Surface( new PhysicsSolidShape( PhysicsPhantomShapeKind.Pill, MaterialOf( s ), default, Quaternion.Identity, default, r, s.Vec3( 0x50 ), s.Vec3( 0x60 ), [] ), s ) );
 					return;
 				}
 
@@ -242,8 +246,8 @@ public sealed class PhysicsModelTag
 					{
 						var (i, j, k) = (s.Vec3( 0xA0 ), s.Vec3( 0xB0 ), s.Vec3( 0xC0 ));
 						var basis = new System.Numerics.Matrix4x4( i.X, i.Y, i.Z, 0, j.X, j.Y, j.Z, 0, k.X, k.Y, k.Z, 0, 0, 0, 0, 1 );
-						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Box, MaterialOf( s ), s.Vec3( 0xD0 ),
-							Quaternion.Normalize( Quaternion.CreateFromRotationMatrix( basis ) ), half, shell, default, default, [] ) );
+						shapes.Add( Surface( new PhysicsSolidShape( PhysicsPhantomShapeKind.Box, MaterialOf( s ), s.Vec3( 0xD0 ),
+							Quaternion.Normalize( Quaternion.CreateFromRotationMatrix( basis ) ), half, shell, default, default, [] ), s ) );
 					}
 					return;
 				}
@@ -259,7 +263,7 @@ public sealed class PhysicsModelTag
 						points.Add( new Vector3( group.F32( v % 4 * 4 ), group.F32( 0x10 + v % 4 * 4 ), group.F32( 0x20 + v % 4 * 4 ) ) );
 					}
 					if ( points.Count >= 4 )
-						shapes.Add( new PhysicsSolidShape( PhysicsPhantomShapeKind.Hull, MaterialOf( s ), default, Quaternion.Identity, default, System.Math.Max( s.F32( 0x40 ), 0 ), default, default, points ) );
+						shapes.Add( Surface( new PhysicsSolidShape( PhysicsPhantomShapeKind.Hull, MaterialOf( s ), default, Quaternion.Identity, default, System.Math.Max( s.F32( 0x40 ), 0 ), default, default, points ), s ) );
 					return;
 				}
 			}
