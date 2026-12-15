@@ -74,7 +74,7 @@ public sealed partial class HavokVehicleSimulation
 
 		var target = SteeringTarget( p.Steering, false );
 		fighterTurn = SeekPosition( fighterTurn, target, p.Turning.TurnRate, p.Turning.MaximumLeftTurn, p.Turning.MaximumRightTurn );
-		var stopped = input.Jump && !running && !boostWanted;
+		var stopped = ExplicitBrake && !running && !boostWanted;
 		fighterForward = SeekSpeed( fighterForward, stopped ? 0f : Target( throttle.X, p.Forward ), p.Forward );
 		fighterSlide = SeekSpeed( fighterSlide, Target( throttle.Y, p.Slide ), p.Slide );
 		Current.SteeringAngle = fighterTurn;
@@ -105,7 +105,8 @@ public sealed partial class HavokVehicleSimulation
 		}
 		var referenceUp = Normalized( Vector3.UnitZ - facing * facing.Z, up );
 		var referenceLeft = Normalized( Vector3.Cross( referenceUp, facing ), left );
-		var desired = facing * (fighterForward * pitchScale * boost);
+		// Halo 3 thrusts along the facing; Halo 2 along the hull, leaving the facing to the attitude.
+		var desired = (Rules.IsHalo3 ? facing : forward) * (fighterForward * pitchScale * boost);
 
 		var trickInput = input.Trick || input.Jump;
 		var accelerationScale = boosting && !running && !trickInput ? 1f

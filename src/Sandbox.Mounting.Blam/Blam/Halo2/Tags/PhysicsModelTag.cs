@@ -112,7 +112,8 @@ public sealed class PhysicsModelTag
 	// Shapes Halo has but the reader doesn't (none in the multiplayer maps' crates).
 	public int Unsupported { get; private set; }
 
-	public PhysicsModelTag( TagEntry tag )
+	// permutationOf names the object's permutation of a region; when given, each physics region keeps the permutation of that name (else its first), as Halo 2 builds an object's bodies.
+	public PhysicsModelTag( TagEntry tag, Func<string, string> permutationOf = null )
 	{
 		Tag = tag;
 		_cache = tag.Cache;
@@ -131,7 +132,7 @@ public sealed class PhysicsModelTag
 		_fourVectors = Spill( "polyhedra", "four vectors size", PolyhedronInlineFourVectors, "polyhedron four vectors" );
 		_listChildren = Spill( "lists", "child shapes size", ListInlineChildren, "list shapes" );
 
-		var defaults = DefaultBodies();
+		var defaults = DefaultBodies( permutationOf );
 		var bodies = new List<PhysicsModelBody>();
 		var body = L.Element( "rigid bodies" );
 		var index = 0;
@@ -191,8 +192,8 @@ public sealed class PhysicsModelTag
 		return starts;
 	}
 
-	// The rigid bodies of each region's first permutation, or null when the model has no regions (all bodies).
-	HashSet<int> DefaultBodies()
+	// The rigid bodies of each region's chosen permutation (by name, else the first), or null when the model has no regions (all bodies).
+	HashSet<int> DefaultBodies( Func<string, string> permutationOf )
 	{
 		var region = L.Element( "regions" );
 		var permutationLayout = region.Element( "permutations" );
@@ -204,16 +205,17 @@ public sealed class PhysicsModelTag
 		var listed = new HashSet<int>();
 		foreach ( var r in regions )
 		{
-			var first = true;
-			foreach ( var permutation in _data.Elements( r + region["permutations"], permutationLayout.Size ) )
+			var permutations = _data.Elements( r + region["permutations"], permutationLayout.Size ).ToList();
+			var wanted = permutationOf?.Invoke( _cache.GetString( _data.U32( r + region["name"] ) ) ?? "" );
+			var chosen = wanted is null ? -1 : permutations.FindIndex( p => string.Equals( _cache.GetString( _data.U32( p + permutationLayout["name"] ) ), wanted, StringComparison.OrdinalIgnoreCase ) );
+			for ( var i = 0; i < permutations.Count; i++ )
 			{
-				foreach ( var body in _data.Elements( permutation + permutationLayout["rigid bodies"], 0x2 ).Select( e => (int)_data.I16( e ) ) )
+				foreach ( var body in _data.Elements( permutations[i] + permutationLayout["rigid bodies"], 0x2 ).Select( e => (int)_data.I16( e ) ) )
 				{
 					listed.Add( body );
-					if ( first )
+					if ( i == Math.Max( chosen, 0 ) )
 						bodies.Add( body );
 				}
-				first = false;
 			}
 		}
 

@@ -208,7 +208,7 @@ public readonly record struct TurningControlDefinition( float MaximumLeftTurn, f
 // Halo's physics_variable_speed limits: target = input times the limit of its sign, away/toward are rates from and to zero.
 public readonly record struct VariableSpeedDefinition( float PositiveLimit, float NegativeLimit, float AwayRate, float TowardRate );
 
-// Jeep (Warthog, Mongoose). GravityAdjust scales gravity along the contact plane while powered (Halo 3 only).
+// Jeep (Warthog, Mongoose). GravityAdjust scales gravity along the ground while powered (Halo 2's code fixes it at 0.45).
 public sealed record HumanJeepParams(
 	SteeringControlDefinition Steering,
 	TurningControlDefinition Turning,
