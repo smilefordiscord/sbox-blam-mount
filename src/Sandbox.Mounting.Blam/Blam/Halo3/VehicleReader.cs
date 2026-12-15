@@ -38,7 +38,7 @@ public static class VehicleReader
 			resolvedVariant = activeVariant.Name ?? "";
 
 		var markers = ReadMarkers( render, activeVariant );
-		var (body, hull) = ReadRigidBody( hlmt, render );
+		var (body, hull) = ReadRigidBody( hlmt, render, activeVariant );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
 
 		var unitFlags = MapUnitFlags( data.U32( 0xF8 ) );
@@ -230,12 +230,14 @@ public static class VehicleReader
 	}
 
 	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), and those bodies' solid shapes, in model space.
-	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull) ReadRigidBody( ObjectModel hlmt, RenderModelTag render )
+	// The physics bodies follow the variant's permutation of each region (the Banshee's default variant flies the r_rudder "base" body, not the region's first).
+	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull) ReadRigidBody( ObjectModel hlmt, RenderModelTag render, ObjectModel.Variant variant )
 	{
 		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, [] );
 		if ( hlmt?.PhysicsModel is not { Address: not 0 } phmoTag || PhysicsModelTag.For( phmoTag ) is not { } phmo )
 			return (fallback, []);
-		var plan = PhysicsModelPlan.For( phmo, render );
+		var permutations = variant?.Regions.Where( r => r.Permutations.Count > 0 ).GroupBy( r => r.Name ).ToDictionary( g => g.Key, g => g.First().Permutations[0].Name );
+		var plan = PhysicsModelPlan.For( phmo, render, permutations );
 		var places = plan.Bodies.Select( b => Place( phmo, b ) ).ToList();
 		var parts = new List<VehicleMassPart>();
 		for ( var i = 0; i < plan.Bodies.Count; i++ )
@@ -244,7 +246,7 @@ public static class VehicleReader
 			var (at, turn) = places[i];
 			parts.Add( new VehicleMassPart( i, b.Motion is not (PhysicsMotion.Keyframed or PhysicsMotion.Fixed), b.Mass,
 				at + Vector3.Transform( b.CenterOfMass, turn ), b.Inertia, SafeNormalize( turn * b.InertiaRotation ),
-				b.LinearDamping, b.AngularDamping ) );
+				b.LinearDamping, b.AngularDamping, b.Motion is PhysicsMotion.Box or PhysicsMotion.StabilizedBox ) );
 		}
 		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
 		if ( VehicleMassProperties.Merge( parts, links ) is not { } merged )

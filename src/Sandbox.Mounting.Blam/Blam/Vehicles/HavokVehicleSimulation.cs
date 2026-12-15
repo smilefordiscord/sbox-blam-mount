@@ -303,7 +303,9 @@ public sealed partial class HavokVehicleSimulation
 	void Flip()
 	{
 		if ( !flipping ) return;
-		if ( flipTicks >= 60 || up.Z > 0.9f )
+		// Halo 3 stops after 2 s of ticks (Halo 2 keeps 60 ticks until its own code is read) or once nearly upright.
+		var limit = Rules.IsHalo3 ? (int)MathF.Round( 2f * Rules.TicksPerSecond ) : 60;
+		if ( flipTicks >= limit || up.Z > 0.9f )
 		{
 			flipping = false;
 			return;
@@ -316,8 +318,8 @@ public sealed partial class HavokVehicleSimulation
 		var rising = Vector3.Cross( axis, up ).Z;
 		var sign = MathF.Abs( rising ) > 0.05f ? MathF.Sign( rising ) : (flipType is 2 or 4 ? 1f : -1f);
 		state.AngularVelocity = axis * speed * sign;
-		if ( Rules.IsHalo3 ) state.LinearVelocity = Vector3.Zero;
-		else if ( Definition.Kind == HavokVehicleKind.HumanTank ) state.LinearVelocity = forward * Vector3.Dot( state.LinearVelocity, forward );
+		// The body keeps its linear velocity, so contacts can lift it while it turns; a tank's is cut to its forward part.
+		if ( Definition.Kind == HavokVehicleKind.HumanTank ) state.LinearVelocity = forward * Vector3.Dot( state.LinearVelocity, forward );
 		flipTicks++;
 	}
 

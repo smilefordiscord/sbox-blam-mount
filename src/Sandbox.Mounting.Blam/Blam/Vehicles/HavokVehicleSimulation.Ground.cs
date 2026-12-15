@@ -143,7 +143,8 @@ public sealed partial class HavokVehicleSimulation
 
 		// Lean: shrink the friction spheres on the inside of the turn.
 		var markerUp = Vector3.Transform( Vector3.UnitZ, markerFrame );
-		var forwardSpeed = Vector3.Dot( markerUp, state.LinearVelocity );
+		// Halo 3 reads the turn from the body's angular velocity about the marker's up axis (its slip "velocity" is pi rad/s); Halo 2 is assumed to use the linear velocity until its code is read.
+		var forwardSpeed = Vector3.Dot( markerUp, Rules.IsHalo3 ? state.AngularVelocity : state.LinearVelocity );
 		var steeredLeft = Vector3.Transform( Vector3.UnitY, Quaternion.Normalize( state.Rotation * Quaternion.CreateFromAxisAngle( Vector3.UnitZ, steeringAngle ) ) );
 		var lateralSpeed = -Vector3.Dot( state.LinearVelocity, steeredLeft );
 		var turnRatio = 0f;

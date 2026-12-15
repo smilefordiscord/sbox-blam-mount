@@ -15,6 +15,8 @@ public sealed partial class HavokVehicleSimulation
 	const float Halo2StrafeBoost = 7.5f, Halo2OffStickDeceleration = 0.1f, Halo2CruisingThrottle = 0.4f, Halo2DiveScale = 0.4f;
 
 	float fighterTurn, fighterForward, fighterSlide, fighterLift;
+	// Halo 3's classic control reads the brake flag it latched last tick, then latches this tick's.
+	bool fighterJumpLatched;
 	int trickType, trickTicks = 254;
 	float vtolAltitude;
 	bool vtolAltitudeSet;
@@ -74,9 +76,10 @@ public sealed partial class HavokVehicleSimulation
 
 		var target = SteeringTarget( p.Steering, false );
 		fighterTurn = SeekPosition( fighterTurn, target, p.Turning.TurnRate, p.Turning.MaximumLeftTurn, p.Turning.MaximumRightTurn );
-		var stopped = ExplicitBrake && !running && !boostWanted;
+		var stopped = (Rules.IsHalo3 ? fighterJumpLatched : ExplicitBrake) && !running && !boostWanted;
+		fighterJumpLatched = ExplicitBrake;
 		fighterForward = SeekSpeed( fighterForward, stopped ? 0f : Target( throttle.X, p.Forward ), p.Forward );
-		fighterSlide = SeekSpeed( fighterSlide, Target( throttle.Y, p.Slide ), p.Slide );
+		fighterSlide = SeekSpeed( fighterSlide, stopped && Rules.IsHalo3 ? 0f : Target( throttle.Y, p.Slide ), p.Slide );
 		Current.SteeringAngle = fighterTurn;
 		Current.ForwardSpeedState = fighterForward;
 		Current.SlideSpeedState = fighterSlide;
@@ -97,21 +100,63 @@ public sealed partial class HavokVehicleSimulation
 		var boost = BoostScale;
 		var maximumForward = p.MaximumForwardSpeed * pitchScale * boost;
 		var facing = aim;
-		// A driver's facing rises by the fixed gun pitch, for attitude and velocity alike (Banshee 0.25 rad: MCC flies 14.36 degrees nose up with a level aim).
-		if ( Rules.IsHalo3 && input.HasDriver && p.FixedGunPitch != 0f )
-		{
-			var side = Normalized( Vector3.Cross( Vector3.UnitZ, facing ), left );
-			facing = Vector3.Normalize( Vector3.Transform( facing, Quaternion.CreateFromAxisAngle( side, -p.FixedGunPitch ) ) );
-		}
 		var referenceUp = Normalized( Vector3.UnitZ - facing * facing.Z, up );
 		var referenceLeft = Normalized( Vector3.Cross( referenceUp, facing ), left );
-		// Halo 3 thrusts along the facing; Halo 2 along the hull, leaving the facing to the attitude.
-		var desired = (Rules.IsHalo3 ? facing : forward) * (fighterForward * pitchScale * boost);
+		// Both games thrust along the hull, leaving the facing to the attitude.
+		var desired = forward * (fighterForward * pitchScale * boost);
 
 		var trickInput = input.Trick || input.Jump;
 		var accelerationScale = boosting && !running && !trickInput ? 1f
 			: fighterForward >= 0f ? fighterForward / MathF.Max( MathF.Abs( maximumForward ), 0.001f )
 			: -fighterForward / MathF.Max( MathF.Abs( p.MaximumReverseSpeed ), 0.001f );
+		var acceleration = Rules.IsHalo3 ? Halo3FighterAcceleration( desired, velocity, referenceLeft, accelerationScale, rolling, progress, boost )
+			: Halo2FighterAcceleration( desired, velocity, facing, referenceLeft, accelerationScale, rolling, progress, boost );
+
+		var speed = Math.Clamp( MathF.Max( MathF.Max( MathF.Abs( fighterForward ), MathF.Abs( fighterSlide ) ), new Vector2( velocity.X, velocity.Y ).Length() ), 0f, ZeroGravitySpeed );
+		var range = ZeroGravitySpeed - FullGravitySpeed;
+		var lift = range != 0f ? Math.Clamp( (speed - FullGravitySpeed) / range, 0f, 1f ) : 1f;
+		if ( running ) lift = 1f;
+		else if ( fighterForward == 0f ) lift *= 1f - Math.Clamp( velocity.Z, 0f, 1f ) * 0.2f;
+		fighterLift = lift;
+		if ( Rules.FighterLiftIsForce ) acceleration.Z += lift * Gravity * Definition.GravityScale;
+		else acceleration.Z *= lift;
+		var force = acceleration * (mass * seatPower);
+
+		// Dead-beat attitude: the angular velocity that closes the rotation to the target frame in pi / turn rate seconds.
+		var target3 = running ? TrickFrame( facing, referenceLeft, referenceUp, progress ) : Frame( facing, referenceLeft, referenceUp );
+		// A driver's target frame, trick included, pitches up by the fixed gun pitch about its own left (Banshee 0.25 rad: MCC flies 14.36 degrees nose up with a level aim).
+		if ( Rules.IsHalo3 && input.HasDriver && p.FixedGunPitch != 0f )
+			target3 = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( Vector3.Transform( Vector3.UnitY, target3 ), -p.FixedGunPitch ) * target3 );
+		if ( !(running && trickType == 3) )
+		{
+			var slideBound = fighterSlide >= 0f ? p.MaximumLeftSlide : p.MaximumRightSlide;
+			var slideFraction = MathF.Abs( slideBound ) > 1e-6f ? fighterSlide / MathF.Abs( slideBound ) : 0f;
+			var bank = -0.7f * slideFraction * p.Turning.MaximumLeftTurn;
+			if ( Rules.IsHalo3 ) bank = Halo3FighterBank( Vector3.Transform( Vector3.UnitX, target3 ), velocity, maximumForward );
+			else
+			{
+				var yawError = MathF.Atan2( Vector3.Dot( facing, left ), Vector3.Dot( facing, forward ) );
+				var share = MathF.Max( MathF.Abs( fighterForward ) / MathF.Max( p.MaximumForwardSpeed, 0.001f ), MathF.Abs( fighterTurn ) / MathF.Max( p.Turning.MaximumLeftTurn, 0.001f ) );
+				bank = Math.Clamp( bank - share * yawError, -p.Turning.MaximumLeftTurn, p.Turning.MaximumLeftTurn );
+			}
+			var targetForward = Vector3.Transform( Vector3.UnitX, target3 );
+			target3 = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( targetForward, bank ) * target3 );
+		}
+		var (axis, angle) = AxisAngle( Quaternion.Normalize( target3 * Quaternion.Conjugate( state.Rotation ) ) );
+		var desiredOmega = axis * (angle * p.Turning.TurnRate / MathF.PI);
+		var alpha = (desiredOmega - state.AngularVelocity) / Dt;
+		var torque = Physics.Inertia.Times( state.Rotation, alpha ) * (p.FlyingTorqueScale * seatPower);
+
+		foreach ( var point in Physics.AntiGravityPoints ) point.Strength = seatPower;
+		ApplyForces( world, 0f, force, torque );
+		Current.TrickType = running ? trickType : 0;
+		Current.TrickProgress = running ? progress : 0f;
+		Current.EngineFunction = Math.Clamp( MathF.Abs( fighterForward ) / MathF.Max( p.MaximumForwardSpeed * MathF.Max( Definition.Boost.PeakPower, 1f ), 0.001f ), 0f, 1f ) * seatPower;
+	}
+
+	Vector3 Halo2FighterAcceleration( Vector3 desired, Vector3 velocity, Vector3 facing, Vector3 referenceLeft, float accelerationScale, bool rolling, float progress, float boost )
+	{
+		var p = Definition.Fighter;
 		var main = velocity - referenceLeft * Vector3.Dot( velocity, referenceLeft );
 		var acceleration = TowardVelocity( desired, main, p.SpeedAcceleration * accelerationScale, p.SpeedDeceleration * accelerationScale );
 		if ( fighterForward == 0f )
@@ -135,43 +180,53 @@ public sealed partial class HavokVehicleSimulation
 			var rate = MathF.Abs( target ) > MathF.Abs( lateral ) ? p.SlideAcceleration : p.SlideDeceleration;
 			acceleration += referenceLeft * Math.Clamp( (target - lateral) / Dt, -MathF.Abs( rate ), MathF.Abs( rate ) );
 		}
+		return acceleration;
+	}
 
-		var speed = Math.Clamp( MathF.Max( MathF.Max( MathF.Abs( fighterForward ), MathF.Abs( fighterSlide ) ), new Vector2( velocity.X, velocity.Y ).Length() ), 0f, ZeroGravitySpeed );
-		var range = ZeroGravitySpeed - FullGravitySpeed;
-		var lift = range != 0f ? Math.Clamp( (speed - FullGravitySpeed) / range, 0f, 1f ) : 1f;
-		if ( running ) lift = 1f;
-		else if ( fighterForward == 0f ) lift *= 1f - Math.Clamp( velocity.Z, 0f, 1f ) * 0.2f;
-		fighterLift = lift;
-		if ( Rules.FighterLiftIsForce ) acceleration.Z += lift * Gravity * Definition.GravityScale;
-		else acceleration.Z *= lift;
-		var force = acceleration * (mass * seatPower);
-
-		// Dead-beat attitude: the angular velocity that closes the rotation to the target frame in pi / turn rate seconds.
-		var target3 = running ? TrickFrame( facing, referenceLeft, referenceUp, progress ) : Frame( facing, referenceLeft, referenceUp );
-		if ( !(running && trickType == 3) )
+	// Halo 3 seeks the whole velocity toward the body's forward, then the slide: its rates scale with the slide's share of the forward limit, and that share of the forward seek's sideways part is dropped.
+	Vector3 Halo3FighterAcceleration( Vector3 desired, Vector3 velocity, Vector3 referenceLeft, float accelerationScale, bool rolling, float progress, float boost )
+	{
+		var p = Definition.Fighter;
+		var acceleration = TowardVelocity( desired, velocity, p.SpeedAcceleration * accelerationScale, p.SpeedDeceleration * accelerationScale );
+		var lateral = Vector3.Dot( velocity, referenceLeft );
+		if ( fighterForward == 0f )
 		{
-			var slideBound = fighterSlide >= 0f ? p.MaximumLeftSlide : p.MaximumRightSlide;
-			var slideFraction = MathF.Abs( slideBound ) > 1e-6f ? fighterSlide / MathF.Abs( slideBound ) : 0f;
-			var bank = -0.7f * slideFraction * p.Turning.MaximumLeftTurn;
-			if ( !Rules.IsHalo3 )
-			{
-				var yawError = MathF.Atan2( Vector3.Dot( facing, left ), Vector3.Dot( facing, forward ) );
-				var share = MathF.Max( MathF.Abs( fighterForward ) / MathF.Max( p.MaximumForwardSpeed, 0.001f ), MathF.Abs( fighterTurn ) / MathF.Max( p.Turning.MaximumLeftTurn, 0.001f ) );
-				bank = Math.Clamp( bank - share * yawError, -p.Turning.MaximumLeftTurn, p.Turning.MaximumLeftTurn );
-			}
-			var targetForward = Vector3.Transform( Vector3.UnitX, target3 );
-			target3 = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( targetForward, bank ) * target3 );
+			var ahead = velocity - referenceLeft * lateral;
+			ahead.Z = 0f;
+			acceleration -= Normalized( ahead, Vector3.Zero ) * (OffStickDeceleration * MathF.Abs( p.SpeedDeceleration ));
 		}
-		var (axis, angle) = AxisAngle( Quaternion.Normalize( target3 * Quaternion.Conjugate( state.Rotation ) ) );
-		var desiredOmega = axis * (angle * p.Turning.TurnRate / MathF.PI);
-		var alpha = (desiredOmega - state.AngularVelocity) / Dt;
-		var torque = Physics.Inertia.Times( state.Rotation, alpha ) * (p.FlyingTorqueScale * seatPower);
+		if ( fighterForward <= 0f )
+		{
+			acceleration.X = StopOvershoot( velocity.X, acceleration.X );
+			acceleration.Y = StopOvershoot( velocity.Y, acceleration.Y );
+			acceleration.Z = 0f;
+		}
+		if ( boosting && !rolling ) return acceleration;
+		var scale = rolling ? StrafeBoost * boost * (1f - progress) : 1f;
+		var target = fighterSlide * scale;
+		var limit = scale * p.MaximumForwardSpeed;
+		var share = MathF.Abs( limit ) < 0.001f ? 0f : MathF.Abs( target / limit );
+		var slide = TowardVelocity( referenceLeft * target, referenceLeft * lateral, share * p.SlideAcceleration, share * scale * p.SlideDeceleration );
+		acceleration += slide - referenceLeft * (Vector3.Dot( acceleration, referenceLeft ) * share);
+		if ( fighterSlide == 0f )
+			acceleration -= referenceLeft * (MathF.Sign( lateral ) * MathF.Min( MathF.Abs( p.SlideDeceleration ) * OffStickDeceleration, MathF.Abs( lateral ) ));
+		return acceleration;
+	}
 
-		foreach ( var point in Physics.AntiGravityPoints ) point.Strength = seatPower;
-		ApplyForces( world, 0f, force, torque );
-		Current.TrickType = running ? trickType : 0;
-		Current.TrickProgress = running ? progress : 0f;
-		Current.EngineFunction = Math.Clamp( MathF.Abs( fighterForward ) / MathF.Max( p.MaximumForwardSpeed * MathF.Max( Definition.Boost.PeakPower, 1f ), 0.001f ), 0f, 1f ) * seatPower;
+	// Halo 3 banks by the slide and by the skid (the velocity across the facing, at least twice the turn share): bank and skid of one sign take the larger, of opposite signs they add.
+	float Halo3FighterBank( Vector3 facing, Vector3 velocity, float maximumForward )
+	{
+		var p = Definition.Fighter;
+		var upper = p.Turning.MaximumLeftTurn;
+		var forwardShare = p.MaximumForwardSpeed < 0.001f ? 0f : MathF.Abs( fighterForward ) / p.MaximumForwardSpeed;
+		var turnShare = upper < 0.001f ? 0f : MathF.Abs( fighterTurn / upper );
+		var slideShare = p.MaximumLeftSlide < 0.001f ? 0f : fighterSlide / p.MaximumLeftSlide;
+		var skid = facing.X * velocity.Y - facing.Y * velocity.X;
+		skid = MathF.Abs( skid ) < 0.001f ? 0f : MathF.CopySign( MathF.Max( MathF.Abs( skid ), 2f * turnShare ), skid );
+		var bank = -0.7f * slideShare * upper;
+		var skidBank = MathF.Max( forwardShare, turnShare ) * upper * skid / maximumForward;
+		if ( bank < 0f ) return skidBank < 0f ? MathF.Min( bank, skidBank ) : bank + skidBank;
+		return skidBank >= 0f ? MathF.Max( bank, skidBank ) : bank + skidBank;
 	}
 
 	Quaternion TrickFrame( Vector3 facing, Vector3 referenceLeft, Vector3 referenceUp, float t )
@@ -201,6 +256,17 @@ public sealed partial class HavokVehicleSimulation
 	{
 		var next = velocity + acceleration * Dt;
 		return velocity != 0f && MathF.Sign( next ) != MathF.Sign( velocity ) ? -velocity / Dt : acceleration;
+	}
+
+	// The VTOL's held altitude target (world z of the centre of mass); it carries over from before a driver enters, so a resumed vehicle needs it.
+	public float? VtolAltitudeTarget
+	{
+		get => vtolAltitudeSet ? vtolAltitude : null;
+		set
+		{
+			vtolAltitudeSet = value.HasValue;
+			vtolAltitude = value ?? 0f;
+		}
 	}
 
 	void VtolControl( ref Vector3 throttle )
@@ -318,8 +384,10 @@ public sealed partial class HavokVehicleSimulation
 		var hull = Horizontal( forward, Vector3.UnitX );
 		var angle = MathF.Atan2( Vector3.Cross( hull, facing ).Z, Vector3.Dot( hull, facing ) );
 		var rate = state.AngularVelocity.Z;
-		var step = p.TurnAcceleration * Dt;
-		var velocityStep = rate * Dt;
+		// Halo 3 scales both by ticks per second / 30, a 30 Hz rule kept at 60 Hz.
+		var tickScale = Rules.IsHalo3 ? Rules.TicksPerSecond / 30f : 1f;
+		var step = p.TurnAcceleration * Dt * tickScale;
+		var velocityStep = rate * Dt * tickScale;
 		float output;
 		if ( step > 0.001f )
 		{
@@ -335,7 +403,7 @@ public sealed partial class HavokVehicleSimulation
 	{
 		var marker = Definition.FindMarker( markerName );
 		var position = state.Position + Vector3.Transform( marker?.Position ?? fallback, state.Rotation );
-		var f = Horizontal( aim, Horizontal( forward, Vector3.UnitX ) );
+		var f = Horizontal( input.AimingVector.LengthSquared() > 1e-6f ? input.AimingVector : aim, Horizontal( forward, Vector3.UnitX ) );
 		Span<Vector3> rows = stackalloc Vector3[4];
 		rows[0] = -Vector3.UnitZ;
 		rows[1] = f;

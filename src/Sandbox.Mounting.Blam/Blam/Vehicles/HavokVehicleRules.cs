@@ -17,7 +17,7 @@ public sealed record HavokVehicleRules
 	// Halo 2 modulates damaged pads with its periodic noise function; Halo 3 with a sine.
 	public bool NoiseOscillation { get; init; }
 
-	// Halo 2 builds one 8-sphere multisphere from the friction points, so later points never touch (the Scorpion's four centre points).
+	// Both games query the ground through 8-sphere Havok multispheres, so friction points past the eighth never touch (the Scorpion's four centre points).
 	public int FrictionSphereLimit { get; init; } = int.MaxValue;
 
 	// Parked damping touches only yaw in Halo 3 and every angular axis in Halo 2.
@@ -34,6 +34,12 @@ public sealed record HavokVehicleRules
 
 	// Halo 2's fighter lift is an upward force of lift * g * gravity scale; Halo 3 scales gravity down by it instead.
 	public bool FighterLiftIsForce { get; init; }
+
+	// Halo 3 queries the ground through the vehicle's phantom of 8-sphere multispheres, and a hit lands in the slot of its sphere index whichever multisphere it came from: on a query tick a later point's sphere stands in for point i mod 8 when closer. Between queries each point keeps its cached plane, grounded even when it has lifted off.
+	public bool GroundPhantom { get; init; }
+
+	// Halo 3's phantom query reports ground this far past a point's tag radius, grounding it at the minimum compression: the Warthog and Chopper drops bracket it at 0.045-0.066 m, and 0.05 m (the landscape convex radius' size) fits both.
+	public float GroundQueryTolerance { get; init; }
 
 	// Halo 3 boosting forces the stick to full forward.
 	public bool BoostForcesThrottle { get; init; }
@@ -60,6 +66,9 @@ public sealed record HavokVehicleRules
 		EngineShiftFade = true,
 		FighterLiftIsForce = false,
 		BoostForcesThrottle = true,
+		FrictionSphereLimit = 8,
+		GroundPhantom = true,
+		GroundQueryTolerance = 0.05f / 3.048f,
 	};
 
 	public static readonly HavokVehicleRules Halo2 = new()

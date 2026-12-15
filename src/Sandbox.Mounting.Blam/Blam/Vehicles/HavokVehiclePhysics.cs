@@ -40,6 +40,7 @@ public sealed class FrictionPointState
 	public string GroundMaterial { get; internal set; }
 	internal Vector3 PlanePoint, PlaneNormal, PlaneVelocity;
 	internal bool PlaneMoving;
+	internal float QueryDistance;
 	internal object PlaneBody;
 }
 
@@ -67,6 +68,9 @@ public sealed class HavokVehiclePhysics
 	float Dt => rules.TickLength;
 	readonly VehicleInertia inertia;
 	int? lastGroundUpdate;
+
+	// The object's ground-query stagger slot: Halo also re-queries on ticks where (game tick + slot) is a multiple of the period.
+	public int? GroundQuerySlot { get; set; }
 
 	public HavokVehiclePhysics( HavokVehicleDefinition definition, HavokVehicleRules rules )
 	{
@@ -156,6 +160,9 @@ public sealed class HavokVehiclePhysics
 	}
 
 	// havok_vehicle_physics_compute: returns whether the friction points hold the vehicle firmly enough for parked damping.
+	// How far a point's ground query reaches: Halo 3's phantom spheres keep the tag radius while a lean shrinks the point, and hits come out to Havok's collision tolerance.
+	float QueryRadius( FrictionPointState point ) => rules.GroundPhantom ? point.Definition.Radius + rules.GroundQueryTolerance : point.CurrentRadius;
+
 	public bool Compute( in HavokVehicleBodyState body, IVehiclePhysicsWorld world, int gameTick, bool localDriver )
 	{
 		reactions.Clear();
@@ -171,8 +178,10 @@ public sealed class HavokVehiclePhysics
 		AntiGravity( body, world, com, up, gameTick, ref force, ref torque );
 
 		var period = localDriver ? definition.MaximumUpdatePeriod : definition.MaximumRemoteUpdatePeriod;
-		var update = lastGroundUpdate is not { } last || gameTick - last >= Math.Max( 1, (int)MathF.Round( period * rules.TicksPerSecond ) );
+		var ticks = Math.Max( 1, (int)MathF.Round( period * rules.TicksPerSecond ) );
+		var update = lastGroundUpdate is not { } last || gameTick - last >= ticks || (GroundQuerySlot is { } slot && (gameTick + slot) % ticks == 0);
 		if ( update ) lastGroundUpdate = gameTick;
+		var slots = rules.GroundPhantom ? rules.FrictionSphereLimit : 0;
 
 		var onMoving = false;
 		var grounded = 0;
@@ -192,14 +201,32 @@ public sealed class HavokVehiclePhysics
 
 			var offset = point.Position - com;
 			var velocity = body.LinearVelocity + Vector3.Cross( body.AngularVelocity, offset );
+			if ( i >= rules.FrictionSphereLimit )
+			{
+				point.HasGround = false;
+				continue;
+			}
 			if ( update )
 			{
-				var hit = i < rules.FrictionSphereLimit ? world.ClosestPoint( point.Position, point.CurrentRadius, minK ) : default;
+				var hit = world.ClosestPoint( point.Position, QueryRadius( point ), minK );
+				var from = point.Position;
+				for ( var j = i + slots; slots > 0 && j < FrictionPoints.Length; j += slots )
+				{
+					var other = FrictionPoints[j];
+					if ( other.Destroyed ) continue;
+					var alternative = world.ClosestPoint( other.Position, QueryRadius( other ), minK );
+					if ( alternative.Hit && alternative.Normal.Z > minK && (!hit.Hit || hit.Normal.Z <= minK || alternative.Distance < hit.Distance) )
+					{
+						hit = alternative;
+						from = other.Position;
+					}
+				}
 				point.HasGround = hit.Hit && hit.Normal.Z > minK;
+				point.QueryDistance = hit.Distance;
 				if ( point.HasGround )
 				{
 					point.PlaneNormal = Vector3.Normalize( hit.Normal );
-					point.PlanePoint = point.Position - point.PlaneNormal * hit.Distance;
+					point.PlanePoint = from - point.PlaneNormal * hit.Distance;
 					point.PlaneVelocity = hit.ContactVelocity;
 					point.PlaneMoving = hit.Moving;
 					point.PlaneBody = hit.Body;
@@ -209,8 +236,8 @@ public sealed class HavokVehiclePhysics
 			if ( !point.HasGround ) continue;
 
 			var normal = point.PlaneNormal;
-			var distance = Vector3.Dot( point.Position - point.PlanePoint, normal );
-			if ( distance > point.CurrentRadius ) continue;
+			var distance = update && slots > 0 ? point.QueryDistance : Vector3.Dot( point.Position - point.PlanePoint, normal );
+			if ( distance > QueryRadius( point ) && !(slots > 0 && !update) ) continue;
 			var compression = Math.Clamp( point.CurrentRadius - distance, 0.001f, MathF.Max( point.CurrentRadius, 0.001f ) );
 			if ( compression <= 0.0001f || point.CurrentRadius <= 0.0001f ) continue;
 			if ( point.PlaneMoving )

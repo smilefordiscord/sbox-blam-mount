@@ -7,9 +7,9 @@ namespace Blam.Vehicles;
 using Quaternion = System.Numerics.Quaternion;
 using Vector3 = System.Numerics.Vector3;
 
-// One physics-model body in model space: principal moments along Axes about Center.
+// One physics-model body in model space: principal moments along Axes about Center. BoxInertia: Havok's box motion, which keeps only the tensor's diagonal in the body frame.
 public readonly record struct VehicleMassPart( int Id, bool Simulated, float Mass, Vector3 Center, Vector3 Moments, Quaternion Axes,
-	float LinearDamping, float AngularDamping );
+	float LinearDamping, float AngularDamping, bool BoxInertia = false );
 
 public readonly record struct VehicleMass( float Mass, Vector3 Center, Vector3 Moments, Quaternion Axes, float LinearDamping, float AngularDamping,
 	IReadOnlyList<int> Parts );
@@ -61,6 +61,9 @@ public static class VehicleMassProperties
 			}
 		}
 
+		if ( chassis.BoxInertia )
+			return new VehicleMass( mass, center, new Vector3( (float)tensor[0], (float)tensor[4], (float)tensor[8] ), Quaternion.Identity, chassis.LinearDamping, chassis.AngularDamping,
+				merged.Select( p => p.Id ).ToList() );
 		var (principal, rotation) = Halo3.Tags.PhysicsModelPlan.PrincipalInertia(
 			new Vector3( (float)tensor[0], (float)tensor[1], (float)tensor[2] ),
 			new Vector3( (float)tensor[3], (float)tensor[4], (float)tensor[5] ),

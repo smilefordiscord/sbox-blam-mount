@@ -102,10 +102,13 @@ public sealed class VehicleTrace
 			LocalDriver = true,
 			Throttle = new Vector2( this[row, "unit_throttle_x"], this[row, "unit_throttle_y"] ),
 			Vertical = Zero( this[row, "unit_throttle_z"] ),
-			DesiredFacing = new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
+			DesiredFacing = Has( "unit_aim_x" ) ? Vector3.Normalize( new Vector3( this[row, "unit_aim_x"], this[row, "unit_aim_y"], this[row, "unit_aim_z"] ) )
+				: new Vector3( MathF.Cos( pitch ) * MathF.Cos( yaw ), MathF.Cos( pitch ) * MathF.Sin( yaw ), MathF.Sin( pitch ) ),
+			AimingVector = Has( "unit_v1ac_x" ) ? new Vector3( this[row, "unit_v1ac_x"], this[row, "unit_v1ac_y"], this[row, "unit_v1ac_z"] ) : default,
 			Boost = lt > 0f,
 			Trick = buttons.Contains( "x" ),
-			Jump = buttons.Contains( "a" ),
+			// MCC's trick button also raises the jump control bit: holding X sets vehicle flags 0x400 and 0x8.
+			Jump = buttons.Contains( "a" ) || buttons.Contains( "x" ),
 		};
 	}
 
@@ -127,7 +130,7 @@ public sealed class FlatGround( float height, float convexRadius = FlatGround.Ha
 
 	// The plane under a recording, from the game it was made in.
 	public static FlatGround For( VehicleTrace trace ) =>
-		trace.IsHalo2 ? new FlatGround( GeminiFloor, Halo2ConvexRadius ) : new FlatGround( SandboxPlainAt( trace[0, "pos_x"] ) );
+		trace.IsHalo2 ? new FlatGround( GeminiFloor, Halo2ConvexRadius ) : SandboxAt( trace[0, "pos_x"] );
 
 	public float Height { get; } = height;
 	public float ConvexRadius { get; } = convexRadius;
@@ -136,23 +139,68 @@ public sealed class FlatGround( float height, float convexRadius = FlatGround.Ha
 	{
 		if ( start.Z < Height || end.Z > Height || start.Z == end.Z ) return default;
 		var t = (start.Z - Height) / (start.Z - end.Z);
+		var normal = Vector3.UnitZ;
+		// The ridge's faces sit on the plain; the first one the ray crosses wins.
+		for ( var i = 0; i + 1 < Ridge.Length; i++ )
+		{
+			var a = new Vector2( Ridge[i].X, Height + Ridge[i].Z );
+			var b = new Vector2( Ridge[i + 1].X, Height + Ridge[i + 1].Z );
+			var face = b - a;
+			var n = Vector2.Normalize( new Vector2( -face.Y, face.X ) );
+			var s0 = Vector2.Dot( new Vector2( start.X, start.Z ) - a, n );
+			var s1 = Vector2.Dot( new Vector2( end.X, end.Z ) - a, n );
+			if ( s0 < 0f || s1 >= 0f ) continue;
+			var u = s0 / (s0 - s1);
+			var x = start.X + (end.X - start.X) * u;
+			if ( u >= t || x < a.X || x > b.X ) continue;
+			t = u;
+			normal = new Vector3( n.X, 0f, n.Y );
+		}
 		var at = Vector3.Lerp( start, end, t );
-		return new VehicleTraceHit( true, t, t * Vector3.Distance( start, end ), at, Vector3.UnitZ, Vector3.Zero, false );
+		return new VehicleTraceHit( true, t, t * Vector3.Distance( start, end ), at, normal, Vector3.Zero, false );
 	}
 
 	public VehicleTraceHit ClosestPoint( Vector3 center, float radius, float minimumNormalZ )
 	{
 		var surface = Height + ConvexRadius;
 		var distance = center.Z - surface;
+		var normal = Vector3.UnitZ;
+		var at = center with { Z = surface };
+		// A ridge's faces and kinks, in x-z; the closest one wins.
+		for ( var i = 0; i + 1 < Ridge.Length; i++ )
+		{
+			var a = new Vector2( Ridge[i].X, surface + Ridge[i].Z );
+			var b = new Vector2( Ridge[i + 1].X, surface + Ridge[i + 1].Z );
+			var c = new Vector2( center.X, center.Z );
+			var ab = b - a;
+			var t = Math.Clamp( Vector2.Dot( c - a, ab ) / ab.LengthSquared(), 0f, 1f );
+			var foot = a + ab * t;
+			var d = Vector2.Distance( c, foot );
+			var up = c.Y >= foot.Y;
+			if ( !up || d >= distance ) continue;
+			distance = d;
+			var n = d > 1e-6f ? (c - foot) / d : Vector2.Normalize( new Vector2( -ab.Y, ab.X ) );
+			normal = new Vector3( n.X, 0f, n.Y );
+			at = new Vector3( foot.X, center.Y, foot.Y );
+		}
 		if ( distance > radius || distance < 0f ) return default;
-		return new VehicleTraceHit( true, distance / MathF.Max( radius, 1e-6f ), distance, center with { Z = surface }, Vector3.UnitZ, Vector3.Zero, false );
+		return new VehicleTraceHit( true, distance / MathF.Max( radius, 1e-6f ), distance, at, normal, Vector3.Zero, false );
 	}
+
+	// Height offsets (x, dz) of a ridge across the plain; empty for a flat one.
+	public (float X, float Z)[] Ridge { get; init; } = [];
+
+	// The ridge across Sandbox's runway at x -11.4 .. -6.05, 0.0428 wu high: measured from the Warthog and Mongoose wheel contacts.
+	public static readonly (float X, float Z)[] SandboxRunwayRidge = [(-11.4f, 0f), (-8.675f, 0.0428f), (-6.05f, 0f)];
+
+	// Sandbox's outer plain under a recording that starts at x, with the runway ridge where it applies.
+	public static FlatGround SandboxAt( float x ) => new( SandboxPlainAt( x ) ) { Ridge = x < 0f ? SandboxRunwayRidge : [] };
 }
 
 // What the sim produced on one tick: the body after the world advance, the internals as the vehicle update left them.
 public sealed record VehicleTraceSample( HavokVehicleBodyState Body, float Rpm, int Gear, float Steer, float[] Compression, bool[] Grounded, bool[] Sliding, int Mask,
 	float[] AntiGravityCompression, bool[] AntiGravityActive, float Hover, float[] NormalForce, float[] AntiGravityForce = null, float[] LateralSpeed = null,
-	float LoadTorque = 0f, float EngineThrottle = 0f, float StopFraction = 0f );
+	float LoadTorque = 0f, float EngineThrottle = 0f, float StopFraction = 0f, float Lean = 0f );
 
 // One signal compared between the recording and the sim; Error is NaN on ticks the recording has nothing to compare.
 public sealed record VehicleTraceSignal( string Name, string Unit, float Tolerance, Func<VehicleTrace, int, VehicleTraceSample, float> Error );
@@ -177,6 +225,15 @@ public sealed class VehicleTraceReplay
 	public HavokVehicleBodyState Body;
 	public List<(int Row, VehicleTraceSample Sample)> Samples { get; } = [];
 
+	// Called with the row after each replayed tick's vehicle update, before the hull contact and the world advance.
+	public Action<int> AfterTick { get; set; }
+
+	// Holds the hull above the plain (a stand-in for Havok's contacts) for drops and landings.
+	public bool HullContact { get; set; } = true;
+
+	// The object's ground-query stagger slot in MCC's scheduler; recordings do not carry it, so FitGroundQuerySlot finds it.
+	public int? GroundQuerySlot { get; set; }
+
 	// Shifts the replayed game tick against the recorded one, to find which count the update reads.
 	public int GameTickOffset { get; init; }
 
@@ -184,6 +241,7 @@ public sealed class VehicleTraceReplay
 	public VehicleTraceReplay Run( int start, int count, int settle )
 	{
 		Simulation = new HavokVehicleSimulation( Definition );
+		Simulation.Physics.GroundQuerySlot = GroundQuerySlot;
 		Body = Trace.Body( start );
 		var quiet = new HavokVehicleControls { HasDriver = true, LocalDriver = true, DesiredFacing = Body.Forward with { Z = 0f } };
 		for ( var i = 0; i < settle; i++ )
@@ -194,6 +252,9 @@ public sealed class VehicleTraceReplay
 		// A drop starts while the driver's power is still rising.
 		if ( Trace.Has( "driver_power" ) && !float.IsNaN( Trace[start, "driver_power"] ) )
 			Simulation.SeatPower = Trace[start, "driver_power"];
+		// The VTOL's altitude target was set before the driver entered.
+		if ( Trace.Has( "vtol_target_altitude" ) && !float.IsNaN( Trace[start, "vtol_target_altitude"] ) )
+			Simulation.VtolAltitudeTarget = Trace[start, "vtol_target_altitude"];
 		Samples.Clear();
 		var end = Math.Min( Trace.Count - 1, start + count );
 		// The anti-gravity noise follows the game tick: the vehicle update of a row runs on the tick count the row recorded before the step.
@@ -202,11 +263,41 @@ public sealed class VehicleTraceReplay
 		for ( var row = start + 1; row <= end; row++ )
 		{
 			Simulation.Tick( ref Body, World, Trace.Controls( row ) );
+			AfterTick?.Invoke( row );
+			if ( HullContact ) HullGroundContact.Solve( ref Body, Definition, Simulation.Physics.Inertia, World.Height + World.ConvexRadius, Simulation.TickLength );
 			var internals = Snapshot();
 			HavokVehicleBodyState.Advance( ref Body, Definition, Simulation.TickLength );
 			Samples.Add( (row, internals with { Body = Body }) );
 		}
 		return this;
+	}
+
+	// Quiet ticks with the driver in that bring the seat's power to what the recording shows at row, so a drop's controllers warm up as long as the game's did.
+	public int PoweredTicks( int row ) => Trace.Has( "driver_power" ) && !float.IsNaN( Trace[row, "driver_power"] )
+		? (int)MathF.Round( Trace[row, "driver_power"] * Definition.DriverPowerupTime * HavokVehicleRules.For( Definition.Game ).TicksPerSecond )
+		: 0;
+
+	// Vehicles that re-query the ground every few ticks (the Scorpion, every 4) depend on which ticks MCC queried; picks the stagger slot whose replay follows the recorded compressions best.
+	public VehicleTraceReplay FitGroundQuerySlot( int start, int count, int settle )
+	{
+		var ticks = (int)MathF.Round( Definition.MaximumUpdatePeriod * HavokVehicleRules.For( Definition.Game ).TicksPerSecond );
+		if ( ticks <= 1 || Definition.FrictionPoints.Count == 0 ) return Run( start, count, settle );
+		var best = (Slot: 0, Error: double.MaxValue);
+		for ( var slot = 0; slot < ticks; slot++ )
+		{
+			GroundQuerySlot = slot;
+			Run( start, count, settle );
+			var error = 0.0;
+			foreach ( var (row, sample) in Samples )
+			{
+				if ( !Trace.Fresh( row ) ) continue;
+				for ( var i = 0; i < sample.Compression.Length; i++ )
+					if ( Trace[row, $"fp{i}_compression"] is var c && !float.IsNaN( c ) ) error += MathF.Abs( sample.Compression[i] - c );
+			}
+			if ( error < best.Error ) best = (slot, error);
+		}
+		GroundQuerySlot = best.Slot;
+		return Run( start, count, settle );
 	}
 
 	VehicleTraceSample Snapshot()
@@ -218,7 +309,7 @@ public sealed class VehicleTraceReplay
 			points.Select( p => p.Grounded ? p.Compression : 0f ).ToArray(), points.Select( p => p.Grounded ).ToArray(), points.Select( p => p.Sliding ).ToArray(),
 			physics.NotFirmlyGroundedMask, pads.Select( p => p.Active ? p.Compression : 0f ).ToArray(), pads.Select( p => p.Active ).ToArray(),
 			Simulation.Current.Hover, points.Select( p => p.NormalForce ).ToArray(), pads.Select( p => p.Active ? p.Force : 0f ).ToArray(),
-			points.Select( p => p.LateralSpeed ).ToArray(), physics.LoadTorque, Simulation.Engine?.Throttle ?? 0f, Simulation.Current.StopFraction );
+			points.Select( p => p.LateralSpeed ).ToArray(), physics.LoadTorque, Simulation.Engine?.Throttle ?? 0f, Simulation.Current.StopFraction, Simulation.Current.Lean );
 	}
 
 	public List<VehicleTraceStats> Stats( IEnumerable<VehicleTraceSignal> signals ) => signals.Select( s =>
@@ -242,7 +333,7 @@ public sealed class VehicleTraceReplay
 	// Per tick, each signal's recorded and simulated values side by side, for working out which term departs first.
 	public string Dump()
 	{
-		var text = new StringBuilder( "tick,seg,pos_err,yaw_t,yaw_s,pitch_t,pitch_s,roll_t,roll_s,vx_t,vx_s,vy_t,vy_s,vz_t,vz_s,wx_t,wx_s,wy_t,wy_s,wz_t,wz_s,rpm_t,rpm_s,gear_t,gear_s,steer_t,steer_s,mask_t,mask_s,load_t,load_s,thr_t,thr_s,park_t,damp_s" );
+		var text = new StringBuilder( "tick,seg,pos_err,yaw_t,yaw_s,pitch_t,pitch_s,roll_t,roll_s,vx_t,vx_s,vy_t,vy_s,vz_t,vz_s,wx_t,wx_s,wy_t,wy_s,wz_t,wz_s,rpm_t,rpm_s,gear_t,gear_s,steer_t,steer_s,mask_t,mask_s,load_t,load_s,thr_t,thr_s,park_t,damp_s,lean_t,lean_s" );
 		var points = Definition.FrictionPoints.Count;
 		var pads = Definition.AntiGravityPoints.Count;
 		for ( var i = 0; i < points; i++ ) text.Append( $",c{i}_t,c{i}_s,sl{i}_t,sl{i}_s,n{i}_t,n{i}_s,lat{i}_t,lat{i}_s" );
@@ -262,7 +353,7 @@ public sealed class VehicleTraceReplay
 				F( t[row, "angvel_x"] ), F( b.AngularVelocity.X ), F( t[row, "angvel_y"] ), F( b.AngularVelocity.Y ), F( t[row, "angvel_z"] ), F( b.AngularVelocity.Z ),
 				F( t[row, "eng_rpm"] ), F( s.Rpm ), F( t[row, "gear"] ), s.Gear.ToString(), F( t[row, "steer_angle"] ), F( s.Steer ),
 				F( t[row, t.MaskColumn] ), s.Mask.ToString(), F( t[row, "phys_load_torque"] ), F( s.LoadTorque ), F( t[row, "eng_throttle"] ), F( s.EngineThrottle ),
-				F( t[row, "parked_ticks"] ), F( s.StopFraction ),
+				F( t[row, "parked_ticks"] ), F( s.StopFraction ), F( t[row, "lean_fraction"] ), F( s.Lean ),
 			};
 			for ( var i = 0; i < points; i++ )
 				cells.AddRange( [F( t[row, $"fp{i}_compression"] ), F( s.Compression[i] ), F( t[row, $"fp{i}_sliding"] ), s.Sliding[i] ? "1" : "0", F( t[row, $"fp{i}_normal_force"] ), F( s.NormalForce[i] ),
