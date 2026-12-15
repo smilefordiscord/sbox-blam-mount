@@ -37,6 +37,8 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		_body.EnableImpactDamage = false;
 		_body.RigidbodyFlags |= RigidbodyFlags.DisableCollisionSounds;
 		_body.CollisionEventsEnabled = true;
+		// The level is one collider: a wall hit while the hull already touches the ground only arrives as an update.
+		_body.CollisionUpdateEventsEnabled = true;
 		ApplyInertia();
 		if ( def.Kind == HavokVehicleKind.Turret ) return;
 		_sim = new HavokVehicleSimulation( def );
@@ -154,6 +156,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		_stepper.Step( BodyState(), Time.NowDouble, Time.Delta, _world, _readControls, EngineRotation.Substeps( Time.Delta, Scene.PhysicsWorld?.SubSteps ?? 1 ) );
 		ApplyStep();
 		SimVelocity = _body.Velocity;
+		_stepVelocity = _body.Velocity;
 		PublishDrawn( Time.NowDouble + Time.Delta );
 		if ( _stepper.TicksThisStep == 0 ) return;
 		PublishTick( _sim.Current );
@@ -193,6 +196,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		_parked = true;
 		_stillTicks = 0;
 		SimVelocity = Vector3.Zero;
+		_stepVelocity = Vector3.Zero;
 	}
 
 	void Wake()
