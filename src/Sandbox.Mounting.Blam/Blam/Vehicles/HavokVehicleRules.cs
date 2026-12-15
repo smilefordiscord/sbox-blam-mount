@@ -86,7 +86,8 @@ public sealed record HavokVehicleRules
 		TicksPerSecond = 30,
 		GripGain = 1f / 30f,
 		ClampGripNormalForce = false,
-		FrictionFrameFromMarker = true,
+		// The Warthog's tire markers face along the axle, mirrored left and right, so a marker frame drives the wheels sideways and the jeep cannot move.
+		FrictionFrameFromMarker = false,
 		BankLiftDeadZoneSubtracts = false,
 		IntegerOscillationFrequency = false,
 		ParkedDampingYawOnly = false,
