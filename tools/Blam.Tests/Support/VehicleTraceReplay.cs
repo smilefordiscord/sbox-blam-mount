@@ -254,6 +254,9 @@ public sealed class VehicleTraceReplay
 		// A drop starts while the driver's power is still rising.
 		if ( Trace.Has( "driver_power" ) && !float.IsNaN( Trace[start, "driver_power"] ) )
 			Simulation.SeatPower = Trace[start, "driver_power"];
+		// A Halo 2 tank keeps its differential (+0x3A0) from before the run; the resting game tank does not update it.
+		if ( Definition.Tank is not null && Trace.IsHalo2 && !float.IsNaN( Trace[start, "slide_target"] ) )
+			Simulation.TankDifferential = Trace[start, "slide_target"];
 		// The VTOL's altitude target was set before the driver entered.
 		if ( Trace.Has( "vtol_target_altitude" ) && !float.IsNaN( Trace[start, "vtol_target_altitude"] ) )
 			Simulation.VtolAltitudeTarget = Trace[start, "vtol_target_altitude"];

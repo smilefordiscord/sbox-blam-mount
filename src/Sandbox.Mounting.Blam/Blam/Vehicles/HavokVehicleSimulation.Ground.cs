@@ -42,6 +42,9 @@ public sealed partial class HavokVehicleSimulation
 		contactUp = ContactPlaneUp();
 	}
 
+	// The tank's differential state (wu/s of tread split); a resumed vehicle needs it.
+	public float TankDifferential { get => differential; set => differential = value; }
+
 	void TankControl( Vector3 throttle )
 	{
 		var p = Definition.Tank;
@@ -60,12 +63,12 @@ public sealed partial class HavokVehicleSimulation
 		}
 		else
 		{
-			// Halo 2 measures the reverse arc (110 degrees) from a direction between the hull and the aim.
+			// Halo 2 reverses when the stick points at least 110 degrees from hull * (1 - hull.look) + look.
 			var hull = Horizontal( forward, Vector3.UnitX );
 			var look = Horizontal( aim, hull );
 			var world = Rotate( look, MathF.Atan2( stick.Y, stick.X ) );
-			var reference = Normalized( hull + look * (1f - Vector3.Dot( hull, look )), hull );
-			reverse = stick.LengthSquared() > 0f && MathF.Acos( Math.Clamp( Vector3.Dot( world, reference ), -1f, 1f ) ) > p.ForwardArc;
+			var reference = Normalized( hull * (1f - Vector3.Dot( hull, look )) + look, hull );
+			reverse = stick.LengthSquared() > 0f && MathF.Acos( Math.Clamp( Vector3.Dot( world, reference ), -1f, 1f ) ) >= p.ForwardArc;
 			var side = Normalized( Vector3.Cross( Vector3.UnitZ, hull ), Vector3.UnitY );
 			angle = MathF.Atan2( Vector3.Dot( world, side ), Vector3.Dot( world, hull ) );
 			if ( reverse ) angle += angle > 0f ? -MathF.PI : MathF.PI;
