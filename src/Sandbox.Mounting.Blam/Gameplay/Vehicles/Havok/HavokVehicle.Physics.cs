@@ -146,6 +146,8 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 			_stepper.Reset();
 		}
 
+		// Stillness is judged on what the solver left, before a tick adds its gravity: a hull resting on the ground gains g * dt each tick.
+		var settled = (_body.Velocity, _body.AngularVelocity);
 		ApplyInertia();
 		_stepper.Step( BodyState(), Time.NowDouble, Time.Delta, _world, _readControls );
 		ApplyStep();
@@ -153,7 +155,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		PublishDrawn( Time.NowDouble + Time.Delta );
 		if ( _stepper.TicksThisStep == 0 ) return;
 		PublishTick( _sim.Current );
-		Park();
+		Park( settled.Velocity, settled.AngularVelocity );
 		CheckOverturned();
 	}
 
@@ -174,10 +176,10 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 	}
 
 	// Asleep, like Sandbox's car, once Halo's parked state has held a while and the body is still; any touch, driver or damage wakes it.
-	void Park()
+	void Park( Vector3 velocity, Vector3 angularVelocity )
 	{
 		var still = _sim.Resting && !Driver.IsValid() && !IsUpending
-			&& _body.Velocity.Length < WorldUnits.ToInches( ParkedSpeed ) && _body.AngularVelocity.Length < ParkedSpeed;
+			&& velocity.Length < WorldUnits.ToInches( ParkedSpeed ) && angularVelocity.Length < ParkedSpeed;
 		_stillTicks = still ? _stillTicks + _stepper.TicksThisStep : 0;
 		if ( _stillTicks < StillTicksToPark ) return;
 		_body.Velocity = Vector3.Zero;

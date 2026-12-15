@@ -53,7 +53,7 @@ public sealed partial class HavokVehicleSimulation
 					{
 						var drag = speed * p.DragCoefficient;
 						drag *= drag;
-						var extra = Math.Clamp( p.ConstantDeceleration - drag, 0f, HavokVehicleRules.TicksPerSecond * speed );
+						var extra = Math.Clamp( p.ConstantDeceleration - drag, 0f, Rules.TicksPerSecond * speed );
 						world3 -= (drag + extra) * (state.LinearVelocity / speed);
 					}
 				}
@@ -125,8 +125,9 @@ public sealed partial class HavokVehicleSimulation
 		Current.ForwardSpeedState = stick.X * speed;
 		Current.SlideSpeedState = stick.Y * speed;
 
+		// The accelerate/decelerate blend follows the stick's direction while it is held, the velocity change's reverse otherwise.
 		var hasInput = stick.LengthSquared() > 0f;
-		var direction = hasInput ? acceleration : -acceleration;
+		var direction = hasInput ? stick * speed : -acceleration;
 		var directionAngle = MathF.Atan2( direction.Y, direction.X );
 		var forwardShare = MathF.Abs( MathF.PI / 2f - MathF.Abs( directionAngle ) ) / (MathF.PI / 2f);
 		var sideShare = MathF.Abs( 1f - forwardShare );
@@ -134,8 +135,8 @@ public sealed partial class HavokVehicleSimulation
 			? forwardShare * p.SpeedAcceleration + sideShare * p.SlideAcceleration
 			: forwardShare * p.SpeedDeceleration + sideShare * p.SlideDeceleration;
 		var turning = Rules.IsHalo3 ? MathF.Abs( scoutSteering ) : MathF.Abs( Vector3.Dot( state.AngularVelocity, up ) );
-		if ( brakingTicks != 0 && turning > MathF.PI / 4f )
-			limit *= 1f - MathF.Min( 0.05f * brakingTicks, 0.98f );
+		if ( contactTicks != 0 && turning > MathF.PI / 4f )
+			limit *= 1f - MathF.Min( 0.05f * contactTicks, 0.98f );
 		limit *= boost;
 		var size = acceleration.Length();
 		return size > limit && size > 0f ? acceleration * (limit / size) : acceleration;

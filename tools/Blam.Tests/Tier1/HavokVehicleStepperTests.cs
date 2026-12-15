@@ -7,10 +7,10 @@ using static Blam.Tests.Tier1.HavokVehiclePhysicsTests;
 
 namespace Blam.Tests.Tier1;
 
-// The host's fixed step carrying Halo's 30 Hz ticks: the body must follow the pure 30 Hz tick-then-advance path at any step rate.
+// The host's fixed step carrying Halo's ticks: the body must follow the pure tick-then-advance path at any step rate.
 public sealed class HavokVehicleStepperTests( ITestOutputHelper output )
 {
-	const float T = HavokVehicleRules.TickLength;
+	static readonly float T = HavokVehicleRules.Halo3.TickLength;
 
 	// Full throttle while the driver looks 45 degrees left: Halo 3 steers toward the view.
 	static readonly HavokVehicleControls GasLeft = Gas with { DesiredFacing = Vector3.Normalize( new Vector3( 1f, 1f, 0f ) ) };
@@ -75,7 +75,8 @@ public sealed class HavokVehicleStepperTests( ITestOutputHelper output )
 		foreach ( var rate in new[] { 30.0, 50.0, 60.0, 144.0 } )
 		{
 			var host = new VehicleHostRunner( Definition(), VehicleTestWorld.Flat, start, rate, script ).RunScript();
-			Assert.Equal( script.Count, host.TickBodies.Count );
+			// The last step may run one tick past the script.
+			Assert.InRange( host.TickBodies.Count, script.Count, script.Count + 1 );
 			var position = 0f;
 			var angle = 0f;
 			var speed = 0f;
@@ -97,7 +98,7 @@ public sealed class HavokVehicleStepperTests( ITestOutputHelper output )
 	{
 		var world = new VehicleTestWorld { Body = "ground" };
 		var start = Parked( Warthog() ).Body;
-		var host = new VehicleHostRunner( Warthog(), world, start, 50, VehicleHostRunner.Script( (Idle, 30), (Gas, 30) ) );
+		var host = new VehicleHostRunner( Warthog(), world, start, 100, VehicleHostRunner.Script( (Idle, 30), (Gas, 30) ) );
 		var pushed = Vector3.Zero;
 		while ( host.TicksRun() < 60 )
 		{
@@ -116,7 +117,7 @@ public sealed class HavokVehicleStepperTests( ITestOutputHelper output )
 	[Fact]
 	public void DrawingSamplesBetweenTheLastTwoTicksAtTheirOwnTimes()
 	{
-		var host = new VehicleHostRunner( Warthog(), VehicleTestWorld.Flat, Parked( Warthog() ).Body, 50, VehicleHostRunner.Script( (Gas, 10) ) );
+		var host = new VehicleHostRunner( Warthog(), VehicleTestWorld.Flat, Parked( Warthog() ).Body, 60, VehicleHostRunner.Script( (Gas, 10) ) );
 		host.Step();
 		Assert.Equal( 1f, host.Stepper.Fraction( host.Time ) );
 		host.Step();

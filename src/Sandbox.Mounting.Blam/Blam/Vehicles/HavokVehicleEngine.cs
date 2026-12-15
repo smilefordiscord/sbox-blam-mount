@@ -2,23 +2,26 @@ using System;
 
 namespace Blam.Vehicles;
 
-// Halo's vehicle engine and automatic gearbox, one update per 30 Hz tick. Gear 0 is reverse, -1 neutral.
+// Halo's vehicle engine and automatic gearbox, one update per game tick. Gear 0 is reverse, -1 neutral.
 public sealed class HavokVehicleEngine
 {
 	public const int Neutral = -1;
 	const int NoShift = -2;
-	const int ClutchTicks = 2;
-	const int FadeTicks = 14;
 	const float FadeLength = 0.45f;
-	const float Dt = HavokVehicleRules.TickLength;
 
 	readonly HavokVehicleEngineDefinition definition;
 	readonly bool fade;
+	readonly float Dt;
+	readonly int clutchTicks, fadeTicks, countScale;
 
 	public HavokVehicleEngine( HavokVehicleEngineDefinition definition, HavokVehicleRules rules )
 	{
 		this.definition = definition;
 		fade = rules.EngineShiftFade;
+		Dt = rules.TickLength;
+		countScale = rules.TickCountScale;
+		clutchTicks = 2 * countScale;
+		fadeTicks = 14 * countScale;
 	}
 
 	public HavokVehicleEngineDefinition Definition => definition;
@@ -79,9 +82,9 @@ public sealed class HavokVehicleEngine
 			else if ( gear < count )
 			{
 				var current = definition.Gears[gear];
-				if ( UpTicks > MathF.Ceiling( current.MinimumTimeToUpshift * 30f ) && throttle >= s && s > current.EngineUpshiftScale )
+				if ( UpTicks > MathF.Ceiling( current.MinimumTimeToUpshift * 30f ) * countScale && throttle >= s && s > current.EngineUpshiftScale )
 					gear = Math.Clamp( gear + 1, 1, count - 1 );
-				else if ( DownTicks > MathF.Ceiling( current.MinimumTimeToDownshift * 30f ) && s < current.EngineDownshiftScale )
+				else if ( DownTicks > MathF.Ceiling( current.MinimumTimeToDownshift * 30f ) * countScale && s < current.EngineDownshiftScale )
 					gear = Math.Clamp( gear - 1, 1, count - 1 );
 			}
 		}
@@ -117,22 +120,27 @@ public sealed class HavokVehicleEngine
 			PendingGear = requested;
 			Clutch = 1;
 		}
-		else if ( Clutch >= ClutchTicks )
+		else if ( Clutch >= clutchTicks )
 		{
 			Shift( PendingGear );
-			if ( FadeTicksElapsed > FadeTicks ) FadeTicksElapsed = 0;
+			if ( FadeTicksElapsed > fadeTicks ) FadeTicksElapsed = 0;
 		}
 		else Clutch++;
 
+		// In neutral the engine only spins down (no torque, no floor); in gear it integrates and clamps to [0.05, 1.3] of the maximum.
+		if ( Gear < 0 )
+		{
+			AngularVelocity *= 0.95f;
+			return;
+		}
 		var torque = 0f;
-		if ( Gear >= 0 && Gear < definition.Gears.Count )
+		if ( Gear < definition.Gears.Count )
 		{
 			var gear = definition.Gears[Gear];
 			torque = float.Lerp( EvaluateTorque( gear.Cruising, AngularVelocity, max ), EvaluateTorque( gear.Loaded, AngularVelocity, max ), Throttle );
 		}
 		AngularVelocity += (torque + oldRatio * LoadTorque) / MathF.Max( 0.001f, definition.EngineMoment ) * Dt;
 		AngularVelocity = Math.Clamp( AngularVelocity, 0.05f * max, 1.3f * max );
-		if ( Gear == Neutral ) AngularVelocity *= 0.95f;
 	}
 
 	// Tank control writes the gear byte directly when the stick picks forward or reverse.
