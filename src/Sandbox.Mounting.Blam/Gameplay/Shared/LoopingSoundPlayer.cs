@@ -40,6 +40,7 @@ sealed class LoopingSoundPlayer
 	readonly object _source;
 	readonly Dictionary<LoopVoice, SoundHandle> _voices = new();
 	readonly List<SoundHandle> _oneShots = new();
+	readonly List<(SoundHandle Handle, int Track)> _starts = new();
 	readonly bool[] _admitted;
 	readonly bool[] _refused;
 	bool _released;
@@ -94,6 +95,7 @@ sealed class LoopingSoundPlayer
 		if ( !fade )
 		{
 			Playback.Stop( playEnd );
+			StopStarts();
 			PlayCues();
 			Sync();
 		}
@@ -103,6 +105,7 @@ sealed class LoopingSoundPlayer
 	{
 		if ( Application.IsHeadless ) return;
 		Playback.Update( dt, Active && !_released, Scale );
+		if ( !Playback.Active ) StopStarts();
 		PlayCues();
 		Sync();
 	}
@@ -192,7 +195,20 @@ sealed class LoopingSoundPlayer
 			handle.Volume = Volume( cue.Amplitude, part.SoundClass );
 			handle.Pitch = cue.Rate;
 			_oneShots.Add( handle );
+			if ( cue.Kind == LoopCueKind.Start ) _starts.Add( (handle, cue.Index) );
 		}
+	}
+
+	// A start sound still playing when the looping sound stops goes with its track, over the track's fade out.
+	void StopStarts()
+	{
+		foreach ( var (handle, track) in _starts )
+		{
+			if ( !handle.IsValid || handle.IsStopped || handle.Finished ) continue;
+			var definition = Playback.Definition.Tracks[track];
+			handle.Stop( definition.FadeOutAtStop ? MathF.Max( 0.02f, definition.FadeOut ) : 0.02f );
+		}
+		_starts.Clear();
 	}
 
 	float Volume( float amplitude, int soundClass ) => MathF.Min( 1, amplitude * SoundRegistry.Decibels( _game.MakeupDecibels( soundClass ) ) );
@@ -244,6 +260,7 @@ sealed class LoopingSoundPlayer
 		_voices.Clear();
 		foreach ( var handle in _oneShots ) handle?.Stop( 0 );
 		_oneShots.Clear();
+		_starts.Clear();
 	}
 }
 
