@@ -33,6 +33,8 @@ public sealed class HaloHudRenderer : Component {
 		Multitexture = 2,
 		// The motion sensor sweep under its mask.
 		Sweep = 3,
+		// Halo 3's gradient meter: lit up to its value in two colours mixed by the bitmap's green, faint past it.
+		Gradient = 4,
 	}
 
 	// Laid out as the HUD shader reads them.

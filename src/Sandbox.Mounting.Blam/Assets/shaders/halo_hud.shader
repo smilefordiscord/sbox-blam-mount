@@ -31,7 +31,10 @@
 //     and secondary maps make, point sampled at the texel's centre, faded, combined and rounded to
 //     a byte, as the CPU composite does;
 //   3 the motion sensor sweep: the 64 x 64 composite of the sweep bitmap scaled about the centre,
-//     times its colour and the mask, truncated to bytes as on the CPU.
+//     times its colour and the mask, truncated to bytes as on the CPU;
+//   4 a Halo 3 gradient meter, as Halo 3's meter gradient shader draws it: lit where the sprite's u
+//     is within the meter's value, in two colours mixed by the bitmap's green plus a third towards
+//     the leading edge, and past the value a fourth colour at a fraction of the bitmap's alpha.
 // Modes 1-3 filter their texels bilinearly by hand, clamped at the edges: what sampling the CPU's
 // texture (no mips) did.
 //
@@ -200,6 +203,33 @@ float4 SweepTexel( int2 p )
 	return float4( c / 255.0, 1.0 );
 }
 
+// Halo 3's gradient meter at uv, in gamma space with straight alpha.
+// A: the value and the leading edge's width as fractions of the meter, the edge's alpha scale, the unlit alpha scale.
+// B-E: the two lit colours, the edge colour and the unlit colour, linear; B.w and C.w: the sprite's first u and its width.
+float4 GradientMeter( float2 uv, float4 bounds )
+{
+	float4 map = g_tHud.SampleLevel( g_sHud, clamp( uv, bounds.xy, bounds.zw ), 0 );
+	float u = ( uv.x - g_vB.w ) / max( g_vC.w, 0.000001 );
+	float value = g_vA.x;
+	float lo = value - g_vA.y;
+	float hi = value;
+	// Near full the edge moves ahead of the value, so a full meter isn't all edge.
+	float ahead = g_vA.y * 0.25 - ( 1.0 - value );
+	if ( ahead > 0.0 )
+	{
+		lo += ahead;
+		hi += ahead;
+	}
+	float edge = lo < u ? ( hi >= u ? ( u - lo ) / max( hi - lo, 0.000001 ) : 1.0 ) : 0.0;
+	edge *= edge;
+	edge *= edge;
+
+	bool lit = value >= u;
+	float3 c = lit ? lerp( g_vB.rgb, g_vC.rgb, map.g ) + g_vD.rgb * edge : g_vE.rgb;
+	float a = map.a * ( lit ? lerp( 1.0, g_vA.z, edge ) : g_vA.w );
+	return float4( sqrt( max( c, 0.0 ) ), saturate( a ) );
+}
+
 float4 Texel( int mode, int2 p )
 {
 	if ( mode == 1 ) return MeterTexel( p );
@@ -228,6 +258,7 @@ float4 Filtered( int mode, float2 uv, int2 size )
 	float4 map;
 	if ( mode == 1 ) map = Filtered( 1, i.vUv, Size( g_tHud ) );
 	else if ( mode == 2 || mode == 3 ) map = Filtered( mode, i.vUv, (int2)g_vD.xy );
+	else if ( mode == 4 ) map = GradientMeter( i.vUv, i.vRegionBounds );
 	else if ( i.vRegion > 0.5 ) map = g_tHud.SampleLevel( g_sHud, clamp( i.vUv, i.vRegionBounds.xy, i.vRegionBounds.zw ), 0 );
 	else map = g_tHud.Sample( g_sHud, i.vUv );
 	if ( i.vOpaque > 0.5 ) map.a = 1.0;

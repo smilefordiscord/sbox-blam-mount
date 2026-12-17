@@ -34,7 +34,7 @@ public sealed partial class HavokVehicle
 		var map = IsHalo2 ? Halo2Buttons : Halo3Buttons;
 		var def = Definition;
 		controls.HasDriver = true;
-		controls.Throttle = _testFor > 0 ? _testThrottle : VehicleInput.Stick( input );
+		controls.Throttle = _testFor > 0 ? _testThrottle : VehicleInput.SquareStick( input );
 		controls.DesiredFacing = driver.EyeTransform.Forward;
 		controls.LocalDriver = driver.Network.Owner is null || driver.Network.Owner == Connection.Local;
 		controls.Jump = VehicleInput.Down( input, map.Jump );

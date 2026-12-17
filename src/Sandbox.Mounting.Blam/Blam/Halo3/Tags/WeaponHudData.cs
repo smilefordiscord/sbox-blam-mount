@@ -129,9 +129,10 @@ public sealed record HudAnimation(
 		return list.ToArray();
 	}
 
-	public float SampleTimeMs( float input01 )
+	// A time animation runs once from when its widget became active and holds its last key.
+	public float SampleTimeMs( float input01, float activeMs )
 	{
-		var t = InputSlot == 0 ? 1f : Math.Clamp( input01, 0f, 1f );
+		var t = InputSlot == 0 ? (PeriodMs > 0 ? Math.Clamp( activeMs / PeriodMs, 0f, 1f ) : 1f) : Math.Clamp( input01, 0f, 1f );
 		if ( Reverse ) t = 1f - t;
 		return t * (PeriodMs > 0 ? PeriodMs : 1000f);
 	}
@@ -267,7 +268,14 @@ public sealed class WeaponHud
 		public uint CustomColorB { get; init; }
 		public uint CustomColorC { get; init; }
 		public uint CustomColorD { get; init; }
+		public float[] CustomScalars { get; init; }
+		// Where each of the shader's six scalars comes from: 0 and 1 the external inputs, 2 to 5 the custom scalars.
+		public int[] ScalarOutputs { get; init; }
 		public HudAnimation ActiveAnim { get; init; }
+
+		public bool ScalarIsInput( int output ) => ScalarOutputs[output] is 0 or 1;
+		public HudInput ScalarInput( int output ) => ScalarOutputs[output] == 1 ? Input2 : Input;
+		public float CustomScalar( int output ) => ScalarOutputs[output] is >= 2 and <= 5 and var i ? CustomScalars[i - 2] : 0f;
 
 		public bool Visible( int zoom, bool left, HudTarget target = HudTarget.Normal ) =>
 			(ZoomMask & (1 << (zoom + 1))) != 0 && (HandMask & (left ? 2 : 1)) != 0 &&
@@ -372,6 +380,8 @@ public sealed class WeaponHud
 			CustomColorB = customB,
 			CustomColorC = customC,
 			CustomColorD = customD,
+			CustomScalars = [render.F32( 0x18 ), render.F32( 0x1C ), render.F32( 0x20 ), render.F32( 0x24 )],
+			ScalarOutputs = [render.U16( 0x34 ), render.U16( 0x36 ), render.U16( 0x38 ), render.U16( 0x3A ), render.U16( 0x3C ), render.U16( 0x3E )],
 			ActiveAnim = anim,
 		} );
 	}

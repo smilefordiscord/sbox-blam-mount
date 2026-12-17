@@ -14,10 +14,23 @@ public static class VehicleInput
 	// The move stick in the facing frame, x forward and y left, at most length 1.
 	public static Vector2 Stick( Connection input )
 	{
+		var stick = RawStick( input );
+		return stick.Length > 1 ? stick.Normal : stick;
+	}
+
+	// Halo 2 and Halo 3 read each axis on its own, so a key diagonal is (1, 1): normalising it cost a Warthog its top gears.
+	public static Vector2 SquareStick( Connection input )
+	{
+		var stick = RawStick( input );
+		return new Vector2( Math.Clamp( stick.x, -1, 1 ), Math.Clamp( stick.y, -1, 1 ) );
+	}
+
+	static Vector2 RawStick( Connection input )
+	{
 		var stick = new Vector2( -input.GetAnalog( InputAnalog.LeftStickY ), -input.GetAnalog( InputAnalog.LeftStickX ) );
 		if ( stick.Length < StickDeadZone )
 			stick = new Vector2( Axis( input, "Forward", "Backward" ), Axis( input, "Left", "Right" ) );
-		return stick.Length > 1 ? stick.Normal : stick;
+		return stick;
 	}
 
 	public static float Axis( Connection input, string positive, string negative ) =>

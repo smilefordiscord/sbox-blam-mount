@@ -38,7 +38,7 @@ public sealed class Halo3WeaponHud : Component
 		go.AddComponent<Halo3WeaponHud>();
 	}
 
-	enum PageMode { Raw, Simple, MeterBlue, GradientU, Digits }
+	enum PageMode { Raw, Simple, MeterBlue, Alpha, Digits }
 
 	readonly record struct PageKey( TagEntry Tag, int Image, PageMode Mode, uint ColorA = 0, uint ColorB = 0, uint ColorC = 0 );
 
@@ -53,6 +53,11 @@ public sealed class Halo3WeaponHud : Component
 	bool _reticle;
 	HudTarget _target;
 	string _lastError;
+
+	// When each drawn widget became active, for its time animation.
+	readonly Dictionary<WeaponHud.Widget, float> _activeSince = new( ReferenceEqualityComparer.Instance );
+	readonly HashSet<WeaponHud.Widget> _activeNow = new( ReferenceEqualityComparer.Instance );
+	readonly List<WeaponHud.Widget> _inactive = new();
 
 	static readonly Color Highlight = new( 0.55f, 0.88f, 1, 0.95f );
 	static readonly Color Warning = new( 1, 0.23f, 0.16f );
@@ -78,6 +83,7 @@ public sealed class Halo3WeaponHud : Component
 				_data = combat.Hud;
 			}
 			_quads.Clear();
+			_activeNow.Clear();
 			_screen = Screen.Size;
 			_scale = _screen.y / ReferenceHeight;
 			_reticleScale = _scale * ReticleFactor();
@@ -101,6 +107,11 @@ public sealed class Halo3WeaponHud : Component
 			}
 			if ( binoculars || (weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable) )
 				Draw( weapon, _data.Get( "ui/chud/spartan.chdt" ), false, true );
+
+			_inactive.Clear();
+			foreach ( var widget in _activeSince.Keys )
+				if ( !_activeNow.Contains( widget ) ) _inactive.Add( widget );
+			foreach ( var widget in _inactive ) _activeSince.Remove( widget );
 
 			_renderer ??= Components.GetOrCreate<HaloHudRenderer>();
 			if ( _renderer.Submit( camera, _quads ) && _reticle ) _drew = 0;
@@ -152,7 +163,10 @@ public sealed class Halo3WeaponHud : Component
 				continue;
 			}
 
-			var meter = w.Shader is HudShader.Meter or HudShader.Gradient;
+			_activeNow.Add( w );
+			if ( !_activeSince.TryGetValue( w, out var activeAt ) ) _activeSince[w] = activeAt = RealTime.Now;
+			var activeMs = (RealTime.Now - activeAt) * 1000f;
+
 			var highRes = w.Shader == HudShader.Simple ? HighResScope( w.Sprite ) : null;
 			Texture page;
 			if ( highRes is not null )
@@ -161,14 +175,15 @@ public sealed class Halo3WeaponHud : Component
 			}
 			else if ( w.Shader == HudShader.Simple )
 			{
-				var cA = _data.ResolveColor( w.ColorInputA, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
-				var cB = _data.ResolveColor( w.ColorInputB, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
-				var cC = _data.ResolveColor( w.ColorInputC, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
-				page = Page( new PageKey( w.Sprite.Bitmap, w.Sprite.Image, PageMode.Simple, cA, cB, cC ) );
+				// The simple shader moves colours A and B towards colour D by scalar A (the laser's charge triangle whitens as it charges).
+				var towardD = w.ScalarIsInput( 0 ) ? MathF.Round( InputValue( w.ScalarInput( 0 ), weapon ) * 16f ) / 16f : Math.Clamp( w.CustomScalar( 0 ), 0f, 1f );
+				var cA = LerpRgb( ResolvedColor( w, w.ColorInputA ), ResolvedColor( w, w.ColorInputD ), towardD );
+				var cB = LerpRgb( ResolvedColor( w, w.ColorInputB ), ResolvedColor( w, w.ColorInputD ), towardD );
+				page = Page( new PageKey( w.Sprite.Bitmap, w.Sprite.Image, PageMode.Simple, cA, cB, ResolvedColor( w, w.ColorInputC ) ) );
 			}
 			else
 			{
-				var pageMode = w.Shader == HudShader.Gradient ? PageMode.GradientU
+				var pageMode = w.Shader == HudShader.Crosshair ? PageMode.Alpha
 					: w.Shader == HudShader.Meter ? PageMode.MeterBlue
 					: PageMode.Raw;
 				page = Page( new PageKey( w.Sprite.Bitmap, w.Sprite.Image, pageMode ) );
@@ -180,24 +195,36 @@ public sealed class Halo3WeaponHud : Component
 			var effect = default( HaloHudRenderer.QuadEffect );
 			if ( w.Shader == HudShader.Crosshair )
 			{
-				color = _target == HudTarget.Normal ? Highlight : Warning;
+				// The crosshair shader draws the bitmap's alpha in the palette's normal colour, or its enemy colour on a target.
+				color = GammaColor( ResolvedColor( w, _target == HudTarget.Normal ? w.ColorInputA : w.ColorInputB ) );
 				_reticle = true;
 			}
-			else if ( meter )
+			else if ( w.Shader == HudShader.Gradient )
 			{
-				var amount = w.Input switch
+				// Scalar E is the meter's full value: an input spans 0 to it, a custom scalar is in its units.
+				var full = w.CustomScalar( 4 ) > 0 ? w.CustomScalar( 4 ) : 1f;
+				float Along( int output ) => w.ScalarIsInput( output ) ? InputValue( w.ScalarInput( output ), weapon ) : w.CustomScalar( output ) / full;
+				float Plain( int output ) => w.ScalarIsInput( output ) ? InputValue( w.ScalarInput( output ), weapon ) : w.CustomScalar( output );
+				effect = new()
 				{
-					HudInput.Heat => Math.Max( weapon.Heat, weapon.ChargeLevel ),
-					HudInput.Battery => 1 - weapon.Age,
-					_ => (float)weapon.Loaded / Math.Max( 1, (int)(weapon.Tag.Magazine( 0 )?.RoundsLoadedMaximum ?? 1) )
+					Kind = HaloHudRenderer.QuadKind.Gradient,
+					A = new Vector4( Along( 0 ), Along( 1 ), Plain( 2 ), Plain( 3 ) ),
+					B = LinearRgb( ResolvedColor( w, w.ColorInputA ) ),
+					C = LinearRgb( ResolvedColor( w, w.ColorInputB ) ),
+					D = LinearRgb( ResolvedColor( w, w.ColorInputC ) ),
+					E = LinearRgb( ResolvedColor( w, w.ColorInputD ) )
 				};
-				int threshold = w.Shader == HudShader.Meter ? Math.Max( 0, weapon.Loaded ) + 1 : (int)(Math.Clamp( amount, 0, 1 ) * 256);
+				color = Color.White;
+			}
+			else if ( w.Shader == HudShader.Meter )
+			{
+				int threshold = Math.Max( 0, weapon.Loaded ) + 1;
 				effect = new()
 				{
 					Kind = HaloHudRenderer.QuadKind.Meter,
 					A = new Vector4( threshold, threshold, 0, 0 ),
 					B = new Vector4( 120, 215, 255, 255 ),
-					C = w.Input == HudInput.Heat ? new Vector4( 255, 80, 50, 255 ) : new Vector4( 185, 235, 255, 255 ),
+					C = new Vector4( 185, 235, 255, 255 ),
 					E = new Vector4( 25, 60, 95, 255 )
 				};
 				if ( low ) effect.B = effect.C = new Vector4( 255, 61, 38, 255 );
@@ -230,7 +257,7 @@ public sealed class Halo3WeaponHud : Component
 					HudInput.Yaw => ((weapon.EyeAngles.yaw % 360f) + 360f) % 360f / 360f,
 					_ => 1f,
 				};
-				var timeMs = anim.SampleTimeMs( inputVal );
+				var timeMs = anim.SampleTimeMs( inputVal, activeMs );
 				yawRad = anim.SampleRotation( timeMs );
 				(animSx, animSy) = anim.SampleScale( timeMs );
 				animAlpha = Math.Clamp( anim.SampleAlpha( timeMs ), 0f, 1f );
@@ -258,6 +285,11 @@ public sealed class Halo3WeaponHud : Component
 				}
 			}
 			var region = new Rect( u0 * page.Width, v0 * page.Height, uSpan * page.Width, vSpan * page.Height );
+			if ( effect.Kind == HaloHudRenderer.QuadKind.Gradient )
+			{
+				effect.B.w = u0;
+				effect.C.w = uSpan;
+			}
 			var width = s.Width * w.ScaleX * animSx * scale;
 			var height = s.Height * w.ScaleY * animSy * scale;
 			var offset = new Vector2( w.X * scale, w.Y * scale );
@@ -391,6 +423,41 @@ public sealed class Halo3WeaponHud : Component
 		return _highResScopes[key] = texture is { IsError: false, Width: > 0, Height: > 0 } ? texture : null;
 	}
 
+	uint ResolvedColor( WeaponHud.Widget w, int output ) =>
+		_data.ResolveColor( output, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
+
+	// The 0 to 1 value of a widget input.
+	static float InputValue( HudInput input, Halo3Weapon weapon ) => (int)input switch
+	{
+		1 => 1f,
+		(int)HudInput.Charge => Math.Clamp( weapon.ChargeLevel, 0f, 1f ),
+		(int)HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.ChargeLevel ), 0f, 1f ),
+		(int)HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
+		_ => 0f,
+	};
+
+	static uint LerpRgb( uint from, uint to, float t )
+	{
+		if ( t <= 0 || from == to ) return from;
+		var (fr, fg, fb) = UnpackLinearRgb( from );
+		var (tr, tg, tb) = UnpackLinearRgb( to );
+		static uint Byte( float v ) => (uint)Math.Clamp( (int)MathF.Round( v * 255f ), 0, 255 );
+		return Byte( fr + (tr - fr) * t ) << 16 | Byte( fg + (tg - fg) * t ) << 8 | Byte( fb + (tb - fb) * t );
+	}
+
+	static Vector4 LinearRgb( uint argb )
+	{
+		var (r, g, b) = UnpackLinearRgb( argb );
+		return new Vector4( r, g, b, 0 );
+	}
+
+	// The shaders output the square root of their colour.
+	static Color GammaColor( uint argb )
+	{
+		var (r, g, b) = UnpackLinearRgb( argb );
+		return new Color( MathF.Sqrt( r ), MathF.Sqrt( g ), MathF.Sqrt( b ) );
+	}
+
 	static (float R, float G, float B) UnpackLinearRgb( uint argb ) =>
 		(((argb >> 16) & 0xFF) * (1f / 255f), ((argb >> 8) & 0xFF) * (1f / 255f), (argb & 0xFF) * (1f / 255f));
 
@@ -426,21 +493,17 @@ public sealed class Halo3WeaponHud : Component
 				}
 				else
 				{
-					// Shared HUD meter shader tests the red channel:
-					// - MeterBlue (Shader 1): copy blue channel (round index) into red.
-					// - GradientU (Shader 4, chud_meter_gradient): write horizontal UV u*255 into red so bars fill bottom->top after -90 deg rotation.
-					var w = pixels.Width;
-					var denom = Math.Max( 1, w - 1 );
-					for ( int i = 0, px = 0; i < bytes.Length; i += 4, px++ )
+					// The shared HUD meter shader tests the red channel, so MeterBlue copies the round index there from blue.
+					for ( var i = 0; i < bytes.Length; i += 4 )
 					{
 						if ( key.Mode == PageMode.Digits )
 						{
 							bytes[i + 3] = (byte)Math.Min( 255, bytes[i + 2] * 2 );
 							bytes[i] = bytes[i + 1] = bytes[i + 2] = 255;
 						}
-						else if ( key.Mode == PageMode.GradientU )
+						else if ( key.Mode == PageMode.Alpha )
 						{
-							bytes[i] = (byte)((px % w) * 255 / denom);
+							bytes[i] = bytes[i + 1] = bytes[i + 2] = 255;
 						}
 						else
 						{
