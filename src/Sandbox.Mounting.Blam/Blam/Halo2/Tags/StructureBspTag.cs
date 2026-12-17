@@ -166,6 +166,9 @@ public sealed class StructureBspTag
 	/// </summary>
 	public IReadOnlyList<int> ClusterPlanarFog { get; }
 
+	// Each cluster's fog zone (cluster +0x70 without the plane bit): the fog plane whose fog fills the whole cluster, -1 for none.
+	public IReadOnlyList<int> ClusterFogZone { get; }
+
 	/// <summary>
 	/// Lighting worked out by the map's tools for particular placed objects (+0x22C, 0x5C each: the placement's
 	/// object id, then the engine's render lighting struct), which MCC gives those objects instead of sampling the
@@ -180,10 +183,10 @@ public sealed class StructureBspTag
 	public IReadOnlyList<WeatherPolyhedron> WeatherPolyhedra { get; }
 
 	/// <summary>
-	/// The fog planes: the top of a planar fog volume (the scenario's planar fog palette index, the plane n·p = d with
-	/// n pointing out of the fog).
+	/// The fog planes: the top of a planar fog volume (the scenario's planar fog palette index, the global material of
+	/// the water under it or -1 when the fog isn't water, the plane n·p = d with n pointing out of the fog).
 	/// </summary>
-	public IReadOnlyList<(int Palette, Vector3 Normal, float Distance)> FogPlanes { get; }
+	public IReadOnlyList<(int Palette, int Material, Vector3 Normal, float Distance)> FogPlanes { get; }
 
 	/// <summary>
 	/// The decals placed on this BSP (see <see cref="RuntimeDecal"/>), which MCC creates from these rather than from
@@ -309,6 +312,9 @@ public sealed class StructureBspTag
 		ClusterPlanarFog = data.Elements( tag.Address + ClustersBlock, ClusterSize )
 			.Select( a => data.U8( a + 0x70 ) is var b && b != 0xFF && (b & 0x80) != 0 ? b & 0x7F : -1 )
 			.ToList();
+		ClusterFogZone = data.Elements( tag.Address + ClustersBlock, ClusterSize )
+			.Select( a => data.U8( a + 0x70 ) is var b && (b & 0x80) == 0 ? b : -1 )
+			.ToList();
 		WeatherPolyhedra = data.Elements( tag.Address + WeatherPolyhedraBlock, WeatherPolyhedronSize ).Select( e => new WeatherPolyhedron(
 			Center: data.Vec3( e ),
 			Radius: data.F32( e + 0xC ),
@@ -326,7 +332,7 @@ public sealed class StructureBspTag
 			.Select( e => new RuntimeDecal( data.Vec3( e ), data.U8( e + 0xC ), (sbyte)data.U8( e + 0xE ), (sbyte)data.U8( e + 0xF ) ) )
 			.ToList();
 		FogPlanes = data.Elements( tag.Address + FogPlanesBlock, FogPlaneSize )
-			.Select( e => ((int)data.I16( e ), data.Vec3( e + 4 ), data.F32( e + 0x10 )) )
+			.Select( e => ((int)data.I16( e ), (int)data.I16( e + 2 ), data.Vec3( e + 4 ), data.F32( e + 0x10 )) )
 			.ToList();
 	}
 }

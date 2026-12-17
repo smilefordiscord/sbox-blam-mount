@@ -63,7 +63,7 @@ sealed class PlanarFog
 			if ( reference.Bsp is null )
 				continue;
 
-			foreach ( var (palette, normal, distance) in new StructureBspTag( reference.Bsp ).FogPlanes )
+			foreach ( var (palette, _, normal, distance) in new StructureBspTag( reference.Bsp ).FogPlanes )
 			{
 				if ( palette < 0 || palette >= scenario.PlanarFogPalette.Count || scenario.PlanarFogPalette[palette] is not { } tag
 					|| !tag.Is( FogTag.Class ) || tag.Address == 0 )
