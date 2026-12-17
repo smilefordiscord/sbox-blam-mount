@@ -23,3 +23,6 @@ docs/
 shadertoolsconfig.json
 .sbox/
 *.slnx
+
+# MCC-side research tools (the DLL host, live cameras, telemetry): they carry game DLL addresses and stay local.
+tools/mcc/
