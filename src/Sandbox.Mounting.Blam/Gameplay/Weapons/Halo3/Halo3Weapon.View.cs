@@ -502,6 +502,8 @@ public sealed partial class Halo3Weapon
 			if ( part.Action != "fire_2" && part.Clip( "o_h_exit" ) is not null ) return "o_h_exit";
 		}
 		if ( part.Action == "overheated" && part.Clip( "o_h_exit" ) is not null ) return "o_h_exit";
+		// The exit starts a tick or two before the weapon recovers, so it never falls back into the overheated loop.
+		if ( part.Action == "o_h_exit" ) return "idle";
 		if ( slot.Overheated )
 		{
 			if ( part.Clip( "overheated" ) is not null ) return "overheated";
