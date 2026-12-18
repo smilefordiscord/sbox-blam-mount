@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using Blam.IO;
 
 namespace Blam.Halo3;
 
@@ -177,12 +178,11 @@ public sealed class ResourceGestalt
 		if ( page < 0 || page >= _pages.Length )
 			return null;
 
-		var data = ReadPage( page );
-		if ( data is null || offset < 0 || offset > data.Length )
+		if ( ReadPage( page ) is not { } data || offset < 0 || offset > data.Length )
 			return null;
 
 		var end = size >= 0 ? Math.Min( data.Length, offset + size ) : SliceEnd( page, offset, data.Length );
-		return new ReadOnlyMemory<byte>( data, offset, end - offset );
+		return data[offset..end];
 	}
 
 	int SliceEnd( int page, int offset, int pageSize )
@@ -217,7 +217,7 @@ public sealed class ResourceGestalt
 	}
 
 	// The inflated bytes of a page (raw deflate), from this map or a shared resource file; null if it has none.
-	public byte[] ReadPage( int index )
+	public ReadOnlyMemory<byte>? ReadPage( int index )
 	{
 		var page = _pages[index];
 		if ( page.Offset < 0 || page.CompressedSize <= 0 )
@@ -277,72 +277,69 @@ public static class ResourceFiles
 	}
 }
 
-// Inflated pages, shared by all maps (they all use the same shared.map pages), dropping the least recently used beyond a budget.
-// MCC's Halo 3 shared.map holds a single 510.5 MiB uncompressed multiplayer resource page (page 228), so the budget must comfortably exceed it plus another map/shared page to avoid re-inflating it on every texture read.
+// Inflated pages, shared by all maps (they all use the same shared.map pages), each inflated once per session into scratch memory the OS can page out instead of the managed heap.
 public static class PageCache
 {
-	public static long Budget { get; set; } = 1024L << 20;
+	static readonly ConcurrentDictionary<(string, long), Lazy<ReadOnlyMemory<byte>>> Pages = new();
+	static volatile ScratchMemory _scratch = new();
 
-	sealed class Item
+	// Bytes of inflated pages, and of the temp files holding them.
+	public static long Bytes => _scratch.Bytes;
+	public static long FileBytes => _scratch.FileBytes;
+
+	public static ReadOnlyMemory<byte> Get( CacheFile holder, long offset, int compressedSize, int size ) => Get( holder.File, offset, compressedSize, size );
+
+	public static ReadOnlyMemory<byte> Get( MappedFile file, long offset, int compressedSize, int size )
 	{
-		public Lazy<byte[]> Data;
-		public long LastUse;
-		public long Size;
-	}
-
-	static readonly Dictionary<(string, long), Item> Items = new();
-	static long _clock;
-	static long _total;
-
-	public static byte[] Get( CacheFile holder, long offset, int compressedSize, int size )
-	{
-		Item item;
-		lock ( Items )
+		// A failed inflate is forgotten so the next read tries again.
+		var key = (file.Path, offset);
+		var page = Pages.GetOrAdd( key, _ => new Lazy<ReadOnlyMemory<byte>>( () => Inflate( file, offset, compressedSize, size ) ) );
+		try
 		{
-			var key = (holder.FilePath, offset);
-			if ( !Items.TryGetValue( key, out item ) )
-			{
-				item = new Item { Size = size, Data = new Lazy<byte[]>( () => Inflate( holder, offset, compressedSize, size ) ) };
-				Items[key] = item;
-				_total += size;
-				Trim( item );
-			}
-			item.LastUse = ++_clock;
+			return page.Value;
 		}
-		return item.Data.Value;
-	}
-
-	static void Trim( Item keep )
-	{
-		while ( _total > Budget && Items.Count > 1 )
+		catch
 		{
-			var oldest = Items.Where( kv => kv.Value != keep ).MinBy( kv => kv.Value.LastUse );
-			Items.Remove( oldest.Key );
-			_total -= oldest.Value.Size;
+			Pages.TryRemove( new KeyValuePair<(string, long), Lazy<ReadOnlyMemory<byte>>>( key, page ) );
+			throw;
 		}
 	}
 
-	static byte[] Inflate( CacheFile holder, long offset, int compressedSize, int size )
+	static ReadOnlyMemory<byte> Inflate( MappedFile file, long offset, int compressedSize, int size )
 	{
-		var data = GC.AllocateUninitializedArray<byte>( size );
-		using var stream = new DeflateStream( holder.File.Stream( offset, compressedSize ), CompressionMode.Decompress );
+		// A full or unwritable temp folder falls back to the managed heap.
+		Memory<byte> data;
+		try
+		{
+			data = _scratch.Allocate( size ).Memory;
+		}
+		catch ( Exception e ) when ( e is IOException or UnauthorizedAccessException )
+		{
+			data = GC.AllocateUninitializedArray<byte>( size );
+		}
+
+		var span = data.Span;
+		using var stream = new DeflateStream( file.Stream( offset, compressedSize ), CompressionMode.Decompress );
 		var read = 0;
 		while ( read < size )
 		{
-			var n = stream.Read( data, read, size - read );
+			var n = stream.Read( span[read..] );
 			if ( n == 0 )
-				throw new InvalidDataException( $"Page at 0x{offset:X} in '{holder.FilePath}' inflates to {read} bytes, not {size}" );
+				throw new InvalidDataException( $"Page at 0x{offset:X} in '{file.Path}' inflates to {read} bytes, not {size}" );
 			read += n;
 		}
 		return data;
 	}
 
+	// Drops every page and deletes their temp files; nothing may still be reading them.
 	public static void Clear()
 	{
-		lock ( Items )
+		lock ( Pages )
 		{
-			Items.Clear();
-			_total = 0;
+			Pages.Clear();
+			var old = _scratch;
+			_scratch = new ScratchMemory();
+			old.Dispose();
 		}
 	}
 }
