@@ -23,6 +23,8 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		var cache = Host.GetCache( MapPath );
 		if ( sky )
 		{
+			// The engine turns a navmesh on for every mounted scene; nothing walks in the sky scene.
+			Game.ActiveScene.NavMesh.IsEnabled = false;
 			KeepModels();
 			var skyPrewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache, sky: true ) );
 			try
