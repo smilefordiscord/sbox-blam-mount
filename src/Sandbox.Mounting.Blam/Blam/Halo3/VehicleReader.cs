@@ -139,6 +139,7 @@ public static class VehicleReader
 			ChildTurrets = childTurrets,
 			Markers = markers,
 			Attachments = attachments,
+			Suspensions = ReadSuspensions( render, hlmt?.Animation ),
 			SuspensionSoundPath = TagPath( data.Reference( 0x3BC ) ),
 			CrashSoundPath = "",
 			SpecialEffectPath = TagPath( data.Reference( 0x3CC ) ),
@@ -756,6 +757,30 @@ public static class VehicleReader
 		if ( animation is null ) return null;
 		var bounds = graph.BlendScreens[animation.BlendScreen].Bounds;
 		return new VehicleAimingScreen( bounds.MinYaw, bounds.MaxYaw, bounds.MinPitch, bounds.MaxPitch );
+	}
+
+	// The graph's vehicle suspension entries with the frames of the nodes each animation moves.
+	static HavokSuspensionDefinition[] ReadSuspensions( RenderModelTag render, TagEntry graphTag )
+	{
+		if ( render is null || graphTag is not { Address: not 0 } || graphTag.Class != AnimationGraphTag.Class ) return [];
+		var set = ModelAnimationSet.For( render, new AnimationGraphTag( graphTag ) );
+		var defaults = set.DefaultPose();
+		var names = render.Nodes.Select( n => n.Name ?? "" ).ToArray();
+		return set.Graph.VehicleSuspension.Select( e =>
+		{
+			var animation = set.Resolve( e.Animation );
+			IReadOnlyList<HavokSuspensionTrack> tracks = [];
+			try
+			{
+				if ( animation is not null ) tracks = VehicleSuspensionTracks.Tracks( defaults, names, animation.Animation.FrameCount, f => set.LocalPose( animation, f ) );
+			}
+			catch ( Exception )
+			{
+				// Stripped from this map's copy, or data that doesn't decode: the wheel stays in its default pose.
+			}
+			return new HavokSuspensionDefinition( animation?.Name ?? e.Label, e.Marker, e.Region, e.MassPointOffset, e.FullExtensionGroundDepth, e.FullCompressionGroundDepth,
+				e.DestroyedMassPointOffset, e.DestroyedFullExtensionGroundDepth, e.DestroyedFullCompressionGroundDepth, tracks );
+		} ).ToArray();
 	}
 
 	static Quaternion SafeNormalize( Quaternion q )

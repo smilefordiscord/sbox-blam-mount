@@ -22,8 +22,8 @@ public sealed partial class HavokVehicleSimulation
 		Physics = new HavokVehiclePhysics( definition, Rules );
 		var engine = definition.Jeep?.Engine ?? definition.Tank?.Engine ?? definition.Chopper?.Engine;
 		if ( engine is { Gears.Count: > 0 } ) Engine = new HavokVehicleEngine( engine, Rules );
-		Current = new HavokVehicleOutputs( definition.FrictionPoints.Count, definition.AntiGravityPoints.Count );
-		Previous = new HavokVehicleOutputs( definition.FrictionPoints.Count, definition.AntiGravityPoints.Count );
+		Current = new HavokVehicleOutputs( definition.FrictionPoints.Count, definition.AntiGravityPoints.Count, definition.Suspensions.Count );
+		Previous = new HavokVehicleOutputs( definition.FrictionPoints.Count, definition.AntiGravityPoints.Count, definition.Suspensions.Count );
 		Current.WheelCircumference = Previous.WheelCircumference = Positive(
 			definition.Jeep?.WheelCircumference ?? definition.Tank?.WheelCircumference ?? definition.Chopper?.WheelCircumference ?? 1f, 1f );
 	}
@@ -141,6 +141,7 @@ public sealed partial class HavokVehicleSimulation
 		airborneTicks = touching ? 0 : Math.Min( airborneTicks + 1, 255 );
 		// Ticks in a row with a friction point on the ground (Halo also counts hull contacts here); the scout's sharp-turn grip fades with it.
 		contactTicks = Physics.AnyFrictionPointGrounded ? Math.Min( contactTicks + 1, 255 ) : 0;
+		UpdateSuspension( world );
 		ApplyGravity();
 		body = state;
 		WriteOutputs();

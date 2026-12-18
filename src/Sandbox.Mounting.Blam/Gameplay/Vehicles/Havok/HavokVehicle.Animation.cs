@@ -9,8 +9,9 @@ public sealed partial class HavokVehicle
 	public float AimPitch { get; private set; }
 	Vector2 _aimRate;
 
-	enum Motion { Yaw, Pitch, Aim, Wheel, Steering, LeftLift, RightLift, Propeller, Tread }
-	readonly record struct MovingBone( GameObject Object, Transform Rest, Rotation Parent, Motion Motion, int Contact );
+	enum Motion { Yaw, Pitch, Aim, Wheel, Steering, LeftLift, RightLift, Propeller, Suspension }
+	// Suspension is the vehicle suspension entry whose animation poses the bone (-1 for none), Track its frames.
+	readonly record struct MovingBone( GameObject Object, Transform Rest, Rotation Parent, Motion Motion, int Contact, int Suspension, HavokSuspensionTrack Track );
 	readonly List<MovingBone> _movingBones = new();
 	float _rotorAngle;
 
@@ -26,6 +27,11 @@ public sealed partial class HavokVehicle
 		if ( turret && yaw is null && bones.Any( b => b.Name == "turret_gun" ) ) yaw = "turret_base";
 		var hasGun = bones.Any( b => b.Name is "gun" or "turret_pitch" or "turret_gun" or "cannon" or "left_gun" or "gun_center"
 			or "turret_hull" or "chamber" or "chingun" );
+		// The nodes the graph's suspension animations move, by name.
+		var suspended = new Dictionary<string, (int Index, HavokSuspensionTrack Track)>( StringComparer.OrdinalIgnoreCase );
+		for ( var i = 0; i < def.Suspensions.Count; i++ )
+			foreach ( var track in def.Suspensions[i].Tracks )
+				suspended.TryAdd( track.NodeName, (i, track) );
 		foreach ( var bone in bones )
 		{
 			var go = _renderer.GetBoneObject( bone );
@@ -33,10 +39,12 @@ public sealed partial class HavokVehicle
 			var name = bone.Name.ToLowerInvariant();
 			var rest = bone.LocalTransform;
 			var parent = bone.Parent?.LocalTransform ?? global::Transform.Zero;
+			var suspension = suspended.TryGetValue( bone.Name, out var s ) ? s : (-1, null);
+			var animated = _movingBones.Count;
 			void Animate( Motion motion, int contact = -1 )
 			{
 				go.Flags |= GameObjectFlags.ProceduralBone;
-				_movingBones.Add( new( go, parent.ToLocal( rest ), parent.Rotation, motion, contact ) );
+				_movingBones.Add( new( go, parent.ToLocal( rest ), parent.Rotation, motion, contact, suspension.Index, suspension.Track ) );
 			}
 
 			if ( def.Vtol is not null && name is "engine_l" or "engine_r" )
@@ -50,18 +58,28 @@ public sealed partial class HavokVehicle
 				var contact = NearestContact( rest.Position );
 				if ( contact >= 0 ) Animate( Motion.Wheel, contact );
 			}
-			else if ( def.Tank is not null && (name.EndsWith( "_tread" ) || name.StartsWith( "tread_" )) )
-			{
-				var contact = NearestContact( rest.Position );
-				if ( contact >= 0 ) Animate( Motion.Tread, contact );
-			}
 			else if ( name == yaw )
 				Animate( hasGun ? Motion.Yaw : Motion.Aim );
 			else if ( name is "gun" or "guns" or "cannon" or "turret_pitch" or "turret_gun" or "gun_center" or "turret_hull"
 				or "gun_l" or "gun_r" or "gun_left" or "gun_right" or "left_gun" or "right_gun" or "mortar" or "chamber"
 				or "chingun" or "anti_air_l_pivot_arm" or "anti_air_r_pivot_arm" || (name == "barrel" && !hasGun) )
 				Animate( turret && yaw is null ? Motion.Aim : Motion.Pitch );
+
+			if ( _movingBones.Count == animated && suspension.Index >= 0 ) Animate( Motion.Suspension );
 		}
+	}
+
+	// A suspension track's pose at a compression: its frames span 0 (full extension) to 1 (full compression), in s&box units.
+	static Transform SuspensionPose( HavokSuspensionTrack track, float compression )
+	{
+		var last = track.Translations.Length - 1;
+		var at = Math.Clamp( compression, 0, 1 ) * last;
+		var from = Math.Min( (int)at, last );
+		var to = Math.Min( from + 1, last );
+		var t = at - from;
+		Vector3 a = track.Translations[from], b = track.Translations[to];
+		Rotation ra = track.Rotations[from], rb = track.Rotations[to];
+		return new Transform( Vector3.Lerp( a, b, t ) * WorldUnits.WorldScale, Rotation.Slerp( ra, rb, t ) );
 	}
 
 	int NearestContact( Vector3 position )
@@ -122,7 +140,7 @@ public sealed partial class HavokVehicle
 		foreach ( var part in _movingBones )
 		{
 			if ( !part.Object.IsValid() ) continue;
-			var at = part.Rest;
+			var at = part.Track is { } track ? SuspensionPose( track, SuspensionCompression( part.Suspension ) ) : part.Rest;
 			var rotation = Rotation.Identity;
 			switch ( part.Motion )
 			{
@@ -139,11 +157,7 @@ public sealed partial class HavokVehicle
 					rotation = Rotation.FromYaw( _rotorAngle );
 					break;
 				case Motion.Wheel:
-				case Motion.Tread:
 					var point = Definition.FrictionPoints[part.Contact];
-					var lift = WheelCompression( part.Contact ) * WorldUnits.ToInches( point.Radius );
-					at.Position += part.Parent.Inverse * Vector3.Up * lift;
-					if ( part.Motion == Motion.Tread ) break;
 					var steer = (point.Flags & HavokFrictionPointFlags.FrontTurning) != 0 ? Steering :
 						(point.Flags & HavokFrictionPointFlags.RearTurning) != 0 ? -Steering : 0f;
 					var turns = point.LocalPosition.X < 0 ? RearWheelPosition : WheelPosition;

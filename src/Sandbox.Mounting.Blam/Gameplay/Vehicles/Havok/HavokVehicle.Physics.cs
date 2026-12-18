@@ -160,6 +160,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		PublishDrawn( Time.NowDouble + Time.Delta );
 		if ( _stepper.TicksThisStep == 0 ) return;
 		PublishTick( _sim.Current );
+		TickSuspensionSound();
 		TickImpacts();
 		Park( settled.Velocity, settled.AngularVelocity );
 		CheckOverturned();

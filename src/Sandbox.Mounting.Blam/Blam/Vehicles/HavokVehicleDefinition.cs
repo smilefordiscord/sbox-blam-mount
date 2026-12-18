@@ -164,6 +164,22 @@ public sealed record HavokVehicleEngineDefinition(
 // A marker in model default pose (world units, Halo space: +X forward, +Y left, +Z up).
 public readonly record struct HavokMarkerPose( string Name, int NodeIndex, Vector3 Position, Quaternion Rotation );
 
+// A wheel's vehicle suspension from the animation graph: a ray from its marker sets how far its animation plays (destroyed values while its region's wheel is destroyed).
+public sealed record HavokSuspensionDefinition(
+	string Animation,
+	string MarkerName,
+	string RegionName,
+	float MassPointOffset,
+	float FullExtensionGroundDepth,
+	float FullCompressionGroundDepth,
+	float DestroyedMassPointOffset,
+	float DestroyedFullExtensionGroundDepth,
+	float DestroyedFullCompressionGroundDepth,
+	IReadOnlyList<HavokSuspensionTrack> Tracks );
+
+// A node a suspension animation moves: its pose relative to its parent at each frame, in world units.
+public sealed record HavokSuspensionTrack( int NodeIndex, string NodeName, Vector3[] Translations, Quaternion[] Rotations );
+
 // One anti-gravity point. Offset is read but Halo never uses it; DamageStateErrors are the oscillation per region damage state.
 public sealed record HavokAntiGravityPointDefinition(
 	string MarkerName,
@@ -493,6 +509,7 @@ public sealed class HavokVehicleDefinition
 	public IReadOnlyList<HavokChildTurretDefinition> ChildTurrets { get; init; } = Array.Empty<HavokChildTurretDefinition>();
 	public IReadOnlyList<HavokMarkerPose> Markers { get; init; } = Array.Empty<HavokMarkerPose>();
 	public IReadOnlyList<HavokVehicleAttachmentDefinition> Attachments { get; init; } = Array.Empty<HavokVehicleAttachmentDefinition>();
+	public IReadOnlyList<HavokSuspensionDefinition> Suspensions { get; init; } = Array.Empty<HavokSuspensionDefinition>();
 	public string SuspensionSoundPath { get; init; } = "";
 	public string CrashSoundPath { get; init; } = "";
 	public string SpecialEffectPath { get; init; } = "";

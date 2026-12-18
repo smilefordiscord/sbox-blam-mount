@@ -12,9 +12,7 @@ public sealed partial class HavokVehicle
 
 	readonly List<VehicleLoop> _loops = new();
 	readonly List<SoundHandle> _oneShots = new();
-	readonly List<float> _compressions = new();
 	int _lastGear = -1;
-	float _suspensionTime;
 	bool _loopsBuilt;
 
 	void InitAudio()
@@ -71,35 +69,21 @@ public sealed partial class HavokVehicle
 		if ( _lastGear >= 0 && Gear >= 0 && Gear != _lastGear )
 			PlayVehicleSound( (def.Jeep?.Engine ?? def.Tank?.Engine ?? def.Chopper?.Engine)?.GearShiftSoundPath, WorldPosition, 1 );
 		_lastGear = Gear;
-
-		UpdateSuspensionSound( def );
 	}
 
-	// Once a tick, a wheel compressing more than 0.3 since the last tick plays the suspension sound at (increase - 0.3) / 0.6; Halo 3 plays one for the largest increase, Halo 2 one per wheel.
-	void UpdateSuspensionSound( HavokVehicleDefinition def )
+	// The simulation's suspension sound, which both games play once a vehicle update for the wheel whose suspension rose most, at the object's origin.
+	void TickSuspensionSound()
 	{
-		if ( string.IsNullOrEmpty( def.SuspensionSoundPath ) || def.FrictionPoints.Count == 0 ) return;
-		while ( _compressions.Count < def.FrictionPoints.Count ) _compressions.Add( WheelCompression( _compressions.Count ) );
-
-		_suspensionTime += Time.Delta;
-		var tick = 1f / WorldUnits.TicksPerSecond;
-		if ( _suspensionTime < tick ) return;
-		_suspensionTime %= tick;
-
-		var largest = 0f;
-		for ( var i = 0; i < def.FrictionPoints.Count; i++ )
-		{
-			var compression = WheelCompression( i );
-			var increase = compression - _compressions[i];
-			_compressions[i] = compression;
-			if ( increase <= 0.3f ) continue;
-			if ( IsHalo2 ) PlayVehicleSound( def.SuspensionSoundPath, WorldPosition, SuspensionScale( increase ) );
-			else largest = MathF.Max( largest, increase );
-		}
-		if ( largest > 0 ) PlayVehicleSound( def.SuspensionSoundPath, WorldPosition, SuspensionScale( largest ) );
+		var scale = _sim?.TakeSuspensionSound() ?? 0;
+		if ( scale > 0 ) PlaySuspensionSound( scale );
 	}
 
-	static float SuspensionScale( float increase ) => MathF.Min( 1, (increase - 0.3f) / 0.6f );
+	[Rpc.Broadcast( NetFlags.Unreliable | NetFlags.HostOnly )]
+	void PlaySuspensionSound( float scale )
+	{
+		if ( Application.IsHeadless || Definition is not { } def ) return;
+		PlayVehicleSound( def.SuspensionSoundPath, WorldPosition, scale );
+	}
 
 	void CleanupAudio()
 	{
@@ -108,10 +92,8 @@ public sealed partial class HavokVehicle
 		_loopsBuilt = false;
 		foreach ( var sound in _oneShots ) sound.Stop( 0 );
 		_oneShots.Clear();
-		_compressions.Clear();
 		_lastGear = -1;
 		_tickTime = 0;
-		_suspensionTime = 0;
 		_lastRotation = null;
 		_lastAim = null;
 		CleanupImpacts();

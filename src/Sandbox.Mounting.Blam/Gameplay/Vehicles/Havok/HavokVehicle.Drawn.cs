@@ -5,7 +5,7 @@ namespace HaloWeapons;
 // What the vehicle draws from its simulation, between the last two ticks at the hull's own time: the host samples the ticks at frame time, clients read the interpolated sync.
 public sealed partial class HavokVehicle
 {
-	const int SyncedContacts = 12;
+	const int SyncedSuspensions = 12;
 
 	sealed class Drawn
 	{
@@ -13,7 +13,7 @@ public sealed partial class HavokVehicle
 		public float EngineRpm, ShiftDip = 1, EngineThrottle, Boost, Hover, TrickProgress, GroundSpeed;
 		public float EngineFunction, ContrailFunction, TreadGrind;
 		public Vector2 LiftLeft, LiftRight, RotorPower, SpeedState;
-		public readonly float[] Compression = new float[SyncedContacts];
+		public readonly float[] Compression = new float[SyncedSuspensions];
 	}
 
 	readonly Drawn _drawn = new();
@@ -57,7 +57,8 @@ public sealed partial class HavokVehicle
 	public float LeftTreadPosition => Wrap( _drawn.LeftTreadTurns );
 	public float RightTreadPosition => Wrap( _drawn.RightTreadTurns );
 
-	float WheelCompression( int index ) => index < SyncedContacts ? _drawn.Compression[index] : 0;
+	// How far a suspension entry's animation plays (0 full extension, 1 full compression).
+	float SuspensionCompression( int index ) => index < SyncedSuspensions ? _drawn.Compression[index] : 0;
 
 	static float Wrap( float turns ) => turns - MathF.Floor( turns );
 
@@ -90,9 +91,9 @@ public sealed partial class HavokVehicle
 		into.LiftRight = Lerp2( a.RightLiftAngles, b.RightLiftAngles, t );
 		into.RotorPower = new Vector2( Lerp( a.LeftRotorPower, b.LeftRotorPower, t ), Lerp( a.RightRotorPower, b.RightRotorPower, t ) );
 		into.SpeedState = new Vector2( Lerp( a.ForwardSpeedState, b.ForwardSpeedState, t ), Lerp( a.SlideSpeedState, b.SlideSpeedState, t ) );
-		var contacts = Math.Min( SyncedContacts, b.WheelCompressionFraction.Length );
-		for ( var i = 0; i < contacts; i++ )
-			into.Compression[i] = Math.Clamp( Lerp( a.WheelCompressionFraction[i], b.WheelCompressionFraction[i], t ), 0, 1 );
+		var suspensions = Math.Min( SyncedSuspensions, b.SuspensionCompression.Length );
+		for ( var i = 0; i < suspensions; i++ )
+			into.Compression[i] = Math.Clamp( Lerp( a.SuspensionCompression[i], b.SuspensionCompression[i], t ), 0, 1 );
 	}
 
 	// The mean speed of the grounded wheels.

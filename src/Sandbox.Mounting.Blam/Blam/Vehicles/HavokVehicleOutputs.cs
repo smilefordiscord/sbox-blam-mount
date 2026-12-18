@@ -30,8 +30,9 @@ public record struct HavokVehicleControls
 // Everything one tick produced. The simulation keeps the last two so a host can interpolate between them.
 public sealed class HavokVehicleOutputs
 {
-	public HavokVehicleOutputs( int frictionPoints, int antiGravityPoints )
+	public HavokVehicleOutputs( int frictionPoints, int antiGravityPoints, int suspensions = 0 )
 	{
+		SuspensionCompression = new float[suspensions];
 		WheelCompression = new float[frictionPoints];
 		WheelCompressionFraction = new float[frictionPoints];
 		WheelSpeed = new float[frictionPoints];
@@ -77,6 +78,9 @@ public sealed class HavokVehicleOutputs
 	public bool[] WheelGrounded { get; }
 	public bool[] WheelSliding { get; }
 	public float SlidingFraction { get; internal set; }
+
+	// Per vehicle suspension entry: how far its animation plays (0 full extension, 1 full compression).
+	public float[] SuspensionCompression { get; }
 
 	// Per anti-gravity point compression, and the scout's hover fraction.
 	public float[] HoverCompression { get; }
@@ -149,6 +153,7 @@ public sealed class HavokVehicleOutputs
 		Array.Copy( other.WheelGrounded, WheelGrounded, WheelGrounded.Length );
 		Array.Copy( other.WheelSliding, WheelSliding, WheelSliding.Length );
 		SlidingFraction = other.SlidingFraction;
+		Array.Copy( other.SuspensionCompression, SuspensionCompression, SuspensionCompression.Length );
 		Array.Copy( other.HoverCompression, HoverCompression, HoverCompression.Length );
 		Hover = other.Hover;
 		BoostFraction = other.BoostFraction;

@@ -18,6 +18,13 @@ public readonly record struct AnimationReference( int Graph, int Animation )
 	public bool IsInherited => Graph >= 0;
 }
 
+// A vehicle suspension entry: the animation a ray from Marker plays, between the full extension and full compression ground depths (Destroyed* while its region's wheel is destroyed).
+public sealed record VehicleSuspensionEntry( string Label, AnimationReference Animation, string Marker, float MassPointOffset, float FullExtensionGroundDepth,
+	float FullCompressionGroundDepth, string Region, float DestroyedMassPointOffset, float DestroyedFullExtensionGroundDepth, float DestroyedFullCompressionGroundDepth )
+{
+	public void Deconstruct( out string label, out AnimationReference animation ) => (label, animation) = (Label, Animation);
+}
+
 // A node of an animation graph; graph nodes find a render model's nodes by name.
 public sealed record AnimationGraphNode( int Index, string Name, int Sibling, int Child, int Parent, int ModelFlags, int JointFlags );
 
@@ -275,7 +282,7 @@ public sealed class AnimationGraphTag
 	public IReadOnlyList<GraphAnimation> Animations { get; }
 	public IReadOnlyList<AnimationLabel> Labels { get; }
 	public IReadOnlyList<ObjectOverlay> ObjectOverlays { get; }
-	public IReadOnlyList<(string Label, AnimationReference Animation)> VehicleSuspension { get; }
+	public IReadOnlyList<VehicleSuspensionEntry> VehicleSuspension { get; }
 	public IReadOnlyList<InheritedGraph> Inheritance { get; }
 	public IReadOnlyList<uint> ResourceGroups { get; }
 	public IReadOnlyList<int> LeftArmNodes { get; }
@@ -375,7 +382,8 @@ public sealed class AnimationGraphTag
 		}
 		Labels = labels;
 
-		VehicleSuspension = d.Block( 0x68, 0x28 ).Select( s => (s.StringId( 0 ) ?? "", Reference( s.At( 4 ) )) ).ToList();
+		VehicleSuspension = d.Block( 0x68, 0x28 ).Select( s => new VehicleSuspensionEntry( s.StringId( 0 ) ?? "", Reference( s.At( 4 ) ), s.StringId( 0x8 ) ?? "", s.F32( 0xC ), s.F32( 0x10 ),
+			s.F32( 0x14 ), s.StringId( 0x18 ) ?? "", s.F32( 0x1C ), s.F32( 0x20 ), s.F32( 0x24 ) ) ).ToList();
 		ObjectOverlays = d.Block( 0x74, 0x14 ).Select( o => new ObjectOverlay( o.StringId( 0 ) ?? "", Reference( o.At( 4 ) ), o.U16( 0xA ), o.StringId( 0xC ) ?? "" ) ).ToList();
 		Inheritance = d.Block( 0x80, 0x30 ).Select( i => new InheritedGraph( i.Reference( 0 ), i.Block( 0x10, 2 ).Select( m => (int)m.I16( 0 ) ).ToList(), i.F32( 0x28 ), i.I32( 0x2C ) ) ).ToList();
 		LeftArmNodes = ReadArmMask( d, 0x98, Nodes.Count );

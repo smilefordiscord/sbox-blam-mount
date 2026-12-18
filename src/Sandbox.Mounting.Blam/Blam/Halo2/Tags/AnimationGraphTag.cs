@@ -20,6 +20,13 @@ public readonly record struct AnimationReference( int Graph, int Animation )
 	public bool IsInherited => Graph >= 0;
 }
 
+// A vehicle suspension entry: the animation a ray from Marker plays, between the full extension and full compression ground depths (Destroyed* while its region's wheel is destroyed).
+public sealed record VehicleSuspensionEntry( string Label, AnimationReference Animation, string Marker, float MassPointOffset, float FullExtensionGroundDepth,
+	float FullCompressionGroundDepth, string Region, float DestroyedMassPointOffset, float DestroyedFullExtensionGroundDepth, float DestroyedFullCompressionGroundDepth )
+{
+	public void Deconstruct( out string label, out AnimationReference animation ) => (label, animation) = (Label, Animation);
+}
+
 /// <summary>
 /// A node of an animation graph. Graph nodes find a render model's nodes by name.
 /// ModelFlags are its model flags (FlagNames from bit 0), which mark a graph's hands and left arm.
@@ -384,7 +391,7 @@ public sealed class AnimationGraphTag
 	public IReadOnlyList<AnimationEventReference> EffectReferences { get; }
 	public IReadOnlyList<AnimationLabel> Labels { get; }
 	public IReadOnlyList<ObjectOverlay> ObjectOverlays { get; }
-	public IReadOnlyList<(string Label, AnimationReference Animation)> VehicleSuspension { get; }
+	public IReadOnlyList<VehicleSuspensionEntry> VehicleSuspension { get; }
 	public IReadOnlyList<InheritedGraph> Inheritance { get; }
 
 	// The nodes of the left and right arms, as graph node indices.
@@ -480,7 +487,8 @@ public sealed class AnimationGraphTag
 		}
 		Labels = labels;
 
-		VehicleSuspension = data.Elements( a + 0x3C, 0x28 ).Select( s => (cache.GetString( data.U32( s ) ), Reference( s + 4 )) ).ToList();
+		VehicleSuspension = data.Elements( a + 0x3C, 0x28 ).Select( s => new VehicleSuspensionEntry( cache.GetString( data.U32( s ) ), Reference( s + 4 ), cache.GetString( data.U32( s + 0x8 ) ) ?? "",
+			data.F32( s + 0xC ), data.F32( s + 0x10 ), data.F32( s + 0x14 ), cache.GetString( data.U32( s + 0x18 ) ) ?? "", data.F32( s + 0x1C ), data.F32( s + 0x20 ), data.F32( s + 0x24 ) ) ).ToList();
 
 		ObjectOverlays = data.Elements( a + 0x44, 0x14 ).Select( o => new ObjectOverlay( cache.GetString( data.U32( o ) ), Reference( o + 4 ),
 			data.U16( o + 0xA ), cache.GetString( data.U32( o + 0xC ) ) ) ).ToList();
