@@ -458,12 +458,7 @@ public sealed partial class HavokVehicle
 				Halo3SoundPlayer.Play( effectTag, origin, firstPerson: own, source: source, follow: GameObject );
 				return;
 			}
-			var played = Halo3Weapon.Play( effectTag, origin, forward, firstPerson: false, localSound: own, source: source );
-			if ( played.IsValid() )
-			{
-				played.SetParent( GameObject, true );
-				played.Transform.ClearInterpolation();
-			}
+			CarryOnGun( Halo3Weapon.Play( effectTag, origin, forward, firstPerson: false, localSound: own, source: source ), barrel, barrelIndex, origin );
 			return;
 		}
 
@@ -487,6 +482,7 @@ public sealed partial class HavokVehicle
 			spawned = HaloEffects.SpawnEffect( effectTag, origin, forward, parent: GameObject, source: source, own: own );
 		if ( spawned is null && !string.IsNullOrEmpty( effectTag ) )
 			HaloEffects.PlaySounds( effectTag, origin, source: source, own: own );
+		CarryOnGun( spawned, barrel, barrelIndex, origin );
 	}
 
 	void PlayOverheatEffect( int slotIndex, Vector3 origin, Vector3 forward, Guid gunner )
@@ -502,12 +498,7 @@ public sealed partial class HavokVehicle
 
 		if ( IsHalo3 )
 		{
-			var played = Halo3Weapon.Play( weapon.Overheated, origin, forward, firstPerson: false, localSound: own, source: source );
-			if ( played.IsValid() )
-			{
-				played.SetParent( GameObject, true );
-				played.Transform.ClearInterpolation();
-			}
+			CarryOnGun( Halo3Weapon.Play( weapon.Overheated, origin, forward, firstPerson: false, localSound: own, source: source ), weapon.Barrel( 0 ), 0, origin );
 			return;
 		}
 
@@ -516,7 +507,46 @@ public sealed partial class HavokVehicle
 		spawned ??= HaloEffects.SpawnEffect( weapon.Overheated, origin, forward, parent: GameObject, source: source, own: own );
 		if ( spawned is null )
 			HaloEffects.PlaySounds( weapon.Overheated, origin, source: source, own: own );
+		CarryOnGun( spawned, weapon.Barrel( 0 ), 0, origin );
 	}
+
+	// Halo plays a gun's effect with each location on the gun marker it names (flash down the barrel, casings out the ejection port), riding the firing muzzle's bone as the gun aims.
+	void CarryOnGun( GameObject effect, BarrelTag barrel, int barrelIndex, Vector3 muzzle )
+	{
+		if ( !effect.IsValid() ) return;
+		var fired = CandidateMarkerNames( barrel, barrelIndex ).Select( name => NearestMarker( name, muzzle ) ).FirstOrDefault( m => m is not null );
+		effect.SetParent( fired is { } m && BoneObject( m.Node ) is { } bone ? bone : GameObject, true );
+		effect.Transform.ClearInterpolation();
+		foreach ( var location in effect.Children )
+		{
+			if ( !location.Tags.Has( "halo_effect_location" ) || NearestMarker( location.Name, muzzle ) is not { } at ) continue;
+			location.WorldPosition = at.World.Position;
+			location.WorldRotation = at.World.Rotation;
+			location.Transform.ClearInterpolation();
+		}
+	}
+
+	// The instance of a marker nearest a point, as a gun firing from several muzzles plays its effect at the one that fired.
+	(Transform World, int Node)? NearestMarker( string name, Vector3 near )
+	{
+		var def = Definition;
+		var count = def?.CountMarkers( name ) ?? 0;
+		(Transform World, int Node)? nearest = null;
+		var best = float.MaxValue;
+		for ( var i = 0; i < count; i++ )
+		{
+			var world = MarkerWorld( name, i );
+			var distance = world.Position.DistanceSquared( near );
+			if ( distance >= best ) continue;
+			best = distance;
+			nearest = (world, def.FindMarker( name, i )?.NodeIndex ?? -1);
+		}
+		return nearest;
+	}
+
+	GameObject BoneObject( int node ) =>
+		node >= 0 && _renderer.IsValid() && _renderer.Model is { } model && node < model.Bones.AllBones.Count
+		&& _renderer.GetBoneObject( node ) is { IsValid: true } bone ? bone : null;
 
 	Vector3 ResolveAimPoint( Vector3 look )
 	{

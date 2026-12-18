@@ -162,9 +162,22 @@ public sealed partial class HaloVehicle {
 		var played = HaloEffects.PlayObject( effect, origin, aim, source: (GameObject.Id, "gun"), own: own );
 
 		// Halo's firing effect rides on the gun, so its sounds move with the vehicle; left in place, a moving vehicle's next shot counted as farther than the last and lost its one weapon fire channel.
-		if ( played.IsValid() ) {
-			played.SetParent( GameObject, true );
-			played.Transform.ClearInterpolation();
+		if ( played.IsValid() ) CarryOnGun( played, TriggerMarker( def, index ) );
+	}
+
+	// Halo plays a gun's effect with each location on the gun marker it names (flash down the barrel, casings out the ejection port), riding the trigger marker's bone as the gun aims.
+	void CarryOnGun( GameObject effect, string trigger ) {
+		var def = Definition;
+		var node = def?.Marker( trigger )?.Node ?? -1;
+		effect.SetParent( node >= 0 && node < _bones.Length && _bones[node] is { } bone && bone.IsValid() ? bone : GameObject, true );
+		effect.Transform.ClearInterpolation();
+		if ( def is null ) return;
+		foreach ( var location in effect.Children ) {
+			if ( !location.Tags.Has( "halo_effect_location" ) || def.MarkerCount( location.Name ) == 0 ) continue;
+			var at = PosedMarker( location.Name );
+			location.WorldPosition = at.Position;
+			location.WorldRotation = at.Rotation;
+			location.Transform.ClearInterpolation();
 		}
 	}
 
