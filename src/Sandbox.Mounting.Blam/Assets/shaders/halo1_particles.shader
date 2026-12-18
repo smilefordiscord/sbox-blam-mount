@@ -17,7 +17,7 @@
 // flies off with its initial velocity under gravity and air friction, grows or shrinks, and
 // fades in and out over its life.
 //
-// Zsprites (F_ZSPRITE: a30's waterfall spray): as in halo1_sprite.shader, each pixel is tested
+// Zsprites (S_ZSPRITE, a30's waterfall spray; compiled out, see below): as in halo1_sprite.shader, each pixel is tested
 // against the depth buffer at the sprite's depth pulled toward the camera by its depth map (the
 // secondary bitmap at the sprite's coordinates) x the particle's radius x the zsprite radius
 // scale, so a cloud meets the water and ground with a soft, noisy edge instead of a straight cut.
@@ -32,16 +32,16 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+// 1 only: S_TRANSLUCENT_MATERIAL selects no code, so a 0 would cook duplicate variants.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 
 Feature( F_WEATHER, 0..1, "Particles" );
 
 // Halo's framebuffer blend function: alpha blend, multiply, double multiply, add, subtract,
 // component min, component max, alpha-multiply add.
 Feature( F_BLEND_MODE, 0..7( 0="Alpha Blend", 1="Multiply", 2="Double Multiply", 3="Add", 4="Subtract", 5="Component Min", 6="Component Max", 7="Alpha-Multiply Add" ), "Blending" );
-Feature( F_ZSPRITE, 0..1, "Blending" );
+// ParticleMaterial never sets F_ZSPRITE (halo1_sprite.shader draws the zsprites), so it isn't declared and its variants aren't cooked.
+#define S_ZSPRITE 0
 
 #define S_TRANSLUCENT 1
 #define BLEND_MODE_ALREADY_SET 1
@@ -471,7 +471,6 @@ bool WeatherFalls( float3 positionWs )
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 	StaticCombo( S_WEATHER, F_WEATHER, Sys( ALL ) );
 	StaticCombo( S_BLEND_MODE, F_BLEND_MODE, Sys( ALL ) );
-	StaticCombo( S_ZSPRITE, F_ZSPRITE, Sys( ALL ) );
 
 	#if S_WEATHER
 		if ( !WeatherFalls( i.vPositionWs ) )

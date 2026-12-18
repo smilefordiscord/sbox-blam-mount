@@ -20,17 +20,6 @@ Mode( Forward );
 Mode( Depth, S_MODE_DEPTH );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-#include "sbox/common_features.slangh"
-
-// Decorators (and anything else seen from both sides): no back face culling.
-Feature( F_TWO_SIDED, 0..1, "Rendering" );
-
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
-Feature( F_ALPHA_TEST, 0..1, "Rendering" );
-
-// halo3_shader_transparent.shader only: the blend's pipeline state (Halo3Materials.SetBlendMode puts every blend in 4 or 2; the others remain for materials that set them directly).
-Feature( F_BLEND_MODE, 0..5( 0="Additive", 1="Alpha Blend", 2="Multiply", 3="Double Multiply", 4="Premultiplied Alpha", 5="Inverse Alpha Blend" ), "Blending" );
-
 // halo3_water.shader (HALO3_WATER): Halo 3's water (rmw), transparent, reading a copy of the frame for its refraction.
 #ifndef HALO3_WATER
 #define HALO3_WATER 0
@@ -46,6 +35,24 @@ Feature( F_BLEND_MODE, 0..5( 0="Additive", 1="Alpha Blend", 2="Multiply", 3="Dou
 #endif
 #ifndef HALO3_TERRAIN
 #define HALO3_TERRAIN 0
+#endif
+
+// Each variant declares only the feature values Halo3Materials sets on its materials, as every declared combination is cooked.
+#if !HALO3_TRANSPARENT && !HALO3_TERRAIN
+// Decorators (and anything else seen from both sides): no back face culling.
+Feature( F_TWO_SIDED, 0..1, "Rendering" );
+#endif
+#if !HALO3_TERRAIN && !HALO3_WATER
+Feature( F_ALPHA_TEST, 0..1, "Rendering" );
+#endif
+#if HALO3_TRANSPARENT
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
+#endif
+#if HALO3_WATER
+Feature( F_BLEND_MODE, 4..4( 4="Premultiplied Alpha" ), "Blending" );
+#elif HALO3_TRANSPARENT
+// The blend's pipeline state: Halo3Materials.SetBlendMode puts every blend in 4 or 2, and decals whose composite isn't premultiplied use 1.
+Feature( F_BLEND_MODE, 1..4( 1="Alpha Blend", 2="Multiply", 3="Double Multiply", 4="Premultiplied Alpha" ), "Blending" );
 #endif
 
 #if HALO3_TRANSPARENT
@@ -342,6 +349,8 @@ float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
 
 #if HALO3_WATER
 	RenderState( CullMode, NONE );
+#elif HALO3_TRANSPARENT || HALO3_TERRAIN
+	RenderState( CullMode, DEFAULT );
 #else
 	RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
 #endif
@@ -2579,9 +2588,9 @@ float4 H3SharedBlend( float4 c )
 
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
+	#if !HALO3_TRANSPARENT && !HALO3_TERRAIN
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
 	// Transparents clip by their parameters instead (H3AlphaClip), as a clip without depth writes changes no pipeline state; F_ALPHA_TEST still tells Borealis they clip.
-	#if !HALO3_TRANSPARENT
 	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
 	#endif
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );

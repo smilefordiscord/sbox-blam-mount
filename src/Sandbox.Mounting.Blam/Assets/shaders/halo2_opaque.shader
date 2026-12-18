@@ -37,9 +37,6 @@ Mode( Forward );
 Mode( Depth );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-#include "sbox/common_features.slangh"
-
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
 // halo2_opaque_camo.shader (tools/write-shader-variants.ps1) defines this: a camouflaged object's model, drawn with the
@@ -48,6 +45,8 @@ Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 #define HALO2_OPAQUE_CAMO 0
 #endif
 #if HALO2_OPAQUE_CAMO
+// Only the camouflaged variant is translucent (OpaqueMaterial.Create), so only it declares F_TRANSLUCENT.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 #define S_TRANSLUCENT 1
 #define BLEND_MODE_ALREADY_SET 1
 #define DEPTH_STATE_ALREADY_SET 1

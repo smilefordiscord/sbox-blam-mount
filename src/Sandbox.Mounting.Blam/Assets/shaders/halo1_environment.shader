@@ -14,8 +14,6 @@ Mode( Forward );
 Mode( Depth );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
 // Alpha test is a pixel combo (F_ALPHA_TEST): only cut-outs clip or turn on alpha to coverage, so every other material keeps early depth.

@@ -13,8 +13,6 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
 #include "sbox/shared.slangh"
 
 #define CUSTOM_MATERIAL_INPUTS

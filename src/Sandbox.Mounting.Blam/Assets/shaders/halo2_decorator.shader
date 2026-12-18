@@ -20,8 +20,6 @@
 Mode( Forward );
 Mode( Depth );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
 #define S_ALPHA_TEST 1

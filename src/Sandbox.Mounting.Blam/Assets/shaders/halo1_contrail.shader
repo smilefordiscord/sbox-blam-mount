@@ -18,9 +18,8 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+// 1 only: S_TRANSLUCENT_MATERIAL selects no code, so a 0 would cook duplicate variants.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 
 // Halo's framebuffer blend function: alpha blend, multiply, double multiply, add, subtract,
 // component min, component max, alpha-multiply add.

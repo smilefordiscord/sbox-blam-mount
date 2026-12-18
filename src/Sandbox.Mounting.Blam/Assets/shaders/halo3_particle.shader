@@ -10,9 +10,8 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+// 1 only: S_TRANSLUCENT_MATERIAL selects no code, so a 0 would cook duplicate variants.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 
 // The render method's blend mode, in shaders\particle's option order.
 Feature( F_BLEND_MODE, 0..10( 0="Opaque", 1="Additive", 2="Multiply", 3="Alpha Blend", 4="Double Multiply", 5="Maximum", 6="Multiply Add", 7="Add Src Times Dst Alpha", 8="Add Src Times Src Alpha", 9="Inverse Alpha Blend", 10="Premultiplied Alpha" ), "Blending" );
