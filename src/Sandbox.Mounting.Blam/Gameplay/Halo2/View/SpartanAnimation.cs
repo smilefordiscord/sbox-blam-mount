@@ -991,6 +991,15 @@ public sealed class SpartanAnimation {
 		return clip is { FrameCount: > 0 } ? clip.FrameCount / HaloUnits.TicksPerSecond : 0f;
 	}
 
+	// Node 0 where the seat's exit animation leaves it, relative to the seat, and node 0's rest height; null without an exit animation.
+	public (Vector3 Root, float Height)? SeatExit( string seatLabel ) {
+		if ( _boneNames is not { Length: > 0 } || FindSeatAnimation( seatLabel, "exit", false ) is not { } anim
+			|| _graph.Clip( anim ) is not { FrameCount: > 0, Overlay: false, Replacement: false } clip ) return null;
+		var rest = _bind[0].Position;
+		var end = clip.Tracks( _boneNames )[0] is { } track ? track.Position[clip.FrameCount - 1] : rest;
+		return (end, rest.z);
+	}
+
 	// Steps a seated rider through the seat's enter clip, then loops idle with its aim overlay.
 	public void TickSeat( string seatLabel, float yawDegrees, float pitchDegrees, bool entering, float enterSeconds ) {
 		if ( string.IsNullOrEmpty( seatLabel ) ) return;

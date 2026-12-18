@@ -90,7 +90,6 @@ public sealed class HaloSeat : BaseChair {
 	protected override void OnUpdate() {
 		var occupant = GetOccupant();
 		if ( occupant is { IsProxy: false } local ) {
-			PlaceExits( local );
 			_savedEyeAngles = local.EyeAngles.WithRoll( 0 );
 			_hasSavedEyeAngles = true;
 		}
@@ -101,6 +100,7 @@ public sealed class HaloSeat : BaseChair {
 				_rider.EyeAngles = _savedEyeAngles;
 				_rider.WorldRotation = Rotation.FromYaw( _savedEyeAngles.yaw );
 			}
+			if ( occupant != _rider && _rider.IsValid() && !_rider.IsProxy ) SeatExits.LeaveAtRest( _rider );
 			_hasSavedEyeAngles = false;
 			Release();
 			_rider = null;
@@ -111,62 +111,19 @@ public sealed class HaloSeat : BaseChair {
 
 	// getting out
 
-	// The player's box, for finding room to stand.
-	static readonly BBox PlayerBox = new( new Vector3( -16, -16, 0 ), new Vector3( 16, 16, 72 ) );
+	SeatExits _exits;
 
-	// How far past the hull a rider gets out.
-	const float ExitClearance = 20;
+	public override bool CanLeave( PlayerController player ) {
+		PlaceExits( player );
+		return base.CanLeave( player );
+	}
 
-	readonly List<GameObject> _exits = new();
-
-	// Sandbox puts a leaving rider on the exit point they face most, and only on the rider's own machine. So while the local player rides
-	// here, the exits are kept just outside the hull's collision on the seat's side, behind, on the other side and in front, each on the ground
-	// with room to stand; on top of the vehicle (in world space, so an overturned vehicle still exits above it) when none has room.
+	// Halo's spot from the seat's exit animation, else just outside the hull's collision.
 	internal void PlaceExits( PlayerController rider ) {
 		var vehicle = Vehicle;
 		if ( !vehicle.IsValid() || vehicle.GetComponent<ModelCollider>()?.Model is not { } model ) return;
-		var bounds = model.PhysicsBounds;
-		var root = vehicle.WorldTransform.WithScale( 1 );
-		var seat = root.PointToLocal( WorldPosition );
-		var side = seat.y >= 0 ? 1 : -1;
-		var near = side > 0 ? bounds.Maxs.y + ExitClearance : bounds.Mins.y - ExitClearance;
-		var far = side > 0 ? bounds.Mins.y - ExitClearance : bounds.Maxs.y + ExitClearance;
-		var midZ = bounds.Center.z;
-		var spots = new[] {
-			new Vector3( seat.x, near, midZ ),
-			new Vector3( bounds.Mins.x - ExitClearance, seat.y, midZ ),
-			new Vector3( seat.x, far, midZ ),
-			new Vector3( bounds.Maxs.x + ExitClearance, seat.y, midZ ),
-		};
-
-		var clear = new List<GameObject>();
-		for ( var i = 0; i <= spots.Length; i++ ) {
-			if ( _exits.Count <= i ) {
-				var go = new GameObject( GameObject, true, $"exit {i}" );
-				go.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved;
-				_exits.Add( go );
-			}
-
-			// The last is above the vehicle in world space, over the seat.
-			if ( i == spots.Length ) {
-				var top = float.NegativeInfinity;
-				foreach ( var corner in bounds.Corners )
-					top = MathF.Max( top, root.PointToWorld( corner ).z );
-				_exits[i].WorldPosition = new Vector3( WorldPosition.x, WorldPosition.y, top + 2 );
-				if ( clear.Count == 0 ) clear.Add( _exits[i] );
-				break;
-			}
-
-			var at = root.PointToWorld( spots[i] );
-			var floor = Scene.Trace.Ray( at + Vector3.Up * 64, at + Vector3.Down * 128 )
-				.IgnoreGameObjectHierarchy( vehicle.GameObject ).IgnoreGameObjectHierarchy( rider.GameObject ).WithoutTags( "trigger", "player" ).Run();
-			var feet = floor.Hit ? floor.HitPosition + Vector3.Up * 2 : at;
-			_exits[i].WorldPosition = feet;
-
-			var room = Scene.Trace.Box( PlayerBox, feet + Vector3.Up, feet ).IgnoreGameObjectHierarchy( rider.GameObject ).WithoutTags( "trigger" ).Run();
-			if ( !room.Hit && !room.StartedSolid ) clear.Add( _exits[i] );
-		}
-		ExitPoints = clear.ToArray();
+		var halo = FindRiderPose() is { } pose && AnimationLabel( pose ) is { } label ? pose.SeatExit( label, (SeatPosition ?? GameObject).WorldTransform ) : null;
+		(_exits ??= new SeatExits( this )).Place( rider, vehicle.GameObject, vehicle.WorldTransform.WithScale( 1 ), model.PhysicsBounds, halo );
 	}
 
 	// Hands the body back to Sandbox's own animation.

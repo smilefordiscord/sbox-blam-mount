@@ -189,6 +189,13 @@ public sealed class HaloBodyPose {
 
 	public float Halo2EnterSeconds( string label ) => _halo2?.SeatEnterSeconds( label ) ?? 0f;
 
+	// Where Halo stands a rider who gets out of the seat at this transform: the pelvis where the exit animation leaves it, and the feet below it by its rest height (Halo lowers it in world z); null without an exit animation.
+	public (Vector3 Pelvis, Vector3 Feet)? SeatExit( string label, Transform seat ) {
+		if ( (_halo2 is not null ? _halo2.SeatExit( label ) : _animation?.SeatExit( label )) is not { } exit ) return null;
+		var pelvis = seat.WithScale( 1 ).PointToWorld( exit.Root );
+		return (pelvis, pelvis - Vector3.Up * exit.Height);
+	}
+
 	// Seconds of the seat's getting in animation, 0 without one.
 	public float EnterSeconds( string label ) {
 		var seat = UnitAnimationGraph.For( GraphPath )?.FindSeat( label );

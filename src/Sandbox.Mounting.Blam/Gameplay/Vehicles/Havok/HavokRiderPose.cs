@@ -63,6 +63,14 @@ public static class HavokRiderPose
 		return false;
 	}
 
+	// Where Halo stands this rider getting out of the seat at seatRoot; null without the seat's exit animation.
+	public static (Vector3 Pelvis, Vector3 Feet)? SeatExit( string gameIdent, string seatLabel, PlayerController controller, Transform seatRoot )
+	{
+		if ( string.IsNullOrEmpty( gameIdent ) || string.IsNullOrEmpty( seatLabel ) || !controller.IsValid() ) return null;
+		var pose = PoseFor( States.GetOrCreateValue( controller ), gameIdent );
+		return pose is not null && ResolveSeatLabel( pose, seatLabel ) is { } label ? pose.SeatExit( label, seatRoot ) : null;
+	}
+
 	public static void Release( PlayerController controller )
 	{
 		if ( controller is null || !States.TryGetValue( controller, out var state ) ) return;

@@ -231,6 +231,15 @@ public sealed class UnitAnimation {
 
 	public bool HasSeat( string label ) => _graph.FindSeat( label ) is not null;
 
+	// Node 0 where the seat's exit animation leaves it, relative to the seat, and node 0's rest height; null without an exit animation.
+	public (Vector3 Root, float Height)? SeatExit( string label ) {
+		var root = _bones.FindIndex( b => b.Parent < 0 );
+		if ( root < 0 || AnimationClip.Load( _graphPath, _graph.FindSeat( label )?.Exit ) is not { FrameCount: > 0, IsOverlay: false, IsReplacement: false } clip ) return null;
+		var rest = _bind[root].Position;
+		var end = clip.Tracks.TryGetValue( _bones[root].Bone.Name, out var track ) ? track.Position[clip.FrameCount - 1] : rest;
+		return (end, rest.z);
+	}
+
 	// Hands the bones back to the renderer's own animation, for seats the graph lacks.
 	public void Suspend() {
 		if ( _suspended ) return;
