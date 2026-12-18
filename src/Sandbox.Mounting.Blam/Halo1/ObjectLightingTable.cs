@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Blam.Halo1;
 
 namespace Sandbox.Mounting.Blam.Halo1;
@@ -43,7 +44,7 @@ static class ObjectLightingTable
 	// Each row's lighting and where it was worked out (Halo world units), by index, for MovingObjectLights.
 	static readonly List<(ObjectLight Light, System.Numerics.Vector3 Center)> _rows = new() { default };
 	static readonly Dictionary<string, (int First, int Count)> _maps = new( StringComparer.OrdinalIgnoreCase );
-	static readonly List<Material> _materials = new();
+	static readonly HashSet<Material> _materials = new();
 	static Texture _texture;
 
 	// Row 0 is never handed out, so a tint that arrives black never finds a row.
@@ -96,15 +97,16 @@ static class ObjectLightingTable
 				return 0;
 
 			var first = _count;
-			_count += entries.Count;
-			_data.AddRange( new float[RowsFor( _count ) * Width * 4 - _data.Count] );
-			_rows.AddRange( new (ObjectLight, System.Numerics.Vector3)[_count - _rows.Count] );
+			var next = first + entries.Count;
+			_data.AddRange( new float[RowsFor( next ) * Width * 4 - _data.Count] );
+			_rows.AddRange( new (ObjectLight, System.Numerics.Vector3)[next - _rows.Count] );
 
 			// Row 0's index check (the last texel's alpha) can never match.
 			if ( first == 1 )
 				_data[(TexelsPerObject - 1) * 4 + 3] = -1;
 			Write( first, entries );
 			_maps[map] = (first, entries.Count);
+			System.Threading.Volatile.Write( ref _count, next );
 			Rebuild();
 			_version++;
 			return first;
@@ -140,12 +142,15 @@ static class ObjectLightingTable
 	{
 		static int Byte( float c ) => (int)MathF.Round( Math.Clamp( c, 0, 1 ) * 255 );
 		var index = Byte( tint.r ) + Byte( tint.g ) * 256 + Byte( tint.b ) * 65536;
-		lock ( _lock )
+		if ( index >= 1 && index < System.Threading.Volatile.Read( ref _count ) )
 		{
-			if ( index >= 1 && index < _count && _texture is not null )
+			lock ( _lock )
 			{
-				(light, center) = _rows[index];
-				return true;
+				if ( index < _count && _texture is not null )
+				{
+					(light, center) = _rows[index];
+					return true;
+				}
 			}
 		}
 
@@ -238,10 +243,18 @@ static class ObjectLightingTable
 	{
 		lock ( _lock )
 		{
-			if ( !_materials.Contains( material ) )
-				_materials.Add( material );
+			_materials.Add( material );
 			Set( material );
 		}
+	}
+
+	/// <summary>
+	/// Forgets bound materials (mount shutdown).
+	/// </summary>
+	public static void Clear()
+	{
+		lock ( _lock )
+			_materials.Clear();
 	}
 
 	static ObjectLight Average( IReadOnlyList<Entry> entries, ObjectLight fallback )
@@ -308,7 +321,7 @@ static class ObjectLightingTable
 			.WithData( new ReadOnlySpan<float>( new float[Width * Rows * 4] ) )
 			.WithDynamicUsage()
 			.Finish();
-		_texture.Update( new ReadOnlySpan<float>( _data.ToArray() ), 0, 0, Width, RowsFor( _count ) );
+		_texture.Update( (ReadOnlySpan<float>)CollectionsMarshal.AsSpan( _data ), 0, 0, Width, RowsFor( _count ) );
 
 		foreach ( var material in _materials )
 			Set( material );

@@ -171,15 +171,27 @@ public static class VpkWriter
 		return output.ToArray();
 	}
 
+	static readonly uint[] CrcTable = BuildCrcTable();
+
+	static uint[] BuildCrcTable()
+	{
+		var table = new uint[256];
+		for ( var i = 0u; i < 256; i++ )
+		{
+			var c = i;
+			for ( var k = 0; k < 8; k++ )
+				c = (c & 1) != 0 ? (c >> 1) ^ 0xEDB88320u : c >> 1;
+			table[i] = c;
+		}
+		return table;
+	}
+
 	static uint Crc32( byte[] bytes )
 	{
+		var table = CrcTable;
 		var crc = 0xFFFFFFFFu;
-		foreach ( var b in bytes )
-		{
-			crc ^= b;
-			for ( var k = 0; k < 8; k++ )
-				crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-		}
+		for ( var i = 0; i < bytes.Length; i++ )
+			crc = (crc >> 8) ^ table[(crc ^ bytes[i]) & 0xFF];
 		return ~crc;
 	}
 

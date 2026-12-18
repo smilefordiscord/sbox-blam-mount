@@ -13,9 +13,13 @@ namespace HaloWeapons;
 // spawned as Sandbox props on any map.
 public sealed class HaloExplosiveBarrels : GameObjectSystem<HaloExplosiveBarrels> {
 	const float ScanIntervalSeconds = 0.1f;
+	const float IgnorePruneIntervalSeconds = 2.0f;
 
 	readonly Dictionary<GameObject, HaloExplosiveBarrel> _barrels = new();
+	readonly Dictionary<GameObject, Model> _ignored = new();
+	readonly List<GameObject> _pruneBuffer = new();
 	TimeUntil _nextScan;
+	TimeUntil _nextIgnorePrune;
 
 	public HaloExplosiveBarrels( Scene scene ) : base( scene ) {
 		Listen( Stage.StartUpdate, 0, Update, "Halo.ExplosiveBarrels" );
@@ -32,13 +36,24 @@ public sealed class HaloExplosiveBarrels : GameObjectSystem<HaloExplosiveBarrels
 	}
 
 	void Prune() {
-		if ( _barrels.Count == 0 ) return;
-		List<GameObject> gone = null;
-		foreach ( var (go, barrel) in _barrels ) {
-			if ( !go.IsValid() || !barrel.IsValid() ) (gone ??= new()).Add( go );
+		if ( _barrels.Count > 0 ) {
+			_pruneBuffer.Clear();
+			foreach ( var (go, barrel) in _barrels ) {
+				if ( !go.IsValid() || !barrel.IsValid() ) _pruneBuffer.Add( go );
+			}
+			for ( var i = 0; i < _pruneBuffer.Count; i++ ) _barrels.Remove( _pruneBuffer[i] );
+			_pruneBuffer.Clear();
 		}
-		if ( gone is null ) return;
-		foreach ( var go in gone ) _barrels.Remove( go );
+
+		if ( _ignored.Count > 0 && _nextIgnorePrune <= 0 ) {
+			_nextIgnorePrune = IgnorePruneIntervalSeconds;
+			_pruneBuffer.Clear();
+			foreach ( var go in _ignored.Keys ) {
+				if ( !go.IsValid() ) _pruneBuffer.Add( go );
+			}
+			for ( var i = 0; i < _pruneBuffer.Count; i++ ) _ignored.Remove( _pruneBuffer[i] );
+			_pruneBuffer.Clear();
+		}
 	}
 
 	void Scan() {
@@ -56,12 +71,20 @@ public sealed class HaloExplosiveBarrels : GameObjectSystem<HaloExplosiveBarrels
 	HaloExplosiveBarrel TryAttach( GameObject go, Model model ) {
 		if ( !go.IsValid() ) return null;
 		if ( _barrels.TryGetValue( go, out var existing ) && existing.IsValid() ) return existing;
-		if ( go.Tags.Has( "debris", false ) || go.Tags.Has( "sky", false ) || go.Tags.Has( "halo3_sky_object", false ) ) return null;
-		if ( model is null || string.IsNullOrEmpty( model.Name ) ) return null;
+		if ( model is null ) return null;
+		if ( _ignored.TryGetValue( go, out var ignoredModel ) && ReferenceEquals( ignoredModel, model ) ) return null;
+		if ( go.Tags.Has( "debris", false ) || go.Tags.Has( "sky", false ) || go.Tags.Has( "halo3_sky_object", false ) || string.IsNullOrEmpty( model.Name ) ) {
+			_ignored[go] = model;
+			return null;
+		}
 
 		var def = ExplosiveBarrelCatalog.FindByModel( model.Name );
-		if ( def is null ) return null;
+		if ( def is null ) {
+			_ignored[go] = model;
+			return null;
+		}
 
+		_ignored.Remove( go );
 		var barrel = go.Components.Get<HaloExplosiveBarrel>() ?? go.AddComponent<HaloExplosiveBarrel>();
 		barrel.Initialize( def );
 		_barrels[go] = barrel;

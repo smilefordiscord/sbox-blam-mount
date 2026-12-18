@@ -5,8 +5,10 @@ namespace Blam.Halo1.Tags;
 // Inside the namespace so these win over s&box's global Vector2/Vector3 when this compiles into the mount.
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 /// <summary>
 /// Readers for the parts of object and sky tags the mount uses.
@@ -84,25 +86,91 @@ public static class ObjectTags
 		}
 	}
 
+	// A cache can have several models preparing concurrently. Publish only a completed index,
+	// and let it go with the cache, including all of its tag references.
+	static readonly ConditionalWeakTable<CacheFile, Lazy<ModelIndex>> Indices = new();
+
+	static ModelIndex Index( CacheFile cache ) =>
+		Indices.GetValue( cache, static c => new Lazy<ModelIndex>( () => new ModelIndex( c ) ) ).Value;
+
+	sealed class ModelUsers
+	{
+		public readonly List<TagEntry> Objects = new();
+		public List<TagEntry> Graphs = new();
+		public bool SelfOccludes;
+		public TagEntry Collision;
+	}
+
+	sealed class ModelIndex
+	{
+		public readonly Dictionary<uint, ModelUsers> Models = new();
+		public readonly List<TagEntry> UnusedGraphs = new();
+
+		public ModelIndex( CacheFile cache )
+		{
+			var used = new HashSet<uint>();
+			foreach ( var tag in cache.Tags )
+			{
+				if ( tag.Class == TagClasses.ModelAnimations )
+					UnusedGraphs.Add( tag );
+				if ( !tag.Is( TagClasses.Object ) )
+					continue;
+
+				// A graph is used even when the referring object has no model.
+				var graph = GetObjectAnimations( cache, tag );
+				if ( graph?.Class == TagClasses.ModelAnimations )
+					used.Add( graph.Id );
+				else
+					graph = null;
+
+				if ( GetObjectModel( cache, tag ) is not { } model )
+					continue;
+				if ( !Models.TryGetValue( model.Id, out var users ) )
+					Models.Add( model.Id, users = new ModelUsers() );
+
+				users.Objects.Add( tag );
+				users.SelfOccludes |= TransparencySelfOccludes( cache, tag );
+				if ( graph is not null && !users.Graphs.Contains( graph ) )
+					users.Graphs.Add( graph );
+			}
+
+			UnusedGraphs.RemoveAll( g => used.Contains( g.Id ) );
+			foreach ( var users in Models.Values )
+			{
+				users.Collision = ChooseCollision( cache, users.Objects );
+				if ( users.Graphs.Count > 1 )
+				{
+					// Stable, so equal sizes retain the first referring object's tag order.
+					users.Graphs = users.Graphs.OrderByDescending( g => ModelAnimationsTag.CountAnimations( cache, g ) ).ToList();
+				}
+			}
+		}
+	}
+
+	internal static IReadOnlyList<TagEntry> AnimationGraphs( CacheFile cache, TagEntry modelTag ) =>
+		Index( cache ).Models.TryGetValue( modelTag.Id, out var users ) ? users.Graphs : [];
+
+	internal static IReadOnlyList<TagEntry> UnusedAnimationGraphs( CacheFile cache ) => Index( cache ).UnusedGraphs;
+
 	/// <summary>
 	/// Whether any object using the model has <see cref="TransparencySelfOccludes"/>.
 	/// </summary>
 	public static bool ModelSelfOccludes( CacheFile cache, TagEntry modelTag ) =>
-		cache.Tags.Any( t => t.Is( TagClasses.Object ) && GetObjectModel( cache, t )?.Id == modelTag.Id && TransparencySelfOccludes( cache, t ) );
+		Index( cache ).Models.TryGetValue( modelTag.Id, out var users ) && users.SelfOccludes;
 
 	/// <summary>
 	/// The collision model to give a model: the one the most objects using the model have (ties
 	/// go to the first in tag order), or null if none of them has one. Objects sharing a model
 	/// nearly always share its collision too (<c>BlamInspect &lt;map&gt; collision</c>).
 	/// </summary>
-	public static TagEntry FindCollisionModel( CacheFile cache, TagEntry modelTag )
+	public static TagEntry FindCollisionModel( CacheFile cache, TagEntry modelTag ) =>
+		Index( cache ).Models.GetValueOrDefault( modelTag.Id )?.Collision;
+
+	static TagEntry ChooseCollision( CacheFile cache, List<TagEntry> objects )
 	{
 		var counts = new Dictionary<uint, (TagEntry Tag, int Count, int Order)>();
-		foreach ( var tag in cache.Tags )
+		foreach ( var tag in objects )
 		{
-			if ( !tag.Is( TagClasses.Object ) || GetObjectModel( cache, tag )?.Id != modelTag.Id )
-				continue;
-
 			if ( GetObjectCollisionModel( cache, tag ) is not { } collision || collision.Class != CollisionModelTag.Class )
 				continue;
 

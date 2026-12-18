@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Blam.Halo2;
 
 namespace Sandbox.Mounting.Blam.Halo2;
@@ -41,7 +42,7 @@ static class ObjectLightingTable
 	static readonly object _lock = new();
 	static readonly List<float> _data = new();
 	static readonly Dictionary<string, (int First, int Count)> _maps = new( StringComparer.OrdinalIgnoreCase );
-	static readonly List<Material> _materials = new();
+	static readonly HashSet<Material> _materials = new();
 	static Texture _texture;
 
 	// Row 0 is never handed out, so a tint that arrives black never finds a row.
@@ -68,8 +69,8 @@ static class ObjectLightingTable
 				return 0;
 
 			var first = _count;
-			_count += lights.Count;
-			_data.AddRange( new float[RowsFor( _count ) * Width * 4 - _data.Count] );
+			var next = first + lights.Count;
+			_data.AddRange( new float[RowsFor( next ) * Width * 4 - _data.Count] );
 
 			// Row 0's index check (the index texel's alpha) can never match.
 			if ( first == 1 )
@@ -77,6 +78,7 @@ static class ObjectLightingTable
 
 			Write( first, lights, prt, changeColors );
 			_maps[map] = (first, lights.Count);
+			System.Threading.Volatile.Write( ref _count, next );
 			Rebuild();
 			return first;
 		}
@@ -98,10 +100,18 @@ static class ObjectLightingTable
 	{
 		lock ( _lock )
 		{
-			if ( !_materials.Contains( material ) )
-				_materials.Add( material );
+			_materials.Add( material );
 			Set( material );
 		}
+	}
+
+	/// <summary>
+	/// Forgets bound materials (mount shutdown).
+	/// </summary>
+	public static void Clear()
+	{
+		lock ( _lock )
+			_materials.Clear();
 	}
 
 	static int RowsFor( int count ) => Math.Max( 1, (count + ObjectsPerRow - 1) / ObjectsPerRow );
@@ -176,8 +186,7 @@ static class ObjectLightingTable
 	public static bool IsRow( Color tint )
 	{
 		var index = IndexOf( tint );
-		lock ( _lock )
-			return index >= 1 && index < _count;
+		return index >= 1 && index < System.Threading.Volatile.Read( ref _count );
 	}
 
 	/// <summary>
@@ -194,10 +203,7 @@ static class ObjectLightingTable
 
 			var offset = ((index / ObjectsPerRow) * Width + (index % ObjectsPerRow) * TexelsPerObject) * 4;
 			WritePrt( offset, light.ToLocal( forward, left, up ) );
-			var texels = new float[7 * 4];
-			for ( var i = 0; i < texels.Length; i++ )
-				texels[i] = _data[offset + 5 * 4 + i];
-			_texture.Update( new ReadOnlySpan<float>( texels ), (index % ObjectsPerRow) * TexelsPerObject + 5, index / ObjectsPerRow, 7, 1 );
+			_texture.Update( (ReadOnlySpan<float>)CollectionsMarshal.AsSpan( _data ).Slice( offset + 5 * 4, 7 * 4 ), (index % ObjectsPerRow) * TexelsPerObject + 5, index / ObjectsPerRow, 7, 1 );
 		}
 	}
 
@@ -207,7 +213,7 @@ static class ObjectLightingTable
 			.WithData( new ReadOnlySpan<float>( new float[Width * Rows * 4] ) )
 			.WithDynamicUsage()
 			.Finish();
-		_texture.Update( new ReadOnlySpan<float>( _data.ToArray() ), 0, 0, Width, RowsFor( _count ) );
+		_texture.Update( (ReadOnlySpan<float>)CollectionsMarshal.AsSpan( _data ), 0, 0, Width, RowsFor( _count ) );
 
 		foreach ( var material in _materials )
 			Set( material );

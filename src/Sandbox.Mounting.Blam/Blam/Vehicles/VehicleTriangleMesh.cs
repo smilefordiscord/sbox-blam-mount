@@ -11,6 +11,7 @@ public sealed class VehicleTriangleMesh
 	readonly Vector3[] vertices;
 	readonly int[] indices;
 	readonly Vector3[] normals;
+	readonly (float Min, float Max)[] triZ;
 	readonly float cell;
 	readonly float minX, minY;
 	readonly int columns, rows;
@@ -25,6 +26,7 @@ public sealed class VehicleTriangleMesh
 		this.indices = indices;
 		var count = indices.Length / 3;
 		normals = new Vector3[count];
+		triZ = new (float Min, float Max)[count];
 		stamp = new int[count];
 		var lo = new Vector3( float.MaxValue );
 		var hi = new Vector3( float.MinValue );
@@ -51,6 +53,7 @@ public sealed class VehicleTriangleMesh
 			normals[t] = n.LengthSquared() > 1e-20f ? Vector3.Normalize( n ) : Vector3.Zero;
 			var tlo = Vector3.Min( a, Vector3.Min( b, c ) );
 			var thi = Vector3.Max( a, Vector3.Max( b, c ) );
+			triZ[t] = (tlo.Z, thi.Z);
 			spans[t] = (Column( tlo.X ), Row( tlo.Y ), Column( thi.X ), Row( thi.Y ));
 			for ( var y = spans[t].Y0; y <= spans[t].Y1; y++ )
 				for ( var x = spans[t].X0; x <= spans[t].X1; x++ )
@@ -76,22 +79,35 @@ public sealed class VehicleTriangleMesh
 	// One triangle's closest point to a sphere centre: Distance from the centre, Normal from the surface toward the centre.
 	public readonly record struct Hit( int Triangle, Vector3 Point, Vector3 Normal, float Distance );
 
-	// Havok's friction-point collector: of every triangle within radius, the closest whose normal z is above minimumNormalZ.
-	public bool Closest( Vector3 center, float radius, float minimumNormalZ, out Hit hit )
+	int NextStamp()
 	{
-		var best = new Hit( -1, default, default, float.MaxValue );
-		Query( center, radius, found =>
+		if ( query == int.MaxValue )
 		{
-			if ( found.Normal.Z > minimumNormalZ && found.Distance < best.Distance ) best = found;
-		} );
-		hit = best;
-		return best.Triangle >= 0;
+			Array.Clear( stamp );
+			query = 1;
+		}
+		else
+		{
+			query++;
+		}
+		return query;
 	}
 
-	// Calls found for every triangle whose closest point lies within radius of center.
-	public void Query( Vector3 center, float radius, Action<Hit> found )
+	// Havok's friction-point collector: of every triangle within radius, the closest whose normal z is above minimumNormalZ.
+	public bool Closest( Vector3 center, float radius, float minimumNormalZ, out Hit hit ) =>
+		Closest( center, radius, Vector3.UnitZ, minimumNormalZ, requireNormalZ: true, out hit );
+
+	// Zero-allocation closest-point query in local space, testing normal against localUp when requireNormalZ is set.
+	public bool Closest( Vector3 center, float radius, Vector3 localUp, float minimumNormalZ, bool requireNormalZ, out Hit best )
 	{
-		query++;
+		best = new Hit( -1, default, default, float.MaxValue );
+		if ( radius < 0f || normals.Length == 0 ) return false;
+		var q = NextStamp();
+		var radiusSq = radius * radius;
+		var bestDistSq = float.MaxValue;
+		var hasBest = false;
+		var zMin = center.Z - radius;
+		var zMax = center.Z + radius;
 		var x0 = Column( center.X - radius );
 		var x1 = Column( center.X + radius );
 		var y0 = Row( center.Y - radius );
@@ -103,17 +119,65 @@ public sealed class VehicleTriangleMesh
 				for ( var i = cellStart[key]; i < cellStart[key + 1]; i++ )
 				{
 					var t = cellTriangles[i];
-					if ( stamp[t] == query ) continue;
-					stamp[t] = query;
-					if ( normals[t] == Vector3.Zero ) continue;
+					if ( stamp[t] == q ) continue;
+					stamp[t] = q;
+					var n = normals[t];
+					if ( n == Vector3.Zero ) continue;
+					var z = triZ[t];
+					if ( z.Max < zMin || z.Min > zMax ) continue;
 					var (a, b, c) = Triangle( t );
 					var point = ClosestPoint( center, a, b, c, out var inside );
 					var offset = center - point;
-					var distance = offset.Length();
-					if ( distance > radius ) continue;
+					var distSq = offset.LengthSquared();
+					if ( distSq > radiusSq || (hasBest && distSq >= bestDistSq) ) continue;
+					var distance = MathF.Sqrt( distSq );
 					// Inside the face the normal is the face's, the side the centre is on; off it, the way from the edge or corner to the centre.
 					var normal = inside || distance < 1e-6f
-						? (Vector3.Dot( offset, normals[t] ) >= 0f ? normals[t] : -normals[t])
+						? (Vector3.Dot( offset, n ) >= 0f ? n : -n)
+						: offset / distance;
+					if ( requireNormalZ && Vector3.Dot( normal, localUp ) <= minimumNormalZ ) continue;
+					best = new Hit( t, point, normal, distance );
+					bestDistSq = distSq;
+					hasBest = true;
+				}
+			}
+		return hasBest;
+	}
+
+	// Calls found for every triangle whose closest point lies within radius of center.
+	public void Query( Vector3 center, float radius, Action<Hit> found )
+	{
+		if ( radius < 0f || normals.Length == 0 ) return;
+		var q = NextStamp();
+		var radiusSq = radius * radius;
+		var zMin = center.Z - radius;
+		var zMax = center.Z + radius;
+		var x0 = Column( center.X - radius );
+		var x1 = Column( center.X + radius );
+		var y0 = Row( center.Y - radius );
+		var y1 = Row( center.Y + radius );
+		for ( var y = y0; y <= y1; y++ )
+			for ( var x = x0; x <= x1; x++ )
+			{
+				var key = y * columns + x;
+				for ( var i = cellStart[key]; i < cellStart[key + 1]; i++ )
+				{
+					var t = cellTriangles[i];
+					if ( stamp[t] == q ) continue;
+					stamp[t] = q;
+					var n = normals[t];
+					if ( n == Vector3.Zero ) continue;
+					var z = triZ[t];
+					if ( z.Max < zMin || z.Min > zMax ) continue;
+					var (a, b, c) = Triangle( t );
+					var point = ClosestPoint( center, a, b, c, out var inside );
+					var offset = center - point;
+					var distSq = offset.LengthSquared();
+					if ( distSq > radiusSq ) continue;
+					var distance = MathF.Sqrt( distSq );
+					// Inside the face the normal is the face's, the side the centre is on; off it, the way from the edge or corner to the centre.
+					var normal = inside || distance < 1e-6f
+						? (Vector3.Dot( offset, n ) >= 0f ? n : -n)
 						: offset / distance;
 					found( new Hit( t, point, normal, distance ) );
 				}
@@ -126,10 +190,12 @@ public sealed class VehicleTriangleMesh
 		hit = default;
 		var direction = end - start;
 		var length = direction.Length();
-		if ( length < 1e-9f ) return false;
-		query++;
+		if ( length < 1e-9f || normals.Length == 0 ) return false;
+		var q = NextStamp();
 		var best = float.MaxValue;
 		var found = false;
+		var zMin = MathF.Min( start.Z, end.Z ) - 1e-6f;
+		var zMax = MathF.Max( start.Z, end.Z ) + 1e-6f;
 		// Walks the cells under the segment's xy bounds; segments here are short (wheel and pad rays).
 		var x0 = Column( MathF.Min( start.X, end.X ) );
 		var x1 = Column( MathF.Max( start.X, end.X ) );
@@ -142,13 +208,16 @@ public sealed class VehicleTriangleMesh
 				for ( var i = cellStart[key]; i < cellStart[key + 1]; i++ )
 				{
 					var t = cellTriangles[i];
-					if ( stamp[t] == query ) continue;
-					stamp[t] = query;
-					if ( normals[t] == Vector3.Zero ) continue;
+					if ( stamp[t] == q ) continue;
+					stamp[t] = q;
+					var n = normals[t];
+					if ( n == Vector3.Zero ) continue;
+					var z = triZ[t];
+					if ( z.Max < zMin || z.Min > zMax ) continue;
 					var (a, b, c) = Triangle( t );
 					if ( !Intersect( start, direction, a, b, c, out var f ) || f >= best ) continue;
 					best = f;
-					var normal = Vector3.Dot( direction, normals[t] ) <= 0f ? normals[t] : -normals[t];
+					var normal = Vector3.Dot( direction, n ) <= 0f ? n : -n;
 					hit = new Hit( t, start + direction * f, normal, f * length );
 					found = true;
 				}

@@ -148,6 +148,7 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 	}
 
 	List<Mirror> _mirrors = new();
+	PlanarFogFrame _planarFog;
 	int _framesUntilRefresh;
 
 	protected override void OnEnabled()
@@ -210,6 +211,7 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 			gone.Texture.Dispose();
 
 		_mirrors = mirrors;
+		_planarFog = Scene.GetAllComponents<PlanarFogFrame>().FirstOrDefault();
 		_framesUntilRefresh = 120;
 	}
 
@@ -234,6 +236,19 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 	/// </summary>
 	bool Render( Mirror mirror, CameraComponent camera )
 	{
+		var anyVisible = false;
+		for ( var i = 0; i < mirror.Glass.Count; i++ )
+		{
+			var glass = mirror.Glass[i];
+			if ( glass.IsValid() && glass.Active && !RenderCulling.IsCulled( glass ) )
+			{
+				anyVisible = true;
+				break;
+			}
+		}
+		if ( !anyVisible )
+			return false;
+
 		var position = camera.WorldPosition;
 
 		// The face toward the camera; edge on, neither.
@@ -275,12 +290,21 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 		var clip = new Plane( plane.Position + normal * ClipOffset, normal );
 
 		// The camera's post-process command lists (motion blur) run in RenderToTexture whatever ViewSetup says; only EnablePostProcessing keeps them out.
+		// Suppress weather, detail objects and fog screen grabs in the mirror while keeping planar fog/water if active on the camera.
+		HaloStageDraws[] instead = null;
+		if ( _planarFog.IsValid() )
+		{
+			var planarFog = HaloStageDraws.For( Scene, "halo1 planar fog", Stage.AfterSkybox );
+			if ( planarFog.Camera == camera )
+				instead = [planarFog];
+		}
+
 		var post = camera.EnablePostProcessing;
 		camera.EnablePostProcessing = false;
-		bool rendered;
+		var rendered = false;
 		try
 		{
-			rendered = camera.RenderToTexture( mirror.Texture, new ViewSetup
+			var setup = new ViewSetup
 			{
 				Transform = transform,
 				ProjectionMatrix = Matrix.CreateObliqueProjection( transform, clip, camera.ProjectionMatrix ),
@@ -289,7 +313,8 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 				EnablePostprocessing = false,
 				EnableUI = false,
 				EnableDebugOverlays = false,
-			} );
+			};
+			HaloStageDraws.Without( camera, () => rendered = camera.RenderToTexture( mirror.Texture, setup ), instead );
 		}
 		finally
 		{

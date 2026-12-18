@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Blam.Halo2.Tags;
@@ -116,7 +117,14 @@ public sealed class ObjectLightingSampler
 	/// </summary>
 	public delegate (int Width, int Height, byte[] Bgra)? PageReader( TagEntry bitmapTag, int page );
 
+	/// <summary>
+	/// One collision surface hit along a vertical column: its height and the lightmap sample on it (null if the
+	/// surface has no matching lit render triangle, which still blocks rays from reaching lower surfaces).
+	/// </summary>
+	public readonly record struct ColumnHit( float Floor, ObjectLightSample? Sample );
+
 	const float CellSize = 2;
+	const int LargeCells = 256;
 
 	readonly List<Vector3> _positions = new();
 	readonly List<Vector2> _lightmapUvs = new();
@@ -128,11 +136,13 @@ public sealed class ObjectLightingSampler
 	readonly Dictionary<(StructureBspTag Bsp, int Instance, TagEntry Shader), List<int>> _rendered = new();
 	readonly List<(Vector3 A, Vector3 B, Vector3 C, Vector3 Normal, StructureBspTag Bsp, int Instance, TagEntry Shader)> _collision = new();
 	readonly Dictionary<(int X, int Y), List<int>> _grid = new();
+	readonly List<int> _largeCollision = new();
 
 	// Render triangles in the same grid, with the shader list each belongs to, so a ray straight down tests only those under it.
 	readonly Dictionary<(int X, int Y), List<int>> _renderedGrid = new();
+	readonly List<int> _largeRendered = new();
 	readonly List<List<int>> _triangleGroups = new();
-	readonly Dictionary<(TagEntry, int), (int Width, int Height, byte[] Bgra)?> _pages = new();
+	readonly ConcurrentDictionary<(TagEntry, int), Lazy<(int Width, int Height, byte[] Bgra)?>> _pages = new();
 	readonly PageReader _readPage;
 
 	public int TriangleCount => _triangles.Count;
@@ -198,13 +208,22 @@ public sealed class ObjectLightingSampler
 				_collision.Add( (a, b, c, normal, bsp, instance?.Index ?? -1, shader) );
 				var min = Vector3.Min( a, Vector3.Min( b, c ) );
 				var max = Vector3.Max( a, Vector3.Max( b, c ) );
-				for ( var x = Cell( min.X ); x <= Cell( max.X ); x++ )
+				int x0 = Cell( min.X ), x1 = Cell( max.X );
+				int y0 = Cell( min.Y ), y1 = Cell( max.Y );
+				if ( (long)(x1 - x0 + 1) * (y1 - y0 + 1) > LargeCells )
 				{
-					for ( var y = Cell( min.Y ); y <= Cell( max.Y ); y++ )
+					_largeCollision.Add( index );
+				}
+				else
+				{
+					for ( var x = x0; x <= x1; x++ )
 					{
-						if ( !_grid.TryGetValue( (x, y), out var list ) )
-							_grid[(x, y)] = list = new List<int>();
-						list.Add( index );
+						for ( var y = y0; y <= y1; y++ )
+						{
+							if ( !_grid.TryGetValue( (x, y), out var list ) )
+								_grid[(x, y)] = list = new List<int>();
+							list.Add( index );
+						}
 					}
 				}
 			}
@@ -268,13 +287,22 @@ public sealed class ObjectLightingSampler
 				var (pa, pb, pc) = (_positions[first + a], _positions[first + b], _positions[first + c]);
 				var min = Vector3.Min( pa, Vector3.Min( pb, pc ) );
 				var max = Vector3.Max( pa, Vector3.Max( pb, pc ) );
-				for ( var x = Cell( min.X ); x <= Cell( max.X ); x++ )
+				int x0 = Cell( min.X ), x1 = Cell( max.X );
+				int y0 = Cell( min.Y ), y1 = Cell( max.Y );
+				if ( (long)(x1 - x0 + 1) * (y1 - y0 + 1) > LargeCells )
 				{
-					for ( var y = Cell( min.Y ); y <= Cell( max.Y ); y++ )
+					_largeRendered.Add( index );
+				}
+				else
+				{
+					for ( var x = x0; x <= x1; x++ )
 					{
-						if ( !_renderedGrid.TryGetValue( (x, y), out var cell ) )
-							_renderedGrid[(x, y)] = cell = new List<int>();
-						cell.Add( index );
+						for ( var y = y0; y <= y1; y++ )
+						{
+							if ( !_renderedGrid.TryGetValue( (x, y), out var cell ) )
+								_renderedGrid[(x, y)] = cell = new List<int>();
+							cell.Add( index );
+						}
 					}
 				}
 			}
@@ -339,18 +367,140 @@ public sealed class ObjectLightingSampler
 		}
 	}
 
+	/// <summary>
+	/// All downward-facing collision surface hits along the vertical column at <c>(x, y)</c>, sorted by height
+	/// descending, each with its evaluated lightmap sample (or null when unlit/unrendered). Safe to call from several threads.
+	/// </summary>
+	public void SampleColumn( float x, float y, List<ColumnHit> hits )
+	{
+		hits.Clear();
+		var scratch = _columnScratch ??= new ColumnScratch();
+		var colHits = scratch.Collision;
+		colHits.Clear();
+
+		var cell = (Cell( x ), Cell( y ));
+		_grid.TryGetValue( cell, out var cellCollision );
+		var order = 0;
+
+		void TestCollision( int t )
+		{
+			var (a, b, c, normal, bsp, instance, shader) = _collision[t];
+			if ( normal.Z > 0 && IntersectVertical( x, y, a, b, c, out var z, out _, out _ ) )
+				colHits.Add( new RawCollisionHit( z, order++, bsp, instance, shader ) );
+		}
+
+		if ( _largeCollision.Count == 0 )
+		{
+			if ( cellCollision is not null )
+				for ( var k = 0; k < cellCollision.Count; k++ )
+					TestCollision( cellCollision[k] );
+		}
+		else
+		{
+			int ia = 0, ib = 0, ac = cellCollision?.Count ?? 0, bc = _largeCollision.Count;
+			while ( ia < ac || ib < bc )
+			{
+				var t = ib >= bc || (ia < ac && cellCollision[ia] < _largeCollision[ib]) ? cellCollision[ia++] : _largeCollision[ib++];
+				TestCollision( t );
+			}
+		}
+
+		if ( colHits.Count == 0 )
+			return;
+
+		colHits.Sort( static ( a, b ) =>
+		{
+			var cmp = b.Z.CompareTo( a.Z );
+			return cmp != 0 ? cmp : a.Order.CompareTo( b.Order );
+		} );
+
+		var renHits = scratch.Rendered;
+		renHits.Clear();
+		_renderedGrid.TryGetValue( cell, out var cellRendered );
+
+		void TestRendered( int t )
+		{
+			var (a, b, c, _, _) = _triangles[t];
+			if ( IntersectVertical( x, y, _positions[a], _positions[b], _positions[c], out var z, out var u, out var v ) )
+				renHits.Add( new RawRenderHit( z, t, u, v, _triangleGroups[t] ) );
+		}
+
+		if ( _largeRendered.Count == 0 )
+		{
+			if ( cellRendered is not null )
+				for ( var k = 0; k < cellRendered.Count; k++ )
+					TestRendered( cellRendered[k] );
+		}
+		else
+		{
+			int ia = 0, ib = 0, ac = cellRendered?.Count ?? 0, bc = _largeRendered.Count;
+			while ( ia < ac || ib < bc )
+			{
+				var t = ib >= bc || (ia < ac && cellRendered[ia] < _largeRendered[ib]) ? cellRendered[ia++] : _largeRendered[ib++];
+				TestRendered( t );
+			}
+		}
+
+		var hasLast = false;
+		var lastZ = 0f;
+		for ( var i = 0; i < colHits.Count; i++ )
+		{
+			var ch = colHits[i];
+			if ( hasLast && ch.Z == lastZ )
+				continue;
+			lastZ = ch.Z;
+			hasLast = true;
+
+			ObjectLightSample? sample = null;
+			if ( _rendered.TryGetValue( (ch.Bsp, ch.Instance, ch.Shader), out var group ) )
+			{
+				var best = float.MaxValue;
+				var bestIdx = -1;
+				for ( var r = 0; r < renHits.Count; r++ )
+				{
+					var rh = renHits[r];
+					if ( !ReferenceEquals( rh.Group, group ) )
+						continue;
+					var diff = MathF.Abs( rh.Z - ch.Z );
+					if ( diff <= 10f && diff < best )
+					{
+						best = diff;
+						bestIdx = r;
+					}
+				}
+				if ( bestIdx >= 0 )
+				{
+					var rh = renHits[bestIdx];
+					sample = SampleTriangle( rh.Triangle, rh.U, rh.V );
+				}
+			}
+
+			hits.Add( new ColumnHit( ch.Z, sample ) );
+		}
+	}
+
+	readonly record struct RawCollisionHit( float Z, int Order, StructureBspTag Bsp, int Instance, TagEntry Shader );
+	readonly record struct RawRenderHit( float Z, int Triangle, float U, float V, List<int> Group );
+
+	sealed class ColumnScratch
+	{
+		public readonly List<RawCollisionHit> Collision = new();
+		public readonly List<RawRenderHit> Rendered = new();
+	}
+
+	[ThreadStatic] static ColumnScratch _columnScratch;
+
 	ObjectLightSample? Cast( Vector3 centre, Vector3 ray, out Vector3 hitPoint )
 	{
 		hitPoint = default;
 		// Halo starts the ray a thousandth of its length back.
 		var origin = centre - ray * 0.001f;
-		IEnumerable<int> candidates = ray.X == 0 && ray.Y == 0
-			? _grid.TryGetValue( (Cell( origin.X ), Cell( origin.Y )), out var list ) ? list : []
-			: Enumerable.Range( 0, _collision.Count );
+		var vertical = ray.X == 0 && ray.Y == 0;
 
 		var surface = -1;
 		var surfaceDistance = float.MaxValue;
-		foreach ( var t in candidates )
+
+		void TestCollision( int t )
 		{
 			var (a, b, c, normal, _, _, _) = _collision[t];
 			if ( Vector3.Dot( normal, ray ) < 0 && Intersect( origin, ray, a, b, c, out var distance, out _, out _ ) && distance < surfaceDistance )
@@ -360,28 +510,49 @@ public sealed class ObjectLightingSampler
 			}
 		}
 
+		if ( vertical )
+		{
+			_grid.TryGetValue( (Cell( origin.X ), Cell( origin.Y )), out var list );
+			if ( _largeCollision.Count == 0 )
+			{
+				if ( list is not null )
+					for ( var k = 0; k < list.Count; k++ )
+						TestCollision( list[k] );
+			}
+			else
+			{
+				int ia = 0, ib = 0, ac = list?.Count ?? 0, bc = _largeCollision.Count;
+				while ( ia < ac || ib < bc )
+				{
+					var t = ib >= bc || (ia < ac && list[ia] < _largeCollision[ib]) ? list[ia++] : _largeCollision[ib++];
+					TestCollision( t );
+				}
+			}
+		}
+		else
+		{
+			for ( var t = 0; t < _collision.Count; t++ )
+				TestCollision( t );
+		}
+
 		if ( surface < 0 )
 			return null;
 
 		// The render triangle of the surface's shader that the ray crosses nearest the surface.
 		var (_, _, _, _, bsp, instance, shader) = _collision[surface];
-		if ( !_rendered.TryGetValue( (bsp, instance, shader), out var rendered ) )
+		if ( !_rendered.TryGetValue( (bsp, instance, shader), out var group ) )
 			return null;
 		hitPoint = origin + ray * surfaceDistance;
-
-		var group = rendered;
-		var vertical = ray.X == 0 && ray.Y == 0;
-		if ( vertical )
-			rendered = _renderedGrid.TryGetValue( (Cell( origin.X ), Cell( origin.Y )), out var under ) ? under : [];
 
 		var best = float.MaxValue;
 		var hit = -1;
 		var hitU = 0f;
 		var hitV = 0f;
-		foreach ( var t in rendered )
+
+		void TestRendered( int t )
 		{
 			if ( vertical && !ReferenceEquals( _triangleGroups[t], group ) )
-				continue;
+				return;
 			var (a, b, c, _, _) = _triangles[t];
 			if ( Intersect( origin, ray, _positions[a], _positions[b], _positions[c], out var distance, out var u, out var v ) && MathF.Abs( distance - surfaceDistance ) < best )
 			{
@@ -392,9 +563,39 @@ public sealed class ObjectLightingSampler
 			}
 		}
 
+		if ( vertical )
+		{
+			_renderedGrid.TryGetValue( (Cell( origin.X ), Cell( origin.Y )), out var under );
+			if ( _largeRendered.Count == 0 )
+			{
+				if ( under is not null )
+					for ( var k = 0; k < under.Count; k++ )
+						TestRendered( under[k] );
+			}
+			else
+			{
+				int ia = 0, ib = 0, ac = under?.Count ?? 0, bc = _largeRendered.Count;
+				while ( ia < ac || ib < bc )
+				{
+					var t = ib >= bc || (ia < ac && under[ia] < _largeRendered[ib]) ? under[ia++] : _largeRendered[ib++];
+					TestRendered( t );
+				}
+			}
+		}
+		else
+		{
+			for ( var k = 0; k < group.Count; k++ )
+				TestRendered( group[k] );
+		}
+
 		if ( hit < 0 )
 			return null;
 
+		return SampleTriangle( hit, hitU, hitV );
+	}
+
+	ObjectLightSample? SampleTriangle( int hit, float hitU, float hitV )
+	{
 		var tri = _triangles[hit];
 		var w0 = 1 - hitU - hitV;
 		var uv = _lightmapUvs[tri.A] * w0 + _lightmapUvs[tri.B] * hitU + _lightmapUvs[tri.C] * hitV;
@@ -402,13 +603,10 @@ public sealed class ObjectLightingSampler
 		if ( tri.Page < 0 )
 			return new ObjectLightSample( Vector3.Clamp( _colors[tri.A] * w0 + _colors[tri.B] * hitU + _colors[tri.C] * hitV, Vector3.Zero, Vector3.One ), direction );
 
-		(int Width, int Height, byte[] Bgra)? page;
-		lock ( _pages )
-		{
-			if ( !_pages.TryGetValue( (tri.Bitmaps, tri.Page), out page ) )
-				_pages[(tri.Bitmaps, tri.Page)] = page = _readPage( tri.Bitmaps, tri.Page );
-		}
-		if ( page is not { } texels || texels.Width <= 0 || texels.Height <= 0 )
+		var key = (tri.Bitmaps, tri.Page);
+		if ( !_pages.TryGetValue( key, out var lazy ) )
+			lazy = _pages.GetOrAdd( key, k => new Lazy<(int Width, int Height, byte[] Bgra)?>( () => _readPage( k.Item1, k.Item2 ) ) );
+		if ( lazy.Value is not { } texels || texels.Width <= 0 || texels.Height <= 0 )
 			return null;
 
 		var x = Math.Clamp( (int)(uv.X * texels.Width), 0, texels.Width - 1 );
@@ -416,6 +614,29 @@ public sealed class ObjectLightingSampler
 		var o = (y * texels.Width + x) * 4;
 		var color = new Vector3( texels.Bgra[o + 2], texels.Bgra[o + 1], texels.Bgra[o] ) / 255f;
 		return new ObjectLightSample( color, direction );
+	}
+
+	static bool IntersectVertical( float x, float y, Vector3 a, Vector3 b, Vector3 c, out float z, out float u, out float v )
+	{
+		z = u = v = 0;
+		float e1x = b.X - a.X, e1y = b.Y - a.Y;
+		float e2x = c.X - a.X, e2y = c.Y - a.Y;
+		var det = 10f * (e1x * e2y - e1y * e2x);
+		if ( MathF.Abs( det ) < 1e-12f )
+			return false;
+
+		var inv = 1f / det;
+		float sx = x - a.X, sy = y - a.Y;
+		u = 10f * (sx * e2y - sy * e2x) * inv;
+		if ( u < 0 || u > 1 )
+			return false;
+
+		v = -10f * (sx * e1y - sy * e1x) * inv;
+		if ( v < 0 || u + v > 1 )
+			return false;
+
+		z = a.Z + u * (b.Z - a.Z) + v * (c.Z - a.Z);
+		return true;
 	}
 
 	/// <summary>
@@ -460,7 +681,7 @@ public sealed class ObjectLightingSampler
 		if ( bitmap.Format is not (BitmapFormat.A8R8G8B8 or BitmapFormat.X8R8G8B8) || bitmap.Type != BitmapType.Texture2D )
 			return null;
 
-		var pixels = textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
-		return (bitmap.Width, bitmap.Height, pixels.AsSpan( 0, bitmap.GetLevelSize( 0 ) ).ToArray());
+		var pixels = textures.ReadRange( bitmap.PixelDataOffset, 0, bitmap.GetLevelSize( 0 ) );
+		return (bitmap.Width, bitmap.Height, pixels);
 	};
 }

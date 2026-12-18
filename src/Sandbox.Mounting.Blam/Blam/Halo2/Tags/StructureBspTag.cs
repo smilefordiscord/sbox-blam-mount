@@ -113,8 +113,13 @@ public sealed class StructureBspTag
 	const int InstanceSize = 0x58;
 	const int WaterDefinitionSize = 0xAC;
 
+	readonly Lazy<IReadOnlyList<GeometrySection>> _clusters;
+	readonly Lazy<IReadOnlyList<GeometrySection>> _definitions;
+	readonly Lazy<IReadOnlyList<CollisionBsp>> _definitionCollision;
+	readonly Lazy<CollisionBsp> _collision;
+
 	public TagEntry Tag { get; }
-	public IReadOnlyList<GeometrySection> Clusters { get; }
+	public IReadOnlyList<GeometrySection> Clusters => _clusters.Value;
 
 	/// <summary>
 	/// Each cluster's bounding box (world units), which MCC sizes it by for shader LODs (docs/halo2:
@@ -127,19 +132,19 @@ public sealed class StructureBspTag
 	/// </summary>
 	public IReadOnlyList<TagEntry> Materials { get; }
 
-	public IReadOnlyList<GeometrySection> Definitions { get; }
+	public IReadOnlyList<GeometrySection> Definitions => _definitions.Value;
 
 	/// <summary>
 	/// Each instanced geometry definition's own collision BSP (in the definition's space), or null.
 	/// </summary>
-	public IReadOnlyList<CollisionBsp> DefinitionCollision { get; }
+	public IReadOnlyList<CollisionBsp> DefinitionCollision => _definitionCollision.Value;
 
 	public IReadOnlyList<InstancedGeometryInstance> Instances { get; }
 
 	/// <summary>
 	/// The level's collision, without the instanced geometry's (see <see cref="DefinitionCollision"/>), or null.
 	/// </summary>
-	public CollisionBsp Collision { get; }
+	public CollisionBsp Collision => _collision.Value;
 
 	public IReadOnlyList<CollisionMaterial> CollisionMaterials { get; }
 
@@ -235,26 +240,27 @@ public sealed class StructureBspTag
 		Tag = tag;
 		var cache = tag.Cache;
 		var data = cache.TagData;
+		var address = tag.Address;
 
-		Clusters = data.Elements( tag.Address + ClustersBlock, ClusterSize ).Select( a => GeometrySection.Read( cache, a ) ).ToList();
+		_clusters = new Lazy<IReadOnlyList<GeometrySection>>( () => data.Elements( address + ClustersBlock, ClusterSize ).Select( a => GeometrySection.Read( cache, a ) ).ToList() );
 
 		// x min, max, y min, max, z min, max.
-		ClusterBounds = data.Elements( tag.Address + ClustersBlock, ClusterSize ).Select( a =>
+		ClusterBounds = data.Elements( address + ClustersBlock, ClusterSize ).Select( a =>
 		{
 			var min = new Vector3( data.F32( a + 0x54 ), data.F32( a + 0x5C ), data.F32( a + 0x64 ) );
 			var max = new Vector3( data.F32( a + 0x58 ), data.F32( a + 0x60 ), data.F32( a + 0x68 ) );
 			var center = (min + max) / 2;
 			return (center, (max - center).Length());
 		} ).ToList();
-		Materials = data.Elements( tag.Address + MaterialsBlock, MaterialSize ).Select( a => cache.GetTagReference( a + 8 ) ).ToList();
-		Definitions = data.Elements( tag.Address + DefinitionsBlock, DefinitionSize ).Select( a => GeometrySection.Read( cache, a ) ).ToList();
+		Materials = data.Elements( address + MaterialsBlock, MaterialSize ).Select( a => cache.GetTagReference( a + 8 ) ).ToList();
+		_definitions = new Lazy<IReadOnlyList<GeometrySection>>( () => data.Elements( address + DefinitionsBlock, DefinitionSize ).Select( a => GeometrySection.Read( cache, a ) ).ToList() );
 
 		// Instanced geometry definition: the geometry section header, then at 0x70 a whole collision BSP.
-		DefinitionCollision = data.Elements( tag.Address + DefinitionsBlock, DefinitionSize )
+		_definitionCollision = new Lazy<IReadOnlyList<CollisionBsp>>( () => data.Elements( address + DefinitionsBlock, DefinitionSize )
 			.Select( a => data.Count( a + 0x70 + 0x28 ) > 0 ? new CollisionBsp( data, a + 0x70 ) : null )
-			.ToList();
+			.ToList() );
 
-		Collision = data.Elements( tag.Address + CollisionBspBlock, CollisionBsp.Size ).Select( a => new CollisionBsp( data, a ) ).FirstOrDefault();
+		_collision = new Lazy<CollisionBsp>( () => data.Elements( address + CollisionBspBlock, CollisionBsp.Size ).Select( a => new CollisionBsp( data, a ) ).FirstOrDefault() );
 
 		// Old shader 0x0, global material 0x8, conveyor surface 0xA, shader 0xC.
 		CollisionMaterials = data.Elements( tag.Address + CollisionMaterialsBlock, CollisionMaterialSize )

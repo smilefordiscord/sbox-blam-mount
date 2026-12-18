@@ -81,11 +81,19 @@ sealed class MovingObjectLights
 		public int Version;
 	}
 
+	const int RefreshFrames = 15;
+
 	readonly Dictionary<object, Lit> _lit = new();
-	readonly List<(ModelRenderer Renderer, Lit Lit)> _members = new();
+	readonly List<(ModelRenderer Renderer, Lit Lit, bool IsHalo1)> _members = new();
 	readonly Dictionary<ModelRenderer, (Lit Lit, int Version, int Frame)> _applied = new();
 	readonly List<object> _gone = new();
 	readonly List<ModelRenderer> _released = new();
+	readonly List<ModelRenderer> _candidates = new();
+	Scene _candidatesScene;
+	Level _candidatesLevel;
+	int _framesUntilRefresh;
+	int _lastModelsVersion = -1;
+	int _lastHalo1ShapesVersion = -1;
 	int _frame;
 
 	/// <summary>
@@ -101,8 +109,13 @@ sealed class MovingObjectLights
 		var now = RealTime.Now;
 		var frustum = camera?.GetFrustum();
 
-		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
+		if ( scene != _candidatesScene || level != _candidatesLevel || --_framesUntilRefresh <= 0
+			|| _lastModelsVersion != ModelsVersion || _lastHalo1ShapesVersion != Halo1.MovingObjectLights.ShapesVersion )
+			Refresh( scene, level );
+
+		for ( var i = 0; i < _candidates.Count; i++ )
 		{
+			var renderer = _candidates[i];
 			if ( !renderer.IsValid() || !renderer.Active || renderer.Model is not { } model || ObjectLightingTable.IsRow( renderer.Tint ) )
 				continue;
 
@@ -147,7 +160,7 @@ sealed class MovingObjectLights
 			}
 
 			lit.Drawn |= renderer.RenderOptions.Overlay || frustum is not { } f || f.IsInside( renderer.Bounds, true );
-			_members.Add( (renderer, lit) );
+			_members.Add( (renderer, lit, halo1Shape is not null) );
 		}
 
 		foreach ( var (key, lit) in _lit )
@@ -163,7 +176,7 @@ sealed class MovingObjectLights
 		_gone.Clear();
 
 		// A group without its object this frame keeps what its renderers have.
-		foreach ( var (renderer, lit) in _members )
+		foreach ( var (renderer, lit, isHalo1) in _members )
 		{
 			if ( lit.Object is null && lit.Halo2Shape is null && lit.Halo1Shape is null )
 				continue;
@@ -171,7 +184,7 @@ sealed class MovingObjectLights
 			var applied = _applied.TryGetValue( renderer, out var a ) && a.Lit == lit && a.Version == lit.Version;
 			if ( !applied )
 			{
-				if ( Halo1.MovingObjectLights.LightingShapeOf( renderer.Model ) is not null && level.ObjectOf( renderer.Model ) is null && LightingShapeOf( renderer.Model ) is null )
+				if ( isHalo1 )
 					ApplyHalo1( renderer, lit.Light );
 				else
 					Halo2ModelLighting.Apply( renderer.Attributes, lit.Light );
@@ -194,6 +207,28 @@ sealed class MovingObjectLights
 				Halo2ModelLighting.Release( renderer.Attributes );
 		}
 		_released.Clear();
+	}
+
+	void Refresh( Scene scene, Level level )
+	{
+		_candidatesScene = scene;
+		_candidatesLevel = level;
+		_framesUntilRefresh = RefreshFrames;
+		_lastModelsVersion = ModelsVersion;
+		_lastHalo1ShapesVersion = Halo1.MovingObjectLights.ShapesVersion;
+		_candidates.Clear();
+
+		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
+		{
+			if ( !renderer.IsValid() || renderer.Model is not { } model || ObjectLightingTable.IsRow( renderer.Tint ) )
+				continue;
+
+			if ( renderer.Attributes.GetFloat( GroupAttribute, 0 ) >= 1
+				|| level.ObjectOf( model ) is not null
+				|| LightingShapeOf( model ) is not null
+				|| Halo1.MovingObjectLights.LightingShapeOf( model ) is not null )
+				_candidates.Add( renderer );
+		}
 	}
 
 	static bool IsUnit( ObjectTag objectTag ) => IsUnit( objectTag.Type );
@@ -360,6 +395,7 @@ sealed class MovingObjectLights
 	static readonly Dictionary<string, ObjectShape> ModelsByName = new( StringComparer.OrdinalIgnoreCase );
 	sealed record NamedShape( ObjectShape Shape, int Version );
 	static readonly ConditionalWeakTable<Model, NamedShape> ModelsFoundByName = new();
+	static readonly NamedShape NotHalo2 = new( null, -1 );
 	static int _modelsVersion;
 
 	internal static int ModelsVersion => System.Threading.Volatile.Read( ref _modelsVersion );
@@ -438,13 +474,16 @@ sealed class MovingObjectLights
 		if ( Models.TryGetValue( model, out var shape ) )
 			return shape;
 
+		var version = System.Threading.Volatile.Read( ref _modelsVersion );
+		if ( ModelsFoundByName.TryGetValue( model, out var found ) && (found == NotHalo2 || found.Version == version) )
+			return found.Shape;
+
 		var key = NormalizedHalo2Name( model.Name );
 		if ( key is null )
+		{
+			ModelsFoundByName.AddOrUpdate( model, NotHalo2 );
 			return null;
-
-		var version = System.Threading.Volatile.Read( ref _modelsVersion );
-		if ( ModelsFoundByName.TryGetValue( model, out var found ) && found.Version == version )
-			return found.Shape;
+		}
 
 		lock ( ModelsByName )
 			shape = ModelsByName.GetValueOrDefault( key );

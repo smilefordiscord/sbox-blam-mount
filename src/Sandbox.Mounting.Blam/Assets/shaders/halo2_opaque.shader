@@ -62,9 +62,9 @@ Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 
 #include "sbox/shared.slangh"
 
-// Every per-material parameter below is a slot of one float4 texture per material (OpaqueMaterial.Params), which the material reaches by g_flHalo2Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+// Every per-material parameter below is a slot of the material's row in a float4 parameter texture page that up to 256 materials share (OpaqueMaterial.Params), which the material reaches by g_flHalo2Params, the page's bindless index (x) and its row (y): Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
 // MaterialParamTable reads the layout and defaults from this file's H2Param and H2Texture defines: H2Param( slot, its value while the material has no parameter texture ) and a swizzle, H2Texture( slot, the colour of the 1x1 texture an empty slot holds ).
-float g_flHalo2Params < Default( -1.0 ); >;
+float2 g_flHalo2Params < Default2( -1.0, 0.0 ); >;
 
 #include "halo/param_table.slangh"
 #define H2Param( slot, fallback ) HaloParam( g_flHalo2Params, slot, fallback )
@@ -585,7 +585,6 @@ static float4 s_vAnimConstTarget[6];
 static float4 s_vAnimConst[6];
 
 float2 UvAnimationValue( float4 ua, float4 ub, float4 va, float4 vb ) { return float2( AnimatedValue( ua, ub ), AnimatedValue( va, vb ) ); }
-float4 AnimatedConstantValue( float4 a, float4 b, float4 lo, float4 hi ) { return a.y > 0 ? lerp( lo, hi, AnimatedFraction( a, b ) ) : 0; }
 
 void AnimationPrepare()
 {
@@ -594,22 +593,23 @@ void AnimationPrepare()
 	s_flUvAnimRole[1] = g_flUvAnim1Role;
 	s_flUvAnimRole[2] = g_flUvAnim2Role;
 	s_flUvAnimRole[3] = g_flUvAnim3Role;
-	s_vUvAnim[0] = UvAnimationValue( g_vUvAnim0UA, g_vUvAnim0UB, g_vUvAnim0VA, g_vUvAnim0VB );
-	s_vUvAnim[1] = UvAnimationValue( g_vUvAnim1UA, g_vUvAnim1UB, g_vUvAnim1VA, g_vUvAnim1VB );
-	s_vUvAnim[2] = UvAnimationValue( g_vUvAnim2UA, g_vUvAnim2UB, g_vUvAnim2VA, g_vUvAnim2VB );
-	s_vUvAnim[3] = UvAnimationValue( g_vUvAnim3UA, g_vUvAnim3UB, g_vUvAnim3VA, g_vUvAnim3VB );
-	s_vAnimConst[0] = AnimatedConstantValue( g_vAnimConst0A, g_vAnimConst0B, g_vAnimConst0Min, g_vAnimConst0Max );
-	s_vAnimConstTarget[0] = float4( g_vAnimConst0Target, g_vAnimConst0A.y );
-	s_vAnimConst[1] = AnimatedConstantValue( g_vAnimConst1A, g_vAnimConst1B, g_vAnimConst1Min, g_vAnimConst1Max );
-	s_vAnimConstTarget[1] = float4( g_vAnimConst1Target, g_vAnimConst1A.y );
-	s_vAnimConst[2] = AnimatedConstantValue( g_vAnimConst2A, g_vAnimConst2B, g_vAnimConst2Min, g_vAnimConst2Max );
-	s_vAnimConstTarget[2] = float4( g_vAnimConst2Target, g_vAnimConst2A.y );
-	s_vAnimConst[3] = AnimatedConstantValue( g_vAnimConst3A, g_vAnimConst3B, g_vAnimConst3Min, g_vAnimConst3Max );
-	s_vAnimConstTarget[3] = float4( g_vAnimConst3Target, g_vAnimConst3A.y );
-	s_vAnimConst[4] = AnimatedConstantValue( g_vAnimConst4A, g_vAnimConst4B, g_vAnimConst4Min, g_vAnimConst4Max );
-	s_vAnimConstTarget[4] = float4( g_vAnimConst4Target, g_vAnimConst4A.y );
-	s_vAnimConst[5] = AnimatedConstantValue( g_vAnimConst5A, g_vAnimConst5B, g_vAnimConst5Min, g_vAnimConst5Max );
-	s_vAnimConstTarget[5] = float4( g_vAnimConst5Target, g_vAnimConst5A.y );
+	s_vUvAnim[0] = 0; if ( s_flUvAnimRole[0] > 0.5 ) s_vUvAnim[0] = UvAnimationValue( g_vUvAnim0UA, g_vUvAnim0UB, g_vUvAnim0VA, g_vUvAnim0VB );
+	s_vUvAnim[1] = 0; if ( s_flUvAnimRole[1] > 0.5 ) s_vUvAnim[1] = UvAnimationValue( g_vUvAnim1UA, g_vUvAnim1UB, g_vUvAnim1VA, g_vUvAnim1VB );
+	s_vUvAnim[2] = 0; if ( s_flUvAnimRole[2] > 0.5 ) s_vUvAnim[2] = UvAnimationValue( g_vUvAnim2UA, g_vUvAnim2UB, g_vUvAnim2VA, g_vUvAnim2VB );
+	s_vUvAnim[3] = 0; if ( s_flUvAnimRole[3] > 0.5 ) s_vUvAnim[3] = UvAnimationValue( g_vUvAnim3UA, g_vUvAnim3UB, g_vUvAnim3VA, g_vUvAnim3VB );
+
+	s_vAnimConst[0] = 0; s_vAnimConstTarget[0] = 0;
+	{ float4 a = g_vAnimConst0A; if ( a.y > 0 ) { s_vAnimConst[0] = lerp( g_vAnimConst0Min, g_vAnimConst0Max, AnimatedFraction( a, g_vAnimConst0B ) ); s_vAnimConstTarget[0] = float4( g_vAnimConst0Target, a.y ); } }
+	s_vAnimConst[1] = 0; s_vAnimConstTarget[1] = 0;
+	{ float4 a = g_vAnimConst1A; if ( a.y > 0 ) { s_vAnimConst[1] = lerp( g_vAnimConst1Min, g_vAnimConst1Max, AnimatedFraction( a, g_vAnimConst1B ) ); s_vAnimConstTarget[1] = float4( g_vAnimConst1Target, a.y ); } }
+	s_vAnimConst[2] = 0; s_vAnimConstTarget[2] = 0;
+	{ float4 a = g_vAnimConst2A; if ( a.y > 0 ) { s_vAnimConst[2] = lerp( g_vAnimConst2Min, g_vAnimConst2Max, AnimatedFraction( a, g_vAnimConst2B ) ); s_vAnimConstTarget[2] = float4( g_vAnimConst2Target, a.y ); } }
+	s_vAnimConst[3] = 0; s_vAnimConstTarget[3] = 0;
+	{ float4 a = g_vAnimConst3A; if ( a.y > 0 ) { s_vAnimConst[3] = lerp( g_vAnimConst3Min, g_vAnimConst3Max, AnimatedFraction( a, g_vAnimConst3B ) ); s_vAnimConstTarget[3] = float4( g_vAnimConst3Target, a.y ); } }
+	s_vAnimConst[4] = 0; s_vAnimConstTarget[4] = 0;
+	{ float4 a = g_vAnimConst4A; if ( a.y > 0 ) { s_vAnimConst[4] = lerp( g_vAnimConst4Min, g_vAnimConst4Max, AnimatedFraction( a, g_vAnimConst4B ) ); s_vAnimConstTarget[4] = float4( g_vAnimConst4Target, a.y ); } }
+	s_vAnimConst[5] = 0; s_vAnimConstTarget[5] = 0;
+	{ float4 a = g_vAnimConst5A; if ( a.y > 0 ) { s_vAnimConst[5] = lerp( g_vAnimConst5Min, g_vAnimConst5Max, AnimatedFraction( a, g_vAnimConst5B ) ); s_vAnimConstTarget[5] = float4( g_vAnimConst5Target, a.y ); } }
 }
 
 // The scrolling one animation slot adds to a texture transform's offsets, if it targets that transform.
@@ -1327,9 +1327,15 @@ float3 ShadeColor( PixelInput i, float ao, bool useSceneLighting )
 	float3 light = flatPlain ? lightmap : saturate( lightmap + lightmap * ( d * nl - d * l.z ) );
 
 	// Objects: Halo 2's object lighting in place of the lightmap (see ObjectLight).
-	HaloObjectLight objectLight = ObjectLighting( i.vVertexColor.rgb );
+	HaloObjectLight objectLight;
+	objectLight.Ambient = 0;
+	objectLight.Direct = 0;
+	objectLight.ToDirect = float3( 0, 0, 1 );
+	objectLight.Indirect = 0;
+	objectLight.ToIndirect = float3( 0, 0, -1 );
 	if ( g_flObjectLit > 0.5 )
 	{
+		objectLight = ObjectLighting( i.vVertexColor.rgb );
 		float3 objectNormalWs = normalize( n.x * tangentWs + n.y * binormalWs + n.z * normalWs );
 		light = ObjectLight( objectLight, objectNormalWs, n.z );
 	}
@@ -1500,7 +1506,9 @@ float4 H2DepthPs( PixelInput i )
 	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
 
+	#if !S_MODE_DEPTH || S_ALPHA_TEST
 	AnimationPrepare();
+	#endif
 	#if S_MODE_DEPTH
 	return H2DepthPs( i );
 	#else

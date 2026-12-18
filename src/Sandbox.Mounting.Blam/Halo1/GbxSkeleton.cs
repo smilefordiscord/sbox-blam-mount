@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Blam;
 using Blam.Halo1;
@@ -353,52 +354,79 @@ static class GbxSkeleton
 	/// </summary>
 	public static List<TagEntry> FindAnimations( CacheFile cache, TagEntry modelTag )
 	{
-		var graphs = new List<TagEntry>();
-		var used = new HashSet<uint>();
-
-		foreach ( var tag in cache.Tags )
-		{
-			if ( !tag.Is( TagClasses.Object ) )
-				continue;
-
-			var animations = ObjectTags.GetObjectAnimations( cache, tag );
-			if ( animations is null || animations.Class != TagClasses.ModelAnimations )
-				continue;
-
-			used.Add( animations.Id );
-			if ( ObjectTags.GetObjectModel( cache, tag )?.Id != modelTag.Id )
-				continue;
-
-			if ( !graphs.Any( g => g.Id == animations.Id ) )
-				graphs.Add( animations );
-		}
-
-		// Stable, so equal sizes keep tag order.
-		graphs = graphs.OrderByDescending( g => ModelAnimationsTag.CountAnimations( cache, g ) ).ToList();
-
-		GbxModelTag model = null;
-		foreach ( var tag in cache.Tags )
-		{
-			if ( tag.Class != TagClasses.ModelAnimations || used.Contains( tag.Id ) )
-				continue;
-
-			model ??= new GbxModelTag( cache, modelTag );
-			if ( MatchesSkeleton( model, new ModelAnimationsTag( cache, tag ) ) )
-				graphs.Add( tag );
-		}
-
+		var graphs = new List<TagEntry>( ObjectTags.AnimationGraphs( cache, modelTag ) );
+		var cutscenes = Cutscenes.GetValue( cache, static c => new Lazy<CutsceneIndex>( () => new CutsceneIndex( c ) ) ).Value;
+		cutscenes.AppendMatches( cache, modelTag, graphs );
 		return graphs;
 	}
 
-	/// <summary>
-	/// Whether a graph's nodes are exactly the model's, by name.
-	/// </summary>
-	static bool MatchesSkeleton( GbxModelTag model, ModelAnimationsTag graph )
-	{
-		if ( graph.NodeNames.Count < 2 || graph.NodeNames.Count != model.Nodes.Count )
-			return false;
+	static readonly ConditionalWeakTable<CacheFile, Lazy<CutsceneIndex>> Cutscenes = new();
 
-		var names = model.Nodes.Select( n => n.Name ).ToHashSet( StringComparer.OrdinalIgnoreCase );
-		return graph.NodeNames.All( names.Contains );
+	sealed class CutsceneIndex
+	{
+		readonly Dictionary<int, ByName> _byCount = new();
+
+		sealed class ByName
+		{
+			public readonly Dictionary<string, List<TagEntry>> Signatures = new( StringComparer.OrdinalIgnoreCase );
+			public readonly List<(TagEntry Tag, string[] Names)> RepeatedNames = new();
+		}
+
+		// The names are null-terminated ASCII. Order doesn't matter when mapping graph nodes by name.
+		static string Signature( string[] names )
+		{
+			Array.Sort( names, StringComparer.OrdinalIgnoreCase );
+			return string.Join( '\0', names );
+		}
+
+		public CutsceneIndex( CacheFile cache )
+		{
+			var data = cache.TagData;
+			foreach ( var graph in ObjectTags.UnusedAnimationGraphs( cache ) )
+			{
+				// Read just ModelAnimationsTag's node block, without parsing clips, seats or sounds.
+				var names = data.Block( graph.Address + 0x68, 0x40 ).Select( node => data.CString( node, 32 ) ).ToArray();
+				if ( names.Length < 2 )
+					continue;
+				if ( !_byCount.TryGetValue( names.Length, out var bucket ) )
+					_byCount.Add( names.Length, bucket = new ByName() );
+
+				if ( names.Distinct( StringComparer.OrdinalIgnoreCase ).Count() != names.Length )
+				{
+					bucket.RepeatedNames.Add( (graph, names) );
+					continue;
+				}
+
+				var key = Signature( names );
+				if ( !bucket.Signatures.TryGetValue( key, out var matches ) )
+					bucket.Signatures.Add( key, matches = new List<TagEntry>() );
+				matches.Add( graph );
+			}
+		}
+
+		public void AppendMatches( CacheFile cache, TagEntry model, List<TagEntry> graphs )
+		{
+			var data = cache.TagData;
+			var nodes = model.Address + TagLayouts.ModelSkeleton["nodes"];
+			if ( !_byCount.TryGetValue( data.I32( nodes ), out var bucket ) )
+				return;
+
+			var layout = TagLayouts.ModelSkeleton.Element( "nodes" );
+			var names = data.Block( nodes, layout.Size ).Select( node => data.CString( node + layout["name"], 32 ) ).ToArray();
+			var first = graphs.Count;
+			if ( bucket.Signatures.TryGetValue( Signature( names ), out var matches ) )
+				graphs.AddRange( matches );
+
+			// The original test checked membership, not multiplicity. Merge any such matches in tag order.
+			if ( bucket.RepeatedNames.Count == 0 )
+				return;
+			var modelNames = names.ToHashSet( StringComparer.OrdinalIgnoreCase );
+			foreach ( var (tag, repeated) in bucket.RepeatedNames )
+			{
+				if ( repeated.All( modelNames.Contains ) )
+					graphs.Add( tag );
+			}
+			graphs.Sort( first, graphs.Count - first, Comparer<TagEntry>.Create( ( a, b ) => a.Index.CompareTo( b.Index ) ) );
+		}
 	}
 }

@@ -115,12 +115,33 @@ public sealed class StructureBspTag
 	public RenderGeometry Geometry => new( Tag.Data, RenderGeometry.StructureBspOffset );
 
 	// The structure_bsp_tag_resources resource handle: collision BSP and instanced geometry definitions.
-	public uint TagResourcesHandle => Tag.Data.U32( 0x38C );
+	public uint TagResourcesHandle => Tag.Data.U32( TagResourcesField );
+	const int TagResourcesField = 0x38C;
+
+	// Resources read once per tag: the level build, its decals, visibility and the lightmap sampler all ask for the same (immutable) collision and definitions.
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TagEntry, Lazy<StructureBspResources>> ResourcesCache = new();
 
 	// The collision BSP and instanced geometry definitions, from the tag resources; null when they're stripped (010_jungle's 010_bsp_intro).
 	public StructureBspResources LoadResources()
 	{
-		var data = Tag.Cache.Resources.Read( TagResourcesHandle );
+		var tag = Tag;
+		var lazy = ResourcesCache.GetValue( tag, static t => new Lazy<StructureBspResources>( () => ReadResources( t ), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication ) );
+		try
+		{
+			return lazy.Value;
+		}
+		catch
+		{
+			// A failed read (a closing file) isn't kept: the next caller tries again.
+			if ( ResourcesCache.TryGetValue( tag, out var current ) && ReferenceEquals( current, lazy ) )
+				ResourcesCache.Remove( tag );
+			throw;
+		}
+	}
+
+	static StructureBspResources ReadResources( TagEntry tag )
+	{
+		var data = tag.Cache.Resources.Read( tag.Data.U32( TagResourcesField ) );
 		if ( data is null || !data.HasPrimary )
 			return null;
 

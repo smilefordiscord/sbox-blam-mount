@@ -136,8 +136,6 @@ public sealed partial class Halo3Weapon
 			var fwd = activeRenderer.WorldRotation.Forward;
 			_worldAttachments.Update( inputs, pos, fwd, activeRenderer, activeRenderer.GameObject,
 				visualsEnabled: showWorldVisuals, audioEnabled: showWorldVisuals && IsProxy );
-			if ( showWorldVisuals )
-				_worldAttachments.Follow( activeRenderer, pos, fwd );
 		}
 		else if ( _worldAttachments is not null )
 		{

@@ -18,8 +18,23 @@ static class HaloMotionBlur
 	public const float DefaultExpectedFrameTime = 0.03f;
 	public static readonly MotionBlurFrame Default = new( false, 1, 6, new Vector2( 0.03f, 0.05f ), new Vector2( 0.05f, 0.15f ), 1.4f, Vector2.Zero );
 
-	// s&box's motion blur setting: 0 when the player turned it off, else the strength slider (1 is Halo's strength).
-	public static float Scale => float.TryParse( ConsoleSystem.GetValue( "r_motionblur_scale" ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s ) ? Math.Max( s, 0 ) : 1;
+	static float _cachedScale = 1;
+	static float _cachedScaleTime = -1;
+
+	// s&box's motion blur setting: 0 when the player turned it off, else the strength slider (1 is Halo's strength), read once per frame.
+	public static float Scale
+	{
+		get
+		{
+			var now = RealTime.Now;
+			if ( now != _cachedScaleTime )
+			{
+				_cachedScaleTime = now;
+				_cachedScale = float.TryParse( ConsoleSystem.GetValue( "r_motionblur_scale" ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s ) ? Math.Max( s, 0 ) : 1;
+			}
+			return _cachedScale;
+		}
+	}
 }
 
 // Tracks the camera's last view to suppress blur on cuts and teleports, matching Halo 3 MCC (>60 degrees turn or >5 world units jump).
@@ -75,7 +90,7 @@ sealed class HaloMotionVectors : BasePostProcess<HaloMotionVectors>
 // Standalone Halo 3 per-pixel motion blur command list (halo_motion_blur.shader) for Halo CE and Halo 2 scenes.
 sealed class HaloMotionBlurPass
 {
-	enum Pass { MotionTiles, MotionNeighbours, MotionBlur }
+	enum Pass { MotionTiles, MotionNeighbours, MotionBlur, MotionVelocity }
 
 	const int ParamTexels = 3;
 	static Material _material;
@@ -92,18 +107,21 @@ sealed class HaloMotionBlurPass
 		if ( _params is null )
 		{
 			Update( HaloMotionBlur.Default );
-			_params = Texture.Create( ParamTexels, 1, ImageFormat.RGBA32323232F ).WithData( new ReadOnlySpan<float>( _paramData ) ).Finish();
+			_params = Texture.Create( ParamTexels, 1, ImageFormat.RGBA32323232F ).WithData( new ReadOnlySpan<float>( _paramData ) ).WithDynamicUsage().Finish();
 		}
 
 		// Only in views with post-processing: skipped in reflection cubes, mirrors and scope captures.
 		var commands = new CommandList( "Halo motion blur" ) { Flags = CommandList.Flag.PostProcess };
 		var frame = commands.Attributes.GrabFrameTexture( "HaloMotionBlurFrame" );
 		commands.Attributes.GrabDepthTexture( "HaloMotionBlurDepth" );
+		var velocity = commands.GetRenderTarget( "halo_motion_velocity", 1, ImageFormat.RGBA16161616F, ImageFormat.None );
 		var tiles = commands.GetRenderTarget( "halo_motion_tiles", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
 		var neighbours = commands.GetRenderTarget( "halo_motion_tiles_max", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
 
 		commands.Attributes.Set( "HaloMotionBlurParams", _params );
-		Draw( commands, Pass.MotionTiles, frame, tiles );
+		Draw( commands, Pass.MotionVelocity, frame, velocity );
+		commands.Attributes.Set( "HaloMotionVelocity", velocity.ColorTexture );
+		Draw( commands, Pass.MotionTiles, velocity, tiles );
 		Draw( commands, Pass.MotionNeighbours, tiles, neighbours );
 
 		commands.ClearRenderTarget();
@@ -112,6 +130,7 @@ sealed class HaloMotionBlurPass
 		commands.Attributes.Set( "HaloMotionBlurPass", (int)Pass.MotionBlur );
 		commands.Blit( _material );
 
+		commands.ReleaseRenderTarget( velocity );
 		commands.ReleaseRenderTarget( tiles );
 		commands.ReleaseRenderTarget( neighbours );
 		return commands;
@@ -161,6 +180,7 @@ sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRen
 	CommandList _commands;
 	HaloMotionVectors _motionVectors;
 	GameObject _marker;
+	int _framesUntilHalo3Check;
 	double _lastTime = -1;
 
 	protected override void OnDisabled() => Detach();
@@ -174,14 +194,13 @@ sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRen
 	// IPreRenderSubscriber is what gets OnPreRender called; mount components declare it themselves.
 	protected override void OnPreRender()
 	{
-		if ( HasHalo3Map( Scene ) )
-		{
-			GameObject.Destroy();
-			return;
-		}
-
 		if ( _marker is null || !_marker.IsValid() )
 		{
+			if ( HasHalo3Map( Scene ) )
+			{
+				GameObject.Destroy();
+				return;
+			}
 			_marker = FindMarker( Scene );
 			if ( _marker is null )
 			{
@@ -189,6 +208,16 @@ sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRen
 				return;
 			}
 			_tracker.Reset();
+			_framesUntilHalo3Check = 120;
+		}
+		else if ( --_framesUntilHalo3Check <= 0 )
+		{
+			_framesUntilHalo3Check = 120;
+			if ( HasHalo3Map( Scene ) )
+			{
+				GameObject.Destroy();
+				return;
+			}
 		}
 
 		var now = _clock.Elapsed.TotalSeconds;

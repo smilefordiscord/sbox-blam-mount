@@ -18,8 +18,15 @@ float ObjectFunction( float slot )
 // Row n of the table at entry n's function, and whether that function is set.
 float4 DrivenSampleNow( float4 entry, int row, out bool set )
 {
+	if ( entry.x < -0.5 )
+	{
+		set = false;
+		return 0;
+	}
 	float f = ObjectFunction( entry.x );
 	set = f >= 0;
+	if ( !set )
+		return 0;
 	float x = saturate( f ) * 15;
 	int i = min( (int)x, 14 );
 	return lerp( g_tDrivenTable.Load( int3( i, row, 0 ) ), g_tDrivenTable.Load( int3( i + 1, row, 0 ) ), x - i );
@@ -35,21 +42,27 @@ static bool s_bDrivenSet[4];
 #define DrivenEntryParam( n ) s_vDrivenEntry[n]
 #define DrivenFrameParam( n ) s_vDrivenFrame[n]
 
-void DrivenPrepareEntry( int n, float4 entry, float4 frame )
+void DrivenPrepareEntry( int n, float4 entry )
 {
-	bool set;
 	s_vDrivenEntry[n] = entry;
-	s_vDrivenFrame[n] = frame;
+	s_vDrivenFrame[n] = float4( 1, 0, 0, 0 );
+	if ( entry.x < -0.5 )
+	{
+		s_vDrivenSample[n] = 0;
+		s_bDrivenSet[n] = false;
+		return;
+	}
+	bool set;
 	s_vDrivenSample[n] = DrivenSampleNow( entry, n, set );
 	s_bDrivenSet[n] = set;
 }
 
 void DrivenPrepare()
 {
-	DrivenPrepareEntry( 0, g_vDriven0, g_vDrivenFrame0 );
-	DrivenPrepareEntry( 1, g_vDriven1, g_vDrivenFrame1 );
-	DrivenPrepareEntry( 2, g_vDriven2, g_vDrivenFrame2 );
-	DrivenPrepareEntry( 3, g_vDriven3, g_vDrivenFrame3 );
+	float4 e0 = g_vDriven0; DrivenPrepareEntry( 0, e0 ); if ( e0.x >= -0.5 && abs( e0.y - 5 ) <= 0.5 ) s_vDrivenFrame[0] = g_vDrivenFrame0;
+	float4 e1 = g_vDriven1; DrivenPrepareEntry( 1, e1 ); if ( e1.x >= -0.5 && abs( e1.y - 5 ) <= 0.5 ) s_vDrivenFrame[1] = g_vDrivenFrame1;
+	float4 e2 = g_vDriven2; DrivenPrepareEntry( 2, e2 ); if ( e2.x >= -0.5 && abs( e2.y - 5 ) <= 0.5 ) s_vDrivenFrame[2] = g_vDrivenFrame2;
+	float4 e3 = g_vDriven3; DrivenPrepareEntry( 3, e3 ); if ( e3.x >= -0.5 && abs( e3.y - 5 ) <= 0.5 ) s_vDrivenFrame[3] = g_vDrivenFrame3;
 }
 #else
 #define DrivenEntryParam( n ) g_vDriven##n

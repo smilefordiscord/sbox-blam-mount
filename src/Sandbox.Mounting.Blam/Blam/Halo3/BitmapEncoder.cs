@@ -11,6 +11,7 @@ public static class BitmapEncoder
 		var blocksWide = Math.Max( 1, (width + 3) / 4 );
 		var blocksHigh = Math.Max( 1, (height + 3) / 4 );
 		var output = new byte[blocksWide * blocksHigh * 16];
+		var lookup = signed ? SignedToUnsigned : Identity;
 		Span<byte> x = stackalloc byte[16];
 		Span<byte> y = stackalloc byte[16];
 		for ( var by = 0; by < blocksHigh; by++ )
@@ -22,8 +23,8 @@ public static class BitmapEncoder
 				var px = Math.Min( bx * 4 + (i & 3), width - 1 );
 				var py = Math.Min( by * 4 + (i >> 2), height - 1 );
 				var p = (py * width + px) * 2;
-				x[i] = Unsigned( source[p], signed );
-				y[i] = Unsigned( source[p + 1], signed );
+				x[i] = lookup[source[p]];
+				y[i] = lookup[source[p + 1]];
 			}
 			var target = output.AsSpan( (by * blocksWide + bx) * 16, 16 );
 			Bc4( x, target[..8] );
@@ -32,9 +33,18 @@ public static class BitmapEncoder
 		return output;
 	}
 
-	static byte Unsigned( byte value, bool signed ) => signed
-		? (byte)Math.Clamp( Math.Round( (Math.Max( (sbyte)value / 127.0, -1 ) * 0.5 + 0.5) * 255 ), 0, 255 )
-		: value;
+	static readonly byte[] SignedToUnsigned = ChannelLookup( true );
+	static readonly byte[] Identity = ChannelLookup( false );
+
+	static byte[] ChannelLookup( bool signed )
+	{
+		var result = new byte[256];
+		for ( var i = 0; i < result.Length; i++ )
+			result[i] = signed
+				? (byte)Math.Clamp( Math.Round( (Math.Max( (sbyte)i / 127.0, -1 ) * 0.5 + 0.5) * 255 ), 0, 255 )
+				: (byte)i;
+		return result;
+	}
 
 	// One unsigned BC4 block: the better of eight values between the extremes, or six between the inner extremes plus 0 and 255.
 	public static void Bc4( ReadOnlySpan<byte> values, Span<byte> block )
@@ -59,18 +69,11 @@ public static class BitmapEncoder
 			return;
 		}
 
-		Span<int> palette8 = stackalloc int[8];
-		Span<int> palette6 = stackalloc int[8];
-		Bc4Palette( max, min, palette8 );
-		var error8 = Fit( values, palette8, out var bits8 );
-
-		var error6 = long.MaxValue;
+		var error8 = Fit( values, max, Eight[max - min], false, out var bits8 );
+		var error6 = int.MaxValue;
 		ulong bits6 = 0;
 		if ( innerMin <= innerMax && (min == 0 || max == 255) )
-		{
-			Bc4Palette( innerMin, innerMax, palette6 );
-			error6 = Fit( values, palette6, out bits6 );
-		}
+			error6 = Fit( values, innerMin, Six[innerMax - innerMin], true, out bits6 );
 
 		var six = error6 < error8;
 		block[0] = (byte)(six ? innerMin : max);
@@ -80,43 +83,59 @@ public static class BitmapEncoder
 			block[2 + j] = (byte)(bits >> (8 * j));
 	}
 
-	// The palette a decoder builds from two endpoints (eight values if e0 > e1), rounded as BitmapDecoder rounds.
-	static void Bc4Palette( int e0, int e1, Span<int> palette )
+	// Translation and reflection preserve distances to the rounded palette (both divisors are odd).
+	// Index by endpoint separation, then distance from endpoint 0. Six-value mode's extra 0 and 255
+	// only win for those exact texels, since every other texel lies between the inner endpoints.
+	static readonly (byte Index, byte Distance)[][] Eight = Fits( 7 );
+	static readonly (byte Index, byte Distance)[][] Six = Fits( 5 );
+
+	static (byte, byte)[][] Fits( int steps )
 	{
-		palette[0] = e0;
-		palette[1] = e1;
-		if ( e0 > e1 )
+		var rows = new (byte, byte)[256][];
+		Span<int> palette = stackalloc int[8];
+		for ( var range = 0; range < rows.Length; range++ )
 		{
-			for ( var k = 1; k < 7; k++ )
-				palette[k + 1] = (int)Math.Round( ((7 - k) * e0 + k * e1) / 7.0 );
+			var row = rows[range] = new (byte, byte)[range + 1];
+			palette[0] = 0;
+			palette[1] = range;
+			for ( var k = 1; k < steps; k++ )
+				palette[k + 1] = (k * range + steps / 2) / steps;
+
+			for ( var value = 0; value <= range; value++ )
+			{
+				// Strict comparison in encoded index order keeps the first entry on ties.
+				int best = 0, distance = value;
+				for ( var k = 1; k <= steps; k++ )
+				{
+					var d = Math.Abs( value - palette[k] );
+					if ( d < distance )
+					{
+						best = k;
+						distance = d;
+					}
+				}
+				row[value] = ((byte)best, (byte)distance);
+			}
 		}
-		else
-		{
-			for ( var k = 1; k < 5; k++ )
-				palette[k + 1] = (int)Math.Round( ((5 - k) * e0 + k * e1) / 5.0 );
-			palette[6] = 0;
-			palette[7] = 255;
-		}
+		return rows;
 	}
 
-	static long Fit( ReadOnlySpan<byte> values, ReadOnlySpan<int> palette, out ulong bits )
+	static int Fit( ReadOnlySpan<byte> values, int origin, (byte Index, byte Distance)[] row, bool six, out ulong bits )
 	{
 		bits = 0;
-		long error = 0;
+		var error = 0;
 		for ( var i = 0; i < 16; i++ )
 		{
-			int best = 0, bestError = int.MaxValue;
-			for ( var k = 0; k < 8; k++ )
+			var value = values[i];
+			if ( six && value is 0 or 255 )
 			{
-				var d = Math.Abs( values[i] - palette[k] );
-				if ( d < bestError )
-				{
-					bestError = d;
-					best = k;
-				}
+				bits |= (value == 0 ? 6UL : 7UL) << (3 * i);
+				continue;
 			}
-			bits |= (ulong)best << (3 * i);
-			error += bestError * bestError;
+
+			var (index, distance) = row[Math.Abs( value - origin )];
+			bits |= (ulong)index << (3 * i);
+			error += distance * distance;
 		}
 		return error;
 	}

@@ -24,11 +24,13 @@ bool HaloMotionBlurIsOverlay( Texture2D frameDepth, float2 pixel, SamplerState p
 	return frameDepth.SampleLevel( pointSampler, pixel * g_vInvViewportSize, 0 ).r > HaloMotionBlurOverlayDepth;
 }
 
-// Half a pixel's blur, in pixels: its motion this frame (the camera's share fading toward the crosshair), scaled to Halo's 30 fps frame and s&box's strength setting, no longer than Halo's vertical limit.
-float2 HaloMotionBlurHalf( Texture2D frameDepth, float2 pixel, float4 motion, float4 blur, float4 taps, SamplerState pointSampler )
+// Precomputed per-pixel blur input: ( blurHalf.xy, linearDepth, isOverlay ).
+// Computed once per frame so tile reduction and the reconstruction gather never re-run depth unprojection or motion reprojection.
+float4 HaloMotionVelocity( Texture2D frameDepth, float2 pixel, float4 motion, float4 blur, float4 taps, SamplerState pointSampler )
 {
-	if ( HaloMotionBlurIsOverlay( frameDepth, pixel, pointSampler ) )
-		return 0;
+	bool isOverlay = HaloMotionBlurIsOverlay( frameDepth, pixel, pointSampler );
+	if ( !HaloMotionBlurOn( motion ) || isOverlay )
+		return float4( 0, 0, 0, isOverlay ? 1.0 : 0.0 );
 
 	float3 world = Depth::GetWorldPosition( pixel );
 	float2 camera = pixel - Motion::GetFromWorldPosition( world ).xy;
@@ -54,24 +56,30 @@ float2 HaloMotionBlurHalf( Texture2D frameDepth, float2 pixel, float4 motion, fl
 	float2 v = motionPx * ( motion.x * blur.w * taps.w * 0.5 );
 	float most = blur.y * g_vViewportSize.y * 0.25 * taps.w;
 	float length2 = dot( v, v );
-	return length2 > most * most ? v * ( most * rsqrt( length2 ) ) : v;
+	float2 blurHalf = length2 > most * most ? v * ( most * rsqrt( length2 ) ) : v;
+
+	// Clamp linear depth inside FP16 finite range so sky/far-plane pairs never produce inf - inf = NaN.
+	float linearDepth = clamp( Depth::GetLinear( pixel ), 0.0, 65000.0 );
+	return float4( blurHalf, linearDepth, 0.0 );
 }
 
-// The longest blur in a 16x16 tile, from every other pixel.
-float4 HaloMotionTile( Texture2D frameDepth, float2 tilePixel, float4 motion, float4 blur, float4 taps, SamplerState pointSampler )
+// The longest blur in a 16x16 tile, from every other pixel of the precomputed velocity buffer.
+float4 HaloMotionTile( Texture2D velocity, float2 tilePixel, float4 motion )
 {
 	if ( !HaloMotionBlurOn( motion ) )
 		return 0;
+	int2 velSize;
+	velocity.GetDimensions( velSize.x, velSize.y );
 	int2 tile = (int2)tilePixel;
 	float2 best = 0;
 	float bestLength = 0;
 	for ( int y = 0; y < 8; y++ )
 	for ( int x = 0; x < 8; x++ )
 	{
-		float2 pixel = tile * 16 + float2( x, y ) * 2 + 1;
-		if ( pixel.x >= g_vViewportSize.x || pixel.y >= g_vViewportSize.y )
+		int2 pixel = tile * 16 + int2( x, y ) * 2 + 1;
+		if ( pixel.x >= velSize.x || pixel.y >= velSize.y )
 			continue;
-		float2 v = HaloMotionBlurHalf( frameDepth, pixel, motion, blur, taps, pointSampler );
+		float2 v = velocity.Load( int3( pixel, 0 ) ).xy;
 		float l = dot( v, v );
 		if ( l > bestLength )
 		{
@@ -105,9 +113,12 @@ float4 HaloMotionNeighbours( Texture2D tiles, float2 tilePixel )
 }
 
 // McGuire et al.'s reconstruction filter: samples along the neighbourhood's longest blur, each counted where its own blur reaches this pixel (in front) or this pixel's reaches it (behind).
-float3 HaloPerPixelMotionBlur( Texture2D source, SamplerState pointSampler, Texture2D tiles, Texture2D frameDepth, float2 uv, float2 pixel, float3 c, float4 motion, float4 blur, float4 taps, bool clampLdr )
+float3 HaloPerPixelMotionBlur( Texture2D source, SamplerState pointSampler, Texture2D tiles, Texture2D velocity, float2 uv, float2 pixel, float3 c, float4 taps, bool clampLdr )
 {
-	if ( HaloMotionBlurIsOverlay( frameDepth, pixel, pointSampler ) )
+	int2 velSize;
+	velocity.GetDimensions( velSize.x, velSize.y );
+	float4 centreVel = velocity.Load( int3( clamp( (int2)pixel, 0, velSize - 1 ), 0 ) );
+	if ( centreVel.w > 0.5 )
 		return c;
 
 	int2 size;
@@ -117,8 +128,8 @@ float3 HaloPerPixelMotionBlur( Texture2D source, SamplerState pointSampler, Text
 	if ( longestLength < 0.5 )
 		return c;
 
-	float centreLength = max( length( HaloMotionBlurHalf( frameDepth, pixel, motion, blur, taps, pointSampler ) ), 0.5 );
-	float centreDepth = Depth::GetLinear( pixel );
+	float centreLength = max( length( centreVel.xy ), 0.5 );
+	float centreDepth = centreVel.z;
 	int count = clamp( (int)taps.x * 2, 8, 24 );
 	float jitter = frac( 52.9829189 * frac( dot( pixel, float2( 0.06711056, 0.00583715 ) ) ) ) - 0.5;
 
@@ -131,10 +142,11 @@ float3 HaloPerPixelMotionBlur( Texture2D source, SamplerState pointSampler, Text
 		float2 atUv = uv + longest * t * g_vInvViewportSize;
 		if ( any( at < 0 ) || any( at >= g_vViewportSize ) )
 			continue;
-		if ( HaloMotionBlurIsOverlay( frameDepth, at, pointSampler ) )
+		float4 sampleVel = velocity.Load( int3( clamp( (int2)at, 0, velSize - 1 ), 0 ) );
+		if ( sampleVel.w > 0.5 )
 			continue;
-		float depth = Depth::GetLinear( at );
-		float sampleLength = max( length( HaloMotionBlurHalf( frameDepth, at, motion, blur, taps, pointSampler ) ), 0.5 );
+		float depth = sampleVel.z;
+		float sampleLength = max( length( sampleVel.xy ), 0.5 );
 		float distance = abs( t ) * longestLength;
 		float front = saturate( 1 - ( depth - centreDepth ) / HaloMotionBlurSoftDepth );
 		float back = saturate( 1 - ( centreDepth - depth ) / HaloMotionBlurSoftDepth );

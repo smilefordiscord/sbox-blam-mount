@@ -113,30 +113,35 @@ public sealed class ObjectLightVolume
 			images[i] = new byte[sx * sy * sz * 4];
 
 		var lit = 0;
-		Parallel.For( 0, sz * sy, row =>
+		Parallel.For( 0, sy, () => (Scratch: sampler.CreateColumnScratch(), Lights: new ObjectLight[sz], Filled: new byte[sz], Lit: 0), ( y, _, state ) =>
 		{
-			var z = row / sy;
-			var y = row % sy;
 			var count = 0;
+			var cy = volume.Min.Y + (y + 0.5f) * volume.CellSize.Y;
 			for ( var x = 0; x < sx; x++ )
 			{
-				var point = volume.Min + new Vector3( x + 0.5f, y + 0.5f, z + 0.5f ) * volume.CellSize;
-				if ( !sampler.TryLightPoint( point, out var light ) )
-					continue;
+				var cx = volume.Min.X + (x + 0.5f) * volume.CellSize.X;
+				Array.Clear( state.Filled );
+				sampler.LightColumn( cx, cy, volume.Min.Z, volume.CellSize.Z, sz, state.Lights, state.Filled, state.Scratch );
+				for ( var z = 0; z < sz; z++ )
+				{
+					if ( state.Filled[z] == 0 )
+						continue;
 
-				var o = volume.Texel( x, y, z );
-				Write( images[0], o, light.Light0, 1 );
-				Write( images[1], o, light.ToLight0 * 0.5f + new Vector3( 0.5f ), 1 );
+					var light = state.Lights[z];
+					var o = volume.Texel( x, y, z );
+					Write( images[0], o, light.Light0, 1 );
+					Write( images[1], o, light.ToLight0 * 0.5f + new Vector3( 0.5f ), 1 );
 
-				// The bounce light travels up out of the ground: toward it is down, along -normal.
-				var normal = -light.ToLight1;
-				Write( images[2], o, light.Light1, normal.X * 0.5f + 0.5f );
-				Write( images[3], o, light.Reflection, normal.Y * 0.5f + 0.5f );
-				count++;
+					// The bounce light travels up out of the ground: toward it is down, along -normal.
+					var normal = -light.ToLight1;
+					Write( images[2], o, light.Light1, normal.X * 0.5f + 0.5f );
+					Write( images[3], o, light.Reflection, normal.Y * 0.5f + 0.5f );
+					count++;
+				}
 			}
 
-			System.Threading.Interlocked.Add( ref lit, count );
-		} );
+			return (state.Scratch, state.Lights, state.Filled, state.Lit + count);
+		}, state => System.Threading.Interlocked.Add( ref lit, state.Lit ) );
 
 		volume.LitCells = lit;
 		volume.Images = images;

@@ -49,19 +49,19 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			go.Tags.Add( BspSwitcher.BspTag( bspIndex ) );
 		}
 
-		var models = DecalModels.BuildDecorators( modelName, decorators );
-		if ( models.Count == 0 )
+		var aggregates = DecalModels.BuildDecorators( modelName, decorators );
+		if ( aggregates.Count == 0 )
 			return;
 
 		var parent = new GameObject( true, $"{name} decorators" );
 		parent.Tags.Add( BspSwitcher.BspTag( bspIndex ) );
-		foreach ( var model in models )
+		foreach ( var (model, fragments) in aggregates )
 		{
 			Models.Add( model );
-			var go = new GameObject( parent, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) );
-			var renderer = go.AddComponent<ModelRenderer>();
-			renderer.Model = model;
-			renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
+			var aggregate = new GameObject( parent, true, System.IO.Path.GetFileNameWithoutExtension( model.Name ) ).AddComponent<AggregateRenderer>();
+			aggregate.Model = model;
+			aggregate.Fragments = fragments;
+			aggregate.RenderType = ModelRenderer.ShadowRenderType.Off;
 		}
 	}
 

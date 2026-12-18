@@ -13,6 +13,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 	public static bool DebugDraw { get; set; }
 
 	const float ScanInterval = 1.0f;
+	const float PendingScanInterval = 0.25f;
 	const float SeparationSkin = 0.25f;
 	const float MaxStandableAngle = 46.0f;
 
@@ -51,6 +52,12 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 		public double StartTime;
 		public bool ActiveBodies = true;
 		public List<BoneBody> Bodies = [];
+		public bool HasCachedState;
+		public SceneModel LastSceneModel;
+		public string LastSequenceName;
+		public float LastSequenceTime;
+		public Transform LastWorldTransform;
+		public bool AnyBodyMoved;
 
 		public float AnimTimeAt( double time, float duration )
 		{
@@ -76,6 +83,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 	readonly Dictionary<GameObject, MovingObject> _byOwnerObject = [];
 	readonly Dictionary<PhysicsBody, BoneBody> _byPhysicsBody = [];
 	readonly List<PlayerSnapshot> _players = [];
+	readonly List<GameObject> _candidates = [];
 	RealTimeSince _sinceScan = ScanInterval;
 	bool _hasPending;
 
@@ -127,15 +135,17 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 
 		_sinceScan = 0;
 		_hasPending = false;
-		var candidates = Scene.FindAllWithTag( Tag ).ToList();
-		for ( var i = 0; i < candidates.Count; i++ )
+		_candidates.Clear();
+		_candidates.AddRange( Scene.FindAllWithTag( Tag ) );
+		for ( var i = 0; i < _candidates.Count; i++ )
 		{
-			if ( !TryBind( candidates[i] ) )
+			if ( !TryBind( _candidates[i] ) )
 				_hasPending = true;
 		}
+		_candidates.Clear();
 	}
 
-	// Returns true if go is bound, permanently ineligible, or invalid; false only when its SceneModel is not ready yet so Scan retries promptly.
+	// Returns true if go is bound, permanently ineligible, inactive, or invalid; false only when an active object's SceneModel is not ready yet so Scan retries.
 	bool TryBind( GameObject go )
 	{
 		if ( !go.IsValid() || _tracked.Contains( go ) )
@@ -151,7 +161,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 			return true;
 
 		if ( !Application.IsHeadless && !renderer.SceneModel.IsValid() )
-			return false;
+			return !(go.Active && renderer.Active);
 
 		Bind( go, renderer, physicsModel, modelPhysics, modelCollider );
 		return true;
@@ -416,7 +426,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 		if ( Scene.IsEditor )
 			return;
 
-		if ( _hasPending || _sinceScan >= ScanInterval )
+		if ( (_hasPending && _sinceScan >= PendingScanInterval) || _sinceScan >= ScanInterval )
 			Scan();
 
 		var dt = Time.Delta;
@@ -450,6 +460,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 			if ( active != obj.ActiveBodies )
 			{
 				obj.ActiveBodies = active;
+				obj.HasCachedState = false;
 				foreach ( var body in obj.Bodies )
 				{
 					if ( body.PhysicsBody.IsValid() )
@@ -470,6 +481,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 				obj.Renderer.PlaybackRate = 0;
 			}
 
+			var world = obj.GameObject.WorldTransform;
 			if ( obj.OwnedPlayback && so.IsValid() )
 			{
 				var duration = so.CurrentSequence.Duration;
@@ -479,13 +491,34 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 					so.Update( 0 );
 				}
 			}
-			else if ( so.IsValid() )
+			else if ( !obj.OwnedPlayback )
 			{
-				// Externally driven animations (e.g. Halo3ScriptHost) write Sequence.Time: ensure bone transforms reflect it.
-				so.Update( 0 );
+				var seqName = obj.Renderer.Sequence.Name;
+				var seqTime = obj.Renderer.Sequence.Time;
+				var unchanged = obj.HasCachedState
+					&& obj.LastSceneModel == so
+					&& string.Equals( obj.LastSequenceName, seqName, StringComparison.Ordinal )
+					&& obj.LastSequenceTime == seqTime
+					&& obj.LastWorldTransform.Position.AlmostEqual( world.Position, 1e-4f )
+					&& obj.LastWorldTransform.Rotation.AlmostEqual( world.Rotation, 1e-6f )
+					&& obj.LastWorldTransform.Scale.AlmostEqual( world.Scale, 1e-4f );
+				if ( unchanged && !obj.AnyBodyMoved )
+					continue;
+
+				obj.HasCachedState = true;
+				obj.LastSceneModel = so;
+				obj.LastSequenceName = seqName;
+				obj.LastSequenceTime = seqTime;
+				obj.LastWorldTransform = world;
+
+				if ( !unchanged && so.IsValid() )
+				{
+					// Externally driven animations (e.g. Halo3ScriptHost) write Sequence.Time: ensure bone transforms reflect it.
+					so.Update( 0 );
+				}
 			}
 
-			var world = obj.GameObject.WorldTransform;
+			var anyMoved = false;
 			for ( var b = 0; b < obj.Bodies.Count; b++ )
 			{
 				var body = obj.Bodies[b];
@@ -507,6 +540,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 
 				if ( body.Moved )
 				{
+					anyMoved = true;
 					body.LinearVelocity = (next.Position - prev.Position) / dt;
 					body.AngularVelocity = ComputeAngularVelocity( prev.Rotation, next.Rotation, dt );
 					body.SweptBounds = body.LocalBounds.Transform( prev ).AddBBox( body.LocalBounds.Transform( next ) ).Grow( 64f );
@@ -521,6 +555,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 					body.SweptBounds = body.LocalBounds.Transform( next ).Grow( 16f );
 				}
 			}
+			obj.AnyBodyMoved = anyMoved;
 		}
 
 		// Provide exact rigid surface velocity to players standing on a moving body before PlayerController.PrePhysicsStep runs.

@@ -1,3 +1,4 @@
+using System.Threading;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
 
@@ -41,24 +42,44 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		var buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		KeepModels();
 		var probes = StartProbes( cancel => Halo3ProbeVolume.Prepare( Host, cache, cancel ) );
-		// Decode placed objects' models on workers while BSP geometry and decals build.
-		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache ) );
+
+		// The scenario plan, read once for every builder that places objects (null if it can't be read: ScenarioObjectsBuilder.Build reports it).
+		ScenarioPlan plan = null;
 		try
 		{
+			plan = ScenarioObjectsBuilder.Plan( cache );
+		}
+		catch ( Exception )
+		{
+		}
+
+		// Decode placed objects' models and the scene's textures on workers while BSP geometry and decals build.
+		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache, plan: plan ) );
+		var textures = StartTexturePrewarm( cache, ScenarioObjectsBuilder.CollectRenderModels( plan ) );
+
+		// The level's and the decals' CPU work starts on workers now; their builds below make the materials, models and objects on this thread.
+		var cancelPrepare = new CancellationTokenSource();
+		StructureBspBuilder.Prepared level = null;
+		Task<List<Halo3DecalBuilder.PreparedBsp>> decals = null;
+		try
+		{
+			level = StructureBspBuilder.Start( Host, cache, plan, cancelPrepare.Token );
+			decals = Halo3DecalBuilder.Start( Host, cache, cancelPrepare.Token );
+
 			// Level geometry and collision (StructureBspBuilder.cs).
 			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			StructureBspBuilder.Build( Host, cache, Models );
+			StructureBspBuilder.Build( Host, cache, Models, level );
 			WaterVolumeTriggers.Build( Host, cache );
 			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			Halo3DecalBuilder.Build( Host, cache, Models );
+			Halo3DecalBuilder.Build( Host, cache, Models, decals );
 			var decalsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Objects, multiplayer spawns and objects, the sky (ScenarioObjectsBuilder.cs).
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			ScenarioObjectsBuilder.Build( Host, cache, Models );
+			ScenarioObjectsBuilder.Build( Host, cache, Models, plan );
 			var objectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
@@ -90,7 +111,9 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 			var probesMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;
-			Host.Logger.Info( $"{cache.Name} scene built in {totalMs:0} ms: bsp {bspMs:0}, decals {decalsMs:0}, objects {objectsMs:0}, flares {flaresMs:0}, sounds {soundsMs:0}, effects {effectsMs:0}, visibility {visibilityMs:0}, probes {probesMs:0} ({FormatPrewarm( prewarm )})" );
+			var texturePrewarm = textures.IsCompletedSuccessfully ? textures.Result : null;
+			var texturesPrewarmed = texturePrewarm is null ? "0 textures" : $"{texturePrewarm.Prepared}/{texturePrewarm.Queued} textures in {texturePrewarm.ElapsedMilliseconds:0} ms";
+			Host.Logger.Info( $"{cache.Name} scene built in {totalMs:0} ms: bsp {bspMs:0}, decals {decalsMs:0}, objects {objectsMs:0}, flares {flaresMs:0}, sounds {soundsMs:0}, effects {effectsMs:0}, visibility {visibilityMs:0}, probes {probesMs:0} ({FormatPrewarm( prewarm )}, prewarmed {texturesPrewarmed})" );
 		}
 		catch
 		{
@@ -99,8 +122,30 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		}
 		finally
 		{
+			// Whatever is still laid out for nothing stops at its next BSP; its result or failure is dropped.
+			cancelPrepare.Cancel();
+			level?.Observe();
+			if ( decals is not null )
+				_ = decals.ContinueWith( static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
 			prewarm?.Finish();
+			_ = textures.ContinueWith( static t =>
+			{
+				if ( t.IsCompletedSuccessfully )
+					t.Result?.Finish();
+				else
+					_ = t.Exception;
+			}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
 		}
+	}
+
+	// Collects and starts preparing the scene's textures on a worker (the collection reads tags too), alongside the model prewarm.
+	Task<ModelPrewarm> StartTexturePrewarm( CacheFile cache, List<TagEntry> renderModels )
+	{
+		var host = Host;
+		if ( host is null )
+			return Task.FromResult<ModelPrewarm>( null );
+		var mount = host.RegisteredMount;
+		return Task.Run( () => host.Read( () => ModelPrewarm.Start( mount, ScenarioObjectsBuilder.CollectTexturePaths( cache, renderModels ), ModelPrewarm.TextureConcurrency ) ) );
 	}
 
 	string BuildVisibility( CacheFile cache )

@@ -3,11 +3,27 @@ using System.Text.RegularExpressions;
 
 namespace Sandbox.Mounting.Blam;
 
-// A shader's per-material parameters, a float4 texel each in a texture per material that the material only holds the bindless index of, as Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel.
+// A shader's per-material parameters, a float4 texel each along the material's row of a paged parameter texture (PageRows materials a page), of which the material only holds the page's bindless index and its row, as Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel.
+// Paging keeps a map's thousand-odd materials to a few textures and bindless indices instead of one each.
 // The layout and defaults are the shader's own param and texture defines (e.g. H3Param and H3Texture), read from the copy of the shader embedded in this assembly.
 // Writes before Commit stay on the CPU, and after it each write uploads the row (or once at the end of a Batch).
 sealed class MaterialParamTable
 {
+	// Rows a page holds: materials that share one texture and bindless index.
+	const int PageRows = 256;
+
+	// How long a dead material's row waits before another material gets it. Its block is only finalized once the material itself is collected, long after any draw used it; the wait is a margin on top.
+	const long RetireDelayMs = 5000;
+
+	// A texture of PageRows rows of the layout's width; Next is its first row never handed out.
+	internal sealed class Page
+	{
+		public Texture Texture;
+		public int Next;
+	}
+
+	readonly record struct Retired( Page Page, int Row, long Ready );
+
 	// A name's place in the row: its slot and components; Empty is the colour of a texture slot's empty texture, null for a value.
 	sealed record Entry( int Slot, int Component, int Count, Color? Empty );
 
@@ -22,10 +38,22 @@ sealed class MaterialParamTable
 	{
 		public MaterialParamTable Table;
 		public float[] Data;
-		public Texture Texture;
+		// The page and row the block uploads to once committed (null and -1 until then); the block holds the page, so the page's texture lives as long as any material on it.
+		public Page Page;
+		public int Row = -1;
 		public Dictionary<string, Texture> Held = new( StringComparer.Ordinal );
 		public int Batches;
 		public bool Dirty;
+
+		// Only a committed block, which has a row to give back, is finalized (Commit registers it).
+		public Block() => GC.SuppressFinalize( this );
+
+		// The material is gone: its row goes back to the table after RetireDelayMs.
+		~Block()
+		{
+			if ( Page is { } page && Row >= 0 && Table is { } table )
+				table._retired.Enqueue( new Retired( page, Row, Environment.TickCount64 + RetireDelayMs ) );
+		}
 	}
 
 	// Every table's blocks, so the shared SetParam can find a material's table without knowing its shader.
@@ -36,8 +64,14 @@ sealed class MaterialParamTable
 	readonly string _paramMacro;
 	readonly string _textureMacro;
 	readonly Lazy<Layout> _layout;
-	readonly List<(Material Material, Block Block, long Since)> _uncommitted = new();
+	readonly Dictionary<Block, (Material Material, long Since)> _uncommitted = new();
 	readonly object _lock = new();
+
+	// Every page made (held for good: a page outlives its materials, whose rows go to later ones), the one handing out new rows, rows free to reuse, and dead materials' rows waiting out RetireDelayMs (queued by finalizers, so lock-free).
+	readonly List<Page> _pages = new();
+	Page _current;
+	readonly Stack<(Page Page, int Row)> _free = new();
+	readonly System.Collections.Concurrent.ConcurrentQueue<Retired> _retired = new();
 
 	public string IndexParameter { get; }
 
@@ -55,6 +89,14 @@ sealed class MaterialParamTable
 
 	// The table a material's block belongs to, null for a material no table holds.
 	public static MaterialParamTable Of( Material material ) => material is not null && Blocks.TryGetValue( material, out var block ) ? block.Table : null;
+
+	internal static bool TryGetBlock( Material material, out Block block )
+	{
+		if ( material is not null && Blocks.TryGetValue( material, out block ) )
+			return true;
+		block = null;
+		return false;
+	}
 
 	public bool Holds( string name ) => name is not null && _layout.Value.Entries.ContainsKey( name );
 
@@ -138,7 +180,7 @@ sealed class MaterialParamTable
 				block.Data[entry.Slot * 4] = EmptyTexture( empty ).Index;
 		}
 		Blocks.Add( material, block );
-		_uncommitted.Add( (material, block, Environment.TickCount64) );
+		_uncommitted[block] = (material, Environment.TickCount64);
 		return block;
 	}
 
@@ -185,11 +227,88 @@ sealed class MaterialParamTable
 			block.Dirty = true;
 			return;
 		}
-		if ( block.Texture is { } texture )
-			texture.Update( new ReadOnlySpan<float>( block.Data ), 0, 0, _layout.Value.Width, 1 );
+		if ( block.Page is { } page )
+			page.Texture.Update( new ReadOnlySpan<float>( block.Data ), 0, block.Row, _layout.Value.Width, 1 );
 	}
 
-	// Makes the material's parameter texture from its block and points the material at it: once it's built, as every later write uploads.
+	// A row for a block's data: a retired row whose wait is over, else the current page's next, else the first of a new page (made with the data in it, so uploaded is true). Call under _lock.
+	(Page Page, int Row) AllocateRow( float[] data, out bool uploaded )
+	{
+		uploaded = false;
+		// Finalizers enqueue in the order they run with a fixed delay, so the queue is in Ready order and only this (under _lock) dequeues.
+		var now = Environment.TickCount64;
+		while ( _retired.TryPeek( out var retired ) && retired.Ready <= now && _retired.TryDequeue( out retired ) )
+			_free.Push( (retired.Page, retired.Row) );
+		if ( _free.TryPop( out var free ) )
+			return free;
+
+		if ( _current is { } current && current.Next < PageRows )
+			return (current, current.Next++);
+
+		var width = _layout.Value.Width;
+		var initial = new float[width * PageRows * 4];
+		data.CopyTo( initial, 0 );
+		var page = new Page
+		{
+			Texture = Texture.Create( width, PageRows, ImageFormat.RGBA32323232F )
+				.WithData( new ReadOnlySpan<float>( initial ) )
+				.WithDynamicUsage()
+				.Finish(),
+			Next = 1,
+		};
+		_pages.Add( page );
+		_current = page;
+		uploaded = true;
+		return (page, 0);
+	}
+
+	// Writes a value into the material's block and uploads it in a single lock/lookup; false for a name the block doesn't hold.
+	bool WriteAndUpload( Material material, string name, ReadOnlySpan<float> value )
+	{
+		if ( material is null || EntryOf( name ) is not { } entry )
+			return false;
+		lock ( _lock )
+		{
+			var block = BlockOf( material );
+			value[..Math.Min( value.Length, entry.Count )].CopyTo( block.Data.AsSpan( entry.Slot * 4 + entry.Component ) );
+			UploadBlock( block );
+		}
+		return true;
+	}
+
+	internal bool TryWriteAndUpload( Block block, string name, ReadOnlySpan<float> value )
+	{
+		if ( EntryOf( name ) is not { } entry )
+			return false;
+		lock ( _lock )
+		{
+			value[..Math.Min( value.Length, entry.Count )].CopyTo( block.Data.AsSpan( entry.Slot * 4 + entry.Component ) );
+			UploadBlock( block );
+		}
+		return true;
+	}
+
+	internal bool TrySetTexture( Material material, Block block, string name, Texture texture, bool srgbView )
+	{
+		if ( EntryOf( name ) is not { } entry )
+			return false;
+		var index = texture is not null ? texture.Index + (srgbView ? 1 : 0) : entry.Empty is { } empty ? EmptyTexture( empty ).Index : -1;
+		bool had;
+		lock ( _lock )
+		{
+			had = block.Held.ContainsKey( name );
+			if ( texture is null )
+				block.Held.Remove( name );
+			else
+				block.Held[name] = texture;
+			block.Data[entry.Slot * 4 + entry.Component] = index;
+			UploadBlock( block );
+		}
+		material.AskForMips( name, texture, had );
+		return true;
+	}
+
+	// Gives the material's block a row of a parameter texture page, uploads it and points the material at it (the page's bindless index, the row): once it's built, as every later write uploads.
 	public void Commit( Material material )
 	{
 		if ( material is null )
@@ -197,30 +316,39 @@ sealed class MaterialParamTable
 		lock ( _lock )
 		{
 			var block = BlockOf( material );
-			_uncommitted.RemoveAll( u => u.Block == block );
-			if ( block.Texture is not null )
+			_uncommitted.Remove( block );
+			if ( block.Page is not null )
 				return;
-			block.Texture = Texture.Create( _layout.Value.Width, 1, ImageFormat.RGBA32323232F )
-				.WithData( new ReadOnlySpan<float>( block.Data ) )
-				.WithDynamicUsage()
-				.Finish();
-			material.Set( IndexParameter, (float)block.Texture.Index );
+			var (page, row) = AllocateRow( block.Data, out var uploaded );
+			block.Page = page;
+			block.Row = row;
+			GC.ReRegisterForFinalize( block );
+			if ( !uploaded )
+				page.Texture.Update( new ReadOnlySpan<float>( block.Data ), 0, row, _layout.Value.Width, 1 );
+			material.Set( IndexParameter, new Vector2( page.Texture.Index, row ) );
 		}
 	}
 
 	// Commits the blocks left waiting over a second (call once a frame), so a material some path built without committing still draws with its parameters.
 	public void CommitPending()
 	{
-		List<Material> pending;
+		List<Material> pending = null;
 		lock ( _lock )
 		{
 			if ( _uncommitted.Count == 0 )
 				return;
 			var before = Environment.TickCount64 - 1000;
-			pending = _uncommitted.Where( u => u.Since < before ).Select( u => u.Material ).ToList();
+			foreach ( var entry in _uncommitted.Values )
+			{
+				if ( entry.Since < before )
+					(pending ??= new List<Material>()).Add( entry.Material );
+			}
 		}
-		foreach ( var material in pending )
-			Commit( material );
+		if ( pending is not null )
+		{
+			for ( var i = 0; i < pending.Count; i++ )
+				Commit( pending[i] );
+		}
 	}
 
 	// Forgets the blocks still waiting to be committed (mount shutdown).
@@ -241,42 +369,34 @@ sealed class MaterialParamTable
 			var from = BlockOf( source );
 			var block = new Block { Table = this, Data = (float[])from.Data.Clone(), Held = new Dictionary<string, Texture>( from.Held, StringComparer.Ordinal ) };
 			Blocks.AddOrUpdate( copy, block );
-			_uncommitted.Add( (copy, block, Environment.TickCount64) );
+			_uncommitted[block] = (copy, Environment.TickCount64);
 		}
-		// The copy came with the source's index: it reads its own parameters from its commit on, the shader's defaults until then.
-		copy.Set( IndexParameter, -1f );
+		// The copy came with the source's page and row: it reads its own parameters from its commit on, the shader's defaults until then.
+		copy.Set( IndexParameter, new Vector2( -1f, 0f ) );
 		return copy;
 	}
 
 	public void Set( Material material, string name, float value )
 	{
-		if ( Write( material, name, [value] ) )
-			Upload( material );
-		else
+		if ( !WriteAndUpload( material, name, [value] ) )
 			material?.Set( name, value );
 	}
 
 	public void Set( Material material, string name, Vector2 value )
 	{
-		if ( Write( material, name, [value.x, value.y] ) )
-			Upload( material );
-		else
+		if ( !WriteAndUpload( material, name, [value.x, value.y] ) )
 			material?.Set( name, value );
 	}
 
 	public void Set( Material material, string name, Vector3 value )
 	{
-		if ( Write( material, name, [value.x, value.y, value.z] ) )
-			Upload( material );
-		else
+		if ( !WriteAndUpload( material, name, [value.x, value.y, value.z] ) )
 			material?.Set( name, value );
 	}
 
 	public void Set( Material material, string name, Vector4 value )
 	{
-		if ( Write( material, name, value ) )
-			Upload( material );
-		else
+		if ( !WriteAndUpload( material, name, [value.x, value.y, value.z, value.w] ) )
 			material?.Set( name, value );
 	}
 
@@ -304,8 +424,8 @@ sealed class MaterialParamTable
 			else
 				block.Held[name] = texture;
 			block.Data[entry.Slot * 4 + entry.Component] = index;
+			UploadBlock( block );
 		}
-		Upload( material );
 		material.AskForMips( name, texture, had );
 	}
 
@@ -314,6 +434,11 @@ sealed class MaterialParamTable
 	{
 		if ( material is null || !Blocks.TryGetValue( material, out var block ) || block.Table != this )
 			return default;
+		return Batch( block );
+	}
+
+	internal BatchScope Batch( Block block )
+	{
 		lock ( _lock )
 			block.Batches++;
 		return new BatchScope( block );
@@ -345,17 +470,12 @@ sealed class MaterialParamTable
 // Halo3MaterialParams has its own SetParam that wins inside Sandbox.Mounting.Blam.Halo3 and makes Halo 3's blocks on first write.
 static class MaterialParams
 {
-	static MaterialParamTable TableFor( Material material, string name )
+	static void LogMissing( MaterialParamTable table, Material material, string name )
 	{
-		if ( MaterialParamTable.Of( material ) is not { } table )
-			return null;
-		if ( table.Holds( name ) )
-			return table;
 #if DEBUG
 		if ( table.Strict && Missing.TryAdd( name, 0 ) )
 			Log.Warning( $"{name} isn't in {material.Name}'s parameter texture layout: it goes to material.Set, which its shader doesn't read" );
 #endif
-		return null;
 	}
 
 #if DEBUG
@@ -364,53 +484,72 @@ static class MaterialParams
 
 	public static void SetParam( this Material material, string name, float value )
 	{
-		if ( TableFor( material, name ) is { } table )
-			table.Set( material, name, value );
-		else
-			material?.Set( name, value );
+		if ( MaterialParamTable.TryGetBlock( material, out var block ) )
+		{
+			if ( block.Table.TryWriteAndUpload( block, name, [value] ) )
+				return;
+			LogMissing( block.Table, material, name );
+		}
+		material?.Set( name, value );
 	}
 
 	public static void SetParam( this Material material, string name, Vector2 value )
 	{
-		if ( TableFor( material, name ) is { } table )
-			table.Set( material, name, value );
-		else
-			material?.Set( name, value );
+		if ( MaterialParamTable.TryGetBlock( material, out var block ) )
+		{
+			if ( block.Table.TryWriteAndUpload( block, name, [value.x, value.y] ) )
+				return;
+			LogMissing( block.Table, material, name );
+		}
+		material?.Set( name, value );
 	}
 
 	public static void SetParam( this Material material, string name, Vector3 value )
 	{
-		if ( TableFor( material, name ) is { } table )
-			table.Set( material, name, value );
-		else
-			material?.Set( name, value );
+		if ( MaterialParamTable.TryGetBlock( material, out var block ) )
+		{
+			if ( block.Table.TryWriteAndUpload( block, name, [value.x, value.y, value.z] ) )
+				return;
+			LogMissing( block.Table, material, name );
+		}
+		material?.Set( name, value );
 	}
 
 	public static void SetParam( this Material material, string name, Vector4 value )
 	{
-		if ( TableFor( material, name ) is { } table )
-			table.Set( material, name, value );
-		else
-			material?.Set( name, value );
+		if ( MaterialParamTable.TryGetBlock( material, out var block ) )
+		{
+			if ( block.Table.TryWriteAndUpload( block, name, [value.x, value.y, value.z, value.w] ) )
+				return;
+			LogMissing( block.Table, material, name );
+		}
+		material?.Set( name, value );
 	}
 
 	public static void SetParam( this Material material, string name, Texture texture )
 	{
-		if ( TableFor( material, name ) is { } table )
-			table.Set( material, name, texture );
-		else
-			material?.Set( name, texture );
+		if ( MaterialParamTable.TryGetBlock( material, out var block ) )
+		{
+			if ( block.Table.TrySetTexture( material, block, name, texture, false ) )
+				return;
+			LogMissing( block.Table, material, name );
+		}
+		material?.Set( name, texture );
 	}
 
 	// A bindless index parameter: into the material's parameter texture, whose block then holds the texture, else Borealis.SetBindless.
 	public static void SetBindlessParam( this Material material, string name, Texture texture )
 	{
-		if ( TableFor( material, name ) is { } table )
-			table.Set( material, name, texture );
-		else
-			material.SetBindless( name, texture );
+		if ( MaterialParamTable.TryGetBlock( material, out var block ) )
+		{
+			if ( block.Table.TrySetTexture( material, block, name, texture, false ) )
+				return;
+			LogMissing( block.Table, material, name );
+		}
+		material.SetBindless( name, texture );
 	}
 
 	// One upload for a run of SetParam writes on the material (e.g. object lighting's dozen), as `using ( material.BatchParams() ) { ... }`.
-	public static MaterialParamTable.BatchScope BatchParams( this Material material ) => MaterialParamTable.Of( material )?.Batch( material ) ?? default;
+	public static MaterialParamTable.BatchScope BatchParams( this Material material ) =>
+		MaterialParamTable.TryGetBlock( material, out var block ) ? block.Table.Batch( block ) : default;
 }

@@ -22,7 +22,7 @@ sealed class PhantomVolumes
 			new( ShapeKind.Sphere, center, Rotation.Identity, default, radius, default, default, [], BBox.FromPositionAndSize( center, radius * 2 ) );
 
 		public static Shape Pill( Vector3 bottom, Vector3 top, float radius ) => new( ShapeKind.Pill, (bottom + top) / 2, Rotation.Identity, default, radius, bottom, top, [],
-			BBox.FromPoints( [bottom, top] ).Grow( radius ) );
+			new BBox( Vector3.Min( bottom, top ), Vector3.Max( bottom, top ) ).Grow( radius ) );
 
 		public static Shape Box( Vector3 center, Rotation rotation, Vector3 halfExtents, float shell )
 		{
@@ -68,6 +68,9 @@ sealed class PhantomVolumes
 	// A placed object with phantoms, and its volumes.
 	readonly record struct Placed( ModelRenderer Renderer, Volume[] Volumes );
 
+	// Per-step snapshot of an active placed object's transform, scale and union world bounds.
+	readonly record struct ActivePlaced( Placed Placed, Transform Transform, float Scale, BBox Bounds );
+
 	enum MoverKind
 	{
 		Player,
@@ -92,6 +95,9 @@ sealed class PhantomVolumes
 	static readonly Dictionary<string, Dictionary<string, Volume[]>> Tables = new( StringComparer.OrdinalIgnoreCase );
 
 	readonly List<Placed> _placed = new();
+	readonly List<ActivePlaced> _activePlaced = new();
+	readonly HashSet<Rigidbody> _playerBodies = new();
+	readonly List<GameObject> _goneLaunched = new();
 	readonly Dictionary<GameObject, RealTimeSince> _launched = new();
 	readonly HashSet<GameObject> _latched = new();
 	readonly HashSet<Volume> _occupied = new( ReferenceEqualityComparer.Instance );
@@ -208,57 +214,84 @@ sealed class PhantomVolumes
 		if ( dt <= 0 )
 			return;
 
-		// Where the phantoms reach this step, to leave out props nowhere near one.
-		var reach = default( BBox? );
-		foreach ( var placed in _placed )
+		// Precompute each active placed object's transform and world bounds once per step.
+		_activePlaced.Clear();
+		for ( var i = 0; i < _placed.Count; i++ )
 		{
-			if ( !placed.Renderer.IsValid() )
+			var placed = _placed[i];
+			if ( !placed.Renderer.IsValid() || !placed.Renderer.Active )
 				continue;
+			var transform = placed.Renderer.WorldTransform;
+			var scale = transform.UniformScale;
+			if ( scale <= 0 )
+				continue;
+			var placedBounds = default( BBox? );
 			foreach ( var volume in placed.Volumes )
 			{
-				var box = volume.Shape.Bounds.Transform( placed.Renderer.WorldTransform );
-				reach = reach is { } r ? r.AddBBox( box ) : box;
+				var box = volume.Shape.Bounds.Transform( transform );
+				placedBounds = placedBounds is { } r ? r.AddBBox( box ) : box;
 			}
+			if ( placedBounds is { } bounds )
+				_activePlaced.Add( new ActivePlaced( placed, transform, scale, bounds ) );
 		}
-		if ( reach is not { } near )
+		if ( _activePlaced.Count == 0 && _launched.Count == 0 && _latched.Count == 0 )
 			return;
 
 		_occupied.Clear();
+		_playerBodies.Clear();
 
 		foreach ( var player in scene.GetAllComponents<PlayerController>() )
 		{
+			if ( player.Body.IsValid() )
+				_playerBodies.Add( player.Body );
 			if ( player.IsProxy || !player.Body.IsValid() || !player.Body.MotionEnabled )
 				continue;
 			var up = player.WorldRotation.Up;
 			var radius = player.BodyRadius * player.WorldScale.x;
 			var bottom = player.WorldPosition + up * radius;
 			var top = player.WorldPosition + up * MathF.Max( player.CurrentHeight * player.WorldScale.x - radius, radius );
-			Push( new Mover( player.GameObject, player, player.Body, MoverKind.Player, 1f, bottom, top, radius ), near, gravity, worldScale, dt );
+			Push( new Mover( player.GameObject, player, player.Body, MoverKind.Player, 1f, bottom, top, radius ), gravity, worldScale, dt );
 		}
 
 		foreach ( var body in scene.GetAllComponents<Rigidbody>() )
 		{
-			if ( body.IsProxy || !body.MotionEnabled || body.PhysicsBody is not { IsValid: true } physics || body.GetComponent<PlayerController>() is not null )
+			if ( body.IsProxy || !body.MotionEnabled || body.PhysicsBody is not { IsValid: true } physics || _playerBodies.Contains( body ) )
 				continue;
 			var center = physics.MassCenter;
-			if ( !near.Contains( center ) && !_launched.ContainsKey( body.GameObject ) && !_latched.Contains( body.GameObject ) )
+			if ( !NearAny( center ) && !_launched.ContainsKey( body.GameObject ) && !_latched.Contains( body.GameObject ) )
 				continue;
 			var kind = body.GameObject.Tags.Has( "halo_vehicle" ) || body.GameObject.Tags.Has( "vehicle" ) ? MoverKind.Vehicle : MoverKind.Prop;
 			var mass = physics.Mass > 0.001f ? physics.Mass : 1f;
-			Push( new Mover( body.GameObject, null, body, kind, mass, center, center, 0 ), near, gravity, worldScale, dt );
+			Push( new Mover( body.GameObject, null, body, kind, mass, center, center, 0 ), gravity, worldScale, dt );
 		}
 
 		// Movers that went away.
 		if ( _launched.Count > 0 )
 		{
-			foreach ( var gone in _launched.Keys.Where( g => !g.IsValid() ).ToList() )
-				_launched.Remove( gone );
+			_goneLaunched.Clear();
+			foreach ( var g in _launched.Keys )
+			{
+				if ( !g.IsValid() )
+					_goneLaunched.Add( g );
+			}
+			for ( var i = 0; i < _goneLaunched.Count; i++ )
+				_launched.Remove( _goneLaunched[i] );
 		}
 		if ( _latched.Count > 0 )
 			_latched.RemoveWhere( g => !g.IsValid() );
 
 		if ( DebugDraw )
 			Draw( scene );
+	}
+
+	bool NearAny( Vector3 point )
+	{
+		for ( var i = 0; i < _activePlaced.Count; i++ )
+		{
+			if ( _activePlaced[i].Bounds.Contains( point ) )
+				return true;
+		}
+		return false;
 	}
 
 	// Each volume's shape (a hull as its bounds), and a line along its marker's push.
@@ -304,7 +337,7 @@ sealed class PhantomVolumes
 		_ => (flags & (PhantomFlags.IgnoresNonPlayers | PhantomFlags.IgnoresCrates)) != 0,
 	};
 
-	void Push( in Mover mover, BBox near, Vector3 gravity, float worldScale, float dt )
+	void Push( in Mover mover, Vector3 gravity, float worldScale, float dt )
 	{
 		var velocity = mover.Body.Velocity;
 		var change = Vector3.Zero;
@@ -314,25 +347,23 @@ sealed class PhantomVolumes
 		var isPlayer = mover.Player is not null;
 
 		_hits.Clear();
-		if ( near.Grow( mover.Reach ).Overlaps( BBox.FromPoints( [mover.Bottom, mover.Top] ) ) )
+		if ( _activePlaced.Count > 0 )
 		{
-			foreach ( var placed in _placed )
+			var moverBounds = new BBox( Vector3.Min( mover.Bottom, mover.Top ), Vector3.Max( mover.Bottom, mover.Top ) ).Grow( mover.Reach );
+			for ( var i = 0; i < _activePlaced.Count; i++ )
 			{
-				if ( !placed.Renderer.IsValid() || !placed.Renderer.Active )
+				var active = _activePlaced[i];
+				if ( !active.Bounds.Overlaps( moverBounds ) )
 					continue;
-				var transform = placed.Renderer.WorldTransform;
-				var scale = transform.UniformScale;
-				if ( scale <= 0 )
-					continue;
-				var bottom = transform.PointToLocal( mover.Bottom );
-				var top = transform.PointToLocal( mover.Top );
-				var reach = mover.Reach / scale;
-				foreach ( var volume in placed.Volumes )
+				var bottom = active.Transform.PointToLocal( mover.Bottom );
+				var top = active.Transform.PointToLocal( mover.Top );
+				var reach = mover.Reach / active.Scale;
+				foreach ( var volume in active.Placed.Volumes )
 				{
 					if ( Ignores( volume.Type.Flags, mover.Kind ) )
 						continue;
 					if ( Inside( volume.Shape, bottom, top, reach ) )
-						_hits.Add( (placed, volume, scale) );
+						_hits.Add( (active.Placed, volume, active.Scale) );
 				}
 			}
 		}
@@ -409,7 +440,7 @@ sealed class PhantomVolumes
 	static bool Inside( Shape shape, Vector3 bottom, Vector3 top, float reach )
 	{
 		var bounds = shape.Bounds.Grow( reach );
-		if ( !bounds.Overlaps( BBox.FromPoints( [bottom, top] ) ) )
+		if ( !bounds.Overlaps( new BBox( Vector3.Min( bottom, top ), Vector3.Max( bottom, top ) ) ) )
 			return false;
 		for ( var i = 0; i < Samples; i++ )
 		{

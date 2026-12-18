@@ -10,6 +10,7 @@ namespace HaloWeapons;
 // explosions and Sandbox weapons, shattering and disabling both renderers and colliders across host & clients.
 public sealed class HaloBreakables : GameObjectSystem<HaloBreakables> {
 	const float ScanIntervalSeconds = 0.25f;
+	const float IgnorePruneIntervalSeconds = 2.0f;
 	const int GlassMaterialType = 9;
 	const float FallbackVitality = 15f;
 
@@ -102,8 +103,11 @@ public sealed class HaloBreakables : GameObjectSystem<HaloBreakables> {
 	readonly Dictionary<(int Bsp, int Breakable), GroupState> _groups = new();
 	readonly Dictionary<int, BspBreakableMeta[]> _bspMeta = new();
 	readonly HashSet<GameObject> _seenObjects = new();
+	readonly HashSet<GameObject> _ignored = new();
+	readonly List<GameObject> _pruneBuffer = new();
 	string _mapName;
 	TimeUntil _nextScan;
+	TimeUntil _nextIgnorePrune;
 
 	public HaloBreakables( Scene scene ) : base( scene ) {
 		Listen( Stage.StartUpdate, 0, Update, "Halo.Breakables" );
@@ -119,18 +123,31 @@ public sealed class HaloBreakables : GameObjectSystem<HaloBreakables> {
 	}
 
 	void Prune() {
-		if ( _seenObjects.Count == 0 ) return;
-		List<GameObject> gone = null;
-		foreach ( var go in _seenObjects ) {
-			if ( !go.IsValid() ) (gone ??= new()).Add( go );
-		}
-		if ( gone is null ) return;
-		foreach ( var go in gone ) _seenObjects.Remove( go );
+		if ( _seenObjects.Count > 0 ) {
+			_pruneBuffer.Clear();
+			foreach ( var go in _seenObjects ) {
+				if ( !go.IsValid() ) _pruneBuffer.Add( go );
+			}
+			if ( _pruneBuffer.Count > 0 ) {
+				for ( var i = 0; i < _pruneBuffer.Count; i++ ) _seenObjects.Remove( _pruneBuffer[i] );
+				_pruneBuffer.Clear();
 
-		foreach ( var group in _groups.Values ) {
-			group.Renderers.RemoveAll( r => !r.IsValid() );
-			group.Colliders.RemoveAll( c => !c.IsValid() );
-			group.Surfaces.RemoveAll( s => !s.IsValid() );
+				foreach ( var group in _groups.Values ) {
+					group.Renderers.RemoveAll( r => !r.IsValid() );
+					group.Colliders.RemoveAll( c => !c.IsValid() );
+					group.Surfaces.RemoveAll( s => !s.IsValid() );
+				}
+			}
+		}
+
+		if ( _ignored.Count > 0 && _nextIgnorePrune <= 0 ) {
+			_nextIgnorePrune = IgnorePruneIntervalSeconds;
+			_pruneBuffer.Clear();
+			foreach ( var go in _ignored ) {
+				if ( !go.IsValid() ) _pruneBuffer.Add( go );
+			}
+			for ( var i = 0; i < _pruneBuffer.Count; i++ ) _ignored.Remove( _pruneBuffer[i] );
+			_pruneBuffer.Clear();
 		}
 	}
 
@@ -162,8 +179,11 @@ public sealed class HaloBreakables : GameObjectSystem<HaloBreakables> {
 	}
 
 	GroupState RegisterObject( GameObject go, ModelCollider collider, ModelRenderer renderer ) {
-		if ( !go.IsValid() ) return null;
-		if ( IntTag( go, "breakable_" ) is not int breakableIndex ) return null;
+		if ( !go.IsValid() || _ignored.Contains( go ) ) return null;
+		if ( IntTag( go, "breakable_" ) is not int breakableIndex ) {
+			_ignored.Add( go );
+			return null;
+		}
 
 		var bspIndex = IntTag( go, "bsp_" ) ?? 0;
 		var group = GetOrCreateGroup( bspIndex, breakableIndex );

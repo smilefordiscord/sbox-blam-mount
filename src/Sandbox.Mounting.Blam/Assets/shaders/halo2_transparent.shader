@@ -353,6 +353,8 @@ float4 g_vDrivenFrame3 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
 Texture2D g_tDrivenTable < SrgbRead( false ); >;
 
 #include "halo/halo2_functions.slangh"
+// Each driven entry is read and sampled once per pixel by DrivenPrepare (top of MainPs), not inlined again at each of the Driven/DrivenFrame/DrivenU/DrivenV reads below.
+#define HALO2_DRIVEN_PREPARED
 #include "halo/halo2_driven.slangh"
 #include "halo/halo2_combiner.slangh"
 
@@ -372,6 +374,8 @@ float3 SampleCube( float3 dir )
 	StaticCombo( S_BLEND_MODE, F_BLEND_MODE, Sys( ALL ) );
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
 	StaticCombo( S_GAMMA_ADD, F_GAMMA_ADD, Sys( ALL ) );
+
+	DrivenPrepare();
 
 	float4 c[8];
 	c[0] = 0;

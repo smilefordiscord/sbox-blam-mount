@@ -30,7 +30,7 @@ sealed class LoopingSoundPlayer
 
 	sealed class TrackChannel( LoopingSoundPlayer player, int track ) : IChannelSound
 	{
-		public bool IsPlaying => !player._released && player._voices.Keys.Any( v => v.Track == track );
+		public bool IsPlaying => !player._released && player.HasVoiceForTrack( track );
 
 		public void Stop() => player.Refuse( track );
 	}
@@ -39,10 +39,12 @@ sealed class LoopingSoundPlayer
 	readonly LoopingSoundAsset _asset;
 	readonly object _source;
 	readonly Dictionary<LoopVoice, SoundHandle> _voices = new();
+	readonly List<LoopVoice> _removeVoices = new();
 	readonly List<SoundHandle> _oneShots = new();
 	readonly List<(SoundHandle Handle, int Track)> _starts = new();
 	readonly bool[] _admitted;
 	readonly bool[] _refused;
+	readonly bool[] _trackActive;
 	bool _released;
 	Vector3 _listenerVelocity;
 
@@ -71,6 +73,7 @@ sealed class LoopingSoundPlayer
 		Playback = new LoopingSoundPlayback( asset.Definition );
 		_admitted = new bool[asset.Definition.Tracks.Count];
 		_refused = new bool[asset.Definition.Tracks.Count];
+		_trackActive = new bool[asset.Definition.Tracks.Count];
 		Preload( game.Events, asset );
 		LoopingSoundPlayers.Register( this );
 	}
@@ -112,40 +115,73 @@ sealed class LoopingSoundPlayer
 		Sync();
 	}
 
+	bool HasVoiceForTrack( int track )
+	{
+		foreach ( var voice in _voices.Keys )
+			if ( voice.Track == track ) return true;
+		return false;
+	}
+
+	static bool ContainsVoice( IReadOnlyList<LoopVoice> voices, LoopVoice target )
+	{
+		for ( var i = 0; i < voices.Count; i++ )
+			if ( ReferenceEquals( voices[i], target ) ) return true;
+		return false;
+	}
+
 	void Refuse( int track )
 	{
 		_refused[track] = true;
-		foreach ( var (voice, handle) in _voices.Where( x => x.Key.Track == track ).ToList() )
+		if ( _voices.Count == 0 ) return;
+		_removeVoices.Clear();
+		foreach ( var (voice, handle) in _voices )
 		{
+			if ( voice.Track != track ) continue;
 			handle?.Stop( 0 );
-			_voices.Remove( voice );
+			_removeVoices.Add( voice );
 		}
+		for ( var i = 0; i < _removeVoices.Count; i++ )
+			_voices.Remove( _removeVoices[i] );
+		_removeVoices.Clear();
 	}
 
 	void Sync()
 	{
 		var doppler = DopplerRatio();
-		foreach ( var (voice, handle) in _voices.ToList() )
+		var activeVoices = Playback.Voices;
+		if ( _voices.Count > 0 )
 		{
-			if ( Playback.Voices.Contains( voice ) && handle is { IsValid: true } ) continue;
-			handle?.Stop( 0.02f );
-			_voices.Remove( voice );
+			_removeVoices.Clear();
+			foreach ( var (voice, handle) in _voices )
+			{
+				if ( ContainsVoice( activeVoices, voice ) && handle is { IsValid: true } ) continue;
+				handle?.Stop( 0.02f );
+				_removeVoices.Add( voice );
+			}
+			for ( var i = 0; i < _removeVoices.Count; i++ )
+				_voices.Remove( _removeVoices[i] );
+			_removeVoices.Clear();
 		}
 
+		Array.Clear( _trackActive );
+		for ( var i = 0; i < activeVoices.Count; i++ )
+			_trackActive[activeVoices[i].Track] = true;
 		for ( var t = 0; t < _admitted.Length; t++ )
 		{
-			if ( Playback.Voices.Any( v => v.Track == t ) ) continue;
+			if ( _trackActive[t] ) continue;
 			_admitted[t] = false;
 			_refused[t] = false;
 		}
 
-		foreach ( var voice in Playback.Voices )
+		for ( var i = 0; i < activeVoices.Count; i++ )
 		{
+			var voice = activeVoices[i];
 			if ( _refused[voice.Track] || (Local && _asset.Distant[voice.Track]) ) continue;
 			var part = Playback.Definition.Tracks[voice.Track].Loop;
 			if ( !_voices.TryGetValue( voice, out var handle ) )
 			{
-				if ( _asset.Loops[voice.Track].ElementAtOrDefault( voice.Range ) is not { } path || !_game.Events.TryLoaded( path, out var e ) )
+				var loops = _asset.Loops[voice.Track];
+				if ( (uint)voice.Range >= (uint)loops.Length || loops[voice.Range] is not { } path || !_game.Events.TryLoaded( path, out var e ) )
 					continue;
 				if ( !_admitted[voice.Track] )
 				{
@@ -177,8 +213,10 @@ sealed class LoopingSoundPlayer
 
 	void PlayCues()
 	{
-		foreach ( var cue in Playback.Cues )
+		var cues = Playback.Cues;
+		for ( var i = 0; i < cues.Count; i++ )
 		{
+			var cue = cues[i];
 			if ( cue.Kind == LoopCueKind.Detail )
 			{
 				var detail = Playback.Definition.Details[cue.Index];

@@ -43,9 +43,24 @@ struct PixelInput
 
 #include "sbox/vertex.slangh"
 
+// Which of its BSP's fogs this is, as the collision tree's leaves hold it.
+float g_flPlanarFogIndex < Default( 0.0 ); >;
+
+// The BSP's collision tree, two texels per node (see CameraFog).
+Texture2D g_tPlanarFogTree < SrgbRead( false ); >;
+
+#include "halo/halo1_fog_tree.slangh"
+
 [shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
 	PixelInput i = FinalizeVertex( ProcessVertex( v ) );
+
+	// Only draw when the camera's cluster is under this fog plane: collapse off-screen so zero pixels rasterize.
+	if ( CameraFog( g_vCameraPositionWs.xyz ) != (int)g_flPlanarFogIndex )
+	{
+		i.vPositionPs = float4( 2, 2, 2, 1 );
+		return i;
+	}
 
 	// The mesh's positions are the corners of a triangle covering the screen (see the top).
 	i.vPositionPs = float4( v.vPositionOs.xy, 0.5, 1 );
@@ -64,9 +79,6 @@ RenderState( BlendOp, ADD );
 RenderState( SrcBlendAlpha, ZERO );
 RenderState( DstBlendAlpha, ONE );
 
-// Which of its BSP's fogs this is, as the collision tree's leaves hold it.
-float g_flPlanarFogIndex < Default( 0.0 ); >;
-
 // What this draw does: 0 both, 1 the fog only, 2 the screen layers only. Halo draws the screen layers last, over the water and every other transparent thing, so they're a draw of their own (see PlanarFogFrame).
 float g_flFogPass < Default( 0.0 ); >;
 
@@ -80,9 +92,6 @@ float g_flPlanarFogOpaqueDepth < Default( 1.0 ); >;
 
 // The sky's atmospheric fog opaque distance (s&box units, 0: none).
 float g_flPlanarFogAtmosphereDistance < Default( 0.0 ); >;
-
-// The BSP's collision tree, two texels per node (see CameraFog).
-Texture2D g_tPlanarFogTree < SrgbRead( false ); >;
 
 // Halo's planar fog density bitmap (see the top).
 SamplerState g_sPlanarFogDensity < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
@@ -125,8 +134,6 @@ Texture2D g_tPlanarFogWaterMask < SrgbRead( false ); >;
 // out much faster. Raising the density to 2.2 matches it over dark surfaces, like the
 // atmospheric fog (see ScenarioSceneLoader.BuildFog).
 static const float GammaFogExponent = 2.2;
-
-#include "halo/halo1_fog_tree.slangh"
 
 float AxisComponent( float3 v, int axis )
 {
@@ -379,8 +386,6 @@ void FogScreen( float3 camera, float3 scene, float2 pixel, float3 viewDir, inout
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
 	float3 camera = g_vCameraPositionWs.xyz;
-	if ( CameraFog( camera ) != (int)g_flPlanarFogIndex )
-		discard;
 
 	float3 scene = Depth::GetWorldPosition( i.vPositionSs.xy );
 	float3 ray = scene - camera;

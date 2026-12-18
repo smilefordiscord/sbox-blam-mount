@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Blam.Halo2;
 using Blam.Halo2.Tags;
+using static Sandbox.Mounting.Blam.AggregateModels;
 
 namespace Sandbox.Mounting.Blam.Halo2;
 
@@ -47,13 +48,15 @@ struct DecoratorShaderVertex
 /// <remarks>
 /// Decals of both kinds are one model per BSP (halo2_decal.shader), drawn in Halo's order by <see cref="SceneUpkeep"/>
 /// (after the sky, before the water and everything else transparent, <see cref="SceneUpkeep.DecalTag"/>). Decorator
-/// models and grass cards are opaque (halo2_decorator.shader), a model per decorator cache block (one 8 world unit cell
-/// of the level) so they're culled with the view.
+/// models and grass cards are opaque (halo2_decorator.shader), packed into per-material aggregate models with one
+/// fragment per decorator cache block (one 8 world unit cell of the level) so the GPU culls each cell on its own.
 /// </remarks>
 static class DecalModels
 {
 	public const string DecalShaderPath = "shaders/halo2_decal.shader";
 	public const string DecoratorShaderPath = "shaders/halo2_decorator.shader";
+
+	const int MaxDecoratorVertices = 1 << 20;
 
 	/// <summary>
 	/// MCC's fade constant per fade distance (per world unit): 3 - k distance.
@@ -149,8 +152,15 @@ static class DecalModels
 
 			var mesh = new Mesh( material );
 			mesh.CreateVertexBuffer( vertices.Count, vertices );
-			mesh.CreateIndexBuffer( vertices.Count, Enumerable.Range( 0, vertices.Count ).ToList() );
-			mesh.Bounds = BBox.FromPoints( vertices.Select( v => v.Position ) );
+			var indices = new int[vertices.Count];
+			var bounds = new BBox( vertices[0].Position, vertices[0].Position );
+			for ( var i = 0; i < vertices.Count; i++ )
+			{
+				indices[i] = i;
+				bounds = bounds.AddPoint( vertices[i].Position );
+			}
+			mesh.CreateIndexBuffer( indices.Length, indices );
+			mesh.Bounds = bounds;
 			builder.AddMesh( mesh );
 		}
 
@@ -197,14 +207,14 @@ static class DecalModels
 	}
 
 	/// <summary>
-	/// The BSP's decorator models and grass cards: a model per decorator cache block (null entries left out).
+	/// The BSP's decorator models and grass cards: per-material aggregate models, each decorator cache block a GPU-culled fragment.
 	/// </summary>
 	/// <param name="name">The BSP model's name (the decorators are named after it).</param>
-	public static List<Model> BuildDecorators( string name, StructureDecorators decorators )
+	public static List<(Model Model, List<AggregateFragmentInfo> Fragments)> BuildDecorators( string name, StructureDecorators decorators )
 	{
 		var baseName = System.IO.Path.ChangeExtension( name, null );
 		var materials = new Dictionary<TagEntry, Material>();
-		var models = new List<Model>();
+		var byMaterial = new Dictionary<Material, List<AggregateFragment<DecoratorShaderVertex>>>();
 
 		Material MaterialFor( TagEntry shaderTag )
 		{
@@ -224,9 +234,20 @@ static class DecalModels
 			return materials[shaderTag] = material;
 		}
 
-		foreach ( var block in decorators.Groups.Where( g => g.Type is DecoratorType.Model or DecoratorType.AxisRotatingQuad ).GroupBy( g => g.CacheBlock ) )
+		var byBlock = new Dictionary<int, List<DecoratorGroup>>();
+		foreach ( var group in decorators.Groups )
 		{
-			var meshes = new Dictionary<Material, List<DecoratorShaderVertex>>();
+			if ( group.Type is not (DecoratorType.Model or DecoratorType.AxisRotatingQuad) )
+				continue;
+			if ( !byBlock.TryGetValue( group.CacheBlock, out var list ) )
+				byBlock[group.CacheBlock] = list = new List<DecoratorGroup>();
+			list.Add( group );
+		}
+
+		var meshes = new Dictionary<Material, List<DecoratorShaderVertex>>();
+		foreach ( var block in byBlock.Values )
+		{
+			meshes.Clear();
 			foreach ( var group in block )
 			{
 				if ( MaterialFor( group.Shader ) is not { } material )
@@ -242,30 +263,39 @@ static class DecalModels
 					AddCards( vertices, group, k );
 			}
 
-			var builder = Model.Builder.WithName( $"{baseName}_decorators_{block.Key}.vmdl" );
-			var count = 0;
 			foreach ( var (material, vertices) in meshes )
 			{
 				if ( vertices.Count < 3 )
 					continue;
 
-				var mesh = new Mesh( material );
-				mesh.CreateVertexBuffer( vertices.Count, vertices );
-				mesh.CreateIndexBuffer( vertices.Count, Enumerable.Range( 0, vertices.Count ).ToList() );
-
+				var indices = new int[vertices.Count];
+				var v0 = vertices[0];
+				var bounds = new BBox( v0.Anchor, v0.Anchor ).AddPoint( v0.Position );
+				var reach = MathF.Max( MathF.Abs( v0.Decorator.z ), MathF.Abs( v0.Decorator.w ) );
+				indices[0] = 0;
+				for ( var i = 1; i < vertices.Count; i++ )
+				{
+					indices[i] = i;
+					var v = vertices[i];
+					bounds = bounds.AddPoint( v.Anchor ).AddPoint( v.Position );
+					var r = MathF.Max( MathF.Abs( v.Decorator.z ), MathF.Abs( v.Decorator.w ) );
+					if ( r > reach )
+						reach = r;
+				}
 				// Cards turn to face the camera: bound them by their reach every way.
-				var bounds = BBox.FromPoints( vertices.Select( v => v.Anchor ) );
-				var reach = vertices.Max( v => MathF.Max( MathF.Abs( v.Decorator.z ), MathF.Abs( v.Decorator.w ) ) );
-				mesh.Bounds = bounds.AddBBox( BBox.FromPoints( vertices.Select( v => v.Position ) ) ).Grow( reach );
-				builder.AddMesh( mesh );
-				count++;
-			}
+				bounds = bounds.Grow( reach );
 
-			if ( count > 0 )
-				models.Add( builder.Create().HoldMaterials( meshes.Keys ) );
+				if ( !byMaterial.TryGetValue( material, out var materialFragments ) )
+					byMaterial[material] = materialFragments = new List<AggregateFragment<DecoratorShaderVertex>>();
+				materialFragments.Add( new AggregateFragment<DecoratorShaderVertex>( vertices.ToArray(), indices, bounds ) );
+			}
 		}
 
-		return models;
+		var aggregates = new List<(Model Model, List<AggregateFragmentInfo> Fragments)>();
+		foreach ( var (material, materialFragments) in byMaterial )
+			aggregates.AddRange( Aggregates( $"{baseName}_decorators_{aggregates.Count}", material, materialFragments, MaxDecoratorVertices ) );
+
+		return aggregates;
 	}
 
 	/// <summary>

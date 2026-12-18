@@ -39,14 +39,21 @@ struct VertexInput
 
 struct PixelInput
 {
+	nointerpolation int vCameraFog : TEXCOORD12;
 	#include "sbox/common_pixel_input.slangh"
 };
 
 #include "sbox/vertex.slangh"
 
+float g_flPlanarFogVolumeCount < Default( 0.0 ); >;
+Texture2D g_tPlanarFogTree < SrgbRead( false ); >;
+
+#include "halo/halo1_fog_tree.slangh"
+
 [shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
 	PixelInput i = ProcessVertex( v );
+	i.vCameraFog = g_flPlanarFogVolumeCount > 0.5 ? CameraFog( g_vCameraPositionWs.xyz ) : -1;
 	return FinalizeVertex( i );
 }
 
@@ -172,8 +179,6 @@ float g_flHasLightmap < Default( 0.0 ); >;
 // opaque depth, maximum density, atmosphere dominant), (gamma color); s&box units. The BSP's
 // collision tree finds the camera's fog. See PlanarFog.cs.
 Texture2D g_tPlanarFogVolumes < SrgbRead( false ); >;
-float g_flPlanarFogVolumeCount < Default( 0.0 ); >;
-Texture2D g_tPlanarFogTree < SrgbRead( false ); >;
 SamplerState g_sPlanarFogDensity < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 Texture2D g_tPlanarFogDensity < SrgbRead( false ); >;
 float g_flPlanarFogAtmosphereDistance < Default( 0.0 ); >;
@@ -186,18 +191,12 @@ bool g_bHaloHasFogPlaneBehind < Attribute( "HaloHasFogPlaneBehind" ); Default( 0
 
 #include "halo/scene_fog.slangh"
 
-#include "halo/halo1_fog_tree.slangh"
-
 // Fogs a color seen at a point by the camera's fog, as halo1_fog_plane.shader fogs the level.
 // coverage is how much the fog hides it. The density is raised to 2.2 like the fog does, to
 // match Halo's gamma space blending.
-float3 ApplyPlanarFog( float3 color, float3 camera, float3 position, float2 screen, out float coverage )
+float3 ApplyPlanarFog( float3 color, float3 camera, float3 position, float2 screen, int fog, out float coverage )
 {
 	coverage = 0;
-	if ( g_flPlanarFogVolumeCount < 0.5 )
-		return color;
-
-	int fog = CameraFog( camera );
 	if ( fog < 0 )
 		return color;
 
@@ -226,12 +225,11 @@ float3 ApplyPlanarFog( float3 color, float3 camera, float3 position, float2 scre
 
 // Fogs a color seen at a point exactly as Halo's fog pass did (MCC's fx.bin shader 122), in its 8-bit gamma frame, for pixels this shader writes whole: the camera's planar fog (density P, gamma color Cp) and the atmospheric fog (density A, gamma color Ca), the atmospheric fog going over the planar fog's color as far as the camera is above the plane (all of it for atmosphere dominant fog):
 // color (1 - P)(1 - A) + (1 - A above) P Cp + A Ca.
-float3 ApplyHaloFog( float3 color, float3 camera, float3 position, float atmosphericDensity, float3 atmosphericGamma )
+float3 ApplyHaloFog( float3 color, float3 camera, float3 position, float atmosphericDensity, float3 atmosphericGamma, int fog )
 {
 	float planarDensity = 0;
 	float3 planarGamma = 0;
 	float above = 0;
-	int fog = g_flPlanarFogVolumeCount > 0.5 ? CameraFog( camera ) : -1;
 	if ( fog >= 0 )
 	{
 		float4 plane = g_tPlanarFogVolumes.Load( int3( 0, fog, 0 ) );
@@ -339,10 +337,10 @@ float3 SampleBumpLayer( float2 rippleUv, float lod, float4 layer, float2 offset 
 		float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
 		float atmosphericLinear = saturate( 1 - HaloSceneFog( positionWs, i.vPositionSs.xy ).a );
 		float transmittance = 1 - pow( atmosphericLinear, 1.0 / 2.2 );
-		if ( g_flPlanarFogVolumeCount > 0.5 )
+		if ( i.vCameraFog >= 0 )
 		{
 			float coverage;
-			ApplyPlanarFog( float3( 0, 0, 0 ), g_vCameraPositionWs.xyz, positionWs, i.vPositionSs.xy, coverage );
+			ApplyPlanarFog( float3( 0, 0, 0 ), g_vCameraPositionWs.xyz, positionWs, i.vPositionSs.xy, i.vCameraFog, coverage );
 			transmittance *= 1 - pow( coverage, 1.0 / 2.2 );
 		}
 		multiply = lerp( 1, multiply, transmittance );
@@ -383,10 +381,10 @@ float3 SampleBumpLayer( float2 rippleUv, float lod, float4 layer, float2 offset 
 		diffuse = diffuse * sceneFog.a + sceneFog.rgb;
 
 		// The planar fog draws before the glass (as Halo's fog pass did), so the glass fogs what it adds itself, as Halo's transparent shaders did.
-		if ( g_flPlanarFogVolumeCount > 0.5 )
+		if ( i.vCameraFog >= 0 )
 		{
 			float coverage;
-			diffuse = ApplyPlanarFog( diffuse, g_vCameraPositionWs.xyz, positionWs, i.vPositionSs.xy, coverage );
+			diffuse = ApplyPlanarFog( diffuse, g_vCameraPositionWs.xyz, positionWs, i.vPositionSs.xy, i.vCameraFog, coverage );
 			gammaTransmittance *= 1 - pow( coverage, 1.0 / 2.2 );
 		}
 
@@ -428,17 +426,20 @@ float3 SampleBumpLayer( float2 rippleUv, float lod, float4 layer, float2 offset 
 	float surfaceDistance = length( toSurface );
 	float3 viewDir = toSurface / max( surfaceDistance, 0.001 );
 	float3 behind = camera + viewDir * max( length( scene - camera ), surfaceDistance );
-	if ( g_flPlanarFogVolumeCount > 0.5 )
+	if ( i.vCameraFog >= 0 )
 	{
 		// What's behind, unless it's the sky (Halo's planar fog is on the level and objects).
 		float coverage;
 		if ( sceneIsLevel && !beforeFog )
-			background = ApplyPlanarFog( background, camera, behind, i.vPositionSs.xy, coverage );
+			background = ApplyPlanarFog( background, camera, behind, i.vPositionSs.xy, i.vCameraFog, coverage );
 		// Halo's water reflection pass has no planar fog in it, so the reflection shows even from
 		// inside the fog (MCC under b30's sea: the underside of the surface is all sky). Glass,
 		// drawn like any other surface, is fogged.
-		ApplyPlanarFog( float3( 0, 0, 0 ), camera, camera + toSurface, i.vPositionSs.xy, coverage );
-		reflectionVisibility = g_flWaterReflection > 0.5 ? 1 : 1 - coverage;
+		if ( g_flWaterReflection <= 0.5 )
+		{
+			ApplyPlanarFog( float3( 0, 0, 0 ), camera, camera + toSurface, i.vPositionSs.xy, i.vCameraFog, coverage );
+			reflectionVisibility = 1 - coverage;
+		}
 	}
 
 	float3 backgroundTint = g_vBackgroundTint * ( g_flTintMapColorTintsBackground > 0.5 ? tint.rgb : float3( 1, 1, 1 ) );
@@ -501,7 +502,7 @@ float3 SampleBumpLayer( float2 rippleUv, float lod, float4 layer, float2 offset 
 		// s&box's fog is Halo's atmospheric fog with its density raised to 2.2 (ScenarioSceneLoader.BuildFog): take Halo's density and color back out of it.
 		float atmosphericLinear = saturate( 1 - dot( sceneTransmittance, 1.0 / 3.0 ) );
 		float3 atmosphericGamma = LinearToGammaSaturated( sceneFogged0 / max( atmosphericLinear, 1e-4 ) );
-		color = ApplyHaloFog( color, camera, behind, pow( atmosphericLinear, 1.0 / 2.2 ), atmosphericGamma );
+		color = ApplyHaloFog( color, camera, behind, pow( atmosphericLinear, 1.0 / 2.2 ), atmosphericGamma, i.vCameraFog );
 	}
 
 	// Water fogs its reflection itself (above); what's behind it is fogged already.

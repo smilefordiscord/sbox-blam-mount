@@ -13,6 +13,7 @@ sealed class OneBspShown : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	readonly Dictionary<int, BspDrawing> _drawings = new();
 	readonly HashSet<ModelRenderer> _hidden = new();
 	readonly List<(GameObject Volume, int Source, int Destination)> _switches = new();
+	readonly List<int> _enabled = new();
 	GameObject _switchedBy;
 	RealTimeSince _refreshed;
 	SceneCustomObject _probe;
@@ -48,8 +49,20 @@ sealed class OneBspShown : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		}
 
 		// Only while the level shows more than one BSP.
-		var enabled = _renderers.Where( b => b.Value.Any( r => r.IsValid() && r.GameObject.Active ) ).Select( b => b.Key ).ToList();
-		if ( enabled.Count < 2 )
+		_enabled.Clear();
+		foreach ( var (bsp, renderers) in _renderers )
+		{
+			for ( var i = 0; i < renderers.Count; i++ )
+			{
+				var r = renderers[i];
+				if ( r.IsValid() && r.GameObject.Active )
+				{
+					_enabled.Add( bsp );
+					break;
+				}
+			}
+		}
+		if ( _enabled.Count < 2 )
 		{
 			Show( -1 );
 			return;
@@ -62,13 +75,28 @@ sealed class OneBspShown : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		var halo = new System.Numerics.Vector3( eye.x, eye.y, eye.z ) / HaloCeMount.WorldScale;
 		bool Inside( int bsp ) => _drawings.TryGetValue( bsp, out var drawing ) && drawing.View.FindCluster( halo ) >= 0;
 
-		var shown = _shown >= 0 && enabled.Contains( _shown ) && Inside( _shown ) ? _shown : enabled.Where( Inside ).DefaultIfEmpty( -1 ).First();
+		var shown = -1;
+		if ( _shown >= 0 && _enabled.Contains( _shown ) && Inside( _shown ) )
+		{
+			shown = _shown;
+		}
+		else
+		{
+			for ( var i = 0; i < _enabled.Count; i++ )
+			{
+				if ( Inside( _enabled[i] ) )
+				{
+					shown = _enabled[i];
+					break;
+				}
+			}
+		}
 		// Once a volume switched, none switches again until the camera leaves it (a level's volumes each way can overlap).
 		if ( _switchedBy is { } last && (!last.IsValid() || !InVolume( last, eye )) )
 			_switchedBy = null;
 		foreach ( var (volume, source, destination) in _switches )
 		{
-			if ( _switchedBy is null && source == shown && enabled.Contains( destination ) && volume.IsValid() && InVolume( volume, eye ) )
+			if ( _switchedBy is null && source == shown && _enabled.Contains( destination ) && volume.IsValid() && InVolume( volume, eye ) )
 			{
 				shown = destination;
 				_switchedBy = volume;

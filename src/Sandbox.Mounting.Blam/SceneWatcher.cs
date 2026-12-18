@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Sandbox.Internal;
 
 namespace Sandbox.Mounting.Blam;
@@ -18,6 +19,7 @@ static class SceneWatcher
 	static readonly object Lock = new();
 	static readonly List<SceneFeature> Features = new();
 	static readonly Dictionary<Type, Sandbox.Diagnostics.Logger> Mounted = new();
+	static readonly ConditionalWeakTable<Scene, Dictionary<SceneFeature, GameObject>> Attached = new();
 	static System.Threading.Timer _timer;
 	static int _scanQueued;
 
@@ -80,29 +82,54 @@ static class SceneWatcher
 			return;
 
 		var scenes = EngineInternals.LiveScenes();
-		foreach ( var feature in features )
+		foreach ( var scene in scenes )
 		{
-			try
+			if ( !scene.IsValid() )
+				continue;
+
+			var attached = Attached.GetOrCreateValue( scene );
+			foreach ( var feature in features )
 			{
-				foreach ( var scene in scenes )
+				if ( (!feature.EditorScenes && scene.IsEditor) || (!feature.PrefabScenes && scene is PrefabScene) )
+					continue;
+				if ( attached.TryGetValue( feature, out var existing ) && existing.IsValid() && existing.Scene == scene )
+					continue;
+
+				try
 				{
-					if ( !scene.IsValid() || (!feature.EditorScenes && scene.IsEditor) || (!feature.PrefabScenes && scene is PrefabScene)
-						|| scene.Children.Any( g => g.Name == feature.ObjectName ) || !feature.Wants( scene ) )
+					if ( !feature.Wants( scene ) )
 						continue;
+
+					if ( FindChild( scene, feature.ObjectName ) is { } found )
+					{
+						attached[feature] = found;
+						continue;
+					}
 
 					using ( scene.Push() )
 					{
 						var go = new GameObject( true, feature.ObjectName );
 						go.Flags |= GameObjectFlags.Hidden | GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+						attached[feature] = go;
 						feature.Populate( go );
 					}
 				}
-			}
-			catch ( Exception e )
-			{
-				LoggerFor( feature ).Warning( e, $"{feature.Failure}: {e.Message}" );
+				catch ( Exception e )
+				{
+					LoggerFor( feature ).Warning( e, $"{feature.Failure}: {e.Message}" );
+				}
 			}
 		}
+	}
+
+	static GameObject FindChild( Scene scene, string name )
+	{
+		foreach ( var child in scene.Children )
+		{
+			if ( child.Name == name )
+				return child;
+		}
+		return null;
 	}
 
 	static Sandbox.Diagnostics.Logger LoggerFor( SceneFeature feature )

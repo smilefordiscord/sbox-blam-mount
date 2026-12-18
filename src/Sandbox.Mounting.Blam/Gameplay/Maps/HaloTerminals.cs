@@ -10,7 +10,7 @@ namespace HaloWeapons;
 // Discovers placed Halo 3 Forerunner terminals (tagged "halo3_terminal") in loaded Halo 3 scenes
 // and attaches interactive HaloTerminal components so players can press Use to access them.
 public sealed class HaloTerminals : GameObjectSystem<HaloTerminals> {
-	const float ScanIntervalSeconds = 0.5f;
+	const float ScanIntervalSeconds = 1.0f;
 
 	readonly HashSet<GameObject> _attached = new();
 	TimeUntil _nextScan;
@@ -24,9 +24,10 @@ public sealed class HaloTerminals : GameObjectSystem<HaloTerminals> {
 		if ( _nextScan > 0f ) return;
 		_nextScan = ScanIntervalSeconds;
 
-		_attached.RemoveWhere( go => !go.IsValid() );
+		if ( _attached.Count > 0 )
+			_attached.RemoveWhere( go => !go.IsValid() );
 
-		foreach ( var go in Scene.GetAllObjects( true ) ) {
+		foreach ( var go in Scene.FindAllWithTag( "halo3_terminal" ) ) {
 			if ( !go.IsValid() || !go.Active ) continue;
 			if ( !go.Tags.Has( "halo3_terminal", false ) ) continue;
 			if ( !_attached.Add( go ) ) continue;

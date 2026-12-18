@@ -69,9 +69,9 @@ Feature( F_BLEND_MODE, 1..4( 1="Alpha Blend", 2="Multiply", 3="Double Multiply",
 #endif
 
 #include "sbox/shared.slangh"
-// Every per-material parameter below is a slot of one float4 texture per material (Halo3MaterialParams), which the material reaches by g_flHalo3Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+// Every per-material parameter below is a slot of the material's row in a float4 parameter texture page that up to 256 materials share (Halo3MaterialParams), which the material reaches by g_flHalo3Params, the page's bindless index (x) and its row (y): Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
 // Halo3MaterialParams reads its layout and defaults from this file's H3Param and H3Texture defines: H3Param( slot, its value while the material has no parameter texture ) and a swizzle, H3Texture( slot, the colour of the 1x1 texture an empty slot holds ).
-float g_flHalo3Params < Default( -1.0 ); >;
+float2 g_flHalo3Params < Default2( -1.0, 0.0 ); >;
 
 #include "halo/param_table.slangh"
 #define H3Param( slot, fallback ) HaloParam( g_flHalo3Params, slot, fallback )
@@ -892,11 +892,20 @@ float3 H3DecalLayer( Texture2D map, float4 xform, float srgb, float scale, float
 	return t * scale;
 }
 
+// A layer that's off (scale 0, most surfaces' every layer) multiplies by 1, so its map, transform and sRGB flag aren't read at all; the product is the same, in the same order.
 float3 H3DecalAlbedo( float4 uv01, float2 uv2 )
 {
-	return H3DecalLayer( g_tDecalAlbedoMap0, g_vDecalAlbedoMap0Xform, g_flDecalAlbedoMap0Srgb, g_flDecalAlbedo0, uv01.xy )
-		* H3DecalLayer( g_tDecalAlbedoMap1, g_vDecalAlbedoMap1Xform, g_flDecalAlbedoMap1Srgb, g_flDecalAlbedo1, uv01.zw )
-		* H3DecalLayer( g_tDecalAlbedoMap2, g_vDecalAlbedoMap2Xform, g_flDecalAlbedoMap2Srgb, g_flDecalAlbedo2, uv2 );
+	float3 decal = 1;
+	float scale0 = g_flDecalAlbedo0;
+	if ( scale0 > 0 )
+		decal *= H3DecalLayer( g_tDecalAlbedoMap0, g_vDecalAlbedoMap0Xform, g_flDecalAlbedoMap0Srgb, scale0, uv01.xy );
+	float scale1 = g_flDecalAlbedo1;
+	if ( scale1 > 0 )
+		decal *= H3DecalLayer( g_tDecalAlbedoMap1, g_vDecalAlbedoMap1Xform, g_flDecalAlbedoMap1Srgb, scale1, uv01.zw );
+	float scale2 = g_flDecalAlbedo2;
+	if ( scale2 > 0 )
+		decal *= H3DecalLayer( g_tDecalAlbedoMap2, g_vDecalAlbedoMap2Xform, g_flDecalAlbedoMap2Srgb, scale2, uv2 );
+	return decal;
 }
 
 float4 H3Read( Texture2D t, float4 xform, float4 scroll, float srgb, float2 uv )
@@ -916,6 +925,17 @@ float4 H3ReadClamp( Texture2D t, float4 xform, float4 scroll, float srgb, float2
 }
 
 #define SAMPLE( name, uv ) H3Read( g_t##name, g_v##name##Xform, g_v##name##Scroll, g_fl##name##Srgb, uv )
+
+// SAMPLE with the uv's screen derivatives given (gx = ddx( uv ), gy = ddy( uv ), taken where every pixel of the quad runs): the transform scales them as it does the uv and the scroll is the same offset everywhere, so the mip and anisotropy are SAMPLE's, inside branches that differ across the quad.
+float4 H3ReadGrad( Texture2D t, float4 xform, float4 scroll, float srgb, float2 uv, float2 gx, float2 gy )
+{
+	float4 c = t.SampleGrad( g_sWrap, uv * xform.xy + H3Scrolled( xform, scroll ), gx * xform.xy, gy * xform.xy );
+	if ( srgb > 0.5 )
+		c.rgb = GammaToLinearSaturated( c.rgb );
+	return c;
+}
+
+#define SAMPLE_GRAD( name, uv, gx, gy ) H3ReadGrad( g_t##name, g_v##name##Xform, g_v##name##Scroll, g_fl##name##Srgb, uv, gx, gy )
 
 // A tangent space normal from a bump map's first two channels, z rebuilt. MCC samples every bump map as its texture format reads: signed formats (DXN, V8U8; re-biased by the loader, so x 2 - 1 here) give both signs, while an unsigned one (unsignedXy: DXT5 like the Wraith's, whose red and green are mostly 0) is used as it comes, so most of it is flat and the rest tilts toward +x +y (riverworld's Wraith, MCC albedo pass: BC3_UNORM bump, bump.xy straight into the normal).
 float3 H3BumpNormal( float4 c, float unsignedXy = 0 )
@@ -2297,10 +2317,16 @@ float4 H3MainPs( PixelInput i )
 		w /= max( dot( w, 1 ), 1e-4 );
 		float4 albedo = 0;
 		float3 nt = 0;
-		H3TerrainLayer( albedo, nt, w.x, SAMPLE( BaseMap0, uv ), SAMPLE( DetailMap0, uv ), SAMPLE( BumpMap0, uv ), SAMPLE( DetailBump0, uv ), float2( g_flBumpMap0Unsigned, g_flDetailBump0Unsigned ) );
-		H3TerrainLayer( albedo, nt, w.y, SAMPLE( BaseMap1, uv ), SAMPLE( DetailMap1, uv ), SAMPLE( BumpMap1, uv ), SAMPLE( DetailBump1, uv ), float2( g_flBumpMap1Unsigned, g_flDetailBump1Unsigned ) );
-		H3TerrainLayer( albedo, nt, w.z, SAMPLE( BaseMap2, uv ), SAMPLE( DetailMap2, uv ), SAMPLE( BumpMap2, uv ), SAMPLE( DetailBump2, uv ), float2( g_flBumpMap2Unsigned, g_flDetailBump2Unsigned ) );
-		H3TerrainLayer( albedo, nt, w.w, SAMPLE( BaseMap3, uv ), SAMPLE( DetailMap3, uv ), SAMPLE( BumpMap3, uv ), SAMPLE( DetailBump3, uv ), float2( g_flBumpMap3Unsigned, g_flDetailBump3Unsigned ) );
+		// A material without weight here adds nothing (its weight times finite texels), so only the weighted ones are sampled: most pixels blend one or two. The uv's derivatives are taken before the branches, which differ across a quad.
+		float2 uvDdx = ddx( uv ), uvDdy = ddy( uv );
+		if ( w.x > 0.0 )
+			H3TerrainLayer( albedo, nt, w.x, SAMPLE_GRAD( BaseMap0, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailMap0, uv, uvDdx, uvDdy ), SAMPLE_GRAD( BumpMap0, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailBump0, uv, uvDdx, uvDdy ), float2( g_flBumpMap0Unsigned, g_flDetailBump0Unsigned ) );
+		if ( w.y > 0.0 )
+			H3TerrainLayer( albedo, nt, w.y, SAMPLE_GRAD( BaseMap1, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailMap1, uv, uvDdx, uvDdy ), SAMPLE_GRAD( BumpMap1, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailBump1, uv, uvDdx, uvDdy ), float2( g_flBumpMap1Unsigned, g_flDetailBump1Unsigned ) );
+		if ( w.z > 0.0 )
+			H3TerrainLayer( albedo, nt, w.z, SAMPLE_GRAD( BaseMap2, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailMap2, uv, uvDdx, uvDdy ), SAMPLE_GRAD( BumpMap2, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailBump2, uv, uvDdx, uvDdy ), float2( g_flBumpMap2Unsigned, g_flDetailBump2Unsigned ) );
+		if ( w.w > 0.0 )
+			H3TerrainLayer( albedo, nt, w.w, SAMPLE_GRAD( BaseMap3, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailMap3, uv, uvDdx, uvDdy ), SAMPLE_GRAD( BumpMap3, uv, uvDdx, uvDdy ), SAMPLE_GRAD( DetailBump3, uv, uvDdx, uvDdy ), float2( g_flBumpMap3Unsigned, g_flDetailBump3Unsigned ) );
 		albedo.rgb *= g_vGlobalAlbedoTint * H3DecalAlbedo( i.vDecalTexCoords, i.vDecalTexCoord2 );
 		nt = normalize( nt );
 		s.Albedo = albedo.rgb;

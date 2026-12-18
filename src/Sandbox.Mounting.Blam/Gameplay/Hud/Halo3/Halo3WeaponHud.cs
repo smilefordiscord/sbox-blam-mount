@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
 using Halo.UI;
@@ -30,13 +31,22 @@ public sealed class Halo3WeaponHud : Component
 	static RealTimeSince _drew = 100;
 	public static bool DrawsCrosshair => _drew < 0.5f;
 
+	static readonly ConditionalWeakTable<Scene, Halo3WeaponHud> _byScene = new();
+
 	public static void Ensure( Scene scene )
 	{
-		if ( scene is null || scene.GetAllComponents<Halo3WeaponHud>().Any() ) return;
+		if ( scene is null ) return;
+		if ( _byScene.TryGetValue( scene, out var cached ) && cached.IsValid() ) return;
+		var existing = scene.GetAllComponents<Halo3WeaponHud>().FirstOrDefault( h => h.IsValid() );
+		if ( existing.IsValid() )
+		{
+			_byScene.AddOrUpdate( scene, existing );
+			return;
+		}
 		var go = scene.CreateObject();
 		go.Name = "halo 3 weapon hud";
 		go.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved | GameObjectFlags.Hidden;
-		go.AddComponent<Halo3WeaponHud>();
+		_byScene.AddOrUpdate( scene, go.AddComponent<Halo3WeaponHud>() );
 	}
 
 	enum PageMode { Raw, Simple, MeterBlue, Alpha, Digits }

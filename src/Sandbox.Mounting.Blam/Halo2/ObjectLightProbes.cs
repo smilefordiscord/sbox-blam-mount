@@ -24,47 +24,166 @@ static class ObjectLightProbes
 			return null;
 
 		var element = level.Lighting?.For( ObjectType.Biped );
-		return LightProbeGrid.Prepare( bounds.Min, bounds.Max, Halo2Mount.WorldScale, Spacing, MaxCells, MaxLayers, ( p, cell ) =>
+		using var threadScratch = new ThreadLocal<ColumnScratch>( static () => new ColumnScratch() );
+		return LightProbeGrid.PrepareColumns( bounds.Min, bounds.Max, Halo2Mount.WorldScale, Spacing, MaxCells, MaxLayers, ( cx, cy, minZ, cellZ, nz, cell, columnFaces, columnFloors, columnFilled ) =>
 		{
 			host.ThrowIfClosed();
-			return SampleCell( level.Sampler, element, p, cell );
+			SampleColumn( level.Sampler, element, cx, cy, minZ, cellZ, nz, cell, threadScratch.Value, columnFaces, columnFloors, columnFilled );
 		}, cancel );
 	}
 
-	// The light over a cell rather than at its centre (2 x 2 samples, those on the centre's floor), as Halo3ProbeVolume's: a point sample can land on a lit edge's few texels.
-	static LightProbeGrid.Probe? SampleCell( ObjectLightingSampler sampler, GlobalLightingElement element, System.Numerics.Vector3 p, System.Numerics.Vector3 cell )
+	sealed class HitCache
 	{
-		if ( sampler.SampleBelow( p, out var floor ) is not { } centre )
-			return null;
-		var sum = new Vector3[6];
-		var n = 0;
-		for ( var k = 0; k < 4; k++ )
+		public readonly List<ObjectLightingSampler.ColumnHit> Hits = new();
+		public Vector3[] Faces = [];
+		public byte[] Computed = [];
+
+		public void Reset()
 		{
-			var at = p + new System.Numerics.Vector3( (k & 1) == 0 ? -0.25f : 0.25f, (k & 2) == 0 ? -0.25f : 0.25f, 0 ) * cell;
-			if ( sampler.SampleBelow( at, out var height ) is not { } sample || !LightProbeGrid.OnSameFloor( height, floor ) )
-				continue;
-			Add( sum, ObjectLight.Evaluate( element, sample ) );
-			n++;
+			var count = Hits.Count;
+			if ( count == 0 )
+				return;
+			if ( Faces.Length < count * 6 )
+				Faces = new Vector3[count * 6];
+			if ( Computed.Length < count )
+				Computed = new byte[count];
+			Array.Clear( Computed, 0, count );
 		}
-		if ( n == 0 )
+
+		public ReadOnlySpan<Vector3> FacesOf( int index, GlobalLightingElement element )
 		{
-			Add( sum, ObjectLight.Evaluate( element, centre ) );
-			n = 1;
+			var offset = index * 6;
+			if ( Computed[index] == 0 )
+			{
+				ComputeFaces( Faces.AsSpan( offset, 6 ), ObjectLight.Evaluate( element, Hits[index].Sample.Value ) );
+				Computed[index] = 1;
+			}
+			return Faces.AsSpan( offset, 6 );
 		}
-		for ( var f = 0; f < 6; f++ )
-			sum[f] /= n;
-		return new LightProbeGrid.Probe( sum, floor );
 	}
 
-	// Adds a light's six faces: the light halo2_opaque gives a flat surface facing each way (its ObjectLight), doubled and clamped as the shader's colour (min( 2 albedo light, 1 )), taken to linear for s&box's albedo x light.
-	static void Add( Vector3[] faces, ObjectLight light )
+	sealed class ColumnScratch
+	{
+		public readonly HitCache Centre = new();
+		public readonly HitCache[] Corners = [new(), new(), new(), new()];
+	}
+
+	// The light over each Z layer of a cell column (2 x 2 sub-cell samples, those on the centre's floor), as Halo3ProbeVolume's: each vertical line is intersected and sampled once per (x, y) column.
+	static void SampleColumn( ObjectLightingSampler sampler, GlobalLightingElement element, float cx, float cy, float minZ, float cellZ, int nz, System.Numerics.Vector3 cell, ColumnScratch scratch, Span<Vector3> columnFaces, Span<float> columnFloors, Span<byte> columnFilled )
+	{
+		sampler.SampleColumn( cx, cy, scratch.Centre.Hits );
+		var centreHits = scratch.Centre.Hits;
+		var centreCount = centreHits.Count;
+		var anyLit = false;
+		for ( var i = 0; i < centreCount; i++ )
+		{
+			if ( centreHits[i].Sample.HasValue )
+			{
+				anyLit = true;
+				break;
+			}
+		}
+		if ( !anyLit )
+			return;
+		scratch.Centre.Reset();
+
+		var dx = 0.25f * cell.X;
+		var dy = 0.25f * cell.Y;
+		for ( var k = 0; k < 4; k++ )
+		{
+			var atX = cx + ((k & 1) == 0 ? -dx : dx);
+			var atY = cy + ((k & 2) == 0 ? -dy : dy);
+			sampler.SampleColumn( atX, atY, scratch.Corners[k].Hits );
+			scratch.Corners[k].Reset();
+		}
+
+		var ci = 0;
+		Span<int> ki = stackalloc int[4];
+		Span<int> hk = stackalloc int[4];
+		Span<Vector3> lastFaces = stackalloc Vector3[6];
+		var hasLast = false;
+		int lastCi = -1, lastH0 = -1, lastH1 = -1, lastH2 = -1, lastH3 = -1;
+
+		for ( var z = nz - 1; z >= 0; z-- )
+		{
+			var originZ = minZ + (z + 0.5f) * cellZ + 0.01f;
+			while ( ci < centreCount && centreHits[ci].Floor > originZ )
+				ci++;
+			if ( ci >= centreCount )
+				break;
+			var centreHit = centreHits[ci];
+			if ( originZ - centreHit.Floor > 10f || !centreHit.Sample.HasValue )
+				continue;
+
+			var centreFloor = centreHit.Floor;
+			for ( var k = 0; k < 4; k++ )
+			{
+				var cornerHits = scratch.Corners[k].Hits;
+				var cornerCount = cornerHits.Count;
+				var idx = ki[k];
+				while ( idx < cornerCount && cornerHits[idx].Floor > originZ )
+					idx++;
+				ki[k] = idx;
+				hk[k] = idx < cornerCount && originZ - cornerHits[idx].Floor <= 10f && cornerHits[idx].Sample.HasValue && LightProbeGrid.OnSameFloor( cornerHits[idx].Floor, centreFloor ) ? idx : -1;
+			}
+
+			var dst = z * 6;
+			if ( hasLast && ci == lastCi && hk[0] == lastH0 && hk[1] == lastH1 && hk[2] == lastH2 && hk[3] == lastH3 )
+			{
+				for ( var f = 0; f < 6; f++ )
+					columnFaces[dst + f] = lastFaces[f];
+				columnFloors[z] = centreFloor;
+				columnFilled[z] = 1;
+				continue;
+			}
+
+			Vector3 s0 = default, s1 = default, s2 = default, s3 = default, s4 = default, s5 = default;
+			var n = 0;
+			for ( var k = 0; k < 4; k++ )
+			{
+				if ( hk[k] < 0 )
+					continue;
+				var cf = scratch.Corners[k].FacesOf( hk[k], element );
+				s0 += cf[0]; s1 += cf[1]; s2 += cf[2]; s3 += cf[3]; s4 += cf[4]; s5 += cf[5];
+				n++;
+			}
+
+			if ( n == 0 )
+			{
+				var cf = scratch.Centre.FacesOf( ci, element );
+				s0 = cf[0]; s1 = cf[1]; s2 = cf[2]; s3 = cf[3]; s4 = cf[4]; s5 = cf[5];
+				n = 1;
+			}
+
+			lastFaces[0] = s0 / n;
+			lastFaces[1] = s1 / n;
+			lastFaces[2] = s2 / n;
+			lastFaces[3] = s3 / n;
+			lastFaces[4] = s4 / n;
+			lastFaces[5] = s5 / n;
+			for ( var f = 0; f < 6; f++ )
+				columnFaces[dst + f] = lastFaces[f];
+
+			columnFloors[z] = centreFloor;
+			columnFilled[z] = 1;
+			lastCi = ci;
+			lastH0 = hk[0];
+			lastH1 = hk[1];
+			lastH2 = hk[2];
+			lastH3 = hk[3];
+			hasLast = true;
+		}
+	}
+
+	// Evaluates a light's six faces: the light halo2_opaque gives a flat surface facing each way (its ObjectLight), doubled and clamped as the shader's colour (min( 2 albedo light, 1 )), taken to linear for s&box's albedo x light.
+	static void ComputeFaces( Span<Vector3> faces, ObjectLight light )
 	{
 		for ( var f = 0; f < 6; f++ )
 		{
 			var n = LightProbeGrid.Axes[f];
 			var lit = Saturate( Saturate( System.Numerics.Vector3.Dot( n, light.ToDirect ) ) * light.Direct + Saturate( System.Numerics.Vector3.Dot( n, light.ToIndirect ) ) * light.Indirect )
 				+ Saturate( light.Ambient );
-			faces[f] += new Vector3( ToLinear( 2 * lit.X ), ToLinear( 2 * lit.Y ), ToLinear( 2 * lit.Z ) );
+			faces[f] = new Vector3( ToLinear( 2 * lit.X ), ToLinear( 2 * lit.Y ), ToLinear( 2 * lit.Z ) );
 		}
 	}
 

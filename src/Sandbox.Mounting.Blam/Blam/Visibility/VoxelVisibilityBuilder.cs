@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace Blam.Visibility;
 
@@ -51,6 +51,17 @@ public sealed class VoxelVisibilityBuilder
 	// Cell bit of a point's first and second octant within a leaf, as the engine works it out (x + 4y + 16z).
 	static readonly int[] Level1 = [0, 2, 8, 10, 32, 34, 40, 42];
 	static readonly int[] Level2 = [0, 1, 4, 5, 16, 17, 20, 21];
+	static readonly ulong[] OctantMasks =
+	[
+		0x00330033UL << 0,
+		0x00330033UL << 2,
+		0x00330033UL << 8,
+		0x00330033UL << 10,
+		0x00330033UL << 32,
+		0x00330033UL << 34,
+		0x00330033UL << 40,
+		0x00330033UL << 42,
+	];
 
 	readonly IClusterSpace _space;
 	readonly float _grid;
@@ -60,8 +71,14 @@ public sealed class VoxelVisibilityBuilder
 	readonly Dictionary<ulong, int> _maskIds = new();
 	readonly List<(int Offset, int Count)> _lists = new();
 	readonly List<ushort> _listed = new();
-	readonly Dictionary<string, int> _listIds = new();
+	readonly Dictionary<int, int> _listHead = new();
+	readonly List<int> _listNext = new();
 	readonly Stack<ClusterSet> _sets = new();
+	readonly List<(int Id, ulong Mask)> _leafCells = new();
+	readonly List<int> _leafIds = new();
+	int[] _cellStamps = new int[64];
+	int[] _cellSlots = new int[64];
+	int _cellStamp = 1;
 	int _leaves;
 
 	public int Nodes => _nodes.Count;
@@ -116,7 +133,7 @@ public sealed class VoxelVisibilityBuilder
 			size *= 2;
 
 		builder._nodes.Add( default );
-		builder.Node( 0, lo, size );
+		builder.Node( 0, lo, size, null );
 
 		// Clusters 0 (seen from everywhere) and 1 (outside the world) are the engine's own, so the level's are stored from 2 up; the sky and sun clusters come last and count toward the base cluster count, and s&box rejects a map whose rows can't hold them.
 		var total = clusterCount + 2;
@@ -184,85 +201,150 @@ public sealed class VoxelVisibilityBuilder
 
 	void Return( ClusterSet set ) => _sets.Push( set );
 
-	// Fills node index for the cube at min; returns the clusters under it.
-	List<int> Node( int index, Vector3 min, float size )
+	// Fills node index for the cube at min; adds the clusters under it into parentClusters.
+	void Node( int index, Vector3 min, float size, ClusterSet parentClusters )
 	{
 		var reached = Rent();
 		var mixed = _space.Reach( min, min + new Vector3( size ), reached );
+		if ( !mixed || reached.Count <= 1 || size <= _grid * 4 * 1.001f )
+		{
+			try
+			{
+				Leaf( index, min, size, reached, mixed, parentClusters );
+			}
+			finally
+			{
+				Return( reached );
+			}
+			return;
+		}
+		Return( reached );
+
+		var children = _nodes.Count;
+		for ( var o = 0; o < 8; o++ )
+			_nodes.Add( default );
+
+		var half = size / 2;
+		var under = Rent();
 		try
 		{
-			if ( !mixed || reached.Count <= 1 || size <= _grid * 4 * 1.001f )
-				return Leaf( index, min, size, reached, mixed );
-
-			var children = _nodes.Count;
-			for ( var o = 0; o < 8; o++ )
-				_nodes.Add( default );
-
-			var half = size / 2;
-			var under = new SortedSet<int>();
 			for ( var o = 0; o < 8; o++ )
 			{
 				var corner = min + new Vector3( (o & 1) != 0 ? half : 0, (o & 2) != 0 ? half : 0, (o & 4) != 0 ? half : 0 );
-				under.UnionWith( Node( children + o, corner, half ) );
+				Node( children + o, corner, half, under );
 			}
 
-			var list = under.ToList();
-			_nodes[index] = ((uint)children << 1, (uint)(List( list ) << 8));
-			return list;
+			var ids = under.Ids;
+			if ( ids.Count > 1 )
+				ids.Sort();
+			_nodes[index] = ((uint)children << 1, (uint)(List( ids ) << 8));
+			if ( parentClusters is not null )
+			{
+				for ( var i = 0; i < ids.Count; i++ )
+					parentClusters.Add( ids[i] );
+			}
 		}
 		finally
 		{
-			Return( reached );
+			Return( under );
 		}
 	}
 
-	List<int> Leaf( int index, Vector3 min, float size, ClusterSet reached, bool mixed )
+	void AddLeafMask( int id, ulong bit )
 	{
-		var cells = new SortedDictionary<int, ulong>();
+		if ( id >= _cellStamps.Length )
+		{
+			var newSize = Math.Max( id + 1, _cellStamps.Length * 2 );
+			Array.Resize( ref _cellStamps, newSize );
+			Array.Resize( ref _cellSlots, newSize );
+		}
+		if ( _cellStamps[id] == _cellStamp )
+		{
+			var slot = _cellSlots[id];
+			var entry = _leafCells[slot];
+			_leafCells[slot] = (entry.Id, entry.Mask | bit);
+		}
+		else
+		{
+			_cellStamps[id] = _cellStamp;
+			_cellSlots[id] = _leafCells.Count;
+			_leafCells.Add( (id, bit) );
+		}
+	}
+
+	void Leaf( int index, Vector3 min, float size, ClusterSet reached, bool mixed, ClusterSet parentClusters )
+	{
+		_leafCells.Clear();
+		if ( ++_cellStamp == int.MaxValue )
+		{
+			Array.Clear( _cellStamps );
+			_cellStamp = 1;
+		}
+
 		if ( !mixed || reached.Count == 1 )
 		{
-			foreach ( var id in reached.Ids )
-				cells[id] = ulong.MaxValue;
+			var ids = reached.Ids;
+			for ( var i = 0; i < ids.Count; i++ )
+				AddLeafMask( ids[i], ulong.MaxValue );
 		}
 		else if ( reached.Count > 1 )
 		{
 			var half = size / 2;
 			var quarter = size / 4;
-			for ( var o1 = 0; o1 < 8; o1++ )
+			var octant = Rent();
+			var cell = Rent();
+			try
 			{
-				var c1 = min + new Vector3( (o1 & 1) != 0 ? half : 0, (o1 & 2) != 0 ? half : 0, (o1 & 4) != 0 ? half : 0 );
-				var octant = Rent();
-				var octantMixed = _space.Reach( c1, c1 + new Vector3( half ), octant );
-				for ( var o2 = 0; o2 < 8; o2++ )
+				for ( var o1 = 0; o1 < 8; o1++ )
 				{
-					var bit = 1UL << (Level1[o1] + Level2[o2]);
+					var c1 = min + new Vector3( (o1 & 1) != 0 ? half : 0, (o1 & 2) != 0 ? half : 0, (o1 & 4) != 0 ? half : 0 );
+					octant.Clear();
+					var octantMixed = _space.Reach( c1, c1 + new Vector3( half ), octant );
 					if ( !octantMixed || octant.Count <= 1 )
 					{
-						foreach ( var id in octant.Ids )
-							cells[id] = cells.GetValueOrDefault( id ) | bit;
+						var octantMask = OctantMasks[o1];
+						var octantIds = octant.Ids;
+						for ( var i = 0; i < octantIds.Count; i++ )
+							AddLeafMask( octantIds[i], octantMask );
 						continue;
 					}
 
-					var c2 = c1 + new Vector3( (o2 & 1) != 0 ? quarter : 0, (o2 & 2) != 0 ? quarter : 0, (o2 & 4) != 0 ? quarter : 0 );
-					var cell = Rent();
-					_space.Reach( c2, c2 + new Vector3( quarter ), cell );
-					foreach ( var id in cell.Ids )
-						cells[id] = cells.GetValueOrDefault( id ) | bit;
-					Return( cell );
+					var baseBit = Level1[o1];
+					for ( var o2 = 0; o2 < 8; o2++ )
+					{
+						var bit = 1UL << (baseBit + Level2[o2]);
+						var c2 = c1 + new Vector3( (o2 & 1) != 0 ? quarter : 0, (o2 & 2) != 0 ? quarter : 0, (o2 & 4) != 0 ? quarter : 0 );
+						cell.Clear();
+						_space.Reach( c2, c2 + new Vector3( quarter ), cell );
+						var cellIds = cell.Ids;
+						for ( var i = 0; i < cellIds.Count; i++ )
+							AddLeafMask( cellIds[i], bit );
+					}
 				}
+			}
+			finally
+			{
+				Return( cell );
 				Return( octant );
 			}
 		}
 
+		if ( _leafCells.Count > 1 )
+			_leafCells.Sort( static ( a, b ) => a.Id.CompareTo( b.Id ) );
+
 		var leaf = ++_leaves;
 		var first = _regions.Count;
-		foreach ( var (cluster, mask) in cells )
+		_leafIds.Clear();
+		for ( var i = 0; i < _leafCells.Count; i++ )
+		{
+			var (cluster, mask) = _leafCells[i];
 			_regions.Add( (ulong)(uint)(Stored( cluster ) & 0x7FFF) | ((ulong)(uint)(leaf & 0xFFFFFF) << 16) | ((ulong)(uint)Mask( mask ) << 40) );
+			_leafIds.Add( cluster );
+			parentClusters?.Add( cluster );
+		}
 
-		var clusters = cells.Keys.ToList();
-		var listed = clusters.Count > 0 ? (uint)List( clusters ) : 0xFFFFFFu;
-		_nodes[index] = (1u | ((uint)first << 1), (uint)Math.Min( cells.Count, 255 ) | (listed << 8));
-		return clusters;
+		var listed = _leafIds.Count > 0 ? (uint)List( _leafIds ) : 0xFFFFFFu;
+		_nodes[index] = (1u | ((uint)first << 1), (uint)Math.Min( _leafCells.Count, 255 ) | (listed << 8));
 	}
 
 	int Mask( ulong mask )
@@ -278,16 +360,46 @@ public sealed class VoxelVisibilityBuilder
 
 	int List( List<int> clusters )
 	{
-		var key = string.Join( ',', clusters );
-		if ( !_listIds.TryGetValue( key, out var id ) )
+		var count = clusters.Count;
+		var hash = 2166136261u;
+		for ( var i = 0; i < count; i++ )
 		{
-			id = _lists.Count;
-			_lists.Add( (_listed.Count, clusters.Count) );
-			foreach ( var c in clusters )
-				_listed.Add( (ushort)Stored( c ) );
-			_listIds[key] = id;
+			hash ^= (uint)clusters[i];
+			hash *= 16777619u;
 		}
-		return id;
+		var h = (int)hash;
+
+		var found = _listHead.TryGetValue( h, out var existing );
+		if ( found )
+		{
+			var listed = CollectionsMarshal.AsSpan( _listed );
+			for ( var id = existing; id >= 0; id = _listNext[id] )
+			{
+				var (offset, existingCount) = _lists[id];
+				if ( existingCount != count )
+					continue;
+
+				var match = true;
+				for ( var i = 0; i < count; i++ )
+				{
+					if ( listed[offset + i] != (ushort)Stored( clusters[i] ) )
+					{
+						match = false;
+						break;
+					}
+				}
+				if ( match )
+					return id;
+			}
+		}
+
+		var newId = _lists.Count;
+		_lists.Add( (_listed.Count, count) );
+		for ( var i = 0; i < count; i++ )
+			_listed.Add( (ushort)Stored( clusters[i] ) );
+		_listNext.Add( found ? existing : -1 );
+		_listHead[h] = newId;
+		return newId;
 	}
 }
 

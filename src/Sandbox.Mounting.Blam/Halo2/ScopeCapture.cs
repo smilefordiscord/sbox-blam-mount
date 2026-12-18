@@ -106,20 +106,27 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 		if ( --_framesUntilRefresh <= 0 )
 			Refresh();
 
-		var anyActive = false;
-		for ( var i = 0; i < _renderers.Count; i++ ) {
-			var renderer = _renderers[i];
-			if ( renderer.IsValid() && renderer.Enabled && renderer.GameObject.Active && renderer.SceneObject is { } so && so.IsValid() && so.RenderingEnabled ) {
-				anyActive = true;
-				break;
-			}
-		}
-
-		if ( !anyActive )
+		if ( _renderers.Count == 0 )
 			return;
 
 		var camera = SceneCameras.Main( Scene );
 		if ( camera is null || camera.ScreenRect.Size.x < 1 || camera.ScreenRect.Size.y < 1 )
+			return;
+
+		var frustum = camera.GetFrustum();
+		var anyVisible = false;
+		for ( var i = 0; i < _renderers.Count; i++ ) {
+			var renderer = _renderers[i];
+			if ( !renderer.IsValid() || !renderer.Enabled || !renderer.GameObject.Active || renderer.SceneObject is not { } so || !so.IsValid() || !so.RenderingEnabled )
+				continue;
+
+			if ( renderer.RenderOptions.Overlay || frustum.IsInside( renderer.Bounds, true ) ) {
+				anyVisible = true;
+				break;
+			}
+		}
+
+		if ( !anyVisible )
 			return;
 
 		_target ??= Texture.CreateRenderTarget( "halo2 scope", ImageFormat.RGBA16161616F, new Vector2( TargetWidth, TargetHeight ) );
@@ -134,18 +141,20 @@ sealed class ScopeCapture : Component, Component.ExecuteInEditor, IPreRenderSubs
 		projection.M22 /= scopeH;
 
 		// The camera's post-process command lists (motion blur, bloom, sun glare) run in RenderToTexture whatever ViewSetup says; only EnablePostProcessing keeps them out.
+		// Suppress Halo stage draws (sky gamma, flares) and flare visibility blits so the small scope RTT doesn't re-run them.
 		var post = camera.EnablePostProcessing;
 		camera.EnablePostProcessing = false;
-		bool rendered;
+		var rendered = false;
 		try {
-			rendered = camera.RenderToTexture( _target, new ViewSetup {
+			var setup = new ViewSetup {
 				Transform = camera.WorldTransform,
 				ProjectionMatrix = projection,
 				ExcludeTags = ExcludeViewModels,
 				EnablePostprocessing = false,
 				EnableUI = false,
 				EnableDebugOverlays = false,
-			} );
+			};
+			FlareVisibility.Without( Scene, () => HaloStageDraws.Without( camera, () => rendered = camera.RenderToTexture( _target, setup ) ) );
 		}
 		finally {
 			camera.EnablePostProcessing = post;

@@ -26,9 +26,9 @@ Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
 #include "sbox/shared.slangh"
 
-// Every per-material parameter below is a slot of one float4 texture per material (EnvironmentMaterial.Params), which the material reaches by g_flHalo1Params, its bindless index: Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
+// Every per-material parameter below is a slot of the material's row in a float4 parameter texture page that up to 256 materials share (EnvironmentMaterial.Params), which the material reaches by g_flHalo1Params, the page's bindless index (x) and its row (y): Borealis's GPU-driven passes load a material's whole constant buffer and texture table for every pixel, so the material holds only this.
 // MaterialParamTable reads the layout and defaults from this file's H1Param and H1Texture defines: H1Param( slot, its value while the material has no parameter texture ) and a swizzle, H1Texture( slot, the colour of the 1x1 texture an empty slot holds ).
-float g_flHalo1Params < Default( -1.0 ); >;
+float2 g_flHalo1Params < Default2( -1.0, 0.0 ); >;
 
 #include "halo/param_table.slangh"
 #define H1Param( slot, fallback ) HaloParam( g_flHalo1Params, slot, fallback )

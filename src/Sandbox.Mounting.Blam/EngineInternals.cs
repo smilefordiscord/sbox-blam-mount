@@ -270,27 +270,58 @@ static class EngineInternals
 		}
 	}
 
+	static readonly Lazy<Func<SceneObject, bool>> DropEmptyAttributesCall = new( BindDropEmptyAttributes );
+
+	static Func<SceneObject, bool> BindDropEmptyAttributes()
+	{
+		var attributesField = Field( EngineHooks.SceneObjectAttributes );
+		var isEmpty = Property( EngineHooks.RenderAttributesIsEmpty );
+		var notifyChanged = Method( EngineHooks.SceneObjectNotifyChanged );
+		var change = EnumValue( EngineHooks.AttributesChange );
+		if ( attributesField is null || isEmpty is null || notifyChanged is null || change is null )
+			return null;
+
+		try
+		{
+			var so = Expression.Parameter( typeof( SceneObject ), "so" );
+			var attrs = Expression.Variable( attributesField.FieldType, "attrs" );
+			var ret = Expression.Label( typeof( bool ) );
+			var body = Expression.Block(
+				[attrs],
+				Expression.IfThen(
+					Expression.Equal( so, Expression.Constant( null, typeof( SceneObject ) ) ),
+					Expression.Return( ret, Expression.Constant( false ) ) ),
+				Expression.Assign( attrs, Expression.Field( so, attributesField ) ),
+				Expression.IfThen(
+					Expression.OrElse(
+						Expression.Equal( attrs, Expression.Constant( null, attributesField.FieldType ) ),
+						Expression.Not( Expression.Property( attrs, isEmpty ) ) ),
+					Expression.Return( ret, Expression.Constant( false ) ) ),
+				Expression.Assign( Expression.Field( so, attributesField ), Expression.Constant( null, attributesField.FieldType ) ),
+				Expression.Call( so, notifyChanged, Expression.Constant( change, change.GetType() ) ),
+				Expression.Label( ret, Expression.Constant( true ) ) );
+			return Expression.Lambda<Func<SceneObject, bool>>( body, so ).Compile();
+		}
+		catch ( Exception e ) when ( e is ArgumentException or InvalidOperationException )
+		{
+			return null;
+		}
+	}
+
 	// Whether DropEmptyAttributes can do anything.
-	public static bool CanDropEmptyAttributes => Field( EngineHooks.SceneObjectAttributes ) is not null && Property( EngineHooks.RenderAttributesIsEmpty ) is not null
-		&& Method( EngineHooks.SceneObjectNotifyChanged ) is not null && EnumValue( EngineHooks.AttributesChange ) is not null;
+	public static bool CanDropEmptyAttributes => DropEmptyAttributesCall.Value is not null;
 
 	// Drops a scene object's attribute set while nothing is set in it, telling the renderer; false when it kept it.
 	public static bool DropEmptyAttributes( SceneObject sceneObject )
 	{
-		if ( !CanDropEmptyAttributes )
+		if ( DropEmptyAttributesCall.Value is not { } drop )
 			return false;
 
 		try
 		{
-			var attributesField = Field( EngineHooks.SceneObjectAttributes );
-			if ( attributesField.GetValue( sceneObject ) is not RenderAttributes attributes || Property( EngineHooks.RenderAttributesIsEmpty ).GetValue( attributes ) is not true )
-				return false;
-
-			attributesField.SetValue( sceneObject, null );
-			Method( EngineHooks.SceneObjectNotifyChanged ).Invoke( sceneObject, [EnumValue( EngineHooks.AttributesChange )] );
-			return true;
+			return drop( sceneObject );
 		}
-		catch ( TargetInvocationException )
+		catch ( Exception )
 		{
 			return false;
 		}
@@ -298,18 +329,52 @@ static class EngineInternals
 
 	// Cameras.
 
+	static readonly Lazy<Action<CameraComponent>> LastLayerReadsMotionCall = new( BindLastLayerReadsMotion );
+
+	static Action<CameraComponent> BindLastLayerReadsMotion()
+	{
+		var postProcess = Property( EngineHooks.CameraPostProcess );
+		var readsMotion = Method( EngineHooks.LastLayerReadsMotion );
+		if ( postProcess is null || readsMotion is null )
+			return null;
+
+		try
+		{
+			var camera = Expression.Parameter( typeof( CameraComponent ), "camera" );
+			var layers = Expression.Variable( postProcess.PropertyType, "layers" );
+			Expression invoke = postProcess.PropertyType.IsValueType
+				? Expression.Call( layers, readsMotion )
+				: Expression.IfThen(
+					Expression.NotEqual( layers, Expression.Constant( null, postProcess.PropertyType ) ),
+					Expression.Call( layers, readsMotion ) );
+			var body = Expression.IfThen(
+				Expression.NotEqual( camera, Expression.Constant( null, typeof( CameraComponent ) ) ),
+				Expression.Block(
+					[layers],
+					Expression.Assign( layers, Expression.Property( camera, postProcess ) ),
+					invoke ) );
+			return Expression.Lambda<Action<CameraComponent>>( body, camera ).Compile();
+		}
+		catch ( Exception e ) when ( e is ArgumentException or InvalidOperationException )
+		{
+			return null;
+		}
+	}
+
 	// Whether a camera's post-processing can be told it reads objects' motion.
-	public static bool CanReadMotion => Property( EngineHooks.CameraPostProcess ) is not null;
+	public static bool CanReadMotion => LastLayerReadsMotionCall.Value is not null;
 
 	// Tells a camera's post-processing that its last layer reads objects' motion, so Borealis resolves it.
 	public static void LastLayerReadsMotion( CameraComponent camera )
 	{
+		if ( LastLayerReadsMotionCall.Value is not { } call )
+			return;
+
 		try
 		{
-			if ( Property( EngineHooks.CameraPostProcess )?.GetValue( camera ) is { } layers )
-				Method( EngineHooks.LastLayerReadsMotion )?.Invoke( layers, null );
+			call( camera );
 		}
-		catch ( TargetInvocationException )
+		catch ( Exception )
 		{
 		}
 	}

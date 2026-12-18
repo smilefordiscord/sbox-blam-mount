@@ -14,7 +14,8 @@
 // 8 add (alpha): original * scale * add.a + add.
 // 10 motion blur, frame -> the LDR value (min( x, 1 )): moved first by the distortion particles' offsets (halo3_distortion.shader, half res), then blurred; the HDR value isn't blurred.
 //    Each pixel's own motion, objects' included (s&box's object motion), at Halo's vertical strength both ways and the same frame time scale, its length (not each axis) clamped; the camera's share fades toward the crosshair as Halo's does. A tile max (12, 13) and a depth aware gather either side (McGuire et al. 2012) blur a moving object over what's behind it.
-// 12 motion tiles, frame -> 1/16: the longest blur in each 16x16 block. 13 the longest of a tile's 3x3 neighbours.
+// 14 motion velocity, frame -> full res: per-pixel blur vector, linear depth and overlay flag.
+// 12 motion tiles, velocity -> 1/16: the longest blur in each 16x16 block. 13 the longest of a tile's 3x3 neighbours.
 // 11 underwater, frame -> frame, after the opaque world and the sky (Halo3PostFx.BuildUnderwater): MCC's underwater fog, before the water surfaces (which fog themselves) and the transparent things.
 // 9 composite: the LDR value + bloom, hue/saturation matrix, contrast, tone curve, MCC's identity colour grading LUT (* 15/16); written as linear light (MCC's composite goes to an sRGB target shown as is).
 //
@@ -63,8 +64,9 @@ Texture2D g_tState < Attribute( "Halo3PostState" ); SrgbRead( false ); >;
 // The distortion particles' uv offsets (Halo3Distortion), when any are drawn.
 Texture2D g_tDistortion < Attribute( "Halo3PostDistortion" ); SrgbRead( false ); >;
 float g_flHasDistortion < Attribute( "Halo3HasDistortion" ); Default( 0.0 ); >;
-// The longest blur around each 16x16 tile (pass 13), for the motion blur's gather.
+// The longest blur around each 16x16 tile (pass 13), and precomputed per-pixel blur/depth/overlay (pass 14).
 Texture2D g_tTiles < Attribute( "Halo3PostTiles" ); SrgbRead( false ); >;
+Texture2D g_tVelocity < Attribute( "Halo3PostVelocity" ); SrgbRead( false ); >;
 Texture2D g_tFrameDepth < Attribute( "Halo3PostDepth" ); SrgbRead( false ); >;
 // The LDR value after motion blur (pass 10), for the bright pass and the composite.
 Texture2D g_tLdr < Attribute( "Halo3PostLdr" ); SrgbRead( false ); >;
@@ -275,9 +277,14 @@ float3 Underwater( float3 c, float2 uv )
 	return max( fog + 0.5 * min( exp( -water.y * d ), 1 ) * ( c - fog ), 0 );
 }
 
+float4 MotionVelocity( float2 pixel )
+{
+	return HaloMotionVelocity( g_tFrameDepth, pixel, g_tParams.Load( int3( 4, 0, 0 ) ), g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), g_sPoint );
+}
+
 float4 MotionTile( float2 tilePixel )
 {
-	return HaloMotionTile( g_tFrameDepth, tilePixel, g_tParams.Load( int3( 4, 0, 0 ) ), g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), g_sPoint );
+	return HaloMotionTile( g_tVelocity, tilePixel, g_tParams.Load( int3( 4, 0, 0 ) ) );
 }
 
 float4 MotionNeighbours( float2 tilePixel )
@@ -293,7 +300,7 @@ float4 MotionBlur( float2 uv, float2 pixel )
 	float4 motion = g_tParams.Load( int3( 4, 0, 0 ) );
 	if ( !HaloMotionBlurOn( motion ) )
 		return float4( c, 1 );
-	return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, g_tFrameDepth, uv, pixel, c, motion, g_tParams.Load( int3( 5, 0, 0 ) ), g_tParams.Load( int3( 6, 0, 0 ) ), true ), 1 );
+	return float4( HaloPerPixelMotionBlur( g_tSource, g_sPoint, g_tTiles, g_tVelocity, uv, pixel, c, g_tParams.Load( int3( 6, 0, 0 ) ), true ), 1 );
 }
 
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
@@ -314,6 +321,7 @@ float4 MotionBlur( float2 uv, float2 pixel )
 		case 10: return MotionBlur( uv, i.vPositionSs.xy );
 		case 12: return MotionTile( i.vPositionSs.xy );
 		case 13: return MotionNeighbours( i.vPositionSs.xy );
+		case 14: return MotionVelocity( i.vPositionSs.xy );
 		case 11:
 		{
 			float4 frame = g_tSource.Load( int3( (int)i.vPositionSs.x, (int)i.vPositionSs.y, 0 ) );

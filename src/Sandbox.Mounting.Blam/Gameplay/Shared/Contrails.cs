@@ -144,9 +144,13 @@ public sealed class Contrail {
 		public float VFar;
 	}
 
+	static readonly float[] DefaultColor = [1, 1, 1, 1];
+
 	readonly ContrailSystemBase _system;
 	readonly ContrailDefinition _definition;
-	readonly List<Point> _points = new();
+	Point[] _ring = new Point[16];
+	int _head;
+	int _pointCount;
 	readonly SceneCustomObject _so;
 	Frame _frame;
 
@@ -159,10 +163,24 @@ public sealed class Contrail {
 	// Lays points while attached. Orphaned when the object is deleted.
 	public bool Attached { get; private set; } = true;
 
-	public bool Finished => !Attached && _points.Count == 0;
+	public bool Finished => !Attached && _pointCount == 0;
 
 	// Where the marker was when the newest point was laid.
-	public Vector3 NewestPoint => _points.Count > 0 ? _points[0].Position : default;
+	public Vector3 NewestPoint => _pointCount > 0 ? PointAt( 0 ).Position : default;
+
+	Point PointAt( int index ) => _ring[(_head + index) & (_ring.Length - 1)];
+
+	void AddNewest( Point point ) {
+		if ( _pointCount == _ring.Length ) {
+			var next = new Point[_ring.Length * 2];
+			for ( var i = 0; i < _pointCount; i++ ) next[i] = PointAt( i );
+			_ring = next;
+			_head = 0;
+		}
+		_head = (_head - 1) & (_ring.Length - 1);
+		_ring[_head] = point;
+		_pointCount++;
+	}
 
 	internal Contrail( ContrailSystemBase system, ContrailDefinition definition ) {
 		_system = system;
@@ -222,7 +240,7 @@ public sealed class Contrail {
 	internal void AddPoints( int count, bool force, Vector3 marker, Rotation orientation, Vector3 objectVelocity ) {
 		if ( count == 0 ) return;
 
-		var previous = _points.Count > 0 ? _points[0] : null;
+		var previous = _pointCount > 0 ? PointAt( 0 ) : null;
 		if ( previous is null ) count = 1;
 		if ( previous is not null && previous.Position == marker && !force ) return;
 
@@ -251,7 +269,7 @@ public sealed class Contrail {
 				point.Velocity = Vector3.Lerp( previous.Velocity, point.Velocity, t );
 			}
 
-			_points.Insert( 0, point );
+			AddNewest( point );
 			_system.PointCount++;
 		}
 	}
@@ -274,22 +292,25 @@ public sealed class Contrail {
 			_textureOffsetV += Tag.TextureAnimationV * (Tag.Scales( "texture animation v" ) ? Density : 1) * frameDt;
 		}
 
-		foreach ( var point in _points ) {
+		for ( var i = 0; i < _pointCount; i++ ) {
+			var point = PointAt( i );
 			UpdatePoint( point, dt );
 			point.Flags &= ~PointNew;
 		}
 
 		// The last point goes only once it has expired too.
-		while ( _points.Count > 1 && (_points[^1].Flags & PointExpired) != 0 && (_points[^2].Flags & PointExpired) != 0 )
+		while ( _pointCount > 1 && (PointAt( _pointCount - 1 ).Flags & PointExpired) != 0 && (PointAt( _pointCount - 2 ).Flags & PointExpired) != 0 )
 			RemoveOldest();
-		if ( _points.Count == 1 && (_points[0].Flags & PointExpired) != 0 )
+		if ( _pointCount == 1 && (PointAt( 0 ).Flags & PointExpired) != 0 )
 			RemoveOldest();
 
 		BuildFrame();
 	}
 
 	void RemoveOldest() {
-		_points.RemoveAt( _points.Count - 1 );
+		var oldest = (_head + _pointCount - 1) & (_ring.Length - 1);
+		_ring[oldest] = null;
+		_pointCount--;
 		_system.PointCount--;
 	}
 
@@ -365,7 +386,7 @@ public sealed class Contrail {
 
 	static (Color Color, float Width) StateLook( ContrailPointStateTag state, float density ) {
 		var scale = state.Scales( "color" ) ? density : 1;
-		var lower = state.ColorLowerBound is { Length: > 3 } l ? l : new float[] { 1, 1, 1, 1 };
+		var lower = state.ColorLowerBound is { Length: > 3 } l ? l : DefaultColor;
 		var upper = state.ColorUpperBound is { Length: > 3 } u ? u : lower;
 		// Halo's colours are A, R, G, B.
 		var color = new Color(
@@ -380,7 +401,7 @@ public sealed class Contrail {
 	// u steps back by the u repeats at each point, so the texture repeats per point, not per distance.
 	// v runs across the ribbon from the offset to the v repeats.
 	void BuildFrame() {
-		if ( _points.Count < 2 ) {
+		if ( _pointCount < 2 ) {
 			_frame = null;
 			_so.Bounds = default;
 			return;
@@ -399,12 +420,12 @@ public sealed class Contrail {
 			vFar = 1;
 		}
 
-		var points = new RenderPoint[_points.Count];
+		var points = new RenderPoint[_pointCount];
 		var u = _textureOffsetU;
-		var bounds = BBox.FromPositionAndSize( _points[0].Position, 1 );
+		var bounds = BBox.FromPositionAndSize( PointAt( 0 ).Position, 1 );
 		var maxWidth = 0f;
-		for ( var i = 0; i < _points.Count; i++ ) {
-			var point = _points[i];
+		for ( var i = 0; i < _pointCount; i++ ) {
+			var point = PointAt( i );
 			var (color, width) = Look( point );
 			color = color.WithAlpha( Math.Clamp( color.a, 0, 1 ) );
 			points[i] = new RenderPoint( point.Position, width * 0.5f, color, u );
@@ -557,8 +578,8 @@ public sealed class Contrail {
 	}
 
 	// The mount's contrail shader blends against a full-resolution grab of the frame behind it.
-	// Each view regrabs for its first few contrails so overlapping contrails see each other, then reuses the last grab.
-	const int MaxGrabsPerView = 4;
+	// Grab once per view and reuse across all contrails in that view.
+	const int MaxGrabsPerView = 1;
 	static readonly object GrabLock = new();
 	static (float Time, Vector3 Position, Rotation Rotation, Rect Viewport) _behindView;
 	static int _grabsThisView;
@@ -582,8 +603,10 @@ public sealed class Contrail {
 	}
 
 	internal void Delete() {
-		_system.PointCount -= _points.Count;
-		_points.Clear();
+		_system.PointCount -= _pointCount;
+		Array.Clear( _ring, 0, _ring.Length );
+		_head = 0;
+		_pointCount = 0;
 		_frame = null;
 		_so?.Delete();
 	}

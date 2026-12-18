@@ -174,6 +174,8 @@ float4 g_vDrivenFrame3 < Default4( 1.0, 0.0, 0.0, 0.0 ); >;
 Texture2D g_tDrivenTable < SrgbRead( false ); >;
 
 #include "halo/halo2_functions.slangh"
+// Each driven entry is read and sampled once per pixel by DrivenPrepare (top of MainPs), not inlined again at each of the Driven/DrivenFrame/DrivenU/DrivenV reads below.
+#define HALO2_DRIVEN_PREPARED
 #include "halo/halo2_driven.slangh"
 #include "halo/halo2_combiner.slangh"
 
@@ -213,6 +215,8 @@ float g_flHaloSky < Default( 0.0 ); >;
 {
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
+
+	DrivenPrepare();
 
 	float4 c[8];
 	c[0] = 0;

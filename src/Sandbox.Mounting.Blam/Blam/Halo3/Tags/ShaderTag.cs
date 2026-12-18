@@ -210,7 +210,10 @@ public sealed class ShaderTag
 
 	static (int Start, int Count) Range( ushort packed ) => (packed & 0x3FF, packed >> 10);
 
-	// The render method of a tag of one of the Groups (prt3's starts at +0x3C), or null for anything else. Read each time (cheap; not cached so nothing outlives a map's use).
+	// Read once per tag and kept as long as the tag (its map's cache file) is: a ShaderTag never changes after it's read.
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TagEntry, ShaderTag> Cache = new();
+
+	// The render method of a tag of one of the Groups (prt3's starts at +0x3C), or null for anything else.
 	public static ShaderTag Get( TagEntry tag )
 	{
 		if ( tag is null || tag.Data.IsNull )
@@ -218,7 +221,7 @@ public sealed class ShaderTag
 		var group = tag.Class.ToString().PadRight( 4 );
 		if ( !Groups.Contains( group ) )
 			return null;
-		return new ShaderTag( tag, tag.Data.At( group == "prt3" ? 0x3C : 0 ) );
+		return Cache.GetValue( tag, static t => new ShaderTag( t, t.Data.At( t.Class.ToString().PadRight( 4 ) == "prt3" ? 0x3C : 0 ) ) );
 	}
 
 	// A render method embedded in another tag (e.g. each decal of a decal system, decs element +0x8).

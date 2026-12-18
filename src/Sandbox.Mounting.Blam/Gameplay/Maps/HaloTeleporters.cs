@@ -66,7 +66,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	const float ProjectileCooldownSeconds = 0.25f;
 	const float ProjectileFxThrottleSeconds = 0.15f;
 	const float RemoteArrivalGraceSeconds = 0.5f;
-	const float ScanIntervalSeconds = 0.5f;
+	const float ScanIntervalSeconds = 2.0f;
 
 	// Standard teleporter sound and visual effect tag paths per game (resolved lazily when mounted).
 	static readonly string[] SoundPaths = [
@@ -87,6 +87,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	readonly List<Node> _senders = new();
 	readonly List<Node> _receivers = new();
 	readonly Dictionary<GameObject, Node> _byObject = new();
+	readonly Dictionary<GameObject, TimeUntil> _previousReady = new();
 	readonly Dictionary<PlayerController, PlayerState> _players = new();
 	readonly HashSet<Component> _teleportedVehicles = new();
 	readonly Dictionary<object, float> _teleportedProjectiles = new();
@@ -121,11 +122,11 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		return false;
 	}
 
-	// Discovers CE, Halo 2 and Halo 3 teleporters in one pass while preserving active recharge timers.
+	// Discovers CE, Halo 2 and Halo 3 teleporters by tag while preserving active recharge timers.
 	void Scan() {
-		var previous = new Dictionary<GameObject, TimeUntil>( _byObject.Count );
+		_previousReady.Clear();
 		foreach ( var (go, node) in _byObject )
-			if ( go.IsValid() && node.ReadyAt > 0 ) previous[go] = node.ReadyAt;
+			if ( go.IsValid() && node.ReadyAt > 0 ) _previousReady[go] = node.ReadyAt;
 
 		_senders.Clear();
 		_receivers.Clear();
@@ -133,12 +134,18 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		_anyVehicleSender = false;
 		_anyProjectileSender = false;
 
-		foreach ( var go in Scene.GetAllObjects( true ) ) {
-			if ( !go.IsValid() || !go.Active ) continue;
+		ScanTagged( "netgame_flag" );
+		ScanTagged( "halo3_mp" );
+		_previousReady.Clear();
+	}
+
+	void ScanTagged( string tag ) {
+		foreach ( var go in Scene.FindAllWithTag( tag ) ) {
+			if ( !go.IsValid() || !go.Active || _byObject.ContainsKey( go ) ) continue;
 			var node = TryParse( go );
 			if ( node is null ) continue;
 
-			if ( previous.TryGetValue( go, out var readyAt ) ) node.ReadyAt = readyAt;
+			if ( _previousReady.TryGetValue( go, out var readyAt ) ) node.ReadyAt = readyAt;
 			_byObject[go] = node;
 			if ( node.IsSender ) {
 				_senders.Add( node );

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using HaloShared;
 using Sandbox.Mounting.Blam;
 using Sandbox.Mounting.Blam.Halo3;
@@ -325,6 +326,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 	static readonly string[] SightSkip = ["playercontroller", "player", "npc", "trigger", "projectile", "debris", "ragdoll", "viewmodel"];
 	static Model _bubbleShellColliderModel;
+	internal static readonly HashSet<Halo3DeployedEquipment> ActiveFlares = new();
 
 	[Sync( SyncFlags.FromHost )] public int KindValue { get; set; }
 	[Sync( SyncFlags.FromHost ), Change( nameof( OnActivatedChanged ) )] public bool Activated { get; set; }
@@ -354,6 +356,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	float _coverShield = 220f;
 	float _coverRechargeDelay;
 	bool _finished;
+	bool? _usesHalo3MapPhantoms;
 
 	public static Halo3DeployedEquipment Spawn( Scene scene, Halo3EquipmentKind kind, Vector3 position, Rotation rotation, Vector3 velocity, GameObject deployer ) {
 		if ( !Networking.IsHost || scene is null ) return null;
@@ -422,6 +425,10 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		or Halo3EquipmentKind.DeployableCover or Halo3EquipmentKind.TripMine;
 
 	public void OnActivatedChanged( bool oldValue, bool newValue ) {
+		if ( Kind == Halo3EquipmentKind.Flare ) {
+			if ( newValue ) ActiveFlares.Add( this );
+			else ActiveFlares.Remove( this );
+		}
 		if ( newValue ) SetupActiveVisuals();
 	}
 
@@ -449,10 +456,22 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		_body = Components.Get<Rigidbody>();
 		BuildPodVisual( deployed: Activated );
 		if ( PhysicsLocked ) ApplyPhysicsLock( true );
-		if ( Activated ) SetupActiveVisuals();
+		if ( Activated ) {
+			if ( Kind == Halo3EquipmentKind.Flare ) ActiveFlares.Add( this );
+			SetupActiveVisuals();
+		}
+	}
+
+	protected override void OnEnabled() {
+		if ( Activated && Kind == Halo3EquipmentKind.Flare ) ActiveFlares.Add( this );
+	}
+
+	protected override void OnDisabled() {
+		ActiveFlares.Remove( this );
 	}
 
 	protected override void OnDestroy() {
+		ActiveFlares.Remove( this );
 		CleanupLocalVisuals();
 	}
 
@@ -629,6 +648,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 				break;
 
 			case Halo3EquipmentKind.Flare:
+				ActiveFlares.Add( this );
 				HaloFlareScreenOverlay.Ensure( Scene );
 				_activeEffect = PlayHalo3Effect( "objects/equipment/superflare/fx/active", looping: false );
 				HaloMountAssets.PlaySound( pos, false, "mount://halo3/sound/weapons/equipment/superflare/superflare_arm.sound" );
@@ -856,7 +876,8 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	}
 
 	// Halo 3 maps drive gravlift.vmdl via PhantomVolumes automatically once activated.
-	bool UsesHalo3MapPhantoms => Scene is not null && Scene.FindAllWithTag( Halo3SceneUpkeep.MarkerTag ).Any();
+	bool UsesHalo3MapPhantoms =>
+		_usesHalo3MapPhantoms ??= Scene is not null && Scene.FindAllWithTag( Halo3SceneUpkeep.MarkerTag ).Any();
 
 	protected override void OnFixedUpdate() {
 		if ( !Game.IsPlaying || Scene.IsEditor ) return;
@@ -961,6 +982,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 		Activated = true;
 		ActiveAge = 0f;
+		if ( Kind == Halo3EquipmentKind.Flare ) ActiveFlares.Add( this );
 	}
 
 	// Computes flare blinding intensity (0..1) for a viewer at eye looking along forward.
@@ -1414,17 +1436,24 @@ public sealed class Halo3VehicleEmp : Component {
 
 // Local screen glare overlay driven by active Halo 3 Flares in the scene.
 public sealed class HaloFlareScreenOverlay : PanelComponent {
+	static readonly ConditionalWeakTable<Scene, HaloFlareScreenOverlay> _byScene = new();
+	readonly List<Halo3DeployedEquipment> _staleFlares = new();
 	Panel _glare;
 	float _currentIntensity;
 
 	public static void Ensure( Scene scene ) {
 		if ( scene is null || Application.IsHeadless ) return;
-		if ( scene.GetAllComponents<HaloFlareScreenOverlay>().Any() ) return;
+		if ( _byScene.TryGetValue( scene, out var cached ) && cached.IsValid() ) return;
+		var existing = scene.GetAllComponents<HaloFlareScreenOverlay>().FirstOrDefault( o => o.IsValid() );
+		if ( existing.IsValid() ) {
+			_byScene.AddOrUpdate( scene, existing );
+			return;
+		}
 
 		var go = scene.CreateLocalObject( "halo3_flare_overlay" );
 		go.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.Hidden;
 		go.AddComponent<ScreenPanel>();
-		go.AddComponent<HaloFlareScreenOverlay>();
+		_byScene.AddOrUpdate( scene, go.AddComponent<HaloFlareScreenOverlay>() );
 	}
 
 	protected override void OnStart() {
@@ -1454,16 +1483,29 @@ public sealed class HaloFlareScreenOverlay : PanelComponent {
 	protected override void OnUpdate() {
 		EnsureGlarePanel();
 		if ( _glare is null ) return;
-		var camera = Scene.Camera;
-		var target = 0f;
 
-		if ( camera.IsValid() ) {
-			var eye = camera.WorldPosition;
-			var forward = camera.WorldRotation.Forward;
-			foreach ( var eq in Scene.GetAllComponents<Halo3DeployedEquipment>() ) {
-				if ( !eq.IsValid() || !eq.Activated || eq.Kind != Halo3EquipmentKind.Flare ) continue;
-				target = MathF.Max( target, eq.EvaluateFlareBlindness( eye, forward ) );
+		var target = 0f;
+		var flares = Halo3DeployedEquipment.ActiveFlares;
+		if ( flares.Count > 0 ) {
+			var camera = Scene.Camera;
+			if ( camera.IsValid() ) {
+				var eye = camera.WorldPosition;
+				var forward = camera.WorldRotation.Forward;
+				_staleFlares.Clear();
+				foreach ( var eq in flares ) {
+					if ( !eq.IsValid() || !eq.Active ) {
+						_staleFlares.Add( eq );
+						continue;
+					}
+					if ( eq.Scene != Scene || !eq.Activated || eq.Kind != Halo3EquipmentKind.Flare ) continue;
+					target = MathF.Max( target, eq.EvaluateFlareBlindness( eye, forward ) );
+				}
+				for ( var i = 0; i < _staleFlares.Count; i++ ) flares.Remove( _staleFlares[i] );
+				_staleFlares.Clear();
 			}
+		}
+		else if ( _currentIntensity <= 0f ) {
+			return;
 		}
 
 		// Instant ramp up into flash, smooth eye recovery fade out.

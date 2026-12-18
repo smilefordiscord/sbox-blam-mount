@@ -96,11 +96,10 @@ struct PixelInput
 	float4 vPositionPs : SV_Position;
 	float2 vUv : TEXCOORD0;
 	float4 vColor : TEXCOORD1;
-	// This corner's and the occlusion test point's position on screen (normalized device coordinates).
-	float4 vNdc : TEXCOORD2;
-	// The occlusion test point's projected depth, the test square's half size in pixels, and the
-	// projected depth nearer than which a first person weapon's view model is (-1 for other lights).
-	float3 vOcclusion : TEXCOORD3;
+	// The occlusion test's visible fraction (0-1), evaluated once per vertex.
+	nointerpolation float vOcclusion : TEXCOORD2;
+	// The projected depth nearer than which a first person weapon's view model is (-1 for other lights).
+	nointerpolation float flViewModelDepth : TEXCOORD3;
 	// The sprite's brightness (applied after tinting, so a tinted sprite's white core dims too).
 	float flBrightness : TEXCOORD4;
 	// 1 if the radius shrinks with occlusion; 1 if the sprite isn't drawn over the view model.
@@ -109,6 +108,7 @@ struct PixelInput
 
 // GetTransformMatrix and the per-instance tint.
 #include "sbox/instancing.slangh"
+#include "halo/scene_depth.slangh"
 
 // A lens flare brightness scale function: 0 none, 1 light direction (the camera looking
 // against the light), 2 light to camera (the light facing the camera), 3 camera direction (the
@@ -188,13 +188,34 @@ float g_flHaloOccluderMargin < Attribute( "HaloOccluderMargin" ); Default( 0.0 )
 // objects in the world's layers. For a game that draws a first person weapon there.
 float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
 
+// Halo's occlusion test: the fraction of a square around the test point (half size in pixels)
+// where nothing is nearer than the point (reversed depth: larger is nearer), sampled 4 x 4. Off
+// screen counts as hidden, as the part of Halo's test square off screen draws no pixels. A first
+// person weapon is in the depth buffer at its real depth, so it hides only what's behind it.
+float Occlusion( float2 testPixels, float testZ, float halfPixels )
+{
+	float visible = 0;
+	[unroll] for ( int y = 0; y < 4; y++ )
+	{
+		[unroll] for ( int x = 0; x < 4; x++ )
+		{
+			float2 pixel = testPixels + ( float2( x, y ) * 0.5 - 0.75 ) * halfPixels;
+			bool onScreen = all( pixel >= g_vViewportOffset ) && all( pixel < g_vViewportOffset + g_vViewportSize );
+			if ( onScreen && SceneDepth( pixel ) <= testZ )
+				visible += 1;
+		}
+	}
+
+	return visible / 16;
+}
+
 [shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
 	PixelInput o;
 	o.vUv = v.vCorner.xy * float2( 0.5, -0.5 ) + 0.5;
 	o.vColor = 0;
-	o.vNdc = 0;
 	o.vOcclusion = 0;
+	o.flViewModelDepth = -1;
 	o.vFlags = 0;
 	o.flBrightness = 0;
 	o.vPositionPs = float4( 2, 2, 2, 1 );
@@ -297,36 +318,60 @@ float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
 		float3 sunTest = -direction * SunDistance + OcclusionOffset( offsetDirection, direction, sunOcclusionRadius );
 		float sunTestDistance = dot( sunTest, g_vCameraDirWs );
 		if ( sunTestDistance <= 0 )
+		{
+			o.vPositionPs = float4( 2, 2, 2, 1 );
 			return o;
+		}
 
 		float4 sunTestPs = Position3WsToPs( g_vCameraPositionWs + normalize( sunTest ) * g_flFarPlane * 0.5 );
-		o.vNdc = float4( ndc, sunTestPs.xy / sunTestPs.w );
-		o.vOcclusion = float3( sunTestPs.z / sunTestPs.w, max( 1, sunOcclusionRadius * focal / sunTestDistance * 0.5 * g_vViewportSize.y ), -1 );
+		float2 sunTestNdc = sunTestPs.xy / sunTestPs.w;
+		float2 sunTestPixels = g_vViewportOffset + float2( sunTestNdc.x * 0.5 + 0.5, 0.5 - sunTestNdc.y * 0.5 ) * g_vViewportSize;
+		float sunHalfPixels = max( 1, sunOcclusionRadius * focal / sunTestDistance * 0.5 * g_vViewportSize.y );
+		float visibility = Occlusion( sunTestPixels, sunTestPs.z / sunTestPs.w, sunHalfPixels );
+		if ( visibility <= 0.0001 )
+		{
+			o.vPositionPs = float4( 2, 2, 2, 1 );
+			return o;
+		}
+
+		o.vOcclusion = visibility;
+		o.flViewModelDepth = -1;
 		return o;
 	}
-
-	float3 testWs = lightWs + OcclusionOffset( offsetDirection, axisWs, v.vSprite.w );
-	float testDistance = dot( testWs - g_vCameraPositionWs, g_vCameraDirWs );
-	if ( testDistance <= g_flNearPlane )
-		return o;
-
-	float4 testPs = Position3WsToPs( testWs );
-	float testPixels = max( 1, v.vSprite.w * focal / testDistance * 0.5 * g_vViewportSize.y );
-
-	// What's within the occluder margin in front of the test point doesn't hide it: the depth
-	// buffer is compared with the point pulled that far toward the camera.
-	float margin = max( 0, min( g_flHaloOccluderMargin, testDistance - g_flNearPlane - 1 ) );
-	float4 occluderPs = Position3WsToPs( testWs - g_vCameraDirWs * margin );
 
 	// On a first person weapon, the view model stands in for Halo's stencil: what's nearer than
 	// a little behind the light (FirstPersonViewModelDepth) is taken as the gun.
 	bool firstPerson = g_flHaloFirstPerson >= 0 ? g_flHaloFirstPerson > 0.5 : depth < FirstPersonDistance;
 	float4 viewModelPs = Position3WsToPs( lightWs + g_vCameraDirWs * FirstPersonViewModelDepth );
 	bool solid = fmod( floor( flags / 512 ), 2 ) >= 1;
-
-	o.vNdc = float4( ndc, testPs.xy / testPs.w );
-	o.vOcclusion = float3( occluderPs.z / occluderPs.w, testPixels, firstPerson ? viewModelPs.z / viewModelPs.w : -1 );
+	o.flViewModelDepth = firstPerson ? viewModelPs.z / viewModelPs.w : -1;
 	o.vFlags.y = firstPerson && solid ? 1 : 0;
+
+	float3 testWs = lightWs + OcclusionOffset( offsetDirection, axisWs, v.vSprite.w );
+	float testDistance = dot( testWs - g_vCameraPositionWs, g_vCameraDirWs );
+	if ( testDistance <= g_flNearPlane )
+	{
+		o.vOcclusion = 1;
+		return o;
+	}
+
+	float4 testPs = Position3WsToPs( testWs );
+	float2 testNdc = testPs.xy / testPs.w;
+	float2 testPixels = g_vViewportOffset + float2( testNdc.x * 0.5 + 0.5, 0.5 - testNdc.y * 0.5 ) * g_vViewportSize;
+	float testHalfPixels = max( 1, v.vSprite.w * focal / testDistance * 0.5 * g_vViewportSize.y );
+
+	// What's within the occluder margin in front of the test point doesn't hide it: the depth
+	// buffer is compared with the point pulled that far toward the camera.
+	float margin = max( 0, min( g_flHaloOccluderMargin, testDistance - g_flNearPlane - 1 ) );
+	float4 occluderPs = Position3WsToPs( testWs - g_vCameraDirWs * margin );
+	float visibility = Occlusion( testPixels, occluderPs.z / occluderPs.w, testHalfPixels );
+	if ( visibility <= 0.0001 )
+	{
+		o.vPositionPs = float4( 2, 2, 2, 1 );
+		return o;
+	}
+
+	o.vOcclusion = visibility;
 	return o;
 }
 
@@ -361,46 +406,18 @@ float3 SunGlow( float distance )
 	return lerp( float3( 0.69, 0.69, 0.5 ), 1, saturate( sum ) ) * sum;
 }
 
-#include "halo/scene_depth.slangh"
-
 // Whether a pixel shows a first person weapon's view model (Halo's stencil): nearer than the
 // depth the VS worked out (reversed depth: larger is nearer). Never for other lights.
 bool ViewModel( PixelInput i, float2 pixel )
 {
-	return i.vOcclusion.z >= 0 && SceneDepth( pixel ) > i.vOcclusion.z;
-}
-
-// Halo's occlusion test: the fraction of a square around the test point (half size in pixels)
-// where nothing is nearer than the point (reversed depth: larger is nearer), sampled 4 x 4. Off
-// screen counts as hidden, as the part of Halo's test square off screen draws no pixels. A first
-// person weapon is in the depth buffer at its real depth, so it hides only what's behind it.
-float Occlusion( PixelInput i, float2 testPixels )
-{
-	float visible = 0;
-	[unroll] for ( int y = 0; y < 4; y++ )
-	{
-		[unroll] for ( int x = 0; x < 4; x++ )
-		{
-			float2 pixel = testPixels + ( float2( x, y ) * 0.5 - 0.75 ) * i.vOcclusion.y;
-			bool onScreen = all( pixel >= g_vViewportOffset ) && all( pixel < g_vViewportOffset + g_vViewportSize );
-			if ( onScreen && SceneDepth( pixel ) <= i.vOcclusion.x )
-				visible += 1;
-		}
-	}
-
-	return visible / 16;
+	return i.flViewModelDepth >= 0 && SceneDepth( pixel ) > i.flViewModelDepth;
 }
 
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
-	// Where the occlusion test point is in pixels, from how this pixel's screen position
-	// relates to its device coordinates. Doesn't depend on which way up the projection is.
-	float2 pixelsPerNdc = float2( 1 / ddx( i.vNdc.x ), 1 / ddy( i.vNdc.y ) );
-	float2 testPixels = i.vPositionPs.xy + ( i.vNdc.zw - i.vNdc.xy ) * pixelsPerNdc;
-
-	float visibility = Occlusion( i, testPixels );
+	float visibility = i.vOcclusion;
 	if ( visibility <= 0 )
 		discard;
 

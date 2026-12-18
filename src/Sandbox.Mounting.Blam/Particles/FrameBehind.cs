@@ -56,25 +56,57 @@ sealed class FrameBehind( string what, string attribute, int maxGrabsPerView, Fu
 		}
 	}
 
-	// Where a box is on screen, as the tangents of its angles right and up from the view direction (enough to tell whether two overlap), or null if it reaches behind the camera.
+	// Where a box is on screen, as the tangents of its angles right and up from the view direction (enough to tell whether two overlap), clipping edges against the near plane (local.x = 1), or null if no corner is in front of it.
 	public static Rect? ScreenRect( BBox box )
 	{
 		var position = Graphics.CameraPosition;
 		var inverse = Graphics.CameraRotation.Inverse;
+		Span<Vector3> corners = stackalloc Vector3[8];
 		float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+		var inFront = 0;
 		for ( var i = 0; i < 8; i++ )
 		{
 			var corner = new Vector3( (i & 1) == 0 ? box.Mins.x : box.Maxs.x, (i & 2) == 0 ? box.Mins.y : box.Maxs.y, (i & 4) == 0 ? box.Mins.z : box.Maxs.z );
 			var local = inverse * (corner - position);
-			if ( local.x < 1 )
-				return null;
+			corners[i] = local;
+			if ( local.x < 1f )
+				continue;
 
+			inFront++;
 			var x = -local.y / local.x;
 			var y = local.z / local.x;
 			minX = MathF.Min( minX, x );
 			maxX = MathF.Max( maxX, x );
 			minY = MathF.Min( minY, y );
 			maxY = MathF.Max( maxY, y );
+		}
+
+		if ( inFront == 0 )
+			return null;
+
+		if ( inFront < 8 )
+		{
+			for ( var i = 0; i < 8; i++ )
+			{
+				var a = corners[i];
+				var aIn = a.x >= 1f;
+				for ( var bit = 1; bit <= 4; bit <<= 1 )
+				{
+					if ( (i & bit) != 0 )
+						continue;
+					var b = corners[i | bit];
+					if ( aIn == (b.x >= 1f) )
+						continue;
+
+					var t = (1f - a.x) / (b.x - a.x);
+					var x = -(a.y + (b.y - a.y) * t);
+					var y = a.z + (b.z - a.z) * t;
+					minX = MathF.Min( minX, x );
+					maxX = MathF.Max( maxX, x );
+					minY = MathF.Min( minY, y );
+					maxY = MathF.Max( maxY, y );
+				}
+			}
 		}
 
 		return new Rect( minX, minY, maxX - minX, maxY - minY );

@@ -16,9 +16,37 @@ static class Halo3Textures
 			if ( string.IsNullOrEmpty( tag.Path ) || tag.Address == 0 )
 				continue;
 
+			var data = tag.Data;
+			if ( data.IsNull )
+				continue;
+
+			var imageCount = data.I32( 0x60 );
+			if ( imageCount <= 0 || data.U32( 0x64 ) == 0 )
+				continue;
+
+			// Skip duplicate bitmaps before parsing BitmapTag or checking resource availability.
+			var basePath = Halo3Mount.ResourcePath( tag.Path );
+			var allRegistered = true;
+			for ( var i = 0; i < imageCount; i++ )
+			{
+				var key = i == 0 ? $"{basePath}.vtex" : $"{basePath}_{i}.vtex";
+				if ( !registered.Contains( key ) )
+				{
+					allRegistered = false;
+					break;
+				}
+			}
+			if ( allRegistered )
+				continue;
+
 			foreach ( var image in new BitmapTag( tag ).Images )
 			{
 				if ( image.Width <= 0 || image.Height <= 0 )
+					continue;
+
+				var name = image.Index == 0 ? basePath : $"{basePath}_{image.Index}";
+				var key = $"{name}.vtex";
+				if ( registered.Contains( key ) )
 					continue;
 
 				// Images whose pixels this map doesn't have are left for a later map that does.
@@ -26,10 +54,7 @@ static class Halo3Textures
 				if ( state is not (BitmapState.Available or BitmapState.MissingHighRes) || !BitmapUpload.IsSupported( interop.Type, interop.Format ) )
 					continue;
 
-				var name = Halo3Mount.TextureName( tag.Path, image.Index );
-				if ( !registered.Add( $"{name}.vtex" ) )
-					continue;
-
+				registered.Add( key );
 				context.Add( ResourceType.Texture, name, new BitmapTextureLoader( cache.FilePath, tag.Id, image.Index ) );
 			}
 		}

@@ -30,6 +30,7 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 	public List<byte> AddSurfaces( ModelBuilder builder, IEnumerable<string> triangleMaterials )
 	{
 		var slots = new Dictionary<string, byte>();
+		var surfaces = new List<string>();
 		var triangles = new List<byte>();
 		foreach ( var material in triangleMaterials )
 		{
@@ -38,13 +39,26 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 			{
 				slot = (byte)Math.Min( slots.Count, 255 );
 				slots[key] = slot;
-				builder.AddSurface( Get( material ) );
+				surfaces.Add( material );
 			}
 
 			triangles.Add( slot );
 		}
 
+		// The surfaces' footstep sounds decode together on workers before the surfaces load (each fills its sounds as it does).
+		PrefetchFootsteps( surfaces );
+		foreach ( var material in surfaces )
+			builder.AddSurface( Get( material ) );
+
 		return triangles;
+	}
+
+	// Only materials with a registered surface: anything else never loads the sounds a prefetch would decode.
+	void PrefetchFootsteps( List<string> materials )
+	{
+		if ( MccMount<TMount>.Current is not { } host || !Footsteps.IsSet )
+			return;
+		Footsteps.Prefetch( materials.Where( m => !string.IsNullOrEmpty( m ) && MccMount.FindLoaderByPath( $"mount://{host.Ident}/{ResourcePath( m )}" ) is not null ) );
 	}
 
 	sealed class SurfaceLoader( MaterialSurfaces<TMount> surfaces, string material ) : MccLoader<TMount>

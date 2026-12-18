@@ -1,3 +1,4 @@
+using System.Threading;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
 
@@ -5,38 +6,74 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 // The scenario's placed decals laid onto the level: per scene BSP, its runtime decals (the scenario decals in that BSP) projected onto its render triangles (DecalProjector), drawn with each decal's render method lit like the surface under it.
 // Blended decals are merged into a few small models under "<bsp> decals" (DecalBatches: per grid cell, meshes in placement order wherever decals overlap), as s&box sorts translucent objects by the camera's distance to their bounds: one map-wide model had the camera inside its bounds and drew over every particle (Sandtrap's jump pad sand cut by the shaft's stone edge decal). Pre-lighting multiply decals, drawn as opaque copies of the surface, stay in one model per BSP. A decal listed by two BSPs goes in once, on the first that takes it.
+// The projection is done on a worker (Start); materials and models are made on the main thread (Build).
 static class Halo3DecalBuilder
 {
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models )
+	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models ) => Build( mount, cache, models, Start( mount, cache ) );
+
+	// Starts projecting every BSP's decals on a worker, inside the mount's Read so shutdown waits for it.
+	public static Task<List<PreparedBsp>> Start( Halo3Mount mount, CacheFile cache, CancellationToken cancel = default ) =>
+		Task.Run( () => mount.Read( () => Prepare( mount, cache, cancel ) ), cancel );
+
+	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models, Task<List<PreparedBsp>> prepared )
+	{
+		var bsps = prepared.GetAwaiter().GetResult();
+		var materials = new Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material>();
+		foreach ( var bsp in bsps )
+		{
+			try
+			{
+				BuildBsp( cache, bsp, materials, models );
+			}
+			catch ( Exception e )
+			{
+				mount.Logger.Warning( e, $"Couldn't lay {bsp.Reference.Bsp}'s decals: {e.Message}" );
+			}
+		}
+	}
+
+	// A blended decal's piece: its material's key and name, its triangles, and each level triangle it covers with the bounds of what it puts there.
+	internal sealed record PreparedPiece( DecalSystemEntry Decal, Halo3Lighting Lighting, string SurfaceTerms, TagEntry Surface, string MaterialName, List<Halo3Vertex> Vertices, List<(int Triangle, System.Numerics.Vector3 Min, System.Numerics.Vector3 Max)> Triangles );
+
+	internal sealed record PreparedDecal( int Index, List<PreparedPiece> Pieces );
+
+	// A region of a level triangle under pre-lighting multiply decals, drawn as the surface with up to three of them in its albedo.
+	internal sealed record AlbedoRegion( int BspMaterial, Halo3Lighting Lighting, Halo3Cubemap Cubemap, List<DecalSystemEntry> Layers, List<Halo3Vertex> Vertices );
+
+	internal sealed record PreparedBsp( ScenarioStructureBsp Reference, StructureBspTag Bsp, List<PreparedDecal> Decals, List<AlbedoRegion> Albedo );
+
+	static List<PreparedBsp> Prepare( Halo3Mount mount, CacheFile cache, CancellationToken cancel )
 	{
 		var scenario = new ScenarioTag( cache.Scenario );
 		var bsps = new ScenarioStructureBsps( cache );
 		var placed = new HashSet<(TagEntry, System.Numerics.Vector3)>();
-		var materials = new Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material>();
 		var systems = new Dictionary<TagEntry, DecalSystemTag>();
+		var prepared = new List<PreparedBsp>();
 		foreach ( var reference in bsps.SceneBsps )
 		{
+			cancel.ThrowIfCancellationRequested();
 			if ( reference.Bsp is null || reference.Lightmap is null )
 				continue;
 
 			try
 			{
-				BuildBsp( cache, scenario, bsps, reference, placed, materials, systems, models );
+				if ( PrepareBsp( scenario, bsps, reference, placed, systems ) is { } bsp )
+					prepared.Add( bsp );
 			}
 			catch ( Exception e )
 			{
 				mount.Logger.Warning( e, $"Couldn't lay {reference.Bsp}'s decals: {e.Message}" );
 			}
 		}
+		return prepared;
 	}
 
-	static void BuildBsp( CacheFile cache, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed,
-		Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material> materials, Dictionary<TagEntry, DecalSystemTag> systems, List<Model> models )
+	static PreparedBsp PrepareBsp( ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems )
 	{
 		var bsp = new StructureBspTag( reference.Bsp );
 		var decals = BspDecals.Read( bsp, scenario );
 		if ( decals.Count == 0 )
-			return;
+			return null;
 
 		DecalSystemTag SystemOf( TagEntry tag )
 		{
@@ -47,34 +84,122 @@ static class Halo3DecalBuilder
 
 		decals.RemoveAll( d => d.Decal is null || d.Decal.Class != DecalSystemTag.Class || placed.Contains( (d.Decal, d.Position) ) );
 		if ( decals.Count == 0 )
-			return;
+			return null;
 
 		// Only the level triangles near a decal are kept.
 		var regions = decals.Select( d => DecalProjector.Region( SystemOf( d.Decal ), d.Position, d.Scale ) ).ToList();
 		var lightmapBsp = new LightmapBspTag( reference.Lightmap );
 		if ( DecalSurfaces.Build( bsp, lightmapBsp, lightmapBsp.Geometry(), bsp.LoadResources(), regions ) is not { } surfaces )
-			return;
+			return null;
 
+		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
+		var projector = new DecalProjector( surfaces );
+		var cubemapOf = StructureBspBuilder.Cubemaps( bsps, reference );
+		var prepared = new List<PreparedDecal>();
+		var albedoPieces = new List<(int Decal, PlacedDecal Piece)>();
+
+		for ( var decalIndex = 0; decalIndex < decals.Count; decalIndex++ )
+		{
+			var decal = decals[decalIndex];
+			var system = SystemOf( decal.Decal );
+
+			var pieces = projector.Place( system, decal.Rotation, decal.Position, decal.Scale );
+			if ( pieces.Count == 0 )
+				continue;
+			placed.Add( (decal.Decal, decal.Position) );
+			var own = new List<PreparedPiece>();
+
+			foreach ( var piece in pieces )
+			{
+				if ( Halo3Materials.IsAlbedoDecal( piece.Decal ) )
+				{
+					albedoPieces.Add( (decalIndex, piece) );
+					continue;
+				}
+
+				// Lit with the terms of the BSP material it lies on (Halo3Materials.LightLike), one material per decal, lighting and surface terms.
+				var lighting = Lighting( piece.Group );
+				var surface = Halo3Materials.LitAsSurface( piece.Decal.RenderMethod ) && piece.Material >= 0 && piece.Material < bsp.Materials.Count ? bsp.Materials[piece.Material] : null;
+				var terms = surface is null ? "" : Halo3Materials.SurfaceTermsKey( piece.Decal.RenderMethod, ShaderTag.Get( surface ) );
+				var index = system.Decals.ToList().IndexOf( piece.Decal );
+				var on = surface is null ? "" : $"_on_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( surface.Path ) )}";
+				var name = $"halo3/{path}/decals/{Halo3Mount.ResourcePath( system.Tag.Path )}_{index}_{lighting.ToString().ToLowerInvariant()}{on}.vmat";
+
+				var vertices = new List<Halo3Vertex>( piece.Triangles.Count );
+				foreach ( var v in piece.Triangles )
+					vertices.Add( Vertex( v ) );
+				// Without polygons a piece's own triangles go under level triangle -1, overlapping any such piece by bounds.
+				var triangles = new List<(int Triangle, System.Numerics.Vector3 Min, System.Numerics.Vector3 Max)>();
+				foreach ( var (triangle, points) in piece.Polygons ?? [(-1, piece.Triangles.ToArray())] )
+				{
+					var (min, max) = (new System.Numerics.Vector3( float.MaxValue ), new System.Numerics.Vector3( float.MinValue ));
+					foreach ( var p in points )
+						(min, max) = (System.Numerics.Vector3.Min( min, p.Position ), System.Numerics.Vector3.Max( max, p.Position ));
+					triangles.Add( (triangle, min, max) );
+				}
+				own.Add( new PreparedPiece( piece.Decal, lighting, terms, surface, name, vertices, triangles ) );
+			}
+
+			if ( own.Count > 0 )
+				prepared.Add( new PreparedDecal( decalIndex, own ) );
+		}
+
+		// Each level triangle under them split where they overlap, every region drawn once with all the decals over it in drawing order, as MCC multiplies each into the same albedo (one copy of the surface per decal z-fought where they overlapped).
+		var albedo = new List<AlbedoRegion>();
+		foreach ( var triangle in albedoPieces.SelectMany( a => a.Piece.Polygons.Select( p => (a.Decal, a.Piece, p.Triangle, p.Points) ) ).GroupBy( x => x.Triangle ) )
+		{
+			var (ia, ib, ic, groupIndex, bspMaterial) = surfaces.Triangles[triangle.Key];
+			var (va, vb, vc) = (surfaces.Vertices[ia], surfaces.Vertices[ib], surfaces.Vertices[ic]);
+			var group = surfaces.Groups[groupIndex];
+			var lighting = Lighting( group );
+			var cubemap = cubemapOf( group.Instance >= 0
+				? StructureBspBuilder.InstanceCubemap( bsp, bsp.Instances[group.Instance] )
+				: bsp.Clusters.FirstOrDefault( c => c.Mesh == group.Mesh )?.Cubemaps.FirstOrDefault() );
+			var pieces = new List<(int Decal, System.Numerics.Vector2[] Polygon, DecalUvMap Uv, DecalSystemEntry Entry)>();
+			foreach ( var x in triangle )
+			{
+				var st = x.Points.Select( q => Barycentric( q.Position, va.Position, vb.Position, vc.Position ) ).ToArray();
+				if ( DecalUvMap.Fit( st, x.Points.Select( q => q.TexCoord ).ToArray() ) is { } uv )
+					pieces.Add( (x.Decal, st, uv, x.Piece.Decal) );
+			}
+			foreach ( var region in DecalOverlay.Overlay( pieces.Select( ( x, n ) => (x.Decal, n, x.Polygon, x.Uv) ) ) )
+			{
+				var layers = region.Layers.Take( 3 ).ToList();
+				var points = region.Polygon.Select( st => SurfaceVertex( va, vb, vc, st, layers.Select( l => l.Uv.At( st ) ).ToList() ) ).ToList();
+				var vertices = new List<Halo3Vertex>();
+				for ( var k = 1; k + 1 < points.Count; k++ )
+				{
+					vertices.Add( points[0] );
+					vertices.Add( points[k] );
+					vertices.Add( points[k + 1] );
+				}
+				albedo.Add( new AlbedoRegion( bspMaterial, lighting, cubemap, layers.Select( l => pieces[l.Piece].Entry ).ToList(), vertices ) );
+			}
+		}
+
+		return prepared.Count == 0 && albedo.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, albedo );
+	}
+
+	static void BuildBsp( CacheFile cache, PreparedBsp prepared, Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material> materials, List<Model> models )
+	{
+		var (reference, bsp, decals, albedo) = prepared;
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
 		var name = System.IO.Path.GetFileName( path );
 		var lightmap = Halo3Lightmap.ForBsp( cache, reference.Lightmap );
-		var projector = new DecalProjector( surfaces );
 		var meshes = new Dictionary<Material, List<Halo3Vertex>>();
 		var blended = new List<(Material Material, List<Halo3Vertex> Vertices)>();
 		var blendedPieces = new List<DecalBatches.Piece>();
 		var materialIds = new Dictionary<Material, int>();
 
 		// Pre-lighting multiply decals: drawn as the surface under them, its own material (as StructureBspBuilder names and makes it: lighting path, cube map) with up to three decals in its albedo, per BSP material, lighting, cube map and decals.
-		var cubemapOf = StructureBspBuilder.Cubemaps( bsps, reference );
 		var surfaceMaterials = new Dictionary<(int, Halo3Lighting, Halo3Cubemap, DecalSystemEntry, DecalSystemEntry, DecalSystemEntry), Material>();
-		Material SurfaceMaterial( int bspMaterial, DecalSurfaceGroup group, IReadOnlyList<DecalSystemEntry> layers )
+		Material SurfaceMaterial( int bspMaterial, Halo3Lighting lighting, Halo3Cubemap cubemap, IReadOnlyList<DecalSystemEntry> layers )
 		{
 			if ( bspMaterial < 0 || bspMaterial >= bsp.Materials.Count || bsp.Materials[bspMaterial] is not { } shader )
 				return null;
-			var lighting = Lighting( group );
-			var cubemap = cubemapOf( group.Instance >= 0
-				? StructureBspBuilder.InstanceCubemap( bsp, bsp.Instances[group.Instance] )
-				: bsp.Clusters.FirstOrDefault( c => c.Mesh == group.Mesh )?.Cubemaps.FirstOrDefault() );
+			// The level's own material reflects no cube map where its shader doesn't (Halo3Materials.UsesDynamicCubemap).
+			if ( cubemap is not null && !Halo3Materials.UsesDynamicCubemap( shader ) )
+				cubemap = null;
 			var key = (bspMaterial, lighting, cubemap, layers.ElementAtOrDefault( 0 ), layers.ElementAtOrDefault( 1 ), layers.ElementAtOrDefault( 2 ));
 			if ( surfaceMaterials.TryGetValue( key, out var material ) )
 				return material;
@@ -89,51 +214,25 @@ static class Halo3DecalBuilder
 			}
 			return surfaceMaterials[key] = material;
 		}
-		var albedoPieces = new List<(int Decal, PlacedDecal Piece)>();
 
-		for ( var decalIndex = 0; decalIndex < decals.Count; decalIndex++ )
+		foreach ( var decal in decals )
 		{
-			var decal = decals[decalIndex];
-			var system = SystemOf( decal.Decal );
-
-			var pieces = projector.Place( system, decal.Rotation, decal.Position, decal.Scale );
-			if ( pieces.Count == 0 )
-				continue;
-			placed.Add( (decal.Decal, decal.Position) );
 			var own = new Dictionary<Material, (List<Halo3Vertex> Vertices, Dictionary<int, (System.Numerics.Vector3 Min, System.Numerics.Vector3 Max)> Triangles)>();
-
-			foreach ( var piece in pieces )
+			foreach ( var piece in decal.Pieces )
 			{
-				if ( Halo3Materials.IsAlbedoDecal( piece.Decal ) )
-				{
-					albedoPieces.Add( (decalIndex, piece) );
-					continue;
-				}
-
-				// Lit with the terms of the BSP material it lies on (Halo3Materials.LightLike), one material per decal, lighting and surface terms.
-				var lighting = Lighting( piece.Group );
-				var surface = Halo3Materials.LitAsSurface( piece.Decal.RenderMethod ) && piece.Material >= 0 && piece.Material < bsp.Materials.Count ? bsp.Materials[piece.Material] : null;
-				var key = (piece.Decal, lighting, lighting == Halo3Lighting.PerPixel ? lightmap : null, surface is null ? "" : Halo3Materials.SurfaceTermsKey( piece.Decal.RenderMethod, ShaderTag.Get( surface ) ));
+				var key = (piece.Decal, piece.Lighting, piece.Lighting == Halo3Lighting.PerPixel ? lightmap : null, piece.SurfaceTerms);
 				if ( !materials.TryGetValue( key, out var material ) )
-				{
-					var index = system.Decals.ToList().IndexOf( piece.Decal );
-					var on = surface is null ? "" : $"_on_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( surface.Path ) )}";
-					materials[key] = material = Halo3Materials.CreateDecal( $"halo3/{path}/decals/{Halo3Mount.ResourcePath( system.Tag.Path )}_{index}_{lighting.ToString().ToLowerInvariant()}{on}.vmat", piece.Decal, lighting, lightmap, surface is null ? null : ShaderTag.Get( surface ) );
-				}
+					materials[key] = material = Halo3Materials.CreateDecal( piece.MaterialName, piece.Decal, piece.Lighting, lightmap, piece.Surface is null ? null : ShaderTag.Get( piece.Surface ) );
 				if ( material is null )
 					continue;
 
 				if ( !own.TryGetValue( material, out var mine ) )
 					own[material] = mine = (new List<Halo3Vertex>(), new Dictionary<int, (System.Numerics.Vector3 Min, System.Numerics.Vector3 Max)>());
-				foreach ( var v in piece.Triangles )
-					mine.Vertices.Add( Vertex( v ) );
-				// Without polygons a piece's own triangles go under level triangle -1, overlapping any such piece by bounds.
-				foreach ( var (triangle, points) in piece.Polygons ?? [(-1, piece.Triangles.ToArray())] )
+				mine.Vertices.AddRange( piece.Vertices );
+				foreach ( var (triangle, pieceMin, pieceMax) in piece.Triangles )
 				{
 					var (min, max) = mine.Triangles.TryGetValue( triangle, out var b ) ? b : (new System.Numerics.Vector3( float.MaxValue ), new System.Numerics.Vector3( float.MinValue ));
-					foreach ( var p in points )
-						(min, max) = (System.Numerics.Vector3.Min( min, p.Position ), System.Numerics.Vector3.Max( max, p.Position ));
-					mine.Triangles[triangle] = (min, max);
+					mine.Triangles[triangle] = (System.Numerics.Vector3.Min( min, pieceMin ), System.Numerics.Vector3.Max( max, pieceMax ));
 				}
 			}
 
@@ -144,38 +243,18 @@ static class Halo3DecalBuilder
 					continue;
 				if ( !materialIds.TryGetValue( material, out var id ) )
 					materialIds[material] = id = materialIds.Count;
-				blendedPieces.Add( new DecalBatches.Piece( decalIndex, id, triangles.Values.Select( t => t.Min ).Aggregate( System.Numerics.Vector3.Min ), triangles.Values.Select( t => t.Max ).Aggregate( System.Numerics.Vector3.Max ), triangles ) );
+				blendedPieces.Add( new DecalBatches.Piece( decal.Index, id, triangles.Values.Select( t => t.Min ).Aggregate( System.Numerics.Vector3.Min ), triangles.Values.Select( t => t.Max ).Aggregate( System.Numerics.Vector3.Max ), triangles ) );
 				blended.Add( (material, vertices) );
 			}
 		}
 
-		// Each level triangle under them split where they overlap, every region drawn once with all the decals over it in drawing order, as MCC multiplies each into the same albedo (one copy of the surface per decal z-fought where they overlapped).
-		foreach ( var triangle in albedoPieces.SelectMany( a => a.Piece.Polygons.Select( p => (a.Decal, a.Piece, p.Triangle, p.Points) ) ).GroupBy( x => x.Triangle ) )
+		foreach ( var region in albedo )
 		{
-			var (ia, ib, ic, groupIndex, bspMaterial) = surfaces.Triangles[triangle.Key];
-			var (va, vb, vc) = (surfaces.Vertices[ia], surfaces.Vertices[ib], surfaces.Vertices[ic]);
-			var pieces = new List<(int Decal, System.Numerics.Vector2[] Polygon, DecalUvMap Uv, DecalSystemEntry Entry)>();
-			foreach ( var x in triangle )
-			{
-				var st = x.Points.Select( q => Barycentric( q.Position, va.Position, vb.Position, vc.Position ) ).ToArray();
-				if ( DecalUvMap.Fit( st, x.Points.Select( q => q.TexCoord ).ToArray() ) is { } uv )
-					pieces.Add( (x.Decal, st, uv, x.Piece.Decal) );
-			}
-			foreach ( var region in DecalOverlay.Overlay( pieces.Select( ( x, n ) => (x.Decal, n, x.Polygon, x.Uv) ) ) )
-			{
-				var layers = region.Layers.Take( 3 ).ToList();
-				if ( SurfaceMaterial( bspMaterial, surfaces.Groups[groupIndex], layers.Select( l => pieces[l.Piece].Entry ).ToList() ) is not { } material )
-					continue;
-				if ( !meshes.TryGetValue( material, out var vertices ) )
-					meshes[material] = vertices = new List<Halo3Vertex>();
-				var points = region.Polygon.Select( st => SurfaceVertex( va, vb, vc, st, layers.Select( l => l.Uv.At( st ) ).ToList() ) ).ToList();
-				for ( var k = 1; k + 1 < points.Count; k++ )
-				{
-					vertices.Add( points[0] );
-					vertices.Add( points[k] );
-					vertices.Add( points[k + 1] );
-				}
-			}
+			if ( SurfaceMaterial( region.BspMaterial, region.Lighting, region.Cubemap, region.Layers ) is not { } material )
+				continue;
+			if ( !meshes.TryGetValue( material, out var vertices ) )
+				meshes[material] = vertices = new List<Halo3Vertex>();
+			vertices.AddRange( region.Vertices );
 		}
 
 		if ( meshes.Count == 0 && blended.Count == 0 )

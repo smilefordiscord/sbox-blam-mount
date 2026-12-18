@@ -141,7 +141,7 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 			// Drawn by ClusterVisibility's custom draw (the cells around the camera) while playing; the renderer itself is hidden then.
 			if ( _visibility.IsValid() && _visibility.CustomDrawOf( details ) is { } draw )
 				_drawsNow.Add( draw );
-			else
+			else if ( !RenderCulling.IsCulled( details ) )
 				_weatherSteps.Add( HaloStageDraws.Step.Draw( details ) );
 		}
 
@@ -165,7 +165,7 @@ sealed class PlanarFogFrame : Component, Component.ExecuteInEditor, IPreRenderSu
 	{
 		foreach ( var renderer in renderers )
 		{
-			if ( !renderer.IsValid() || !renderer.Active )
+			if ( !renderer.IsValid() || !renderer.Active || RenderCulling.IsCulled( renderer ) )
 				continue;
 
 			Prepare( renderer, plane, screen, weather );

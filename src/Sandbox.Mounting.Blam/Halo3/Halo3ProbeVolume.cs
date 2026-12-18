@@ -30,42 +30,146 @@ static class Halo3ProbeVolume
 			max = System.Numerics.Vector3.Max( max, b );
 		}
 
-		return LightProbeGrid.Prepare( min, max, Halo3Mount.WorldScale, Spacing, MaxCells, MaxLayers, ( p, cell ) =>
+		var maxDrop = max.Z - min.Z + 1;
+		using var threadScratch = new ThreadLocal<ColumnScratch>( static () => new ColumnScratch() );
+		return LightProbeGrid.PrepareColumns( min, max, Halo3Mount.WorldScale, Spacing, MaxCells, MaxLayers, ( cx, cy, minZ, cellZ, nz, cell, columnFaces, columnFloors, columnFilled ) =>
 		{
 			host.ThrowIfClosed();
-			if ( SampleCell( sampler, p, cell, max.Z - min.Z + 1 ) is not var (c, floor) )
-				return null;
-			var faces = new Vector3[6];
-			for ( var f = 0; f < 6; f++ )
-			{
-				var e = LightmapSample.IrradianceToward( c, LightProbeGrid.Axes[f] );
-				faces[f] = new Vector3( MathF.Max( e.X, 0 ), MathF.Max( e.Y, 0 ), MathF.Max( e.Z, 0 ) ) * scale;
-			}
-			return new LightProbeGrid.Probe( faces, floor );
+			SampleColumn( sampler, cx, cy, minZ, cellZ, nz, cell, maxDrop, scale, threadScratch.Value, columnFaces, columnFloors, columnFilled );
 		}, cancel );
 	}
 
-	// The lightmap's light over a cell rather than at its centre (2 x 2 samples, those on the centre's floor): a point sample can land on a lit edge's few texels and give its whole column their light.
-	static (System.Numerics.Vector3[] Coefficients, float Floor)? SampleCell( LightmapSampler sampler, System.Numerics.Vector3 p, System.Numerics.Vector3 cell, float maxDrop )
+	sealed class HitCache
 	{
-		if ( sampler.Sample( p, maxDrop ) is not { } centre )
-			return null;
-		var sum = new System.Numerics.Vector3[9];
-		var n = 0;
+		public readonly List<LightmapSample> Hits = new();
+		public System.Numerics.Vector3[] Coeffs = [];
+		public byte[] Computed = [];
+
+		public void Reset()
+		{
+			var count = Hits.Count;
+			if ( count == 0 )
+				return;
+			if ( Coeffs.Length < count * 9 )
+				Coeffs = new System.Numerics.Vector3[count * 9];
+			if ( Computed.Length < count )
+				Computed = new byte[count];
+			Array.Clear( Computed, 0, count );
+		}
+
+		public ReadOnlySpan<System.Numerics.Vector3> CoeffsOf( int index )
+		{
+			var offset = index * 9;
+			if ( Computed[index] == 0 )
+			{
+				Hits[index].WriteProbeCoefficients( Coeffs.AsSpan( offset, 9 ) );
+				Computed[index] = 1;
+			}
+			return Coeffs.AsSpan( offset, 9 );
+		}
+	}
+
+	sealed class ColumnScratch
+	{
+		public readonly HitCache Centre = new();
+		public readonly HitCache[] Corners = [new(), new(), new(), new()];
+	}
+
+	// The lightmap's light over each Z layer of a cell column (2 x 2 sub-cell samples, those on the centre's floor): each vertical line is intersected and decoded once per (x, y) column instead of once per Z layer.
+	static void SampleColumn( LightmapSampler sampler, float cx, float cy, float minZ, float cellZ, int nz, System.Numerics.Vector3 cell, float maxDrop, float scale, ColumnScratch scratch, Span<Vector3> columnFaces, Span<float> columnFloors, Span<byte> columnFilled )
+	{
+		sampler.SampleColumn( cx, cy, scratch.Centre.Hits );
+		var centreCount = scratch.Centre.Hits.Count;
+		if ( centreCount == 0 )
+			return;
+		scratch.Centre.Reset();
+
+		var dx = 0.25f * cell.X;
+		var dy = 0.25f * cell.Y;
 		for ( var k = 0; k < 4; k++ )
 		{
-			var at = p + new System.Numerics.Vector3( (k & 1) == 0 ? -0.25f : 0.25f, (k & 2) == 0 ? -0.25f : 0.25f, 0 ) * cell;
-			if ( sampler.Sample( at, maxDrop ) is not { } sample || !LightProbeGrid.OnSameFloor( sample.Position.Z, centre.Position.Z ) )
-				continue;
-			var c = sample.ToProbe().Coefficients;
-			for ( var j = 0; j < 9; j++ )
-				sum[j] += c[j];
-			n++;
+			var atX = cx + ((k & 1) == 0 ? -dx : dx);
+			var atY = cy + ((k & 2) == 0 ? -dy : dy);
+			sampler.SampleColumn( atX, atY, scratch.Corners[k].Hits );
+			scratch.Corners[k].Reset();
 		}
-		if ( n == 0 )
-			return (centre.ToProbe().Coefficients.ToArray(), centre.Position.Z);
-		for ( var j = 0; j < 9; j++ )
-			sum[j] /= n;
-		return (sum, centre.Position.Z);
+
+		var ci = 0;
+		Span<int> ki = stackalloc int[4];
+		Span<int> hk = stackalloc int[4];
+		Span<System.Numerics.Vector3> sum = stackalloc System.Numerics.Vector3[9];
+		Span<Vector3> lastFaces = stackalloc Vector3[6];
+		var hasLast = false;
+		int lastCi = -1, lastH0 = -1, lastH1 = -1, lastH2 = -1, lastH3 = -1;
+
+		var centreHits = scratch.Centre.Hits;
+		for ( var z = nz - 1; z >= 0; z-- )
+		{
+			var pz = minZ + (z + 0.5f) * cellZ;
+			while ( ci < centreCount && pz - centreHits[ci].Position.Z < -0.05f )
+				ci++;
+			if ( ci >= centreCount )
+				break;
+			var centreFloor = centreHits[ci].Position.Z;
+			if ( pz - centreFloor > maxDrop )
+				continue;
+
+			for ( var k = 0; k < 4; k++ )
+			{
+				var cornerHits = scratch.Corners[k].Hits;
+				var cornerCount = cornerHits.Count;
+				var idx = ki[k];
+				while ( idx < cornerCount && pz - cornerHits[idx].Position.Z < -0.05f )
+					idx++;
+				ki[k] = idx;
+				hk[k] = idx < cornerCount && pz - cornerHits[idx].Position.Z <= maxDrop && LightProbeGrid.OnSameFloor( cornerHits[idx].Position.Z, centreFloor ) ? idx : -1;
+			}
+
+			var dst = z * 6;
+			if ( hasLast && ci == lastCi && hk[0] == lastH0 && hk[1] == lastH1 && hk[2] == lastH2 && hk[3] == lastH3 )
+			{
+				for ( var f = 0; f < 6; f++ )
+					columnFaces[dst + f] = lastFaces[f];
+				columnFloors[z] = centreFloor;
+				columnFilled[z] = 1;
+				continue;
+			}
+
+			sum.Clear();
+			var n = 0;
+			for ( var k = 0; k < 4; k++ )
+			{
+				if ( hk[k] < 0 )
+					continue;
+				var c = scratch.Corners[k].CoeffsOf( hk[k] );
+				for ( var j = 0; j < 9; j++ )
+					sum[j] += c[j];
+				n++;
+			}
+
+			if ( n > 0 )
+			{
+				for ( var j = 0; j < 9; j++ )
+					sum[j] /= n;
+			}
+			var coeffs = n == 0 ? scratch.Centre.CoeffsOf( ci ) : (ReadOnlySpan<System.Numerics.Vector3>)sum;
+
+			for ( var f = 0; f < 6; f++ )
+			{
+				var e = LightmapSample.IrradianceToward( coeffs, LightProbeGrid.Axes[f] );
+				var face = new Vector3( MathF.Max( e.X, 0 ), MathF.Max( e.Y, 0 ), MathF.Max( e.Z, 0 ) ) * scale;
+				lastFaces[f] = face;
+				columnFaces[dst + f] = face;
+			}
+
+			columnFloors[z] = centreFloor;
+			columnFilled[z] = 1;
+			lastCi = ci;
+			lastH0 = hk[0];
+			lastH1 = hk[1];
+			lastH2 = hk[2];
+			lastH3 = hk[3];
+			hasLast = true;
+		}
 	}
 }

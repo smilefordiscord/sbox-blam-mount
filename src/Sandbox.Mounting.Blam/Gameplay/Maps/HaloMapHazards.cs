@@ -39,6 +39,10 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	static readonly Dictionary<string, MapHazards> Cache = new( StringComparer.OrdinalIgnoreCase );
 
 	readonly Dictionary<GameObject, float> _lastDamageAt = new();
+	readonly List<PlayerController> _playerBuffer = new();
+	readonly List<Sandbox.Npcs.BaseNpc> _npcBuffer = new();
+	readonly List<HaloVehicle> _vehicleBuffer = new();
+	readonly List<GameObject> _pruneBuffer = new();
 	GameObject _marker;
 	HazardGame _game;
 	string _mapName;
@@ -228,7 +232,11 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	}
 
 	void CheckPlayers() {
-		foreach ( var player in Scene.GetAllComponents<PlayerController>().ToArray() ) {
+		_playerBuffer.Clear();
+		foreach ( var player in Scene.GetAllComponents<PlayerController>() )
+			_playerBuffer.Add( player );
+		for ( var i = 0; i < _playerBuffer.Count; i++ ) {
+			var player = _playerBuffer[i];
 			if ( !player.IsValid() || !player.Active || player.IsSeated || player.Health <= 0 ) continue;
 			// Let Sandbox players flying in noclip explore out of bounds safely.
 			if ( player.Body.IsValid() && player.Body.Tags.Has( "noclip" ) ) continue;
@@ -239,10 +247,15 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 
 			ApplyFatalDamage( player.GameObject, player.WorldPosition );
 		}
+		_playerBuffer.Clear();
 	}
 
 	void CheckNpcs() {
-		foreach ( var npc in Scene.GetAllComponents<Sandbox.Npcs.BaseNpc>().ToArray() ) {
+		_npcBuffer.Clear();
+		foreach ( var npc in Scene.GetAllComponents<Sandbox.Npcs.BaseNpc>() )
+			_npcBuffer.Add( npc );
+		for ( var i = 0; i < _npcBuffer.Count; i++ ) {
+			var npc = _npcBuffer[i];
 			if ( !npc.IsValid() || !npc.Active || npc.Health <= 0 ) continue;
 
 			var center = ToWorldUnits( npc.WorldPosition + Vector3.Up * 32f );
@@ -250,10 +263,15 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 
 			ApplyFatalDamage( npc.GameObject, npc.WorldPosition );
 		}
+		_npcBuffer.Clear();
 	}
 
 	void CheckVehicles() {
-		foreach ( var vehicle in Scene.GetAllComponents<HaloVehicle>().ToArray() ) {
+		_vehicleBuffer.Clear();
+		foreach ( var vehicle in Scene.GetAllComponents<HaloVehicle>() )
+			_vehicleBuffer.Add( vehicle );
+		for ( var i = 0; i < _vehicleBuffer.Count; i++ ) {
+			var vehicle = _vehicleBuffer[i];
 			if ( !vehicle.IsValid() || !vehicle.Active ) continue;
 
 			var posWu = ToWorldUnits( vehicle.WorldPosition );
@@ -273,6 +291,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 				vehicle.GameObject.Destroy();
 			}
 		}
+		_vehicleBuffer.Clear();
 	}
 
 	void ApplyFatalDamage( GameObject target, Vector3 position, bool asExplosion = false ) {
@@ -294,12 +313,12 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 
 	void PruneDamageCooldowns() {
 		if ( _lastDamageAt.Count == 0 ) return;
-		List<GameObject> dead = null;
-		foreach ( var go in _lastDamageAt.Keys ) {
-			if ( !go.IsValid() || Time.Now - _lastDamageAt[go] > 2f ) (dead ??= new()).Add( go );
+		_pruneBuffer.Clear();
+		foreach ( var (go, at) in _lastDamageAt ) {
+			if ( !go.IsValid() || Time.Now - at > 2f ) _pruneBuffer.Add( go );
 		}
-		if ( dead is null ) return;
-		foreach ( var go in dead ) _lastDamageAt.Remove( go );
+		for ( var i = 0; i < _pruneBuffer.Count; i++ ) _lastDamageAt.Remove( _pruneBuffer[i] );
+		_pruneBuffer.Clear();
 	}
 
 	static System.Numerics.Vector3 ToWorldUnits( Vector3 inches ) {

@@ -48,29 +48,49 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		{
 			try
 			{
-				var cache = GetCache( mapPath );
-				if ( !cache.HasTags )
-					continue;
-
-				Halo3Textures.Register( context, cache, registered );
-				models.Find( cache );
-				FindVehicles( cache );
-				playerModels.Find( cache );
-				animationData.Collect( cache );
-				tagData.Collect( cache );
-				Halo3Sounds.Register( context, cache, registered );
-				Halo3Surfaces.Register( context, cache, registered );
-				Halo3Effects.Register( context, cache, registered ); // h3-effects
-				ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
-				DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
-				context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath ) );
-				// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
-				context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
-				if ( cache.Type == CacheType.Multiplayer )
+				var opened = CacheFile.Open( mapPath );
+				var keepOpen = false;
+				try
 				{
-					firstPerson.Collect( cache );
-					RegisterSandboxWeapons( context, cache, sandboxWeapons );
-					Combat.Collect( cache );
+					if ( !opened.HasTags )
+						continue;
+
+					var cache = opened;
+					if ( cache.Type == CacheType.Multiplayer )
+					{
+						// Halo3CombatData.Collect retains TagEntry references into multiplayer caches, so keep multiplayer maps in _caches while disposing campaign/menu/shared maps immediately after scanning.
+						var kept = _caches.Get( mapPath, _ => opened );
+						if ( ReferenceEquals( kept, opened ) )
+							keepOpen = true;
+						else
+							cache = kept;
+					}
+
+					Halo3Textures.Register( context, cache, registered );
+					models.Find( cache );
+					FindVehicles( cache );
+					playerModels.Find( cache );
+					animationData.Collect( cache );
+					tagData.Collect( cache );
+					Halo3Sounds.Register( context, cache, registered );
+					Halo3Surfaces.Register( context, cache, registered );
+					Halo3Effects.Register( context, cache, registered ); // h3-effects
+					ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
+					DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
+					context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath ) );
+					// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
+					context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
+					if ( cache.Type == CacheType.Multiplayer )
+					{
+						firstPerson.Collect( cache );
+						RegisterSandboxWeapons( context, cache, sandboxWeapons );
+						Combat.Collect( cache );
+					}
+				}
+				finally
+				{
+					if ( !keepOpen )
+						opened.Dispose();
 				}
 			}
 			catch ( Exception e )

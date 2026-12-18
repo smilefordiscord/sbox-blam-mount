@@ -176,7 +176,7 @@ sealed partial class Halo3ParticleWorld
 
 		light.Radius = reach;
 		light.QuadraticAttenuation = 10000 / (Diffusion( tag ) * Units * Units);
-		light.ShadowsEnabled = true;
+		light.ShadowsEnabled = tag.Projective;
 		light.FogLighting = SceneLight.FogLightingMode.None;
 		return light;
 	}

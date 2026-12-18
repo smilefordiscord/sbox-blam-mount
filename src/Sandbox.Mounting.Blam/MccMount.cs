@@ -270,10 +270,14 @@ internal interface IPreparedLoader
 	void ReleasePrepared( Task<object> pending );
 }
 
-// Runs Prepare on workers with bounded concurrency for a batch of model paths and releases unclaimed results when finished.
+// Runs Prepare on workers with bounded concurrency for a batch of model (or texture) paths and releases unclaimed results when finished.
 sealed class ModelPrewarm : IDisposable
 {
-	public const int MaxConcurrency = 4;
+	// Workers for a batch of models: half the cores, at least the 4 it always had and at most 8.
+	public static readonly int MaxConcurrency = Math.Clamp( Environment.ProcessorCount / 2, 4, 8 );
+
+	// Workers for a scene's textures, beside its models' (most are 2D images that only read their tags and stream their mips later).
+	public static readonly int TextureConcurrency = Math.Max( 2, MaxConcurrency / 2 );
 
 	readonly List<IPreparedLoader> _loaders;
 	readonly CancellationTokenSource _cancel = new();
@@ -297,12 +301,12 @@ sealed class ModelPrewarm : IDisposable
 		}
 	}
 
-	ModelPrewarm( List<IPreparedLoader> loaders )
+	ModelPrewarm( List<IPreparedLoader> loaders, int maxConcurrency )
 	{
 		_loaders = loaders;
 		_startStamp = System.Diagnostics.Stopwatch.GetTimestamp();
 
-		var workerCount = Math.Min( MaxConcurrency, loaders.Count );
+		var workerCount = Math.Min( Math.Max( 1, maxConcurrency ), loaders.Count );
 		var tasks = new Task[workerCount];
 		var token = _cancel.Token;
 		for ( var i = 0; i < workerCount; i++ )
@@ -315,7 +319,9 @@ sealed class ModelPrewarm : IDisposable
 		}, this, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
 	}
 
-	public static ModelPrewarm Start( BaseGameMount mount, IEnumerable<string> paths )
+	public static ModelPrewarm Start( BaseGameMount mount, IEnumerable<string> paths ) => Start( mount, paths, MaxConcurrency );
+
+	public static ModelPrewarm Start( BaseGameMount mount, IEnumerable<string> paths, int maxConcurrency )
 	{
 		if ( mount is null || paths is null )
 			return null;
@@ -331,7 +337,7 @@ sealed class ModelPrewarm : IDisposable
 				loaders.Add( loader );
 		}
 
-		return loaders.Count == 0 ? null : new ModelPrewarm( loaders );
+		return loaders.Count == 0 ? null : new ModelPrewarm( loaders, maxConcurrency );
 	}
 
 	public static ModelPrewarm Start( IEnumerable<string> paths )
@@ -347,7 +353,7 @@ sealed class ModelPrewarm : IDisposable
 				loaders.Add( loader );
 		}
 
-		return loaders.Count == 0 ? null : new ModelPrewarm( loaders );
+		return loaders.Count == 0 ? null : new ModelPrewarm( loaders, MaxConcurrency );
 	}
 
 	void RunWorker( CancellationToken token )
@@ -405,7 +411,7 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount>, IPreparedLoade
 
 	public new TMount Host => MccMount<TMount>.Current;
 
-	// Loaders building scene objects (models, prefabs) build on the main thread.
+	// Loaders building scene objects (models, prefabs) build on the main thread; a prepared loader whose Build is safe anywhere (textures) builds on the thread that loads it.
 	protected virtual bool BuildsOnMainThread => PreparesOffMainThread;
 
 	// True for loaders that decode off the main thread in Prepare and create engine objects on the main thread in Build.
@@ -509,7 +515,8 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount>, IPreparedLoade
 		if ( prepared is null )
 			return null;
 
-		await GameTask.MainThread();
+		if ( BuildsOnMainThread )
+			await GameTask.MainThread();
 		return BuildAndRemember( prepared );
 	}
 

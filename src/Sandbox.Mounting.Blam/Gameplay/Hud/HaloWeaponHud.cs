@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Halo;
 using Halo.Combat;
 using HaloWeapons;
@@ -19,13 +20,21 @@ public sealed partial class HaloWeaponHud : Component {
 	static RealTimeSince _drewCrosshair = 100;
 	public static bool DrawsCrosshair => _drewCrosshair < 0.5f;
 
+	static readonly ConditionalWeakTable<Scene, HaloWeaponHud> _byScene = new();
+
 	// The scene's HUD, made the first time a Halo weapon asks for it.
 	public static void Ensure( Scene scene ) {
-		if ( scene is null || scene.GetAllComponents<HaloWeaponHud>().Any() ) return;
+		if ( scene is null ) return;
+		if ( _byScene.TryGetValue( scene, out var cached ) && cached.IsValid() ) return;
+		var existing = scene.GetAllComponents<HaloWeaponHud>().FirstOrDefault( h => h.IsValid() );
+		if ( existing.IsValid() ) {
+			_byScene.AddOrUpdate( scene, existing );
+			return;
+		}
 		var go = scene.CreateObject();
 		go.Name = "halo weapon hud";
 		go.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved | GameObjectFlags.Hidden;
-		go.AddComponent<HaloWeaponHud>();
+		_byScene.AddOrUpdate( scene, go.AddComponent<HaloWeaponHud>() );
 	}
 
 	HaloHudData _data;

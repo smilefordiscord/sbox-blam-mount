@@ -64,10 +64,59 @@ static class RenderModelBuilder
 	public sealed record PreparedRegion( string Name, bool Hideable, List<PreparedChoice> Choices );
 	public sealed record PreparedChoice( int Index, string Name, List<PreparedMaterialPart> Parts );
 	public enum PreparedDecalKind { None, Albedo, Surface }
-	public sealed record PreparedAlbedoPiece( int Surface, List<Halo3SkinnedVertex> Vertices, List<Halo3Vertex> Unskinned, List<int> Indices, BBox Bounds );
-	public sealed record PreparedSurfacePiece( int Surface, List<int> Indices, BBox Bounds );
-	public sealed record PreparedMaterialPart( int MaterialIndex, Halo3Lighting Lighting, List<Halo3SkinnedVertex> Vertices, List<Halo3Vertex> Unskinned, List<int> Indices, BBox Bounds, PreparedDecalKind DecalKind, List<PreparedAlbedoPiece> AlbedoPieces, List<PreparedSurfacePiece> SurfacePieces );
+	public sealed record PreparedPiece( int Surface, Halo3SkinnedVertex[] Vertices, Halo3Vertex[] Unskinned, List<int> Indices, BBox Bounds );
+	public sealed record PreparedDefaultMesh( int Index, Vector3[] Positions, BBox?[] BoneBounds );
+	public sealed record PreparedMaterialPart( int MaterialIndex, Halo3Lighting Lighting, PreparedDecalKind DecalKind, PreparedPiece Main, List<PreparedPiece> Pieces, PreparedDefaultMesh DefaultMesh, List<int> CollisionIndices );
 	public readonly record struct PreparedMarker( string Name, Vector3 Position, Rotation Rotation, string Bone );
+
+	// Reuse the source-to-local map across pieces. A stamp avoids clearing the whole mesh for each
+	// small part, and the reverse map lets us allocate just the referenced vertices in draw order.
+	sealed class VertexRemap
+	{
+		int[] _stamp = [], _local = [], _source = [];
+		int _generation;
+
+		public PreparedPiece Compact( int surface, List<Halo3SkinnedVertex> vertices, List<int> indices, bool skinned )
+		{
+			if ( _stamp.Length < vertices.Count )
+			{
+				_stamp = new int[vertices.Count];
+				_local = new int[vertices.Count];
+				_source = new int[vertices.Count];
+			}
+			_generation++;
+			var count = 0;
+			var bounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
+			for ( var i = 0; i < indices.Count; i++ )
+			{
+				var index = indices[i];
+				if ( _stamp[index] != _generation )
+				{
+					_stamp[index] = _generation;
+					_source[count] = index;
+					_local[index] = count++;
+				}
+				indices[i] = _local[index];
+			}
+
+			if ( skinned )
+			{
+				var compact = new Halo3SkinnedVertex[count];
+				for ( var i = 0; i < count; i++ )
+					compact[i] = vertices[_source[i]];
+				return new PreparedPiece( surface, compact, null, indices, bounds );
+			}
+			else
+			{
+				var compact = new Halo3Vertex[count];
+				for ( var i = 0; i < count; i++ )
+					compact[i] = vertices[_source[i]].Unskinned;
+				return new PreparedPiece( surface, null, compact, indices, bounds );
+			}
+		}
+	}
+
+	sealed record DecodedMesh( List<Halo3SkinnedVertex> Vertices, Halo3Lighting Lighting );
 
 	// Decodes a Halo 3 render model, its decal splits, animations, markers and collision/physics bodies off the main thread.
 	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0, PhysicsModelPlan physics = null, int maxChoicesPerRegion = 0 )
@@ -84,8 +133,33 @@ static class RenderModelBuilder
 		var perRegion = ChoicesPerRegion( model, hideable );
 		if ( maxChoicesPerRegion > 0 )
 			perRegion = Math.Min( perRegion, maxChoicesPerRegion );
-		var surfaces = skyScale > 0 ? null : SurfaceTriangles( model, geometry, compression, scale, perRegion );
+		var remap = new VertexRemap();
+		var decoded = new DecodedMesh[geometry.Meshes.Count];
+		var defaults = new PreparedDefaultMesh[geometry.Meshes.Count];
 
+		DecodedMesh Decode( int m )
+		{
+			if ( decoded[m] is { } cached )
+				return cached;
+			var mesh = geometry.Meshes[m];
+			if ( geometry.Vertices( mesh, compression ) is not { Count: > 0 } source )
+				return null;
+			var vertices = ReadVertices( geometry, mesh, source, model.Nodes.Count, scale );
+			var colors = skyScale > 0 ? VertexColors( geometry, mesh, source.Count ) : null;
+			var prt = AmbientPrt( geometry, mesh, source.Count );
+			for ( var v = 0; (colors is not null || prt is not null) && v < vertices.Count; v++ )
+			{
+				var vertex = vertices[v];
+				if ( colors is not null )
+					vertex.Sh0 = new Vector4( colors[v].X, colors[v].Y, colors[v].Z, 0 );
+				if ( prt is not null )
+					vertex.Sh1.w = 1 - prt[v];
+				vertices[v] = vertex;
+			}
+			return decoded[m] = new DecodedMesh( vertices, colors is null ? Halo3Lighting.Probe : Halo3Lighting.VertexColor );
+		}
+
+		var surfaces = skyScale > 0 ? null : SurfaceTriangles( model, geometry, perRegion, Decode );
 		var regions = new List<PreparedRegion>( model.Regions.Count );
 		var hasAnyPart = false;
 		foreach ( var region in model.Regions )
@@ -101,14 +175,10 @@ static class RenderModelBuilder
 				for ( var m = Math.Max( 0, permutation.Mesh ); permutation.Mesh >= 0 && m < permutation.Mesh + permutation.MeshCount && m < geometry.Meshes.Count; m++ )
 				{
 					var mesh = geometry.Meshes[m];
-					if ( geometry.Vertices( mesh, compression ) is not { Count: > 0 } source )
+					if ( Decode( m ) is not { } decodedMesh )
 						continue;
 
-					List<Halo3SkinnedVertex> vertices = null;
-					List<Halo3Vertex> unskinned = null;
-					var colors = skyScale > 0 ? VertexColors( geometry, mesh, source.Count ) : null;
-					var lighting = colors is null ? Halo3Lighting.Probe : Halo3Lighting.VertexColor;
-
+					var vertices = decodedMesh.Vertices;
 					foreach ( var parts in mesh.Parts.Where( p => p.IsDrawn ).GroupBy( p => p.Material ) )
 					{
 						var indices = new List<int>();
@@ -116,7 +186,7 @@ static class RenderModelBuilder
 						{
 							foreach ( var (a, b, c) in geometry.Triangles( mesh, part ) )
 							{
-								if ( a >= source.Count || b >= source.Count || c >= source.Count )
+								if ( a >= vertices.Count || b >= vertices.Count || c >= vertices.Count )
 									continue;
 								indices.Add( a );
 								indices.Add( b );
@@ -127,50 +197,42 @@ static class RenderModelBuilder
 						if ( indices.Count == 0 )
 							continue;
 
-						if ( vertices is null )
+						// Only successful materials contribute at commit time. Keep original indices (including
+						// unsplit decals) and the full default mesh's bounds, even for unreferenced vertices.
+						PreparedDefaultMesh defaultMesh = null;
+						if ( choice == 0 )
 						{
-							vertices = ReadVertices( geometry, mesh, source, model.Nodes.Count, scale );
-							var prt = AmbientPrt( geometry, mesh, source.Count );
-							for ( var v = 0; (colors is not null || prt is not null) && v < vertices.Count; v++ )
-							{
-								var vertex = vertices[v];
-								if ( colors is not null )
-									vertex.Sh0 = new Vector4( colors[v].X, colors[v].Y, colors[v].Z, 0 );
-								if ( prt is not null )
-									vertex.Sh1.w = 1 - prt[v];
-								vertices[v] = vertex;
-							}
-
-							if ( !skinned )
-								unskinned = vertices.Select( v => v.Unskinned ).ToList();
+							defaultMesh = defaults[m] ??= new PreparedDefaultMesh( m, vertices.Select( v => v.Position ).ToArray(),
+								skinned ? BoneBounds( pose, vertices ) : null );
 						}
 
 						var decalKind = PreparedDecalKind.None;
-						List<PreparedAlbedoPiece> albedoPieces = null;
-						List<PreparedSurfacePiece> surfacePieces = null;
-						var partBounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
-
+						List<PreparedPiece> pieces = null;
 						if ( surfaces is not null && IsAlbedoDecal( model, parts.Key ) )
 						{
 							decalKind = PreparedDecalKind.Albedo;
-							albedoPieces = new List<PreparedAlbedoPiece>();
+							pieces = new List<PreparedPiece>();
 							foreach ( var (surface, piece) in AlbedoPieces( indices, vertices, surfaces ) )
 							{
-								var pieceIndices = Enumerable.Range( 0, piece.Count ).ToList();
-								var pieceUnskinned = skinned ? null : piece.Select( v => v.Unskinned ).ToList();
-								var pieceBounds = BBox.FromPoints( piece.Select( v => v.Position ) );
-								albedoPieces.Add( new PreparedAlbedoPiece( surface, piece, pieceUnskinned, pieceIndices, pieceBounds ) );
+								// Projected corners already have a one-to-one index stream.
+								pieces.Add( new PreparedPiece( surface, skinned ? piece.ToArray() : null,
+									skinned ? null : piece.Select( v => v.Unskinned ).ToArray(),
+									Enumerable.Range( 0, piece.Count ).ToList(), BBox.FromPoints( piece.Select( v => v.Position ) ) ) );
 							}
 						}
 						else if ( surfaces is not null && IsSurfaceDecal( model, parts.Key ) )
 						{
 							decalKind = PreparedDecalKind.Surface;
-							surfacePieces = new List<PreparedSurfacePiece>();
+							pieces = new List<PreparedPiece>();
 							foreach ( var (surface, pieceIndices) in SplitBySurface( indices, vertices, surfaces ) )
-								surfacePieces.Add( new PreparedSurfacePiece( surface, pieceIndices, BBox.FromPoints( pieceIndices.Select( i => vertices[i].Position ) ) ) );
+								pieces.Add( remap.Compact( surface, vertices, pieceIndices, skinned ) );
 						}
 
-						preparedParts.Add( new PreparedMaterialPart( parts.Key, lighting, vertices, unskinned, indices, partBounds, decalKind, albedoPieces, surfacePieces ) );
+						// Albedo decals still need their unprojected fallback if material creation fails.
+						var main = decalKind == PreparedDecalKind.Surface ? null
+							: remap.Compact( -1, vertices, defaultMesh is null ? indices : new List<int>( indices ), skinned );
+						preparedParts.Add( new PreparedMaterialPart( parts.Key, decodedMesh.Lighting, decalKind, main, pieces,
+							defaultMesh, defaultMesh is null ? null : indices ) );
 						hasAnyPart = true;
 					}
 				}
@@ -246,10 +308,13 @@ static class RenderModelBuilder
 		var model = prepared.Model;
 		var builder = Model.Builder.WithName( prepared.Name );
 		var materials = new Dictionary<(int, Halo3Lighting, int), Material>();
-		var allVertices = new List<Halo3SkinnedVertex>();
+		var boneBounds = prepared.Skinned ? new BBox?[prepared.Bones.Length] : null;
+		var meshOffsets = new Dictionary<int, int>();
 		var collisionVertices = new List<Vector3>();
 		var collisionIndices = new List<int>();
 		Material placeholder = null;
+		Material firstHalo3Material = null;
+		Material Placeholder() => placeholder ??= firstHalo3Material ?? EmptyPlaceholderMaterial();
 		var meshCount = 0;
 
 		// A sky's translucent meshes, each made a model of its own (skyLayers).
@@ -298,15 +363,17 @@ static class RenderModelBuilder
 					if ( MaterialFor( part.MaterialIndex, part.Lighting ) is not { } partMaterial )
 						continue;
 
-					void AddPiece( Material material, List<Halo3SkinnedVertex> pieceVertices, List<Halo3Vertex> pieceUnskinned, List<int> pieceIndices, BBox pieceBounds )
+					void AddPiece( Material material, PreparedPiece data )
 					{
+						if ( firstHalo3Material is null && material.Shader?.ResourcePath is Halo3Materials.ShaderPath or Halo3Materials.TransparentShaderPath or Halo3Materials.TerrainShaderPath or Halo3Materials.WaterShaderPath )
+							firstHalo3Material = material;
 						var drawn = new Mesh( choice.Name, material );
 						if ( prepared.Skinned )
-							drawn.CreateVertexBuffer( pieceVertices.Count, pieceVertices );
+							drawn.CreateVertexBuffer( data.Vertices.Length, data.Vertices.AsSpan() );
 						else
-							drawn.CreateVertexBuffer( pieceUnskinned.Count, pieceUnskinned );
-						drawn.CreateIndexBuffer( pieceIndices.Count, pieceIndices );
-						drawn.Bounds = pieceBounds;
+							drawn.CreateVertexBuffer( data.Unskinned.Length, data.Unskinned.AsSpan() );
+						drawn.CreateIndexBuffer( data.Indices.Count, data.Indices );
+						drawn.Bounds = data.Bounds;
 						if ( skyLayers is not null && material.Shader?.ResourcePath is Halo3Materials.TransparentShaderPath or Halo3Materials.WaterShaderPath )
 							skyMeshes.Add( (drawn, material) );
 						else
@@ -317,55 +384,54 @@ static class RenderModelBuilder
 
 					if ( part.DecalKind == PreparedDecalKind.Albedo )
 					{
-						foreach ( var piece in part.AlbedoPieces )
+						foreach ( var piece in part.Pieces )
 						{
 							var albedo = piece.Surface >= 0 ? AlbedoMaterial( part.MaterialIndex, piece.Surface ) : null;
 							if ( albedo is null )
 							{
-								AddPiece( partMaterial, part.Vertices, part.Unskinned, part.Indices, part.Bounds );
+								AddPiece( partMaterial, part.Main );
 								break;
 							}
 
-							AddPiece( albedo, piece.Vertices, piece.Unskinned, piece.Indices, piece.Bounds );
+							AddPiece( albedo, piece );
 						}
 					}
 					else if ( part.DecalKind == PreparedDecalKind.Surface )
 					{
-						foreach ( var piece in part.SurfacePieces )
+						foreach ( var piece in part.Pieces )
 						{
 							var material = piece.Surface < 0 ? partMaterial : MaterialFor( part.MaterialIndex, part.Lighting, piece.Surface ) ?? partMaterial;
-							AddPiece( material, part.Vertices, part.Unskinned, piece.Indices, piece.Bounds );
+							AddPiece( material, piece );
 						}
 					}
 					else
 					{
-						AddPiece( partMaterial, part.Vertices, part.Unskinned, part.Indices, part.Bounds );
+						AddPiece( partMaterial, part.Main );
 					}
 
-					if ( choice.Index == 0 )
+					if ( part.DefaultMesh is { } source )
 					{
-						if ( prepared.Skinned )
-							allVertices.AddRange( part.Vertices );
-						var first = collisionVertices.Count;
-						collisionVertices.AddRange( part.Vertices.Select( v => v.Position ) );
-						collisionIndices.AddRange( part.Indices.Select( i => first + i ) );
+						if ( !meshOffsets.TryGetValue( source.Index, out var first ) )
+						{
+							first = collisionVertices.Count;
+							meshOffsets.Add( source.Index, first );
+							collisionVertices.AddRange( source.Positions );
+							if ( prepared.Skinned )
+								MergeBounds( boneBounds, source.BoneBounds );
+						}
+						foreach ( var index in part.CollisionIndices )
+							collisionIndices.Add( first + index );
 					}
 				}
 
 				// Every choice needs a mesh, or the choices after it would shift: an empty permutation gets one degenerate triangle.
 				if ( added == 0 )
-				{
-					placeholder ??= Material.Load( "materials/dev/reflectivity_30.vmat" );
-					builder.AddMesh( EmptyMesh( choice.Name, placeholder ), region.Name, choice.Index );
-				}
+					builder.AddMesh( EmptyMesh( choice.Name, Placeholder() ), region.Name, choice.Index );
 			}
 
 			// After the permutations: s&box shows a group's first choice by default.
 			if ( region.Hideable )
-			{
-				placeholder ??= Material.Load( "materials/dev/reflectivity_30.vmat" );
-				builder.AddMesh( EmptyMesh( NoChoice, placeholder ), region.Name, region.Choices.Count );
-			}
+				builder.AddMesh( EmptyMesh( NoChoice, Placeholder() ), region.Name, region.Choices.Count );
 		}
 
 		foreach ( var (mesh, material) in skyMeshes )
@@ -379,7 +445,7 @@ static class RenderModelBuilder
 
 		if ( prepared.Skinned )
 		{
-			AddBones( builder, model, prepared.Bones, prepared.Pose, allVertices );
+			AddBones( builder, model.Nodes.Select( n => n.Parent ).ToArray(), prepared.Bones, prepared.Pose, boneBounds );
 			Halo3ModelAnimations.Apply( builder, prepared.Animations );
 		}
 
@@ -446,7 +512,10 @@ static class RenderModelBuilder
 		var materialBase = System.IO.Path.ChangeExtension( name, null );
 		var builder = Model.Builder.WithName( name );
 		var materials = new Dictionary<int, Material>();
-		var allVertices = new List<Halo3SkinnedVertex>();
+		var bonePose = body.BonePose;
+		var boneBounds = new BBox?[bonePose.Length];
+		var remap = new VertexRemap();
+		var refitted = new List<Halo3SkinnedVertex>[geometry.Meshes.Count];
 		var meshCount = 0;
 
 		Material MaterialFor( int index )
@@ -475,10 +544,12 @@ static class RenderModelBuilder
 			for ( var m = Math.Max( 0, permutation.Mesh ); permutation.Mesh >= 0 && m < permutation.Mesh + permutation.MeshCount && m < geometry.Meshes.Count; m++ )
 			{
 				var mesh = geometry.Meshes[m];
-				if ( geometry.Vertices( mesh, compression ) is not { Count: > 0 } source )
+				var vertices = refitted[m];
+				var source = vertices is null ? geometry.Vertices( mesh, compression ) : null;
+				var vertexCount = vertices?.Count ?? source?.Count ?? 0;
+				if ( vertexCount == 0 )
 					continue;
 
-				List<Halo3SkinnedVertex> vertices = null;
 				foreach ( var parts in mesh.Parts.Where( p => p.IsDrawn ).GroupBy( p => p.Material ) )
 				{
 					if ( MaterialFor( parts.Key ) is not { } material )
@@ -489,7 +560,7 @@ static class RenderModelBuilder
 					{
 						foreach ( var (a, b, c) in geometry.Triangles( mesh, part ) )
 						{
-							if ( a >= source.Count || b >= source.Count || c >= source.Count )
+							if ( a >= vertexCount || b >= vertexCount || c >= vertexCount )
 								continue;
 							indices.Add( a );
 							indices.Add( b );
@@ -513,14 +584,16 @@ static class RenderModelBuilder
 								body.Refit( vertex.Position, vertex.Normal, vertex.Tangent, vertex.BlendIndices, vertex.BlendWeights );
 							vertices[v] = vertex;
 						}
+						refitted[m] = vertices;
+						MergeBounds( boneBounds, BoneBounds( bonePose, vertices ) );
 					}
 
+					var piece = remap.Compact( -1, vertices, indices, true );
 					var drawn = new Mesh( material );
-					drawn.CreateVertexBuffer( vertices.Count, vertices );
-					drawn.CreateIndexBuffer( indices.Count, indices );
-					drawn.Bounds = BBox.FromPoints( indices.Select( i => vertices[i].Position ) );
+					drawn.CreateVertexBuffer( piece.Vertices.Length, piece.Vertices.AsSpan() );
+					drawn.CreateIndexBuffer( piece.Indices.Count, piece.Indices );
+					drawn.Bounds = piece.Bounds;
 					builder.AddMesh( drawn );
-					allVertices.AddRange( vertices );
 					meshCount++;
 				}
 			}
@@ -529,7 +602,7 @@ static class RenderModelBuilder
 		if ( meshCount == 0 )
 			return null;
 
-		AddBones( builder, body.BoneParents, body.BoneNames, body.BonePose, allVertices );
+		AddBones( builder, body.BoneParents, body.BoneNames, bonePose, boneBounds );
 		body.AddAttachments( builder );
 		body.AddHitboxes( builder );
 		body.AddPhysics( builder );
@@ -932,11 +1005,19 @@ static class RenderModelBuilder
 	static bool IsAlbedoDecal( RenderModelTag model, int index ) => index >= 0 && index < model.Materials.Count && model.Materials[index] is { Address: not 0 } shader
 		&& Halo3Materials.IsAlbedoDecal( ShaderTag.Get( shader ) );
 
-	// An opaque triangle (bind pose, s&box units), a sphere around it, its material index and its vertices.
-	readonly record struct SurfaceTriangle( Vector3 A, Vector3 B, Vector3 C, Vector3 Center, float Radius, int Material, Halo3SkinnedVertex VA, Halo3SkinnedVertex VB, Halo3SkinnedVertex VC );
+	// Keep source indices instead of copying three entire skinned vertices per triangle.
+	readonly record struct SurfaceTriangle( List<Halo3SkinnedVertex> Vertices, int I0, int I1, int I2, int Material )
+	{
+		public Halo3SkinnedVertex VA => Vertices[I0];
+		public Halo3SkinnedVertex VB => Vertices[I1];
+		public Halo3SkinnedVertex VC => Vertices[I2];
+		public Vector3 A => Vertices[I0].Position;
+		public Vector3 B => Vertices[I1].Position;
+		public Vector3 C => Vertices[I2].Position;
+	}
 
-	// Every opaque, non-decal triangle of the model's chosen permutations, grouped by mesh with bounds, or null when it has no decals drawn with the surface under them.
-	static List<(BBox Bounds, List<SurfaceTriangle> Triangles)> SurfaceTriangles( RenderModelTag model, RenderGeometry geometry, GeometryCompression compression, float scale, int perRegion )
+	// Every opaque, non-decal triangle of the model's chosen permutations, in source order.
+	static SurfaceTree SurfaceTriangles( RenderModelTag model, RenderGeometry geometry, int perRegion, Func<int, DecodedMesh> decode )
 	{
 		if ( !Enumerable.Range( 0, model.Materials.Count ).Any( i => IsSurfaceDecal( model, i ) || IsAlbedoDecal( model, i ) ) )
 			return null;
@@ -962,80 +1043,147 @@ static class RenderModelBuilder
 			return opaque[index] = tag?.Definition is not null && tag.Kind != "decal" && tag.Option( "blend_mode" ) is null or "opaque";
 		}
 
-		var groups = new List<(BBox Bounds, List<SurfaceTriangle> Triangles)>();
+		var triangles = new List<SurfaceTriangle>();
 		foreach ( var m in chosenMeshes )
 		{
 			var mesh = geometry.Meshes[m];
 			var parts = mesh.Parts.Where( p => p.IsDrawn && IsOpaque( p.Material ) ).ToList();
-			if ( parts.Count == 0 || geometry.Vertices( mesh, compression ) is not { Count: > 0 } source )
+			if ( parts.Count == 0 || decode( m ) is not { } source )
 				continue;
-			var vertices = ReadVertices( geometry, mesh, source, model.Nodes.Count, scale );
-			var triangles = new List<SurfaceTriangle>();
-			var hasBounds = false;
-			BBox bounds = default;
+			var vertices = source.Vertices;
 			foreach ( var part in parts )
 			{
 				foreach ( var (a, b, c) in geometry.Triangles( mesh, part ) )
 				{
 					if ( a >= vertices.Count || b >= vertices.Count || c >= vertices.Count )
 						continue;
-					var (pa, pb, pc) = (vertices[a].Position, vertices[b].Position, vertices[c].Position);
-					if ( !hasBounds )
-					{
-						bounds = new BBox( pa, pa ).AddPoint( pb ).AddPoint( pc );
-						hasBounds = true;
-					}
-					else
-					{
-						bounds = bounds.AddPoint( pa ).AddPoint( pb ).AddPoint( pc );
-					}
-					var center = (pa + pb + pc) / 3;
-					var radius = MathF.Max( center.Distance( pa ), MathF.Max( center.Distance( pb ), center.Distance( pc ) ) );
-					triangles.Add( new SurfaceTriangle( pa, pb, pc, center, radius, part.Material, vertices[a], vertices[b], vertices[c] ) );
+					triangles.Add( new SurfaceTriangle( vertices, a, b, c, part.Material ) );
 				}
 			}
-			if ( triangles.Count > 0 )
-				groups.Add( (bounds, triangles) );
 		}
-		return groups.Count > 0 ? groups : null;
+		return triangles.Count > 0 ? new SurfaceTree( triangles ) : null;
 	}
 
-	// The opaque triangle nearest p (null for none).
-	static SurfaceTriangle? Nearest( Vector3 p, List<(BBox Bounds, List<SurfaceTriangle> Triangles)> surfaces )
+	// A flat AABB tree. Partition an indirection array so the original triangle ordinal is always
+	// available for ties, regardless of which subtree is nearest a decal's centre.
+	sealed class SurfaceTree
 	{
-		var best = float.MaxValue;
-		SurfaceTriangle? nearest = null;
-		for ( var g = 0; g < surfaces.Count; g++ )
+		const int LeafSize = 8;
+		readonly record struct Node( BBox Bounds, int First, int Count, int Right );
+
+		readonly List<SurfaceTriangle> _triangles;
+		readonly int[] _order;
+		readonly List<Node> _nodes;
+
+		public SurfaceTree( List<SurfaceTriangle> triangles )
 		{
-			var (bounds, tris) = surfaces[g];
-			var clamped = Vector3.Clamp( p, bounds.Mins, bounds.Maxs );
-			if ( p.DistanceSquared( clamped ) >= best )
-				continue;
-			for ( var k = 0; k < tris.Count; k++ )
+			_triangles = triangles;
+			_order = Enumerable.Range( 0, triangles.Count ).ToArray();
+			_nodes = new List<Node>( 1 + triangles.Count * 3 / LeafSize );
+			var boxes = new BBox[triangles.Count];
+			for ( var i = 0; i < triangles.Count; i++ )
 			{
-				var s = tris[k];
-				var bound = p.Distance( s.Center ) - s.Radius;
-				if ( bound > 0 && bound * bound >= best )
-					continue;
-				var d = p.DistanceSquared( ClosestPoint( p, s.A, s.B, s.C ) );
-				if ( d < best )
+				var t = triangles[i];
+				boxes[i] = new BBox( t.A, t.B ).AddPoint( t.C );
+			}
+			Build( boxes, 0, triangles.Count );
+		}
+
+		int Build( BBox[] boxes, int first, int count )
+		{
+			var index = _nodes.Count;
+			var end = first + count;
+			var bounds = boxes[_order[first]];
+			for ( var i = first + 1; i < end; i++ )
+				bounds = bounds.AddBBox( boxes[_order[i]] );
+
+			if ( count <= LeafSize )
+			{
+				_nodes.Add( new Node( bounds, first, count, -1 ) );
+				return index;
+			}
+
+			var size = bounds.Size;
+			var axis = size.x >= size.y ? 0 : 1;
+			if ( size.z > size[axis] )
+				axis = 2;
+			var pivot = bounds.Center[axis];
+			var middle = first;
+			for ( var i = first; i < end; i++ )
+			{
+				if ( boxes[_order[i]].Center[axis] < pivot )
+				{
+					(_order[middle], _order[i]) = (_order[i], _order[middle]);
+					middle++;
+				}
+			}
+			// Bound recursion depth even for coincident boxes or an isolated outlier.
+			if ( Math.Min( middle - first, end - middle ) < count / 4 )
+				middle = first + count / 2;
+
+			_nodes.Add( default );
+			var left = Build( boxes, first, middle - first );
+			var right = Build( boxes, middle, end - middle );
+			_nodes[index] = new Node( bounds, left, 0, right );
+			return index;
+		}
+
+		public SurfaceTriangle? Nearest( Vector3 p )
+		{
+			var best = float.MaxValue;
+			var hit = -1;
+			Search( 0, p, ref best, ref hit );
+			return hit >= 0 ? _triangles[hit] : null;
+		}
+
+		static float LowerBound( Vector3 p, BBox bounds ) =>
+			p.DistanceSquared( Vector3.Clamp( p, bounds.Mins, bounds.Maxs ) );
+
+		void Search( int index, Vector3 p, ref float best, ref int hit )
+		{
+			var node = _nodes[index];
+			if ( node.Count == 0 )
+			{
+				var left = node.First;
+				var right = node.Right;
+				var a = LowerBound( p, _nodes[left].Bounds );
+				var b = LowerBound( p, _nodes[right].Bounds );
+				if ( b < a )
+				{
+					(left, right) = (right, left);
+					(a, b) = (b, a);
+				}
+
+				// An equal bound can still hold an earlier triangle.
+				if ( a <= best )
+					Search( left, p, ref best, ref hit );
+				if ( b <= best )
+					Search( right, p, ref best, ref hit );
+				return;
+			}
+
+			for ( var i = node.First; i < node.First + node.Count; i++ )
+			{
+				var ordinal = _order[i];
+				var t = _triangles[ordinal];
+				var d = p.DistanceSquared( ClosestPoint( p, t.A, t.B, t.C ) );
+				if ( d < best || (d == best && ordinal < hit) )
 				{
 					best = d;
-					nearest = s;
+					hit = ordinal;
 				}
 			}
 		}
-		return nearest;
 	}
 
 	// A multiply decal's triangles grouped by the material of the opaque triangle nearest each one's centre, each vertex moved onto that triangle's plane with its uv, normal, tangent and skinning, its own uv kept in the second set.
-	static List<(int Surface, List<Halo3SkinnedVertex> Vertices)> AlbedoPieces( List<int> indices, List<Halo3SkinnedVertex> vertices, List<(BBox Bounds, List<SurfaceTriangle> Triangles)> surfaces )
+	static List<(int Surface, List<Halo3SkinnedVertex> Vertices)> AlbedoPieces( List<int> indices, List<Halo3SkinnedVertex> vertices, SurfaceTree surfaces )
 	{
 		var groups = new Dictionary<int, List<Halo3SkinnedVertex>>();
 		for ( var t = 0; t + 2 < indices.Count; t += 3 )
 		{
 			var p = (vertices[indices[t]].Position + vertices[indices[t + 1]].Position + vertices[indices[t + 2]].Position) / 3;
-			var nearest = Nearest( p, surfaces );
+			var nearest = surfaces.Nearest( p );
 			var material = nearest is { } hit ? hit.Material : -1;
 			if ( !groups.TryGetValue( material, out var list ) )
 				groups[material] = list = new List<Halo3SkinnedVertex>();
@@ -1077,13 +1225,13 @@ static class RenderModelBuilder
 	}
 
 	// A decal's triangles grouped by the material of the opaque triangle nearest each one's centre.
-	static List<(int Surface, List<int> Indices)> SplitBySurface( List<int> indices, List<Halo3SkinnedVertex> vertices, List<(BBox Bounds, List<SurfaceTriangle> Triangles)> surfaces )
+	static List<(int Surface, List<int> Indices)> SplitBySurface( List<int> indices, List<Halo3SkinnedVertex> vertices, SurfaceTree surfaces )
 	{
 		var groups = new Dictionary<int, List<int>>();
 		for ( var t = 0; t + 2 < indices.Count; t += 3 )
 		{
 			var p = (vertices[indices[t]].Position + vertices[indices[t + 1]].Position + vertices[indices[t + 2]].Position) / 3;
-			var nearest = Nearest( p, surfaces );
+			var nearest = surfaces.Nearest( p );
 			var material = nearest is { } hit ? hit.Material : -1;
 			if ( !groups.TryGetValue( material, out var list ) )
 				groups[material] = list = new List<int>();
@@ -1167,6 +1315,12 @@ static class RenderModelBuilder
 		return vertices;
 	}
 
+	static Material _emptyPlaceholder;
+
+	// Placeholder material for degenerate empty-choice/hidden-region meshes: uses halo3_shader so Halo3ObjectRecords.IsHalo3Renderer stays true and the renderer stays GPU-resident.
+	static Material EmptyPlaceholderMaterial() =>
+		_emptyPlaceholder ??= Material.Create( "halo3/empty_placeholder.vmat", Halo3Materials.ShaderPath ) ?? Material.Load( "materials/dev/reflectivity_30.vmat" );
+
 	static Mesh EmptyMesh( string name, Material material )
 	{
 		var mesh = new Mesh( name, material );
@@ -1176,16 +1330,12 @@ static class RenderModelBuilder
 		return mesh;
 	}
 
-	// Adds the nodes as bones, parents first, each bounded by the vertices it moves (a skinned model's render bounds are its bones' bounds in their current pose).
-	static void AddBones( ModelBuilder builder, RenderModelTag model, string[] names, Transform[] pose, List<Halo3SkinnedVertex> vertices ) =>
-		AddBones( builder, model.Nodes.Select( n => n.Parent ).ToArray(), names, pose, vertices );
-
-	static void AddBones( ModelBuilder builder, IReadOnlyList<int> parents, string[] names, Transform[] pose, List<Halo3SkinnedVertex> vertices )
+	static BBox?[] BoneBounds( Transform[] pose, List<Halo3SkinnedVertex> vertices )
 	{
-		var bounds = new BBox?[names.Length];
+		var bounds = new BBox?[pose.Length];
 		void Include( int bone, int weight, Vector3 position )
 		{
-			if ( weight == 0 || bone >= names.Length )
+			if ( weight == 0 || bone >= pose.Length )
 				return;
 
 			var point = pose[bone].PointToLocal( position );
@@ -1200,6 +1350,21 @@ static class RenderModelBuilder
 			Include( v.BlendIndices.a, v.BlendWeights.a, v.Position );
 		}
 
+		return bounds;
+	}
+
+	static void MergeBounds( BBox?[] bounds, BBox?[] source )
+	{
+		for ( var i = 0; i < source.Length; i++ )
+		{
+			if ( source[i] is { } box )
+				bounds[i] = bounds[i]?.AddBBox( box ) ?? box;
+		}
+	}
+
+	// Adds the nodes as bones, parents first, each bounded by the vertices it moves.
+	static void AddBones( ModelBuilder builder, IReadOnlyList<int> parents, string[] names, Transform[] pose, BBox?[] bounds )
+	{
 		for ( var i = 0; i < names.Length; i++ )
 		{
 			var parent = parents[i];

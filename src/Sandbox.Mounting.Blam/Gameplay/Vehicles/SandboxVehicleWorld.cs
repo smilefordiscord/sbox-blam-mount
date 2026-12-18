@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Halo;
 using Halo.Data;
 using Halo.Vehicles;
@@ -104,17 +105,54 @@ public sealed class SandboxVehicleWorld : IMassPointWorld {
 	// The Halo mount's water volumes (a trigger box per water fog plane, its top at the surface) on Halo maps; none elsewhere.
 	public const string WaterTag = "halo_water";
 
+	readonly record struct WaterBox( Transform WorldTransform, Vector3 Center, Vector3 Half, BBox WorldBounds );
+
+	sealed class WaterCache {
+		public readonly List<WaterBox> Boxes = new();
+		public bool Initialized;
+		public RealTimeUntil NextRefresh;
+	}
+
+	static readonly ConditionalWeakTable<Scene, WaterCache> WaterCaches = new();
+	const float WaterRefreshSeconds = 1f;
+
+	List<WaterBox> GetWaterBoxes() {
+		var cache = WaterCaches.GetOrCreateValue( _scene );
+		if ( cache.Initialized && cache.NextRefresh > 0 ) return cache.Boxes;
+		cache.Initialized = true;
+		cache.NextRefresh = WaterRefreshSeconds;
+		cache.Boxes.Clear();
+
+		HashSet<BoxCollider> seen = null;
+		foreach ( var go in _scene.FindAllWithTag( WaterTag ) ) {
+			if ( !go.IsValid() || !go.Active ) continue;
+			foreach ( var box in go.Components.GetAll<BoxCollider>( FindMode.EnabledInSelfAndDescendants ) ) {
+				if ( !box.IsValid() || !box.Active ) continue;
+				if ( !(seen ??= new()).Add( box ) ) continue;
+				var transform = box.WorldTransform;
+				var half = box.Scale * 0.5f;
+				var localBounds = new BBox( box.Center - half, box.Center + half );
+				var worldBounds = localBounds.Transform( transform ).Grow( 0.5f );
+				cache.Boxes.Add( new WaterBox( transform, box.Center, half, worldBounds ) );
+			}
+		}
+		return cache.Boxes;
+	}
+
 	public float WaterDepth( Vector3 point ) {
+		var boxes = GetWaterBoxes();
+		if ( boxes.Count == 0 ) return 0f;
+
 		var p = point * Scale;
 		var deepest = 0f;
-		foreach ( var box in _scene.GetAllComponents<BoxCollider>() ) {
-			if ( !box.IsValid() || !box.Active || !box.GameObject.Tags.Has( WaterTag ) ) continue;
-			var transform = box.WorldTransform;
-			var local = transform.PointToLocal( p ) - box.Center;
-			var half = box.Scale * 0.5f;
+		for ( var i = 0; i < boxes.Count; i++ ) {
+			var box = boxes[i];
+			if ( !box.WorldBounds.Contains( p ) ) continue;
+			var local = box.WorldTransform.PointToLocal( p ) - box.Center;
+			var half = box.Half;
 			if ( MathF.Abs( local.x ) > half.x || MathF.Abs( local.y ) > half.y || local.z > half.z || local.z < -half.z ) continue;
 
-			var top = transform.PointToWorld( box.Center + new Vector3( local.x, local.y, half.z ) );
+			var top = box.WorldTransform.PointToWorld( box.Center + new Vector3( local.x, local.y, half.z ) );
 			deepest = MathF.Max( deepest, (top.z - p.z) / Scale );
 		}
 		return deepest;

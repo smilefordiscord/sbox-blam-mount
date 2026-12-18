@@ -279,7 +279,9 @@ sealed class ModelDetailLevels : Component, Component.ExecuteInEditor, IPreRende
 			return;
 
 		var cutoffs = tag.DetailCutoffs.ToArray();
-		var lods = Enumerable.Range( 0, cutoffs.Length ).Select( level => Lod( level, tag.DrawnLevel ) ).ToArray();
+		var lods = new int[cutoffs.Length];
+		for ( var level = 0; level < lods.Length; level++ )
+			lods[level] = Lod( level, tag.DrawnLevel );
 		var levels = new Levels( cutoffs, lods, shape );
 		ByModel.AddOrUpdate( model, levels );
 		lock ( ByName )

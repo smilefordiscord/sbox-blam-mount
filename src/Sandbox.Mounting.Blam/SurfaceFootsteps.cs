@@ -45,6 +45,28 @@ sealed class SurfaceFootsteps
 		}
 	}
 
+	// Starts decoding every footstep sound these materials' surfaces will load (the sound events Sounds picks), all at once on the thread pool, so the surfaces' loads don't decode them one after another.
+	public void Prefetch( IEnumerable<string> materials )
+	{
+		if ( materials is null || !IsSet )
+			return;
+
+		var events = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var material in materials )
+		{
+			if ( string.IsNullOrEmpty( material ) )
+				continue;
+			foreach ( var path in new[] { Find( material, Run ) ?? Find( material, Walk ), Find( material, Jump ), Find( material, Land ) } )
+			{
+				if ( path is not null && events.Add( path ) && MccMount.FindLoaderByPath( path ) is SoundEventLoader loader )
+				{
+					foreach ( var file in loader.Files )
+						file.Prefetch();
+				}
+			}
+		}
+	}
+
 	// Gives a surface its material's footstep sounds; on the main thread, where sound events load, now or as soon as it can.
 	public void Fill( Surface surface, string material )
 	{

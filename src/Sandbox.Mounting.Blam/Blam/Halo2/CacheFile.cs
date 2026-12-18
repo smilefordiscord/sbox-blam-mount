@@ -3,7 +3,9 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Threading;
 using Blam.IO;
 
 namespace Blam.Halo2;
@@ -339,6 +341,23 @@ public sealed class CacheFile : IDisposable
 	/// </summary>
 	sealed class CompressedImage
 	{
+		const int CacheCapacity = 64;
+
+		sealed class Entry
+		{
+			public int Index;
+			public byte[] Data;
+			public Entry Prev;
+			public Entry Next;
+		}
+
+		sealed class InFlight
+		{
+			public byte[] Data;
+			public Exception Error;
+			public bool Done;
+		}
+
 		readonly RawFile _file;
 		readonly byte[] _header;
 		readonly bool _compressed;
@@ -346,9 +365,13 @@ public sealed class CacheFile : IDisposable
 		readonly int _chunkSize;
 		readonly (int Size, uint Offset)[] _chunks;
 
-		// The last few chunks inflated, since tag reads tend to touch the same ones.
-		readonly (int Index, byte[] Data)[] _recent = new (int, byte[])[8];
-		int _nextRecent;
+		// 64-chunk (~16 MB) LRU cache with per-chunk in-flight deduplication so concurrent reads
+		// don't inflate the same chunk twice and multi-MB BSP geometry doesn't thrash the cache.
+		readonly object _cacheLock = new();
+		readonly Dictionary<int, Entry> _byIndex = new( CacheCapacity );
+		readonly Dictionary<int, InFlight> _inFlight = new();
+		Entry _head;
+		Entry _tail;
 
 		public CompressedImage( RawFile file, byte[] header, bool compressed, long length, int chunkSize, uint tableOffset, int chunkCount )
 		{
@@ -365,9 +388,6 @@ public sealed class CacheFile : IDisposable
 			_chunks = new (int, uint)[chunkCount];
 			for ( var i = 0; i < chunkCount; i++ )
 				_chunks[i] = (BinaryPrimitives.ReadInt32LittleEndian( table.AsSpan( i * 8 ) ), BinaryPrimitives.ReadUInt32LittleEndian( table.AsSpan( i * 8 + 4 ) ));
-
-			for ( var i = 0; i < _recent.Length; i++ )
-				_recent[i].Index = -1;
 		}
 
 		public byte[] Read( long offset, int length )
@@ -405,38 +425,141 @@ public sealed class CacheFile : IDisposable
 
 		byte[] GetChunk( int index )
 		{
-			lock ( _recent )
+			InFlight existing = null;
+			InFlight flight = null;
+
+			lock ( _cacheLock )
 			{
-				foreach ( var (i, data) in _recent )
-					if ( i == index ) return data;
+				if ( _byIndex.TryGetValue( index, out var hit ) )
+				{
+					MoveToHead( hit );
+					return hit.Data;
+				}
+
+				if ( !_inFlight.TryGetValue( index, out existing ) )
+				{
+					flight = new InFlight();
+					_inFlight[index] = flight;
+				}
 			}
 
-			var (size, offset) = _chunks[index];
-			byte[] chunk;
-			if ( size < 0 )
+			if ( existing is not null )
 			{
-				chunk = _file.Read( offset, -size );
+				lock ( existing )
+				{
+					while ( !existing.Done )
+						Monitor.Wait( existing );
+				}
+
+				if ( existing.Error is not null )
+					ExceptionDispatchInfo.Capture( existing.Error ).Throw();
+				return existing.Data;
+			}
+
+			byte[] chunk = null;
+			Exception error = null;
+			try
+			{
+				chunk = ReadAndInflateChunk( index );
+			}
+			catch ( Exception ex )
+			{
+				error = ex;
+			}
+
+			lock ( _cacheLock )
+			{
+				_inFlight.Remove( index );
+				if ( error is null )
+					PutLruLocked( index, chunk );
+			}
+
+			lock ( flight )
+			{
+				flight.Data = chunk;
+				flight.Error = error;
+				flight.Done = true;
+				Monitor.PulseAll( flight );
+			}
+
+			if ( error is not null )
+				ExceptionDispatchInfo.Capture( error ).Throw();
+			return chunk;
+		}
+
+		byte[] ReadAndInflateChunk( int index )
+		{
+			var (size, offset) = _chunks[index];
+			if ( size < 0 )
+				return _file.Read( offset, -size );
+
+			using var input = new MemoryStream( _file.Read( offset, size ) );
+			using var zlib = new ZLibStream( input, CompressionMode.Decompress );
+			var buffer = GC.AllocateUninitializedArray<byte>( _chunkSize );
+			var read = 0;
+			int n;
+			while ( read < buffer.Length && (n = zlib.Read( buffer, read, buffer.Length - read )) > 0 )
+				read += n;
+
+			return read == buffer.Length ? buffer : buffer.AsSpan( 0, read ).ToArray();
+		}
+
+		void PutLruLocked( int index, byte[] data )
+		{
+			if ( _byIndex.TryGetValue( index, out var existing ) )
+			{
+				existing.Data = data;
+				MoveToHead( existing );
+				return;
+			}
+
+			if ( _byIndex.Count >= CacheCapacity )
+			{
+				var entry = _tail;
+				_byIndex.Remove( entry.Index );
+				entry.Index = index;
+				entry.Data = data;
+				_byIndex[index] = entry;
+				MoveToHead( entry );
 			}
 			else
 			{
-				using var input = new MemoryStream( _file.Read( offset, size ) );
-				using var zlib = new ZLibStream( input, CompressionMode.Decompress );
-				var buffer = GC.AllocateUninitializedArray<byte>( _chunkSize );
-				var read = 0;
-				int n;
-				while ( read < buffer.Length && (n = zlib.Read( buffer, read, buffer.Length - read )) > 0 )
-					read += n;
-
-				chunk = read == buffer.Length ? buffer : buffer.AsSpan( 0, read ).ToArray();
+				var entry = new Entry { Index = index, Data = data };
+				_byIndex[index] = entry;
+				AddToHead( entry );
 			}
+		}
 
-			lock ( _recent )
-			{
-				_recent[_nextRecent] = (index, chunk);
-				_nextRecent = (_nextRecent + 1) % _recent.Length;
-			}
+		void MoveToHead( Entry entry )
+		{
+			if ( entry == _head )
+				return;
 
-			return chunk;
+			if ( entry.Prev is not null )
+				entry.Prev.Next = entry.Next;
+			if ( entry.Next is not null )
+				entry.Next.Prev = entry.Prev;
+			else
+				_tail = entry.Prev;
+
+			entry.Prev = null;
+			entry.Next = _head;
+			if ( _head is not null )
+				_head.Prev = entry;
+			else
+				_tail = entry;
+			_head = entry;
+		}
+
+		void AddToHead( Entry entry )
+		{
+			entry.Prev = null;
+			entry.Next = _head;
+			if ( _head is not null )
+				_head.Prev = entry;
+			else
+				_tail = entry;
+			_head = entry;
 		}
 	}
 }

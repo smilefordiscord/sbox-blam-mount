@@ -6,8 +6,15 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // The scenario's placed objects, multiplayer spawns and objects, and the sky; what goes in is ScenarioPlan's choice (Blam/Halo3/Tags/ScenarioTagPlan.cs).
 static class ScenarioObjectsBuilder
 {
+	// What of the scenario goes into the scene; the scene build reads it once and hands it to each builder (its object and model lookups are cached, so main thread only).
+	public static ScenarioPlan Plan( CacheFile cache )
+	{
+		var scenario = new ScenarioTag( cache.Scenario );
+		return new ScenarioPlan( scenario, ShownBspMask( scenario ) );
+	}
+
 	// Collects the mounted model paths that Build (or BuildSkyScene) loads for this scenario's placed objects and attachments.
-	public static List<string> CollectModelPaths( CacheFile cache, bool sky = false )
+	public static List<string> CollectModelPaths( CacheFile cache, bool sky = false, ScenarioPlan plan = null )
 	{
 		var paths = new List<string>();
 		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
@@ -24,8 +31,7 @@ static class ScenarioObjectsBuilder
 
 		try
 		{
-			var scenario = new ScenarioTag( cache.Scenario );
-			var plan = new ScenarioPlan( scenario, ShownBspMask( scenario ) );
+			plan ??= Plan( cache );
 			foreach ( var planned in plan.Objects )
 			{
 				var placement = planned.Placement;
@@ -45,13 +51,130 @@ static class ScenarioObjectsBuilder
 		return paths;
 	}
 
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models )
+	// The render models of the placed objects and what they attach (not the sky's), whose shaders CollectTexturePaths reads. Main thread, as the plan is.
+	public static List<TagEntry> CollectRenderModels( ScenarioPlan plan )
 	{
-		ScenarioPlan plan;
+		var renderModels = new List<TagEntry>();
+		if ( plan is null )
+			return renderModels;
+
+		var seen = new HashSet<TagEntry>();
+		void Add( TagEntry renderModel )
+		{
+			if ( renderModel is { Address: not 0 } && seen.Add( renderModel ) )
+				renderModels.Add( renderModel );
+		}
+
+		try
+		{
+			foreach ( var planned in plan.Objects )
+			{
+				var placement = planned.Placement;
+				if ( placement.Sky >= 0 || planned.Marker )
+					continue;
+
+				Add( planned.Model?.RenderModel );
+				var frame = new ObjectFrame( placement.Position, placement.Orientation, placement.Scale );
+				foreach ( var attached in AttachedObjects.For( placement.Object, frame, placement.Variant ?? planned.Object.DefaultVariant ) )
+				{
+					if ( new ObjectTag( attached.Object ).Model is { } hlmt )
+						Add( plan.Model( hlmt )?.RenderModel );
+				}
+			}
+		}
+		catch ( Exception )
+		{
+		}
+
+		return renderModels;
+	}
+
+	// The textures (mount paths) the scene's level, decals and objects load, lightmap arrays first, for prewarming on workers: the level's lightmaps and shaders, its baked cube maps, its decals' render methods and these render models' shaders. Any thread.
+	public static List<string> CollectTexturePaths( CacheFile cache, IReadOnlyList<TagEntry> renderModels )
+	{
+		var paths = new List<string>();
+		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		var shaders = new HashSet<TagEntry>();
+
+		void AddPath( string path )
+		{
+			if ( path is not null && seen.Add( path ) )
+				paths.Add( path );
+		}
+
+		void AddBitmap( TagEntry bitmap, int index )
+		{
+			if ( bitmap is { Address: not 0 } )
+				AddPath( Halo3Mount.TexturePath( bitmap.Path, Math.Max( 0, index ) ) );
+		}
+
+		void AddRenderMethod( ShaderTag tag )
+		{
+			foreach ( var texture in tag?.Textures ?? [] )
+				AddBitmap( texture.Bitmap, texture.BitmapIndex );
+		}
+
+		void AddShader( TagEntry shader )
+		{
+			if ( shader is { Address: not 0 } && shaders.Add( shader ) )
+				AddRenderMethod( ShaderTag.Get( shader ) );
+		}
+
 		try
 		{
 			var scenario = new ScenarioTag( cache.Scenario );
-			plan = new ScenarioPlan( scenario, ShownBspMask( scenario ) );
+			var references = new ScenarioStructureBsps( cache ).SceneBsps.Where( r => r.Bsp is not null && r.Lightmap is not null ).ToList();
+			foreach ( var reference in references )
+			{
+				if ( Halo3Lightmap.ForBsp( cache, reference.Lightmap ) is { } lightmap )
+				{
+					AddPath( lightmap.LightprobeArrayPath );
+					AddPath( lightmap.IntensityArrayPath );
+				}
+			}
+
+			var decalSystems = new HashSet<TagEntry>();
+			foreach ( var reference in references )
+			{
+				var bsp = new StructureBspTag( reference.Bsp );
+				foreach ( var shader in bsp.Materials )
+					AddShader( shader );
+
+				if ( reference.Cubemaps is { } cubemaps )
+				{
+					var images = BitmapTag.ImagesOf( cubemaps ).Count;
+					for ( var i = 0; i < images; i++ )
+						AddBitmap( cubemaps, i );
+				}
+
+				foreach ( var decal in BspDecals.Read( bsp, scenario ) )
+				{
+					if ( decal.Decal is { } system && system.Class == DecalSystemTag.Class && decalSystems.Add( system ) )
+					{
+						foreach ( var entry in new DecalSystemTag( system ).Decals )
+							AddRenderMethod( entry.RenderMethod );
+					}
+				}
+			}
+
+			foreach ( var renderModel in renderModels ?? [] )
+			{
+				foreach ( var shader in new RenderModelTag( renderModel ).Materials )
+					AddShader( shader );
+			}
+		}
+		catch ( Exception )
+		{
+		}
+
+		return paths;
+	}
+
+	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models, ScenarioPlan plan = null )
+	{
+		try
+		{
+			plan ??= Plan( cache );
 		}
 		catch ( Exception e )
 		{

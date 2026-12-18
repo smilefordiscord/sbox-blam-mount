@@ -27,6 +27,7 @@ internal sealed class Halo3WeaponAttachments
 		public GameObject LightObj;
 		public PointLight Light;
 		public bool WasActive;
+		public bool Placed;
 	}
 
 	readonly Halo3CombatData _data;
@@ -163,11 +164,16 @@ internal sealed class Halo3WeaponAttachments
 						{
 							if ( e.Effect.IsValid() ) e.Effect.Destroy();
 							e.Effect = Halo3Weapon.Play( e.Def.Tag, pos, fwd, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
+							e.Placed = false;
 							if ( e.Effect.IsValid() )
 							{
 								if ( !audioEnabled ) e.Effect.Tags.Add( Halo3ParticleEffects.MuteSoundsTag );
 								PlaceEffect( e, visualRenderer, fallbackPos, fallbackForward );
 							}
+						}
+						else if ( e.Effect.IsValid() )
+						{
+							PlaceEffect( e, visualRenderer, fallbackPos, fallbackForward );
 						}
 					}
 					else
@@ -176,6 +182,7 @@ internal sealed class Halo3WeaponAttachments
 						{
 							e.Effect = Halo3Weapon.Play( e.Def.Tag, pos, fwd, looping: true, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
 							e.Controls = e.Effect.IsValid() ? EffectControls.Find( e.Effect, Halo3ParticleEffects.ControlsName ) : null;
+							e.Placed = false;
 							if ( e.Effect.IsValid() && !audioEnabled )
 								e.Effect.Tags.Add( Halo3ParticleEffects.MuteSoundsTag );
 						}
@@ -192,6 +199,11 @@ internal sealed class Halo3WeaponAttachments
 					e.Effect.Destroy();
 					e.Effect = null;
 					e.Controls = null;
+					e.Placed = false;
+				}
+				else if ( oneShot && visualsEnabled && visualRenderer.IsValid() && e.Effect.IsValid() )
+				{
+					PlaceEffect( e, visualRenderer, fallbackPos, fallbackForward );
 				}
 			}
 			else if ( e.Def.Kind == "ligh" && e.LightTag is { } lightTag )
@@ -256,7 +268,15 @@ internal sealed class Halo3WeaponAttachments
 		e.Effect.WorldRotation = rot;
 		e.Effect.Transform.ClearInterpolation();
 		GameObject ResolveMarker( string name ) => visualRenderer.IsValid() ? visualRenderer.GetAttachmentObject( name ) : null;
-		EffectLocations.Place( e.Effect, ResolveMarker, '_' );
+		if ( !e.Placed )
+		{
+			EffectLocations.Place( e.Effect, ResolveMarker, '_' );
+			e.Placed = true;
+		}
+		else
+		{
+			EffectLocations.Follow( e.Effect, ResolveMarker, '_' );
+		}
 	}
 
 	static GameObject MarkerObj( ModelRenderer renderer, string marker ) =>
@@ -281,6 +301,7 @@ internal sealed class Halo3WeaponAttachments
 				e.Effect = null;
 				e.Controls = null;
 			}
+			e.Placed = false;
 			if ( e.LightObj.IsValid() )
 			{
 				e.LightObj.Destroy();

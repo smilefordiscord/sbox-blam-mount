@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Halo2.Combat;
 using Halo2.Data;
@@ -18,13 +19,21 @@ public sealed class Halo2WeaponHud : Component {
 	static RealTimeSince _drew = 100;
 	public static bool DrawsCrosshair => _drew < 0.5f;
 
+	static readonly ConditionalWeakTable<Scene, Halo2WeaponHud> _byScene = new();
+
 	// The scene's HUD, made the first time a Halo 2 weapon asks for it.
 	public static void Ensure( Scene scene ) {
-		if ( scene is null || scene.GetAllComponents<Halo2WeaponHud>().Any() ) return;
+		if ( scene is null ) return;
+		if ( _byScene.TryGetValue( scene, out var cached ) && cached.IsValid() ) return;
+		var existing = scene.GetAllComponents<Halo2WeaponHud>().FirstOrDefault( h => h.IsValid() );
+		if ( existing.IsValid() ) {
+			_byScene.AddOrUpdate( scene, existing );
+			return;
+		}
 		var go = scene.CreateObject();
 		go.Name = "halo 2 weapon hud";
 		go.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved | GameObjectFlags.Hidden;
-		go.AddComponent<Halo2WeaponHud>();
+		_byScene.AddOrUpdate( scene, go.AddComponent<Halo2WeaponHud>() );
 	}
 
 	readonly Halo2HudRenderer _renderer = new();

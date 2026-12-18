@@ -392,23 +392,113 @@ public sealed class ObjectLightingSampler
 			}
 		}
 
-		public IEnumerable<int> Candidates( Vector3 from, Vector3 to )
+		public CandidateEnumerable Candidates( Vector3 from, Vector3 to )
 		{
 			var min = Vector3.Min( from, to );
 			var max = Vector3.Max( from, to );
-			var seen = new HashSet<int>();
-			for ( var x = Cell( min.X ); x <= Cell( max.X ); x++ )
-			for ( var y = Cell( min.Y ); y <= Cell( max.Y ); y++ )
+			int x0 = Cell( min.X ), x1 = Cell( max.X );
+			int y0 = Cell( min.Y ), y1 = Cell( max.Y );
+			if ( x0 == x1 && y0 == y1 )
 			{
-				_cells.TryGetValue( Key( x, y ), out var list );
-				var a = 0;
-				var b = 0;
-				var count = list?.Count ?? 0;
-				while ( a < count || b < _large.Count )
+				_cells.TryGetValue( Key( x0, y0 ), out var list );
+				return new CandidateEnumerable( list, _large );
+			}
+			return new CandidateEnumerable( this, x0, x1, y0, y1 );
+		}
+
+		public readonly struct CandidateEnumerable
+		{
+			readonly Grid _grid;
+			readonly List<int> _list;
+			readonly List<int> _large;
+			readonly int _x0, _x1, _y0, _y1;
+
+			public CandidateEnumerable( List<int> list, List<int> large )
+			{
+				_list = list;
+				_large = large;
+			}
+
+			public CandidateEnumerable( Grid grid, int x0, int x1, int y0, int y1 )
+			{
+				_grid = grid;
+				_large = grid._large;
+				_x0 = x0;
+				_x1 = x1;
+				_y0 = y0;
+				_y1 = y1;
+			}
+
+			public CandidateEnumerator GetEnumerator() => _grid is null
+				? new CandidateEnumerator( _list, _large )
+				: new CandidateEnumerator( _grid, _x0, _x1, _y0, _y1 );
+		}
+
+		public struct CandidateEnumerator
+		{
+			readonly Grid _grid;
+			List<int> _list;
+			readonly List<int> _large;
+			readonly int _x1, _y0, _y1;
+			int _x, _y;
+			int _a, _b;
+			HashSet<int> _seen;
+
+			public int Current { get; private set; }
+
+			public CandidateEnumerator( List<int> list, List<int> large )
+			{
+				_list = list;
+				_large = large;
+			}
+
+			public CandidateEnumerator( Grid grid, int x0, int x1, int y0, int y1 )
+			{
+				_grid = grid;
+				_large = grid._large;
+				_x1 = x1;
+				_y0 = y0;
+				_y1 = y1;
+				_x = x0;
+				_y = y0;
+				_seen = new HashSet<int>();
+				_grid._cells.TryGetValue( Key( _x, _y ), out _list );
+			}
+
+			public bool MoveNext()
+			{
+				if ( _grid is null )
 				{
-					var i = b >= _large.Count || (a < count && list[a] < _large[b]) ? list[a++] : _large[b++];
-					if ( seen.Add( i ) )
-						yield return i;
+					var count = _list?.Count ?? 0;
+					if ( _a < count || _b < _large.Count )
+					{
+						Current = _b >= _large.Count || (_a < count && _list[_a] < _large[_b]) ? _list[_a++] : _large[_b++];
+						return true;
+					}
+					return false;
+				}
+
+				while ( true )
+				{
+					var count = _list?.Count ?? 0;
+					while ( _a < count || _b < _large.Count )
+					{
+						var i = _b >= _large.Count || (_a < count && _list[_a] < _large[_b]) ? _list[_a++] : _large[_b++];
+						if ( _seen.Add( i ) )
+						{
+							Current = i;
+							return true;
+						}
+					}
+
+					if ( ++_y > _y1 )
+					{
+						_y = _y0;
+						if ( ++_x > _x1 )
+							return false;
+					}
+					_a = _b = 0;
+					_grid._cells.TryGetValue( Key( _x, _y ), out _list );
 				}
 			}
 		}
@@ -489,6 +579,154 @@ public sealed class ObjectLightingSampler
 			return collisions.Count == 0 ? null
 				: (collisions.Select( c => c.Min ).Aggregate( Vector3.Min ), collisions.Select( c => c.Max ).Aggregate( Vector3.Max ));
 		}
+	}
+
+	internal sealed class ColumnScratch
+	{
+		internal readonly List<RawColumnHit> RawHits = new();
+		internal readonly List<ColumnSurface> Surfaces = new();
+		internal readonly List<(int BspIndex, int Start, int Count)> BspRanges = new();
+		internal int[] Cursors = [];
+	}
+
+	internal readonly record struct RawColumnHit( float Z, int Order, CollisionSurface Surface );
+
+	internal enum ColumnSurfaceKind : byte
+	{
+		PassThrough = 0,
+		Blocker = 1,
+		Lit = 2,
+	}
+
+	internal readonly record struct ColumnSurface( float Z, ColumnSurfaceKind Kind, ObjectLight Light );
+
+	internal ColumnScratch CreateColumnScratch() => new();
+
+	/// <summary>
+	/// Lights an entire vertical column of points <c>(x, y, minZ + (z + 0.5) * cellZ)</c> for <c>z = 0..count-1</c>,
+	/// matching <see cref="TryLightPoint"/> while performing one downward column intersection pass across all Z slices.
+	/// Safe to call from several threads with distinct <paramref name="scratch"/> instances.
+	/// </summary>
+	internal void LightColumn( float x, float y, float minZ, float cellZ, int count, Span<ObjectLight> lights, Span<byte> lit, ColumnScratch scratch )
+	{
+		scratch.Surfaces.Clear();
+		scratch.BspRanges.Clear();
+
+		var probe = new Vector3( x, y, 0 );
+		for ( var bspIndex = 0; bspIndex < _bsps.Count; bspIndex++ )
+		{
+			var bsp = _bsps[bspIndex];
+			if ( x < bsp.Min.X || x > bsp.Max.X || y < bsp.Min.Y || y > bsp.Max.Y )
+				continue;
+
+			scratch.RawHits.Clear();
+			var order = 0;
+			foreach ( var i in bsp.CollisionGrid.Candidates( probe, probe ) )
+			{
+				var s = bsp.Collisions[i].Surface;
+				var facing = -RayLength * s.Normal.Z;
+				if ( facing == 0 || (facing > 0 && !s.TwoSided) )
+					continue;
+
+				var hitZ = (s.Distance - s.Normal.X * x - s.Normal.Y * y) / s.Normal.Z;
+				if ( !float.IsFinite( hitZ ) || !InPolygon( s, new Vector3( x, y, hitZ ) ) )
+					continue;
+
+				scratch.RawHits.Add( new RawColumnHit( hitZ, order++, s ) );
+			}
+
+			if ( scratch.RawHits.Count == 0 )
+				continue;
+
+			scratch.RawHits.Sort( static ( a, b ) =>
+			{
+				var cmp = b.Z.CompareTo( a.Z );
+				return cmp != 0 ? cmp : a.Order.CompareTo( b.Order );
+			} );
+
+			var start = scratch.Surfaces.Count;
+			for ( var k = 0; k < scratch.RawHits.Count; k++ )
+			{
+				var hit = scratch.RawHits[k];
+				var point = new Vector3( x, y, hit.Z );
+				if ( RenderTriangleAt( bsp, point, hit.Surface, out var tri, out var u, out var v ) )
+				{
+					if ( !tri.Environment || tri.BaseMap is null )
+						scratch.Surfaces.Add( new ColumnSurface( hit.Z, ColumnSurfaceKind.Blocker, default ) );
+					else
+						scratch.Surfaces.Add( new ColumnSurface( hit.Z, ColumnSurfaceKind.Lit, LightFromTriangle( tri, u, v, ObjectLightingFlags.Moving ).ToObjectLight() ) );
+				}
+				else
+				{
+					scratch.Surfaces.Add( new ColumnSurface( hit.Z, hit.Surface.TwoSided ? ColumnSurfaceKind.PassThrough : ColumnSurfaceKind.Blocker, default ) );
+				}
+			}
+
+			scratch.BspRanges.Add( (bspIndex, start, scratch.Surfaces.Count - start) );
+		}
+
+		var bspCount = scratch.BspRanges.Count;
+		if ( bspCount == 0 )
+			return;
+
+		if ( scratch.Cursors.Length < bspCount )
+			scratch.Cursors = new int[bspCount];
+		for ( var b = 0; b < bspCount; b++ )
+			scratch.Cursors[b] = 0;
+
+		var surfaces = scratch.Surfaces;
+		for ( var z = count - 1; z >= 0; z-- )
+		{
+			var pz = minZ + (z + 0.5f) * cellZ;
+			for ( var b = 0; b < bspCount; b++ )
+			{
+				var (bspIndex, start, bspSurfaceCount) = scratch.BspRanges[b];
+				var bsp = _bsps[bspIndex];
+				if ( pz < bsp.Min.Z || pz > bsp.Max.Z )
+					continue;
+
+				var cursor = scratch.Cursors[b];
+				while ( cursor < bspSurfaceCount && surfaces[start + cursor].Z > pz )
+					cursor++;
+				scratch.Cursors[b] = cursor;
+
+				if ( TryLightFromColumn( surfaces, start, bspSurfaceCount, cursor, pz, out var light ) )
+				{
+					lights[z] = light;
+					lit[z] = 1;
+					break;
+				}
+			}
+		}
+	}
+
+	static bool TryLightFromColumn( List<ColumnSurface> surfaces, int start, int count, int idx, float startZ, out ObjectLight light )
+	{
+		for ( var guard = 0; guard < 64; guard++ )
+		{
+			while ( idx < count && surfaces[start + idx].Z > startZ )
+				idx++;
+			if ( idx >= count )
+				break;
+
+			var s = surfaces[start + idx];
+			if ( startZ - s.Z > RayLength )
+				break;
+
+			if ( s.Kind == ColumnSurfaceKind.Lit )
+			{
+				light = s.Light;
+				return true;
+			}
+			if ( s.Kind == ColumnSurfaceKind.Blocker )
+				break;
+
+			startZ = s.Z - RayLength * (1f / 4096f);
+			idx++;
+		}
+
+		light = default;
+		return false;
 	}
 
 	/// <summary>
@@ -577,8 +815,7 @@ public sealed class ObjectLightingSampler
 			if ( !tri.Environment || tri.BaseMap is null )
 				return false;
 
-			var sample = SampleTriangle( bsp, tri, point, u, v );
-			lighting = FromGround( sample, flags );
+			lighting = LightFromTriangle( tri, u, v, flags );
 			return true;
 		}
 
@@ -650,21 +887,27 @@ public sealed class ObjectLightingSampler
 	}
 
 	/// <summary>
-	/// The game's lighting for an object above a ground sample.
+	/// The game's lighting for an object above a triangle hit, without allocating a <see cref="GroundSample"/>.
 	/// </summary>
-	static Lighting FromGround( GroundSample ground, ObjectLightingFlags flags )
+	static Lighting LightFromTriangle( Triangle tri, float u, float v, ObjectLightingFlags flags )
 	{
-		var c = ground.Lightmap;
-		var d = ground.Diffuse;
+		var lightmapUv = tri.LightmapUvA + (tri.LightmapUvB - tri.LightmapUvA) * u + (tri.LightmapUvC - tri.LightmapUvA) * v;
+		var c = Texel( tri.Lightmap, lightmapUv );
+		var d = tri.BaseMap is null ? Vector3.One : Texel( tri.BaseMap, tri.UvA + (tri.UvB - tri.UvA) * u + (tri.UvC - tri.UvA) * v );
+		var normal = SafeNormalize( tri.NormalA + (tri.NormalB - tri.NormalA) * u + (tri.NormalC - tri.NormalA) * v );
+		var incident = SafeNormalize( SafeNormalize( tri.IncidentA )
+			+ (SafeNormalize( tri.IncidentB ) - SafeNormalize( tri.IncidentA )) * u
+			+ (SafeNormalize( tri.IncidentC ) - SafeNormalize( tri.IncidentA )) * v );
+
 		var luminance = c.X * 0.299f + c.Y * 0.587f + c.Z * 0.114f;
 
 		var lighting = new Lighting
 		{
 			Ambient = c * AmbientScale + new Vector3( AmbientBase ),
 			Color0 = c,
-			Direction0 = -ground.Incident,
+			Direction0 = -incident,
 			Color1 = d * (SecondaryScale * luminance),
-			Direction1 = ground.Normal,
+			Direction1 = normal,
 			ReflectionColor = Saturate( d * 3 + new Vector3( 0.5f ) ) * Saturate( c * 2 + new Vector3( 0.25f ) ),
 			ReflectionBrightness = Math.Clamp( luminance * 1.5f + 0.25f, 0, 1 ),
 		};

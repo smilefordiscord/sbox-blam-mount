@@ -65,16 +65,15 @@ struct PixelInput
 	float4 vPositionPs : SV_Position;
 	float2 vUv : TEXCOORD0;
 	float4 vColor : TEXCOORD1;
-	// This corner's and the occlusion test point's position on screen (normalized device coordinates).
-	float4 vNdc : TEXCOORD2;
-	// The test point's projected depth (-1: no test), the test square's half size in pixels.
-	float2 vOcclusion : TEXCOORD3;
-	float flBrightness : TEXCOORD4;
+	// The occlusion test's visible fraction (0-1), evaluated once per vertex.
+	nointerpolation float vOcclusion : TEXCOORD2;
+	float flBrightness : TEXCOORD3;
 	// 1 if the radius shrinks with occlusion.
-	float flShrink : TEXCOORD5;
+	float flShrink : TEXCOORD4;
 };
 
 #include "sbox/instancing.slangh"
+#include "halo/scene_depth.slangh"
 
 // s&box units in a world unit.
 static const float WorldUnit = 103.2;
@@ -113,13 +112,37 @@ int FlareVisibilityRow()
 // synchronized (else each flare runs at its own phase, from its position).
 float2 g_vFlareAnimation < Default2( 0.0, 0.0 ); >;
 
+// The fraction of the test square where nothing is nearer than the test point (reversed depth: larger is nearer):
+// the part on screen, exactly, times the visible share of 8 x 8 samples over that part (off screen counts as
+// hidden). Halo counted the square's visible pixels (an occlusion query).
+float Occlusion( float2 testPixels, float testZ, float halfPixels )
+{
+	float2 lo = max( testPixels - halfPixels, g_vViewportOffset );
+	float2 hi = min( testPixels + halfPixels, g_vViewportOffset + g_vViewportSize );
+	if ( any( hi <= lo ) )
+		return 0;
+	float onScreen = ( hi.x - lo.x ) * ( hi.y - lo.y ) / ( 4 * halfPixels * halfPixels );
+
+	float visible = 0;
+	[loop] for ( int y = 0; y < 8; y++ )
+	{
+		[unroll] for ( int x = 0; x < 8; x++ )
+		{
+			float2 pixel = lo + ( float2( x, y ) + 0.5 ) / 8 * ( hi - lo );
+			if ( SceneDepth( pixel ) <= testZ )
+				visible += 1;
+		}
+	}
+
+	return onScreen * visible / 64;
+}
+
 [shader( "vertex" )] PixelInput MainVs( VertexInput v )
 {
 	PixelInput o;
 	o.vUv = v.vCorner.xy * float2( 0.5, -0.5 ) + 0.5;
 	o.vColor = 0;
-	o.vNdc = 0;
-	o.vOcclusion = float2( -1, 1 );
+	o.vOcclusion = 0;
 	o.flShrink = 0;
 	o.flBrightness = 0;
 	o.vPositionPs = float4( 2, 2, 2, 1 );
@@ -194,21 +217,23 @@ float2 g_vFlareAnimation < Default2( 0.0, 0.0 ); >;
 	o.flBrightness = brightness;
 	o.flShrink = shrink ? 1 : 0;
 	o.vPositionPs = float4( ndc, saturate( lightPs.z / lightPs.w ), 1 );
-	o.vNdc = float4( ndc, lightNdc );
 	if ( noTest )
+	{
+		o.vOcclusion = 1;
 		return o;
+	}
 
 	if ( g_flHaloFlareSlot >= 0 )
 	{
 		float visibility = g_tHaloFlareVisibility.Load( int3( (int)( g_flHaloFlareSlot + v.vExtra.y + 0.5 ), FlareVisibilityRow(), 0 ) ).x;
-		if ( visibility <= 0 )
+		if ( visibility <= 0.0001 )
 		{
 			o.flBrightness = 0;
 			o.vPositionPs = float4( 2, 2, 2, 1 );
 			return o;
 		}
 
-		o.vOcclusion = float2( -2, visibility );
+		o.vOcclusion = visibility;
 		return o;
 	}
 
@@ -227,14 +252,26 @@ float2 g_vFlareAnimation < Default2( 0.0, 0.0 ); >;
 
 	float testDepth = dot( testWs - g_vCameraPositionWs, g_vCameraDirWs );
 	if ( testDepth <= g_flNearPlane )
+	{
+		o.vOcclusion = 1;
 		return o;
+	}
 
 	// A sun's square is its occlusion radius at Halo's far plane (1024 world units: 50 there is about 31 pixels
 	// across half at 720 lines), so the sun fades out over that much as an edge crosses it, as in MCC.
 	float4 testPs = Position3WsToPs( testWs );
-	float testPixels = max( 1, radius * focal / ( sun ? 1024 * WorldUnit : testDepth ) * 0.5 * g_vViewportSize.y );
-	o.vNdc.zw = testPs.xy / testPs.w;
-	o.vOcclusion = float2( testPs.z / testPs.w, testPixels );
+	float2 testNdc = testPs.xy / testPs.w;
+	float2 testPixels = g_vViewportOffset + float2( testNdc.x * 0.5 + 0.5, 0.5 - testNdc.y * 0.5 ) * g_vViewportSize;
+	float testPixelsHalf = max( 1, radius * focal / ( sun ? 1024 * WorldUnit : testDepth ) * 0.5 * g_vViewportSize.y );
+	float visibility = Occlusion( testPixels, testPs.z / testPs.w, testPixelsHalf );
+	if ( visibility <= 0.0001 )
+	{
+		o.flBrightness = 0;
+		o.vPositionPs = float4( 2, 2, 2, 1 );
+		return o;
+	}
+
+	o.vOcclusion = visibility;
 	return o;
 }
 
@@ -263,48 +300,11 @@ Texture2D g_tFlare < SrgbRead( false ); >;
 
 #include "halo/color.slangh"
 
-#include "halo/scene_depth.slangh"
-
-// The fraction of the test square where nothing is nearer than the test point (reversed depth: larger is nearer):
-// the part on screen, exactly, times the visible share of 8 x 8 samples over that part (off screen counts as
-// hidden). Halo counted the square's visible pixels (an occlusion query).
-float Occlusion( PixelInput i, float2 testPixels )
-{
-	// Kept from frame to frame (the vertex shader read it), or no test.
-	if ( i.vOcclusion.x < -1.5 )
-		return i.vOcclusion.y;
-	if ( i.vOcclusion.x < 0 )
-		return 1;
-
-	float halfPixels = i.vOcclusion.y;
-	float2 lo = max( testPixels - halfPixels, g_vViewportOffset );
-	float2 hi = min( testPixels + halfPixels, g_vViewportOffset + g_vViewportSize );
-	if ( any( hi <= lo ) )
-		return 0;
-	float onScreen = ( hi.x - lo.x ) * ( hi.y - lo.y ) / ( 4 * halfPixels * halfPixels );
-
-	float visible = 0;
-	[loop] for ( int y = 0; y < 8; y++ )
-	{
-		[unroll] for ( int x = 0; x < 8; x++ )
-		{
-			float2 pixel = lo + ( float2( x, y ) + 0.5 ) / 8 * ( hi - lo );
-			if ( SceneDepth( pixel ) <= i.vOcclusion.x )
-				visible += 1;
-		}
-	}
-
-	return onScreen * visible / 64;
-}
-
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );
 
-	float2 pixelsPerNdc = float2( 1 / ddx( i.vNdc.x ), 1 / ddy( i.vNdc.y ) );
-	float2 testPixels = i.vPositionPs.xy + ( i.vNdc.zw - i.vNdc.xy ) * pixelsPerNdc;
-
-	float visibility = Occlusion( i, testPixels );
+	float visibility = i.vOcclusion;
 	if ( visibility <= 0 )
 		discard;
 

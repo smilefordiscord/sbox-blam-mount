@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Sandbox.Rendering;
 
 namespace Sandbox.Mounting.Blam.Halo2;
@@ -29,17 +30,23 @@ sealed class FlareVisibility
 	const int ScanInterval = 10;
 
 	static Material _material;
+	static readonly ConditionalWeakTable<Scene, FlareVisibility> ByScene = new();
 
 	Texture _params;
 	Texture _current;
 	Texture _previous;
 	CommandList _commands;
+	bool _commandsRecorded;
+	bool _hadDraws;
+	Scene _scene;
 	int _frame;
 
 	readonly float[] _data = new float[Slots * 3 * 4];
 	readonly Dictionary<ModelRenderer, int> _slots = new();
 	readonly List<(ModelRenderer Renderer, IReadOnlyList<LensFlareModels.Flare> Flares, bool FirstPerson)> _renderers = new();
 	readonly List<HaloStageDraws.Step> _steps = new();
+	readonly HashSet<ModelRenderer> _seen = new();
+	readonly List<ModelRenderer> _goneSlots = new();
 	Scene _drawsScene;
 	HaloStageDraws _draws;
 	int _nextSlot;
@@ -48,6 +55,27 @@ sealed class FlareVisibility
 	/// The command list to run after the opaque things (null if the shader can't be loaded).
 	/// </summary>
 	public CommandList Commands => _commands ??= Build();
+
+	// Runs render without this scene's flare visibility blits, restoring them if active.
+	internal static void Without( Scene scene, Action render )
+	{
+		if ( !scene.IsValid() || !ByScene.TryGetValue( scene, out var visibility ) || !visibility._commandsRecorded )
+		{
+			render();
+			return;
+		}
+
+		visibility._commands.Reset();
+		try
+		{
+			render();
+		}
+		finally
+		{
+			if ( visibility._commandsRecorded )
+				visibility.RecordCommands();
+		}
+	}
 
 	CommandList Build()
 	{
@@ -59,12 +87,27 @@ sealed class FlareVisibility
 		_current = FloatTarget( "halo2 flare visibility" );
 		_previous = FloatTarget( "halo2 flare visibility last" );
 
-		var commands = new CommandList( "Halo 2 lens flare visibility" );
-		commands.Attributes.Set( "HaloFlareParams", _params );
-		Pass( commands, 0, _current, _previous );
-		Pass( commands, 1, _previous, _current );
-		commands.ClearRenderTarget();
-		return commands;
+		return new CommandList( "Halo 2 lens flare visibility" );
+	}
+
+	void RecordCommands()
+	{
+		if ( _commands is null )
+			return;
+		_commands.Reset();
+		_commands.Attributes.Set( "HaloFlareParams", _params );
+		Pass( _commands, 0, _current, _previous );
+		Pass( _commands, 1, _previous, _current );
+		_commands.ClearRenderTarget();
+		_commandsRecorded = true;
+	}
+
+	void ClearCommands()
+	{
+		if ( !_commandsRecorded || _commands is null )
+			return;
+		_commands.Reset();
+		_commandsRecorded = false;
 	}
 
 	// Built rather than Texture.CreateRenderTarget( name, format, size ), which now swaps RGBA32323232F for RGBA8888.
@@ -86,11 +129,37 @@ sealed class FlareVisibility
 	/// </summary>
 	public void Update( Scene scene )
 	{
+		if ( _scene != scene )
+		{
+			if ( _scene is not null )
+				ByScene.Remove( _scene );
+			_scene = scene;
+			if ( scene.IsValid() )
+				ByScene.AddOrUpdate( scene, this );
+		}
+
 		if ( Commands is null )
 			return;
 
 		if ( _frame++ % ScanInterval == 0 )
 			Scan( scene );
+
+		if ( _renderers.Count == 0 )
+		{
+			ClearCommands();
+			if ( _hadDraws )
+			{
+				_steps.Clear();
+				var activeDraws = DrawsFor( scene );
+				if ( activeDraws is not null && activeDraws.Keep() )
+					activeDraws.Update( _steps );
+				_hadDraws = false;
+			}
+			return;
+		}
+
+		if ( !_commandsRecorded )
+			RecordCommands();
 
 		// With a live scene camera the flares draw after every transparent thing, right after a grab of the frame they add to (halo2_lens_flare.shader adds in gamma space); without one they stay in the game layer.
 		var draws = DrawsFor( scene );
@@ -133,7 +202,10 @@ sealed class FlareVisibility
 		}
 
 		if ( list )
+		{
 			draws.Update( _steps );
+			_hadDraws = _steps.Count > 0;
+		}
 
 		_params.Update( new ReadOnlySpan<float>( _data ), 0, 0, Slots, 3 );
 	}
@@ -165,7 +237,7 @@ sealed class FlareVisibility
 	void Scan( Scene scene )
 	{
 		_renderers.Clear();
-		var seen = new HashSet<ModelRenderer>();
+		_seen.Clear();
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
 		{
 			if ( LensFlareModels.FlaresOf( renderer.Model ) is not { Count: > 0 } flares )
@@ -174,7 +246,7 @@ sealed class FlareVisibility
 			if ( !_slots.ContainsKey( renderer ) )
 			{
 				if ( _nextSlot + flares.Count > Slots )
-					Compact( seen );
+					Compact( _seen );
 				if ( _nextSlot + flares.Count > Slots )
 					continue;
 
@@ -182,12 +254,23 @@ sealed class FlareVisibility
 				_nextSlot += flares.Count;
 			}
 
-			seen.Add( renderer );
+			_seen.Add( renderer );
 			_renderers.Add( (renderer, flares, OnViewModel( renderer )) );
 		}
 
-		foreach ( var gone in _slots.Keys.Where( r => !seen.Contains( r ) && !r.IsValid() ).ToList() )
-			_slots.Remove( gone );
+		if ( _slots.Count > _seen.Count )
+		{
+			_goneSlots.Clear();
+			foreach ( var r in _slots.Keys )
+			{
+				if ( !_seen.Contains( r ) && !r.IsValid() )
+					_goneSlots.Add( r );
+			}
+			for ( var i = 0; i < _goneSlots.Count; i++ )
+				_slots.Remove( _goneSlots[i] );
+			_goneSlots.Clear();
+		}
+		_seen.Clear();
 	}
 
 	// Whether a flare rides a renderer drawn in the overlay layer: a first person view model, whose own flares Halo 2
@@ -218,6 +301,14 @@ sealed class FlareVisibility
 
 	public void Delete()
 	{
+		if ( _scene is not null )
+		{
+			ByScene.Remove( _scene );
+			_scene = null;
+		}
+		_commands?.Reset();
+		_commandsRecorded = false;
+		_hadDraws = false;
 		_draws?.Delete();
 		_draws = null;
 		_drawsScene = null;

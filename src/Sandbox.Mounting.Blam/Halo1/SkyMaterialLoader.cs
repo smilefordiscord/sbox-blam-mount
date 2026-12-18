@@ -35,6 +35,8 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 	/// sharp as Halo draws them. 512 was visibly blurry.
 	/// </summary>
 	const int FaceSize = 2048;
+	const int SrgbLutSize = 4096;
+	static readonly byte[] LinearToSrgbByteLut = BuildSrgbLut();
 
 	/// <summary>
 	/// (forward, up) of each face, matching the table in halo1_sky.shader.
@@ -120,6 +122,8 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 	static async Task<Vector3[]> RenderFaces( Scene scene, CameraComponent[] cameras, Texture target, byte[] atlas )
 	{
 		var averages = new Vector3[Faces.Length];
+		var lut = LinearToSrgbByteLut;
+		var rowSums = new Vector3[FaceSize];
 		for ( var face = 0; face < Faces.Length; face++ )
 		{
 			// A frame per layer, so each draws over the one before.
@@ -133,24 +137,55 @@ sealed class SkyMaterialLoader( string mapPath, uint tagId ) : HaloCeLoader
 
 			using var bitmap = target.GetBitmap( 0 );
 			var pixels = bitmap.GetPixels();
+			var faceOffset = face * FaceSize;
+			Parallel.For( 0, FaceSize, y =>
+			{
+				var srcRow = y * FaceSize;
+				var dstRow = (y * FaceSize * 6 + faceOffset) * 4;
+				long sumR = 0, sumG = 0, sumB = 0;
+				for ( var x = 0; x < FaceSize; x++ )
+				{
+					var color = pixels[srcRow + x];
+					var r = LinearToSrgbByte( color.r, lut );
+					var g = LinearToSrgbByte( color.g, lut );
+					var b = LinearToSrgbByte( color.b, lut );
+					var i = dstRow + x * 4;
+					atlas[i] = r;
+					atlas[i + 1] = g;
+					atlas[i + 2] = b;
+					atlas[i + 3] = 255;
+					sumR += r;
+					sumG += g;
+					sumB += b;
+				}
+				rowSums[y] = new Vector3( sumR, sumG, sumB );
+			} );
+
 			var sum = Vector3.Zero;
 			for ( var y = 0; y < FaceSize; y++ )
-			for ( var x = 0; x < FaceSize; x++ )
-			{
-				var color = pixels[y * FaceSize + x];
-				var srgb = new Vector3( LinearToSrgb( color.r ), LinearToSrgb( color.g ), LinearToSrgb( color.b ) );
-				var i = ((y * FaceSize * 6) + face * FaceSize + x) * 4;
-				atlas[i] = ToByte( srgb.x );
-				atlas[i + 1] = ToByte( srgb.y );
-				atlas[i + 2] = ToByte( srgb.z );
-				atlas[i + 3] = 255;
-				sum += srgb;
-			}
-
-			averages[face] = sum / (FaceSize * FaceSize);
+				sum += rowSums[y];
+			averages[face] = sum / (FaceSize * FaceSize * 255f);
 		}
 
 		return averages;
+	}
+
+	static byte[] BuildSrgbLut()
+	{
+		var lut = new byte[SrgbLutSize];
+		const float invMax = 1f / (SrgbLutSize - 1);
+		for ( var i = 0; i < SrgbLutSize; i++ )
+			lut[i] = ToByte( LinearToSrgb( i * invMax ) );
+		return lut;
+	}
+
+	static byte LinearToSrgbByte( float value, byte[] lut )
+	{
+		if ( !(value > 0f) )
+			return 0;
+		if ( value >= 1f )
+			return lut[SrgbLutSize - 1];
+		return lut[(int)(value * (SrgbLutSize - 1) + 0.5f)];
 	}
 
 	static float LinearToSrgb( float value )

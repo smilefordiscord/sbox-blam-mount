@@ -14,7 +14,7 @@ sealed class Halo3PostFx
 	public const string HdrAttribute = "Halo3Hdr";
 	public const string StateAttribute = "Halo3ExposureStateIndex";
 
-	enum Pass { Bright, Downsample, Measure, State, Copy, BlurHorizontal, BlurVertical, Add, AddAlpha, Composite, MotionBlur, Underwater, MotionTiles, MotionNeighbours }
+	enum Pass { Bright, Downsample, Measure, State, Copy, BlurHorizontal, BlurVertical, Add, AddAlpha, Composite, MotionBlur, Underwater, MotionTiles, MotionNeighbours, MotionVelocity }
 
 	static Material _material;
 
@@ -41,7 +41,7 @@ sealed class Halo3PostFx
 		if ( _params is null )
 		{
 			Update( PostFrame.Neutral );
-			_params = Texture.Create( ParamTexels, 1, ImageFormat.RGBA32323232F ).WithData( new ReadOnlySpan<float>( _paramData ) ).Finish();
+			_params = Texture.Create( ParamTexels, 1, ImageFormat.RGBA32323232F ).WithData( new ReadOnlySpan<float>( _paramData ) ).WithDynamicUsage().Finish();
 		}
 		// 32-bit like MCC's state: in half floats the small steps near the target round away and the exposure stalls short of it. The builder, since CreateRenderTarget( name, format, size ) turns float32 into RGBA8888.
 		_state ??= Texture.CreateRenderTarget().WithFormat( ImageFormat.RGBA32323232F ).WithSize( StateWidth, 1 ).Create( "halo3 exposure" );
@@ -87,16 +87,25 @@ sealed class Halo3PostFx
 		}
 		commands.Attributes.Set( "Halo3HasDistortion", distortionMaterial is not null ? 1f : 0f );
 
-		// The longest blur around each 16x16 tile, for the per pixel blur's gather.
+		// Precomputed per-pixel blur vector, linear depth and overlay flag, then the longest blur around each 16x16 tile.
+		var velocity = commands.GetRenderTarget( "halo3_post_velocity", 1, ImageFormat.RGBA16161616F, ImageFormat.None );
 		var tiles = commands.GetRenderTarget( "halo3_post_tiles", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
 		var neighbours = commands.GetRenderTarget( "halo3_post_tiles_max", 16, ImageFormat.RGBA16161616F, ImageFormat.None );
-		Draw( commands, Pass.MotionTiles, frame, tiles );
+		Draw( commands, Pass.MotionVelocity, frame, velocity );
+		commands.Attributes.Set( "Halo3PostVelocity", velocity.ColorTexture );
+		Draw( commands, Pass.MotionTiles, velocity, tiles );
 		Draw( commands, Pass.MotionNeighbours, tiles, neighbours );
 		commands.Attributes.Set( "Halo3PostTiles", neighbours.ColorTexture );
 
 		// The LDR value, moved by the distortion and motion blurred (MCC does both in one pass on its LDR target after the transparent things, before bloom).
 		Draw( commands, Pass.MotionBlur, frame, ldr );
 		commands.Attributes.Set( "Halo3PostLdr", ldr.ColorTexture );
+
+		commands.ReleaseRenderTarget( velocity );
+		commands.ReleaseRenderTarget( tiles );
+		commands.ReleaseRenderTarget( neighbours );
+		if ( distortionMaterial is not null )
+			commands.ReleaseRenderTarget( offsets );
 
 		// Bright pass to a quarter, then a quarter of that twice (MCC: 320x180, 80x45, 20x11 at 1280x720).
 		Draw( commands, Pass.Bright, frame, bright );
@@ -136,10 +145,6 @@ sealed class Halo3PostFx
 		commands.Blit( _material );
 
 		commands.ReleaseRenderTarget( ldr );
-		commands.ReleaseRenderTarget( tiles );
-		commands.ReleaseRenderTarget( neighbours );
-		if ( distortionMaterial is not null )
-			commands.ReleaseRenderTarget( offsets );
 		commands.ReleaseRenderTarget( bright );
 		commands.ReleaseRenderTarget( work );
 		commands.ReleaseRenderTarget( medium );

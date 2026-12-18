@@ -44,7 +44,13 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		public readonly List<Item> Items = new();
 	}
 
+	const float UpdateIntervalSeconds = 0.25f;
+
 	readonly List<Map> _maps = new();
+	readonly List<MapInstance> _mapInstances = new();
+	readonly List<(GameObject Marker, MapGame Game)> _pendingMarkers = new();
+	readonly List<GameObject> _groups = new();
+	TimeUntil _nextUpdate;
 	bool _shown;
 
 	public HaloMapItems( Scene scene ) : base( scene ) {
@@ -55,36 +61,87 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	static bool InSandbox => ConsoleSystem.GetValue( "sandbox.gravity" ) is not null;
 
 	void Update() {
-		if ( !Game.IsPlaying || Scene.IsEditor || !InSandbox ) return;
+		if ( !Game.IsPlaying || Scene.IsEditor ) return;
+		if ( _nextUpdate > 0 && _shown == Enabled ) return;
+		_nextUpdate = UpdateIntervalSeconds;
+		if ( !InSandbox ) return;
+
 		Forget();
 		Claim( Scene );
-		foreach ( var instance in Scene.GetAllComponents<MapInstance>().ToList() )
-			if ( instance.IsLoaded ) Claim( instance.GameObject );
+		_mapInstances.Clear();
+		foreach ( var instance in Scene.GetAllComponents<MapInstance>() )
+			if ( instance.IsValid() && instance.IsLoaded ) _mapInstances.Add( instance );
+		for ( var i = 0; i < _mapInstances.Count; i++ )
+			Claim( _mapInstances[i].GameObject );
+		_mapInstances.Clear();
 
 		if ( _shown != Enabled ) {
 			_shown = Enabled;
-			foreach ( var map in _maps ) Apply( map );
+			for ( var i = 0; i < _maps.Count; i++ ) Apply( _maps[i] );
 		}
 		if ( Networking.IsHost && Enabled ) Respawn();
 	}
 
+	bool HasMap( GameObject marker ) {
+		for ( var i = 0; i < _maps.Count; i++ )
+			if ( _maps[i].Marker == marker ) return true;
+		return false;
+	}
+
+	static bool TryGetMarkerGame( GameObject marker, out MapGame game ) {
+		for ( var i = 0; i < Markers.Length; i++ ) {
+			if ( marker.Tags.Has( Markers[i].Tag ) ) {
+				game = Markers[i].Game;
+				return true;
+			}
+		}
+		game = default;
+		return false;
+	}
+
+	static bool IsGroupName( string name ) {
+		for ( var i = 0; i < Groups.Length; i++ )
+			if ( string.Equals( name, Groups[i], StringComparison.Ordinal ) ) return true;
+		return false;
+	}
+
 	// Takes over the placed items of Halo maps new under root: the scene itself, or Sandbox's MapInstance.
 	void Claim( GameObject root ) {
-		foreach ( var marker in root.Children ) {
-			var game = Markers.FirstOrDefault( m => marker.Tags.Has( m.Tag ) );
-			if ( game.Tag is null || _maps.Any( m => m.Marker == marker ) ) continue;
+		_pendingMarkers.Clear();
+		var children = root.Children;
+		for ( var i = 0; i < children.Count; i++ ) {
+			var marker = children[i];
+			if ( TryGetMarkerGame( marker, out var game ) && !HasMap( marker ) )
+				_pendingMarkers.Add( (marker, game) );
+		}
+		if ( _pendingMarkers.Count == 0 ) return;
 
+		_groups.Clear();
+		for ( var i = 0; i < children.Count; i++ ) {
+			var child = children[i];
+			if ( IsGroupName( child.Name ) ) _groups.Add( child );
+		}
+
+		for ( var i = 0; i < _pendingMarkers.Count; i++ ) {
+			var (marker, game) = _pendingMarkers[i];
 			var map = new Map { Marker = marker };
-			var data = game.Game == MapGame.HaloCe ? CeMap( marker ) : null;
-			foreach ( var group in root.Children.Where( c => Groups.Contains( c.Name ) ).ToList() )
+			var data = game == MapGame.HaloCe ? CeMap( marker ) : null;
+			for ( var g = 0; g < _groups.Count; g++ ) {
+				var group = _groups[g];
 				foreach ( var placed in group.Children )
-					if ( Find( game.Game, data, placed ) is { } item ) map.Items.Add( item );
+					if ( Find( game, data, placed ) is { } item ) map.Items.Add( item );
+			}
 
 			_maps.Add( map );
 			Apply( map );
-			var real = map.Items.Count( i => i.Real );
+			var real = 0;
+			for ( var j = 0; j < map.Items.Count; j++ )
+				if ( map.Items[j].Real ) real++;
 			if ( map.Items.Count > 0 ) Log.Info( $"Halo map {marker.Name}: {map.Items.Count} placed items, {real} of them can be real (halo_map_items {(Enabled ? 1 : 0)})" );
 		}
+
+		_pendingMarkers.Clear();
+		_groups.Clear();
 	}
 
 	static HaloMapData CeMap( GameObject marker ) {
@@ -278,29 +335,35 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	// Host: each multiplayer item spawn is due once a period. A new item comes when the last one was taken, or knocked away
 	// and come to rest elsewhere (that one goes), as Halo's netgame equipment does.
 	void Respawn() {
-		foreach ( var item in _maps.SelectMany( m => m.Items ) ) {
-			if ( !item.Real || item.RespawnSeconds <= 0 || item.Due > 0 ) continue;
-			item.Due = item.RespawnSeconds;
+		for ( var m = 0; m < _maps.Count; m++ ) {
+			var items = _maps[m].Items;
+			for ( var i = 0; i < items.Count; i++ ) {
+				var item = items[i];
+				if ( !item.Real || item.RespawnSeconds <= 0 || item.Due > 0 ) continue;
+				item.Due = item.RespawnSeconds;
 
-			if ( Lying( item ) ) {
-				var away = WorldUnits.ToWorldUnits( item.Current.WorldPosition.Distance( item.At.Position ) ) > SpawnRadius;
-				if ( !away || item.Current.GetComponent<Rigidbody>() is { Velocity.Length: > 1 } ) continue;
-				// A keyframed hull can be moving, and stopped vehicles can still have riders.
-				if ( item.Vehicle && (item.Current.GetComponent<HaloVehicle>() is { SimVelocity.Length: > 1 }
-					|| item.Current.GetComponent<HavokVehicle>() is { SimVelocity.Length: > 1 }
-					|| item.Current.GetComponentsInChildren<BaseChair>().Any( seat => seat.IsOccupied )) ) continue;
-				item.Current.Destroy();
+				if ( Lying( item ) ) {
+					var away = WorldUnits.ToWorldUnits( item.Current.WorldPosition.Distance( item.At.Position ) ) > SpawnRadius;
+					if ( !away || item.Current.GetComponent<Rigidbody>() is { Velocity.Length: > 1 } ) continue;
+					// A keyframed hull can be moving, and stopped vehicles can still have riders.
+					if ( item.Vehicle && (item.Current.GetComponent<HaloVehicle>() is { SimVelocity.Length: > 1 }
+						|| item.Current.GetComponent<HavokVehicle>() is { SimVelocity.Length: > 1 }
+						|| item.Current.GetComponentsInChildren<BaseChair>().Any( seat => seat.IsOccupied )) ) continue;
+					item.Current.Destroy();
+				}
+				Spawn( item );
 			}
-			Spawn( item );
 		}
 	}
 
 	// A map gone (Sandbox changed map) takes its items, but not weapons someone's carrying.
 	void Forget() {
-		foreach ( var map in _maps.Where( m => !m.Marker.IsValid() ).ToList() ) {
-			foreach ( var item in map.Items )
-				if ( Lying( item ) ) item.Current.Destroy();
-			_maps.Remove( map );
+		for ( var i = _maps.Count - 1; i >= 0; i-- ) {
+			var map = _maps[i];
+			if ( map.Marker.IsValid() ) continue;
+			for ( var j = 0; j < map.Items.Count; j++ )
+				if ( Lying( map.Items[j] ) ) map.Items[j].Current.Destroy();
+			_maps.RemoveAt( i );
 		}
 	}
 }

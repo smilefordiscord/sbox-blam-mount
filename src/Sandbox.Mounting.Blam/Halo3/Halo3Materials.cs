@@ -130,6 +130,9 @@ static partial class Halo3Materials
 	{
 		if ( shader is null )
 			return null;
+		// A cube map only a dynamic environment map reads; any other surface is the same material whichever cluster it's in.
+		if ( cubemap is not null && !UsesDynamicCubemap( shader ) )
+			cubemap = null;
 		var key = (shader, lighting, lighting == Halo3Lighting.PerPixel ? lightmap : null, skyScale, cubemap, surface, albedoDecal);
 		lock ( Created )
 		{
@@ -174,7 +177,7 @@ static partial class Halo3Materials
 			AddModelDecalAlbedo( material, decalTag );
 		SetLighting( material, lighting, lightmap );
 		material.SetParam( "g_flExposureStops", CameraExposure( shader.Cache ) );
-		if ( cubemap is not null && (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic" )
+		if ( cubemap is not null && UsesDynamicCubemap( tag ) )
 			SetDynamicCubemap( material, cubemap );
 
 		// Render method flags: 1 don't fog, 2 custom fog with the skya setting the shader names, which wins over don't fog (MCC fogs Icebox's sky_turf1, flagged both, with setting 0).
@@ -194,6 +197,11 @@ static partial class Halo3Materials
 			CreatedFor( shader.Cache )[key] = material;
 		return material;
 	}
+
+	// Whether a shader's environment map is the dynamic one, the only one that reflects a BSP's baked cube map (decorator sets have none).
+	internal static bool UsesDynamicCubemap( TagEntry shader ) => shader is not null && shader.Class != DecoratorSetClass && UsesDynamicCubemap( ShaderTag.Get( shader ) );
+
+	static bool UsesDynamicCubemap( ShaderTag tag ) => (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic";
 
 	// The baked cube map a dynamic environment_mapping surface reflects, in the EnvMap slot as the per_pixel option's cube: MCC reads it as rgb * a * 256 at a level set by the roughness.
 	static void SetDynamicCubemap( Material material, Halo3Cubemap cubemap )

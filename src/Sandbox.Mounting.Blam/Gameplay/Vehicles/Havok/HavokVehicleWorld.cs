@@ -25,11 +25,13 @@ public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle, float la
 		var hit = Run( scene.Trace.Ray( from, to ) );
 		if ( !hit.Hit || hit.StartedSolid ) return default;
 		// The engine's ray meets the BSP polygon; Havok's meets it sunk, so the ray goes again through the sunk copy.
-		if ( hit.Shape is { IsMeshShape: true } shape && hit.Body is { } body && Meshes.GetValue( shape, Build ) is { Sunk: true } sunk )
+		if ( Sandbox.Mounting.Blam.Halo3.Halo3SoftSurfaces.Any && hit.Shape is { IsMeshShape: true } shape && hit.Body is { } body && Meshes.GetValue( shape, Build ) is { Sunk: true } sunk )
 		{
 			var transform = body.Transform;
-			if ( !sunk.Mesh.Raycast( (Point)transform.PointToLocal( from ), (Point)transform.PointToLocal( to ), out var low ) ) return default;
-			var fraction = low.Distance / Point.Distance( (Point)transform.PointToLocal( from ), (Point)transform.PointToLocal( to ) );
+			var localFrom = (Point)transform.PointToLocal( from );
+			var localTo = (Point)transform.PointToLocal( to );
+			if ( !sunk.Mesh.Raycast( localFrom, localTo, out var low ) ) return default;
+			var fraction = low.Distance / Point.Distance( localFrom, localTo );
 			var position = from + (to - from) * fraction;
 			return Convert( body, position, transform.NormalToWorld( (Vector3)low.Normal ).Normal, fraction, WorldUnits.ToWorldUnits( (to - from).Length * fraction ), hit.Surface );
 		}
@@ -50,21 +52,19 @@ public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle, float la
 			var transform = body.Transform;
 			var convex = !shape.IsMeshShape && !shape.IsHeightfieldShape;
 			var skin = shape.IsMeshShape ? shell : 0f;
-			var nearest = default( (Vector3 Point, Vector3 Normal, float Distance) );
-			var any = false;
-			Meshes.GetValue( shape, Build ).Mesh.Query( (Point)transform.PointToLocal( c ), (r + skin) / transform.UniformScale, hit =>
-			{
-				var normal = transform.NormalToWorld( (Vector3)hit.Normal ).Normal;
-				var point = transform.PointToWorld( (Vector3)hit.Point ) + normal * skin;
-				var distance = (c - transform.PointToWorld( (Vector3)hit.Point )).Length - skin;
-				// A convex shape touches once, at its closest point, which then passes the normal test or not; each mesh triangle is its own candidate.
-				if ( !convex && normal.z <= minimumNormalZ ) return;
-				if ( any && distance >= nearest.Distance ) return;
-				nearest = (point, normal, distance);
-				any = true;
-			} );
-			if ( !any || nearest.Normal.z <= minimumNormalZ || nearest.Distance > r || nearest.Distance < 0f || (found && nearest.Distance >= best.Distance) ) continue;
-			best = (body, nearest.Point, nearest.Normal, nearest.Distance);
+			var localCenter = (Point)transform.PointToLocal( c );
+			var localUp = (Point)(transform.Rotation.Inverse * Vector3.Up).Normal;
+			var localRadius = (r + skin) / transform.UniformScale;
+			// A convex shape touches once, at its closest point, which then passes the normal test or not; each mesh triangle is its own candidate.
+			if ( !Meshes.GetValue( shape, Build ).Mesh.Closest( localCenter, localRadius, localUp, minimumNormalZ, requireNormalZ: !convex, out var hit ) )
+				continue;
+
+			var worldPoint = transform.PointToWorld( (Vector3)hit.Point );
+			var normal = transform.NormalToWorld( (Vector3)hit.Normal ).Normal;
+			var point = worldPoint + normal * skin;
+			var distance = (c - worldPoint).Length - skin;
+			if ( normal.z <= minimumNormalZ || distance > r || distance < 0f || (found && distance >= best.Distance) ) continue;
+			best = (body, point, normal, distance);
 			found = true;
 		}
 		if ( !found ) return default;

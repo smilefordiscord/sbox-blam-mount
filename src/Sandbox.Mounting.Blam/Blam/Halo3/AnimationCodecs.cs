@@ -142,13 +142,14 @@ public static class AnimationCodecs
 				}
 
 				var valueBase = values[component] + first * valueSizes[component];
+				var cursor = 0;
 				switch ( component )
 				{
 					case 0:
 						r[n] = new Quaternion[frames];
 						for ( var f = 0; f < frames; f++ )
 						{
-							var (k, x) = Locate( keyFrames[..count], f );
+							var (k, x) = Locate( keyFrames[..count], f, ref cursor );
 							var a = Quantized( b, valueBase + k * 8 );
 							r[n][f] = x == 0 ? a : Nlerp( a, Quantized( b, valueBase + (k + 1) * 8 ), x );
 						}
@@ -157,7 +158,7 @@ public static class AnimationCodecs
 						t[n] = new Vector3[frames];
 						for ( var f = 0; f < frames; f++ )
 						{
-							var (k, x) = Locate( keyFrames[..count], f );
+							var (k, x) = Locate( keyFrames[..count], f, ref cursor );
 							var a = Vec3( b, valueBase + k * 12 );
 							t[n][f] = x == 0 ? a : Vector3.Lerp( a, Vec3( b, valueBase + (k + 1) * 12 ), x );
 						}
@@ -166,7 +167,7 @@ public static class AnimationCodecs
 						s[n] = new float[frames];
 						for ( var f = 0; f < frames; f++ )
 						{
-							var (k, x) = Locate( keyFrames[..count], f );
+							var (k, x) = Locate( keyFrames[..count], f, ref cursor );
 							var a = F32( b, valueBase + k * 4 );
 							s[n][f] = x == 0 ? a : a + (F32( b, valueBase + (k + 1) * 4 ) - a) * x;
 						}
@@ -179,9 +180,8 @@ public static class AnimationCodecs
 	}
 
 	// The key at or before a frame and how far the frame is towards the next key (0 at a key, and outside the keys, which hold their value).
-	static (int Key, float Fraction) Locate( ReadOnlySpan<int> keys, int frame )
+	static (int Key, float Fraction) Locate( ReadOnlySpan<int> keys, int frame, ref int k )
 	{
-		var k = 0;
 		while ( k + 1 < keys.Length && keys[k + 1] <= frame )
 			k++;
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Blam.Halo2.Tags;
 
 namespace Blam.Halo2;
@@ -50,6 +51,31 @@ public sealed class DecalGeometry
 
 	readonly List<SurfaceSet> _sets = new();
 
+	const int MaxGridDim = 64;
+	const int MaxSurfaceCells = 512;
+	const float GridPad = 1e-3f;
+
+	int[] _surfaceSet;
+	int[] _surfaceIndex;
+	int[] _cellStart;
+	int[] _cellEntries;
+	int[] _largeSurfaces;
+	Vector3 _gridMin;
+	Vector3 _gridMax;
+	float _cellSize;
+	float _invCellSize;
+	int _nx, _ny, _nz;
+	int _totalSurfaces;
+
+	sealed class StampState
+	{
+		public readonly int[] Stamps;
+		public int Stamp;
+		public StampState( int count ) => Stamps = new int[count];
+	}
+
+	StampState _stampCache;
+
 	/// <summary>
 	/// Per decal type: the most a surface's normal may turn from the decal's and still take it, how far it may turn
 	/// for the decal to fold onto it (degrees), how far from the decal's centre an edge may be to flood across it (in
@@ -73,56 +99,50 @@ public sealed class DecalGeometry
 	public DecalGeometry( StructureBspTag bsp )
 	{
 		if ( bsp.Collision is not null )
-			_sets.Add( Build( bsp.Collision, null ) );
+			_sets.Add( Build( bsp.Collision, null, BuildNeighbours( bsp.Collision ) ) );
 
+		var defCollision = bsp.DefinitionCollision;
+		var defNeighbours = new int[defCollision.Count][][];
 		foreach ( var instance in bsp.Instances )
 		{
-			if ( instance.Definition >= 0 && instance.Definition < bsp.DefinitionCollision.Count && bsp.DefinitionCollision[instance.Definition] is { } collision )
-				_sets.Add( Build( collision, instance ) );
+			var def = instance.Definition;
+			if ( def >= 0 && def < defCollision.Count && defCollision[def] is { } collision )
+			{
+				var neighbours = defNeighbours[def] ??= BuildNeighbours( collision );
+				_sets.Add( Build( collision, instance, neighbours ) );
+			}
 		}
+
+		BuildGrid();
 	}
 
-	static SurfaceSet Build( CollisionBsp collision, InstancedGeometryInstance instance )
+	static int[][] BuildNeighbours( CollisionBsp collision )
 	{
-		var set = new SurfaceSet();
-		foreach ( var v in collision.Vertices )
-			set.Vertices.Add( instance is null ? v : instance.Transform( v ) );
-
+		var surfaces = collision.Surfaces;
+		var neighbours = new int[surfaces.Count][];
 		var edges = new Dictionary<(int, int), List<(int Surface, int Edge)>>();
-		foreach ( var s in collision.Surfaces )
+		for ( var si = 0; si < surfaces.Count; si++ )
 		{
+			var s = surfaces[si];
 			if ( s.Corners.Length < 3 )
 			{
-				set.Surfaces.Add( new Surface { Corners = [], Neighbours = [], Flags = 0xFF } );
+				neighbours[si] = [];
 				continue;
 			}
 
-			var (normal, distance) = s.Plane < collision.Planes.Count ? collision.Planes[s.Plane] : (Vector3.UnitZ, 0f);
-			if ( s.PlaneFlipped )
-				normal = -normal;
-			if ( instance is not null )
-				normal = instance.TransformDirection( normal );
-
-			var surface = new Surface
-			{
-				Corners = s.Corners,
-				Normal = normal,
-				Distance = Vector3.Dot( normal, set.Vertices[s.Corners[0]] ),
-				Flags = s.Flags,
-				Neighbours = Enumerable.Repeat( -1, s.Corners.Length ).ToArray(),
-			};
+			var n = new int[s.Corners.Length];
+			Array.Fill( n, -1 );
+			neighbours[si] = n;
 
 			for ( var i = 0; i < s.Corners.Length; i++ )
 			{
 				var a = s.Corners[i];
 				var b = s.Corners[(i + 1) % s.Corners.Length];
-				var key = (Math.Min( a, b ), Math.Max( a, b ));
+				var key = a < b ? (a, b) : (b, a);
 				if ( !edges.TryGetValue( key, out var list ) )
 					edges[key] = list = new();
-				list.Add( (set.Surfaces.Count, i) );
+				list.Add( (si, i) );
 			}
-
-			set.Surfaces.Add( surface );
 		}
 
 		foreach ( var list in edges.Values )
@@ -132,12 +152,201 @@ public sealed class DecalGeometry
 				foreach ( var (other, _) in list )
 				{
 					if ( other != surface )
-						set.Surfaces[surface].Neighbours[edge] = other;
+						neighbours[surface][edge] = other;
 				}
 			}
 		}
 
+		return neighbours;
+	}
+
+	static SurfaceSet Build( CollisionBsp collision, InstancedGeometryInstance instance, int[][] neighbours )
+	{
+		var set = new SurfaceSet();
+		set.Vertices.Capacity = collision.Vertices.Count;
+		foreach ( var v in collision.Vertices )
+			set.Vertices.Add( instance is null ? v : instance.Transform( v ) );
+
+		var surfaces = collision.Surfaces;
+		set.Surfaces.Capacity = surfaces.Count;
+		for ( var si = 0; si < surfaces.Count; si++ )
+		{
+			var s = surfaces[si];
+			if ( s.Corners.Length < 3 )
+			{
+				set.Surfaces.Add( new Surface { Corners = [], Neighbours = [], Flags = 0xFF } );
+				continue;
+			}
+
+			var (normal, _) = s.Plane < collision.Planes.Count ? collision.Planes[s.Plane] : (Vector3.UnitZ, 0f);
+			if ( s.PlaneFlipped )
+				normal = -normal;
+			if ( instance is not null )
+				normal = instance.TransformDirection( normal );
+
+			set.Surfaces.Add( new Surface
+			{
+				Corners = s.Corners,
+				Normal = normal,
+				Distance = Vector3.Dot( normal, set.Vertices[s.Corners[0]] ),
+				Flags = s.Flags,
+				Neighbours = neighbours[si],
+			} );
+		}
+
 		return set;
+	}
+
+	void BuildGrid()
+	{
+		var total = 0;
+		for ( var s = 0; s < _sets.Count; s++ )
+		{
+			var surfaces = _sets[s].Surfaces;
+			for ( var i = 0; i < surfaces.Count; i++ )
+			{
+				if ( surfaces[i].Corners.Length >= 3 )
+					total++;
+			}
+		}
+
+		_totalSurfaces = total;
+		if ( total == 0 )
+		{
+			_largeSurfaces = [];
+			return;
+		}
+
+		_surfaceSet = new int[total];
+		_surfaceIndex = new int[total];
+		var mins = new Vector3[total];
+		var maxs = new Vector3[total];
+		var gridMin = new Vector3( float.PositiveInfinity );
+		var gridMax = new Vector3( float.NegativeInfinity );
+		var pad = new Vector3( GridPad );
+		var g = 0;
+
+		for ( var s = 0; s < _sets.Count; s++ )
+		{
+			var set = _sets[s];
+			var verts = set.Vertices;
+			var surfaces = set.Surfaces;
+			for ( var i = 0; i < surfaces.Count; i++ )
+			{
+				var corners = surfaces[i].Corners;
+				if ( corners.Length < 3 )
+					continue;
+
+				var lo = verts[corners[0]];
+				var hi = lo;
+				for ( var c = 1; c < corners.Length; c++ )
+				{
+					var v = verts[corners[c]];
+					lo = Vector3.Min( lo, v );
+					hi = Vector3.Max( hi, v );
+				}
+
+				lo -= pad;
+				hi += pad;
+				_surfaceSet[g] = s;
+				_surfaceIndex[g] = i;
+				mins[g] = lo;
+				maxs[g] = hi;
+				gridMin = Vector3.Min( gridMin, lo );
+				gridMax = Vector3.Max( gridMax, hi );
+				g++;
+			}
+		}
+
+		var extent = gridMax - gridMin;
+		var maxExtent = MathF.Max( extent.X, MathF.Max( extent.Y, extent.Z ) );
+		if ( !float.IsFinite( maxExtent ) )
+		{
+			_largeSurfaces = new int[total];
+			for ( var i = 0; i < total; i++ )
+				_largeSurfaces[i] = i;
+			return;
+		}
+
+		_cellSize = MathF.Max( 1f, maxExtent / MaxGridDim );
+		_invCellSize = 1f / _cellSize;
+		_gridMin = gridMin;
+		_nx = Math.Max( 1, (int)MathF.Ceiling( extent.X * _invCellSize ) );
+		_ny = Math.Max( 1, (int)MathF.Ceiling( extent.Y * _invCellSize ) );
+		_nz = Math.Max( 1, (int)MathF.Ceiling( extent.Z * _invCellSize ) );
+		_gridMax = _gridMin + new Vector3( _nx * _cellSize, _ny * _cellSize, _nz * _cellSize );
+
+		var cellCount = _nx * _ny * _nz;
+		var cellCounts = new int[cellCount];
+		var large = new List<int>();
+		var totalEntries = 0;
+
+		for ( var i = 0; i < total; i++ )
+		{
+			var x0 = Math.Clamp( (int)MathF.Floor( (mins[i].X - _gridMin.X) * _invCellSize ), 0, _nx - 1 );
+			var y0 = Math.Clamp( (int)MathF.Floor( (mins[i].Y - _gridMin.Y) * _invCellSize ), 0, _ny - 1 );
+			var z0 = Math.Clamp( (int)MathF.Floor( (mins[i].Z - _gridMin.Z) * _invCellSize ), 0, _nz - 1 );
+			var x1 = Math.Clamp( (int)MathF.Floor( (maxs[i].X - _gridMin.X) * _invCellSize ), 0, _nx - 1 );
+			var y1 = Math.Clamp( (int)MathF.Floor( (maxs[i].Y - _gridMin.Y) * _invCellSize ), 0, _ny - 1 );
+			var z1 = Math.Clamp( (int)MathF.Floor( (maxs[i].Z - _gridMin.Z) * _invCellSize ), 0, _nz - 1 );
+
+			var span = (long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+			if ( span > MaxSurfaceCells )
+			{
+				large.Add( i );
+				continue;
+			}
+
+			totalEntries += (int)span;
+			for ( var z = z0; z <= z1; z++ )
+			{
+				var zOff = z * _ny;
+				for ( var y = y0; y <= y1; y++ )
+				{
+					var row = (zOff + y) * _nx;
+					for ( var x = x0; x <= x1; x++ )
+						cellCounts[row + x]++;
+				}
+			}
+		}
+
+		_largeSurfaces = large.Count > 0 ? large.ToArray() : [];
+		_cellStart = new int[cellCount + 1];
+		var writePos = new int[cellCount];
+		var sum = 0;
+		for ( var c = 0; c < cellCount; c++ )
+		{
+			_cellStart[c] = sum;
+			writePos[c] = sum;
+			sum += cellCounts[c];
+		}
+		_cellStart[cellCount] = sum;
+		_cellEntries = new int[totalEntries];
+
+		for ( var i = 0; i < total; i++ )
+		{
+			var x0 = Math.Clamp( (int)MathF.Floor( (mins[i].X - _gridMin.X) * _invCellSize ), 0, _nx - 1 );
+			var y0 = Math.Clamp( (int)MathF.Floor( (mins[i].Y - _gridMin.Y) * _invCellSize ), 0, _ny - 1 );
+			var z0 = Math.Clamp( (int)MathF.Floor( (mins[i].Z - _gridMin.Z) * _invCellSize ), 0, _nz - 1 );
+			var x1 = Math.Clamp( (int)MathF.Floor( (maxs[i].X - _gridMin.X) * _invCellSize ), 0, _nx - 1 );
+			var y1 = Math.Clamp( (int)MathF.Floor( (maxs[i].Y - _gridMin.Y) * _invCellSize ), 0, _ny - 1 );
+			var z1 = Math.Clamp( (int)MathF.Floor( (maxs[i].Z - _gridMin.Z) * _invCellSize ), 0, _nz - 1 );
+
+			var span = (long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+			if ( span > MaxSurfaceCells )
+				continue;
+
+			for ( var z = z0; z <= z1; z++ )
+			{
+				var zOff = z * _ny;
+				for ( var y = y0; y <= y1; y++ )
+				{
+					var row = (zOff + y) * _nx;
+					for ( var x = x0; x <= x1; x++ )
+						_cellEntries[writePos[row + x]++] = i;
+				}
+			}
+		}
 	}
 
 	/// <summary>
@@ -661,30 +870,184 @@ public sealed class DecalGeometry
 	/// </summary>
 	(int Set, int Surface, float T)? Raycast( Vector3 origin, Vector3 direction, float length )
 	{
-		(int, int, float)? best = null;
-		for ( var s = 0; s < _sets.Count; s++ )
+		if ( _totalSurfaces == 0 || length < 0 || !float.IsFinite( length ) )
+			return null;
+
+		var state = Interlocked.Exchange( ref _stampCache, null ) ?? new StampState( _totalSurfaces );
+		if ( ++state.Stamp == int.MaxValue )
 		{
-			var set = _sets[s];
-			for ( var i = 0; i < set.Surfaces.Count; i++ )
-			{
-				var surface = set.Surfaces[i];
-				if ( surface.Corners.Length < 3 )
-					continue;
-
-				var denominator = Vector3.Dot( surface.Normal, direction );
-				if ( MathF.Abs( denominator ) < 1e-6f )
-					continue;
-
-				var t = (surface.Distance - Vector3.Dot( surface.Normal, origin )) / denominator;
-				if ( t < 0 || t > length || (best is { } b && t >= b.Item3) )
-					continue;
-
-				if ( Inside( set, surface, origin + direction * t ) )
-					best = (s, i, t);
-			}
+			Array.Clear( state.Stamps );
+			state.Stamp = 1;
 		}
 
-		return best;
+		var stamps = state.Stamps;
+		var stamp = state.Stamp;
+		var hasBest = false;
+		var bestSet = 0;
+		var bestSurface = 0;
+		var bestT = float.MaxValue;
+
+		try
+		{
+			for ( var i = 0; i < _largeSurfaces.Length; i++ )
+				TestSurface( _largeSurfaces[i], origin, direction, length, stamps, stamp, ref hasBest, ref bestSet, ref bestSurface, ref bestT );
+
+			if ( _cellStart is not null && ClipRayToGrid( origin, direction, length, out var tMin, out var tMax ) )
+			{
+				var pStart = origin + direction * tMin;
+				var pEnd = origin + direction * tMax;
+				var ix = Math.Clamp( (int)MathF.Floor( (pStart.X - _gridMin.X) * _invCellSize ), 0, _nx - 1 );
+				var iy = Math.Clamp( (int)MathF.Floor( (pStart.Y - _gridMin.Y) * _invCellSize ), 0, _ny - 1 );
+				var iz = Math.Clamp( (int)MathF.Floor( (pStart.Z - _gridMin.Z) * _invCellSize ), 0, _nz - 1 );
+				var ex = Math.Clamp( (int)MathF.Floor( (pEnd.X - _gridMin.X) * _invCellSize ), 0, _nx - 1 );
+				var ey = Math.Clamp( (int)MathF.Floor( (pEnd.Y - _gridMin.Y) * _invCellSize ), 0, _ny - 1 );
+				var ez = Math.Clamp( (int)MathF.Floor( (pEnd.Z - _gridMin.Z) * _invCellSize ), 0, _nz - 1 );
+
+				if ( Math.Abs( ex - ix ) + Math.Abs( ey - iy ) + Math.Abs( ez - iz ) <= 3 )
+				{
+					var x0 = Math.Min( ix, ex );
+					var x1 = Math.Max( ix, ex );
+					var y0 = Math.Min( iy, ey );
+					var y1 = Math.Max( iy, ey );
+					var z0 = Math.Min( iz, ez );
+					var z1 = Math.Max( iz, ez );
+					for ( var z = z0; z <= z1; z++ )
+					{
+						var zOff = z * _ny;
+						for ( var y = y0; y <= y1; y++ )
+						{
+							var row = (zOff + y) * _nx;
+							for ( var x = x0; x <= x1; x++ )
+								TestCell( row + x, origin, direction, length, stamps, stamp, ref hasBest, ref bestSet, ref bestSurface, ref bestT );
+						}
+					}
+				}
+				else
+				{
+					var stepX = MathF.Abs( direction.X ) > 1e-12f ? (direction.X > 0 ? 1 : -1) : 0;
+					var stepY = MathF.Abs( direction.Y ) > 1e-12f ? (direction.Y > 0 ? 1 : -1) : 0;
+					var stepZ = MathF.Abs( direction.Z ) > 1e-12f ? (direction.Z > 0 ? 1 : -1) : 0;
+
+					var tDeltaX = stepX != 0 ? MathF.Abs( _cellSize / direction.X ) : float.PositiveInfinity;
+					var tDeltaY = stepY != 0 ? MathF.Abs( _cellSize / direction.Y ) : float.PositiveInfinity;
+					var tDeltaZ = stepZ != 0 ? MathF.Abs( _cellSize / direction.Z ) : float.PositiveInfinity;
+
+					var nextX = stepX > 0 ? _gridMin.X + (ix + 1) * _cellSize : _gridMin.X + ix * _cellSize;
+					var nextY = stepY > 0 ? _gridMin.Y + (iy + 1) * _cellSize : _gridMin.Y + iy * _cellSize;
+					var nextZ = stepZ > 0 ? _gridMin.Z + (iz + 1) * _cellSize : _gridMin.Z + iz * _cellSize;
+
+					var tMaxX = stepX != 0 ? (nextX - origin.X) / direction.X : float.PositiveInfinity;
+					var tMaxY = stepY != 0 ? (nextY - origin.Y) / direction.Y : float.PositiveInfinity;
+					var tMaxZ = stepZ != 0 ? (nextZ - origin.Z) / direction.Z : float.PositiveInfinity;
+
+					var tLimit = tMax + 1e-4f;
+					while ( true )
+					{
+						TestCell( (iz * _ny + iy) * _nx + ix, origin, direction, length, stamps, stamp, ref hasBest, ref bestSet, ref bestSurface, ref bestT );
+
+						float tCurrent;
+						if ( tMaxX <= tMaxY && tMaxX <= tMaxZ )
+						{
+							tCurrent = tMaxX;
+							ix += stepX;
+							if ( ix < 0 || ix >= _nx || tCurrent > tLimit )
+								break;
+							tMaxX += tDeltaX;
+						}
+						else if ( tMaxY <= tMaxZ )
+						{
+							tCurrent = tMaxY;
+							iy += stepY;
+							if ( iy < 0 || iy >= _ny || tCurrent > tLimit )
+								break;
+							tMaxY += tDeltaY;
+						}
+						else
+						{
+							tCurrent = tMaxZ;
+							iz += stepZ;
+							if ( iz < 0 || iz >= _nz || tCurrent > tLimit )
+								break;
+							tMaxZ += tDeltaZ;
+						}
+
+						if ( hasBest && tCurrent > bestT + 1e-4f )
+							break;
+					}
+				}
+			}
+		}
+		finally
+		{
+			Volatile.Write( ref _stampCache, state );
+		}
+
+		return hasBest ? (bestSet, bestSurface, bestT) : null;
+	}
+
+	bool ClipRayToGrid( Vector3 origin, Vector3 direction, float length, out float tMin, out float tMax )
+	{
+		tMin = 0f;
+		tMax = length;
+
+		if ( !ClipAxis( origin.X, direction.X, _gridMin.X, _gridMax.X, ref tMin, ref tMax ) )
+			return false;
+		if ( !ClipAxis( origin.Y, direction.Y, _gridMin.Y, _gridMax.Y, ref tMin, ref tMax ) )
+			return false;
+		return ClipAxis( origin.Z, direction.Z, _gridMin.Z, _gridMax.Z, ref tMin, ref tMax );
+	}
+
+	static bool ClipAxis( float o, float d, float min, float max, ref float tMin, ref float tMax )
+	{
+		if ( MathF.Abs( d ) <= 1e-12f )
+			return o >= min - 1e-4f && o <= max + 1e-4f;
+
+		var inv = 1f / d;
+		var t0 = (min - o) * inv;
+		var t1 = (max - o) * inv;
+		if ( t0 > t1 )
+			(t0, t1) = (t1, t0);
+		if ( t0 > tMin ) tMin = t0;
+		if ( t1 < tMax ) tMax = t1;
+		return tMin <= tMax;
+	}
+
+	void TestCell( int cell, Vector3 origin, Vector3 direction, float length, int[] stamps, int stamp, ref bool hasBest, ref int bestSet, ref int bestSurface, ref float bestT )
+	{
+		var start = _cellStart[cell];
+		var end = _cellStart[cell + 1];
+		for ( var e = start; e < end; e++ )
+			TestSurface( _cellEntries[e], origin, direction, length, stamps, stamp, ref hasBest, ref bestSet, ref bestSurface, ref bestT );
+	}
+
+	void TestSurface( int g, Vector3 origin, Vector3 direction, float length, int[] stamps, int stamp, ref bool hasBest, ref int bestSet, ref int bestSurface, ref float bestT )
+	{
+		if ( stamps[g] == stamp )
+			return;
+		stamps[g] = stamp;
+
+		var s = _surfaceSet[g];
+		var i = _surfaceIndex[g];
+		var set = _sets[s];
+		var surface = set.Surfaces[i];
+
+		var denominator = Vector3.Dot( surface.Normal, direction );
+		if ( MathF.Abs( denominator ) < 1e-6f )
+			return;
+
+		var t = (surface.Distance - Vector3.Dot( surface.Normal, origin )) / denominator;
+		if ( t < 0 || t > length )
+			return;
+		if ( hasBest && (t > bestT || (t == bestT && (s > bestSet || (s == bestSet && i >= bestSurface)))) )
+			return;
+
+		if ( Inside( set, surface, origin + direction * t ) )
+		{
+			hasBest = true;
+			bestSet = s;
+			bestSurface = i;
+			bestT = t;
+		}
 	}
 
 	static bool Inside( SurfaceSet set, Surface surface, Vector3 point )

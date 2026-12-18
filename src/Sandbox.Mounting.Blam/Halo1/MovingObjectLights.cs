@@ -65,6 +65,8 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	/// </summary>
 	const long MaximumSamplerSize = 64L << 20;
 
+	const int RefreshFrames = 15;
+
 	public const string AmbientAttribute = CeModelLighting.AmbientAttribute;
 	const string ProbeAttribute = "HaloLightProbe";
 
@@ -83,6 +85,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		public Vector3 RowCenter;
 
 		public int Frame;
+		public int Seen;
 
 		// Whether it's lit here, and how.
 		public bool Lit;
@@ -100,6 +103,11 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	readonly List<ModelRenderer> _gone = new();
 	long _lastTimestamp;
 	int _frame;
+	int _framesUntilRefresh;
+	int _refresh;
+	int _lastShapesVersion = -1;
+	int _lastHalo2ShapesVersion = -1;
+	int _lastTableVersion = -1;
 
 	// The level the last frame lit from.
 	LevelLighting _level;
@@ -122,6 +130,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		_tracked.Clear();
 		_level = null;
 		_levelsVersion = -1;
+		_framesUntilRefresh = 0;
 	}
 
 	// IPreRenderSubscriber is what gets OnPreRender called (see MirrorReflections).
@@ -132,6 +141,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		{
 			_tracked.Clear();
 			_level = null;
+			_framesUntilRefresh = 0;
 			return;
 		}
 
@@ -153,46 +163,117 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		var camera = SceneCameras.Main( Scene );
 		var frustum = camera?.GetFrustum();
 
-		if ( level is not null )
+		if ( level is null )
 		{
-			var table = ObjectLightingTable.Version;
-			foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() )
+			if ( _tracked.Count > 0 )
 			{
-				if ( !renderer.IsValid() || !renderer.Active || renderer.Model is not { } model )
-					continue;
-
-				if ( !_tracked.TryGetValue( renderer, out var tracked ) )
-					_tracked[renderer] = tracked = new Tracked();
-				tracked.Frame = _frame;
-				if ( !Resolve( renderer, tracked, model, table ) )
-					continue;
-
-				// Halo works an object's lighting out only while it's drawn. One that relights as
-				// it moves takes its lighting as is when it's drawn again, so nothing is kept up
-				// while it isn't; the rest still watch for a jump.
-				var visible = renderer.RenderOptions.Overlay || (!RenderCulling.IsCulled( renderer ) && (frustum is not { } f || f.IsInside( renderer.Bounds, true )));
-				if ( !visible && tracked.Lit && tracked.Shape.Follows )
+				foreach ( var (renderer, tracked) in _tracked )
 				{
-					tracked.Visible = false;
-					continue;
+					if ( tracked.Lit )
+						Release( renderer );
 				}
-
-				Update( renderer, tracked, level, visible, seconds );
+				_tracked.Clear();
 			}
+			_framesUntilRefresh = 0;
+			return;
+		}
+
+		var table = ObjectLightingTable.Version;
+		if ( --_framesUntilRefresh <= 0 || _lastShapesVersion != ShapesVersion || _lastHalo2ShapesVersion != Halo2.MovingObjectLights.ModelsVersion || _lastTableVersion != table )
+			Refresh( table );
+
+		foreach ( var (renderer, tracked) in _tracked )
+		{
+			if ( !renderer.IsValid() )
+			{
+				_gone.Add( renderer );
+				continue;
+			}
+			if ( !renderer.Active || renderer.Model is not { } model )
+			{
+				if ( tracked.Lit )
+				{
+					Release( renderer );
+					tracked.Lit = false;
+				}
+				continue;
+			}
+
+			tracked.Frame = _frame;
+			if ( !Resolve( renderer, tracked, model, table ) )
+				continue;
+
+			// Halo works an object's lighting out only while it's drawn. One that relights as
+			// it moves takes its lighting as is when it's drawn again, so nothing is kept up
+			// while it isn't; the rest still watch for a jump.
+			var visible = renderer.RenderOptions.Overlay || (!RenderCulling.IsCulled( renderer ) && (frustum is not { } f || f.IsInside( renderer.Bounds, true )));
+			if ( !visible && tracked.Lit && tracked.Shape.Follows )
+			{
+				tracked.Visible = false;
+				continue;
+			}
+
+			Update( renderer, tracked, level, visible, seconds );
+		}
+
+		if ( _gone.Count > 0 )
+		{
+			foreach ( var renderer in _gone )
+			{
+				if ( _tracked.Remove( renderer, out var tracked ) && tracked.Lit )
+					Release( renderer );
+			}
+			_gone.Clear();
+		}
+	}
+
+	// Discovers renderers that actually need per-frame lighting (skipping BSPs, decals and stationary placed scenery).
+	void Refresh( int table )
+	{
+		_framesUntilRefresh = RefreshFrames;
+		_lastShapesVersion = ShapesVersion;
+		_lastHalo2ShapesVersion = Halo2.MovingObjectLights.ModelsVersion;
+		_lastTableVersion = table;
+		_refresh++;
+
+		foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() )
+		{
+			if ( !renderer.IsValid() || renderer.Model is not { } model )
+				continue;
+
+			if ( _tracked.TryGetValue( renderer, out var existing ) )
+			{
+				if ( Resolve( renderer, existing, model, table ) )
+					existing.Seen = _refresh;
+				continue;
+			}
+
+			var shape = ShapeOf( model );
+			var h2Shape = shape is null ? Halo2.MovingObjectLights.LightingShapeOf( model ) : null;
+			if ( shape is null && h2Shape is null )
+				continue;
+			if ( h2Shape is null && !shape.Follows && ObjectLightingTable.IsRow( renderer.Tint ) )
+				continue;
+
+			var tracked = new Tracked { Seen = _refresh };
+			if ( Resolve( renderer, tracked, model, table ) )
+				_tracked[renderer] = tracked;
 		}
 
 		foreach ( var (renderer, tracked) in _tracked )
 		{
-			if ( tracked.Frame != _frame )
+			if ( tracked.Seen != _refresh )
 				_gone.Add( renderer );
 		}
-
-		foreach ( var renderer in _gone )
+		if ( _gone.Count > 0 )
 		{
-			if ( _tracked.Remove( renderer, out var tracked ) && tracked.Lit )
-				Release( renderer );
+			foreach ( var renderer in _gone )
+			{
+				if ( _tracked.Remove( renderer, out var tracked ) && tracked.Lit )
+					Release( renderer );
+			}
+			_gone.Clear();
 		}
-		_gone.Clear();
 	}
 
 	/// <summary>
@@ -679,6 +760,8 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	// What other models were found to be by name, until another model is registered.
 	sealed record NamedShape( ObjectLightingShape Shape, int Version );
 	static readonly ConditionalWeakTable<Model, NamedShape> ShapesFoundByName = new();
+	static readonly ConditionalWeakTable<Model, NamedShape> LightingShapesFoundByName = new();
+	static readonly NamedShape NotFirstPerson = new( null, -1 );
 	static int _shapesVersion;
 
 	/// <summary>Changes whenever a model is registered, so what <see cref="ShapeOf"/> found can be kept until then.</summary>
@@ -720,15 +803,27 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	// A model's object shape, or for a first person model (<weapon>_fp, HaloViewModel's) its weapon's, which Halo lights it as part of the unit holding it.
 	internal static ObjectLightingShape LightingShapeOf( Model model )
 	{
+		if ( model is null )
+			return null;
 		if ( ShapeOf( model ) is { } shape )
 			return shape;
 		if ( string.IsNullOrEmpty( model.Name ) )
 			return null;
+
+		var version = ShapesVersion;
+		if ( LightingShapesFoundByName.TryGetValue( model, out var found ) && (found == NotFirstPerson || found.Version == version) )
+			return found.Shape;
+
 		var name = NormalizedName( model.Name );
 		if ( !name.EndsWith( "_fp", StringComparison.OrdinalIgnoreCase ) )
+		{
+			LightingShapesFoundByName.AddOrUpdate( model, NotFirstPerson );
 			return null;
+		}
 		lock ( ShapesByName )
-			return ShapesByName.GetValueOrDefault( name[..^3] );
+			shape = ShapesByName.GetValueOrDefault( name[..^3] );
+		LightingShapesFoundByName.AddOrUpdate( model, new NamedShape( shape, version ) );
+		return shape;
 	}
 
 	internal static string NormalizedName( string name )
