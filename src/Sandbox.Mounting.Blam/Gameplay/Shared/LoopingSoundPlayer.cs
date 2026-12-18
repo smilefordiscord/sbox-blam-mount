@@ -26,7 +26,7 @@ interface ILoopingSoundGame
 sealed class LoopingSoundPlayer
 {
 	// Halo 2's speed of sound, world units per second.
-	const float SpeedOfSound = 111.549f;
+	internal const float SpeedOfSound = 111.549f;
 
 	sealed class TrackChannel( LoopingSoundPlayer player, int track ) : IChannelSound
 	{
@@ -44,6 +44,7 @@ sealed class LoopingSoundPlayer
 	readonly bool[] _admitted;
 	readonly bool[] _refused;
 	bool _released;
+	Vector3 _listenerVelocity;
 
 	public LoopingSoundPlayback Playback { get; }
 	public bool Active { get; set; }
@@ -101,9 +102,10 @@ sealed class LoopingSoundPlayer
 		}
 	}
 
-	internal void Tick( float dt )
+	internal void Tick( float dt, Vector3 listenerVelocity )
 	{
 		if ( Application.IsHeadless ) return;
+		_listenerVelocity = listenerVelocity;
 		Playback.Update( dt, Active && !_released, Scale );
 		if ( !Playback.Active ) StopStarts();
 		PlayCues();
@@ -228,7 +230,7 @@ sealed class LoopingSoundPlayer
 		if ( toListener.LengthSquared < 1 ) return 1;
 		var direction = toListener.Normal;
 		var source = WorldUnits.ToWorldUnits( Vector3.Dot( Velocity, direction ) );
-		var heard = WorldUnits.ToWorldUnits( Vector3.Dot( LoopingSoundPlayers.ListenerVelocity, direction ) );
+		var heard = WorldUnits.ToWorldUnits( Vector3.Dot( _listenerVelocity, direction ) );
 		return Math.Clamp( (SpeedOfSound - heard) / MathF.Max( 0.001f, SpeedOfSound - source ), 0.125f, 4 );
 	}
 
@@ -269,11 +271,11 @@ sealed class LoopingSoundPlayers : GameObjectSystem<LoopingSoundPlayers>
 {
 	static readonly List<LoopingSoundPlayer> Pending = new();
 	readonly List<LoopingSoundPlayer> _players = new();
-	static Vector3 _listener;
-	static double _listenerTime = -1;
+	Vector3 _listener;
+	bool _hasListener;
 
-	// Inches per second, smoothed over a few frames.
-	public static Vector3 ListenerVelocity { get; private set; }
+	// This scene's listener in inches per second, smoothed over a few frames; each scene has its own listener, so a shared one mixed the play scene's with the editor scene's origin.
+	Vector3 _listenerVelocity;
 
 	public LoopingSoundPlayers( Scene scene ) : base( scene )
 	{
@@ -293,19 +295,21 @@ sealed class LoopingSoundPlayers : GameObjectSystem<LoopingSoundPlayers>
 		Pending.Clear();
 
 		var dt = Time.Delta;
-		if ( _listenerTime != Time.Now )
+		var listener = Sound.Listener.Position;
+		if ( dt > 0 )
 		{
-			var listener = Sound.Listener.Position;
-			var velocity = dt > 0 && _listenerTime >= 0 ? (listener - _listener) / dt : Vector3.Zero;
-			ListenerVelocity = Vector3.Lerp( ListenerVelocity, velocity, 1 - MathF.Exp( -10 * dt ) );
-			_listener = listener;
-			_listenerTime = Time.Now;
+			var velocity = _hasListener ? (listener - _listener) / dt : Vector3.Zero;
+			// A listener faster than sound has cut to a new view, which has no doppler.
+			if ( WorldUnits.ToWorldUnits( velocity.Length ) >= LoopingSoundPlayer.SpeedOfSound ) velocity = _listenerVelocity = Vector3.Zero;
+			_listenerVelocity = Vector3.Lerp( _listenerVelocity, velocity, 1 - MathF.Exp( -10 * dt ) );
 		}
+		_listener = listener;
+		_hasListener = true;
 
 		for ( var i = _players.Count - 1; i >= 0; i-- )
 		{
 			var player = _players[i];
-			player.Tick( dt );
+			player.Tick( dt, _listenerVelocity );
 			if ( player.Finished ) _players.RemoveAt( i );
 		}
 	}
