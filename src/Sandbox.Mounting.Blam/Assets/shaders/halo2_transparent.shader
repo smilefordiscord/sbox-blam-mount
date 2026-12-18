@@ -44,7 +44,8 @@
 Mode( Forward );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+// 1 only: S_TRANSLUCENT_MATERIAL selects no code, so a 0 would cook duplicate variants.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 
 // From the pass's D3D9 blend factors: premultiplied ONE / INVSRCALPHA (most glass), ONE / ONE (lights),
 // SRCALPHA / INVSRCALPHA (clouds, gas, waves, meters), SRCALPHA / ONE, DESTCOLOR / SRCCOLOR (overlays), ONE / ZERO (scope).

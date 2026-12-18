@@ -74,7 +74,6 @@ Mode( Forward );
 Mode( Depth );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 
 Feature( F_TWO_SIDED, 0..1, "Rendering" );
@@ -90,6 +89,8 @@ Feature( F_TWO_SIDED, 0..1, "Rendering" );
 #define HALO1_MODEL_SKIN 0
 #endif
 #if HALO1_MODEL_CAMOUFLAGED
+// Only the camouflaged variant is translucent (ModelMaterial.Create), so only it declares F_TRANSLUCENT.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 #define S_TRANSLUCENT 1
 #define BLEND_MODE_ALREADY_SET 1
 #define DEPTH_STATE_ALREADY_SET 1

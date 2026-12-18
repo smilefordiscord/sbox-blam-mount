@@ -20,7 +20,8 @@
 Mode( Forward );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+// 1 only: S_TRANSLUCENT_MATERIAL selects no code, so a 0 would cook duplicate variants.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 Feature( F_GLASS_PASS, 0..2( 0="Over the frame buffer copy", 1="Glass tint", 2="Glass reflection and diffuse" ), "Glass" );
 Feature( F_TWO_SIDED, 0..1, "Rendering" );
 

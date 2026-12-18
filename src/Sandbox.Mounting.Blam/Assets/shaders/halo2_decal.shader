@@ -22,7 +22,8 @@
 
 Mode( Forward );
 
-Feature( F_TRANSLUCENT, 0..1, "Rendering" );
+// 1 only: S_TRANSLUCENT_MATERIAL selects no code, so a 0 would cook duplicate variants.
+Feature( F_TRANSLUCENT, 1..1, "Rendering" );
 Feature( F_DECAL_MODE, 0..4( 0="Alpha Blend", 1="Double Multiply", 2="Multiply", 3="Max", 4="Add" ), "Blending" );
 
 #define S_TRANSLUCENT 1
