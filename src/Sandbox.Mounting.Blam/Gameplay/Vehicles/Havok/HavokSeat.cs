@@ -75,6 +75,7 @@ public sealed class HavokSeat : BaseChair
 				_rider.EyeAngles = _savedEyeAngles;
 				_rider.WorldRotation = Rotation.FromYaw( _savedEyeAngles.yaw );
 			}
+			if ( _rider.IsValid() && !_rider.IsProxy ) SeatExits.LeaveAtRest( _rider );
 			HavokRiderPose.Release( _rider );
 			_hasSavedEyeAngles = false;
 		}
@@ -89,7 +90,6 @@ public sealed class HavokSeat : BaseChair
 		if ( occupant is not { IsProxy: false } ) return;
 		_savedEyeAngles = occupant.EyeAngles.WithRoll( 0 );
 		_hasSavedEyeAngles = true;
-		PlaceExits( occupant );
 	}
 
 	protected override void OnDisabled() => TrackRider( null );
@@ -100,56 +100,14 @@ public sealed class HavokSeat : BaseChair
 		return base.CanLeave( player );
 	}
 
-	static readonly BBox PlayerBox = new( new Vector3( -16, -16, 0 ), new Vector3( 16, 16, 72 ) );
-	readonly GameObject[] _exits = new GameObject[5];
-	readonly List<GameObject> _clear = new( 5 );
+	SeatExits _exits;
 
-	// Both turret and hull riders must clear the entire chassis.
+	// Halo's spot from the seat's exit animation; both turret and hull riders otherwise clear the entire chassis.
 	internal void PlaceExits( PlayerController rider )
 	{
 		var vehicle = Vehicle?.ParentVehicle ?? Vehicle;
-		if ( !vehicle.IsValid() ) return;
-		var bounds = vehicle.HullBounds;
-		var root = vehicle.WorldTransform;
-		var seat = root.PointToLocal( WorldPosition );
-		var near = seat.y >= 0 ? bounds.Maxs.y + 24 : bounds.Mins.y - 24;
-		var far = seat.y >= 0 ? bounds.Mins.y - 24 : bounds.Maxs.y + 24;
-		var z = bounds.Center.z;
-		ReadOnlySpan<Vector3> spots = [
-			new( seat.x, near, z ), new( bounds.Mins.x - 24, seat.y, z ),
-			new( seat.x, far, z ), new( bounds.Maxs.x + 24, seat.y, z )
-		];
-
-		_clear.Clear();
-		for ( var i = 0; i < spots.Length; i++ )
-		{
-			var at = root.PointToWorld( spots[i] );
-			var floor = Scene.Trace.Ray( at + Vector3.Up * 64, at + Vector3.Down * 128 )
-				.IgnoreGameObjectHierarchy( vehicle.GameObject ).IgnoreGameObjectHierarchy( rider.GameObject )
-				.WithoutTags( "trigger", "player" ).Run();
-			var feet = floor.Hit && !floor.StartedSolid ? floor.HitPosition + Vector3.Up * 2 : at;
-			var room = Scene.Trace.Box( PlayerBox, feet + Vector3.Up, feet )
-				.IgnoreGameObjectHierarchy( rider.GameObject ).WithoutTags( "trigger" ).Run();
-			if ( !room.Hit && !room.StartedSolid ) AddExit( i, feet );
-		}
-
-		if ( _clear.Count == 0 )
-		{
-			var top = float.NegativeInfinity;
-			foreach ( var corner in bounds.Corners ) top = MathF.Max( top, root.PointToWorld( corner ).z );
-			AddExit( 4, WorldPosition.WithZ( top + 2 ) );
-		}
-		if ( ExitPoints is null || !ExitPoints.SequenceEqual( _clear ) ) ExitPoints = _clear.ToArray();
-	}
-
-	void AddExit( int index, Vector3 feet )
-	{
-		if ( !_exits[index].IsValid() )
-		{
-			_exits[index] = new GameObject( GameObject, true, $"exit {index}" );
-			_exits[index].Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved;
-		}
-		_exits[index].WorldPosition = feet;
-		_clear.Add( _exits[index] );
+		if ( !vehicle.IsValid() || !Vehicle.IsValid() ) return;
+		var halo = HavokRiderPose.SeatExit( Vehicle.GameIdent, Tag?.Label, rider, (SeatPosition ?? GameObject).WorldTransform );
+		(_exits ??= new SeatExits( this )).Place( rider, vehicle.GameObject, vehicle.WorldTransform, vehicle.HullBounds, halo );
 	}
 }
