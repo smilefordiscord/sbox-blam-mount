@@ -6,6 +6,7 @@ using HaloWeapons;
 using Sandbox.Mounting.Blam.Halo3;
 using HudAnchor = Blam.Halo3.Tags.HudAnchor;
 using AutoAim = Halo2.Combat.AutoAim;
+using WeaponTag = Halo2.Data.WeaponTag;
 
 namespace Halo3.UI;
 
@@ -62,14 +63,33 @@ public sealed class Halo3WeaponHud : Component
 	static readonly Color Highlight = new( 0.55f, 0.88f, 1, 0.95f );
 	static readonly Color Warning = new( 1, 0.23f, 0.16f );
 
+	// The values a HUD's widgets read, from a held weapon or a vehicle gun.
+	readonly record struct HudWeapon( Halo3Weapon Held, int Zoom, int Loaded, float Age, float Heat, bool Overheated, float Charge, Angles Eye )
+	{
+		public static HudWeapon Of( Halo3Weapon weapon ) =>
+			new( weapon, weapon.ZoomLevel, weapon.Loaded, weapon.Age, weapon.Heat, weapon.Overheated, weapon.ChargeLevel, weapon.EyeAngles );
+
+		public static HudWeapon Of( HavokVehicle gun, PlayerController rider )
+		{
+			var slot = gun?.GunSlot ?? default;
+			return new( null, -1, slot.Loaded, slot.Age, slot.Heat, slot.Overheated, 0, rider.EyeAngles );
+		}
+
+		public int SelectedGrenade => Held?.SelectedGrenade ?? -1;
+		public int GrenadeCount( int type ) => Held?.GrenadeCount( type ) ?? 0;
+	}
+
 	protected override void OnPreRender()
 	{
 		var player = PlayerController.FindLocalPlayer();
 		var weapon = player?.GetComponent<BaseInventoryComponent>()?.ActiveItem as Halo3Weapon;
 		var combat = Halo3Mount.Current?.Combat;
 		var camera = Scene.Camera;
-		if ( combat is null || weapon?.Tag is null || player.Health <= 0 || !camera.IsValid() ||
-			camera.RenderExcludeTags.Has( "ui" ) || (!weapon.IsSupportWeapon && HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene )) )
+		// A passenger's weapon keeps its HUD in the seat's third person camera; a driver's or gunner's is put away.
+		var seated = HavokRiderHud.For( player );
+		if ( weapon?.Tag is null || (seated is null ? !weapon.IsSupportWeapon && HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) : !seated.AllowsWeapons) ) weapon = null;
+		var rider = seated is { IsHalo3: true } ? seated : null;
+		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) )
 		{
 			_renderer?.Clear();
 			return;
@@ -88,25 +108,35 @@ public sealed class Halo3WeaponHud : Component
 			_scale = _screen.y / ReferenceHeight;
 			_reticleScale = _scale * ReticleFactor();
 			_reticle = false;
-			_target = HudTarget.Normal;
-			var width = combat.Spartan?.AutoaimWidth ?? 0;
-			if ( AutoAim.GetParameters( weapon.Tag, weapon.ZoomLevel, out var parameters ) &&
-				AutoAim.Search( Halo2Unit.For( player.GameObject ), parameters, weapon.EyePosition, weapon.EyeAngles.Forward, out var target, width ) &&
-				target.AutoaimLevel >= 1 )
+
+			if ( rider is not null )
 			{
-				_target = target.Point.Distance( target.Unit.Head ) <= HaloUnits.ToInches( width ) + 0.01f ? HudTarget.Headshot : HudTarget.Enemy;
-				if ( weapon.ChargeLevel >= 1 && weapon.Tag.WeaponType == "plasma pistol" ) _target = HudTarget.PlasmaTrack;
+				// The vehicle weapons' HUDs, then the seat's unit HUD with the gun's state; the reticles go red on a target in the gun's autoaim along the view.
+				_target = HudTarget.Normal;
+				HavokVehicle firing = null;
+				foreach ( var gun in rider.Guns )
+				{
+					firing = gun;
+					_target = Target( combat, player, gun.GunTag, -1, camera.WorldPosition, camera.WorldRotation.Forward, false );
+					Draw( HudWeapon.Of( gun, player ), _data.Get( gun.GunTag.HudInterface ), false, false );
+				}
+				Draw( HudWeapon.Of( firing, player ), _data.Get( rider.SeatHud ), false, false );
 			}
 
-			var binoculars = weapon.ZoomLevel >= 0 && weapon.Tag.MagnificationLevels == 0;
-			if ( !binoculars )
+			if ( weapon is not null )
 			{
-				Draw( weapon, _data.Get( weapon.Tag.HudInterface ), false, false );
-				if ( !_reticle && weapon.DualWielding && weapon.LeftWeapon is { Tag: not null } left )
-					Draw( left, _data.Get( left.Tag.HudInterface ), true, false );
+				var held = HudWeapon.Of( weapon );
+				_target = Target( combat, player, weapon.Tag, weapon.ZoomLevel, weapon.EyePosition, weapon.EyeAngles.Forward, weapon.ChargeLevel >= 1 && weapon.Tag.WeaponType == "plasma pistol" );
+				var binoculars = weapon.ZoomLevel >= 0 && weapon.Tag.MagnificationLevels == 0;
+				if ( !binoculars )
+				{
+					Draw( held, _data.Get( weapon.Tag.HudInterface ), false, false );
+					if ( !_reticle && weapon.DualWielding && weapon.LeftWeapon is { Tag: not null } left )
+						Draw( HudWeapon.Of( left ), _data.Get( left.Tag.HudInterface ), true, false );
+				}
+				if ( binoculars || (weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable) )
+					Draw( held, _data.Get( "ui/chud/spartan.chdt" ), false, true );
 			}
-			if ( binoculars || (weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable) )
-				Draw( weapon, _data.Get( "ui/chud/spartan.chdt" ), false, true );
 
 			_inactive.Clear();
 			foreach ( var widget in _activeSince.Keys )
@@ -124,19 +154,29 @@ public sealed class Halo3WeaponHud : Component
 		}
 	}
 
-	void Draw( Halo3Weapon weapon, WeaponHud hud, bool left, bool unit )
+	// An enemy in full autoaim turns the reticle red, a headshot target in the autoaim width too, and the charged plasma pistol's tracking.
+	static HudTarget Target( Halo3CombatData combat, PlayerController player, WeaponTag tag, int zoom, Vector3 eye, Vector3 forward, bool plasmaTrack )
+	{
+		var width = combat.Spartan?.AutoaimWidth ?? 0;
+		if ( tag is null || !AutoAim.GetParameters( tag, zoom, out var parameters ) ||
+			!AutoAim.Search( Halo2Unit.For( player.GameObject ), parameters, eye, forward, out var target, width ) || target.AutoaimLevel < 1 ) return HudTarget.Normal;
+		if ( plasmaTrack ) return HudTarget.PlasmaTrack;
+		return target.Point.Distance( target.Unit.Head ) <= HaloUnits.ToInches( width ) + 0.01f ? HudTarget.Headshot : HudTarget.Enemy;
+	}
+
+	void Draw( HudWeapon weapon, WeaponHud hud, bool left, bool unit )
 	{
 		if ( hud is null ) return;
 		foreach ( var w in hud.Widgets )
 		{
-			if ( !w.Visible( weapon.ZoomLevel, left, _target ) ) continue;
+			if ( !w.Visible( weapon.Zoom, left, _target ) ) continue;
 			var grenade = w.Grenade;
 			// Sandbox owns the ammo display for both hands. Keep the scope's own
 			// markings and meters, which are anchored to the crosshair.
-			if ( unit && (weapon.ZoomLevel < 0 ? grenade < 0 : w.Anchor != HudAnchor.Center) ) continue;
+			if ( unit && (weapon.Zoom < 0 ? grenade < 0 : w.Anchor != HudAnchor.Center) ) continue;
 			if ( !unit && w.Anchor != HudAnchor.Crosshair ) continue;
 			if ( w.Input == HudInput.GrenadeSelected && grenade != weapon.SelectedGrenade ) continue;
-			if ( w.Input == HudInput.Charge && weapon.ChargeLevel <= 0 ) continue;
+			if ( w.Input == HudInput.Charge && weapon.Charge <= 0 ) continue;
 
 			var anchor = grenade >= 0 ? new Vector2( 64 + grenade * 68, 42 ) * _scale : _screen * 0.5f;
 			var count = grenade >= 0 ? weapon.GrenadeCount( grenade ) : 0;
@@ -250,11 +290,11 @@ public sealed class Halo3WeaponHud : Component
 				var inputKind = anim.InputSlot == 2 ? w.Input2 : w.Input;
 				var inputVal = inputKind switch
 				{
-					HudInput.Charge => Math.Clamp( weapon.ChargeLevel, 0f, 1f ),
-					HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.ChargeLevel ), 0f, 1f ),
+					HudInput.Charge => Math.Clamp( weapon.Charge, 0f, 1f ),
+					HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ),
 					HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
-					HudInput.Pitch => Math.Clamp( 0.5f - weapon.EyeAngles.pitch / 180f, 0f, 1f ),
-					HudInput.Yaw => ((weapon.EyeAngles.yaw % 360f) + 360f) % 360f / 360f,
+					HudInput.Pitch => Math.Clamp( 0.5f - weapon.Eye.pitch / 180f, 0f, 1f ),
+					HudInput.Yaw => ((weapon.Eye.yaw % 360f) + 360f) % 360f / 360f,
 					_ => 1f,
 				};
 				var timeMs = anim.SampleTimeMs( inputVal, activeMs );
@@ -427,11 +467,11 @@ public sealed class Halo3WeaponHud : Component
 		_data.ResolveColor( output, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
 
 	// The 0 to 1 value of a widget input.
-	static float InputValue( HudInput input, Halo3Weapon weapon ) => (int)input switch
+	static float InputValue( HudInput input, HudWeapon weapon ) => (int)input switch
 	{
 		1 => 1f,
-		(int)HudInput.Charge => Math.Clamp( weapon.ChargeLevel, 0f, 1f ),
-		(int)HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.ChargeLevel ), 0f, 1f ),
+		(int)HudInput.Charge => Math.Clamp( weapon.Charge, 0f, 1f ),
+		(int)HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ),
 		(int)HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
 		_ => 0f,
 	};

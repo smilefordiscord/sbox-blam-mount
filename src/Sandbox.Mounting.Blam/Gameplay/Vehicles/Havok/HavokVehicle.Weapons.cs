@@ -11,7 +11,7 @@ using Sandbox.Mounting.Blam.Halo3;
 
 namespace HaloWeapons;
 
-// Vehicle weapons, horns, projectile firing, replication, and gunner/driver HUD for Halo 2 and Halo 3 Havok vehicles.
+// Vehicle weapons, horns, projectile firing and replication for Halo 2 and Halo 3 Havok vehicles; riders' crosshairs are Halo's own HUD (HavokRiderHud).
 public sealed partial class HavokVehicle
 {
 	static ushort _testHavokGun;
@@ -47,17 +47,12 @@ public sealed partial class HavokVehicle
 	WeaponTag _secondaryTag;
 	bool _secondaryFromSecondTrigger;
 	bool _weaponReady;
-	bool _hasProjectileWeapon;
-	bool _generatesHeat;
 	int _halo2DataGen = -1;
 
 	PlayerController _gunner;
 	Vector3 _gunLook;
 	ushort _primaryButtons;
 	ushort _secondaryButtons;
-	float _primaryError;
-	float _secondaryRecoveryFraction;
-	float _primaryRecoveryFraction;
 
 	bool HasSecondaryWeapon => _secondaryTag is not null && !string.IsNullOrEmpty( _secondarySimKey );
 
@@ -71,8 +66,6 @@ public sealed partial class HavokVehicle
 		_primarySimKey = null;
 		_secondarySimKey = null;
 		_secondaryFromSecondTrigger = false;
-		_hasProjectileWeapon = false;
-		_generatesHeat = false;
 		_primaryState = CombatState.Empty;
 		_secondaryState = CombatState.Empty;
 		_primaryEvents ??= new VehicleWeaponEvents( this, 0 );
@@ -149,9 +142,6 @@ public sealed partial class HavokVehicle
 		_primaryState = CreateWeaponState( _primarySimKey, _primaryTag );
 		_secondaryState = HasSecondaryWeapon ? CreateWeaponState( _secondarySimKey, _secondaryTag ) : CombatState.Empty;
 
-		_hasProjectileWeapon = HasAnyProjectile( _primaryTag ) || (_secondaryTag is not null && HasAnyProjectile( _secondaryTag ));
-		_generatesHeat = WeaponGeneratesHeat( _primaryTag );
-
 		if ( !Application.IsDedicatedServer )
 		{
 			if ( IsHalo3 )
@@ -221,25 +211,6 @@ public sealed partial class HavokVehicle
 		NewTriggers = [source.Trigger( triggerIndex )],
 	};
 
-	static bool HasAnyProjectile( WeaponTag tag )
-	{
-		if ( tag?.Barrels is not { Count: > 0 } barrels ) return false;
-		for ( var i = 0; i < barrels.Count; i++ )
-			if ( !string.IsNullOrEmpty( barrels[i]?.Projectile ) ) return true;
-		return false;
-	}
-
-	static bool WeaponGeneratesHeat( WeaponTag tag )
-	{
-		if ( tag is null ) return false;
-		if ( tag.OverheatedThreshold > 0f )
-		{
-			foreach ( var b in tag.Barrels )
-				if ( b.HeatGeneratedPerRound > 0f ) return true;
-		}
-		return false;
-	}
-
 	partial void ReadGunControls( PlayerController gunner, Connection input, bool isDriver )
 	{
 		_primaryButtons = 0;
@@ -294,34 +265,11 @@ public sealed partial class HavokVehicle
 		var primaryBarrelIndex = _primaryTag.Trigger( 0 )?.PrimaryBarrel ?? 0;
 		var primaryBarrelState = CombatState.Barrel( ref _primaryState.Slot0, Math.Clamp( primaryBarrelIndex, 0, 1 ) );
 		var primaryBarrelTag = _primaryTag.Barrel( primaryBarrelIndex );
-		_primaryError = primaryBarrelState.Error;
 
 		var primaryMagBusy = _primaryState.Slot0.Magazine != MagazineState.Idle;
 		var primaryRecoveryTime = primaryBarrelTag?.FireRecoveryTime ?? 0f;
 		var primaryRecovering = primaryBarrelState.Phase is BarrelPhase.Recovering or BarrelPhase.SoftRecovering && primaryRecoveryTime >= 0.4f;
 		GunReloading = primaryMagBusy || primaryRecovering;
-
-		if ( primaryRecovering && primaryRecoveryTime > 0f )
-			_primaryRecoveryFraction = Math.Clamp( primaryBarrelState.Timer / (primaryRecoveryTime * HaloShared.WorldUnits.TicksPerSecond), 0f, 1f );
-		else if ( primaryMagBusy && _primaryState.Slot0.MagazineKeyTicks > 0 )
-			_primaryRecoveryFraction = Math.Clamp( _primaryState.Slot0.MagazineTimer / (float)_primaryState.Slot0.MagazineKeyTicks, 0f, 1f );
-		else
-			_primaryRecoveryFraction = 0f;
-
-		if ( HasSecondaryWeapon )
-		{
-			var secTrigger = _secondaryFromSecondTrigger ? _primaryTag.Trigger( 1 ) : _secondaryTag.Trigger( 0 );
-			var secBarrelIdx = Math.Clamp( secTrigger?.PrimaryBarrel ?? 0, 0, 1 );
-			var secBarrelState = CombatState.Barrel( ref _secondaryState.Slot0, secBarrelIdx );
-			var secRecovery = _secondaryTag.Barrel( secBarrelIdx )?.FireRecoveryTime ?? 0f;
-			_secondaryRecoveryFraction = secBarrelState.Phase is BarrelPhase.Recovering or BarrelPhase.SoftRecovering && secRecovery > 0.1f
-				? Math.Clamp( secBarrelState.Timer / (secRecovery * HaloShared.WorldUnits.TicksPerSecond), 0f, 1f )
-				: 0f;
-		}
-		else
-		{
-			_secondaryRecoveryFraction = 0f;
-		}
 	}
 
 	static void KeepInfiniteReserve( ref CombatState state, WeaponTag tag )
@@ -702,160 +650,26 @@ public sealed partial class HavokVehicle
 
 	static int SetTracerBit( int seed, bool tracer ) => (seed & ~1) | (tracer ? 1 : 0);
 
-	// Draws vehicle crosshair, target lock color, heat/overheat arc, reload/chamber arc, and boost bar.
+	// Halo's own HUD draws a rider's crosshairs (see HavokRiderHud); make sure the game's HUD is in the scene.
 	partial void DrawWeaponHud()
 	{
-		var local = PlayerController.FindLocalPlayer()?.Controller;
-		if ( !local.IsValid() ) return;
-
-		var camera = Scene.Camera;
-		if ( !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) ) return;
-
-		EnsureWeaponData();
-		var isGunner = ActiveGunner == local;
-		var isDriver = Driver == local;
-		var drawCrosshair = isGunner && _hasProjectileWeapon;
-		var drawBoost = isDriver && Definition?.HasBoost == true;
-		if ( !drawCrosshair && !drawBoost ) return;
-
-		var scale = Math.Clamp( Screen.Height / 1080f, 0.65f, 2f );
-		var center = new Vector2( Screen.Width, Screen.Height ) * 0.5f;
-
-		using var hud = camera.BeginHud();
-		hud.BlendMode = BlendMode.Lighten;
-
-		if ( drawCrosshair )
-		{
-			var overTarget = IsAimOverTarget( local, camera );
-			var reticleColor = overTarget
-				? new Color( 1f, 0.24f, 0.2f, 0.96f )
-				: new Color( 0.45f, 0.82f, 1f, 0.92f );
-
-			var radius = (18f + Math.Clamp( _primaryError, 0f, 1f ) * 14f) * scale;
-			var tickIn = radius + 2f * scale;
-			var tickOut = radius + 9f * scale;
-
-			// Outer ring and four cardinal brackets.
-			hud.Fill = default;
-			hud.Stroke = Stroke.Solid( reticleColor, 2f * scale );
-			hud.Circle( center, radius );
-			hud.Line( center + new Vector2( -tickOut, 0f ), center + new Vector2( -tickIn, 0f ) );
-			hud.Line( center + new Vector2( tickIn, 0f ), center + new Vector2( tickOut, 0f ) );
-			hud.Line( center + new Vector2( 0f, -tickOut ), center + new Vector2( 0f, -tickIn ) );
-			hud.Line( center + new Vector2( 0f, tickIn ), center + new Vector2( 0f, tickOut ) );
-
-			// Secondary weapon indicator ticks (Banshee bomb, Hornet missiles, Scorpion coax).
-			if ( HasSecondaryWeapon )
-			{
-				var secReady = _secondaryRecoveryFraction <= 0.01f;
-				var secColor = secReady ? reticleColor.WithAlpha( 0.85f ) : new Color( 0.6f, 0.7f, 0.8f, 0.3f );
-				hud.Stroke = Stroke.Solid( secColor, 1.5f * scale );
-				var dIn = (radius - 5f * scale) * 0.7071f;
-				var dOut = (radius - 1f * scale) * 0.7071f;
-				hud.Line( center + new Vector2( -dOut, -dOut ), center + new Vector2( -dIn, -dIn ) );
-				hud.Line( center + new Vector2( dOut, -dOut ), center + new Vector2( dIn, -dIn ) );
-				hud.Line( center + new Vector2( -dOut, dOut ), center + new Vector2( -dIn, dIn ) );
-				hud.Line( center + new Vector2( dOut, dOut ), center + new Vector2( dIn, dIn ) );
-			}
-
-			// Center dot.
-			hud.Stroke = default;
-			hud.Fill = Fill.Solid( reticleColor );
-			hud.Circle( center, 2f * scale );
-
-			// Heat / overheat arc on the right side of the reticle.
-			if ( _generatesHeat || GunHeat > 0.001f || GunOverheated )
-			{
-				var heat = Math.Clamp( GunHeat, 0f, 1f );
-				var arcRadius = 33f * scale;
-				hud.Fill = default;
-				hud.Stroke = Stroke.Solid( new Color( 0.3f, 0.55f, 0.75f, 0.28f ), 3.5f * scale );
-				hud.Arc( center, arcRadius, -55f, 110f );
-
-				if ( heat > 0.005f || GunOverheated )
-				{
-					var pulse = GunOverheated ? 0.55f + 0.45f * MathF.Sin( Time.Now * 18f ) : 1f;
-					var heatColor = GunOverheated
-						? new Color( 1f, 0.18f, 0.14f, pulse )
-						: Color.Lerp( new Color( 0.35f, 0.85f, 1f, 0.92f ), new Color( 1f, 0.32f, 0.15f, 0.96f ), heat * heat );
-					hud.Stroke = Stroke.Solid( heatColor, 3.5f * scale );
-					hud.Arc( center, arcRadius, 55f, -110f * Math.Clamp( GunOverheated ? MathF.Max( heat, 0.15f ) : heat, 0f, 1f ) );
-				}
-			}
-
-			// Reload / cannon chambering arc on the left side of the reticle.
-			if ( GunReloading )
-			{
-				var arcRadius = 33f * scale;
-				var progress = _primaryRecoveryFraction > 0f ? 1f - _primaryRecoveryFraction : (0.5f + 0.5f * MathF.Sin( Time.Now * 8f ));
-				hud.Fill = default;
-				hud.Stroke = Stroke.Solid( new Color( 0.3f, 0.55f, 0.75f, 0.25f ), 3.5f * scale );
-				hud.Arc( center, arcRadius, 125f, 110f );
-				hud.Stroke = Stroke.Solid( new Color( 1f, 0.78f, 0.25f, 0.9f ), 3.5f * scale );
-				hud.Arc( center, arcRadius, 125f, 110f * Math.Clamp( progress, 0.05f, 1f ) );
-			}
-		}
-
-		// Boost meter bar below the reticle for boost-capable vehicles.
-		if ( drawBoost )
-		{
-			var barWidth = 112f * scale;
-			var barHeight = 6f * scale;
-			var barY = center.y + 58f * scale;
-			var bgRect = new Rect( center.x - barWidth * 0.5f, barY, barWidth, barHeight );
-			var fillFraction = Math.Clamp( BoostFraction, 0f, 1f );
-
-			hud.BlendMode = BlendMode.Normal;
-			hud.Fill = Fill.Solid( new Color( 0.04f, 0.12f, 0.2f, 0.65f ) );
-			hud.Stroke = Stroke.Solid( new Color( 0.45f, 0.82f, 1f, 0.55f ), 1.2f * scale );
-			hud.Rect( bgRect, 2f * scale );
-
-			if ( fillFraction > 0.01f )
-			{
-				var pad = 1.2f * scale;
-				var innerW = MathF.Max( 0f, (barWidth - pad * 2f) * fillFraction );
-				var fillRect = new Rect( bgRect.Left + pad, bgRect.Top + pad, innerW, MathF.Max( 1f, barHeight - pad * 2f ) );
-				var boostColor = Color.Lerp( new Color( 0.25f, 0.78f, 1f, 0.95f ), new Color( 0.85f, 0.96f, 1f, 1f ), fillFraction );
-				hud.Stroke = default;
-				hud.Fill = Fill.Solid( boostColor );
-				hud.Rect( fillRect, 1.5f * scale );
-			}
-		}
+		if ( Application.IsDedicatedServer || SeatOf( PlayerController.FindLocalPlayer() ) is null ) return;
+		if ( IsHalo3 ) global::Halo3.UI.Halo3WeaponHud.Ensure( Scene );
+		else global::Halo2.UI.Halo2WeaponHud.Ensure( Scene );
 	}
 
-	bool IsAimOverTarget( PlayerController local, CameraComponent camera )
+	// The primary weapon as a HUD reads it, with the heat every peer syncs.
+	public WeaponTag GunTag
 	{
-		var origin = camera.WorldPosition;
-		var forward = camera.WorldRotation.Forward;
-		var shooter = Halo2Unit.For( local.GameObject );
-
-		if ( _primaryTag is { AutoaimAngle: > 0f, AutoaimRange: > 0f } )
+		get
 		{
-			if ( Halo2.Combat.AutoAim.AutoaimLevel( shooter, _primaryTag, -1, origin, forward ) >= 1f )
-				return true;
+			EnsureWeaponData();
+			return _primaryTag;
 		}
-
-		var range = _primaryTag is { AutoaimRange: > 0f }
-			? HaloShared.WorldUnits.ToInches( _primaryTag.AutoaimRange )
-			: HaloShared.WorldUnits.ToInches( 60f );
-		var tr = Scene.Trace.Ray( origin, origin + forward * range )
-			.IgnoreGameObjectHierarchy( RootVehicleObject )
-			.IgnoreGameObjectHierarchy( local.GameObject )
-			.WithoutTags( "trigger", "projectile", "debris", "ragdoll", "viewmodel" )
-			.Run();
-
-		if ( !tr.Hit || !tr.GameObject.IsValid() ) return false;
-		if ( Halo2Unit.For( tr.GameObject ) is { IsAlive: true } ) return true;
-		if ( tr.GameObject.GetComponentInParent<HavokVehicle>() is { } otherHavok && otherHavok != this && otherHavok != ParentVehicle )
-			return true;
-		if ( tr.GameObject.GetComponentInParent<HaloVehicle>() is not null )
-			return true;
-
-		for ( var cur = tr.GameObject; cur.IsValid() && cur is not Sandbox.Scene; cur = cur.Parent )
-			if ( cur.Tags.Has( "player" ) || cur.Tags.Has( "npc" ) ) return true;
-
-		return false;
 	}
+
+	public string GunPath => _primaryPath;
+	public WeaponSlotState GunSlot => _primaryState.Slot0 with { Heat = GunHeat, Overheated = GunOverheated };
 
 	partial void CleanupWeapon()
 	{
@@ -864,9 +678,6 @@ public sealed partial class HavokVehicle
 		_secondaryButtons = 0;
 		_primaryState = CombatState.Empty;
 		_secondaryState = CombatState.Empty;
-		_primaryError = 0f;
-		_primaryRecoveryFraction = 0f;
-		_secondaryRecoveryFraction = 0f;
 	}
 
 	// Routes Halo 2 / Halo 3 CombatSim weapon tags, splitting 2-trigger vehicle weapons cleanly.

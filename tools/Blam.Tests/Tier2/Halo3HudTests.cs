@@ -77,6 +77,65 @@ public sealed class Halo3HudTests
 		Skip.If( tested == 0, $"no multiplayer maps match {Tier2Settings.MapsVariable}" );
 	}
 
+	// A vehicle rider sees the seat's unit HUD and the HUD of the gun they fire: each is a reticle at the crosshair.
+	[SkippableFact]
+	public void VehicleSeatAndGunHudsAreReticles()
+	{
+		Tier2Settings.SkipUnlessEnabled();
+		Skip.If( Mcc.Game( "halo3" ) is null, "Halo 3 isn't installed" );
+		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		var huds = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var path in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ), "*.map" ).Where( Tier2Settings.Includes ) )
+		{
+			using var map = CacheFile.Open( path );
+			if ( !map.HasTags || map.Type != CacheType.Multiplayer ) continue;
+			var data = new WeaponHudData();
+			data.Collect( map );
+			foreach ( var tag in map.TagsOf( "vehi" ) )
+			{
+				if ( tag.Address == 0 || !seen.Add( tag.Path ) ) continue;
+				var name = Path.GetFileName( tag.Path );
+				var def = VehicleReader.Read( tag );
+				foreach ( var seat in def.Seats.Where( s => !string.IsNullOrEmpty( s.HudTagPath ) ) )
+				{
+					AssertReticle( data, seat.HudTagPath, $"{tag.Path} seat {seat.Label}" );
+					huds.TryAdd( $"{name}:{seat.Label}", seat.HudTagPath );
+				}
+				foreach ( var weapon in tag.Data.Block( 0x24C, 0x10 ).Select( w => w.Reference( 0 ) ).Where( w => w is { Address: not 0 } ) )
+				{
+					if ( weapon.Data.Reference( 0x408 ) is not { Address: not 0 } chud ) continue;
+					var chdt = chud.Path.Replace( '\\', '/' ) + ".chdt";
+					AssertReticle( data, chdt, weapon.Path );
+					huds.TryAdd( $"{name}:{Path.GetFileName( weapon.Path )}", chdt );
+				}
+			}
+			if ( data.Get( "ui/chud/v_driver.chdt" ) is { } driverHud )
+			{
+				var driver = Assert.Single( driverHud.Widgets );
+				Assert.Equal( (HudShader.Crosshair, HudAnchor.Crosshair, 0f, 0f), (driver.Shader, driver.Anchor, driver.X, driver.Y) );
+				// The palette's crosshair colours: normal, and red over an enemy.
+				Assert.Equal( (18, 19), (driver.ColorInputA, driver.ColorInputB) );
+			}
+		}
+		Skip.If( huds.Count == 0, $"no multiplayer maps match {Tier2Settings.MapsVariable}" );
+		if ( !huds.ContainsKey( "warthog:warthog_d" ) ) return;
+		Assert.Equal( "ui/chud/v_driver.chdt", huds["warthog:warthog_d"] );
+		Assert.False( huds.ContainsKey( "warthog:warthog_p" ) );
+		Assert.Equal( "ui/chud/v_chaingun.chdt", huds["chaingun:chaingun_turret"] );
+		Assert.DoesNotContain( huds.Keys, k => k.StartsWith( "chaingun:warthog_g" ) );
+		Assert.Equal( "ui/chud/v_mongoose.chdt", huds["mongoose:mongoose_d"] );
+		Assert.Equal( "ui/chud/v_ghost.chdt", huds["ghost:ghost_gun"] );
+		Assert.Equal( "ui/chud/v_scorpion.chdt", huds["cannon:cannon_turret"] );
+		Assert.Equal( "ui/chud/v_scorpionturret.chdt", huds["anti_infantry:scorpion_g"] );
+	}
+
+	static void AssertReticle( WeaponHudData data, string path, string owner )
+	{
+		var hud = data.Get( path );
+		Assert.True( hud is not null, $"{owner}: {path} isn't in the map" );
+		Assert.True( hud.Widgets.Any( w => w.Shader == HudShader.Crosshair && w.Anchor == HudAnchor.Crosshair && w.Visible( -1, false ) ), $"{owner}: {path} has no reticle" );
+	}
+
 	[SkippableFact]
 	public void HighResScopesLoadFromHalo2WhenInstalled()
 	{

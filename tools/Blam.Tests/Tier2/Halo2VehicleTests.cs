@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using Blam.Halo2;
 using Blam.Halo2.TagData;
 using Blam.Halo2.Tags;
@@ -282,5 +283,49 @@ public sealed class Halo2VehicleTests
 		Assert.Equal( 1f, turret.GunnerPowerupTime );
 		Assert.Equal( "camera", turret.CameraMarkerName );
 		Assert.Equal( 2f, VehicleReader.Read( tags["gravity_throne_mp"] ).Plane.VelocityScale );
+	}
+
+	// A vehicle rider sees the seat's unit HUD and the HUD of the gun they fire: each is a reticle at the screen centre.
+	[SkippableFact]
+	public void VehicleSeatAndGunHudsAreReticles()
+	{
+		using var map = OpenShared();
+		using var doc = JsonDocument.Parse( TagExport.Hud( map, [], [] ) );
+		var huds = doc.RootElement.GetProperty( "Huds" );
+		var weaponHuds = doc.RootElement.GetProperty( "WeaponHudFor" );
+		var found = new Dictionary<string, string>();
+		foreach ( var (name, tag) in Vehicles( map ) )
+		{
+			var def = VehicleReader.Read( tag );
+			foreach ( var seat in def.Seats.Where( s => !string.IsNullOrEmpty( s.HudTagPath ) ) )
+			{
+				AssertReticle( huds, seat.HudTagPath, $"{name} seat {seat.Label}" );
+				found.TryAdd( $"{name}:{seat.Label}", seat.HudTagPath );
+			}
+			foreach ( var weapon in def.WeaponPaths )
+			{
+				if ( !weaponHuds.TryGetProperty( weapon, out var nhdt ) || string.IsNullOrEmpty( nhdt.GetString() ) ) continue;
+				AssertReticle( huds, nhdt.GetString(), weapon );
+				found.TryAdd( $"{name}:{Name( weapon )}", nhdt.GetString() );
+			}
+		}
+
+		Assert.Equal( "ui/hud/warthog.nhdt", found["warthog:warthog_d"] );
+		Assert.Equal( "ui/hud/chaingun_test.nhdt", found["chaingun:chaingun_turret"] );
+		Assert.Equal( "ui/hud/spectre.nhdt", found["plasma_turret:spectre_g"] );
+		Assert.Equal( "ui/hud/ghost.nhdt", found["ghost:ghost_gun"] );
+		Assert.Equal( "ui/hud/scorpion.nhdt", found["cannon:cannon_turret"] );
+		Assert.DoesNotContain( found.Keys, k => k.StartsWith( "mongoose:" ) );
+		// The Warthog driver's pointer never turns red: its flash input is zero.
+		var pointer = Assert.Single( huds.GetProperty( "ui/hud/warthog.nhdt" ).GetProperty( "BitmapWidgets" ).EnumerateArray() );
+		Assert.Equal( (14, "zero"), (pointer.GetProperty( "FullscreenSequenceIndex" ).GetInt32(), pointer.GetProperty( "Input1" ).GetString()) );
+	}
+
+	static void AssertReticle( JsonElement huds, string path, string owner )
+	{
+		Assert.True( huds.TryGetProperty( path, out var hud ), $"{owner}: {path} isn't exported" );
+		Assert.True( hud.GetProperty( "BitmapWidgets" ).EnumerateArray().Any( w => w.GetProperty( "Anchor" ).GetString() == "center"
+			&& w.GetProperty( "Bitmap" ).GetString() == "ui/hud/bitmaps/new_hud/crosshairs/hud_reticles.bitm"
+			&& w.GetProperty( "YesUnitFlags" ).EnumerateArray().Any( f => f.GetString() == "default" ) ), $"{owner}: {path} has no reticle" );
 	}
 }
