@@ -263,7 +263,8 @@ public static class VehicleReader
 		var track = Track( s );
 		return new( index, (HavokSeatFlags)s.Flags( "flags" ), s.Id( "seat animation" ), s.Id( "seat marker name" ),
 			s.Id( "entry markers name" ), camera.Length > 0 ? camera : unitCamera, track.Count > 0 ? track : unitTrack, s.Float( "pitch auto-level" ),
-			pitch.X, pitch.Y, yaw.X, yaw.Y, s.Float( "entry radius" ), s.Float( "turnover time" ), TagPath( Hud( s, "unit hud interface" ) ?? unitHud ) );
+			pitch.X, pitch.Y, yaw.X, yaw.Y, s.Float( "entry radius" ), s.Float( "entry marker cone angle" ),
+			s.Float( "entry marker facing angle" ), s.Float( "maximum relative velocity" ), s.Float( "turnover time" ), TagPath( Hud( s, "unit hud interface" ) ?? unitHud ) );
 	}
 
 	static IReadOnlyList<Vector3> Track( Fields owner )

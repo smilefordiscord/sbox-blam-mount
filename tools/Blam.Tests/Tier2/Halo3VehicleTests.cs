@@ -115,6 +115,11 @@ public sealed class Halo3VehicleTests
 			Assert.All( warthog.FrictionPoints, p => Assert.True( p.DamageRegionIndex >= 0 ) );
 			Assert.InRange( warthog.MinimumSlopeK, 0.60f, 0.68f );
 			Assert.InRange( warthog.MaximumSlopeK, 0.72f, 0.80f );
+			var passenger = warthog.Seats[1];
+			Assert.Equal( "passenger_enter", passenger.EntryMarkerName );
+			Assert.Equal( 1.308997f, passenger.EntryConeAngle, 5 );
+			Assert.Equal( 1.22173f, passenger.EntryFacingAngle, 5 );
+			Assert.Equal( 3.5f, passenger.MaximumRelativeVelocity );
 		}
 		if ( warthogGauss is not null )
 			Assert.Contains( warthogGauss.ChildTurrets, t => t.VehicleTagPath.Contains( "gauss", StringComparison.OrdinalIgnoreCase ) );

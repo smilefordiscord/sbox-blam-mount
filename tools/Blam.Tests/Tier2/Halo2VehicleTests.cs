@@ -200,6 +200,10 @@ public sealed class Halo2VehicleTests
 		var driver = hog.Seats[0];
 		Assert.True( driver.IsDriver && driver.ThirdPersonCamera );
 		Assert.Equal( "driver_enter", driver.EntryMarkerName );
+		Assert.Equal( 1.25f, driver.EntryRadius );
+		Assert.Equal( 1.22173f, driver.EntryConeAngle, 5 );
+		Assert.Equal( 1.22173f, driver.EntryFacingAngle, 5 );
+		Assert.Equal( 3f, driver.MaximumRelativeVelocity );
 		Assert.Equal( -MathF.PI / 4f, driver.CameraPitchMin, 6 );
 		Assert.Equal( MathF.PI / 4f, driver.CameraPitchMax, 6 );
 		Assert.Equal( "ui/hud/warthog.nhdt", driver.HudTagPath );

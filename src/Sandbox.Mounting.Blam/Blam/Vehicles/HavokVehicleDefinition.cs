@@ -381,6 +381,9 @@ public sealed record HavokSeatDefinition(
 	float YawMin,
 	float YawMax,
 	float EntryRadius,
+	float EntryConeAngle,
+	float EntryFacingAngle,
+	float MaximumRelativeVelocity,
 	float TurnoverTime,
 	string HudTagPath )
 {
