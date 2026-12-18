@@ -6,7 +6,7 @@ using HaloShared;
 
 namespace Halo2.UI;
 
-// Halo 2's own weapon HUD for the held Halo 2 weapon, from halo2sbox's HUD: the weapon HUD's widgets at the screen centre (crosshairs, red over an enemy, and scope masks) and the binoculars' mask.
+// Halo 2's own weapon HUD for the held Halo 2 weapon, from halo2sbox's HUD: the weapon HUD's widgets at the screen centre (crosshairs, red over an enemy, and scope masks) and the binoculars' mask; a vehicle rider's seat and gun HUDs (HavokRiderHud) likewise.
 // Ammo and health stay on Sandbox's own HUD, as with the Halo CE weapons.
 [Title( "Halo 2 Weapon HUD" ), Icon( "my_location" )]
 public sealed class Halo2WeaponHud : Component {
@@ -33,17 +33,23 @@ public sealed class Halo2WeaponHud : Component {
 	float _crosshairScale, _fovFactor;
 	string _lastError;
 
-	static Halo2Weapon LocalWeapon() {
-		var player = PlayerController.FindLocalPlayer();
-		if ( player is null || player.Health <= 0 ) return null;
-		return player.GetComponent<BaseInventoryComponent>()?.ActiveItem as Halo2Weapon;
+	// The values a HUD's widgets read, from the held weapon or a vehicle gun.
+	readonly record struct HudWeapon( WeaponTag Tag, WeaponSlotState Slot, int Zoom, float Charge ) {
+		public static HudWeapon Of( Halo2Weapon weapon ) => new( weapon.Tag, weapon.HandState( Hand.Right ), weapon.ZoomLevel, weapon.HandChargeLevel( Hand.Right ) );
+		public static HudWeapon Of( HavokVehicle gun ) => new( gun.GunTag, gun.GunSlot, -1, 0 );
+		public static HudWeapon Unarmed => new( null, default, -1, 0 );
 	}
 
 	protected override void OnPreRender() {
-		var weapon = LocalWeapon();
+		var player = PlayerController.FindLocalPlayer();
+		var weapon = player?.GetComponent<BaseInventoryComponent>()?.ActiveItem as Halo2Weapon;
 		var hud = Halo2HudData.Current;
 		var camera = Scene.Camera;
-		if ( hud is null || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) || weapon is null || weapon.Tag is null || HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) ) {
+		// A passenger's weapon keeps its HUD in the seat's third person camera; a driver's or gunner's is put away.
+		var seated = HavokRiderHud.For( player );
+		if ( weapon?.Tag is null || (seated is null ? HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) : !seated.AllowsWeapons) ) weapon = null;
+		var rider = seated is { IsHalo3: false } ? seated : null;
+		if ( hud is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) ) {
 			_renderer.Clear();
 			return;
 		}
@@ -53,11 +59,25 @@ public sealed class Halo2WeaponHud : Component {
 			_crosshairScale = _screen.y / ReferenceHeight;
 			_fovFactor = FovFactor();
 			_renderer.Begin( _screen );
-			BeginState( weapon );
 
-			// Halo 2 draws the weapon's HUD, then the unit's.
-			DrawHud( hud, hud.WeaponHud( weapon.WeaponTag ), weapon, false );
-			DrawHud( hud, hud.Hud( hud.MultiplayerUnitHud ), weapon, true );
+			if ( rider is not null ) {
+				// The vehicle weapons' HUDs, then the seat's unit HUD with the gun's state; the reticles flash red on a target in the gun's autoaim along the view.
+				if ( rider.Guns.Count == 0 ) BeginState( player, 0, HudWeapon.Unarmed, camera.WorldPosition, camera.WorldRotation.Forward );
+				foreach ( var gun in rider.Guns ) {
+					var state = HudWeapon.Of( gun );
+					BeginState( player, 0, state, camera.WorldPosition, camera.WorldRotation.Forward );
+					DrawHud( hud, hud.WeaponHud( gun.GunPath ), state, false );
+				}
+				DrawHud( hud, hud.Hud( rider.SeatHud ), null, false );
+			}
+
+			if ( weapon is not null ) {
+				// Halo 2 draws the weapon's HUD, then the unit's.
+				var held = HudWeapon.Of( weapon );
+				BeginState( player, weapon.SelectedGrenade, held, weapon.EyePosition, weapon.EyeAngles.Forward );
+				DrawHud( hud, hud.WeaponHud( weapon.WeaponTag ), held, false );
+				DrawHud( hud, hud.Hud( hud.MultiplayerUnitHud ), null, true );
+			}
 			if ( _renderer.HasDraws ) _drew = 0;
 			_renderer.Submit( camera );
 		}
@@ -86,35 +106,32 @@ public sealed class Halo2WeaponHud : Component {
 	// The widgets at the crosshair; those at the screen's edges are the ammo, grenade, shield and sensor readouts Sandbox's HUD covers.
 	static bool AtCrosshair( Halo2HudBitmapWidget widget ) => widget.Anchor is null or "center" or "crosshair" or "lock-on target";
 
-	void DrawHud( Halo2HudData hud, Halo2HudDefinition definition, Halo2Weapon weapon, bool unit ) {
+	// A unit HUD (weapon null) reads no weapon; of the biped's, only the binoculars' mask draws, while a seat's draws whole.
+	void DrawHud( Halo2HudData hud, Halo2HudDefinition definition, HudWeapon? weapon, bool biped ) {
 		if ( definition is null ) return;
 		foreach ( var widget in definition.BitmapWidgets ) {
 			if ( !AtCrosshair( widget ) || widget.SpecialHudType is not (null or "" or "unspecial") ) continue;
-			// Of the unit's, only the binoculars' mask.
-			if ( unit && !widget.YesUnitFlags.Contains( "binoculars enabled" ) ) continue;
-			if ( !Visible( widget, unit ? null : weapon ) ) continue;
-			DrawBitmapWidget( hud, widget, WidgetInputs( widget, unit ? null : weapon ) );
+			if ( biped && !widget.YesUnitFlags.Contains( "binoculars enabled" ) ) continue;
+			if ( !Visible( widget, weapon ) ) continue;
+			DrawBitmapWidget( hud, widget, WidgetInputs( widget, weapon ) );
 		}
 	}
 
 	// state
 
 	readonly HashSet<string> _unitFlags = new(), _extraFlags = new(), _gameFlags = new(), _weaponFlags = new();
-	Halo2Weapon _weapon;
 	float _autoaim;
 
-	void BeginState( Halo2Weapon weapon ) {
-		_weapon = weapon;
-		var owner = weapon.Owner;
+	void BeginState( PlayerController owner, int selectedGrenade, HudWeapon weapon, Vector3 eye, Vector3 forward ) {
 		var grenades = HaloGrenades.For( owner );
 		var frags = grenades?.Frags ?? 0;
 		var plasmas = grenades?.Plasmas ?? 0;
 
 		_unitFlags.Clear();
 		_unitFlags.Add( "default" );
-		_unitFlags.Add( frags + plasmas <= 0 ? "grenade type is none" : weapon.SelectedGrenade == 1 ? "grenade type is plasma" : "grenade type is frag" );
+		_unitFlags.Add( frags + plasmas <= 0 ? "grenade type is none" : selectedGrenade == 1 ? "grenade type is plasma" : "grenade type is frag" );
 		_unitFlags.Add( "unit is single wielding" );
-		var zoom = weapon.ZoomLevel;
+		var zoom = weapon.Zoom;
 		_unitFlags.Add( zoom switch { 0 => "unit is zoomed level 1", 1 => "unit is zoomed level 2", < 0 => "unit is unzoomed", _ => "unit is zoomed level 2" } );
 		if ( CombatSim.Binoculars( weapon.Tag, zoom ) ) _unitFlags.Add( "binoculars enabled" );
 		_unitFlags.Add( "motion sensor enabled" );
@@ -124,13 +141,13 @@ public sealed class Halo2WeaponHud : Component {
 		_extraFlags.Clear();
 		_autoaim = 0;
 		var me = owner is null ? null : Halo2Unit.For( owner.GameObject );
-		if ( me is not null && Halo2.Combat.AutoAim.GetParameters( weapon.Tag, zoom, out var parameters )
-			&& Halo2.Combat.AutoAim.Search( me, parameters, weapon.EyePosition, weapon.EyeAngles.Forward, out var target ) && target.AutoaimLevel > 0 ) {
+		if ( me is not null && weapon.Tag is not null && Halo2.Combat.AutoAim.GetParameters( weapon.Tag, zoom, out var parameters )
+			&& Halo2.Combat.AutoAim.Search( me, parameters, eye, forward, out var target ) && target.AutoaimLevel > 0 ) {
 			_autoaim = target.AutoaimLevel;
 			if ( _autoaim >= 1 ) {
 				var width = HaloUnits.ToInches( HaloDataStore.SpartanBiped?.AutoaimWidth ?? 0 );
 				if ( target.Point.Distance( target.Unit.Head ) <= width + 0.01f ) _extraFlags.Add( "autoaim headshot" );
-				if ( weapon.HandChargeLevel( Hand.Right ) >= 1 ) _extraFlags.Add( "autoaim plasma" );
+				if ( weapon.Charge >= 1 ) _extraFlags.Add( "autoaim plasma" );
 			}
 		}
 
@@ -142,12 +159,12 @@ public sealed class Halo2WeaponHud : Component {
 	}
 
 	// Shown when any of its yes flags is set and none of its no flags.
-	bool Visible( Halo2HudBitmapWidget widget, Halo2Weapon weapon ) {
+	bool Visible( Halo2HudBitmapWidget widget, HudWeapon? weapon ) {
 		_weaponFlags.Clear();
-		if ( weapon is not null ) {
+		if ( weapon is { } held ) {
 			_weaponFlags.Add( "primary weapon" );
-			var slot = weapon.HandState( Hand.Right );
-			if ( OutOfAmmo( weapon.Tag, slot ) ) _weaponFlags.Add( "out of ammo" );
+			var slot = held.Slot;
+			if ( OutOfAmmo( held.Tag, slot ) ) _weaponFlags.Add( "out of ammo" );
 			if ( widget.AgeCutoff > slot.Age ) _weaponFlags.Add( "age below cutoff" );
 		}
 
@@ -171,7 +188,7 @@ public sealed class Halo2WeaponHud : Component {
 		return false;
 	}
 
-	float[] WidgetInputs( Halo2HudBitmapWidget widget, Halo2Weapon weapon ) {
+	float[] WidgetInputs( Halo2HudBitmapWidget widget, HudWeapon? weapon ) {
 		var inputs = new float[4];
 		for ( var i = 0; i < 4; i++ ) inputs[i] = InputValue( widget.Input( i ), weapon );
 		return inputs;
@@ -179,8 +196,8 @@ public sealed class Halo2WeaponHud : Component {
 
 	static float GameSeconds => HaloTick.Count * HaloUnits.TickInterval;
 
-	float InputValue( string name, Halo2Weapon weapon ) {
-		var slot = weapon?.HandState( Hand.Right ) ?? default;
+	float InputValue( string name, HudWeapon? weapon ) {
+		var slot = weapon?.Slot ?? default;
 		var loadedMaximum = weapon?.Tag?.Magazine( 0 )?.RoundsLoadedMaximum ?? 0;
 		return name switch {
 			"one" => 1,
