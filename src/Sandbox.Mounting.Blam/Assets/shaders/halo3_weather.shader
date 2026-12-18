@@ -9,8 +9,6 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
 #define S_TRANSLUCENT 1
 #define BLEND_MODE_ALREADY_SET 1
 #include "sbox/shared.slangh"

@@ -37,8 +37,6 @@ Mode( Forward );
 Mode( Depth );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 

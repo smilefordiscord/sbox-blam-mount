@@ -44,8 +44,6 @@
 Mode( Forward );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
 // From the pass's D3D9 blend factors: premultiplied ONE / INVSRCALPHA (most glass), ONE / ONE (lights),

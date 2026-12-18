@@ -24,8 +24,6 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
 #define S_TRANSLUCENT 1

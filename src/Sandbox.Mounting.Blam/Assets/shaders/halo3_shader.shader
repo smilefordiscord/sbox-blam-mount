@@ -20,8 +20,6 @@ Mode( Forward );
 Mode( Depth, S_MODE_DEPTH );
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
-#include "sbox/common_features.slangh"
-
 // Decorators (and anything else seen from both sides): no back face culling.
 Feature( F_TWO_SIDED, 0..1, "Rendering" );
 

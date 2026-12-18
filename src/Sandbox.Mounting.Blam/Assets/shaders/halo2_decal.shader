@@ -22,8 +22,6 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 Feature( F_DECAL_MODE, 0..4( 0="Alpha Blend", 1="Double Multiply", 2="Multiply", 3="Max", 4="Add" ), "Blending" );
 

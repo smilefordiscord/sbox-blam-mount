@@ -32,8 +32,6 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
 Feature( F_WEATHER, 0..1, "Particles" );

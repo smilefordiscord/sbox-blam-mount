@@ -18,8 +18,6 @@
 
 Mode( Forward );
 
-#include "sbox/common_features.slangh"
-
 Feature( F_TRANSLUCENT, 0..1, "Rendering" );
 
 // Halo's framebuffer blend function: alpha blend, multiply, double multiply, add, subtract,
