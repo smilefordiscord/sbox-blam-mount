@@ -96,7 +96,7 @@ public sealed partial class HavokVehicleSimulation
 		// The unit throttle is the raw square stick in both games ((1, -1) on a diagonal).
 		input.Throttle = Vector2.Clamp( input.Throttle, -Vector2.One, Vector2.One );
 		input.Vertical = Math.Clamp( input.Vertical, -1f, 1f );
-		UpdateAim( controls.HasDriver ? controls.DesiredFacing : Vector3.Zero );
+		UpdateAim( controls.HasDriver ? controls.DesiredFacing : forward );
 
 		seatPower = Ramp( seatPower, input.HasDriver, Definition.DriverPowerupTime, Definition.DriverPowerdownTime );
 		gunnerPower = Ramp( gunnerPower, input.HasGunner, Definition.GunnerPowerupTime, Definition.GunnerPowerdownTime );
@@ -326,7 +326,7 @@ public sealed partial class HavokVehicleSimulation
 		flipTicks++;
 	}
 
-	// The unit's aim takes the driver's look on the same tick in both games; with no look it keeps the last one.
+	// The unit's aim takes the driver's look on the same tick in both games; with no driver both reset it to the hull's forward every tick, so the wheels steer back to centre.
 	void UpdateAim( Vector3 desired )
 	{
 		if ( desired.LengthSquared() < 1e-6f ) desired = aimInitialised ? aim : Horizontal( forward, Vector3.UnitX );

@@ -111,6 +111,20 @@ public sealed class HavokVehiclePhysicsTests
 	}
 
 	[Fact]
+	public void AnEmptyWarthogSteersBackToCentreAtItsTurnRate()
+	{
+		// Halo resets a unit nobody controls to face its own forward every tick, so the wheels a driver left turned come back straight.
+		var d = Warthog();
+		var run = Parked( d ).Hold( Idle with { DesiredFacing = Vector3.Normalize( new Vector3( 1f, 1f, 0f ) ) }, 30 );
+		Assert.Equal( d.Jeep.Turning.MaximumLeftTurn, run.Simulation.Current.SteeringAngle, 4 );
+		var ticks = (int)MathF.Ceiling( d.Jeep.Turning.MaximumLeftTurn / (d.Jeep.Turning.TurnRate * HavokVehicleRules.Halo3.TickLength) );
+		run.Hold( default, ticks - 1 );
+		Assert.True( run.Simulation.Current.SteeringAngle > 0f );
+		run.Hold( default, 1 );
+		Assert.Equal( 0f, run.Simulation.Current.SteeringAngle, 4 );
+	}
+
+	[Fact]
 	public void WarthogGripMatchesTheVerifiedLateralSlipExample()
 	{
 		// Equal loads (centre of mass midway between the axles), 5 wu/s straight sideways: fronts grip, rears slide.
