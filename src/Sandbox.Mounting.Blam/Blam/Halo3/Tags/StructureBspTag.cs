@@ -22,6 +22,8 @@ public sealed record StructureInstance( int Index, float Scale, Vector3 Forward,
 {
 	// Flags: not in lightprobes 1, render only 2, doesn't block AOE 4, collidable 8, decal spacing 0x10, not for render 0x20.
 	public bool RenderOnly => (Flags & 2) != 0;
+	// Only collidable instances get Havok shapes (bipeds and vehicles move through the rest, High Ground's bushes); shots and other collision tests still hit both.
+	public bool Collidable => (Flags & 8) != 0;
 	public bool NotForRender => (Flags & 0x20) != 0;
 	public bool IsMirrored => Vector3.Dot( Vector3.Cross( Forward, Left ), Up ) < 0;
 

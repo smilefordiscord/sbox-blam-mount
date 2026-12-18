@@ -9,7 +9,8 @@ namespace HaloWeapons;
 // Level meshes are Havok's landscape: Halo 3's polygons sink by their vertices' soft-surface depth, and closest-point queries see a shell of landscapeShell wu around them that rays don't.
 public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle, float landscapeShell ) : IVehiclePhysicsWorld
 {
-	static readonly string[] Ignored = ["trigger", "projectile", "viewmodel", "player", "playercontroller"];
+	// Halo 3 instances without the collidable flag have no Havok shape: vehicles drive through them.
+	static readonly string[] Ignored = ["trigger", "projectile", "viewmodel", "player", "playercontroller", Sandbox.Mounting.Blam.WalkThroughCollision.Tag];
 
 	// Each shape's triangles in its body's space, built once from the engine's triangulation; Sunk when a Halo 3 soft surface lowered any vertex.
 	sealed record ShapeMesh( VehicleTriangleMesh Mesh, bool Sunk );

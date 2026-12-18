@@ -161,8 +161,8 @@ static class StructureBspBuilder
 			}
 		}
 
-		var (collision, openCollision, aggregates) = builder.Create( Collision( bsp, resources, materialNames ) );
-		if ( collision is not null || openCollision is not null || aggregates.Count > 0 )
+		var (collision, openCollision, walkThrough, aggregates) = builder.Create( Collision( bsp, resources, materialNames ) );
+		if ( collision is not null || openCollision is not null || walkThrough is not null || aggregates.Count > 0 )
 		{
 			var go = new GameObject( true, name );
 			go.Tags.Add( ZoneSetSwitcher.BspTag( reference.Index ) );
@@ -177,6 +177,9 @@ static class StructureBspBuilder
 			if ( openCollision is not null )
 				models.Add( openCollision );
 			AcousticCollision.Add( go, openCollision );
+			if ( walkThrough is not null )
+				models.Add( walkThrough );
+			WalkThroughCollision.Add( go, walkThrough );
 
 			// The opaque level as s&box draws compiled scenes: an aggregate per material, each cluster's and instance's triangles a fragment that the GPU culls on its own (by the view and by what's in front of it) and draws in one indirect draw.
 			foreach ( var (model, fragments) in aggregates )
@@ -363,15 +366,16 @@ static class StructureBspBuilder
 		return (Halo3Lighting.Unlit, null, null);
 	}
 
-	// The structure collision BSP and every collidable instance's own (placed by the instance), with each triangle's global material name and whether sound passes through it (AcousticCollision: the structure's surfaces without a material, the sky's, or flagged invisible; instances' are all solid).
-	static (List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open) Collision( StructureBspTag bsp, StructureBspResources resources, List<string> materialNames )
+	// The structure collision BSP and every instance's own that isn't render only (placed by the instance), with each triangle's global material name, whether sound passes through it (AcousticCollision: the structure's surfaces without a material, the sky's, or flagged invisible; instances' are all solid) and whether it's an instance without the collidable flag (WalkThroughCollision).
+	static (List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open, List<bool> WalkThrough) Collision( StructureBspTag bsp, StructureBspResources resources, List<string> materialNames )
 	{
 		var vertices = new List<Vector3>();
 		var indices = new List<int>();
 		var materials = new List<string>();
 		var open = new List<bool>();
+		var walkThrough = new List<bool>();
 		if ( resources is null )
-			return (vertices, indices, materials, open);
+			return (vertices, indices, materials, open, walkThrough);
 
 		string MaterialName( int collisionMaterial )
 		{
@@ -399,6 +403,7 @@ static class StructureBspBuilder
 				var surface = surfaces[i / 3];
 				materials.Add( MaterialName( surface.Material ) );
 				open.Add( instance is null && ((surface.Flags & AcousticCollision.InvisibleFlag) != 0 || surface.Material < 0 || surface.Material >= bsp.CollisionMaterials.Count) );
+				walkThrough.Add( instance is { Collidable: false } );
 			}
 		}
 
@@ -411,7 +416,7 @@ static class StructureBspBuilder
 				Add( resources.Definitions[instance.Definition].Collision, instance );
 		}
 
-		return (vertices, indices, materials, open);
+		return (vertices, indices, materials, open, walkThrough);
 	}
 
 	// Collects a BSP's meshes: opaque parts as fragments of an aggregate per material, transparent parts into models of their own, one material per render method and lighting.
@@ -658,15 +663,16 @@ static class StructureBspBuilder
 			return vertices;
 		}
 
-		// The level's collision model, Halo's collision or the drawn geometry when the BSP has none (null if neither has any), the part of Halo's that sound passes through (null if none), and the opaque aggregates.
-		public (Model Collision, Model OpenCollision, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates) Create( (List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open) collision )
+		// The level's collision model, Halo's collision or the drawn geometry when the BSP has none (null if neither has any), the parts of Halo's that sound passes through and that only shots hit (null if none), and the opaque aggregates.
+		public (Model Collision, Model OpenCollision, Model WalkThrough, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates) Create( (List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open, List<bool> WalkThrough) collision )
 		{
 			var aggregates = new List<(Model, List<AggregateFragmentInfo>)>();
 			foreach ( var (material, fragments) in _fragments )
 				aggregates.AddRange( Aggregates( $"{modelName}_aggregate_{aggregates.Count}", material, fragments, int.MaxValue ) );
 
-			var (vertices, indices, materials, open) = collision;
+			var (vertices, indices, materials, open, walkThroughTriangles) = collision;
 			Model openCollision = null;
+			Model walkThrough = null;
 			if ( indices.Count == 0 )
 			{
 				vertices = _renderVertices;
@@ -675,6 +681,15 @@ static class StructureBspBuilder
 			}
 			else
 			{
+				var (walkIndices, walkMaterials) = AcousticCollision.Split( indices, materials, walkThroughTriangles );
+				if ( walkIndices.Count > 0 )
+				{
+					open = open.Where( ( _, t ) => !walkThroughTriangles[t] ).ToList();
+					var walkBuilder = Model.Builder.WithName( $"{modelName}_walk_through_collision.vmdl" );
+					walkBuilder.AddCollisionMesh( vertices, walkIndices, Halo3Surfaces.AddSurfaces( walkBuilder, walkMaterials ) );
+					walkThrough = walkBuilder.Create();
+				}
+
 				var (openIndices, openMaterials) = AcousticCollision.Split( indices, materials, open );
 				if ( openIndices.Count > 0 )
 				{
@@ -684,12 +699,12 @@ static class StructureBspBuilder
 				}
 			}
 			if ( indices.Count == 0 )
-				return (null, openCollision, aggregates);
+				return (null, openCollision, walkThrough, aggregates);
 
 			var builder = Model.Builder.WithName( $"{modelName}.vmdl" );
 			builder.AddCollisionMesh( vertices, indices, Halo3Surfaces.AddSurfaces( builder, materials ) );
 			builder.AddTraceMesh( vertices, indices );
-			return (builder.Create(), openCollision, aggregates);
+			return (builder.Create(), openCollision, walkThrough, aggregates);
 		}
 	}
 }
