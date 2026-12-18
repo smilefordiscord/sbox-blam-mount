@@ -127,6 +127,10 @@ sealed partial class Halo3ParticleWorld
 		instance.Light.Position = origin * Units;
 		instance.Light.Rotation = rotation;
 
+		// The engine reads a light's cookie by bindless index, which asks texture streaming for none of its mips.
+		if ( instance.Light is SceneSpotLight { LightCookie: { } cookie } )
+			cookie.MarkUsed( 65535 );
+
 		// Halo's colour x intensity / D, at the self-illumination exposure of the map's camera exposure for s&box's own shaders (H3DynamicLights takes it back out).
 		var (color, intensity) = tag.At( input );
 		var scale = intensity * MathF.Pow( 2, stops ) / 1.4938016f / Diffusion( tag );

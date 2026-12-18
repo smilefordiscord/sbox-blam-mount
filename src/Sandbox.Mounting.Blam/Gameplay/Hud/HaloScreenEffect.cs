@@ -96,6 +96,8 @@ public sealed class HaloScreenEffect : Component {
 		_commands.Reset();
 		_commands.Attributes.GrabFrameTexture( "ColorBuffer" );
 		if ( hasMask ) {
+			// Bound by attribute, so a streamed mask asks for its mips here.
+			parameters.Mask.MarkUsed( 65535 );
 			_commands.Attributes.Set( "HaloScopeMask", parameters.Mask );
 			_commands.Attributes.Set( "HaloMaskScale", new Vector2( aspect * 960f / maskSize.x, 960f / maskSize.y ) );
 		}

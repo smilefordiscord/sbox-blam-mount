@@ -881,6 +881,7 @@ sealed partial class Halo3ParticleWorld
 					var render = system.Render;
 					if ( render.Particle.Distortion is not { } look )
 						continue;
+					look.Source?.MarkUsed( 65535 );
 
 					var billboard = render.Particle.Tag?.BillboardStyle ?? 0;
 					var rect = render.Particle.SpriteRect;

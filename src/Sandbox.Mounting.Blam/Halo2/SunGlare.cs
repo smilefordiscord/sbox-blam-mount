@@ -31,6 +31,11 @@ static class SunGlare
 
 	static Material _material;
 
+	// The glow is read through the command list's attributes, which ask texture streaming for none of its mips: call once a frame while it draws.
+	public static void MarkUsed() => _glow?.MarkUsed( 65535 );
+
+	static Texture _glow;
+
 	/// <summary>
 	/// The command list for a level's sun; null if the shader can't be loaded.
 	/// </summary>
@@ -41,6 +46,7 @@ static class SunGlare
 			return null;
 
 		var glow = Texture.Load( $"mount://halo2/{Halo2Mount.TextureName( @"rasterizer\glow", 0 )}.vtex" );
+		_glow = glow is { IsError: false } ? glow : null;
 
 		// Only in views with post-processing, as the bloom: not in the open water's reflection cube.
 		var commands = new CommandList( "Halo 2 sun glare" ) { Flags = CommandList.Flag.PostProcess };

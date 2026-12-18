@@ -60,13 +60,28 @@ static class Borealis
 		if ( material is null )
 			return;
 		var held = BindlessHeld.GetOrCreateValue( material );
+		bool had;
 		lock ( held )
 		{
+			had = held.ContainsKey( name );
 			if ( texture is not null )
 				held[name] = texture;
 			else
 				held.Remove( name );
 		}
 		material.Set( name, texture is null ? -1f : (float)texture.Index );
+		material.AskForMips( name, texture, had );
 	}
+
+	// Draws ask texture streaming for the mips of the textures their material holds by name (BackendMaterial.Asks), and a bindless texture isn't held by name, so it stays at its smallest mips unless the material also holds it under a name no shader declares (which binds nothing).
+	// Only textures with mips can stream; had (a texture was held for this name) swaps the last one for White, as clearing a texture set in code makes the material's draw copy again.
+	public static void AskForMips( this Material material, string name, Texture texture, bool had )
+	{
+		if ( texture is { Mips: > 1 } )
+			material.Set( AskPrefix + name, texture );
+		else if ( had )
+			material.Set( AskPrefix + name, Texture.White );
+	}
+
+	const string AskPrefix = "g_tStreamAsk_";
 }

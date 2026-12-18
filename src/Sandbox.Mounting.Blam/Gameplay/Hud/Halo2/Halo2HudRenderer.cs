@@ -120,6 +120,9 @@ public sealed class Halo2HudRenderer : IDisposable {
 			if ( i == attributes.Count ) attributes.Add( new RenderAttributes() );
 			var a = attributes[i];
 			a.Set( "Halo2HudTemplate", (float)(int)draw.Template );
+			// Textures bound by attribute aren't asked for by any material, so streamed ones ask for every mip here.
+			draw.Texture?.MarkUsed( 65535 );
+			draw.Texture2?.MarkUsed( 65535 );
 			a.Set( "Halo2HudTexture", draw.Texture );
 			a.Set( "Halo2HudTexture2", draw.Texture2 );
 			a.Set( "Halo2HudTexture3", Texture.Transparent );

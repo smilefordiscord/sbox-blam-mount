@@ -90,6 +90,9 @@ sealed class PlanarFog
 			a.Set( "HaloPlanarFogGradient", _gradient );
 	}
 
+	// The gradient is read through the scene's attributes, which ask texture streaming for none of its mips: call once a frame.
+	public void MarkUsed() => _gradient?.MarkUsed( 65535 );
+
 	// No planar fog: a zero density (w) turns it off in halo2_opaque and halo2_decorator; set rather than removed, as a camera may keep values merged from the scene earlier.
 	public static void Clear( RenderAttributes a ) => a.Set( "HaloPlanarFogColor", Vector4.Zero );
 }

@@ -29,6 +29,9 @@ sealed class Halo3ParticleDefinition
 sealed class Halo3DistortionLook
 {
 	public int Texture;
+
+	// The offset map Texture indexes, held so the index stays its own, and asked for by the draws (an index asks texture streaming for no mips).
+	public Texture Source;
 	public float DepthFadeRange;
 	public float Scale;
 	public bool Expensive;
@@ -545,6 +548,7 @@ static class Halo3ParticleLibrary
 			Distortion = new Halo3DistortionLook
 			{
 				Texture = texture.Index,
+				Source = texture,
 				DepthFadeRange = shader.Scalar( "depth_fade_range", 0 ) * Halo3Mount.WorldScale,
 				Scale = shader.Scalar( "distortion_scale", 1 ),
 				Expensive = special.Contains( "expensive" ),

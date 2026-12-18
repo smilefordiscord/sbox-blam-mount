@@ -294,9 +294,11 @@ sealed class MaterialParamTable
 			return;
 		}
 		var index = texture is not null ? texture.Index + (srgbView ? 1 : 0) : entry.Empty is { } empty ? EmptyTexture( empty ).Index : -1;
+		bool had;
 		lock ( _lock )
 		{
 			var block = BlockOf( material );
+			had = block.Held.ContainsKey( name );
 			if ( texture is null )
 				block.Held.Remove( name );
 			else
@@ -304,6 +306,7 @@ sealed class MaterialParamTable
 			block.Data[entry.Slot * 4 + entry.Component] = index;
 		}
 		Upload( material );
+		material.AskForMips( name, texture, had );
 	}
 
 	// Holds back the material's uploads until the scope ends, then uploads once if anything was written; a no-op for a material without a block in this table.

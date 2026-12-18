@@ -277,6 +277,9 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 			Apply();
 
 		ApplyPlanarFog();
+		_planarFog?.MarkUsed();
+		if ( _sunGlare is not null )
+			SunGlare.MarkUsed();
 
 		AnimatedPrt.Update( Scene );
 		_flareVisibility.Update( Scene );

@@ -85,6 +85,10 @@ public sealed class HaloHudRenderer : Component {
 			var texture = Source( quad );
 			var end = start + 1;
 
+			// Textures bound by attribute aren't asked for by any material, so streamed ones ask for every mip here.
+			texture.MarkUsed( 65535 );
+			quad.Effect.Secondary?.MarkUsed( 65535 );
+
 			if ( quad.Effect.Kind != QuadKind.Bitmap ) {
 				if ( effectCount == effects.Count ) effects.Add( new RenderAttributes() );
 				var attributes = effects[effectCount++];

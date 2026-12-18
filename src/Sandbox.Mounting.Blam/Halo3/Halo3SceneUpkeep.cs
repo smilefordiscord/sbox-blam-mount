@@ -246,6 +246,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			return;
 		_renderFrames++;
 
+		// Lookup tables read through attributes, which ask texture streaming for no mips: they must be whole.
+		_cookTorranceCc?.MarkUsed( 65535 );
+		_cookTorranceDd?.MarkUsed( 65535 );
+		_exposureWeights?.MarkUsed( 65535 );
+
 		if ( _cookTorranceCc is not null && _cookTorranceDd is not null )
 		{
 			Scene.RenderAttributes.Set( "Halo3CookTorranceCc", _cookTorranceCc );

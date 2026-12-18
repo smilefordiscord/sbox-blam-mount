@@ -102,7 +102,11 @@ public sealed class Halo2Light : Component {
 		return light;
 	}
 
-	protected override void OnUpdate() => Apply();
+	protected override void OnUpdate() {
+		// The engine reads a light's cookie by bindless index, which asks texture streaming for none of its mips.
+		if ( _light is SpotLight { Cookie: { } cookie } ) cookie.MarkUsed( 65535 );
+		Apply();
+	}
 
 	void Apply() {
 		if ( _tag is null || !_light.IsValid() ) return;

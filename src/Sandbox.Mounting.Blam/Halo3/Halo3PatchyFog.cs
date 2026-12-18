@@ -258,6 +258,8 @@ sealed class Halo3PatchyFog
 			var state = _views.Get( position, rotation.Forward, Graphics.Viewport.Size, out var stepNow );
 			if ( stepNow )
 				Step( state, setting, position, rotation );
+			// Read by bindless index, so no material asks for its mips.
+			NoiseTexture?.MarkUsed( 65535 );
 			Graphics.Draw( state.Quad.AsSpan(), 6, _material, state.Attributes );
 		}
 	}
