@@ -173,8 +173,32 @@ public sealed class BitmapPixels
 		return Split( image, interop, data.Primary, lostHighRes ? ReadOnlyMemory<byte>.Empty : data.Secondary, lostHighRes );
 	}
 
+	// Only the pages a batch of a streamed image's levels needs: the secondary (full size level) and the primary (the rest), each when asked.
+	public static BitmapPixels ReadPages( BitmapImage image, BitmapInterop interop, bool lostHighRes, bool primary, bool secondary )
+	{
+		var resources = image.Tag.Cache.Resources;
+		var primaryData = ReadOnlyMemory<byte>.Empty;
+		var secondaryData = ReadOnlyMemory<byte>.Empty;
+		primary &= interop.PrimarySize > 0;
+		secondary &= interop.HighRes && !lostHighRes && interop.SecondarySize > 0;
+		if ( primary )
+		{
+			primaryData = resources.ReadSlice( image.Handle, false, interop.PrimarySize ) ?? throw new BitmapUnavailableException( image, BitmapState.Stripped );
+			if ( primaryData.Length != interop.PrimarySize )
+				throw new BitmapUnavailableException( image, BitmapState.Pageless );
+		}
+		if ( secondary )
+		{
+			secondaryData = resources.ReadSlice( image.Handle, true, interop.SecondarySize ) ?? throw new BitmapUnavailableException( image, BitmapState.Stripped );
+			if ( secondaryData.Length != interop.SecondarySize )
+				throw new BitmapUnavailableException( image, BitmapState.Pageless );
+		}
+		return Split( image, interop, primaryData, secondaryData, lostHighRes, primary, secondary );
+	}
+
 	// Splits per bitmaps.md section 4: high-res level 0 in the secondary data; cube maps mip-major, arrays layer-major.
-	public static BitmapPixels Split( BitmapImage image, BitmapInterop interop, ReadOnlyMemory<byte> primary, ReadOnlyMemory<byte> secondary, bool lostHighRes )
+	// Levels in a page not read (hasPrimary, hasSecondary) are left empty.
+	public static BitmapPixels Split( BitmapImage image, BitmapInterop interop, ReadOnlyMemory<byte> primary, ReadOnlyMemory<byte> secondary, bool lostHighRes, bool hasPrimary = true, bool hasSecondary = true )
 	{
 		var format = interop.Format;
 		var type = interop.Type;
@@ -194,14 +218,14 @@ public sealed class BitmapPixels
 		for ( var a = 0; a < layers; a++ )
 			levels[a] = new ReadOnlyMemory<byte>[levelCount];
 
-		if ( interop.HighRes && !lostHighRes )
+		if ( interop.HighRes && !lostHighRes && hasSecondary )
 		{
 			for ( var a = 0; a < layers; a++ )
 				levels[a][0] = Take( secondary, a * Size( 0 ), Size( 0 ), image );
 		}
 
 		var offset = 0;
-		if ( type == BitmapType.CubeMap )
+		if ( hasPrimary && type == BitmapType.CubeMap )
 		{
 			for ( var k = first; k < levelCount; k++ )
 			for ( var a = 0; a < layers; a++ )
@@ -210,7 +234,7 @@ public sealed class BitmapPixels
 				offset += Size( k );
 			}
 		}
-		else
+		else if ( hasPrimary )
 		{
 			for ( var a = 0; a < layers; a++ )
 			for ( var k = first; k < levelCount; k++ )

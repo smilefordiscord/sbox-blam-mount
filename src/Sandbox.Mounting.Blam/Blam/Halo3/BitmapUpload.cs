@@ -15,13 +15,12 @@ public static class BitmapUpload
 
 	public static ReadOnlySpan<int> StoredCubeFace => TextureUpload.StoredCubeFace;
 
-	public static UploadFormat FormatOf( BitmapPixels pixels )
+	public static UploadFormat FormatOf( BitmapPixels pixels ) => FormatOf( pixels.Format, pixels.Image.Type );
+
+	public static UploadFormat FormatOf( DxgiFormat format, BitmapType type )
 	{
-		var format = pixels.Format;
-		if ( format is DxgiFormat.R8G8Snorm or DxgiFormat.R8G8Unorm && pixels.Image.Type is BitmapType.Array or BitmapType.Texture3D )
-			return UploadFormat.Ia88;
-		if ( IsTwoChannel( pixels ) )
-			return UploadFormat.Ati2n;
+		if ( format is DxgiFormat.R8G8Snorm or DxgiFormat.R8G8Unorm )
+			return type is BitmapType.Array or BitmapType.Texture3D ? UploadFormat.Ia88 : UploadFormat.Ati2n;
 
 		return format switch
 		{
@@ -35,8 +34,31 @@ public static class BitmapUpload
 		};
 	}
 
-	// Bump maps (V8U8), only ever read as tex.rg * 2 - 1 with z rebuilt. Water wave slope arrays stay uncompressed (RG8), as MCC samples them (R8G8_SNORM).
-	static bool IsTwoChannel( BitmapPixels pixels ) => pixels.Format is DxgiFormat.R8G8Snorm or DxgiFormat.R8G8Unorm && pixels.Image.Type is not (BitmapType.Texture3D or BitmapType.Array);
+	// 2D R8G8 bump maps (V8U8) go as BC5, as they're only ever read as tex.rg * 2 - 1 with z rebuilt; water wave slope arrays stay uncompressed (RG8), as MCC samples them (R8G8_SNORM).
+
+	// A 2D image, or one layer of an array, read a batch of levels at a time when s&box wants them (BitmapLevels); null for other types.
+	// Throws BitmapUnavailableException when the map doesn't have its pixels, as BitmapPixels.Read does.
+	public static TextureUpload Stream( BitmapImage image, int layer = 0 )
+	{
+		var state = BitmapAvailability.For( image.Tag.Cache ).Check( image, out var interop );
+		if ( state is not (BitmapState.Available or BitmapState.MissingHighRes) )
+			throw new BitmapUnavailableException( image, state );
+		if ( !BitmapLayout.IsKnown( interop.Format ) )
+			throw new NotSupportedException( $"{image.Tag.Path} image {image.Index}: DXGI format {(uint)interop.Format}" );
+		if ( interop.Type is not (BitmapType.Texture2D or BitmapType.Array) )
+			return null;
+
+		// Without its full size level the image is the stored level 1 and down.
+		var lost = state == BitmapState.MissingHighRes;
+		var width = Math.Max( 1, interop.Width >> (lost ? 1 : 0) );
+		var height = Math.Max( 1, interop.Height >> (lost ? 1 : 0) );
+		var levels = Math.Min( Math.Max( 1, interop.LevelCount ) - (lost ? 1 : 0), TextureUpload.MaxLevels( width, height ) );
+		if ( levels <= 0 || layer >= (interop.Type == BitmapType.Array ? Math.Max( 1, interop.Depth ) : 1) )
+			return null;
+
+		var format = FormatOf( interop.Format, interop.Type );
+		return TextureUpload.Streamed( format, width, height, levels, new BitmapLevels( image, interop, lost, layer, format ) );
+	}
 
 	public static TextureUpload Texture2D( BitmapPixels pixels, int layer = 0 )
 	{
@@ -118,15 +140,7 @@ public static class BitmapUpload
 
 	static readonly byte[] SnormToUnorm = Enumerable.Range( 0, 256 ).Select( b => (byte)Math.Clamp( Math.Round( (Math.Max( (sbyte)b / 127.0, -1 ) * 0.5 + 0.5) * 255 ), 0, 255 ) ).ToArray();
 
-	// Bytes s&box wants for one level of one layer in a format.
-	public static int UploadLevelSize( UploadFormat format, int width, int height ) => format switch
-	{
-		UploadFormat.Dxt1 or UploadFormat.Ati1n => Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 ) * 8,
-		UploadFormat.Dxt3 or UploadFormat.Dxt5 or UploadFormat.Ati2n => Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 ) * 16,
-		UploadFormat.Rgba16F => width * height * 8,
-		UploadFormat.Ia88 => width * height * 2,
-		_ => width * height * 4,
-	};
+	public static int UploadLevelSize( UploadFormat format, int width, int height ) => TextureUpload.LevelSize( format, width, height );
 
 	// The size the data must have: every level of every layer (volume slices halve per level).
 	public static long ExpectedSize( TextureUpload upload )
@@ -147,5 +161,23 @@ public static class BitmapUpload
 		var expected = ExpectedSize( upload );
 		if ( upload.Data.Length != expected )
 			throw new InvalidOperationException( $"{upload.Shape} {upload.Format} {upload.Width}x{upload.Height}x{upload.Layers} {upload.LevelCount} levels: {upload.Data.Length} bytes, expected {expected}" );
+	}
+}
+
+// A streamed 2D image's levels: a batch reads the primary page only when it asks for a level below the full size one, and the secondary page only when it asks for that one.
+sealed class BitmapLevels( BitmapImage image, BitmapInterop interop, bool lostHighRes, int layer, UploadFormat format ) : ILevelSource
+{
+	public ILevelReader Open( int first, int end )
+	{
+		var highRes = interop.HighRes && !lostHighRes;
+		var pixels = BitmapPixels.ReadPages( image, interop, lostHighRes, primary: !highRes || end > 1, secondary: highRes && first == 0 );
+		return new Reader( pixels, layer, format );
+	}
+
+	sealed class Reader( BitmapPixels pixels, int layer, UploadFormat format ) : ILevelReader
+	{
+		public void Read( int level, Span<byte> into ) => BitmapUpload.Convert( pixels, layer, level, format ).AsSpan( 0, into.Length ).CopyTo( into );
+
+		public void Dispose() { }
 	}
 }

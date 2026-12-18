@@ -172,6 +172,15 @@ public sealed class ResourceGestalt
 		return new ResourceData( entry, control, Slice( segment.PrimaryPage, segment.PrimaryOffset, primarySize ), Slice( segment.SecondaryPage, segment.SecondaryOffset, secondarySize ) );
 	}
 
+	// One of a live resource's two page slices alone (a bitmap's smaller levels without its full size one), or null.
+	public ReadOnlyMemory<byte>? ReadSlice( uint handle, bool secondary, int size )
+	{
+		if ( Get( handle ) is not { } entry || entry.SegmentIndex < 0 || entry.SegmentIndex >= _segments.Length )
+			return null;
+		var segment = _segments[entry.SegmentIndex];
+		return secondary ? Slice( segment.SecondaryPage, segment.SecondaryOffset, size ) : Slice( segment.PrimaryPage, segment.PrimaryOffset, size );
+	}
+
 	ReadOnlyMemory<byte>? Slice( int page, int offset, int size )
 	{
 		if ( page < 0 || page >= _pages.Length )

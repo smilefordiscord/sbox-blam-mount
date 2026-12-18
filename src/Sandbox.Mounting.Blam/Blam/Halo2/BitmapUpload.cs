@@ -37,6 +37,29 @@ public static class BitmapUpload
 		_ => new TextureUpload( UploadShape.Texture2D, FormatOf( bitmap.Format ), bitmap.Width, bitmap.Height, 1, bitmap.LevelCount, SmallestFirst( bitmap, pixels, FormatOf( bitmap.Format ) ) ),
 	};
 
+	// A 2D bitmap read level by level when s&box wants it (null for other types); read takes an offset into its pixel data and a length.
+	public static TextureUpload Stream( BitmapData bitmap, Func<long, int, byte[]> read )
+	{
+		if ( bitmap.Type != BitmapType.Texture2D )
+			return null;
+
+		var sizes = new List<int>();
+		long stored = 0;
+		for ( var level = 0; level < Math.Min( bitmap.LevelCount, TextureUpload.MaxLevels( bitmap.Width, bitmap.Height ) ); level++ )
+		{
+			stored += bitmap.GetLevelSize( level );
+			if ( stored > bitmap.PixelDataSize )
+				break;
+			sizes.Add( bitmap.GetLevelSize( level ) );
+		}
+		if ( sizes.Count == 0 )
+			return null;
+
+		var format = FormatOf( bitmap.Format );
+		var levels = new StoredLevels( sizes, read, ( level, data, into ) => ConvertInto( bitmap, data, level, format, into ) );
+		return TextureUpload.Streamed( format, bitmap.Width, bitmap.Height, sizes.Count, levels );
+	}
+
 	// Halo stores the full size level first; s&box wants the smallest first.
 	static byte[] SmallestFirst( BitmapData bitmap, byte[] pixels, UploadFormat format )
 	{
@@ -162,11 +185,25 @@ public static class BitmapUpload
 		if ( format != UploadFormat.Rgba8888 )
 			return data.ToArray();
 
+		var depth = bitmap.Type == BitmapType.Texture3D ? Math.Max( 1, bitmap.Depth >> level ) : 1;
+		var rgba = new byte[Math.Max( 1, bitmap.Width >> level ) * Math.Max( 1, bitmap.Height >> level ) * depth * 4];
+		ConvertInto( bitmap, data, level, format, rgba );
+		return rgba;
+	}
+
+	// Convert into a buffer of exactly the level's upload size.
+	public static void ConvertInto( BitmapData bitmap, ReadOnlySpan<byte> data, int level, UploadFormat format, Span<byte> rgba )
+	{
+		if ( format != UploadFormat.Rgba8888 )
+		{
+			data[..rgba.Length].CopyTo( rgba );
+			return;
+		}
+
 		var width = Math.Max( 1, bitmap.Width >> level );
 		var height = Math.Max( 1, bitmap.Height >> level );
 		var depth = bitmap.Type == BitmapType.Texture3D ? Math.Max( 1, bitmap.Depth >> level ) : 1;
 		var count = width * height * depth;
-		var rgba = new byte[count * 4];
 
 		switch ( bitmap.Format )
 		{
@@ -197,6 +234,7 @@ public static class BitmapUpload
 			case BitmapFormat.G8B8:
 				for ( var i = 0; i < count; i++ )
 				{
+					rgba[i * 4] = 0;
 					rgba[i * 4 + 1] = data[i * 2 + 1];
 					rgba[i * 4 + 2] = data[i * 2];
 					rgba[i * 4 + 3] = 255;
@@ -207,7 +245,5 @@ public static class BitmapUpload
 				Halo1Decoder.ToRgba8888( (Halo1Format)bitmap.Format, data, rgba, count );
 				break;
 		}
-
-		return rgba;
 	}
 }

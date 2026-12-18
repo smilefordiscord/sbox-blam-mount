@@ -8,7 +8,14 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 {
 	public static bool IsSupported( BitmapData bitmap ) => BitmapUpload.IsSupported( bitmap );
 
-	protected override object Load() => TextureUploads.Create( BitmapUpload.Create( bitmap, ReadPixels( bitmap ) ), Path );
+	// 2D bitmaps stream their mips from textures.dat, inflating only the chunks a batch of levels is in; the rest load whole.
+	protected override object Load()
+	{
+		var host = Host;
+		var textures = host.Textures;
+		var upload = BitmapUpload.Stream( bitmap, ( offset, length ) => textures.ReadRange( bitmap.PixelDataOffset, offset, length ) );
+		return TextureUploads.Create( upload ?? BitmapUpload.Create( bitmap, ReadPixels( bitmap ) ), Path, host );
+	}
 
 	static byte[] ReadPixels( BitmapData bitmap ) => Halo2Mount.Current.Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
 

@@ -8,16 +8,24 @@ sealed class BitmapTextureLoader( string mapPath, BitmapData bitmap ) : HaloCeLo
 {
 	public static bool IsSupported( BitmapData bitmap ) => BitmapUpload.IsSupported( bitmap );
 
-	protected override object Load() => Create( Host, mapPath, bitmap, Path );
+	// 2D bitmaps stream their mips from the files; the rest load whole.
+	protected override object Load()
+	{
+		var host = Host;
+		var upload = BitmapUpload.Stream( bitmap, ( offset, length ) => Read( host, mapPath, bitmap, offset, length ) );
+		return upload is not null ? TextureUploads.Create( upload, Path, host ) : Create( host, mapPath, bitmap, Path );
+	}
 
-	// Makes the texture directly, outside the resource system (see MaterialTextures.PrivateCopies).
+	// Makes the texture directly and whole, outside the resource system (see MaterialTextures.PrivateCopies).
 	public static Texture Create( HaloCeMount host, string mapPath, BitmapData bitmap, string name ) =>
 		TextureUploads.Create( BitmapUpload.Create( bitmap, ReadPixels( host, mapPath, bitmap ) ), name );
 
 	// A bitmap's stored pixels (every face and level), from bitmaps.map or the map itself.
-	internal static byte[] ReadPixels( HaloCeMount host, string mapPath, BitmapData bitmap ) => bitmap.IsExternal
-		? host.Bitmaps.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize )
-		: host.ReadMap( mapPath, bitmap.PixelDataOffset, bitmap.PixelDataSize );
+	internal static byte[] ReadPixels( HaloCeMount host, string mapPath, BitmapData bitmap ) => Read( host, mapPath, bitmap, 0, bitmap.PixelDataSize );
+
+	static byte[] Read( HaloCeMount host, string mapPath, BitmapData bitmap, long offset, int length ) => bitmap.IsExternal
+		? host.Bitmaps.Read( bitmap.PixelDataOffset + offset, length )
+		: host.ReadMap( mapPath, bitmap.PixelDataOffset + offset, length );
 
 	// A bitmap tag's images side by side (see BitmapUpload.Strip), or null.
 	public static Texture CreateStrip( HaloCeMount host, string mapPath, IReadOnlyList<BitmapData> bitmaps, string name ) =>

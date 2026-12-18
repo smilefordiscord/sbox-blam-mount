@@ -35,6 +35,30 @@ public static class BitmapUpload
 		_ => Levels( UploadShape.Texture2D, bitmap, pixels, FormatOf( bitmap.Format ) ),
 	};
 
+	// A 2D bitmap read level by level when s&box wants it (null for other types); read takes an offset into its pixel data and a length.
+	public static TextureUpload Stream( BitmapData bitmap, Func<long, int, byte[]> read )
+	{
+		if ( bitmap.Type != BitmapType.Texture2D )
+			return null;
+
+		// Only levels a full chain has and the pixel data holds.
+		var sizes = new List<int>();
+		long stored = 0;
+		for ( var level = 0; level < Math.Min( bitmap.LevelCount, TextureUpload.MaxLevels( bitmap.Width, bitmap.Height ) ); level++ )
+		{
+			stored += bitmap.GetLevelSize( level );
+			if ( stored > bitmap.PixelDataSize )
+				break;
+			sizes.Add( bitmap.GetLevelSize( level ) );
+		}
+		if ( sizes.Count == 0 )
+			return null;
+
+		var format = FormatOf( bitmap.Format );
+		var levels = new StoredLevels( sizes, read, ( level, data, into ) => ConvertInto( bitmap, data, level, format, into ) );
+		return TextureUpload.Streamed( format, bitmap.Width, bitmap.Height, sizes.Count, levels );
+	}
+
 	// 2D textures, and 3D ones with their full mip chain: each level is stored linearly (x fastest, then y, then z slices), unswizzled, with depth halving like width and height (BlamInspect <map> volumecheck <bitmap>).
 	static TextureUpload Levels( UploadShape shape, BitmapData bitmap, byte[] pixels, UploadFormat format )
 	{
@@ -101,13 +125,20 @@ public static class BitmapUpload
 		if ( format != UploadFormat.Rgba8888 )
 			return data.ToArray();
 
-		var width = Math.Max( 1, bitmap.Width >> level );
-		var height = Math.Max( 1, bitmap.Height >> level );
-		var depth = bitmap.Type == BitmapType.Texture3D ? Math.Max( 1, bitmap.Depth >> level ) : 1;
-		var rgba = new byte[width * height * depth * 4];
-
-		BitmapDecoder.ToRgba8888( bitmap.Format, data, rgba, width * height * depth );
-
+		var rgba = new byte[PixelCount( bitmap, level ) * 4];
+		ConvertInto( bitmap, data, level, format, rgba );
 		return rgba;
 	}
+
+	// Convert into a buffer of exactly the level's upload size.
+	public static void ConvertInto( BitmapData bitmap, ReadOnlySpan<byte> data, int level, UploadFormat format, Span<byte> into )
+	{
+		if ( format != UploadFormat.Rgba8888 )
+			data[..into.Length].CopyTo( into );
+		else
+			BitmapDecoder.ToRgba8888( bitmap.Format, data, into, PixelCount( bitmap, level ) );
+	}
+
+	static int PixelCount( BitmapData bitmap, int level ) =>
+		Math.Max( 1, bitmap.Width >> level ) * Math.Max( 1, bitmap.Height >> level ) * (bitmap.Type == BitmapType.Texture3D ? Math.Max( 1, bitmap.Depth >> level ) : 1);
 }

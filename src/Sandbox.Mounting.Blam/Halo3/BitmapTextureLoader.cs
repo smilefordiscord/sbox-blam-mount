@@ -19,9 +19,15 @@ sealed class BitmapTextureLoader( string mapPath, uint tagId, int index, BitmapT
 	{
 		try
 		{
-			var cache = Host.GetCache( mapPath );
+			var host = Host;
+			var cache = host.GetCache( mapPath );
 			var tag = cache.GetTag( tagId ) ?? throw new InvalidDataException( $"No tag 0x{tagId:X8} in {cache.Name}" );
-			return Create( BitmapPixels.Read( new BitmapTag( tag ).Images[index] ), kind, slice, Path );
+			var image = new BitmapTag( tag ).Images[index];
+
+			// 2D images (and array layers asked for alone) stream their mips: the full size level's secondary page is read only when a draw wants it.
+			if ( (image.Type, kind) is (BitmapType.Texture2D, _) or (BitmapType.Array, BitmapTextureKind.Slice) && BitmapUpload.Stream( image, image.Type == BitmapType.Array ? slice : 0 ) is { } upload )
+				return TextureUploads.Create( upload, Path, host );
+			return Create( BitmapPixels.Read( image ), kind, slice, Path );
 		}
 		catch ( Exception e )
 		{

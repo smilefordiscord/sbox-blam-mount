@@ -67,5 +67,65 @@ public sealed class TextureFile : IDisposable
 		return result;
 	}
 
+	// Bytes every chunk but the last inflates to.
+	public const int ChunkSize = 0x40000;
+
+	// length bytes from start of the entry at offset, inflating only the chunks they're in.
+	public byte[] ReadRange( uint offset, long start, int length )
+	{
+		var count = BinaryPrimitives.ReadInt32LittleEndian( _file.Read( offset, 4 ) );
+		if ( count <= 0 || count > 4096 )
+			throw new InvalidDataException( $"Bad chunk count {count} at 0x{offset:X} in '{_file.Path}'" );
+
+		var sizes = _file.Read( offset + 4, count * 4 );
+		var result = new byte[length];
+		var position = offset + 4 + (long)count * 4;
+		var end = start + length;
+		var written = 0;
+		byte[] inflated = null;
+
+		for ( var i = 0; i < count && written < length; i++ )
+		{
+			var size = BinaryPrimitives.ReadInt32LittleEndian( sizes.AsSpan( i * 4 ) );
+			var chunkStart = (long)i * ChunkSize;
+			var stored = Math.Abs( size );
+			if ( chunkStart + ChunkSize <= start )
+			{
+				position += stored;
+				continue;
+			}
+
+			var bytes = _file.Read( position, stored );
+			position += stored;
+			ReadOnlySpan<byte> chunk = bytes;
+			if ( size > 0 )
+			{
+				inflated ??= new byte[ChunkSize];
+				using var input = new MemoryStream( bytes );
+				using var zlib = new ZLibStream( input, CompressionMode.Decompress );
+				int got = 0, read;
+				while ( got < ChunkSize && (read = zlib.Read( inflated, got, ChunkSize - got )) > 0 )
+					got += read;
+				chunk = inflated.AsSpan( 0, got );
+			}
+
+			// Every chunk but the last is whole, or the range would be read from the wrong place.
+			if ( chunk.Length != ChunkSize && i != count - 1 && chunkStart + chunk.Length < end )
+				throw new InvalidDataException( $"Texture entry at 0x{offset:X} chunk {i} holds {chunk.Length} bytes, not 0x{ChunkSize:X}" );
+
+			var from = (int)Math.Max( 0, start - chunkStart );
+			var n = (int)Math.Min( chunk.Length - from, length - written );
+			if ( n <= 0 )
+				break;
+			chunk.Slice( from, n ).CopyTo( result.AsSpan( written ) );
+			written += n;
+		}
+
+		if ( written != length )
+			throw new InvalidDataException( $"Texture entry at 0x{offset:X} ends before {end} bytes" );
+
+		return result;
+	}
+
 	public void Dispose() => _file.Dispose();
 }

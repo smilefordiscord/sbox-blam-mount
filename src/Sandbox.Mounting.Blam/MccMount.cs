@@ -63,6 +63,7 @@ public abstract class MccMount : BaseGameMount
 	// Every mount's scene features are watched from here until it shuts down (see SceneWatcher).
 	protected sealed override Task Mount( MountContext context )
 	{
+		Interlocked.Increment( ref _generation );
 		Volatile.Write( ref _closed, 0 );
 		SetCurrent( true );
 		SceneWatcher.Hold( this );
@@ -88,6 +89,28 @@ public abstract class MccMount : BaseGameMount
 		{
 			Interlocked.Decrement( ref _readers );
 		}
+	}
+
+	int _generation;
+
+	// Which mounting of the game this is, so a texture stream made by an earlier one stops reading (BeginRead).
+	internal int Generation => Volatile.Read( ref _generation );
+
+	// Read for a scope rather than a delegate, for a texture's mip source, whose request can't be captured; ObjectDisposedException once that mounting has shut down.
+	internal ReadScope BeginRead( int generation )
+	{
+		Interlocked.Increment( ref _readers );
+		if ( IsClosed || generation != Generation )
+		{
+			Interlocked.Decrement( ref _readers );
+			throw new ObjectDisposedException( GetType().Name );
+		}
+		return new ReadScope( this );
+	}
+
+	internal readonly struct ReadScope( MccMount mount ) : IDisposable
+	{
+		public void Dispose() => Interlocked.Decrement( ref mount._readers );
 	}
 
 	internal void ThrowIfClosed()
