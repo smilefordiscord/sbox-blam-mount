@@ -218,30 +218,35 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 				foreach ( var seat in child._seats ) if ( seat.IsValid() ) yield return seat;
 	}
 
+	// Halo's seat choice (VehicleSeatEntry), in world units: one of the seat's entry markers on its own object must pass the entry test, then the nearest seat wins.
 	HavokSeat PickSeat( PlayerController player )
 	{
 		if ( !player.IsValid() || IsFlipped || IsUpending ) return null;
-		var middle = (player.WorldPosition + player.EyeTransform.Position) * 0.5f;
-		var best = float.MaxValue;
-		HavokSeat picked = null;
+		var camera = (System.Numerics.Vector3)(player.EyePosition / WorldUnits.WorldScale);
+		var aim = (System.Numerics.Vector3)player.EyeTransform.Forward;
+		// Halo measures from the unit's centre; the player's is halfway between feet and eyes.
+		var centre = (player.WorldPosition + player.EyePosition) * 0.5f;
+		var choice = new VehicleSeatChoice<HavokSeat>();
 		foreach ( var seat in AllSeats() )
 		{
 			if ( seat.GetOccupant() == player ) return null;
 			if ( !seat.CanEnter( player ) ) continue;
-			var distance = middle.Distance( seat.WorldPosition );
-			var entry = seat.Tag.EntryMarkerName;
+			var tag = seat.Tag;
 			var owner = seat.Vehicle;
-			// Turret entry markers can be on the hull, beside the gunner's step.
-			if ( owner.Definition.FindMarker( entry ) is null && owner.ParentVehicle.IsValid() ) owner = owner.ParentVehicle;
-			if ( seat.IsGunner && !seat.IsDriver && owner.Definition.FindMarker( entry ) is null ) entry = "gunner_enter";
-			if ( owner.Definition.FindMarker( entry ) is not null )
-				distance = Math.Min( distance, player.WorldPosition.Distance( owner.MarkerWorld( entry ).Position ) );
-			if ( seat.IsDriver ) distance /= 1.5f;
-			if ( distance >= best ) continue;
-			picked = seat;
-			best = distance;
+			var relative = (System.Numerics.Vector3)((player.Velocity - owner.SimVelocity) / WorldUnits.WorldScale);
+			// Halo also measures to where the seat's enter animation starts; the passing entry marker stands in for it.
+			var distance = centre.Distance( seat.WorldPosition );
+			var passed = false;
+			for ( var i = 0; owner.Definition.FindMarker( tag.EntryMarkerName, i ) is not null; i++ )
+			{
+				var marker = owner.MarkerWorld( tag.EntryMarkerName, i );
+				if ( !VehicleSeatEntry.PassesEntryTest( tag, marker.Position / WorldUnits.WorldScale, marker.Rotation.Forward, camera, aim, relative ) ) continue;
+				passed = true;
+				distance = MathF.Min( distance, centre.Distance( marker.Position ) );
+			}
+			if ( passed ) choice.Offer( seat, seat.IsDriver, distance );
 		}
-		return picked;
+		return choice.Best;
 	}
 
 	public bool CanPress( IPressable.Event e ) => e.Source is PlayerController player && (CanFlip || PickSeat( player ) is not null);

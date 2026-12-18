@@ -405,6 +405,9 @@ public static class VehicleReader
 				YawMin: s.F32( 0xB4 ),
 				YawMax: s.F32( 0xB8 ),
 				EntryRadius: s.F32( 0xBC ),
+				EntryConeAngle: s.F32( 0xC0 ),
+				EntryFacingAngle: s.F32( 0xC4 ),
+				MaximumRelativeVelocity: s.F32( 0xC8 ),
 				TurnoverTime: s.F32( 0x24 ),
 				HudTagPath: hud ) );
 		}
