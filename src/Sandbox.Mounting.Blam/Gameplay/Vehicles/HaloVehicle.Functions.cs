@@ -216,6 +216,7 @@ public sealed partial class HaloVehicle {
 
 	// suspension
 
+	// Run through WalkThroughCollision.Run: Halo 3's walk-through collision is no ground for the wheels, and the tag list is full.
 	SceneTrace StructureTrace( Vector3 from, Vector3 to ) => Scene.Trace.Ray( from, to )
 		.IgnoreGameObjectHierarchy( GameObject )
 		.WithoutTags( "player", "playercontroller", "trigger", "projectile", "debris", "ragdoll", "viewmodel", "item", Tag );
@@ -247,7 +248,7 @@ public sealed partial class HaloVehicle {
 			var offset = suspension.FullCompressionGroundDepth - centerOfMass[2] - extent;
 			var start = position + normal * HaloUnits.ToInches( offset );
 			var end = start + normal * HaloUnits.ToInches( extent + extent );
-			var tr = StructureTrace( start, end ).Run();
+			var tr = Sandbox.Mounting.Blam.WalkThroughCollision.Run( StructureTrace( start, end ) );
 			var t = tr.Hit ? tr.Fraction : 1;
 
 			var shift = Math.Clamp( (1 - t) + (1 - t), 0, 1 );
@@ -306,7 +307,7 @@ public sealed partial class HaloVehicle {
 			}
 			else {
 				// Grounded when the sphere reaches into the ground.
-				var reach = StructureTrace( center, center + down * (radius + 4) ).Run();
+				var reach = Sandbox.Mounting.Blam.WalkThroughCollision.Run( StructureTrace( center, center + down * (radius + 4) ) );
 				if ( !reach.Hit || reach.Distance > radius ) continue;
 				slide = SlideVelocity( def, point, center );
 			}
@@ -315,7 +316,7 @@ public sealed partial class HaloVehicle {
 			if ( speed <= 0.03f ) continue;
 			var scale = Math.Clamp( (speed - 0.03f) * 4.5454545f, 0, 1 );
 
-			var tr = StructureTrace( center, center + down * (radius + groundDepth) ).Run();
+			var tr = Sandbox.Mounting.Blam.WalkThroughCollision.Run( StructureTrace( center, center + down * (radius + groundDepth) ) );
 			if ( !tr.Hit || tr.StartedSolid ) continue;
 
 			// Halo places it 0.003 WU above the ground under the point.
@@ -398,7 +399,7 @@ public sealed partial class HaloVehicle {
 			var forward = marker.Rotation.Forward;
 			// Halo's cone is 15 radians, not degrees, so the trace can point almost anywhere.
 			var direction = RandomInCone( forward, 15f );
-			var tr = StructureTrace( marker.Position, marker.Position + direction * HaloUnits.ToInches( 1 ) ).Run();
+			var tr = Sandbox.Mounting.Blam.WalkThroughCollision.Run( StructureTrace( marker.Position, marker.Position + direction * HaloUnits.ToInches( 1 ) ) );
 			if ( !tr.Hit ) continue;
 
 			var scale = Math.Clamp( -forward.z * (1 - tr.Fraction) * _seatPower, 0, 1 );

@@ -20,6 +20,7 @@ public sealed class SandboxVehicleWorld : IMassPointWorld {
 		_self = self;
 	}
 
+	// Halo 3's walk-through collision isn't level either (WalkThroughCollision): the tag list is full, so its hits are dropped after the trace.
 	SceneTrace Level( SceneTrace trace ) => trace.IgnoreGameObjectHierarchy( _self )
 		.WithoutTags( "player", "playercontroller", "trigger", "projectile", "debris", "ragdoll", "viewmodel", HaloVehicle.Tag );
 
@@ -47,7 +48,7 @@ public sealed class SandboxVehicleWorld : IMassPointWorld {
 
 		var center = body.Position * Scale;
 		foreach ( var hit in Level( _scene.Trace.Sphere( reach * Scale, center, center ) ).RunAll() ) {
-			if ( hit.Body is { } found && IsLevel( found ) && !_bodies.Contains( found ) )
+			if ( hit.Body is { } found && IsLevel( found ) && !Sandbox.Mounting.Blam.WalkThroughCollision.IsWalkThrough( hit ) && !_bodies.Contains( found ) )
 				_bodies.Add( found );
 		}
 	}
@@ -72,7 +73,7 @@ public sealed class SandboxVehicleWorld : IMassPointWorld {
 
 			// A short ray at the closest point gives the face's side and material.
 			var direction = distance > 0.01f ? -offset / distance : Vector3.Down;
-			var tr = Level( _scene.Trace.Ray( c, p + direction * 2 ) ).Run();
+			var tr = Sandbox.Mounting.Blam.WalkThroughCollision.Run( Level( _scene.Trace.Ray( c, p + direction * 2 ) ) );
 			if ( tr.Hit && !tr.StartedSolid && distance > 0.01f && Vector3.Dot( tr.Normal, offset ) < 0 )
 				continue;
 
@@ -92,7 +93,7 @@ public sealed class SandboxVehicleWorld : IMassPointWorld {
 		t = 1;
 		normal = Vector3.Up;
 		var s = start * Scale;
-		var tr = Level( _scene.Trace.Ray( s, s + delta * Scale ) ).Run();
+		var tr = Sandbox.Mounting.Blam.WalkThroughCollision.Run( Level( _scene.Trace.Ray( s, s + delta * Scale ) ) );
 		if ( !tr.Hit || tr.StartedSolid || !IsLevel( tr.Body ) || Vector3.Dot( tr.Normal, delta ) >= 0 ) return false;
 
 		t = tr.Fraction;

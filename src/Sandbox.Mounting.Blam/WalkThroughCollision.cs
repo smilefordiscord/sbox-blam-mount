@@ -23,4 +23,17 @@ public static class WalkThroughCollision
 		collider.Model = model;
 		collider.Static = true;
 	}
+
+	public static bool IsWalkThrough( in SceneTraceResult hit ) => hit.GameObject?.Tags.Has( Tag ) == true;
+
+	// The first hit that isn't walk-through collision, for traces that already skip the 8 tags s&box honours.
+	public static SceneTraceResult Run( SceneTrace trace )
+	{
+		foreach ( var hit in trace.RunAll() )
+		{
+			if ( !IsWalkThrough( hit ) )
+				return hit;
+		}
+		return default;
+	}
 }
