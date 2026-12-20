@@ -191,14 +191,8 @@ public sealed record ScenarioOffsets
 	public int KillTriggers { get; init; } = 0x484;
 	public int SafeZoneTriggers { get; init; } = 0x490;
 	public int ScriptExpressions { get; init; } = 0x49C;
-
-	// The acoustics palette: the element, and its background and inside-cluster looping sounds.
-	public int AcousticsPalette { get; init; } = 0x4C0;
-	public int AcousticsPaletteSize { get; init; } = 0x54;
-	public int AcousticsBackgroundSound { get; init; } = 0x1C;
-	public int AcousticsInsideClusterSound { get; init; } = 0x2C;
-
-	public int AtmospherePalette { get; init; } = 0x4F0;
+	public int AtmospherePalette
+ { get; init; } = 0x4F0;
 	public int CameraFxPalette { get; init; } = 0x4FC;
 	public int ClusterData { get; init; } = 0x508;
 	public int CameraFx { get; init; } = 0x660;

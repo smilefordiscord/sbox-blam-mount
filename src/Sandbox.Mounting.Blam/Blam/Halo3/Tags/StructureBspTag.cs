@@ -31,7 +31,8 @@ public sealed record StructureInstance( int Index, float Scale, Vector3 Forward,
 	public Vector3 TransformDirection( Vector3 d ) => d.X * Forward + d.Y * Left + d.Z * Up;
 }
 
-// An instanced geometry definition (0xC4, in the BSP's tag resources): its mesh in the lightmap BSP's geometry, its compression bounds, its own collision.
+// An instanced geometry definition (in the BSP's tag resources): its mesh
+ in the lightmap BSP's geometry, its compression bounds, its own collision.
 public sealed record InstancedGeometryDefinition( int Index, int Mesh, int Compression, Vector3 BoundingOffset, float BoundingRadius, CollisionBsp Collision );
 
 public sealed record StructureCollisionMaterial( TagEntry Shader, int GlobalMaterial );
@@ -51,6 +52,11 @@ public sealed record StructureBspOffsets
 
 	// The structure_bsp_tag_resources handle: collision BSP and instanced geometry definitions.
 	public int TagResources { get; init; } = 0x38C;
+
+	// An instanced geometry definition in those resources: the element, and its mesh and compression indices.
+	public int InstancedDefinitionSize { get; init; } = 0xC4;
+	public int InstancedDefinitionMesh { get; init; } = 0xBC;
+	public int InstancedDefinitionCompression { get; init; } = 0xBE;
 }
 
 // A scenario_structure_bsp (sbsp) tag (geometry.md §2). Its own render geometry resource is dead: the vertices and indices are in the matching Lbsp's.
@@ -158,12 +164,13 @@ public sealed class StructureBspTag
 
 	static StructureBspResources ReadResources( TagEntry tag )
 	{
-		var data = tag.Cache.Resources.Read( tag.Data.U32( tag.Cache.Game.Offsets.StructureBsp.TagResources ) );
+		var at = tag.Cache.Game.Offsets.StructureBsp;
+		var data = tag.Cache.Resources.Read( tag.Data.U32( at.TagResources ) );
 
 		if ( data is null || !data.HasPrimary )
 			return null;
 
-		// Root: collision BSPs (0x60), large collision BSPs, instanced geometry definitions (0xC4), havok data.
+		// Root: collision BSPs (0x60), large collision BSPs, instanced geometry definitions, havok data.
 		var root = data.Root;
 		CollisionBsp collision = null;
 		foreach ( var c in data.Block( root, CollisionBsp.Size ) )
@@ -173,9 +180,9 @@ public sealed class StructureBspTag
 		}
 
 		var definitions = new List<InstancedGeometryDefinition>();
-		foreach ( var o in data.Block( root + 0x18, 0xC4 ) )
+		foreach ( var o in data.Block( root + 0x18, at.InstancedDefinitionSize ) )
 		{
-			definitions.Add( new InstancedGeometryDefinition( definitions.Count, data.I16( o + 0xBC ), data.I16( o + 0xBE ),
+			definitions.Add( new InstancedGeometryDefinition( definitions.Count, data.I16( o + at.InstancedDefinitionMesh ), data.I16( o + at.InstancedDefinitionCompression ),
 				new Vector3( data.F32( o + 4 ), data.F32( o + 8 ), data.F32( o + 0xC ) ), data.F32( o + 0x10 ), CollisionBsp.FromResource( data, o + 0x14 ) ) );
 		}
 

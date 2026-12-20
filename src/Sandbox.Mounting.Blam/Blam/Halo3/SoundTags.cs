@@ -36,7 +36,23 @@ public sealed record SoundScale( float GainMin, float GainMax, short PitchMin, s
 public sealed record SoundClass( float DistanceMin, float DistanceMax, float GainMin, float GainMax, bool Multilingual,
 	float DontPlayDistance = 0, float AttackDistance = 0, int MaxPerTag = 0, int MaxPerObject = 0, int PreemptionMs = 0 );
 
-// The sound classes the globals reference (matg sound globals +0x3D4, first entry's +0x0).
+// Per-game layout of matg sound globals and sncl entries; defaults are Halo 3's.
+public sealed record SoundClassesOffsets
+{
+	public int GlobalsBlock { get; init; } = 0x3D4;
+	public int GlobalsSize { get; init; } = 0x50;
+	public int ClassSize { get; init; } = 0x98;
+	public int PreemptionTime { get; init; } = 0x04;
+	public int InternalFlags { get; init; } = 0x08;
+	public int DontPlayDistance { get; init; } = 0x34;
+	public int AttackDistance { get; init; } = 0x38;
+	public int MinimumDistance { get; init; } = 0x3C;
+	public int MaximumDistance { get; init; } = 0x40;
+	public int GainMin { get; init; } = 0x44;
+	public int GainMax { get; init; } = 0x48;
+}
+
+// The sound classes the globals reference (matg sound globals, first entry's sncl ref at +0x0).
 public sealed class SoundClasses
 {
 	const ushort MultilingualFlag = 1 << 7;
@@ -45,9 +61,11 @@ public sealed class SoundClasses
 
 	SoundClasses( TagEntry tag )
 	{
-		Classes = tag.Data.Block( 0x0, 0x98 )
-			.Select( e => new SoundClass( e.F32( 0x3C ), e.F32( 0x40 ), e.F32( 0x44 ), e.F32( 0x48 ), (e.U16( 0x8 ) & MultilingualFlag) != 0,
-				e.F32( 0x34 ), e.F32( 0x38 ), e.I16( 0x0 ), e.I16( 0x2 ), e.I32( 0x4 ) ) )
+		var o = tag.Cache.Game.Offsets.SoundClasses;
+		Classes = tag.Data.Block( 0x0, o.ClassSize )
+			.Select( e => new SoundClass( e.F32( o.MinimumDistance ), e.F32( o.MaximumDistance ), e.F32( o.GainMin ), e.F32( o.GainMax ),
+				(e.U16( o.InternalFlags ) & MultilingualFlag) != 0,
+				e.F32( o.DontPlayDistance ), e.F32( o.AttackDistance ), e.I16( 0x0 ), e.I16( 0x2 ), e.I32( o.PreemptionTime ) ) )
 			.ToList();
 	}
 
@@ -57,7 +75,8 @@ public sealed class SoundClasses
 		if ( globals.IsNull )
 			return null;
 
-		var soundGlobals = globals.Element( 0x3D4, 0x50, 0 );
+		var o = cache.Game.Offsets.SoundClasses;
+		var soundGlobals = globals.Element( o.GlobalsBlock, o.GlobalsSize, 0 );
 		var tag = soundGlobals.IsNull ? null : soundGlobals.Reference( 0x0 );
 		return tag is not null && tag.Class == new TagClass( "sncl" ) && tag.Address != 0 ? new SoundClasses( tag ) : null;
 	}
@@ -65,10 +84,34 @@ public sealed class SoundClasses
 	public SoundClass Get( int index ) => index >= 0 && index < Classes.Count ? Classes[index] : null;
 }
 
+// Per-game layout of ugh! blocks and elements; defaults are Halo 3's.
+public sealed record SoundGestaltOffsets
+{
+	public int PlaybackSize { get; init; } = 0x44;
+	public int PlaybackDontPlayDistance { get; init; } = 0x04;
+	public int PlaybackAttackDistance { get; init; } = 0x08;
+	public int PlaybackMinimumDistance { get; init; } = 0x0C;
+	public int PlaybackMaximumDistance { get; init; } = 0x10;
+	public int PlaybackSkipFraction { get; init; } = 0x14;
+	public int PlaybackMaximumBendPerSecond { get; init; } = 0x18;
+	public int PlaybackGainBase { get; init; } = 0x1C;
+	public int PlaybackGainVariance { get; init; } = 0x20;
+	public int PlaybackRandomPitchBounds { get; init; } = 0x24;
+	public int PitchRangeParametersBlock { get; init; } = 0x34;
+	public int PitchRangeParameterSize { get; init; } = 0x0E;
+	public int PitchRangeParameterBendBounds { get; init; } = 0x02;
+	public int PitchRangeParameterMaxGainBounds { get; init; } = 0x06;
+	public int PitchRangesBlock { get; init; } = 0x40;
+	public int PermutationsBlock { get; init; } = 0x4C;
+	public int PermutationSize { get; init; } = 0x14;
+	public int PermutationHash { get; init; } = 0x10;
+}
+
 // The map's sound gestalt (ugh!): every snd! only indexes into it. Each tag-bearing map has its own complete one.
 public sealed class SoundGestalt
 {
 	readonly TagView _data;
+	readonly SoundGestaltOffsets _offsets;
 	readonly string[] _importNames;
 
 	public TagEntry Tag { get; }
@@ -77,6 +120,7 @@ public sealed class SoundGestalt
 	{
 		Tag = tag;
 		_data = tag.Data;
+		_offsets = tag.Cache.Game.Offsets.SoundGestalt;
 		_importNames = _data.Block( 0x28, 4 ).Select( e => e.StringId( 0 ) ?? "" ).ToArray();
 	}
 
@@ -102,11 +146,13 @@ public sealed class SoundGestalt
 
 	public SoundPlayback GetPlayback( int index )
 	{
-		var p = _data.Element( 0x10, 0x44, index );
+		var o = _offsets;
+		var p = _data.Element( 0x10, o.PlaybackSize, index );
 		if ( p.IsNull )
 			return SoundPlayback.None;
 
-		return new SoundPlayback( p.U32( 0x0 ), p.F32( 0x4 ), p.F32( 0x8 ), p.F32( 0xC ), p.F32( 0x10 ), p.F32( 0x14 ), p.F32( 0x1C ), p.F32( 0x20 ), p.I16( 0x24 ), p.I16( 0x26 ), p.F32( 0x18 ) );
+		return new SoundPlayback( p.U32( 0x0 ), p.F32( o.PlaybackDontPlayDistance ), p.F32( o.PlaybackAttackDistance ), p.F32( o.PlaybackMinimumDistance ), p.F32( o.PlaybackMaximumDistance ),
+			p.F32( o.PlaybackSkipFraction ), p.F32( o.PlaybackGainBase ), p.F32( o.PlaybackGainVariance ), p.I16( o.PlaybackRandomPitchBounds ), p.I16( o.PlaybackRandomPitchBounds + 2 ), p.F32( o.PlaybackMaximumBendPerSecond ) );
 	}
 
 	public SoundScale GetScale( int index )
@@ -120,17 +166,24 @@ public sealed class SoundGestalt
 
 	public IReadOnlyList<SoundPitchRange> GetPitchRanges( int first, int count )
 	{
+		var o = _offsets;
 		var ranges = new List<SoundPitchRange>();
 		for ( var r = first; first >= 0 && r < first + count; r++ )
 		{
-			var range = _data.Element( 0x40, 0xC, r );
+			var range = _data.Element( o.PitchRangesBlock, 0xC, r );
 			if ( range.IsNull )
 				break;
 
 			short natural = 0, bendMin = short.MinValue, bendMax = short.MaxValue, maxGainMin = short.MinValue, maxGainMax = short.MaxValue;
-			var parameters = _data.Element( 0x34, 0xE, range.I16( 2 ) );
+			var parameters = _data.Element( o.PitchRangeParametersBlock, o.PitchRangeParameterSize, range.I16( 2 ) );
 			if ( !parameters.IsNull )
-				(natural, bendMin, bendMax, maxGainMin, maxGainMax) = (parameters.I16( 0 ), parameters.I16( 2 ), parameters.I16( 4 ), parameters.I16( 6 ), parameters.I16( 8 ));
+			{
+				natural = parameters.I16( 0 );
+				bendMin = parameters.I16( o.PitchRangeParameterBendBounds );
+				bendMax = parameters.I16( o.PitchRangeParameterBendBounds + 2 );
+				maxGainMin = parameters.I16( o.PitchRangeParameterMaxGainBounds );
+				maxGainMax = parameters.I16( o.PitchRangeParameterMaxGainBounds + 2 );
+			}
 
 			// Low 16 bits: first permutation; bits 20-25: permutation count.
 			var encoded = range.U32( 8 );
@@ -140,11 +193,11 @@ public sealed class SoundGestalt
 			var permutations = new List<SoundPermutation>( permutationCount );
 			for ( var p = firstPermutation; p < firstPermutation + permutationCount; p++ )
 			{
-				var permutation = _data.Element( 0x4C, 0x14, p );
+				var permutation = _data.Element( o.PermutationsBlock, o.PermutationSize, p );
 				if ( permutation.IsNull )
 					break;
 
-				permutations.Add( new SoundPermutation( ImportName( permutation.I16( 0 ) ), permutation.U32( 0x10 ), permutation.I8( 0xE ), permutation.U16( 2 ) / 65535f ) );
+				permutations.Add( new SoundPermutation( ImportName( permutation.I16( 0 ) ), permutation.U32( o.PermutationHash ), permutation.I8( 0xE ), permutation.U16( 2 ) / 65535f ) );
 			}
 
 			ranges.Add( new SoundPitchRange( ImportName( range.I16( 0 ) ), natural, bendMin, bendMax, maxGainMin, maxGainMax, permutations ) );
@@ -154,7 +207,16 @@ public sealed class SoundGestalt
 	}
 }
 
-// A Halo 3 sound tag (snd!, 0x24): flags, class, then indices into the map's gestalt.
+// Per-game layout of snd! fields and distance inheritance; defaults are Halo 3's.
+public sealed record SoundTagOffsets
+{
+	public int PlaybackIndex { get; init; } = 0x0C;
+	public int ScaleIndex { get; init; } = 0x0E;
+	public int ResourceHandle { get; init; } = 0x18;
+	public bool ZeroInheritsClassDistances { get; init; }
+}
+
+// A Gen3 sound tag (snd!): flags, class, then indices into the map's gestalt.
 public sealed class SoundTag
 {
 	public static readonly TagClass Class = new( "snd!" );
@@ -173,11 +235,12 @@ public sealed class SoundTag
 	{
 		Tag = tag;
 		var data = tag.Data;
+		var o = tag.Cache.Game.Offsets.SoundTag;
 		Flags = data.U16( 0x0 );
 		SoundClass = data.U8( 0x2 );
 		(SampleRate, Channels, Compression) = gestalt.GetCodec( data.I16( 0x4 ) );
-		Playback = gestalt.GetPlayback( data.I16( 0xC ) );
-		Scale = gestalt.GetScale( data.I16( 0xE ) );
+		Playback = gestalt.GetPlayback( data.I16( o.PlaybackIndex ) );
+		Scale = gestalt.GetScale( data.I16( o.ScaleIndex ) );
 		PitchRanges = gestalt.GetPitchRanges( data.I16( 0x6 ), data.U8( 0x3 ) );
 	}
 
@@ -189,18 +252,33 @@ public sealed class SoundTag
 
 	public IEnumerable<SoundPermutation> Permutations => PitchRanges.SelectMany( r => r.Permutations );
 
-	// Halo 3's 4-point distance envelope: each bit 0..3 in playback DistanceFlags inherits that distance from the sound class.
-	public (float DontPlay, float Attack, float Minimum, float Maximum) GetFullDistances( SoundClass soundClass )
+	// Resolves a sound's 4-point distance envelope from playback and sound class, using DistanceFlags bits 0..3 for Halo 3/ODST or zero-means-inherit for Reach.
+	public static (float DontPlay, float Attack, float Minimum, float Maximum) ResolveDistances( SoundPlayback playback, SoundClass soundClass, bool zeroInherits )
 	{
-		var flags = Playback.DistanceFlags;
-		var dontPlay = (flags & 1) != 0 ? soundClass?.DontPlayDistance ?? 0 : Playback.DontPlayDistance;
-		var attack = (flags & 2) != 0 ? soundClass?.AttackDistance ?? 0 : Playback.AttackDistance;
-		var minimum = (flags & 4) != 0 ? soundClass?.DistanceMin ?? 0 : Playback.MinimumDistance;
-		var maximum = (flags & 8) != 0 ? soundClass?.DistanceMax ?? 0 : Playback.MaximumDistance;
-		if ( maximum <= 0 ) maximum = soundClass?.DistanceMax ?? 0;
-		if ( minimum <= 0 ) minimum = soundClass?.DistanceMin ?? 0;
+		float dontPlay, attack, minimum, maximum;
+		if ( zeroInherits )
+		{
+			dontPlay = playback.DontPlayDistance > 0 ? playback.DontPlayDistance : soundClass?.DontPlayDistance ?? 0;
+			attack = playback.AttackDistance > 0 ? playback.AttackDistance : soundClass?.AttackDistance ?? 0;
+			minimum = playback.MinimumDistance > 0 ? playback.MinimumDistance : soundClass?.DistanceMin ?? 0;
+			maximum = playback.MaximumDistance > 0 ? playback.MaximumDistance : soundClass?.DistanceMax ?? 0;
+		}
+		else
+		{
+			var flags = playback.DistanceFlags;
+			dontPlay = (flags & 1) != 0 ? soundClass?.DontPlayDistance ?? 0 : playback.DontPlayDistance;
+			attack = (flags & 2) != 0 ? soundClass?.AttackDistance ?? 0 : playback.AttackDistance;
+			minimum = (flags & 4) != 0 ? soundClass?.DistanceMin ?? 0 : playback.MinimumDistance;
+			maximum = (flags & 8) != 0 ? soundClass?.DistanceMax ?? 0 : playback.MaximumDistance;
+			if ( maximum <= 0 ) maximum = soundClass?.DistanceMax ?? 0;
+			if ( minimum <= 0 ) minimum = soundClass?.DistanceMin ?? 0;
+		}
 		return (MathF.Max( dontPlay, 0 ), MathF.Max( attack, 0 ), MathF.Max( minimum, 0.001f ), MathF.Max( maximum, 0 ));
 	}
+
+	// The sound's 4-point distance envelope, inheriting from the sound class by this game's rule.
+	public (float DontPlay, float Attack, float Minimum, float Maximum) GetFullDistances( SoundClass soundClass ) =>
+		ResolveDistances( Playback, soundClass, Tag.Cache.Game.Offsets.SoundTag.ZeroInheritsClassDistances );
 
 	// The playback's distances where set, else the sound class's; the minimum is at least 0.001.
 	public (float Minimum, float Maximum) GetDistances( SoundClass soundClass )

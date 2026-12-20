@@ -27,7 +27,6 @@ public sealed record Gen3Game
 
 	public required TagLayouts Layouts { get; init; }
 
-	// Where the shared readers find fields that moved in this game.
 	public Gen3Offsets Offsets { get; init; } = new();
 
 	public static Gen3Game Halo3 { get; } = new()
@@ -56,6 +55,83 @@ public sealed record Gen3Game
 		TagsMarkerOffset = 0x48,
 		DllName = "haloreach.dll",
 		Layouts = new TagLayouts(),
+		Offsets = Halo3.Offsets with
+		{
+			SoundClasses = Halo3.Offsets.SoundClasses with
+			{
+				GlobalsSize = 0x6C,
+				ClassSize = 0xD4,
+				PreemptionTime = 0x08,
+				InternalFlags = 0x0C,
+				DontPlayDistance = 0x40,
+				AttackDistance = 0x44,
+				MinimumDistance = 0x48,
+				MaximumDistance = 0x54,
+				GainMin = 0x5C,
+				GainMax = 0x60,
+			},
+			SoundGestalt = Halo3.Offsets.SoundGestalt with
+			{
+				PlaybackSize = 0x54,
+				PlaybackSkipFraction = 0x04,
+				PlaybackMaximumBendPerSecond = 0x08,
+				PlaybackDontPlayDistance = 0x10,
+				PlaybackAttackDistance = 0x14,
+				PlaybackMinimumDistance = 0x18,
+				PlaybackMaximumDistance = 0x24,
+				PlaybackGainBase = 0x2C,
+				PlaybackGainVariance = 0x30,
+				PlaybackRandomPitchBounds = 0x34,
+				PitchRangeParametersBlock = 0x40,
+				PitchRangeParameterSize = 0x10,
+				PitchRangeParameterBendBounds = 0x04,
+				PitchRangeParameterMaxGainBounds = 0x08,
+				PitchRangesBlock = 0x4C,
+				PermutationsBlock = 0x58,
+				PermutationSize = 0x18,
+				PermutationHash = 0x14,
+			},
+			SoundTag = Halo3.Offsets.SoundTag with
+			{
+				PlaybackIndex = 0x0E,
+				ScaleIndex = 0x10,
+				ResourceHandle = 0x1C,
+				ZeroInheritsClassDistances = true,
+			},
+			LoopingSound = Halo3.Offsets.LoopingSound with
+			{
+				SoundClass = 0x18,
+				TracksBlock = 0x20,
+				TrackSize = 0xB0,
+				TrackFlagsIsU16 = true,
+				TrackStart = 0x0C,
+				TrackLoop = 0x1C,
+				TrackEnd = 0x2C,
+				TrackAlternateLoop = 0x3C,
+				TrackAlternateEnd = 0x4C,
+				TrackFadeInDuration = 0x7C,
+				TrackFadeOutDuration = 0x84,
+				DetailsBlock = 0x2C,
+				DetailSize = 0x48,
+				DetailPeriodBounds = 0x18,
+				DetailGain = 0x20,
+				DetailFlags = 0x2C,
+				DetailYawBounds = 0x30,
+				DetailPitchBounds = 0x38,
+				DetailDistanceBounds = 0x40,
+			},
+			SoundPlacements = Halo3.Offsets.SoundPlacements with
+			{
+				AttachmentsBlock = 0x104,
+				AcousticsInBsp = true,
+				AcousticsBlock = 0x18C,
+				AcousticsSize = 0x78,
+				AcousticsBackgroundSound = 0x20,
+				AcousticsInsideSound = 0x30,
+				BspClustersBlock = 0x138,
+				BspClusterSize = 0x8C,
+			},
+		},
 	};
 
 	// ODST's tags are Halo 3's from one branch earlier plus its own additions: the same fields, shifted at a few places per tag (docs/odst/README.md).
@@ -92,10 +168,6 @@ public sealed record Gen3Game
 			KillTriggers = 0x4C4,
 			SafeZoneTriggers = 0x4D0,
 			ScriptExpressions = 0x4DC,
-			AcousticsPalette = 0x500,
-			AcousticsPaletteSize = 0x58,
-			AcousticsBackgroundSound = 0x20,
-			AcousticsInsideClusterSound = 0x30,
 			AtmospherePalette = 0x530,
 			CameraFxPalette = 0x53C,
 			ClusterData = 0x548,
@@ -121,13 +193,54 @@ public sealed record Gen3Game
 			DecoratorGeometry = 0x1CC,
 			Geometry = 0x2E4,
 			TagResources = 0x380,
+			InstancedDefinitionSize = 0xB8,
+			InstancedDefinitionMesh = 0xB0,
+			InstancedDefinitionCompression = 0xB2,
 		};
 
 		return h3 with
 		{
 			Scenario = scenario,
 			StructureBsp = bsp,
+
+			// ugh!: a pitch range distances block at 0x34 moves the rest +0xC; pitch range parameters gain a distance index before the bounds.
+			SoundGestalt = h3.SoundGestalt with
+			{
+				PitchRangeParametersBlock = 0x40,
+				PitchRangeParameterSize = 0x10,
+				PitchRangeParameterBendBounds = 0x04,
+				PitchRangeParameterMaxGainBounds = 0x08,
+				PitchRangesBlock = 0x4C,
+				PermutationsBlock = 0x58,
+			},
+
+			// lsnd tracks: fade modes after the fade in and fade out durations.
+			LoopingSound = h3.LoopingSound with
+			{
+				TrackSize = 0xA0,
+				TrackFadeOutDuration = 0x14,
+				TrackStart = 0x1C,
+				TrackLoop = 0x2C,
+				TrackEnd = 0x3C,
+				TrackAlternateLoop = 0x4C,
+				TrackAlternateEnd = 0x5C,
+			},
+
+			// Object attachments gain a flags field at the start; the scnr structure acoustics palette and sbsp clusters move with their tags.
+			SoundPlacements = h3.SoundPlacements with
+			{
+				AttachmentSize = 0x24,
+				AttachmentType = 0x4,
+				AttachmentMarker = 0x14,
+				AttachmentPrimaryScale = 0x1C,
+				AcousticsBlock = 0x500,
+				AcousticsSize = 0x58,
+				AcousticsBackgroundSound = 0x20,
+				AcousticsInsideSound = 0x30,
+				BspClustersBlock = 0xB8,
+			},
 		};
+
 	}
 
 	// Halo 3, ODST or Reach by mount ident, or null.
