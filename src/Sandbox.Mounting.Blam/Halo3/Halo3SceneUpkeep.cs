@@ -178,7 +178,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_bloomSettings = BloomSettings.From( _cameraFx );
 			_screenEffects = new Halo3ScreenEffects( ScreenEffectTag.ForScenario( cache ) );
 			Halo3ScreenEffects.Register( Scene, _screenEffects );
-			_visr = Halo3Visr.For( cache, Scene );
+			_visr = Halo3Visr.For( cache, Scene, marker );
 			_distortion = new Halo3Distortion();
 			Halo3Distortion.Register( Scene, _distortion );
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
@@ -326,7 +326,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_screenEffects.Step( dt );
 			var frame = Frame( camera, frameTime );
 			_postFx.Update( frame );
-			_visr?.KeepPass( camera, _postFx, _bloomSettings );
+			_visr?.KeepPass( Scene, camera, _postFx, _bloomSettings );
 			KeepUnderwater( camera, frame );
 			_patchyFog?.Update( camera, SettingOf( _cluster ), dt );
 		}

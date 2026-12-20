@@ -88,6 +88,19 @@ public sealed class VisionModeTests
 		Assert.Equal( 1f, b.GetObjectFalloff().Evaluate( 0.5f, 0f ) );
 	}
 
+	[Fact]
+	public void PlacementNameAndBipedAllegianceClassifyCleanly()
+	{
+		Assert.Equal( "sh_h100_000_001", VisionModeTag.ExtractPlacementName( "helmet_clue (sh_h100_000_001)" ) );
+		Assert.Equal( "plain_name", VisionModeTag.ExtractPlacementName( "plain_name" ) );
+
+		Assert.Equal( VisionModeTag.CategoryEnemy, VisionModeTag.ClassifyBipedName( "brute_captain (sq_brutes_0)" ) );
+		Assert.Equal( VisionModeTag.CategoryEnemy, VisionModeTag.ClassifyBipedName( "jackal_sniper" ) );
+		Assert.Equal( VisionModeTag.CategoryAlly, VisionModeTag.ClassifyBipedName( "odst_recon" ) );
+		Assert.Equal( VisionModeTag.CategoryAlly, VisionModeTag.ClassifyBipedName( "civilian_police" ) );
+		Assert.Equal( VisionModeTag.CategoryItem, VisionModeTag.ClassifyBipedName( "unknown_biped" ) );
+	}
+
 	static Halo3Function ConstantFunction( float value )
 	{
 		var bytes = new byte[0x20];

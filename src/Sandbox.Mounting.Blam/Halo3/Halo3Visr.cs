@@ -6,10 +6,13 @@ using Sandbox.Rendering;
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // ODST VISR (vision mode) runtime: flashlight toggle with on/off ramps and toggle sounds, vmdx colour/ping parameters,
-// near-field recon_flashlight_1p fill light, and the halo3_visr post-process command list (edge outlines + rmss noise).
+// near-field recon_flashlight_1p fill light, object classification mask (Item/Ally/Enemy/Objective/World), and the
+// halo3_visr post-process command list (edge outlines + rmss noise).
 sealed class Halo3Visr
 {
 	public const string ShaderPath = "shaders/halo3_visr.shader";
+	public const string MaskShaderPath = "shaders/halo3_visr_mask.shader";
+	public const string ObjectiveTag = "halo3_visr_objective";
 
 	// Toggle override: -1 uses the flashlight input, 0 forces VISR off, 1 forces VISR on.
 	[ConVar( "halo3_visr", Help = "ODST VISR mode: -1 uses the flashlight toggle (default), 0 forces off, 1 forces on." )]
@@ -25,14 +28,22 @@ sealed class Halo3Visr
 	}
 
 	static Material _material;
+	static Material[] _bucketMaterials;
+	static bool _maskMaterialTried;
+
+	// Stencil bucket encodings matching ODST's (int)(bucket * 0.25 * 255) -> 0, 63, 127, 191; world clear is 254/255.
+	static readonly float[] BucketValues = [0f / 255f, 63f / 255f, 127f / 255f, 191f / 255f];
+	const int MaxClassifiedRenderers = 256;
 
 	readonly CacheFile _cache;
+	readonly GameObject _marker;
 	readonly VisionModeTag _vmdx;
 	readonly ScreenEffectTag _screenEffect;
 	readonly ScreenShaderTag _noiseShader;
 	readonly LightTag _flashlight;
 	readonly TagEntry _soundOn;
 	readonly TagEntry _soundOff;
+	readonly HashSet<string> _scavengerHuntNames;
 
 	readonly Texture _maskTexture;
 	readonly Texture _warpTexture;
@@ -53,7 +64,7 @@ sealed class Halo3Visr
 
 	CommandList _commands;
 	readonly CameraLists _lists = new();
-	(Texture ExposureState, bool HasNoise)? _builtFor;
+	readonly List<(ModelRenderer Renderer, int Bucket, float DistSq)> _classified = new();
 
 	SceneSpotLight _headLight;
 	readonly HashSet<Component> _suppressedFlashlights = new();
@@ -63,14 +74,16 @@ sealed class Halo3Visr
 
 	public float VisionWeight { get; private set; }
 
-	Halo3Visr( CacheFile cache, VisionModeTag vmdx )
+	Halo3Visr( CacheFile cache, GameObject marker, VisionModeTag vmdx )
 	{
 		_cache = cache;
+		_marker = marker;
 		_vmdx = vmdx;
 		_ping = vmdx.OnFoot;
 		_screenEffect = VisionModeTag.ScreenEffectForScenario( cache );
 		_flashlight = VisionModeTag.FlashlightForScenario( cache );
 		(_soundOn, _soundOff) = VisionModeTag.ToggleSounds( cache );
+		_scavengerHuntNames = VisionModeTag.ScavengerHuntObjectNames( cache );
 
 		if ( _screenEffect is not null )
 		{
@@ -100,11 +113,11 @@ sealed class Halo3Visr
 	}
 
 	// Returns a VISR runtime only when the map's game data defines a vmdx; returns null on Halo 3.
-	public static Halo3Visr For( CacheFile cache, Scene scene )
+	public static Halo3Visr For( CacheFile cache, Scene scene, GameObject marker )
 	{
 		if ( VisionModeTag.ForScenario( cache ) is not { } vmdx )
 			return null;
-		var visr = new Halo3Visr( cache, vmdx );
+		var visr = new Halo3Visr( cache, marker, vmdx );
 		if ( scene is not null )
 			Scenes.AddOrUpdate( scene, visr );
 		return visr;
@@ -141,8 +154,8 @@ sealed class Halo3Visr
 		UpdateHeadLight( scene, camera, exposureStops );
 	}
 
-	// Uploads per-frame shader parameters and keeps the post-process command list attached while VISR is visible.
-	public void KeepPass( CameraComponent camera, Halo3PostFx postFx, BloomSettings bloom )
+	// Uploads per-frame shader parameters, gathers visible classified objects, and records the VISR command list.
+	public void KeepPass( Scene scene, CameraComponent camera, Halo3PostFx postFx, BloomSettings bloom )
 	{
 		if ( camera is null || VisionWeight <= 1e-4f )
 		{
@@ -154,69 +167,253 @@ sealed class Halo3Visr
 		if ( _material is null )
 			return;
 
+		EnsureBucketMaterials();
+
 		_maskTexture?.MarkUsed( 65535 );
 		_warpTexture?.MarkUsed( 65535 );
 		_detailTexture?.MarkUsed( 65535 );
 		_detailMaskTexture?.MarkUsed( 65535 );
 
-		var hasNoise = _noiseShader is not null && _warpTexture is not null && _detailTexture is not null;
-		UpdateParams( postFx, bloom, hasNoise );
+		_classified.Clear();
+		if ( _bucketMaterials is not null && scene is not null )
+			GatherClassified( scene, camera );
 
-		var key = (postFx?.State, hasNoise);
-		if ( camera != _lists.Camera || _builtFor != key )
+		var hasNoise = _noiseShader is not null && _warpTexture is not null && _detailTexture is not null;
+		var hasClassMask = _classified.Count > 0 && _bucketMaterials is not null;
+		UpdateParams( postFx, bloom, hasNoise, hasClassMask );
+
+		if ( camera != _lists.Camera || _commands is null )
 		{
 			RemovePass();
-			_commands = BuildCommands( postFx?.State, hasNoise );
-			_builtFor = key;
+			_commands = new CommandList( "Halo 3: ODST VISR" ) { Flags = CommandList.Flag.PostProcess };
 			_lists.Attach( camera );
 			// Runs right after Halo3PostFx (Stage.BeforePostProcess, order 0) and before HaloScreenEffect/HUD.
 			_lists.Add( _commands, Stage.BeforePostProcess, 10 );
 		}
+
+		RecordCommands( postFx?.State, hasNoise, hasClassMask );
 	}
 
-	CommandList BuildCommands( Texture exposureState, bool hasNoise )
+	static void EnsureBucketMaterials()
 	{
-		var commands = new CommandList( "Halo 3: ODST VISR" ) { Flags = CommandList.Flag.PostProcess };
-		var frame = commands.Attributes.GrabFrameTexture( "Halo3VisrSource" );
-		commands.Attributes.GrabDepthTexture( "Halo3VisrDepth" );
-		commands.Attributes.Set( "Halo3VisrParams", _params );
+		if ( _bucketMaterials is not null || _maskMaterialTried )
+			return;
+		_maskMaterialTried = true;
+
+		var mats = new Material[BucketValues.Length];
+		for ( var i = 0; i < BucketValues.Length; i++ )
+		{
+			var mat = Material.Create( $"halo3/visr_mask_{i}.vmat", MaskShaderPath, anonymous: true );
+			if ( mat is null )
+				return;
+			mat.Set( "g_flVisrBucket", BucketValues[i] );
+			mats[i] = mat;
+		}
+		_bucketMaterials = mats;
+	}
+
+	void RecordCommands( Texture exposureState, bool hasNoise, bool hasClassMask )
+	{
+		_commands.Reset();
+		var frame = _commands.Attributes.GrabFrameTexture( "Halo3VisrSource" );
+		_commands.Attributes.GrabDepthTexture( "Halo3VisrDepth" );
+		_commands.Attributes.Set( "Halo3VisrParams", _params );
 		if ( _maskTexture is not null )
-			commands.Attributes.Set( "Halo3VisrMask", _maskTexture );
+			_commands.Attributes.Set( "Halo3VisrMask", _maskTexture );
 		if ( exposureState is not null )
-			commands.Attributes.Set( "Halo3VisrExposureState", exposureState );
+			_commands.Attributes.Set( "Halo3VisrExposureState", exposureState );
+
+		RenderTargetHandle classMask = default;
+		if ( hasClassMask )
+		{
+			classMask = _commands.GetRenderTarget( "halo3_visr_mask", 1, ImageFormat.RGBA8888, ImageFormat.None );
+			_commands.ResourceBarrierTransition( classMask, ResourceState.RenderTarget );
+			_commands.SetRenderTarget( classMask );
+			_commands.Clear( new Color( 254f / 255f, 0f, 0f, 1f ), true, false, false );
+			for ( var i = 0; i < _classified.Count; i++ )
+			{
+				var (renderer, bucket, _) = _classified[i];
+				_commands.DrawRenderer( renderer, new RendererSetup { Material = _bucketMaterials[bucket] } );
+			}
+			_commands.ResourceBarrierTransition( classMask, ResourceState.PixelShaderResource );
+			_commands.Attributes.Set( "Halo3VisrClassMask", classMask.ColorTexture );
+		}
 
 		if ( hasNoise )
 		{
-			var outlined = commands.GetRenderTarget( "halo3_visr_out", 1, ImageFormat.RGBA16161616F, ImageFormat.None );
-			commands.ResourceBarrierTransition( outlined, ResourceState.RenderTarget );
-			commands.SetRenderTarget( outlined );
-			commands.Attributes.Set( "Halo3VisrSource", frame.ColorTexture );
-			commands.Attributes.Set( "Halo3VisrPass", 0 );
-			commands.Blit( _material );
-			commands.ResourceBarrierTransition( outlined, ResourceState.PixelShaderResource );
+			var outlined = _commands.GetRenderTarget( "halo3_visr_out", 1, ImageFormat.RGBA16161616F, ImageFormat.None );
+			_commands.ResourceBarrierTransition( outlined, ResourceState.RenderTarget );
+			_commands.SetRenderTarget( outlined );
+			_commands.Attributes.Set( "Halo3VisrSource", frame.ColorTexture );
+			_commands.Attributes.Set( "Halo3VisrPass", 0 );
+			_commands.Blit( _material );
+			_commands.ResourceBarrierTransition( outlined, ResourceState.PixelShaderResource );
 
-			commands.ClearRenderTarget();
-			commands.Attributes.Set( "Halo3VisrSource", outlined.ColorTexture );
-			commands.Attributes.Set( "Halo3VisrWarpMap", _warpTexture );
-			commands.Attributes.Set( "Halo3VisrDetailMap", _detailTexture );
+			_commands.ClearRenderTarget();
+			_commands.Attributes.Set( "Halo3VisrSource", outlined.ColorTexture );
+			_commands.Attributes.Set( "Halo3VisrWarpMap", _warpTexture );
+			_commands.Attributes.Set( "Halo3VisrDetailMap", _detailTexture );
 			if ( _detailMaskTexture is not null )
-				commands.Attributes.Set( "Halo3VisrDetailMask", _detailMaskTexture );
-			commands.Attributes.Set( "Halo3VisrPass", 1 );
-			commands.Blit( _material );
-			commands.ReleaseRenderTarget( outlined );
+				_commands.Attributes.Set( "Halo3VisrDetailMask", _detailMaskTexture );
+			_commands.Attributes.Set( "Halo3VisrPass", 1 );
+			_commands.Blit( _material );
+			_commands.ReleaseRenderTarget( outlined );
 		}
 		else
 		{
-			commands.ClearRenderTarget();
-			commands.Attributes.Set( "Halo3VisrSource", frame.ColorTexture );
-			commands.Attributes.Set( "Halo3VisrPass", 0 );
-			commands.Blit( _material );
+			_commands.ClearRenderTarget();
+			_commands.Attributes.Set( "Halo3VisrSource", frame.ColorTexture );
+			_commands.Attributes.Set( "Halo3VisrPass", 0 );
+			_commands.Blit( _material );
 		}
 
-		return commands;
+		if ( hasClassMask )
+			_commands.ReleaseRenderTarget( classMask );
 	}
 
-	void UpdateParams( Halo3PostFx postFx, BloomSettings bloom, bool hasNoise )
+	void GatherClassified( Scene scene, CameraComponent camera )
+	{
+		var eye = camera.WorldPosition;
+		var maxDistSbox = MathF.Max( _ping.MaxDistance, 5f ) * Halo3Mount.WorldScale;
+		var frustum = camera.GetFrustum();
+		var exclude = camera.RenderExcludeTags;
+		var localPlayer = scene.IsEditor ? null : SandboxPlayer.FindLocalPlayer();
+
+		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
+		{
+			if ( !renderer.IsValid() || !renderer.Active || renderer.Model is not { IsError: false } )
+				continue;
+			if ( renderer.RenderOptions.Overlay || renderer.RenderType == ModelRenderer.ShadowRenderType.ShadowsOnly )
+				continue;
+			var go = renderer.GameObject;
+			if ( exclude is not null && exclude.HasAny( go.Tags ) )
+				continue;
+			if ( go.Tags.Has( "viewmodel" ) || go.Tags.Has( "firstperson" ) || go.Tags.Has( "sky" ) || go.Tags.Has( ScenarioObjectsBuilder.SkyObjectTag ) )
+				continue;
+
+			var bounds = renderer.Bounds;
+			var radius = bounds.Size.Length * 0.5f;
+			var distSq = Vector3.DistanceBetweenSquared( bounds.Center, eye );
+			var limit = maxDistSbox + radius;
+			if ( distSq > limit * limit || !frustum.IsInside( bounds, true ) )
+				continue;
+
+			var bucket = ClassifyRenderer( renderer, localPlayer );
+			if ( bucket >= 0 && bucket < BucketValues.Length )
+				_classified.Add( (renderer, bucket, distSq) );
+		}
+
+		if ( _classified.Count > MaxClassifiedRenderers )
+		{
+			_classified.Sort( static ( a, b ) => a.DistSq.CompareTo( b.DistSq ) );
+			_classified.RemoveRange( MaxClassifiedRenderers, _classified.Count - MaxClassifiedRenderers );
+		}
+		if ( _classified.Count > 1 )
+			_classified.Sort( static ( a, b ) => a.Bucket.CompareTo( b.Bucket ) );
+	}
+
+	int ClassifyRenderer( ModelRenderer renderer, PlayerController localPlayer )
+	{
+		var go = renderer.GameObject;
+
+		// Check explicit VISR override tags first on the renderer or any ancestor.
+		for ( var cur = go; cur.IsValid(); cur = cur.Parent )
+		{
+			if ( cur.Tags.Has( "visr_world" ) )
+				return -1;
+			if ( cur.Tags.Has( "visr_objective" ) || cur.Tags.Has( ObjectiveTag ) || cur.Tags.Has( "halo3_terminal" ) )
+				return VisionModeTag.CategoryObjective;
+			if ( cur.Tags.Has( "visr_enemy" ) )
+				return VisionModeTag.CategoryEnemy;
+			if ( cur.Tags.Has( "visr_ally" ) )
+				return VisionModeTag.CategoryAlly;
+			if ( cur.Tags.Has( "visr_item" ) )
+				return VisionModeTag.CategoryItem;
+		}
+
+		// Runtime gameplay components: weapons (held -> holder team, dropped -> item if ammo remains), vehicles (occupant team or item), equipment, players.
+		if ( go.GetComponentInParent<Halo3Weapon>() is { } h3Weapon )
+		{
+			if ( h3Weapon.Owner.IsValid() )
+				return ClassifyPlayer( h3Weapon.Owner, localPlayer );
+			var magMax = h3Weapon.Tag?.Magazine( 0 )?.RoundsLoadedMaximum ?? 0;
+			if ( magMax > 0 && h3Weapon.Loaded == 0 && h3Weapon.Reserve == 0 )
+				return -1;
+			if ( magMax <= 0 && h3Weapon.Age >= 1f )
+				return -1;
+			return VisionModeTag.CategoryItem;
+		}
+		if ( go.GetComponentInParent<Halo2Weapon>() is { } h2Weapon )
+			return h2Weapon.Owner.IsValid() ? ClassifyPlayer( h2Weapon.Owner, localPlayer ) : VisionModeTag.CategoryItem;
+		if ( go.GetComponentInParent<HaloWeapon>() is { } h1Weapon )
+			return h1Weapon.Owner.IsValid() ? ClassifyPlayer( h1Weapon.Owner, localPlayer ) : VisionModeTag.CategoryItem;
+
+		if ( go.GetComponentInParent<HavokVehicle>() is { } havok )
+		{
+			var occupant = VehicleOccupant( havok );
+			return occupant.IsValid() ? ClassifyPlayer( occupant, localPlayer ) : VisionModeTag.CategoryItem;
+		}
+		if ( go.GetComponentInParent<HaloVehicle>() is { } ceVehicle )
+			return ceVehicle.Driver.IsValid() ? ClassifyPlayer( ceVehicle.Driver, localPlayer ) : VisionModeTag.CategoryItem;
+
+		if ( go.GetComponentInParent<Halo3EquipmentItem>() is not null
+			|| go.GetComponentInParent<Halo3EquipmentPod>() is not null
+			|| go.GetComponentInParent<HaloPowerupPickup>() is not null )
+			return VisionModeTag.CategoryItem;
+
+		if ( go.GetComponentInParent<PlayerController>() is { } player )
+			return ClassifyPlayer( player, localPlayer );
+
+		// Scenario-placed objects: scavenger hunt objectives, items/devices, and placed bipeds/giants.
+		for ( var cur = go; cur.IsValid(); cur = cur.Parent )
+		{
+			if ( _scavengerHuntNames.Count > 0 && _scavengerHuntNames.Contains( VisionModeTag.ExtractPlacementName( cur.Name ) ) )
+				return VisionModeTag.CategoryObjective;
+
+			if ( cur.Tags.Has( "halo3_weapon" ) || cur.Tags.Has( "halo3_equipment" ) || cur.Tags.Has( "halo3_vehicle" )
+				|| cur.Tags.Has( "halo3_machine" ) || cur.Tags.Has( "halo3_control" ) )
+				return VisionModeTag.CategoryItem;
+
+			if ( cur.Tags.Has( "halo3_biped" ) || cur.Tags.Has( "halo3_giant" ) )
+			{
+				if ( cur.Tags.Has( "enemy" ) )
+					return VisionModeTag.CategoryEnemy;
+				if ( cur.Tags.Has( "ally" ) || cur.Tags.Has( "friendly" ) )
+					return VisionModeTag.CategoryAlly;
+				return VisionModeTag.ClassifyBipedName( cur.Name );
+			}
+
+			if ( cur.Tags.Has( "enemy" ) )
+				return VisionModeTag.CategoryEnemy;
+			if ( cur.Tags.Has( "ally" ) || cur.Tags.Has( "friendly" ) )
+				return VisionModeTag.CategoryAlly;
+		}
+
+		return -1;
+	}
+
+	static PlayerController VehicleOccupant( HavokVehicle vehicle )
+	{
+		if ( vehicle.Driver.IsValid() )
+			return vehicle.Driver;
+		foreach ( var seat in vehicle.Seats )
+		{
+			if ( seat.IsValid() && seat.GetOccupant() is { } occ && occ.IsValid() )
+				return occ;
+		}
+		return vehicle.ParentVehicle.IsValid() ? VehicleOccupant( vehicle.ParentVehicle ) : null;
+	}
+
+	static int ClassifyPlayer( PlayerController player, PlayerController localPlayer )
+	{
+		if ( !player.IsValid() )
+			return VisionModeTag.CategoryItem;
+		if ( player == localPlayer )
+			return VisionModeTag.CategoryAlly;
+		return player.GameObject.Tags.Has( "enemy" ) ? VisionModeTag.CategoryEnemy : VisionModeTag.CategoryAlly;
+	}
+
+	void UpdateParams( Halo3PostFx postFx, BloomSettings bloom, bool hasNoise, bool hasClassMask )
 	{
 		void Row( int texel, Vector4 v )
 		{
@@ -238,7 +435,7 @@ sealed class Halo3Visr
 		}
 
 		Row( 10, new Vector4( _ping.MaxDistance, _state.PingTime, _ping.PingWidth, _ping.PingSpeed * _ping.PingDelay ) );
-		Row( 11, new Vector4( 1f / Halo3Mount.WorldScale, bloom.Exposure.Min, postFx?.State is not null ? 1f : 0f, 0f ) );
+		Row( 11, new Vector4( 1f / Halo3Mount.WorldScale, bloom.Exposure.Min, postFx?.State is not null ? 1f : 0f, hasClassMask ? 1f : 0f ) );
 
 		var warpXform = new System.Numerics.Vector4( 1, 1, 0, 0 );
 		var detailXform = new System.Numerics.Vector4( 1, 1, 0, 0 );
@@ -273,6 +470,8 @@ sealed class Halo3Visr
 			return attr > 0.5f;
 		if ( Force >= 0 )
 			return Force > 0;
+		if ( scene.IsEditor && _marker.IsValid() && _marker.Tags.Has( "visr" ) )
+			return true;
 
 		if ( !scene.IsEditor && FlashlightPressed() )
 			_userEnabled = !_userEnabled;
@@ -407,7 +606,6 @@ sealed class Halo3Visr
 	{
 		_lists.Detach();
 		_commands = null;
-		_builtFor = null;
 	}
 
 	public void Delete()

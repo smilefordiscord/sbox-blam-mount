@@ -206,6 +206,36 @@ public sealed class VisionModeTag
 		var end = bytes.IndexOf( (byte)0 );
 		return System.Text.Encoding.Latin1.GetString( end < 0 ? bytes : bytes[..end] );
 	}
+
+	// Extracts the scenario object name inside "file (placementName)" as ScenarioObjectsBuilder formats it, or returns name as-is.
+	public static string ExtractPlacementName( string objectName )
+	{
+		if ( string.IsNullOrEmpty( objectName ) )
+			return "";
+		var open = objectName.LastIndexOf( '(' );
+		var close = objectName.LastIndexOf( ')' );
+		return open >= 0 && close > open + 1 ? objectName.Substring( open + 1, close - open - 1 ) : objectName;
+	}
+
+	// Default campaign allegiance for placed biped/giant models when no dynamic team is attached: Ally (1), Enemy (2), or Neutral/Item (0).
+	public static int ClassifyBipedName( string name )
+	{
+		if ( string.IsNullOrEmpty( name ) )
+			return CategoryItem;
+		var n = name.ToLowerInvariant();
+		if ( n.Contains( "brute" ) || n.Contains( "grunt" ) || n.Contains( "jackal" ) || n.Contains( "hunter" )
+			|| n.Contains( "bugger" ) || n.Contains( "drone" ) || n.Contains( "flood" ) || n.Contains( "prophet" )
+			|| n.Contains( "truth" ) || n.Contains( "scarab" ) || n.Contains( "chieftain" ) || n.Contains( "elite" ) )
+			return CategoryEnemy;
+		if ( n.Contains( "odst" ) || n.Contains( "marine" ) || n.Contains( "spartan" ) || n.Contains( "masterchief" )
+			|| n.Contains( "civilian" ) || n.Contains( "police" ) || n.Contains( "nmpd" ) || n.Contains( "johnson" )
+			|| n.Contains( "miranda" ) || n.Contains( "hood" ) || n.Contains( "dare" ) || n.Contains( "buck" )
+			|| n.Contains( "romeo" ) || n.Contains( "mickey" ) || n.Contains( "dutch" ) || n.Contains( "rookie" )
+			|| n.Contains( "vergil" ) || n.Contains( "engineer" ) || n.Contains( "cortana" ) || n.Contains( "worker" )
+			|| n.Contains( "crewman" ) )
+			return CategoryAlly;
+		return CategoryItem;
+	}
 }
 
 // An ODST screen shader (rmss, 0x48 bytes): wraps the render method at +0x00 and its three screen control bytes at +0x44..+0x46.
