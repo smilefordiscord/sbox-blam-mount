@@ -123,8 +123,13 @@ public sealed class ReachArmorAbilityItem : BaseCombatWeapon
 		base.OnUpdate();
 		if ( GetComponent<BoxCollider>( true ) is { } box ) box.Enabled = IsDropped;
 		if ( _droppedVisual.IsValid() ) _droppedVisual.Enabled = IsDropped;
-		if ( WorldModel.IsValid() && !IsDropped && Owner?.Renderer is { IsValid: true } body && body.TryGetBoneTransform( HoldBone, out var hold ) )
-			WorldModel.WorldTransform = hold.ToWorld( new Transform( new Vector3( 4f, 0f, 0f ), Rotation.Identity ) ).WithScale( 0.65f );
+		if ( WorldModel.IsValid() )
+		{
+			var hidden = IsDropped || ReachArmorAbilityController.HidesWeapon( Owner );
+			WorldModel.Enabled = !hidden;
+			if ( !hidden && Owner?.Renderer is { IsValid: true } body && body.TryGetBoneTransform( HoldBone, out var hold ) )
+				WorldModel.WorldTransform = hold.ToWorld( new Transform( new Vector3( 4f, 0f, 0f ), Rotation.Identity ) ).WithScale( 0.65f );
+		}
 	}
 
 	protected override void OnAdded( BaseInventoryComponent inventory )
@@ -240,12 +245,19 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	[Sync( SyncFlags.FromHost )] public float EvadeYaw { get; set; }
 	[Sync( SyncFlags.FromHost )] public float EvadeElapsed { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool JammerArmed { get; set; }
+	[Sync( SyncFlags.FromHost )] public int ActivationCounter { get; set; }
+	[Sync( SyncFlags.FromHost )] public bool ActivatedGrounded { get; set; }
 
 	public bool HasAbility => AbilityKindValue >= 0 && AbilityKindValue < ReachArmorAbilityReader.Entries.Length;
 	public ReachArmorAbilityKind AbilityKind => (ReachArmorAbilityKind)AbilityKindValue;
 	public ReachAbilityPhase Phase => (ReachAbilityPhase)PhaseValue;
 	public bool IsActivePhase => Phase == ReachAbilityPhase.Active;
 	public bool IsRunningPhase => Phase is ReachAbilityPhase.Warmup or ReachAbilityPhase.Active or ReachAbilityPhase.Deactivating;
+	public bool WantsBodyPose => HasAbility && IsRunningPhase && AbilityKind is ReachArmorAbilityKind.ArmorLock
+		or ReachArmorAbilityKind.DropShield or ReachArmorAbilityKind.Evade or ReachArmorAbilityKind.Sprint or ReachArmorAbilityKind.Jetpack;
+	bool WantsThirdPersonCamera => HasAbility && Definition is { } def
+		&& (def.HasFlag( ReachEquipmentFlags.ThirdPersonCameraAlways )
+			|| (IsRunningPhase && def.HasFlag( ReachEquipmentFlags.ThirdPersonCameraWhileActive )));
 
 	ReachArmorAbilityCatalog Catalog => Gen3Mount.Find( GameIdent )?.Combat?.ReachAbilities;
 	public ReachEquipmentDefinition Definition => HasAbility ? Catalog?.Get( AbilityKind ) : null;
@@ -299,9 +311,15 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	float _lastOverrideCamera = -1f;
 	bool _forcedThirdPerson;
 
-	// Shared visuals & audio state (all non-headless machines).
+	// Shared visuals, third-person body pose & audio state (all non-headless machines).
 	GameObject _stowedPack;
+	SkinnedModelRenderer _stowedPackRenderer;
 	int _stowedPackKind = -1;
+	float _jetpackPackOpen;
+	HaloBodyPose _abilityBody;
+	bool _abilityBodyTried;
+	bool _abilityBodyElite;
+	SkinnedModelRenderer _abilityBodyPosed;
 	readonly List<GameObject> _activeEffects = new();
 	Gen3SoundPlayer.ActiveLoop _activeLoopSound;
 	PointLight _activeLight;
@@ -338,6 +356,94 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		var c = For( player );
 		if ( c is null || !c.IsRunningPhase || c.Definition is not { } def ) return false;
 		return def.HasFlag( ReachEquipmentFlags.HideReticuleWhileActive );
+	}
+
+	// True when a Reach ability should drive the player's third-person skeleton directly instead of a non-Reach weapon.
+	public static bool DrivesBodyDirectly( PlayerController player, string weaponGameIdent )
+	{
+		var c = For( player );
+		return c is not null && c.WantsBodyPose
+			&& !string.Equals( weaponGameIdent, "haloreach", StringComparison.OrdinalIgnoreCase );
+	}
+
+	// Builds the third-person Spartan/Elite animation state for the currently active Reach armor ability.
+	public bool TryGetBodyAnimation( out SpartanAnimation.AbilityInput ability, out Rotation? rootRotationOverride )
+	{
+		ability = default;
+		rootRotationOverride = null;
+		if ( !WantsBodyPose || Definition is not { } def ) return false;
+
+		switch ( AbilityKind )
+		{
+			case ReachArmorAbilityKind.ArmorLock:
+			case ReachArmorAbilityKind.DropShield:
+				ability = new SpartanAnimation.AbilityInput(
+					SpartanAnimation.AbilityAnimationKind.ClipSequence,
+					ActivationId: ActivationCounter,
+					EnterLabel: def.ActivationAnimation,
+					ActiveLabel: def.ActiveAnimation,
+					ExitLabel: def.DeactivateAnimation,
+					Entering: Phase == ReachAbilityPhase.Warmup,
+					Active: Phase == ReachAbilityPhase.Active,
+					Exiting: Phase == ReachAbilityPhase.Deactivating,
+					FullBody: true );
+				return true;
+
+			case ReachArmorAbilityKind.Evade:
+				ability = new SpartanAnimation.AbilityInput(
+					SpartanAnimation.AbilityAnimationKind.Evade,
+					ActivationId: ActivationCounter,
+					ActiveLabel: CurrentDiveLabel( def ),
+					Active: true,
+					ElapsedSeconds: EvadeElapsed,
+					FullBody: true );
+				rootRotationOverride = Rotation.FromYaw( EvadeYaw );
+				return true;
+
+			case ReachArmorAbilityKind.Jetpack:
+				ability = new SpartanAnimation.AbilityInput(
+					SpartanAnimation.AbilityAnimationKind.Jetpack,
+					ActivationId: ActivationCounter,
+					Mode: _player?.IsDucking == true ? "flight_crouch" : "flight",
+					EnterLabel: "takeoff",
+					ActiveLabel: "idle",
+					Entering: ActivatedGrounded,
+					Active: true,
+					FullBody: true );
+				return true;
+
+			case ReachArmorAbilityKind.Sprint:
+				ability = new SpartanAnimation.AbilityInput(
+					SpartanAnimation.AbilityAnimationKind.Sprint,
+					ActivationId: ActivationCounter,
+					Mode: !string.IsNullOrEmpty( Catalog?.Sprint?.Stance ) ? Catalog.Sprint.Stance : "sprint",
+					ActiveLabel: "move_front_fast",
+					Active: true,
+					FullBody: false );
+				return true;
+
+			default:
+				return false;
+		}
+	}
+
+	string CurrentDiveLabel( ReachEquipmentDefinition def )
+	{
+		var sm = def?.SpecialMove;
+		var name = EvadeDirection switch
+		{
+			1 => sm?.Backward,
+			2 => sm?.Left,
+			3 => sm?.Right,
+			_ => sm?.Forward,
+		};
+		return !string.IsNullOrEmpty( name ) ? name : EvadeDirection switch
+		{
+			1 => "dive_back",
+			2 => "dive_left",
+			3 => "dive_right",
+			_ => "dive_front",
+		};
 	}
 
 	public static bool IsInvulnerable( GameObject go )
@@ -415,6 +521,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		if ( newValue < 0 )
 		{
 			CleanupActiveVisuals();
+			ReleaseAbilityBody();
 			ReleaseCameraOverride();
 			RestoreMoveSpeeds();
 			ReleaseDrivenMove();
@@ -487,6 +594,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	{
 		CleanupActiveVisuals();
 		DestroyStowedPack();
+		ReleaseAbilityBody();
 		ReleaseCameraOverride();
 		RestoreMoveSpeeds();
 		ReleaseDrivenMove();
@@ -497,20 +605,38 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	{
 		CleanupActiveVisuals();
 		DestroyStowedPack();
+		ReleaseAbilityBody();
 		ReleaseCameraOverride();
 		RestoreMoveSpeeds();
 		ReleaseDrivenMove();
 		SetExternalCamo( 0f );
 	}
 
-	// Local input sampling and HUD upkeep.
+	// Local input sampling, third-person camera flag sync, direct ability body posing and HUD upkeep.
 	protected override void OnUpdate()
 	{
 		_player ??= Components.Get<PlayerController>();
 		if ( !_player.IsValid() ) return;
 
+		if ( !_player.IsProxy )
+		{
+			if ( WantsThirdPersonCamera )
+			{
+				if ( !_player.ThirdPerson )
+				{
+					_player.ThirdPerson = true;
+					_forcedThirdPerson = true;
+				}
+			}
+			else if ( _forcedThirdPerson )
+			{
+				ReleaseCameraOverride();
+			}
+		}
+
 		if ( !Application.IsHeadless )
 		{
+			UpdateDirectAbilityBodyPose();
 			UpdateStowedPackTransform();
 			UpdateActiveAudioAndVisuals();
 			if ( !_player.IsProxy && HasAbility )
@@ -689,6 +815,8 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		if ( result.WarmupStarted )
 		{
 			_instantDone = false;
+			ActivationCounter++;
+			ActivatedGrounded = _player.IsOnGround;
 			if ( def.HasFlag( ReachEquipmentFlags.DropsSupportWeaponsOnActivation ) )
 				DropSupportWeaponHost();
 			if ( !string.IsNullOrEmpty( def.ActivateEffectTag ) )
@@ -703,6 +831,8 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 			_sprintIdleTime = 0f;
 			if ( def.WarmupTime <= 0f )
 			{
+				ActivationCounter++;
+				ActivatedGrounded = _player.IsOnGround;
 				if ( def.HasFlag( ReachEquipmentFlags.DropsSupportWeaponsOnActivation ) )
 					DropSupportWeaponHost();
 				if ( !string.IsNullOrEmpty( def.ActivateEffectTag ) )
@@ -1198,14 +1328,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 
 	void ICameraModifier.ModifyCamera( CameraComponent camera, ref CameraView view )
 	{
-		if ( _player is null || _player.IsProxy || !HasAbility || !IsRunningPhase )
-		{
-			ReleaseCameraOverride();
-			return;
-		}
-
-		var def = Definition;
-		if ( def is null || !def.HasFlag( ReachEquipmentFlags.ThirdPersonCameraWhileActive ) || def.OverrideCamera is not { TrackPoints.Count: >= 4 } cam )
+		if ( _player is null || _player.IsProxy || !WantsThirdPersonCamera )
 		{
 			ReleaseCameraOverride();
 			return;
@@ -1215,6 +1338,12 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		{
 			_player.ThirdPerson = true;
 			_forcedThirdPerson = true;
+		}
+
+		if ( Definition?.OverrideCamera is not { TrackPoints.Count: >= 4 } cam )
+		{
+			_lastOverrideCamera = -1f;
+			return;
 		}
 
 		// Clamp pitch to override_camera.pitch_range (Halo up-positive -> s&box down-positive).
@@ -1324,6 +1453,81 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		return f0 + (t - t0) / h * (f1 + (t - (t0 + h)) * (f2 + (t - (t0 + 2 * h)) * (f3 - f2) / (3 * h)) / (2 * h));
 	}
 
+	// ---- Direct Third-Person Body Posing (when not holding a Reach Gen3Weapon) ----
+
+	bool HasActiveReachGen3Weapon()
+	{
+		var active = _player?.GameObject.GetComponentInChildren<BaseInventoryComponent>()?.ActiveItem;
+		return active is Gen3Weapon w && w.IsValid() && w.Active && !w.IsDropped
+			&& string.Equals( w.GameIdent, "haloreach", StringComparison.OrdinalIgnoreCase );
+	}
+
+	void UpdateDirectAbilityBodyPose()
+	{
+		var renderer = _player?.Renderer;
+		if ( !WantsBodyPose || !renderer.IsValid() || _player.IsSeated || _player.Health <= 0f || HasActiveReachGen3Weapon() )
+		{
+			ReleaseAbilityBody();
+			return;
+		}
+
+		if ( !TryGetBodyAnimation( out var ability, out var rootRotOverride ) )
+		{
+			ReleaseAbilityBody();
+			return;
+		}
+
+		var elite = HaloBodyPose.IsEliteModel( renderer.Model );
+		if ( _abilityBodyTried && _abilityBody is not null && elite != _abilityBodyElite )
+		{
+			ReleaseAbilityBody();
+			_abilityBody = null;
+			_abilityBodyTried = false;
+		}
+		if ( !_abilityBodyTried )
+		{
+			_abilityBodyTried = true;
+			_abilityBodyElite = elite;
+			_abilityBody = HaloBodyPose.CreateGen3( GameIdent, renderer.Model );
+		}
+		if ( _abilityBody is null ) return;
+
+		if ( _abilityBodyPosed.IsValid() && _abilityBodyPosed != renderer )
+			_abilityBodyPosed.ClearPhysicsBones();
+
+		var root = renderer.WorldTransform;
+		if ( rootRotOverride is { } rot )
+			root = root.WithRotation( rot );
+
+		var yaw = ((_player.EyeAngles.yaw - root.Rotation.Yaw()) % 360f + 540f) % 360f - 180f;
+		var local = root.Rotation.Inverse * _player.Velocity;
+		var throttle = new Vector2( local.x, local.y ) / (2.25f * WorldUnits.WorldScale);
+		if ( throttle.Length > 1f ) throttle = throttle.Normal;
+
+		var input = new SpartanAnimation.Input(
+			throttle,
+			new Angles( _player.EyeAngles.pitch, yaw, 0f ),
+			local / HaloUnits.WorldScale,
+			!_player.IsOnGround,
+			_player.IsDucking,
+			null,
+			false,
+			null,
+			false,
+			ability );
+
+		if ( _abilityBody.Apply( renderer, root, input, upperBody: !ability.FullBody ) )
+			_abilityBodyPosed = renderer;
+	}
+
+	void ReleaseAbilityBody()
+	{
+		if ( _abilityBodyPosed.IsValid() )
+			_abilityBodyPosed.ClearPhysicsBones();
+		_abilityBodyPosed = null;
+		_abilityBody?.Reset();
+	}
+
 	// ---- Stowed Pack Visual, Looping Effects & Audio ----
 
 	void RebuildStowedPack()
@@ -1351,9 +1555,12 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		_stowedPack = new GameObject( body.GameObject, true, "reach_stowed_pack" );
 		_stowedPack.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
 		_stowedPack.Tags.Add( "firstperson-hidden" );
-		var mr = _stowedPack.AddComponent<ModelRenderer>();
+		var mr = _stowedPack.AddComponent<SkinnedModelRenderer>();
+		mr.UseAnimGraph = false;
 		mr.Model = model;
 		mr.CreateAttachments = true;
+		_stowedPackRenderer = mr;
+		_jetpackPackOpen = 0f;
 		var stowedScale = def?.MediumStowedScale is > 0f and var s ? s : 1f;
 		_stowedPack.LocalScale = stowedScale;
 		_stowedPackKind = AbilityKindValue;
@@ -1384,7 +1591,9 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	{
 		if ( _stowedPack.IsValid() ) _stowedPack.Destroy();
 		_stowedPack = null;
+		_stowedPackRenderer = null;
 		_stowedPackKind = -1;
+		_jetpackPackOpen = 0f;
 	}
 
 	void StartActiveVisuals()
@@ -1410,9 +1619,13 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 
 			if ( att.TagClass == "lsnd" && _activeLoopSound is null )
 			{
-				// Prefer spartan/human jetpack loop when multiple variants are listed.
-				if ( AbilityKind == ReachArmorAbilityKind.Jetpack && att.TagPath.Contains( "elite", StringComparison.OrdinalIgnoreCase ) )
-					continue;
+				// Match Elite vs Spartan jetpack loop sound to the player's current biped model.
+				if ( AbilityKind == ReachArmorAbilityKind.Jetpack )
+				{
+					var isElite = HaloBodyPose.IsEliteModel( _player?.Renderer?.Model );
+					var eliteSound = att.TagPath.Contains( "elite", StringComparison.OrdinalIgnoreCase );
+					if ( isElite != eliteSound ) continue;
+				}
 				_activeLoopSound = Gen3SoundPlayer.StartLoop( GameIdent, att.TagPath, pos, firstPerson: !_player.IsProxy, source: this, follow: GameObject );
 			}
 			else if ( att.TagClass == "effe" )
@@ -1441,6 +1654,8 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		if ( _activeLoopSound is not null && _player.IsValid() )
 			_activeLoopSound.Update( _player.WorldPosition + Vector3.Up * 36f, 1f );
 
+		UpdateJetpackPackAnimation();
+
 		if ( AbilityKind == ReachArmorAbilityKind.ActiveCamo && CamoLevel > 0.01f )
 		{
 			var camoGlobals = Catalog?.ActiveCamo;
@@ -1453,6 +1668,31 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		{
 			SetExternalCamo( 0f );
 		}
+	}
+
+	void UpdateJetpackPackAnimation()
+	{
+		if ( AbilityKind != ReachArmorAbilityKind.Jetpack || !_stowedPackRenderer.IsValid() || _stowedPackRenderer.Model is not { AnimationCount: > 0 } model )
+			return;
+		var target = IsActivePhase ? 1f : 0f;
+		_jetpackPackOpen = _jetpackPackOpen.LerpTo( target, Math.Clamp( Time.Delta * 6f, 0f, 1f ) );
+		var seq = _stowedPackRenderer.Sequence;
+		if ( !string.Equals( seq.Name, "any:open_close", StringComparison.OrdinalIgnoreCase ) )
+		{
+			for ( var i = 0; i < model.AnimationCount; i++ )
+			{
+				var name = model.GetAnimationName( i );
+				if ( name is not null && name.EndsWith( "open_close", StringComparison.OrdinalIgnoreCase ) )
+				{
+					seq.Name = name;
+					seq.Looping = false;
+					_stowedPackRenderer.PlaybackRate = 0f;
+					break;
+				}
+			}
+		}
+		if ( !string.IsNullOrEmpty( seq.Name ) && seq.Duration > 0f )
+			seq.Time = _jetpackPackOpen * seq.Duration;
 	}
 
 	void SetExternalCamo( float strength )

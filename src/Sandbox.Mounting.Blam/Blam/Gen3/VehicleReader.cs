@@ -41,7 +41,9 @@ public static partial class VehicleReader
 		var markers = ReadMarkers( render, activeVariant );
 		var (body, hull) = ReadRigidBody( hlmt, render, activeVariant );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
-		var u = vehicleTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? ReadReachUnit( vehicleTag, markers, hlmt?.Animation ) : ReadHalo3Unit( vehicleTag, markers );
+		var isReach = vehicleTag.Cache.Game.Vehicles == Gen3Vehicles.Reach;
+		var u = isReach ? ReadReachUnit( vehicleTag, markers, hlmt?.Animation ) : ReadHalo3Unit( vehicleTag, markers );
+		var parentJoint = isReach ? ReadReachParentJoint( hlmt, render ) : null;
 
 		return new HavokVehicleDefinition
 		{
@@ -104,6 +106,7 @@ public static partial class VehicleReader
 			Seats = u.Seats,
 			WeaponPaths = u.WeaponPaths,
 			ChildTurrets = childTurrets,
+			ParentJoint = parentJoint,
 			Markers = markers,
 			Attachments = ReadAttachments( vehicleTag.Data, vehicleTag.Cache.Game.Offsets.SoundPlacements ),
 			Suspensions = ReadSuspensions( render, hlmt?.Animation ),
@@ -115,6 +118,10 @@ public static partial class VehicleReader
 			BoostCollisionDamage = u.Collision.Boost,
 			PlayerCollisionDamage = u.Collision.Player,
 			DefaultCollisionDamage = u.Collision.Default,
+			ReachCollisionDamage = u.ReachCollision.Own,
+			ReachBoostCollisionDamage = u.ReachCollision.Boost,
+			ReachPlayerCollisionDamage = u.ReachCollision.Player,
+			ReachDefaultCollisionDamage = u.ReachCollision.Default,
 			CollisionDamageUpperBound = u.Collision.UpperBound,
 			MaterialEffectsPath = u.MaterialEffectsPath,
 			SweetenerSize = u.SweetenerSize,
@@ -152,6 +159,7 @@ public static partial class VehicleReader
 		public string SuspensionSoundPath = "", SpecialEffectPath = "", MaterialEffectsPath = "";
 		public int SweetenerSize;
 		public (CollisionDamageDefinition Own, CollisionDamageDefinition? Boost, CollisionDamageDefinition Player, CollisionDamageDefinition Default, float UpperBound) Collision;
+		public (ReachCollisionDamageDefinition Own, ReachCollisionDamageDefinition Boost, ReachCollisionDamageDefinition Player, ReachCollisionDamageDefinition Default) ReachCollision;
 	}
 
 	static UnitFields ReadHalo3Unit( TagEntry vehicleTag, IReadOnlyList<HavokMarkerPose> markers )
@@ -418,7 +426,8 @@ public static partial class VehicleReader
 				attached.ParentMarker ?? "",
 				attached.ChildMarker ?? "",
 				frame.Position,
-				frame.Rotation ) );
+				frame.Rotation,
+				childTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? attached.ChildVariant ?? "" : "" ) );
 		}
 
 		return result;

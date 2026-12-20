@@ -17,6 +17,13 @@ public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle, float la
 	static readonly ConditionalWeakTable<PhysicsShape, ShapeMesh> Meshes = new();
 
 	const float CellSize = 64f;
+	readonly List<GameObject> _ignored = new();
+
+	// Excludes a coupled cab or trailer hierarchy from wheel and ground queries.
+	public void Ignore( GameObject other )
+	{
+		if ( other.IsValid() && !_ignored.Contains( other ) ) _ignored.Add( other );
+	}
 
 	public VehicleTraceHit Raycast( Point start, Point end )
 	{
@@ -95,7 +102,13 @@ public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle, float la
 		return new ShapeMesh( new VehicleTriangleMesh( vertices, triangles, CellSize ), sunk );
 	}
 
-	SceneTrace Filter( SceneTrace trace ) => trace.IgnoreGameObjectHierarchy( vehicle ).WithoutTags( Ignored );
+	SceneTrace Filter( SceneTrace trace )
+	{
+		trace = trace.IgnoreGameObjectHierarchy( vehicle ).WithoutTags( Ignored );
+		foreach ( var other in _ignored )
+			if ( other.IsValid() ) trace = trace.IgnoreGameObjectHierarchy( other );
+		return trace;
+	}
 
 	SceneTraceResult Run( SceneTrace trace ) => Filter( trace ).Run();
 

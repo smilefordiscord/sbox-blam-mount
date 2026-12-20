@@ -500,13 +500,35 @@ public sealed record HavokSeatDefinition(
 	public bool CanPlayerEnter => !IsBoarding && !IsLocked && !IsInvisible && !InvalidForPlayer;
 }
 
-// A child vehicle attached via the parent hlmt's variant objects (Warthog turret, Scorpion cannon, Wraith mortar...).
+// A child vehicle attached via the parent hlmt's variant objects (Warthog turret, Scorpion cannon, Wraith mortar, Reach truck trailer).
 public sealed record HavokChildTurretDefinition(
 	string VehicleTagPath,
 	string ParentMarker,
 	string ChildMarker,
 	Vector3 LocalPosition,
-	Quaternion LocalRotation );
+	Quaternion LocalRotation,
+	string Variant = "" );
+
+public enum HavokParentJointKind
+{
+	Hinge,
+	LimitedHinge,
+	Ragdoll,
+	BallAndSocket,
+}
+
+// A Reach physical-child constraint (phmo node edge bit 0, NodeB -1) joining an articulated trailer to its parent vehicle.
+// Position and Rotation are in child model space (world units): z is the hinge axis or the ragdoll twist/cone axis; angles are degrees.
+public sealed record HavokParentJointDefinition(
+	HavokParentJointKind Kind,
+	Vector3 Position,
+	Quaternion Rotation,
+	float TwistMin,
+	float TwistMax,
+	float SwingLimit,
+	float PlaneMin,
+	float PlaneMax,
+	float Friction );
 
 // One sound or effect attachment declared on the object tag (engine loops, boost effects, contrails).
 public sealed record HavokVehicleAttachmentDefinition(
@@ -600,6 +622,7 @@ public sealed class HavokVehicleDefinition
 	public IReadOnlyList<HavokSeatDefinition> Seats { get; init; } = Array.Empty<HavokSeatDefinition>();
 	public IReadOnlyList<string> WeaponPaths { get; init; } = Array.Empty<string>();
 	public IReadOnlyList<HavokChildTurretDefinition> ChildTurrets { get; init; } = Array.Empty<HavokChildTurretDefinition>();
+	public HavokParentJointDefinition ParentJoint { get; init; }
 	public IReadOnlyList<HavokMarkerPose> Markers { get; init; } = Array.Empty<HavokMarkerPose>();
 	public IReadOnlyList<HavokVehicleAttachmentDefinition> Attachments { get; init; } = Array.Empty<HavokVehicleAttachmentDefinition>();
 	public IReadOnlyList<HavokSuspensionDefinition> Suspensions { get; init; } = Array.Empty<HavokSuspensionDefinition>();
@@ -614,6 +637,11 @@ public sealed class HavokVehicleDefinition
 	public CollisionDamageDefinition PlayerCollisionDamage { get; init; }
 	// What an object without its own definition deals, the globals' default.
 	public CollisionDamageDefinition DefaultCollisionDamage { get; init; }
+	// Reach's curve-driven cddf definitions (null for Halo 2, Halo 3 and ODST).
+	public ReachCollisionDamageDefinition ReachCollisionDamage { get; init; }
+	public ReachCollisionDamageDefinition ReachBoostCollisionDamage { get; init; }
+	public ReachCollisionDamageDefinition ReachPlayerCollisionDamage { get; init; }
+	public ReachCollisionDamageDefinition ReachDefaultCollisionDamage { get; init; }
 	public float CollisionDamageUpperBound { get; init; } = 100f;
 	// Impacts play this material effects tag's kinds 10 + sweetener size, 13 (grinding) and 14 (rolling).
 	public string MaterialEffectsPath { get; init; } = "";

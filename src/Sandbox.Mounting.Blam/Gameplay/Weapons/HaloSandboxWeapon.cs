@@ -271,9 +271,25 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 	HaloBodyPose _body;
 	bool _bodyTried;
 	SkinnedModelRenderer _bodyPosed;
+	bool _worldModelHiddenByAbility;
 
 	// The holder's Halo body, null until posed or when the game's Spartan can't be loaded.
 	protected HaloBodyPose Body => _body;
+
+	// Gen3 game ident for this weapon, or null for Halo CE / Halo 2.
+	protected virtual string BodyGameIdent => null;
+
+	// Recreates the Halo body when the holder swaps between Spartan and Elite models.
+	protected void ResetBody()
+	{
+		if ( _bodyPosed.IsValid() ) _bodyPosed.ClearPhysicsBones();
+		_bodyPosed = null;
+		_body = null;
+		_bodyTried = false;
+	}
+
+	// Optional hook to check whether the cached body matches the current player renderer.
+	protected virtual void SyncBodyForRenderer( SkinnedModelRenderer renderer ) { }
 
 	// Creates the Halo body once, so actions arriving before the first pose (like equipping) are not dropped.
 	protected HaloBodyPose EnsureBody()
@@ -300,12 +316,37 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 		if ( renderer is null || IsDropped || owner.IsSeated || !Active )
 		{
 			if ( _bodyPosed is not null ) ReleaseBody();
+			RestoreHiddenWorldModel();
 			return;
 		}
 
+		// Hide the third-person world model during abilities flagged HidesWeaponOnActivation (Armor Lock, Drop Shield).
+		var hideWeapon = ReachArmorAbilityController.HidesWeapon( owner );
+		if ( hideWeapon )
+		{
+			if ( WorldModel.IsValid() && WorldModel.Enabled )
+			{
+				WorldModel.Enabled = false;
+				_worldModelHiddenByAbility = true;
+			}
+		}
+		else
+		{
+			RestoreHiddenWorldModel();
+		}
+
+		// Yield the body pose to ReachArmorAbilityController when a Reach ability runs over a non-Reach weapon.
+		if ( ReachArmorAbilityController.DrivesBodyDirectly( owner, BodyGameIdent ) )
+		{
+			if ( _bodyPosed is not null ) ReleaseBody( restoreWorldModel: !hideWeapon );
+			if ( !hideWeapon && HoldsWithoutBody ) PlaceOnHoldBone( renderer );
+			return;
+		}
+
+		SyncBodyForRenderer( renderer );
 		if ( EnsureBody() is null )
 		{
-			if ( HoldsWithoutBody ) PlaceOnHoldBone( renderer );
+			if ( !hideWeapon && HoldsWithoutBody ) PlaceOnHoldBone( renderer );
 			return;
 		}
 		if ( _bodyPosed is not null && renderer != _bodyPosed ) ReleaseBody();
@@ -319,11 +360,18 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 
 		if ( !ApplyBody( renderer, root, controller, throttle, yaw, local ) )
 		{
-			PlaceOnHoldBone( renderer );
+			if ( !hideWeapon ) PlaceOnHoldBone( renderer );
 			return;
 		}
 		_bodyPosed = renderer;
-		PlaceOnHand( renderer );
+		if ( !hideWeapon ) PlaceOnHand( renderer );
+	}
+
+	void RestoreHiddenWorldModel()
+	{
+		if ( !_worldModelHiddenByAbility ) return;
+		if ( WorldModel.IsValid() ) WorldModel.Enabled = true;
+		_worldModelHiddenByAbility = false;
 	}
 
 	// Steps and draws the game's Spartan animation on the renderer; false if the model can't take it.
@@ -340,11 +388,12 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 	}
 
 	// Hands the body back to Sandbox's own animation.
-	void ReleaseBody()
+	void ReleaseBody( bool restoreWorldModel = true )
 	{
 		if ( _bodyPosed.IsValid() ) _bodyPosed.ClearPhysicsBones();
 		_bodyPosed = null;
 		_body?.Reset();
+		if ( restoreWorldModel ) RestoreHiddenWorldModel();
 	}
 
 	// input and the combat step

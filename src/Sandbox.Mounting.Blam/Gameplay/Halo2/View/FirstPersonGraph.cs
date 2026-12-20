@@ -161,6 +161,117 @@ public sealed class AnimationClip {
 		public List<FileNode> Nodes { get; set; } = new();
 		public List<FileFrame> Frames { get; set; } = new();
 		public List<float[]> FrameInfo { get; set; }
+		public FilePoseOverlay PoseOverlay { get; set; }
+	}
+
+	sealed class FilePoseOverlay {
+		public int Type { get; set; }
+		public List<float[]> Points { get; set; }
+		public List<int> Indices { get; set; }
+	}
+
+	// Reach pose-overlay triangulation (extra slot 2) mapping (yaw, pitch) radians to frame weights.
+	public sealed class PoseOverlayGrid {
+		public int Type { get; init; }
+		public (float Yaw, float Pitch)[] Points { get; init; }
+		public int[] Indices { get; init; }
+
+		// Finds up to three frames and barycentric weights for (yaw, pitch), clamping to the nearest edge outside the mesh.
+		public int Sample( float yaw, float pitch, out int f0, out int f1, out int f2, out float w0, out float w1, out float w2 ) {
+			f0 = f1 = f2 = 0;
+			w0 = 1f;
+			w1 = w2 = 0f;
+			if ( Points is not { Length: > 0 } || Indices is not { Length: > 0 } ) return 0;
+
+			if ( Type == 2 ) {
+				while ( yaw > MathF.PI ) yaw -= MathF.PI * 2f;
+				while ( yaw < -MathF.PI ) yaw += MathF.PI * 2f;
+			}
+
+			if ( Type == 0 ) {
+				var bestDistSq = float.MaxValue;
+				for ( var i = 0; i + 1 < Indices.Length; i += 2 ) {
+					var a = Indices[i];
+					var b = Indices[i + 1];
+					if ( a < 0 || a >= Points.Length || b < 0 || b >= Points.Length ) continue;
+					var (ax, ay) = Points[a];
+					var (bx, by) = Points[b];
+					var dx = bx - ax;
+					var dy = by - ay;
+					var lenSq = dx * dx + dy * dy;
+					var t = lenSq > 1e-8f ? Math.Clamp( ((yaw - ax) * dx + (pitch - ay) * dy) / lenSq, 0f, 1f ) : 0f;
+					var px = ax + dx * t - yaw;
+					var py = ay + dy * t - pitch;
+					var dSq = px * px + py * py;
+					if ( dSq < bestDistSq ) {
+						bestDistSq = dSq;
+						f0 = a; f1 = b;
+						w0 = 1f - t; w1 = t;
+					}
+				}
+				return bestDistSq < float.MaxValue ? 2 : 0;
+			}
+
+			var bestEdgeDistSq = float.MaxValue;
+			int eb0 = 0, eb1 = 0;
+			float ew0 = 1f, ew1 = 0f;
+
+			for ( var i = 0; i + 2 < Indices.Length; i += 3 ) {
+				var i0 = Indices[i];
+				var i1 = Indices[i + 1];
+				var i2 = Indices[i + 2];
+				if ( i0 < 0 || i0 >= Points.Length || i1 < 0 || i1 >= Points.Length || i2 < 0 || i2 >= Points.Length ) continue;
+
+				var (x0, y0) = Points[i0];
+				var (x1, y1) = Points[i1];
+				var (x2, y2) = Points[i2];
+				var v0x = x1 - x0; var v0y = y1 - y0;
+				var v1x = x2 - x0; var v1y = y2 - y0;
+				var denom = v0x * v1y - v1x * v0y;
+				if ( MathF.Abs( denom ) > 1e-8f ) {
+					var vx = yaw - x0; var vy = pitch - y0;
+					var b1 = (vx * v1y - v1x * vy) / denom;
+					var b2 = (v0x * vy - vx * v0y) / denom;
+					var b0 = 1f - b1 - b2;
+					if ( b0 >= -1e-4f && b1 >= -1e-4f && b2 >= -1e-4f ) {
+						b0 = MathF.Max( 0f, b0 );
+						b1 = MathF.Max( 0f, b1 );
+						b2 = MathF.Max( 0f, b2 );
+						var inv = 1f / MathF.Max( 1e-6f, b0 + b1 + b2 );
+						f0 = i0; f1 = i1; f2 = i2;
+						w0 = b0 * inv; w1 = b1 * inv; w2 = b2 * inv;
+						return 3;
+					}
+				}
+
+				CheckEdge( yaw, pitch, i0, x0, y0, i1, x1, y1, ref bestEdgeDistSq, ref eb0, ref eb1, ref ew0, ref ew1 );
+				CheckEdge( yaw, pitch, i1, x1, y1, i2, x2, y2, ref bestEdgeDistSq, ref eb0, ref eb1, ref ew0, ref ew1 );
+				CheckEdge( yaw, pitch, i2, x2, y2, i0, x0, y0, ref bestEdgeDistSq, ref eb0, ref eb1, ref ew0, ref ew1 );
+			}
+
+			if ( bestEdgeDistSq < float.MaxValue ) {
+				f0 = eb0; f1 = eb1; f2 = 0;
+				w0 = ew0; w1 = ew1; w2 = 0f;
+				return 2;
+			}
+			return 0;
+		}
+
+		static void CheckEdge( float x, float y, int a, float ax, float ay, int b, float bx, float by,
+			ref float bestDistSq, ref int ba, ref int bb, ref float wa, ref float wb ) {
+			var dx = bx - ax;
+			var dy = by - ay;
+			var lenSq = dx * dx + dy * dy;
+			var t = lenSq > 1e-8f ? Math.Clamp( ((x - ax) * dx + (y - ay) * dy) / lenSq, 0f, 1f ) : 0f;
+			var px = ax + dx * t - x;
+			var py = ay + dy * t - y;
+			var dSq = px * px + py * py;
+			if ( dSq < bestDistSq ) {
+				bestDistSq = dSq;
+				ba = a; bb = b;
+				wa = 1f - t; wb = t;
+			}
+		}
 	}
 
 	sealed class FileNode {
@@ -191,6 +302,7 @@ public sealed class AnimationClip {
 
 	// The root motion of each frame: movement in the object's axes and turn in radians, left positive; empty without.
 	public (Vector3 Move, float Yaw)[] Motion { get; private init; } = Array.Empty<(Vector3, float)>();
+	public PoseOverlayGrid PoseOverlay { get; private init; }
 	public Dictionary<string, Track> Tracks { get; } = new( StringComparer.OrdinalIgnoreCase );
 
 	// resource is the mount path the graph's index gives.
@@ -204,12 +316,21 @@ public sealed class AnimationClip {
 		var file = Json.Deserialize<FileClip>( json );
 		if ( file is null || file.Frames.Count == 0 ) return null;
 
+		PoseOverlayGrid poseOverlay = null;
+		if ( file.PoseOverlay is { Points.Count: > 0, Indices.Count: > 0 } po ) {
+			var pts = new (float Yaw, float Pitch)[po.Points.Count];
+			for ( var i = 0; i < pts.Length; i++ )
+				pts[i] = po.Points[i] is { Length: >= 2 } p ? (p[0], p[1]) : default;
+			poseOverlay = new PoseOverlayGrid { Type = po.Type, Points = pts, Indices = po.Indices.ToArray() };
+		}
+
 		var frames = file.Frames.Count;
 		var clip = new AnimationClip {
 			FrameCount = frames,
 			Replacement = file.Type == "replacement",
 			Overlay = file.Type == "overlay",
 			Motion = file.FrameInfo?.Select( x => x is { Length: 4 } m ? (new Vector3( m[0], m[1], m[2] ), m[3]) : default ).ToArray() ?? Array.Empty<(Vector3, float)>(),
+			PoseOverlay = poseOverlay,
 		};
 		for ( var f = 0; f < frames; f++ ) {
 			foreach ( var k in file.Frames[f].Nodes ) {

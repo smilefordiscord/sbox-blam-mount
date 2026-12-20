@@ -168,6 +168,163 @@ public sealed class VehicleCollisionTests
 		Assert.Equal( "objects/vehicles/damage_effects/med_trans_damage", late.DamageEffect );
 	}
 
+	// Exact Reach cddf function blobs from forge_halo / 20_sword_slayer / 35_island / cex_headlong.
+	static readonly byte[] ReachLinear01To1 = Convert.FromHexString( "00340000cdcccc3d0000803f0000000000000000000000000000000000000000" );
+	static readonly byte[] ReachQuadratic01To1 = Convert.FromHexString( "09340000cdcccc3d0000803f000000000000000000000000000000000c000000000000000000803f00000040" );
+	static readonly byte[] ReachTurret025To125 = Convert.FromHexString( "003400000000803e0000a03f0000000000000000000000000000000000000000" );
+
+	static readonly ReachCollisionDamageDefinition ReachDefault = new ReachCollisionDamageDefinition(
+		1f, 1f, 1f, ReachLinear01To1, 1.5f, 4.5f,
+		1f, 1f, 1f, ReachLinear01To1, 7f, 14f ).Resolve( null );
+
+	static readonly ReachCollisionDamageDefinition ReachBipedPlayer = new ReachCollisionDamageDefinition(
+		0.5f, 0.25f, 1f, ReachLinear01To1, 1.5f, 4.5f,
+		1f, 1f, 1f, ReachQuadratic01To1, 6.25f, 8.5f ).Resolve( ReachDefault );
+
+	static readonly ReachCollisionDamageDefinition ReachVehicleSmall = new ReachCollisionDamageDefinition(
+		1.2f, 1f, 1f, ReachLinear01To1, 3f, 8f,
+		1f, 1f, 1f, ReachLinear01To1, 7f, 14f ).Resolve( ReachDefault );
+
+	static readonly ReachCollisionDamageDefinition ReachBansheeBoost = new ReachCollisionDamageDefinition(
+		1.2f, 1f, 1f, ReachLinear01To1, 3f, 8f,
+		1f, 1f, 1f, ReachQuadratic01To1, 3f, 13f ).Resolve( ReachDefault );
+
+	static readonly ReachCollisionDamageDefinition ReachShade = new ReachCollisionDamageDefinition(
+		0.5f, 0.5f, 0.1f, ReachQuadratic01To1, 0.75f, 1.25f,
+		1f, 1f, 2f, ReachLinear01To1, 7f, 10f ).Resolve( ReachDefault );
+
+	static readonly ReachCollisionDamageDefinition ReachArmorLock = new ReachCollisionDamageDefinition(
+		1f, 1f, 10000f, ReachLinear01To1, 10000f, 10000f,
+		3.5f, 1.75f, 10000f, ReachLinear01To1, 10000f, 10000f ).Resolve( ReachDefault );
+
+	[Fact]
+	public void ReachCddfResolveFollowsDllRules()
+	{
+		// Both accel ends <= 0 inherit defaults; when only one end is <= 0, neither is replaced and min clamps to max - 0.001.
+		var raw = new ReachCollisionDamageDefinition(
+			0f, -1f, 0f, ReachQuadratic01To1, 0f, 0f,
+			0f, 0f, 0f, ReachLinear01To1, 0f, 5f );
+		var resolved = raw.Resolve( ReachDefault );
+		Assert.Equal( 1f, resolved.ApplyDamageScale );
+		Assert.Equal( 1f, resolved.FriendlyApplyDamageScale );
+		Assert.Equal( 1f, resolved.MinimumVelocity );
+		Assert.Equal( 1.5f, resolved.GameAccelerationMinimum );
+		Assert.Equal( 4.5f, resolved.GameAccelerationMaximum );
+		Assert.Equal( 0f, resolved.AbsoluteApplyDamageScale );
+		Assert.Equal( 0f, resolved.AbsoluteFriendlyApplyDamageScale );
+		Assert.Equal( 1f, resolved.AbsoluteMinimumVelocity );
+		Assert.Equal( 0f, resolved.AbsoluteAccelerationMinimum );
+		Assert.Equal( 5f, resolved.AbsoluteAccelerationMaximum );
+
+		// Equal min/max (armor_lock 10000/10000) clamps min to max - 0.001.
+		Assert.Equal( 9999.999f, ReachArmorLock.GameAccelerationMinimum, 3 );
+		Assert.Equal( 9999.999f, ReachArmorLock.AbsoluteAccelerationMinimum, 3 );
+	}
+
+	[Fact]
+	public void ReachGameImpactUsesRawSpeedsPerTagMinVelocityAndCurves()
+	{
+		// Ghost hitting a standing Spartan at 1.4 wu/s: passes Reach's minV=1.0 (Halo 3's 1.5 blocks it), impact = 1.68 -> amount = 0.154.
+		var impact = VehicleCollisionDamage.ReachImpact( 1.4f, 0f, 1.4f, ReachBipedPlayer, ReachVehicleSmall, allies: false );
+		Assert.Equal( 1.68f, impact, 4 );
+		Assert.Equal( 0.154f, VehicleCollisionDamage.ReachImpactAmount( impact, ReachBipedPlayer ), 4 );
+
+		// Below both objects' MinimumVelocity (0.9 vs 1.0): zero.
+		Assert.Equal( 0f, VehicleCollisionDamage.ReachImpact( 5f, 0.5f, 0.9f, ReachBipedPlayer, ReachVehicleSmall, allies: false ) );
+
+		// Reach uses raw hitter speed (not perpendicular projection): victim 4, hitter 5 -> ratio 5/5 = 1, impact = 6.0 -> lethal.
+		var catching = VehicleCollisionDamage.ReachImpact( 5f, 4f, 5f, ReachBipedPlayer, ReachVehicleSmall, allies: false );
+		Assert.Equal( 6f, catching, 4 );
+		Assert.Equal( 1f, VehicleCollisionDamage.ReachImpactAmount( catching, ReachBipedPlayer ), 4 );
+		Assert.Equal( 120.01f, VehicleCollisionDamage.ImpactPoints( 1f, 100f, 100f ), 2 );
+
+		// Allies use FriendlyApplyDamageScale (1.0 instead of 1.2).
+		var allyImpact = VehicleCollisionDamage.ReachImpact( 2f, 0f, 2f, ReachBipedPlayer, ReachVehicleSmall, allies: true );
+		Assert.Equal( 2f, allyImpact, 4 );
+		Assert.Equal( 0.25f, VehicleCollisionDamage.ReachImpactAmount( allyImpact, ReachBipedPlayer ), 4 );
+
+		// Shade's quadratic curve (0.1 + 0.9 * t^2) at midpoint impact = 1.0 (t = 0.5) gives 0.325, not linear 0.55.
+		Assert.Equal( 0.325f, VehicleCollisionDamage.ReachImpactAmount( 1.0f, ReachShade ), 4 );
+
+		// Turret curve ends at 1.25; Reach clamps evaluated amount to [0, 1].
+		var turret = new ReachCollisionDamageDefinition( 0.25f, 0.25f, 1f, ReachTurret025To125, 1f, 2f, 1f, 1f, 1f, ReachLinear01To1, 7f, 14f ).Resolve( ReachDefault );
+		Assert.Equal( 1f, VehicleCollisionDamage.ReachImpactAmount( 2.5f, turret ), 4 );
+	}
+
+	[Fact]
+	public void ReachAbsoluteDamageUsesCurveHitterScaleAndLethalBonus()
+	{
+		// Banshee boost quadratic absolute curve [3, 13] at speed 2.0 (> minV=1.0, below Halo 3's 4.0) and env impulse 8.0 (t = 0.5): 0.1 + 0.9 * 0.25 = 0.325.
+		var amount = VehicleCollisionDamage.ReachAbsoluteAmount( 2f, 8f, 0f, ReachBansheeBoost );
+		Assert.Equal( 0.325f, amount, 4 );
+		Assert.Equal( 0f, VehicleCollisionDamage.ReachAbsoluteAmount( 1f, 8f, 0f, ReachBansheeBoost ) );
+
+		// Dynamic hitter scales dynamic impulse by hitter.AbsoluteApplyDamageScale (armor_lock 3.5 -> 3.0 * 3.5 = 10.5, t = 0.75 -> 0.60625).
+		var armorLockHit = VehicleCollisionDamage.ReachAbsoluteAmount( 5f, 0f, 3f, ReachBansheeBoost, ReachArmorLock, allies: false );
+		Assert.Equal( 0.60625f, armorLockHit, 5 );
+		var allyArmorLockHit = VehicleCollisionDamage.ReachAbsoluteAmount( 5f, 0f, 3f, ReachBansheeBoost, ReachArmorLock, allies: true );
+		// 3.0 * 1.75 = 5.25 -> t = 2.25 / 10 = 0.225 -> 0.1 + 0.9 * 0.225^2 = 0.1455625.
+		Assert.Equal( 0.1455625f, allyArmorLockHit, 5 );
+
+		// Non-lethal hits keep a 5% floor even from full health; lethal hits (amount >= 1) clear the floor and add 0.2 * upper * amount.
+		Assert.Equal( 220f, VehicleCollisionDamage.ReachAbsolutePoints( 0.55f, 400f, 400f, 100f ), 2 );
+		Assert.Equal( 380f, VehicleCollisionDamage.ReachAbsolutePoints( 0.98f, 400f, 400f, 100f ), 2 );
+		Assert.Equal( 420f, VehicleCollisionDamage.ReachAbsolutePoints( 1f, 400f, 400f, 100f ), 2 );
+		Assert.Equal( 50f, VehicleCollisionDamage.ReachAbsolutePoints( 1f, 30f, 400f, 100f ), 2 );
+	}
+
+	[Fact]
+	public void ReachTrailerMirrorsParentJeepGearAndStopFraction()
+	{
+		var linearGear = new HavokVehicleGearDefinition( default, default, 0.5f, 0.9f, 1f, 0.2f, 0.5f,
+			LoadedFunction: Convert.FromHexString( "0034000000401c4600c8af470000000000000000000000000000000000000000" ),
+			CruisingFunction: Convert.FromHexString( "0134000000000000000000000000000000000000000000000000000000000000" ) );
+		var reverseGear = linearGear with { GearRatio = -0.5f };
+		var engine = new HavokVehicleEngineDefinition( 2000f, 10f, [reverseGear, linearGear] );
+		var jeep = new HumanJeepParams( new( 0.03f, 1.5f ), new( 0.78f, -0.78f, 3f ), engine, 1.25f, 0.75f, false );
+		var wheel = new HavokFrictionPointDefinition( "w", new( 0, 0, 0.1f ), Quaternion.Identity, HavokFrictionPointFlags.Powered, 10f, 0.25f, 0.1f, HavokFrictionPointKind.Point, 3f, 0f, 0f, 0f );
+		var cabDef = new HavokVehicleDefinition { Game = "haloreach", Kind = HavokVehicleKind.HumanJeep, Mass = 15000f, GroundFriction = 10f, GroundDepth = 0.075f, GroundDampFactor = 4.25f, GroundMovingFriction = 8f, Jeep = jeep, FrictionPoints = [wheel] };
+		var trailerDef = new HavokVehicleDefinition { Game = "haloreach", Kind = HavokVehicleKind.HumanJeep, Mass = 9000f, GroundFriction = 5f, GroundDepth = 0.125f, GroundDampFactor = 1.15f, GroundMovingFriction = 18f, Jeep = jeep, FrictionPoints = [wheel with { Flags = HavokFrictionPointFlags.None }] };
+
+		var cab = new HavokVehicleSimulation( cabDef );
+		var trailer = new HavokVehicleSimulation( trailerDef );
+		var world = new FlatGroundWorld();
+		var cabBody = new HavokVehicleBodyState { Position = Vector3.Zero, Rotation = Quaternion.Identity };
+		var trailerBody = new HavokVehicleBodyState { Position = new( -3, 0, 0f ), Rotation = Quaternion.Identity };
+
+		// Drive the cab forward for 1.5 s (90 ticks at 60 Hz): trailer has no driver, yet syncing from cab keeps trailer unparked and in gear 1.
+		for ( var i = 0; i < 90; i++ )
+		{
+			cab.Tick( ref cabBody, world, new HavokVehicleControls { HasDriver = true, Throttle = new( 1f, 0f ), DesiredFacing = Vector3.UnitX } );
+			trailer.SyncParentJeep( cab );
+			trailer.Tick( ref trailerBody, world, default );
+		}
+		Assert.Equal( 1, cab.Engine.Gear );
+		Assert.Equal( 1, trailer.Engine.Gear );
+		Assert.Equal( 0f, trailer.Current.StopFraction );
+		Assert.False( trailer.Resting );
+
+		// Stop the cab for 2 s (120 ticks): cab parks, and trailer's parked damping ramps up to 1.
+		for ( var i = 0; i < 120; i++ )
+		{
+			cabBody.LinearVelocity = Vector3.Zero;
+			trailerBody.LinearVelocity = Vector3.Zero;
+			cab.Tick( ref cabBody, world, default );
+			trailer.SyncParentJeep( cab );
+			trailer.Tick( ref trailerBody, world, default );
+		}
+		Assert.True( cab.Resting );
+		Assert.True( trailer.Resting );
+	}
+
+	sealed class FlatGroundWorld : IVehiclePhysicsWorld
+	{
+		public VehicleTraceHit Raycast( Vector3 start, Vector3 end ) =>
+			start.Z >= 0f && end.Z <= 0f ? new( true, start.Z / MathF.Max( start.Z - end.Z, 1e-6f ), start.Z, new( start.X, start.Y, 0f ), Vector3.UnitZ, Vector3.Zero, false, null ) : default;
+		public VehicleTraceHit ClosestPoint( Vector3 center, float radius, float minimumNormalZ ) =>
+			center.Z <= radius && minimumNormalZ < 1f ? new( true, center.Z / radius, center.Z, new( center.X, center.Y, 0f ), Vector3.UnitZ, Vector3.Zero, false, null ) : default;
+	}
+
 	static DestructiblePropDefinition Ghost()
 	{
 		const BarrelInstantResponseFlags NotSpecial = BarrelInstantResponseFlags.OnlyNotOnSpecialDeath;

@@ -60,7 +60,7 @@ public sealed class ScenarioStructureBsps
 				lightmap = index < lightmaps.Count ? lightmaps[index] : null;
 			else if ( bsp is not null )
 			{
-				var checksum = bsp.Data.U32( at.BspChecksumOffset );
+				var checksum = bsp.Data.U32( cache.Game.Offsets.StructureBsp.Checksum );
 				bool Matches( TagEntry t ) => t.Data.I16( 2 ) == index && t.Data.U32( 4 ) == checksum;
 				lightmap = lightmaps.FirstOrDefault( Matches )
 					?? cache.TagsOf( "Lbsp" ).FirstOrDefault( t => t.Address != 0 && Matches( t ) )

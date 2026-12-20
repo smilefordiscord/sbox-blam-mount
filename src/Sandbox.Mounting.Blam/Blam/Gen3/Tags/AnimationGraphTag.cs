@@ -145,6 +145,8 @@ public sealed class GraphAnimation
 
 		var result = new AnimationData( this, member.NodeCount, staticFlags, animatedFlags, still, moving );
 		result.ReadMovement( blob.Slice( flagsAt + member.StaticFlagsSize + member.AnimatedFlagsSize, member.MovementSize ), (AnimationFrameInfoType)member.MovementType );
+		if ( !member.PoseOverlayData.IsEmpty )
+			result.ReadPoseOverlay( member.PoseOverlayData.Span );
 		return _data = result;
 	}
 
@@ -169,7 +171,58 @@ public sealed class GraphAnimation
 // One animation's data in a model_animation_tag_resource (0x30 per member): checksum 0x4, frame count 0x8, node count 0xA, movement type 0xB, then u8 static flags, u8 animated flags, i16 movement, i16 pill, u16 static, i32 uncompressed, i32 compressed sizes, and the data reference 0x1C.
 // The data is static block | uncompressed (always empty) | animated block | static node flags | animated node flags | movement | pill, as in Halo 2.
 public sealed record AnimationResourceMember( uint Checksum, int FrameCount, int NodeCount, int MovementType, int StaticFlagsSize, int AnimatedFlagsSize, int MovementSize, int PillSize,
-	int StaticSize, int UncompressedSize, int CompressedSize, ReadOnlyMemory<byte> Data );
+	int StaticSize, int UncompressedSize, int CompressedSize, ReadOnlyMemory<byte> Data )
+{
+	// Reach extra slot 2 pose-overlay triangulation bytes; internal so Halo 3 snapshots stay unchanged.
+	internal ReadOnlyMemory<byte> PoseOverlayData { get; init; }
+}
+
+// Reach pose-overlay blend triangulation decoded from resource extra slot 2.
+internal sealed record PoseOverlayMesh( int Type, (float Yaw, float Pitch)[] Points, int[] Indices )
+{
+	public static PoseOverlayMesh Decode( ReadOnlySpan<byte> bytes )
+	{
+		if ( bytes.Length < 12 )
+			return null;
+		int type = bytes[0];
+		int pointCount = bytes[1];
+		int primCount = bytes[2];
+		if ( pointCount <= 0 || primCount <= 0 || type is < 0 or > 2 )
+			return null;
+
+		var pointsOff = BinaryPrimitives.ReadInt32LittleEndian( bytes[4..] );
+		var indicesOff = BinaryPrimitives.ReadInt32LittleEndian( bytes[8..] );
+		if ( pointsOff < 12 || pointsOff + pointCount * 8 > bytes.Length )
+			return null;
+
+		var primStride = type == 0 ? 4 : 8;
+		var vertsPerPrim = type == 0 ? 2 : 3;
+		if ( indicesOff < 12 || indicesOff + primCount * primStride > bytes.Length )
+			return null;
+
+		var points = new (float Yaw, float Pitch)[pointCount];
+		for ( var i = 0; i < pointCount; i++ )
+		{
+			var o = pointsOff + i * 8;
+			points[i] = (BinaryPrimitives.ReadSingleLittleEndian( bytes[o..] ), BinaryPrimitives.ReadSingleLittleEndian( bytes[(o + 4)..] ));
+		}
+
+		var indices = new int[primCount * vertsPerPrim];
+		for ( var i = 0; i < primCount; i++ )
+		{
+			var o = indicesOff + i * primStride;
+			for ( var v = 0; v < vertsPerPrim; v++ )
+			{
+				int idx = bytes[o + v];
+				if ( idx >= pointCount )
+					return null;
+				indices[i * vertsPerPrim + v] = idx;
+			}
+		}
+
+		return new PoseOverlayMesh( type, points, indices );
+	}
+}
 
 // A decoded animation: which components of which nodes it sets, and their values per frame.
 public sealed class AnimationData
@@ -192,6 +245,9 @@ public sealed class AnimationData
 
 	// Root motion per frame (empty for none).
 	public AnimationFrameInfo[] Movement { get; private set; } = [];
+
+	// Reach pose-overlay triangulation mesh (null on Halo 3 and ODST).
+	internal PoseOverlayMesh PoseOverlay { get; private set; }
 
 	internal AnimationData( GraphAnimation animation, int nodes, bool[][] staticFlags, bool[][] animatedFlags, CodecTracks still, CodecTracks moving )
 	{
@@ -279,6 +335,8 @@ public sealed class AnimationData
 
 		Movement = frames;
 	}
+
+	internal void ReadPoseOverlay( ReadOnlySpan<byte> bytes ) => PoseOverlay = PoseOverlayMesh.Decode( bytes );
 
 	public bool IsStatic( int component, int node ) => node < _static[component].Length && _static[component][node];
 	public bool IsAnimated( int component, int node ) => node < _animated[component].Length && _animated[component][node];

@@ -8,6 +8,8 @@ using Blam.Vehicles;
 
 namespace Blam.Gen3;
 
+using Matrix4x4 = System.Numerics.Matrix4x4;
+using Quaternion = System.Numerics.Quaternion;
 using Vector3 = System.Numerics.Vector3;
 
 // Which unit and vehicle layout a game's vehi tags use.
@@ -33,6 +35,7 @@ public static partial class VehicleReader
 		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( 0x598 ), data.F32( 0x59C ) );
 		var energy = ReadEnergyBoost( data );
 
+		var (legacyCollision, reachCollision) = ReadReachCollisionDamage( vehicleTag, data );
 		return new UnitFields
 		{
 			Kind = kind,
@@ -78,7 +81,8 @@ public static partial class VehicleReader
 			SpecialEffectPath = TagPath( data.Reference( 0x618 ) ),
 			MaterialEffectsPath = TagPath( data.Reference( 0xC0 ) ),
 			SweetenerSize = data.U8( 0x2A ),
-			Collision = ReadReachCollisionDamage( vehicleTag, data ),
+			Collision = legacyCollision,
+			ReachCollision = reachCollision,
 		};
 	}
 
@@ -421,36 +425,129 @@ public static partial class VehicleReader
 			GearShiftSoundPath: string.IsNullOrEmpty( soundPath ) ? null : soundPath );
 	}
 
-	// Reach's matg keeps the collision damage effect at +0x588 and the default cddf at +0x598; the player's cddf is its biped's.
-	static (CollisionDamageDefinition Own, CollisionDamageDefinition? Boost, CollisionDamageDefinition Player, CollisionDamageDefinition Default, float UpperBound) ReadReachCollisionDamage( TagEntry vehicleTag, TagView data )
+	// Reach's matg keeps the collision damage effect at +0x588 (upper bound at +0x28) and the default cddf at +0x598; the player's cddf is its biped's (+0x84).
+	static ((CollisionDamageDefinition Own, CollisionDamageDefinition? Boost, CollisionDamageDefinition Player, CollisionDamageDefinition Default, float UpperBound) Legacy,
+		(ReachCollisionDamageDefinition Own, ReachCollisionDamageDefinition Boost, ReachCollisionDamageDefinition Player, ReachCollisionDamageDefinition Default) Reach) ReadReachCollisionDamage( TagEntry vehicleTag, TagView data )
 	{
 		var cache = vehicleTag.Cache;
 		var matg = cache.Globals is { Address: not 0 } globals ? globals : null;
-		var defaults = matg is null ? default : ReachCddf( matg.Data.Reference( 0x598 ) ) ?? default;
+		var defaults = matg is null ? null : ReadReachCddf( matg.Data.Reference( 0x598 ) )?.Resolve( null );
 		var effect = matg?.Data.Reference( 0x588 );
-		var upper = effect is { Address: not 0 } ? MathF.Max( effect.Data.F32( 0x20 ), effect.Data.F32( 0x24 ) ) : 100f;
+		var upper = effect is { Address: not 0 } ? MathF.Max( effect.Data.F32( 0x24 ), effect.Data.F32( 0x28 ) ) : 100f;
 		var biped = PlayerRepresentation.SpartanUnit( cache );
-		var player = (biped is { Address: not 0 } ? ReachCddf( biped.Data.Reference( 0x84 ) ) : null) ?? default;
-		return ((ReachCddf( data.Reference( 0x84 ) ) ?? default).Resolve( defaults ), ReachCddf( data.Reference( 0x46C ) )?.Resolve( defaults ), player.Resolve( defaults ), defaults, upper);
+		var own = ReadReachCddf( data.Reference( 0x84 ) ) is { } rawOwn ? rawOwn.Resolve( defaults ) : defaults;
+		var boost = ReadReachCddf( data.Reference( 0x46C ) )?.Resolve( defaults );
+		var player = (biped is { Address: not 0 } ? ReadReachCddf( biped.Data.Reference( 0x84 ) ) : null) is { } rawPlayer ? rawPlayer.Resolve( defaults ) : defaults;
+		return (
+			(ToLegacy( own ), boost is null ? null : ToLegacy( boost ), ToLegacy( player ), ToLegacy( defaults ), upper),
+			(own, boost, player, defaults));
 	}
 
-	// Reach's cddf has a game half and an absolute half, each an apply scale, a friendly scale, a minimum speed, a damage function and acceleration bounds; the function's ends stand in for Halo 3's scale bounds.
-	static CollisionDamageDefinition? ReachCddf( TagEntry tag )
+	// Reach's cddf (0x50): symmetric game (+0x00..+0x27) and absolute (+0x28..+0x4F) halves, each with apply/friendly scales, min speed, mapping function and accel bounds.
+	static ReachCollisionDamageDefinition ReadReachCddf( TagEntry tag )
 	{
 		if ( tag is not { Address: not 0 } || tag.Class != CollisionDamageClass ) return null;
 		var d = tag.Data;
-		var game = new Gen3Function( d.Data( 0xC ).ToArray() );
-		var absolute = new Gen3Function( d.Data( 0x34 ).ToArray() );
-		return new CollisionDamageDefinition(
+		return new ReachCollisionDamageDefinition(
 			ApplyDamageScale: d.F32( 0x0 ),
-			ApplyRecoilDamageScale: d.F32( 0x4 ),
+			FriendlyApplyDamageScale: d.F32( 0x4 ),
+			MinimumVelocity: d.F32( 0x8 ),
+			GameDamageFunction: d.Data( 0xC ).ToArray(),
 			GameAccelerationMinimum: d.F32( 0x20 ),
 			GameAccelerationMaximum: d.F32( 0x24 ),
-			GameScaleMinimum: game.Evaluate( 0f ),
-			GameScaleMaximum: game.Evaluate( 1f ),
+			AbsoluteApplyDamageScale: d.F32( 0x28 ),
+			AbsoluteFriendlyApplyDamageScale: d.F32( 0x2C ),
+			AbsoluteMinimumVelocity: d.F32( 0x30 ),
+			AbsoluteDamageFunction: d.Data( 0x34 ).ToArray(),
 			AbsoluteAccelerationMinimum: d.F32( 0x48 ),
-			AbsoluteAccelerationMaximum: d.F32( 0x4C ),
-			AbsoluteScaleMinimum: absolute.Evaluate( 0f ),
-			AbsoluteScaleMaximum: absolute.Evaluate( 1f ) );
+			AbsoluteAccelerationMaximum: d.F32( 0x4C ) );
+	}
+
+	static CollisionDamageDefinition ToLegacy( ReachCollisionDamageDefinition r ) => r is null ? default : new(
+		ApplyDamageScale: r.ApplyDamageScale,
+		ApplyRecoilDamageScale: r.FriendlyApplyDamageScale,
+		GameAccelerationMinimum: r.GameAccelerationMinimum,
+		GameAccelerationMaximum: r.GameAccelerationMaximum,
+		GameScaleMinimum: r.EvaluateGameDamage( 0f ),
+		GameScaleMaximum: r.EvaluateGameDamage( 1f ),
+		AbsoluteAccelerationMinimum: r.AbsoluteAccelerationMinimum,
+		AbsoluteAccelerationMaximum: r.AbsoluteAccelerationMaximum,
+		AbsoluteScaleMinimum: r.EvaluateAbsoluteDamage( 0f ),
+		AbsoluteScaleMaximum: r.EvaluateAbsoluteDamage( 1f ) );
+
+	// Reach physical-child trailer hitch: a phmo node-edge constraint with flag bit 0 set and NodeB -1 joins this vehicle's body to its parent's chassis.
+	static HavokParentJointDefinition ReadReachParentJoint( ObjectModel hlmt, RenderModelTag render )
+	{
+		if ( hlmt?.PhysicsModel is not { Address: not 0 } phmoTag || PhysicsModelTag.For( phmoTag ) is not { } phmo ) return null;
+		var data = PhysicsTagReader.FromTag( phmoTag.Data );
+		var o = data.Offsets;
+		var physicalChildren = new HashSet<(int Kind, int Index)>();
+		foreach ( var edge in data.Block( o.NodeEdges, PhysicsModelPlan.NodeEdgeSize ) )
+		{
+			foreach ( var c in edge.Block( PhysicsModelPlan.NodeEdgeConstraintsOffset, o.NodeEdgeConstraintSize ) )
+				if ( (c.U32( 0x04 ) & 1u) != 0 ) physicalChildren.Add( (c.I16( 0x00 ), c.I16( 0x02 )) );
+		}
+		if ( physicalChildren.Count == 0 ) return null;
+
+		var pose = render?.DefaultPose() ?? [];
+		var renderNodes = render?.Nodes;
+		var constraints = PhysicsModelPlan.ReadConstraints( data );
+		var indexByKind = new Dictionary<PhysicsModelConstraintKind, int>();
+		foreach ( var c in constraints )
+		{
+			var index = indexByKind.GetValueOrDefault( c.Kind );
+			indexByKind[c.Kind] = index + 1;
+			if ( c.NodeB >= 0 || !physicalChildren.Contains( ((int)c.Kind, index) ) ) continue;
+			if ( c.Kind is not (PhysicsModelConstraintKind.Hinge or PhysicsModelConstraintKind.LimitedHinge or PhysicsModelConstraintKind.Ragdoll or PhysicsModelConstraintKind.BallAndSocket) )
+				continue;
+
+			var ragdoll = c.Kind is PhysicsModelConstraintKind.Ragdoll or PhysicsModelConstraintKind.BallAndSocket;
+			var rotation = ParentJointRotation( c.A, ragdoll );
+			var position = c.A.Position;
+			if ( c.NodeA > 0 && c.NodeA < phmo.Nodes.Count && renderNodes is not null )
+			{
+				var name = phmo.Nodes[c.NodeA];
+				for ( var r = 0; r < renderNodes.Count && r < pose.Length; r++ )
+				{
+					if ( !string.Equals( renderNodes[r].Name, name, StringComparison.OrdinalIgnoreCase ) ) continue;
+					position = pose[r].Translation + Vector3.Transform( position, pose[r].Rotation );
+					rotation = SafeNormalize( pose[r].Rotation * rotation );
+					break;
+				}
+			}
+
+			var kind = c.Kind switch
+			{
+				PhysicsModelConstraintKind.Hinge => HavokParentJointKind.Hinge,
+				PhysicsModelConstraintKind.LimitedHinge => HavokParentJointKind.LimitedHinge,
+				PhysicsModelConstraintKind.Ragdoll => HavokParentJointKind.Ragdoll,
+				_ => HavokParentJointKind.BallAndSocket,
+			};
+			var (twistMin, twistMax) = (MathF.Min( c.Limit.X, c.Limit.Y ), MathF.Max( c.Limit.X, c.Limit.Y ));
+			if ( kind == HavokParentJointKind.Ragdoll )
+			{
+				twistMin = Math.Clamp( twistMin, -90f, 0f );
+				twistMax = Math.Clamp( twistMax, 0f, 90f );
+			}
+			var swing = kind == HavokParentJointKind.Ragdoll ? Math.Clamp( MathF.Max( MathF.Abs( c.Cone.X ), MathF.Abs( c.Cone.Y ) ), 0f, 180f ) : 0f;
+			var planeMin = kind == HavokParentJointKind.Ragdoll ? Math.Clamp( MathF.Min( c.Plane.X, c.Plane.Y ), -90f, 0f ) : 0f;
+			var planeMax = kind == HavokParentJointKind.Ragdoll ? Math.Clamp( MathF.Max( c.Plane.X, c.Plane.Y ), 0f, 90f ) : 0f;
+			return new HavokParentJointDefinition( kind, position, rotation, twistMin, twistMax, swing, planeMin, planeMax, MathF.Max( c.Friction, 0.01f ) );
+		}
+		return null;
+	}
+
+	// Maps the phmo constraint frame onto s&box's joint frame (z = hinge axis for hinges, z = twist/cone axis for ragdolls).
+	static Quaternion ParentJointRotation( PhysicsModelConstraintFrame frame, bool ragdoll )
+	{
+		var (x, y, z) = ragdoll
+			? (frame.Left, Vector3.Cross( frame.Forward, frame.Left ), frame.Forward)
+			: (frame.Forward, frame.Left, frame.Up);
+		if ( x.LengthSquared() < 1e-8f || y.LengthSquared() < 1e-8f || z.LengthSquared() < 1e-8f ) return Quaternion.Identity;
+		x = Vector3.Normalize( x );
+		y = Vector3.Normalize( y );
+		z = Vector3.Normalize( z );
+		var basis = new Matrix4x4( x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1 );
+		return SafeNormalize( Quaternion.CreateFromRotationMatrix( basis ) );
 	}
 }
