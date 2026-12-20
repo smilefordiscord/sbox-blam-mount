@@ -61,16 +61,30 @@ public abstract class MccMount : BaseGameMount
 	internal bool IsClosed => Volatile.Read( ref _closed ) != 0;
 
 	// Every mount's scene features are watched from here until it shuts down (see SceneWatcher).
-	protected sealed override async Task Mount( MountContext context )
+	protected sealed override Task Mount( MountContext context )
 	{
 		Interlocked.Increment( ref _generation );
 		Volatile.Write( ref _closed, 0 );
 		_mounted = false;
 		SceneWatcher.Hold( this );
 		MovingGeometry.Watch();
-		await MountGame( context );
+		var mounting = MountGame( context );
+		if ( !mounting.IsCompleted )
+			return ActivateAfter( mounting );
+		if ( mounting.IsCompletedSuccessfully )
+			Activate();
+		return mounting;
+	}
 
-		// Runtime code finds the mount only once its index is complete, never half-built or failed.
+	async Task ActivateAfter( Task mounting )
+	{
+		await mounting;
+		Activate();
+	}
+
+	// Runtime code finds the mount only once its index is complete, never half-built or failed.
+	void Activate()
+	{
 		if ( _mounted && !IsClosed )
 			Volatile.Write( ref _active, 1 );
 	}
