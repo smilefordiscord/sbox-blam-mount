@@ -54,7 +54,7 @@ public sealed class StaticAttachments
 
 		foreach ( var placement in plan.Scenario.Placements )
 		{
-			if ( placement.Kind != PlacementKind.EffectScenery || placement.Object is not { Address: not 0 } || placement.NotAutomatically || placement.NeverPlaced || !plan.Shown( placement ) )
+			if ( placement.Kind != PlacementKind.EffectScenery || placement.Object is not { Address: not 0 } || !plan.IsPlaced( placement ) || !plan.Shown( placement ) )
 				continue;
 			var model = new ObjectTag( placement.Object ).Model is { Address: not 0 } hlmt ? new ObjectModel( hlmt ) : null;
 			result.AddObject( placement.Object, model, Frame( placement ), placement.Scale, markers, true );

@@ -142,7 +142,7 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 
 			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
 			if ( bsp )
-				Halo3SceneUpkeep.Mark( cache, fixedZoneSet: zoneSet is not null );
+				Halo3SceneUpkeep.Mark( cache, zoneSet );
 			AddPostProcessing();
 
 			// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
