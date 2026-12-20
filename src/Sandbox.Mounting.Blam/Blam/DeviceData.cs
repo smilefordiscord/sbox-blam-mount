@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Blam;
 
@@ -166,6 +167,9 @@ public sealed record MachineDef(
 	public bool NeverClosesOnPlayer => (MachineFlags & MachinePlacementFlags.NeverClosesOnPlayer) != 0;
 	public bool IsElevator => (MachineTagFlags & MachineTagFlags.Elevator) != 0;
 
+	// Scripts reach a device by its object name or through its device groups, so one with neither never changes from how it starts.
+	public bool Scriptable => !string.IsNullOrEmpty( Name ) || PowerGroup >= 0 || PositionGroup >= 0;
+
 	/// <summary>
 	/// Travel rate in positions per second (0 means instant).
 	/// </summary>
@@ -218,9 +222,14 @@ public sealed record DeviceMapData(
 	string MapName,
 	IReadOnlyList<DeviceGroupDef> DeviceGroups,
 	IReadOnlyList<MachineDef> Machines,
-	IReadOnlyList<ControlDef> Controls )
+	IReadOnlyList<ControlDef> Controls,
+	bool Campaign = false )
 {
 	public bool IsEmpty => Machines.Count == 0 && Controls.Count == 0;
+
+	// The devices the scene places when the level loads: every game's scene leaves out (or disables) placements only scripts create, so the device readers drop them here too.
+	public static DeviceMapData FromPlacements( string gameIdent, string mapName, bool campaign, IReadOnlyList<DeviceGroupDef> groups, IEnumerable<MachineDef> machines, IEnumerable<ControlDef> controls ) =>
+		new( gameIdent, mapName, groups, machines.Where( m => !m.NotAutomatically ).ToList(), controls.Where( c => !c.NotAutomatically ).ToList(), campaign );
 }
 
 /// <summary>
@@ -258,6 +267,13 @@ public sealed class DeviceRuntimeState
 		public float OpenTimer { get; internal set; }
 		public float DelayTimer { get; internal set; }
 		public bool UsedOnce { get; internal set; }
+
+		// False once the game has nothing to move for it (no scene object, no position animation): it then holds still and makes no sound.
+		public bool Enabled { get; internal set; } = true;
+
+		// A door only a mission script opens: named or grouped, not driven by any control, and either not operating automatically or unpowered at the start.
+		public bool ScriptOnlyDoor { get; internal set; }
+
 		internal int MoveDirection;
 		internal bool ActorNearby;
 
@@ -326,6 +342,29 @@ public sealed class DeviceRuntimeState
 				: def.InitiallyOpen ? 1f : 0f;
 			_controls[i] = new ControlState( def, initial );
 		}
+
+		for ( var i = 0; i < _machines.Length; i++ )
+		{
+			var def = _machines[i].Def;
+			// A control drives a machine by setting the group the machine takes its position or its power from.
+			var controlled = data.Controls.Any( c => !c.NotUsableFromAnySide && c.PositionGroup >= 0 && (c.PositionGroup == def.PositionGroup || c.PositionGroup == def.PowerGroup) );
+			_machines[i].ScriptOnlyDoor = def.Type == DeviceMachineType.Door && def.Scriptable && !controlled
+				&& (def.DoesNotOperateAutomatically || GetPower( def.PowerGroup, def.InitiallyOff ) <= Epsilon);
+		}
+	}
+
+	// Campaign scripts don't run here, so with this on a script-only door works like an automatic one (opens on approach, powered); off in multiplayer.
+	public bool CampaignFallback { get; set; }
+
+	// Stops a machine for good: it no longer moves, reacts to anyone or makes sounds.
+	public void DisableMachine( int machineIndex )
+	{
+		if ( machineIndex < 0 || machineIndex >= _machines.Length )
+			return;
+		var machine = _machines[machineIndex];
+		machine.Enabled = false;
+		machine.MoveDirection = 0;
+		machine.ActorNearby = false;
 	}
 
 	public float GetPower( int powerGroup, bool initiallyOff ) =>
@@ -337,7 +376,10 @@ public sealed class DeviceRuntimeState
 	{
 		if ( machineIndex < 0 || machineIndex >= _machines.Length )
 			return false;
-		var def = _machines[machineIndex].Def;
+		var machine = _machines[machineIndex];
+		if ( CampaignFallback && machine.ScriptOnlyDoor )
+			return true;
+		var def = machine.Def;
 		return GetPower( def.PowerGroup, def.InitiallyOff ) > Epsilon;
 	}
 
@@ -546,7 +588,7 @@ public sealed class DeviceRuntimeState
 
 		var machine = _machines[machineIndex];
 		var def = machine.Def;
-		if ( !def.OpenedByMeleeAttack || !IsMachinePowered( machineIndex ) )
+		if ( !machine.Enabled || !def.OpenedByMeleeAttack || !IsMachinePowered( machineIndex ) )
 			return false;
 		if ( def.CanChangeOnlyOnce && machine.UsedOnce )
 			return false;
@@ -583,14 +625,16 @@ public sealed class DeviceRuntimeState
 		{
 			var machine = _machines[i];
 			var def = machine.Def;
-			if ( def.Type != DeviceMachineType.Door )
+			if ( def.Type != DeviceMachineType.Door || !machine.Enabled )
 				continue;
 
+			var fallback = CampaignFallback && machine.ScriptOnlyDoor;
+			var automatic = !def.DoesNotOperateAutomatically || fallback;
 			var powered = IsMachinePowered( i );
 			var nearby = false;
 			var activate = false;
 
-			if ( !def.IgnoresPlayer && actorPositions.Length > 0 )
+			if ( (!def.IgnoresPlayer || fallback) && actorPositions.Length > 0 )
 			{
 				var radius = def.EffectiveActivationRadius;
 				var radiusSq = radius * radius;
@@ -601,7 +645,7 @@ public sealed class DeviceRuntimeState
 						continue;
 
 					nearby = true;
-					if ( def.DoesNotOperateAutomatically || !powered )
+					if ( !automatic || !powered )
 						continue;
 
 					// Halo one-sided doors reject opening from the front (+Forward) while closed.
@@ -631,7 +675,7 @@ public sealed class DeviceRuntimeState
 			// Auto-close logic once fully open.
 			if ( machine.ActualPosition >= 1f - Epsilon )
 			{
-				var blockedByPlayer = nearby && (def.NeverClosesOnPlayer || !def.DoesNotOperateAutomatically);
+				var blockedByPlayer = nearby && (def.NeverClosesOnPlayer || automatic);
 				if ( blockedByPlayer )
 				{
 					machine.OpenTimer = 0f;
@@ -672,7 +716,7 @@ public sealed class DeviceRuntimeState
 		{
 			var machine = _machines[i];
 			var def = machine.Def;
-			if ( def.Type == DeviceMachineType.Gear )
+			if ( def.Type == DeviceMachineType.Gear || !machine.Enabled )
 				continue;
 
 			var powered = IsMachinePowered( i );

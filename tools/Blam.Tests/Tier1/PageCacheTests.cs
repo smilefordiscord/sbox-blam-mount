@@ -90,7 +90,8 @@ public sealed class PageCacheTests : IDisposable
 		Assert.All( other.Memory.Span.ToArray(), b => Assert.Equal( 2, b ) );
 		Assert.Equal( 0, big.Memory.Span[0] );
 		Assert.Equal( 3, big.Memory.Span[^1] );
-		Assert.Equal( 2, Directory.GetFiles( _directory ).Length );
+		// Off Windows the files are unlinked as soon as they're open, so a crash leaves none behind.
+		Assert.Equal( OperatingSystem.IsWindows() ? 2 : 0, Directory.GetFiles( _directory ).Length );
 		Assert.Equal( 2 * ScratchMemory.SegmentSize + 4096, scratch.FileBytes );
 
 		scratch.Dispose();

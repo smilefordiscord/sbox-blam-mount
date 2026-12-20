@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Blam.Halo3;
 
@@ -108,6 +109,7 @@ public static class ConvexPlaneBounds
 /// safe zone triggers, <c>sddt</c> soft-kill ceilings (<c>sddt +0x10, Type == 1</c>),
 /// and fallback BSP cluster minimum-Z abyss threshold.
 /// </summary>
+// Campaign Volumes leave out the kill volumes a script turns off (ScriptDisabled), since the mount runs no campaign scripts.
 public sealed class KillVolumes
 {
 	public const float AbyssMarginWu = 15f;
@@ -122,6 +124,7 @@ public sealed class KillVolumes
 	const float MaxFiniteCoord = 1_000_000f;
 
 	public IReadOnlyList<KillVolumeBox> Volumes { get; }
+	public IReadOnlyList<KillVolumeBox> ScriptDisabled { get; }
 	public IReadOnlyList<KillVolumeBox> SafeZones { get; }
 	public IReadOnlyList<SoftKillTriangle> SoftKillTriangles { get; }
 	public float? AbyssZ { get; }
@@ -130,9 +133,11 @@ public sealed class KillVolumes
 		IReadOnlyList<KillVolumeBox> volumes,
 		IReadOnlyList<KillVolumeBox> safeZones,
 		IReadOnlyList<SoftKillTriangle> softKillTriangles,
-		float? abyssZ )
+		float? abyssZ,
+		IReadOnlyList<KillVolumeBox> scriptDisabled = null )
 	{
 		Volumes = volumes ?? [];
+		ScriptDisabled = scriptDisabled ?? [];
 		SafeZones = safeZones ?? [];
 		SoftKillTriangles = softKillTriangles ?? [];
 		AbyssZ = abyssZ;
@@ -172,18 +177,27 @@ public sealed class KillVolumes
 			allVolumes.Add( (box, killIndex) );
 		}
 
+		// 120_halo's scripts turn its Warthog run volumes off at the start and back on behind the player during the run.
+		var scriptDisabled = cache.Type == CacheType.Campaign ? ScriptDisabledVolumes( cache, allVolumes.Select( v => v.Box.Name ).ToList() ) : null;
 		var addedKill = new HashSet<int>();
 		var volumes = new List<KillVolumeBox>();
+		var disabled = new List<KillVolumeBox>();
+		void AddKill( int index )
+		{
+			if ( !addedKill.Add( index ) || !allVolumes[index].Box.IsValid )
+				return;
+			(scriptDisabled?.Contains( index ) == true ? disabled : volumes).Add( allVolumes[index].Box );
+		}
 		foreach ( var e in scenario.Block( at.KillTriggers, 2 ) )
 		{
 			var index = (int)e.I16( 0 );
-			if ( index >= 0 && index < allVolumes.Count && addedKill.Add( index ) && allVolumes[index].Box.IsValid )
-				volumes.Add( allVolumes[index].Box );
+			if ( index >= 0 && index < allVolumes.Count )
+				AddKill( index );
 		}
 		for ( var i = 0; i < allVolumes.Count; i++ )
 		{
-			if ( allVolumes[i].KillIndex >= 0 && addedKill.Add( i ) && allVolumes[i].Box.IsValid )
-				volumes.Add( allVolumes[i].Box );
+			if ( allVolumes[i].KillIndex >= 0 )
+				AddKill( i );
 		}
 
 		var addedSafe = new HashSet<int>();
@@ -246,6 +260,19 @@ public sealed class KillVolumes
 
 		var baseZ = float.IsFinite( minClusterZ ) ? minClusterZ : minWorldZ;
 		float? abyssZ = float.IsFinite( baseZ ) ? baseZ - AbyssMarginWu : null;
-		return new KillVolumes( volumes, safeZones, softKills, abyssZ );
+		return new KillVolumes( volumes, safeZones, softKills, abyssZ, disabled );
+	}
+
+	// The trigger volumes the scenario's scripts pass to kill_volume_disable; none if the scripts don't decode.
+	static HashSet<int> ScriptDisabledVolumes( CacheFile cache, IReadOnlyList<string> volumeNames )
+	{
+		try
+		{
+			return Tags.ScenarioScripts.Read( cache.Scenario ).TriggerVolumeArguments( "kill_volume_disable", volumeNames );
+		}
+		catch ( Exception )
+		{
+			return null;
+		}
 	}
 }
