@@ -46,6 +46,7 @@ static class AcousticCollision
 				go.Tags.Add( tag );
 		}
 		go.Tags.Add( Tag );
+		go.Tags.Add( LevelNavMesh.ExcludedTag );
 		var collider = go.AddComponent<ModelCollider>();
 		collider.Model = open;
 		collider.Static = true;
