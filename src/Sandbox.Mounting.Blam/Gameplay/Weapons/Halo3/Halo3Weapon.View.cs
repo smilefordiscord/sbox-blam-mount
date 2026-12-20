@@ -11,6 +11,9 @@ namespace HaloWeapons;
 
 public sealed partial class Halo3Weapon
 {
+	// Current primary barrel error in [0, 1], read by Reach's blooming CHUD reticles.
+	public float WeaponError => _state.Slot0.Barrel0.Error;
+
 	// Halo 3's exact state transition blend durations (first_person_weapons.cpp).
 	static float BlendSecondsFor( string label ) => label switch
 	{
@@ -546,11 +549,13 @@ public sealed partial class Halo3Weapon
 		if ( label == part.Action && label is "ready" or "ready_overheated" )
 			return;
 
-		// Reload fallback if a graph only defines one of reload_full / reload_empty.
+		// Reload and overheat fallbacks when a graph omits a variant (Reach shotgun has no reload_exit; laser/designator have overheated without overheating).
 		if ( part.Clip( label ) is null )
 		{
 			if ( label == "reload_full" && part.Clip( "reload_empty" ) is not null ) label = "reload_empty";
 			else if ( label == "reload_empty" && part.Clip( "reload_full" ) is not null ) label = "reload_full";
+			else if ( label == "reload_exit" ) label = "idle";
+			else if ( label == "overheating" && part.Clip( "overheated" ) is not null ) label = "overheated";
 		}
 
 		PlayAction( part, label );
@@ -632,19 +637,22 @@ public sealed partial class Halo3Weapon
 		}
 	}
 
-	// Returns the authored FirstPersonWeaponOffsetOverride when non-zero, otherwise falls back to FirstPersonWeaponOffset.
+	// Returns the centered offset when non-zero, otherwise falls back to the lowered offset (Halo 3 and Reach field names).
 	static Vector3 WeaponViewOffset( WeaponTag tag )
 	{
 		if ( tag is null ) return Vector3.Zero;
-		if ( tag.FirstPersonWeaponOffsetOverride is { Length: >= 3 } ovr && (ovr[0] != 0 || ovr[1] != 0 || ovr[2] != 0) )
-			return WorldUnits.ToWorld( ovr );
-		return WorldUnits.ToWorld( tag.FirstPersonWeaponOffset );
+		static bool NonZero( float[] v ) => v is { Length: >= 3 } && (v[0] != 0 || v[1] != 0 || v[2] != 0);
+		if ( NonZero( tag.FirstPersonWeaponOffsetOverride ) ) return WorldUnits.ToWorld( tag.FirstPersonWeaponOffsetOverride );
+		if ( NonZero( tag.CenteredFirstPersonWeaponOffset ) ) return WorldUnits.ToWorld( tag.CenteredFirstPersonWeaponOffset );
+		if ( NonZero( tag.FirstPersonWeaponOffset ) ) return WorldUnits.ToWorld( tag.FirstPersonWeaponOffset );
+		return WorldUnits.ToWorld( tag.LoweredFirstPersonWeaponOffset );
 	}
 
 	protected override void PlaceViewModel( CameraComponent camera, in CameraView view )
 	{
 		SyncHands();
-		var visible = Magnification <= 1 && !SeenFromOutside( Owner?.Controller, Scene );
+		var visible = Magnification <= 1 && !SeenFromOutside( Owner?.Controller, Scene )
+			&& !ReachArmorAbilityController.HidesWeapon( Owner );
 
 		// Undo camera_control motion applied in ModifyCamera so the node doesn't feed back into itself.
 		var baseView = new Transform( view.Position, view.Rotation );
@@ -655,7 +663,7 @@ public sealed partial class Halo3Weapon
 		}
 
 		// Scale the centered offset and both models in the camera's transverse axes.
-		var spread = global::Blam.Halo3.FirstPersonWeapon.ViewSpread( camera.ViewVerticalFieldOfView() );
+		var spread = global::Blam.Halo3.FirstPersonWeapon.ViewSpread( camera.ViewVerticalFieldOfView(), Mount?.Game.ReferenceFovDegrees ?? 70f );
 		var at = new Transform( baseView.Position, baseView.Rotation, new Vector3( 1f, spread, spread ) );
 		_lastViewSpread = at;
 
@@ -698,6 +706,11 @@ public sealed partial class Halo3Weapon
 		{
 			var pitchUpRad = MathX.DegreeToRadian( -EyeAngles.pitch );
 			var rounds = part.ShownRoundsPrev.LerpTo( part.ShownRounds, fraction );
+			if ( part.ViewData?.AmmunitionIsNormalized == true && part.ViewData.Ammunition is { Length: > 1 } ammoFrames )
+			{
+				var max = Math.Max( 1, tag?.Magazine( 0 )?.RoundsLoadedMaximum ?? 1 );
+				rounds = Math.Clamp( rounds / max, 0f, 1f ) * (ammoFrames.Length - 1);
+			}
 			var layers = new FirstPersonLayers( _sway.Position, _sway.Turning, _sway.PushBack( hand ), pitchUpRad, rounds, _overlayFade.Value );
 			var charge = HandChargeLevel( hand, slot, tag );
 			part.Pose.Apply( layers, part.Variant?.Name, part.Sequence, part.DrawFrom, part.Frame, part.Action == "overcharged", charge );

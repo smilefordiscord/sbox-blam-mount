@@ -184,6 +184,28 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		base.Dispose();
 	}
 
+	internal void DetachFrom( GameObject target )
+	{
+		if ( !target.IsValid() ) return;
+		for ( var i = 0; i < _flying.Count; i++ )
+		{
+			var shot = _flying[i];
+			if ( shot.Attached != target ) continue;
+			if ( shot.Projectile?.ProjectileFlags.Contains( "cannot be detached by equipment" ) == true ) continue;
+			shot.Attached = null;
+			shot.Resting = false;
+			shot.Velocity = Vector3.Down * 24f;
+		}
+	}
+
+	internal void BreakTrackingOn( GameObject target )
+	{
+		if ( !target.IsValid() ) return;
+		var id = target.Id;
+		for ( var i = 0; i < _flying.Count; i++ )
+			if ( _flying[i].Target == id ) _flying[i].Target = default;
+	}
+
 	internal void Grenade( Halo3Weapon weapon, int type, Vector3 aim, int seed )
 	{
 		if ( (uint)type >= Grenades.Length ) return;
@@ -369,6 +391,11 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	static void Guide( Shot shot )
 	{
 		if ( shot.TurnRate <= 0 || Halo2Unit.Find( shot.Target ) is not { IsAlive: true } target ) return;
+		if ( ReachArmorAbilityController.BlocksTracking( target.GameObject ) )
+		{
+			shot.Target = default;
+			return;
+		}
 		var delta = target.Center - shot.Position;
 		var speed = shot.Velocity.Length;
 		var desired = (delta + target.MoveVelocity * (shot.Projectile.TargetedLeadingFraction * delta.Length / speed)).Normal;

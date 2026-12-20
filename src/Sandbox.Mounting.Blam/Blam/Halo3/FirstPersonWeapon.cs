@@ -15,18 +15,19 @@ using Vector3 = System.Numerics.Vector3;
 public sealed class FirstPersonWeapon
 {
 	// Recover the profile angle from the vertical world view. The weapon
-	// projection uses 0.6908 in place of 0.785 at the 70 degree reference.
-	public static float ViewSpread( float verticalDegrees )
+	// projection uses 0.6908 in place of 0.785 at the game's reference FOV (70 in Halo 3/ODST, 78 in Reach).
+	public static float ViewSpread( float verticalDegrees, float referenceFovDegrees = 70f )
 	{
 		if ( !float.IsFinite( verticalDegrees ) || verticalDegrees is <= 0 or >= 140 ) return 1;
 		var half = verticalDegrees * MathF.PI / 360;
 		var profileHalf = MathF.Atan( MathF.Tan( half / 0.785f ) / 0.75f );
-		var weaponHalf = half * (0.6908f / 0.785f) * (70 * MathF.PI / 360) / profileHalf;
+		var weaponHalf = half * (0.6908f / 0.785f) * (referenceFovDegrees * MathF.PI / 360) / profileHalf;
 		return MathF.Tan( half ) / MathF.Tan( weaponHalf );
 	}
 
 	public sealed record OverlaySet( GraphAnimation Moving, GraphAnimation Overlays, GraphAnimation PitchAndTurn,
-		AimingScreenBounds? PitchAndTurnBounds, GraphAnimation OverchargedJitter )
+		AimingScreenBounds? PitchAndTurnBounds, GraphAnimation OverchargedJitter,
+		int[] PitchAndTurnFrameMap = null, int[] OverlaysFrameMap = null )
 	{
 		public bool Any => Moving is not null || Overlays is not null || PitchAndTurn is not null || OverchargedJitter is not null;
 	}
@@ -39,10 +40,12 @@ public sealed class FirstPersonWeapon
 	public OverlaySet DualOverlays { get; }
 	public GraphAnimation Ammunition { get; }
 	public bool AmmunitionIsReplacement => Ammunition?.Type == AnimationType.Replacement;
+	public bool AmmunitionIsNormalized { get; }
 	public int HandNodeIndex( bool left ) => left ? _leftHand : _hand;
 	readonly AnimationGraphTag _graph;
 	readonly ModelAnimationSet _arms, _weapon;
-	readonly int _hand, _leftHand, _leftArm, _rightArm, _cameraControl;
+	readonly RenderModelNode[] _armNodeByGraph;
+	readonly int _hand, _leftHand, _leftArm, _rightArm, _cameraControl, _aimYawArm, _aimPitchArm;
 
 	public static TagEntry SpartanArms( CacheFile cache ) => PlayerRepresentation.SpartanArms( cache );
 
@@ -74,10 +77,21 @@ public sealed class FirstPersonWeapon
 		_leftHand = arms.Nodes.FirstOrDefault( n => n.Name == "l_hand" )?.Index ?? -1;
 		_leftArm = arms.Nodes.FirstOrDefault( n => n.Name == "l_upperarm" )?.Index ?? -1;
 		_rightArm = arms.Nodes.FirstOrDefault( n => n.Name == "r_upperarm" )?.Index ?? -1;
+		_aimYawArm = arms.Nodes.FirstOrDefault( n => string.Equals( n.Name, "aim_yaw", StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
+		_aimPitchArm = arms.Nodes.FirstOrDefault( n => string.Equals( n.Name, "aim_pitch", StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
 		_cameraControl = graph.Nodes.FirstOrDefault( n => string.Equals( n.Name, "camera_control", StringComparison.OrdinalIgnoreCase ) )?.Index ?? -1;
+		var armByName = new Dictionary<string, RenderModelNode>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var node in arms.Nodes )
+			if ( !string.IsNullOrEmpty( node.Name ) ) armByName.TryAdd( node.Name, node );
+		_armNodeByGraph = graph.Nodes.Select( n => !string.IsNullOrEmpty( n.Name ) && armByName.TryGetValue( n.Name, out var found ) ? found : null ).ToArray();
 		_arms = ModelAnimationSet.For( arms, graph );
 		_weapon = ModelAnimationSet.For( weapon, graph );
-		Ammunition = _weapon.FindLabel( "any", "any", "any", "ammunition" )?.Animation;
+		var isReach = graph.Tag.Cache.Game.AnimationGraph == Gen3AnimationGraph.Reach;
+		AmmunitionIsNormalized = isReach;
+		Ammunition = _weapon.FindLabel( "any", "any", "any", "ammunition" )?.Animation
+			?? _weapon.FindLabel( "any", "any", "any", "ammunition_needles" )?.Animation
+			?? graph.ObjectOverlays.Where( o => string.Equals( o.Function, "ammo", StringComparison.OrdinalIgnoreCase ) )
+				.Select( o => _weapon.Resolve( o.Animation )?.Animation ).FirstOrDefault( a => a is not null );
 		// Follow the labels, including aliases. Both shotgun reload_continue labels name one clip.
 		var actions = new Dictionary<string, GraphAnimation>( StringComparer.OrdinalIgnoreCase );
 		var dual = new Dictionary<string, GraphAnimation>( StringComparer.OrdinalIgnoreCase );
@@ -94,25 +108,122 @@ public sealed class FirstPersonWeapon
 				if ( label.WeaponClass == "dual" && canDual ) dualOverlays.TryAdd( label.Label, clip.Animation );
 				continue;
 			}
-			if ( label.WeaponClass == "any" ) actions.TryAdd( label.Label, clip.Animation );
+			if ( label.WeaponClass == "any" )
+			{
+				actions.TryAdd( label.Label, clip.Animation );
+				// Reach's rocket launcher labels its put_away action as "put_away.jmm".
+				if ( label.Label.EndsWith( ".jmm", StringComparison.OrdinalIgnoreCase ) )
+					actions.TryAdd( label.Label[..^4], clip.Animation );
+			}
 			if ( label.WeaponClass == "dual" && canDual ) dual.TryAdd( label.Label, clip.Animation );
 		}
 		Actions = actions;
 		DualActions = dual;
-		Overlays = BuildOverlays( graph, singleOverlays );
-		DualOverlays = canDual ? BuildOverlays( graph, dualOverlays ) : BuildOverlays( graph, new() );
+		Overlays = BuildOverlays( graph, _arms, singleOverlays, isReach );
+		DualOverlays = canDual ? BuildOverlays( graph, _arms, dualOverlays, false ) : BuildOverlays( graph, _arms, new(), false );
 	}
 
-	static OverlaySet BuildOverlays( AnimationGraphTag graph, Dictionary<string, GraphAnimation> map )
+	static readonly AimingScreenBounds DefaultReachLookBounds = new( 0.995f, 0.995f, 1, 1, 1.396f, 1.571f, 1, 1 );
+
+	static OverlaySet BuildOverlays( AnimationGraphTag graph, ModelAnimationSet arms, Dictionary<string, GraphAnimation> map, bool isReach )
 	{
 		map.TryGetValue( "moving", out var moving );
 		map.TryGetValue( "overlays", out var overlays );
 		map.TryGetValue( "pitch_and_turn", out var pitchAndTurn );
 		map.TryGetValue( "overcharged_jitter", out var jitter );
 		AimingScreenBounds? bounds = null;
-		if ( pitchAndTurn is not null && pitchAndTurn.BlendScreen >= 0 && pitchAndTurn.BlendScreen < graph.BlendScreens.Count )
+		int[] pitchAndTurnMap = null;
+		int[] overlaysMap = null;
+
+		if ( isReach )
+		{
+			// Reach replaces pitch_and_turn/overlays with New Blend Screens (look, acceleration_screens / accelration_screens) whose frame coordinates sit on aim_yaw and aim_pitch.
+			var lookClip = graph.NewBlendScreens.Where( s => s.YawSource == 4 && s.PitchSource == 5 )
+				.Select( s => arms.Resolve( s.Animation )?.Animation ).FirstOrDefault( a => a is not null )
+				?? (map.TryGetValue( "look", out var byLabel ) ? byLabel : null);
+			if ( lookClip is { HasData: true, FrameCount: >= 9 } && MapReachLookFrames( graph, lookClip ) is { } mappedLook )
+			{
+				pitchAndTurn = lookClip;
+				pitchAndTurnMap = mappedLook;
+				bounds = graph.BlendScreens.Count > 0 ? graph.BlendScreens[0].Bounds : DefaultReachLookBounds;
+			}
+
+			var accClip = graph.NewBlendScreens.Where( s => s.YawSource == 41 && s.PitchSource == 42 )
+				.Select( s => arms.Resolve( s.Animation )?.Animation ).FirstOrDefault( a => a is not null )
+				?? (map.TryGetValue( "acceleration_screens", out var acc ) ? acc : map.TryGetValue( "accelration_screens", out var typo ) ? typo : null);
+			if ( accClip is { HasData: true, FrameCount: >= 5 } && MapReachAccelFrames( graph, accClip ) is { } mappedAcc )
+			{
+				overlays = accClip;
+				overlaysMap = mappedAcc;
+			}
+		}
+
+		if ( bounds is null && pitchAndTurn is not null && pitchAndTurn.BlendScreen >= 0 && pitchAndTurn.BlendScreen < graph.BlendScreens.Count )
 			bounds = graph.BlendScreens[pitchAndTurn.BlendScreen].Bounds;
-		return new OverlaySet( moving, overlays, pitchAndTurn, bounds, jitter );
+		return new OverlaySet( moving, overlays, pitchAndTurn, bounds, jitter, pitchAndTurnMap, overlaysMap );
+	}
+
+	// Reach blend screens encode each frame's yaw on aim_yaw (local Y) and pitch on aim_pitch (local Z); map frames to Halo 3's 3x3 (row*3 + col) layout.
+	static int[] MapReachLookFrames( AnimationGraphTag graph, GraphAnimation clip )
+	{
+		var (yawNode, pitchNode) = AimNodes( graph );
+		if ( yawNode < 0 || pitchNode < 0 ) return null;
+		var data = clip.Decode();
+		var grid = new int[9];
+		Array.Fill( grid, -1 );
+		for ( var f = 0; f < clip.FrameCount; f++ )
+		{
+			var (col, row) = ClassifyAim( data, yawNode, pitchNode, f );
+			grid[row * 3 + col] = f;
+		}
+		var center = grid[4];
+		if ( center < 0 ) return null;
+		for ( var i = 0; i < grid.Length; i++ )
+			if ( grid[i] < 0 ) grid[i] = center;
+		return grid;
+	}
+
+	// Map Reach acceleration_screens (5 or 9 frames) into Halo 3's 9 sway slots: 0=+fwd, 1=-fwd, 2=right, 3=left, 4..8=center.
+	static int[] MapReachAccelFrames( AnimationGraphTag graph, GraphAnimation clip )
+	{
+		var (yawNode, pitchNode) = AimNodes( graph );
+		if ( yawNode < 0 || pitchNode < 0 ) return null;
+		var data = clip.Decode();
+		int fwd = -1, back = -1, right = -1, left = -1, center = -1;
+		for ( var f = 0; f < clip.FrameCount; f++ )
+		{
+			var (col, row) = ClassifyAim( data, yawNode, pitchNode, f );
+			if ( col == 1 && row == 1 ) center = f;
+			else if ( col == 1 && row == 2 ) fwd = f;
+			else if ( col == 1 && row == 0 ) back = f;
+			else if ( col == 0 && row == 1 ) right = f;
+			else if ( col == 2 && row == 1 ) left = f;
+		}
+		if ( center < 0 ) return null;
+		return [fwd >= 0 ? fwd : center, back >= 0 ? back : center, right >= 0 ? right : center, left >= 0 ? left : center, center, center, center, center, center];
+	}
+
+	static (int Yaw, int Pitch) AimNodes( AnimationGraphTag graph )
+	{
+		var yaw = -1;
+		var pitch = -1;
+		foreach ( var n in graph.Nodes )
+		{
+			if ( string.Equals( n.Name, "aim_yaw", StringComparison.OrdinalIgnoreCase ) ) yaw = n.Index;
+			else if ( string.Equals( n.Name, "aim_pitch", StringComparison.OrdinalIgnoreCase ) ) pitch = n.Index;
+		}
+		return (yaw, pitch);
+	}
+
+	static (int Col, int Row) ClassifyAim( AnimationData data, int yawNode, int pitchNode, int frame )
+	{
+		var qy = yawNode < data.NodeCount ? data.Rotation( yawNode, frame ) ?? Quaternion.Identity : Quaternion.Identity;
+		var qp = pitchNode < data.NodeCount ? data.Rotation( pitchNode, frame ) ?? Quaternion.Identity : Quaternion.Identity;
+		var yaw = qy.Y * qy.W;
+		var pitch = qp.Z * qp.W;
+		var col = yaw < -0.15f ? 0 : yaw > 0.15f ? 2 : 1;
+		var row = pitch < -0.15f ? 0 : pitch > 0.15f ? 2 : 1;
+		return (col, row);
 	}
 
 	// Halo 3 c_model_animation::animation_flags bit 4 disables first-person sway/moving/pitch_and_turn overlays.
@@ -185,6 +296,10 @@ public sealed class FirstPersonWeapon
 		return 0;
 	}
 
+	public static int PrimaryKeyFrame( GraphAnimation clip ) => EventFrame( clip, clip.Graph.Tag.Cache.Game.Offsets.AnimationGraph.FrameEventPrimaryKey );
+	public static int SecondaryKeyFrame( GraphAnimation clip ) => EventFrame( clip, clip.Graph.Tag.Cache.Game.Offsets.AnimationGraph.FrameEventSecondaryKey );
+	public static int AllowInterruptionFrame( GraphAnimation clip ) => EventFrame( clip, clip.Graph.Tag.Cache.Game.Offsets.AnimationGraph.FrameEventAllowInterruption );
+
 	// The two events on a dual reload are separate recordings for each hand. Other
 	// pairs, such as the sword's hum and cloth, both play on the same hand.
 	public readonly record struct SoundCue( string Path, int Frame, int Flags )
@@ -243,11 +358,14 @@ public sealed class FirstPersonWeapon
 		for ( var i = 0; i < count; i++ ) deltas[i] = NodePose.Identity;
 		if ( clip is null || set.Find( clip.Name ) is not { } entry ) return deltas;
 
+		var zeroAimNodes = arms && ((clip == Overlays.PitchAndTurn && Overlays.PitchAndTurnFrameMap is not null)
+			|| (clip == Overlays.Overlays && Overlays.OverlaysFrameMap is not null));
 		var data = entry.Animation.Decode();
 		for ( var n = 0; n < Math.Min( data.NodeCount, entry.NodeOfAnimationNode.Length ); n++ )
 		{
 			var node = entry.NodeOfAnimationNode[n];
 			if ( node < 0 || node >= count ) continue;
+			if ( zeroAimNodes && (node == _aimYawArm || node == _aimPitchArm) ) continue;
 			var r = data.Rotation( n, frame );
 			var t = data.Translation( n, frame );
 			var s = data.Scale( n, frame );
@@ -284,7 +402,7 @@ public sealed class FirstPersonWeapon
 			data.Translation( _cameraControl, frame ) ?? Vector3.Zero, data.Scale( _cameraControl, frame ) ?? 1f );
 		for ( var parent = _graph.Nodes[_cameraControl].Parent; parent >= 0 && parent < _graph.Nodes.Count; parent = _graph.Nodes[parent].Parent )
 		{
-			var def = parent < Arms.Nodes.Count ? Arms.Nodes[parent] : null;
+			var def = parent < _armNodeByGraph.Length ? _armNodeByGraph[parent] : null;
 			var r = parent < data.NodeCount ? data.Rotation( parent, frame ) ?? def?.Rotation ?? Quaternion.Identity : def?.Rotation ?? Quaternion.Identity;
 			var t = parent < data.NodeCount ? data.Translation( parent, frame ) ?? def?.Translation ?? Vector3.Zero : def?.Translation ?? Vector3.Zero;
 			var s = parent < data.NodeCount ? data.Scale( parent, frame ) ?? 1f : 1f;

@@ -74,6 +74,9 @@ public sealed partial class AnimationGraphTag
 
 		static AnimationReference Reference( TagView at ) => new( at.I16( 0 ), at.I16( 2 ) );
 
+		// New blend screens (0xA0, 0x2C: label, yaw source 0x12, pitch source 0x14, graph 0x28, animation 0x2A).
+		NewBlendScreens = d.Block( 0xA0, 0x2C ).Select( s => new ReachBlendScreen( s.StringId( 0 ) ?? "", s.U16( 0x12 ), s.U16( 0x14 ), Reference( s.At( 0x28 ) ) ) ).ToList();
+
 		// Modes (0x30: label, weapon classes 0xC) > weapon classes (0x38: label, weapon types 0x8) > weapon types (0x14: label, sets 0x8) > sets (0x48: label, actions 0xC, overlays 0x18) > entries (0xC: label, graph 0x8, animation 0xA).
 		var labels = new List<AnimationLabel>();
 		foreach ( var mode in d.Block( 0x104, 0x30 ) )
