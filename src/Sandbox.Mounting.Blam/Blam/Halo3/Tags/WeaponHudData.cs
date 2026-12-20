@@ -3,6 +3,22 @@ using System.Collections.Generic;
 
 namespace Blam.Halo3.Tags;
 
+// Where a game keeps the HUD fields that moved from Halo 3's: chud state data (ODST inserts skull, survival and PDA state before the unit and weapon masks), render data, the chgd HUD globals row, and the unit HUD.
+public sealed record HudOffsets
+{
+	public int StateSize { get; init; } = 0x2C;
+	// How many bytes later than Halo 3's the unit and weapon state masks sit.
+	public int StateUnitShift { get; init; }
+	// ODST's PDA state (negative: none), which must allow PDA inactive.
+	public int StatePda { get; init; } = -1;
+	public int RenderSize { get; init; } = 0x40;
+	public int GlobalsRowSize { get; init; } = 0x1C8;
+	public string UnitHud { get; init; } = @"ui\chud\spartan";
+
+	// A Halo 3 state data offset in this game's state data.
+	public int State( int offset ) => offset >= 0x14 ? offset + StateUnitShift : offset;
+}
+
 // Index the same maps in the same order as combat data. Keep the widget and bitmap
 // references in their original cache, where the tag indices and sprite pages agree.
 public sealed class WeaponHudData
@@ -12,16 +28,21 @@ public sealed class WeaponHudData
 	public TagEntry Digits { get; private set; }
 	public uint[] Palette { get; private set; }
 
+	// The player's own HUD (grenades, binoculars), as Get takes it.
+	public string UnitHud { get; private set; }
+
 	public void Collect( CacheFile cache )
 	{
 		foreach ( var tag in cache.TagsOf( "chdt" ) )
 			if ( tag.Address != 0 && !string.IsNullOrEmpty( tag.Path ) )
 				_tags.TryAdd( tag.Path.Replace( '\\', '/' ) + ".chdt", tag );
+		var at = cache.Game.Offsets.Hud;
+		UnitHud ??= at.UnitHud.Replace( '\\', '/' ) + ".chdt";
 		Digits ??= cache.FindTag( @"objects\weapons\rifle\battle_rifle\bitmaps\numbers_plate", "bitm" );
 		if ( Palette is null && cache.FindTag( @"ui\chud\globals", "chgd" ) is { Address: not 0 } globals )
 		{
-			// First row of chgd block 0 is the Spartan HUD skin; 28 ARGB32 palette colours start at +4 (outputs 14..41).
-			var row = globals.Data.Element( 0, 0x74, 0 );
+			// First row of chgd block 0 is the Spartan (ODST: the ODST) HUD skin; 28 ARGB32 palette colours start at +4 (outputs 14..41).
+			var row = globals.Data.Element( 0, at.GlobalsRowSize, 0 );
 			if ( !row.IsNull )
 			{
 				var colors = new uint[28];
@@ -289,6 +310,7 @@ public sealed class WeaponHud
 	{
 		LowAmmo = data.I32( 0xC );
 		LowBattery = data.I32( 0x14 );
+		var at = data.Cache.Game.Offsets.Hud;
 		var widgets = new List<Widget>();
 		Widgets = widgets;
 		foreach ( var group in data.Block( 0, 0x50 ) )
@@ -303,33 +325,34 @@ public sealed class WeaponHud
 			if ( group.StringId( 0 )?.EndsWith( "_halfscreen" ) == true ) continue;
 			var zoom = 7;
 			var hands = 3;
-			if ( !ApplyState( group, ref zoom, ref hands ) ) continue;
-			foreach ( var bitmap in group.Block( 0x38, 0x54 ) ) Add( bitmap, false, parent, anchor, zoom, hands, widgets );
-			foreach ( var text in group.Block( 0x44, 0x48 ) ) Add( text, true, parent, anchor, zoom, hands, widgets );
+			if ( !ApplyState( at, group, ref zoom, ref hands ) ) continue;
+			foreach ( var bitmap in group.Block( 0x38, 0x54 ) ) Add( at, bitmap, false, parent, anchor, zoom, hands, widgets );
+			foreach ( var text in group.Block( 0x44, 0x48 ) ) Add( at, text, true, parent, anchor, zoom, hands, widgets );
 		}
 	}
 
-	// Fullscreen Spartan, normal crosshair, no transient pickup/lock-on animations.
+	// Fullscreen Spartan, normal crosshair, no transient pickup/lock-on animations, PDA closed (ODST).
 	// Flash conditions affect the color of a meter, never whether it exists.
-	static bool ApplyState( TagView widget, ref int zoom, ref int hands )
+	static bool ApplyState( HudOffsets at, TagView widget, ref int zoom, ref int hands )
 	{
-		var s = widget.Element( 8, 0x2C, 0 );
+		var s = widget.Element( 8, at.StateSize, 0 );
 		if ( s.IsNull ) return true;
-		if ( !Matches( s.U16( 4 ), 1 ) || !Matches( s.U16( 10 ), 1 ) || s.U16( 0x14 ) != 0 ||
-			!Matches( s.U16( 0x18 ), 0xE ) || s.U16( 0x1C ) != 0 || !Matches( s.U16( 0x22 ), 4 ) ) return false;
-		if ( s.U16( 0x16 ) != 0 ) zoom &= s.U16( 0x16 );
-		if ( s.U16( 0x1E ) != 0 ) hands &= s.U16( 0x1E );
-		if ( (s.U16( 0x28 ) & 1) != 0 ) zoom &= 1;
+		if ( !Matches( s.U16( 4 ), 1 ) || !Matches( s.U16( 10 ), 1 ) || s.U16( at.State( 0x14 ) ) != 0 ||
+			!Matches( s.U16( at.State( 0x18 ) ), 0xE ) || s.U16( at.State( 0x1C ) ) != 0 || !Matches( s.U16( at.State( 0x22 ) ), 4 ) ) return false;
+		if ( at.StatePda >= 0 && !Matches( s.U16( at.StatePda ), 2 ) ) return false;
+		if ( s.U16( at.State( 0x16 ) ) != 0 ) zoom &= s.U16( at.State( 0x16 ) );
+		if ( s.U16( at.State( 0x1E ) ) != 0 ) hands &= s.U16( at.State( 0x1E ) );
+		if ( (s.U16( at.State( 0x28 ) ) & 1) != 0 ) zoom &= 1;
 		return hands != 0 && zoom != 0;
 
 		static bool Matches( int mask, int value ) => mask == 0 || (mask & value) != 0;
 	}
 
-	static void Add( TagView w, bool text, TagView parent, HudAnchor anchor, int zoom, int hands, List<Widget> widgets )
+	static void Add( HudOffsets at, TagView w, bool text, TagView parent, HudAnchor anchor, int zoom, int hands, List<Widget> widgets )
 	{
-		if ( !ApplyState( w, ref zoom, ref hands ) ) return;
+		if ( !ApplyState( at, w, ref zoom, ref hands ) ) return;
 		var placement = w.Element( 0x14, 0x1C, 0 );
-		var render = w.Element( 0x2C, 0x40, 0 );
+		var render = w.Element( 0x2C, at.RenderSize, 0 );
 		if ( placement.IsNull || render.IsNull ) return;
 		var shader = (HudShader)render.I16( 0 );
 		var input = (HudInput)render.I16( 4 );
@@ -356,7 +379,7 @@ public sealed class WeaponHud
 			sy *= parent.F32( 24 );
 		}
 		else anchor = (HudAnchor)placement.I16( 0 );
-		var state = w.Element( 8, 0x2C, 0 );
+		var state = w.Element( 8, at.StateSize, 0 );
 		var input2 = (HudInput)render.I16( 6 );
 		var customA = render.U32( 0x08 );
 		var customB = render.U32( 0x0C );
@@ -367,7 +390,7 @@ public sealed class WeaponHud
 		var colorInputC = render.U16( 0x2C );
 		var colorInputD = render.U16( 0x2E );
 		var anim = text ? null : HudAnimation.Read( w );
-		widgets.Add( new( anchor, zoom, hands, state.IsNull ? 0 : state.U16( 0x20 ), shader, input, x, y, placement.F32( 4 ), placement.F32( 8 ), sx, sy,
+		widgets.Add( new( anchor, zoom, hands, state.IsNull ? 0 : state.U16( at.State( 0x20 ) ), shader, input, x, y, placement.F32( 4 ), placement.F32( 8 ), sx, sy,
 			(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, sprite )
 		{
 			ZoomLabel = zoomLabel,

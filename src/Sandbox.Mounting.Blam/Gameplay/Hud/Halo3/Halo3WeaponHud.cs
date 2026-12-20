@@ -153,7 +153,7 @@ public sealed class Halo3WeaponHud : Component
 						Draw( HudWeapon.Of( left ), _data.Get( left.Tag.HudInterface ), true, false );
 				}
 				if ( binoculars || (weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable) )
-					Draw( held, _data.Get( "ui/chud/spartan.chdt" ), false, true );
+					Draw( held, _data.Get( _data.UnitHud ), false, true );
 			}
 
 			_inactive.Clear();

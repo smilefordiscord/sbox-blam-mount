@@ -355,6 +355,16 @@ public sealed record Gen3Game
 
 			CameraFx = h3.CameraFx with { Size = 0xE4 },
 			RasterizerGlobals = Tags.RasterizerGlobalsOffsets.OdstAndReach,
+			// chdt: state data gained skull, survival and PDA state before the unit masks, render data texture coordinates at the end; chgd has one ODST palette row; the unit HUD is the ODST's.
+			Hud = h3.Hud with
+			{
+				StateSize = 0x3C,
+				StateUnitShift = 0x10,
+				StatePda = 0x20,
+				RenderSize = 0x48,
+				GlobalsRowSize = 0x1FC,
+				UnitHud = @"ui\chud\odst_recon",
+			},
 			// jmad: an animation's effect events carry 4 more bytes (checked on all 11 maps).
 			AnimationGraph = h3.AnimationGraph with { EffectEventSize = 0xC },
 			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override, axis offset or scale curves.
