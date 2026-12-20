@@ -17,6 +17,11 @@ public sealed class HavokSeat : BaseChair
 	Angles _savedEyeAngles;
 	bool _hasSavedEyeAngles;
 	Vector3[] _track;
+	// Reach's space fighter look on the driver's machine, and the eye angles it last wrote.
+	SpaceFighterLook _look;
+	Angles _lookWritten;
+	bool _lookStarted;
+	float _lookTime = -1;
 
 	internal Vector3[] CameraTrack => _track ??= GetTrack();
 
@@ -47,9 +52,12 @@ public sealed class HavokSeat : BaseChair
 	public override Transform CalculateEyeTransform( PlayerController controller )
 	{
 		// A Reach trick that turns the driver (Sabre and Seraph rolls and loops) sets the look every tick it plays.
-		if ( !controller.IsProxy && IsDriver && Vehicle.IsValid() && !Vehicle.TrickDriverFacing.IsNearZeroLength )
+		var tricking = !controller.IsProxy && IsDriver && Vehicle.IsValid() && !Vehicle.TrickDriverFacing.IsNearZeroLength;
+		if ( tricking )
 			controller.EyeAngles = Rotation.LookAt( Vehicle.TrickDriverFacing ).Angles().WithRoll( 0 );
 		ClampEyes( controller );
+		if ( !controller.IsProxy && IsDriver && Vehicle?.Definition?.SpaceFighter?.Look is { } look )
+			StepLook( controller, look, tricking );
 		var angles = controller.EyeAngles.WithRoll( 0 );
 		if ( !controller.IsProxy )
 		{
@@ -57,6 +65,40 @@ public sealed class HavokSeat : BaseChair
 			_hasSavedEyeAngles = true;
 		}
 		return new Transform( GetEyeTransform().Position, angles.ToRotation() );
+	}
+
+	// Turns the driver's eyes through Reach's space fighter look: this frame's mouse turn applies in the rolled look's frame, the roll button with the side stick rolls it, and it levels after a pause; the host gets the roll for the hull.
+	void StepLook( PlayerController controller, SpaceFighterLookParams p, bool tricking )
+	{
+		_look ??= new SpaceFighterLook();
+		var eyes = controller.EyeAngles;
+		if ( !_lookStarted || tricking )
+		{
+			// A trick hands the look back level, as Reach resets the facing roll with the trick's facing.
+			_look.Reset( eyes.yaw.DegreeToRadian(), -eyes.pitch.DegreeToRadian() );
+			_lookStarted = true;
+			_lookWritten = eyes;
+			Vehicle.SetLookRoll( 0 );
+			return;
+		}
+		// One step a frame, however often the eyes are asked for.
+		if ( Time.Now == _lookTime ) return;
+		_lookTime = Time.Now;
+		var turnYaw = Angles.NormalizeAngle( eyes.yaw - _lookWritten.yaw ).DegreeToRadian();
+		var turnPitch = -(eyes.pitch - _lookWritten.pitch).DegreeToRadian();
+		var input = Connection.Local;
+		var rolling = VehicleInput.Down( input, "Jump" );
+		var side = VehicleInput.SquareStick( input ).y;
+		// Reach steps the look each 60 Hz tick; a long frame is split so the spring and brake see tick-sized steps.
+		var dt = Math.Max( Time.Delta, 0f );
+		var steps = Math.Clamp( (int)MathF.Ceiling( dt * HavokVehicleRules.Reach.TicksPerSecond ), 1, 8 );
+		for ( var i = 0; i < steps; i++ )
+			_look.Step( p, turnYaw / steps, turnPitch / steps, rolling, side, dt / steps );
+		var yaw = _lookWritten.yaw + Angles.NormalizeAngle( _look.Yaw.RadianToDegree() - _lookWritten.yaw );
+		controller.EyeAngles = new Angles( -_look.Pitch.RadianToDegree(), yaw, 0 );
+		ClampEyes( controller );
+		_lookWritten = controller.EyeAngles;
+		Vehicle.SetLookRoll( _look.Roll );
 	}
 
 	public override void UpdatePlayerAnimator( PlayerController controller, SkinnedModelRenderer renderer )
@@ -84,6 +126,7 @@ public sealed class HavokSeat : BaseChair
 		}
 		_rider = occupant;
 		_riding = 0;
+		_lookStarted = false;
 	}
 
 	protected override void OnUpdate()

@@ -30,7 +30,11 @@ public sealed partial class HavokVehicle
 		var gunner = ActiveGunner;
 		var controls = new HavokVehicleControls { HasGunner = gunner.IsValid() && gunner != driver };
 		SyncControlThrottle = Vector2.Zero;
-		if ( !driver.IsValid() ) return controls;
+		if ( !driver.IsValid() )
+		{
+			_lookRoll = 0;
+			return controls;
+		}
 		var input = VehicleInput.Of( driver );
 		var map = !IsGen3 ? Halo2Buttons : Halo3Buttons;
 		var def = Definition;
@@ -53,6 +57,7 @@ public sealed partial class HavokVehicle
 		controls.Boost = def.HasBoost && (VehicleInput.Down( input, map.Boost ) || secondary);
 		controls.EBrake = VehicleInput.Down( input, map.EBrake );
 		controls.Brake = VehicleInput.Down( input, map.Brake );
+		controls.LookRoll = def.SpaceFighter?.Look is not null ? _lookRoll : 0;
 		return controls;
 	}
 }

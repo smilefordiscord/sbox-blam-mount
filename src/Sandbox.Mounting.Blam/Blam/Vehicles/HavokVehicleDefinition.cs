@@ -208,9 +208,17 @@ public enum HavokBlendSource
 }
 
 // A Reach blend screen overlay (steering, throttle, aiming): its yaw and pitch sources pick up to three frames through the animation's pose mesh, whose points are each frame's (yaw, pitch);
-// WeightSource 0 weighs it 1, 1 by WeightFunction, 3 by speed, through WeightCurve when set. Tracks hold each moved node's change from the default pose.
+// WeightSource 0 weighs it 1, 1 by WeightFunction, 2 by the seat acceleration, 3 by speed, through WeightCurve when set. Tracks hold each moved node's change from the default pose.
+// InterpolationRate is the share of the way to the sources' angles the screen moves each tick (0 snaps; outside 0..1 Reach reads 0).
 public sealed record HavokBlendScreenDefinition( string Label, HavokBlendSource YawSource, HavokBlendSource PitchSource, string YawFunction, string PitchFunction,
-	int WeightSource, string WeightFunction, Blam.Gen3.Tags.Gen3Function WeightCurve, int MeshType, (float Yaw, float Pitch)[] MeshPoints, int[] MeshIndices, int FrameCount, IReadOnlyList<HavokSuspensionTrack> Tracks );
+	int WeightSource, string WeightFunction, Blam.Gen3.Tags.Gen3Function WeightCurve, int MeshType, (float Yaw, float Pitch)[] MeshPoints, int[] MeshIndices, int FrameCount, IReadOnlyList<HavokSuspensionTrack> Tracks,
+	float InterpolationRate = 0f );
+
+// One axis of a Reach seat acceleration tag: the filtered position's limit and output scale, how hard the raw acceleration pushes it, its velocity limit, and the spring and damping curves.
+public sealed record SeatAccelerationAxis( float PositionLimit, float OutputScale, float InputScale, float VelocityLimit, byte[] SpringFunction, byte[] DampingFunction );
+
+// Reach's seat acceleration (unit +0x2B4): a spring per local axis (null where the tag leaves it out) that turns the change in local velocity into the lean blend screens read.
+public sealed record SeatAccelerationDefinition( SeatAccelerationAxis Forward, SeatAccelerationAxis Left, SeatAccelerationAxis Up );
 
 // One anti-gravity point. Offset is read but Halo never uses it; DamageStateErrors are the oscillation per region damage state.
 // Reach damps with DampFactor while the point moves toward the ground and ExtensionDampFactor while it moves away; water-only points touch only water.
@@ -483,6 +491,8 @@ public sealed record SpaceFighterParams(
 	float TurnDecelerationFraction )
 {
 	public VariableSpeedDefinition Slide => new( MaximumLeftSlide, MaximumRightSlide, SlideAcceleration, SlideDeceleration );
+	// The driver's look model (roll button, auto-level); null leaves the look as the player's eyes.
+	public SpaceFighterLookParams Look { get; init; }
 }
 
 // Boost parameters from the unit tag.
@@ -746,6 +756,9 @@ public sealed class HavokVehicleDefinition
 	// Reach's VTOL (Falcon), which replaces Halo 3's Vtol parameters.
 	public ReachVtolParams ReachVtol { get; init; }
 	public SpaceFighterParams SpaceFighter { get; init; }
+	// Reach's seat acceleration springs (the lean screens' input) and the EMP disabled time in seconds; null and 0 elsewhere.
+	public SeatAccelerationDefinition SeatAcceleration { get; init; }
+	public float EmpDisabledTime { get; init; }
 	public IReadOnlyList<HavokTrickDefinition> Tricks { get; init; } = Array.Empty<HavokTrickDefinition>();
 
 	// Physics contact points, seats, weapons, child turrets, markers, attachments.

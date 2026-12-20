@@ -21,6 +21,7 @@ public static partial class VehicleReader
 	static readonly TagClass CameraTrackClass = new( "trak" );
 	static readonly TagClass GlobalsClass = new( "matg" );
 	static readonly TagClass CollisionDamageClass = new( "cddf" );
+	static readonly TagClass SeatAccelerationClass = new( "sadt" );
 
 	public static HavokVehicleDefinition Read( TagEntry vehicleTag, string variant = null )
 	{
@@ -104,6 +105,8 @@ public static partial class VehicleReader
 			EnergyBoost = u.EnergyBoost,
 			ReachVtol = u.ReachVtol,
 			SpaceFighter = u.SpaceFighter,
+			SeatAcceleration = u.SeatAcceleration,
+			EmpDisabledTime = u.EmpDisabledTime,
 			IsReach = isReach,
 			Tricks = u.Tricks,
 			AntiGravityPoints = u.AntiGravityPoints,
@@ -159,6 +162,8 @@ public static partial class VehicleReader
 		public HavokEnergyBoostParams EnergyBoost;
 		public ReachVtolParams ReachVtol;
 		public SpaceFighterParams SpaceFighter;
+		public SeatAccelerationDefinition SeatAcceleration;
+		public float EmpDisabledTime;
 		public IReadOnlyList<HavokTrickDefinition> Tricks = Array.Empty<HavokTrickDefinition>();
 		public IReadOnlyList<HavokAntiGravityPointDefinition> AntiGravityPoints = Array.Empty<HavokAntiGravityPointDefinition>();
 		public IReadOnlyList<HavokFrictionPointDefinition> FrictionPoints = Array.Empty<HavokFrictionPointDefinition>();
@@ -899,7 +904,7 @@ public static partial class VehicleReader
 		return overlays.ToArray();
 	}
 
-	// Reach's blend screens (steering, throttle, aiming) with their pose meshes; acceleration screens are left out until the unit's filtered acceleration is ported.
+	// Reach's blend screens (steering, throttle, aiming, acceleration) with their pose meshes and interpolation rates.
 	static HavokBlendScreenDefinition[] ReadBlendScreens( RenderModelTag render, TagEntry graphTag )
 	{
 		if ( render is null || graphTag is not { Address: not 0 } || graphTag.Class != AnimationGraphTag.Class ) return [];
@@ -911,7 +916,6 @@ public static partial class VehicleReader
 		{
 			var yaw = (HavokBlendSource)b.YawSource;
 			var pitch = (HavokBlendSource)b.PitchSource;
-			if ( yaw is HavokBlendSource.AccelerationYaw or HavokBlendSource.AccelerationPitch || pitch is HavokBlendSource.AccelerationYaw or HavokBlendSource.AccelerationPitch ) continue;
 			var animation = set.Resolve( b.Animation );
 			if ( animation is null ) continue;
 			PoseOverlayMesh mesh;
@@ -926,7 +930,7 @@ public static partial class VehicleReader
 			if ( mesh is not { Points.Length: > 0, Indices.Length: > 0 } || OverlayTracks( set, defaults, names, animation ) is not { Count: > 0 } deltas ) continue;
 			var curve = b.WeightFunctionIndex >= 0 && b.WeightFunctionIndex < set.Graph.GraphFunctions.Count ? new Gen3Function( set.Graph.GraphFunctions[b.WeightFunctionIndex] ) : Gen3Function.Empty;
 			screens.Add( new HavokBlendScreenDefinition( b.Label, yaw, pitch, b.YawFunction, b.PitchFunction, b.WeightSource, b.WeightFunction, curve,
-				mesh.Type, mesh.Points, mesh.Indices, animation.Animation.FrameCount, deltas ) );
+				mesh.Type, mesh.Points, mesh.Indices, animation.Animation.FrameCount, deltas, b.InterpolationRate is >= 0f and <= 1f ? b.InterpolationRate : 0f ) );
 		}
 		return screens.ToArray();
 	}

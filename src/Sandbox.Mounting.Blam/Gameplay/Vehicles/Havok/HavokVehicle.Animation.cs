@@ -21,6 +21,9 @@ public sealed partial class HavokVehicle
 	// Each blend screen's weight and its three pose-mesh frames and their weights this frame.
 	float[] _screenWeight = [], _screenBlend = [];
 	int[] _screenFrames = [];
+	// Each blend screen's eased yaw, pitch and weight, which move toward their sources at the screen's interpolation rate.
+	float[] _screenYaw = [], _screenPitch = [], _screenEased = [];
+	bool _screensStarted;
 	// Reach's vtol propeller phase (gear_position), 0..1.
 	float _gearPosition;
 	// Reach per-seat open state and target (1 open while empty, 0 closed while occupied), plus unit-level cargo door state.
@@ -66,6 +69,10 @@ public sealed partial class HavokVehicle
 		_screenWeight = new float[def.BlendScreens.Count];
 		_screenBlend = new float[def.BlendScreens.Count * 3];
 		_screenFrames = new int[def.BlendScreens.Count * 3];
+		_screenYaw = new float[def.BlendScreens.Count];
+		_screenPitch = new float[def.BlendScreens.Count];
+		_screenEased = new float[def.BlendScreens.Count];
+		_screensStarted = false;
 		if ( def.IsReach && def.Seats.Count > 0 )
 		{
 			_seatOpen = new float[def.Seats.Count];
@@ -165,8 +172,8 @@ public sealed partial class HavokVehicle
 		}
 	}
 
-	// Picks each Reach blend screen's frames from its yaw and pitch sources through its pose mesh, and its weight from its weight source and curve.
-	void UpdateBlendScreens()
+	// Picks each Reach blend screen's frames from its yaw and pitch sources through its pose mesh, and its weight from its weight source and curve; the angles (and a spherical mesh's weight) ease at the screen's rate.
+	void UpdateBlendScreens( float dt )
 	{
 		var screens = Definition.BlendScreens;
 		for ( var i = 0; i < screens.Count; i++ )
@@ -174,18 +181,33 @@ public sealed partial class HavokVehicle
 			var screen = screens[i];
 			var yaw = BlendSource( screen.YawSource, screen.YawFunction );
 			var pitch = BlendSource( screen.PitchSource, screen.PitchFunction );
-			Blam.Gen3.PoseMeshSampler.Sample( screen.MeshType, screen.MeshPoints, screen.MeshIndices, yaw, pitch,
-				out _screenFrames[i * 3], out _screenFrames[i * 3 + 1], out _screenFrames[i * 3 + 2], out _screenBlend[i * 3], out _screenBlend[i * 3 + 1], out _screenBlend[i * 3 + 2] );
 			var weight = screen.WeightSource switch
 			{
 				0 => 1f,
 				1 => FunctionValue( screen.WeightFunction ).Value,
+				2 => SeatAccelerationFilter.Magnitude( (System.Numerics.Vector3)SeatAcceleration ),
 				3 => LocalVelocity.Length,
 				_ => 0f,
 			};
-			if ( !screen.WeightCurve.IsEmpty ) weight = screen.WeightCurve.Evaluate( Math.Clamp( weight, 0, 1 ) );
-			_screenWeight[i] = Math.Clamp( weight, 0, 1 );
+			// Reach evaluates the weight function with its range input at 1.
+			if ( !screen.WeightCurve.IsEmpty ) weight = screen.WeightCurve.Evaluate( Math.Clamp( weight, 0, 1 ), 1 );
+			weight = Math.Clamp( weight, 0, 1 );
+			var spherical = screen.MeshType == 2;
+			if ( _screensStarted )
+			{
+				var share = BlendScreenEasing.Share( screen.InterpolationRate, dt, HavokVehicleRules.Reach.TicksPerSecond );
+				yaw = BlendScreenEasing.Step( _screenYaw[i], yaw, share, spherical );
+				pitch = BlendScreenEasing.Step( _screenPitch[i], pitch, share, false );
+				if ( spherical ) weight = BlendScreenEasing.Step( _screenEased[i], weight, share, false );
+			}
+			_screenYaw[i] = yaw;
+			_screenPitch[i] = pitch;
+			_screenEased[i] = weight;
+			Blam.Gen3.PoseMeshSampler.Sample( screen.MeshType, screen.MeshPoints, screen.MeshIndices, yaw, pitch,
+				out _screenFrames[i * 3], out _screenFrames[i * 3 + 1], out _screenFrames[i * 3 + 2], out _screenBlend[i * 3], out _screenBlend[i * 3 + 1], out _screenBlend[i * 3 + 2] );
+			_screenWeight[i] = weight;
 		}
+		_screensStarted = true;
 	}
 
 	// A blend screen input as Reach reads it: aim and look from the aim angles, steering only for the types that steer, velocity as local yaw and pitch, throttle from the driver's stick.
@@ -203,6 +225,8 @@ public sealed partial class HavokVehicle
 			HavokBlendSource.VelocityPitch => moving ? MathF.Atan2( velocity.z, MathF.Sqrt( velocity.x * velocity.x + velocity.y * velocity.y ) ) : 0,
 			HavokBlendSource.ThrottleSide => ControlThrottle.y,
 			HavokBlendSource.ThrottleForward => ControlThrottle.x,
+			HavokBlendSource.AccelerationYaw => SeatAccelerationFilter.Yaw( (System.Numerics.Vector3)SeatAcceleration ),
+			HavokBlendSource.AccelerationPitch => SeatAccelerationFilter.Pitch( (System.Numerics.Vector3)SeatAcceleration ),
 			_ => 0,
 		};
 	}
@@ -334,7 +358,7 @@ public sealed partial class HavokVehicle
 		_rotorAngle = (_rotorAngle + spin * Time.Delta * 1440f) % 360f;
 		UpdateSeatOpen( Time.Delta );
 		UpdateOverlays( Time.Delta );
-		UpdateBlendScreens();
+		UpdateBlendScreens( Time.Delta );
 		UpdateGearPosition( Time.Delta );
 		foreach ( var part in _movingBones )
 		{

@@ -49,6 +49,8 @@ public sealed partial class HavokVehicleSimulation
 	Vector3 forward, left, up, aim;
 	bool aimInitialised;
 	float seatPower, gunnerPower;
+	int empTicks;
+	SeatAccelerationFilter seatAccelerationFilter;
 	int brakingTicks, stopTicks, airborneTicks, contactTicks;
 	bool braking, boosting, boostWanted;
 	float boostTimer, boostMark;
@@ -82,6 +84,20 @@ public sealed partial class HavokVehicleSimulation
 	// Each push the last tick's friction and anti-gravity points gave a dynamic body they stand on, opposite to the vehicle's.
 	public IReadOnlyList<VehicleReaction> Reactions => Physics.Reactions;
 	public float SeatPower { get => seatPower; set => seatPower = Math.Clamp( value, 0f, 1f ); }
+
+	// Ticks left of an EMP hit; while any are left the seats don't power up and tricks don't start.
+	public int EmpTicks => empTicks;
+
+	// An EMP hit (Reach): with an EMP disabled time the seats lose their power at once and stay off for that time, any time left replaced.
+	public bool ApplyEmp()
+	{
+		var ticks = SecondsToTicks( Definition.EmpDisabledTime );
+		if ( ticks <= 0 ) return false;
+		empTicks = ticks;
+		seatPower = 0f;
+		gunnerPower = 0f;
+		return true;
+	}
 
 	// Starts the flip a player asks for from beside the vehicle; fromLeft is the side the player stands on.
 	public void StartFlip( bool fromLeft )
@@ -117,8 +133,8 @@ public sealed partial class HavokVehicleSimulation
 		input.Vertical = Math.Clamp( input.Vertical, -1f, 1f );
 		UpdateAim( controls.HasDriver ? controls.DesiredFacing : forward );
 
-		seatPower = Ramp( seatPower, input.HasDriver, Definition.DriverPowerupTime, Definition.DriverPowerdownTime );
-		gunnerPower = Ramp( gunnerPower, input.HasGunner, Definition.GunnerPowerupTime, Definition.GunnerPowerdownTime );
+		seatPower = Ramp( seatPower, input.HasDriver && empTicks <= 0, Definition.DriverPowerupTime, Definition.DriverPowerdownTime );
+		gunnerPower = Ramp( gunnerPower, input.HasGunner && empTicks <= 0, Definition.GunnerPowerupTime, Definition.GunnerPowerdownTime );
 
 		var throttle = new Vector3( input.Throttle, input.Vertical );
 		switch ( Definition.Kind )
@@ -167,6 +183,9 @@ public sealed partial class HavokVehicleSimulation
 		UpdateSuspension( world );
 		ApplyGravity();
 		body = state;
+		UpdateSeatAcceleration();
+		if ( empTicks > 0 ) empTicks--;
+		Current.EmpTicks = empTicks;
 		WriteOutputs();
 	}
 
@@ -207,6 +226,17 @@ public sealed partial class HavokVehicleSimulation
 			state.LinearVelocity *= MathF.Max( 0f, 1f - Dt * Definition.LinearDamping );
 			state.AngularVelocity *= MathF.Max( 0f, 1f - Dt * Definition.AngularDamping );
 		}
+	}
+
+	// Reach's unit acceleration filter on the body's velocity in its own frame.
+	void UpdateSeatAcceleration()
+	{
+		if ( Definition.SeatAcceleration is not { } seat ) return;
+		seatAccelerationFilter ??= new SeatAccelerationFilter( seat );
+		var v = state.LinearVelocity;
+		var local = new Vector3( Vector3.Dot( v, state.Forward ), Vector3.Dot( v, state.Left ), Vector3.Dot( v, state.Up ) );
+		seatAccelerationFilter.Update( local, Dt, Rules.TicksPerSecond );
+		Current.SeatAcceleration = seatAccelerationFilter.Output;
 	}
 
 	// Scales the downhill part of gravity while most friction points hold firmly.

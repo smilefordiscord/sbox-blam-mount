@@ -27,6 +27,9 @@ public record struct HavokVehicleControls
 
 	// A player on this machine drives (Halo picks the ground query period by this).
 	public bool LocalDriver { get; set; }
+
+	// Reach's space fighter look roll (unit +0x250, radians, right positive), which the hull banks by on top of its cosmetic roll.
+	public float LookRoll { get; set; }
 }
 
 // Everything one tick produced. The simulation keeps the last two so a host can interpolate between them.
@@ -97,6 +100,9 @@ public sealed class HavokVehicleOutputs
 	public float TrickProgress { get; internal set; }
 	// Where a Reach trick turns the driver's look (zero when it doesn't).
 	public Vector3 TrickDriverFacing { get; internal set; }
+	// Reach's filtered seat acceleration in the vehicle's frame (x forward, y left, z up), the lean screens' input, and the EMP ticks left.
+	public Vector3 SeatAcceleration { get; internal set; }
+	public int EmpTicks { get; internal set; }
 
 	// VTOL rotors: tilt of each rotor's thrust (x toward the left, y toward forward, radians), thrust as a fraction, spin phase.
 	public Vector2 LeftLiftAngles { get; internal set; }
@@ -174,6 +180,8 @@ public sealed class HavokVehicleOutputs
 		TrickType = other.TrickType;
 		TrickProgress = other.TrickProgress;
 		TrickDriverFacing = other.TrickDriverFacing;
+		SeatAcceleration = other.SeatAcceleration;
+		EmpTicks = other.EmpTicks;
 		LeftLiftAngles = other.LeftLiftAngles;
 		RightLiftAngles = other.RightLiftAngles;
 		LeftLift = other.LeftLift;
