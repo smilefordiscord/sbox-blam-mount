@@ -125,7 +125,7 @@ public abstract class Gen3Mount : MccMount
 		_vehicles = new();
 		_bodyModel = null;
 		_eliteBodyModel = null;
-		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Where( Profile.MapFile ).Order() )
+		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Where( Profile.MapFile ).Order( StringComparer.OrdinalIgnoreCase ) )
 		{
 			try
 			{

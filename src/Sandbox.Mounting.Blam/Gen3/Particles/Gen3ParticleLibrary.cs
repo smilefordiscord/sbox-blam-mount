@@ -345,15 +345,17 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 	}
 
 	// An effect tag's token: <ident>_fx_ and 32 bits of its path's hash.
-	public static string Token( string game, string effectPath ) => $"{game}_fx_{Hash( effectPath ):x8}";
+	public static string Token( string game, string effectPath ) => $"{game?.ToLowerInvariant()}_fx_{Hash( effectPath ):x8}";
 
 	// The game a token names, or null for a tag that isn't one.
 	public static string GameOf( string tag )
 	{
+		if ( string.IsNullOrEmpty( tag ) )
+			return null;
 		foreach ( var game in Gen3Game.All )
 		{
 			var ident = game.Ident;
-			if ( tag.Length == ident.Length + 12 && tag.StartsWith( ident, StringComparison.Ordinal ) && string.CompareOrdinal( tag, ident.Length, "_fx_", 0, 4 ) == 0 )
+			if ( tag.Length == ident.Length + 12 && tag.StartsWith( ident, StringComparison.OrdinalIgnoreCase ) && string.Compare( tag, ident.Length, "_fx_", 0, 4, StringComparison.OrdinalIgnoreCase ) == 0 )
 				return ident;
 		}
 		return null;

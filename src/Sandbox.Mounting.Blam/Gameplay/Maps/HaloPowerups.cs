@@ -629,7 +629,7 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 		var modelPath = ResolveModelPath();
 		Model model = null;
 		if ( !string.IsNullOrEmpty( modelPath ) ) {
-			if ( GameIdent == "haloce" && modelPath.StartsWith( "mount://haloce/", StringComparison.OrdinalIgnoreCase ) )
+			if ( string.Equals( GameIdent, "haloce", StringComparison.OrdinalIgnoreCase ) && modelPath.StartsWith( "mount://haloce/", StringComparison.OrdinalIgnoreCase ) )
 				model = Halo.HaloResources.SetMountedModelWithGlass( renderer, modelPath );
 			if ( model is null && HaloMountAssets.MountHas( modelPath ) ) {
 				var loaded = Model.Load( modelPath );
@@ -685,8 +685,9 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 
 	string ResolveModelPath() {
 		if ( !string.IsNullOrEmpty( ModelPath ) ) return ModelPath;
-		var gen3 = HaloGames.IsGen3( GameIdent );
-		return (GameIdent, Kind) switch {
+		var game = GameIdent?.ToLowerInvariant() ?? "";
+		var gen3 = HaloGames.IsGen3( game );
+		return (game, Kind) switch {
 			("haloce", HaloPowerupKind.HealthPack) => "mount://haloce/powerups/healthpack/healthpack.vmdl",
 			("haloce", HaloPowerupKind.Overshield) => "mount://haloce/powerups/over shield/over shield.vmdl",
 			("haloce", HaloPowerupKind.ActiveCamo) => "mount://haloce/powerups/active camoflage/active camoflage.vmdl",
@@ -695,9 +696,9 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 			("halo3odst", HaloPowerupKind.HealthPack) => "mount://halo3odst/objects/gear/atlas/military/health_pack/health_pack.vmdl",
 			("halo3odst", HaloPowerupKind.ActiveCamo) => "mount://halo3odst/objects/equipment/invisibility_equipment/invisibility_equipment.vmdl",
 			("haloreach", HaloPowerupKind.HealthPack) => "mount://haloreach/objects/equipment/health_pack/health_pack.vmdl",
-			(_, HaloPowerupKind.Overshield) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_red/powerup_red.vmdl",
-			(_, HaloPowerupKind.ActiveCamo) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl",
-			(_, HaloPowerupKind.HealthPack) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_yellow/powerup_yellow.vmdl",
+			(_, HaloPowerupKind.Overshield) when gen3 => $"mount://{game}/objects/multi/powerups/powerup_red/powerup_red.vmdl",
+			(_, HaloPowerupKind.ActiveCamo) when gen3 => $"mount://{game}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl",
+			(_, HaloPowerupKind.HealthPack) when gen3 => $"mount://{game}/objects/multi/powerups/powerup_yellow/powerup_yellow.vmdl",
 			_ => "mount://haloce/powerups/healthpack/healthpack.vmdl",
 		};
 	}

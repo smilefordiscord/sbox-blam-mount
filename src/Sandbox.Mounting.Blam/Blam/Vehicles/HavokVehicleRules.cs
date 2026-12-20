@@ -108,5 +108,8 @@ public sealed record HavokVehicleRules
 	};
 
 	// Halo 3 and ODST drive by Halo 3's rules.
-	public static HavokVehicleRules For( string game ) => game == Halo2.Game ? Halo2 : game == Reach.Game ? Reach : Halo3;
+	public static HavokVehicleRules For( string game ) =>
+		string.Equals( game, Halo2.Game, StringComparison.OrdinalIgnoreCase ) ? Halo2
+		: string.Equals( game, Reach.Game, StringComparison.OrdinalIgnoreCase ) ? Reach
+		: Halo3;
 }
