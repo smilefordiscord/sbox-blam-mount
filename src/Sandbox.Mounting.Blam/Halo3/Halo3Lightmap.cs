@@ -4,7 +4,7 @@ using Blam.Halo3.Tags;
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // One BSP's static lighting (its Lbsp): the SH lightmap texture arrays with their decode scales, and its probes.
-// halo3_shader decodes the arrays per pixel; both must be registered as 2D array textures at Halo3Mount.TexturePath( path ) by the textures loader.
+// halo3_shader decodes the arrays per pixel; both must be registered as 2D array textures at Gen3Mount.TexturePath( path ) by the textures loader.
 sealed class Halo3Lightmap
 {
 	public LightmapBspSh Data { get; }
@@ -16,11 +16,11 @@ sealed class Halo3Lightmap
 	// c0, c1, c2, c3, dominant intensity.
 	public float[] Scales => Data.Scales;
 
-	Halo3Lightmap( LightmapBspSh data )
+	Halo3Lightmap( LightmapBspSh data, Gen3Mount mount )
 	{
 		Data = data;
-		LightprobeArrayPath = data.LightprobeArray is { } lp ? Halo3Mount.TexturePath( lp.Path ) : null;
-		IntensityArrayPath = data.IntensityArray is { } intensity ? Halo3Mount.TexturePath( intensity.Path ) : null;
+		LightprobeArrayPath = data.LightprobeArray is { } lp ? mount?.TexturePath( lp.Path ) : null;
+		IntensityArrayPath = data.IntensityArray is { } intensity ? mount?.TexturePath( intensity.Path ) : null;
 	}
 
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TagEntry, Halo3Lightmap> Cache = new();
@@ -30,7 +30,7 @@ sealed class Halo3Lightmap
 	{
 		if ( lightmapBsp is null || lightmapBsp.Data.IsNull )
 			return null;
-		return Cache.GetValue( lightmapBsp, t => new Halo3Lightmap( new LightmapBspSh( t ) ) );
+		return Cache.GetValue( lightmapBsp, t => new Halo3Lightmap( new LightmapBspSh( t ), Gen3Mount.Of( cache ) ) );
 	}
 
 	// The arrays (loaded through the resource system each time, not held here, so they go with the scenes using them), or null where a texture is missing or not an array (so halo3_shader falls back to neutral light).
@@ -104,9 +104,9 @@ sealed class Halo3Lightmap
 	// Gives a renderer's dynamic environment_mapping materials a baked cube map (halo3_shader reads it by its bindless index, Halo3EnvMapIndex; the texture attribute keeps it loaded): what a placed object reflects.
 	public static void SetCubemap( RenderAttributes attributes, Halo3Cubemap cubemap )
 	{
-		if ( attributes is null || cubemap is null || !Halo3Materials.IsCube( cubemap.Bitmap, cubemap.Index ) )
+		if ( attributes is null || cubemap is null || !Halo3Materials.IsCube( cubemap.Bitmap, cubemap.Index ) || Gen3Mount.Of( cubemap.Bitmap.Cache ) is not { } mount )
 			return;
-		var loaded = Texture.Load( Halo3Mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
+		var loaded = Texture.Load( mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
 		if ( loaded is null || loaded.IsError )
 			return;
 		attributes.Set( "Halo3EnvMapCube", loaded );
@@ -276,14 +276,14 @@ sealed class Halo3ObjectLighting
 	// Lights a live scene's placed objects (once per scene): each renderer under an object tagged by Light gets its placement's probe, in its record (Halo3ObjectRecords) or else its attributes.
 	public static void ApplyOnce( Scene scene, CacheFile cache )
 	{
-		if ( scene is null || cache is null || Lit.TryGetValue( scene, out _ ) )
+		if ( scene is null || cache is null || Lit.TryGetValue( scene, out _ ) || Gen3Mount.Of( cache ) is not { } mount )
 			return;
 		var records = new Halo3ObjectRecords();
 		Lit.Add( scene, records );
 
 		// Every static map renderer takes the scene's exposure and fog (shared models' materials may carry another map's): the values on the scene, the switch in its record.
 		// Dynamic / unsaved / viewmodel renderers are left out of Halo3ObjectRecords so Halo3DynamicObjectLights can update their probes and cubemaps every frame via renderer attributes.
-		Halo3Materials.SetSceneLook( scene.RenderAttributes, cache, on: false );
+		mount.Materials.SetSceneLook( scene.RenderAttributes, cache, on: false );
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
 		{
 			if ( IsDynamicRenderer( renderer ) )
@@ -292,7 +292,7 @@ sealed class Halo3ObjectLighting
 			if ( tag is null && IsDynamicObjectModel( renderer ) )
 				continue;
 			if ( !records.Add( renderer ) )
-				Halo3Materials.SetSceneLook( renderer.Attributes, cache );
+				mount.Materials.SetSceneLook( renderer.Attributes, cache );
 		}
 
 		var scenario = new ScenarioTag( cache.Scenario );
@@ -337,7 +337,7 @@ sealed class Halo3ObjectLighting
 				}
 				catch ( Exception e )
 				{
-					MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't colour {go.Name}: {e.Message}" );
+					mount.Logger.Warning( e, $"Couldn't colour {go.Name}: {e.Message}" );
 				}
 			}
 		}
@@ -366,14 +366,27 @@ sealed class Halo3ObjectLighting
 		|| renderer.GameObject.Tags.Has( "viewmodel" )
 		|| renderer.GameObject.Tags.Has( "firstperson" );
 
-	// Mounted Halo 3 object models (mount://halo3/...) use probe lighting; without a scenario placement tag they belong to Halo3DynamicObjectLights rather than an unlit Halo3ObjectRecords row.
+	// Mounted Gen3 object models (mount://<gen3 ident>/...) use probe lighting; without a scenario placement tag they belong to Halo3DynamicObjectLights rather than an unlit Halo3ObjectRecords row.
 	static bool IsDynamicObjectModel( ModelRenderer renderer )
 	{
 		var path = renderer.Model?.ResourcePath;
 		if ( string.IsNullOrEmpty( path ) )
 			return false;
-		return path.StartsWith( "mount://halo3/", StringComparison.OrdinalIgnoreCase )
-			|| path.Contains( "_fp", StringComparison.OrdinalIgnoreCase );
+		return IsGen3MountPath( path ) || path.Contains( "_fp", StringComparison.OrdinalIgnoreCase );
+	}
+
+	static bool IsGen3MountPath( string path )
+	{
+		const string scheme = "mount://";
+		if ( !path.StartsWith( scheme, StringComparison.OrdinalIgnoreCase ) )
+			return false;
+		var rest = path.AsSpan( scheme.Length );
+		foreach ( var game in Gen3Game.All )
+		{
+			if ( rest.Length > game.Ident.Length && rest[game.Ident.Length] == '/' && rest.StartsWith( game.Ident, StringComparison.OrdinalIgnoreCase ) )
+				return true;
+		}
+		return false;
 	}
 
 	static string TagOf( GameObject go ) => go?.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( PlacementTagPrefix, StringComparison.Ordinal ) );

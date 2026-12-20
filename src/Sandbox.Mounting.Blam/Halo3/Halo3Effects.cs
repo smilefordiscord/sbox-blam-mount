@@ -3,16 +3,14 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Registers Halo 3's effects as prefabs, as Halo 2's: mount://halo3/<effect tag>.prefab plays the effect once and removes itself (its loose particles finish on their own); <effect tag>__loop.prefab repeats it for ever (as objects carry them).
+// Registers a Gen3 game's effects as prefabs, as Halo 2's: mount://<ident>/<effect tag>.prefab plays the effect once and removes itself (its loose particles finish on their own); <effect tag>__loop.prefab repeats it for ever (as objects carry them).
 // Built from engine components and tags only (Halo3ParticleEffects marks the root, Halo3ParticleWorld plays it). The root's +X is the effect's forward; each location (marker) the effect names is a child of that name ("" is the root) for a game to move onto its model's marker.
 static class Halo3Effects
 {
-	public static string PrefabName( string tagPath, bool looping ) => $"{Halo3Mount.ResourcePath( tagPath )}{(looping ? "__loop" : "")}.prefab";
-
-	public static string PrefabPath( string tagPath, bool looping ) => $"mount://halo3/{PrefabName( tagPath, looping )}";
+	public static string PrefabName( string tagPath, bool looping ) => $"{Gen3Mount.ResourcePath( tagPath )}{(looping ? "__loop" : "")}.prefab";
 
 	// Every effect of the map, unless an earlier map registered it.
-	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
+	public static void Register( Gen3Mount mount, MountContext context, CacheFile cache, HashSet<string> registered )
 	{
 		foreach ( var tag in cache.TagsOf( "effe" ) )
 		{
@@ -26,24 +24,18 @@ static class Halo3Effects
 					context.Add( ResourceType.PrefabFile, name, new Halo3EffectPrefabLoader( cache.FilePath, tag.Id, looping ) );
 			}
 
-			Halo3ParticleLibrary.Register( cache, tag );
+			mount.Particles.Register( cache, tag );
 		}
 
 		// Light volume systems objects carry by themselves play through the same runtime (Halo3ParticleLibrary.CompileLightVolumeEffect).
 		foreach ( var tag in cache.TagsOf( "ltvl" ) )
 		{
 			if ( !string.IsNullOrEmpty( tag.Path ) && tag.Address != 0 )
-				Halo3ParticleLibrary.Register( cache, tag );
+				mount.Particles.Register( cache, tag );
 		}
 
 		// Saved scenes and prefabs with effect roots play without anything marking them first.
 		Halo3ParticleWorld.Watch();
-	}
-
-	public static void Shutdown()
-	{
-		Halo3ParticleLibrary.Clear();
-		LevelEffects.Clear();
 	}
 
 	// Locations that face the world's up or down rather than turn with what carries them.
@@ -79,8 +71,8 @@ static class Halo3Effects
 				go.LocalRotation = Rotation.LookAt( Vector3.Backward, Vector3.Up );
 		}
 
-		Halo3ParticleEffects.Mark( root, effect.Tag.Path, looping, a, b, mapName );
-		var definition = Halo3ParticleLibrary.Effect( effect.Tag );
+		Halo3ParticleEffects.Mark( root, effect.Tag.Cache.Game.Ident, effect.Tag.Path, looping, a, b, mapName );
+		var definition = Gen3Mount.Of( effect.Tag.Cache )?.Particles.Effect( effect.Tag );
 		return (definition?.LongestRun ?? 0) + (definition?.LongestLife ?? 0);
 	}
 }
@@ -128,9 +120,9 @@ sealed class Halo3EffectPrefabLoader( string mapPath, uint effectTagId, bool loo
 }
 
 // A level's effects at rest: effect scenery placements and the effects placed objects carry (object attachments with no scale function, which nothing would drive here), looping at each instance of their marker in the model's default pose.
-static class LevelEffects
+sealed class LevelEffects( Gen3Mount mount )
 {
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models )
+	public void Build( CacheFile cache, List<Model> models )
 	{
 		ScenarioPlan plan;
 		try
@@ -167,10 +159,10 @@ static class LevelEffects
 		mount.Logger.Info( $"{cache.Name}: {count} level effects" );
 	}
 
-	static readonly Dictionary<TagEntry, RenderModelTag> Models = new();
+	readonly Dictionary<TagEntry, RenderModelTag> Models = new();
 
 	// Forgets the render models read for markers (mount shutdown).
-	public static void Clear()
+	public void Clear()
 	{
 		lock ( Models )
 			Models.Clear();
@@ -184,7 +176,7 @@ static class LevelEffects
 	public const string FunctionTagPrefix = "h3fn_";
 
 	// scriptedModels: for an object the level's script moves, where its sites' lens flares go (they move with it instead of the static flare model); null for others.
-	static int Place( ScenarioPlacement placement, GameObject root, List<Model> scriptedModels = null )
+	int Place( ScenarioPlacement placement, GameObject root, List<Model> scriptedModels = null )
 	{
 		var levelObject = LevelKinds.Contains( placement.Kind );
 		var attachments = ObjectAttachment.Read( placement.Object )
@@ -241,7 +233,7 @@ static class LevelEffects
 					}
 				}
 				else
-					Halo3ParticleEffects.Mark( site, attachment.Type.Path, looping: true, mapName: attachment.Type.Cache.Name );
+					Halo3ParticleEffects.Mark( site, attachment.Type.Cache.Game.Ident, attachment.Type.Path, looping: true, mapName: attachment.Type.Cache.Name );
 				count++;
 			}
 		}
@@ -253,14 +245,14 @@ static class LevelEffects
 	public const string ScriptedTag = "halo3_scripted_effects";
 
 	// A scripted object's lens flares at a site, a model of their own that moves with it.
-	static void AddFlares( GameObject site, TagEntry type, List<Model> models )
+	void AddFlares( GameObject site, TagEntry type, List<Model> models )
 	{
 		var flares = StaticAttachments.AttachmentFlares( type );
 		if ( flares.Count == 0 )
 			return;
-		var name = $"halo3/{type.Cache.Name}/scripted_flares/{Halo3Mount.ResourcePath( type.Path )}.vmdl";
+		var name = mount.BuiltName( $"{type.Cache.Name}/scripted_flares/{MccMount.ResourcePath( type.Path )}.vmdl" );
 		var model = models.FirstOrDefault( m => m.Name == name );
-		if ( model is null && (model = Halo3FlareBuilder.Build( name, flares )) is null )
+		if ( model is null && (model = Halo3FlareBuilder.Build( mount, name, flares )) is null )
 			return;
 		if ( !models.Contains( model ) )
 			models.Add( model );
@@ -269,7 +261,7 @@ static class LevelEffects
 		renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 	}
 
-	static RenderModelTag RenderModel( TagEntry objectTag )
+	RenderModelTag RenderModel( TagEntry objectTag )
 	{
 		lock ( Models )
 		{

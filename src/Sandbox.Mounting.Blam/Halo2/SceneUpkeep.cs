@@ -53,8 +53,8 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 	public const string DecalTag = "halo2_decal";
 
 	// The marker object a map's scene carries, named MapPrefix and the map's name, since a game can load the map into a scene of its own.
-	public const string MapTag = "halo2_map";
-	static readonly MapMarker Marker = new( MapTag, "halo2 map: " );
+	public const string MapTag = HaloSceneMarkers.Halo2Tag;
+	static readonly MapMarker Marker = new( MapTag, HaloSceneMarkers.Halo2Prefix );
 
 	// How often (frames) a scene without its map's marker looks for one, as a game swaps maps in the same scene.
 	const int MapScanInterval = 30;

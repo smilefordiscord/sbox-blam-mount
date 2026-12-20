@@ -7,20 +7,23 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Offline, in editor scenes, and on a client whose host publishes nothing, the scripts start at this machine's load.
 sealed class Halo3ScriptClock
 {
-	// Server data key; its value is "<map>|<start seconds>|<seed>".
-	const string Key = "halo3_script_clock";
+	// Server data key, <ident>_script_clock so each game keeps its own; its value is "<map>|<start seconds>|<seed>".
+	readonly string Key;
 
 	// Seconds a client waits for the host's clock before starting on its own.
 	const double ClientWait = 10;
 
+	readonly string _game;
 	readonly string _map;
 	readonly Scene _scene;
 	readonly double _created = RealTime.Now;
 	double? _start;
 	string _published;
 
-	public Halo3ScriptClock( string map, Scene scene )
+	public Halo3ScriptClock( string game, string map, Scene scene )
 	{
+		_game = game;
+		Key = $"{game}_script_clock";
 		_map = map;
 		_scene = scene;
 	}
@@ -56,7 +59,7 @@ sealed class Halo3ScriptClock
 			}
 			if ( RealTime.Now - _created < ClientWait )
 				return;
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"{_map}: the host published no script clock, so its scripts run out of step with the host's" );
+			Gen3Mount.Find( _game )?.Logger.Warning( $"{_map}: the host published no script clock, so its scripts run out of step with the host's" );
 		}
 		_start = now;
 		Seed = System.Random.Shared.Next();

@@ -12,7 +12,8 @@ namespace HaloWeapons;
 // All machines simulate the visuals. Only the host applies damage and impulses.
 public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 {
-	readonly record struct Source( GameObject Attacker, GameObject Weapon, string Path );
+	// Who fired what, and the Gen3 game (mount ident) the shot's tags come from.
+	readonly record struct Source( GameObject Attacker, GameObject Weapon, string Path, string Game );
 
 	sealed class Shot
 	{
@@ -66,7 +67,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 				{
 					if ( Trail.IsValid() ) Trail.Destroy();
 					Attachment = next;
-					Trail = Halo3Weapon.Play( next?.Type, pos, Normal, looping: true );
+					Trail = Halo3Weapon.Play( Source.Game, next?.Type, pos, Normal, looping: true );
 					Controls = Trail.IsValid() ? EffectControls.Find( Trail, Halo3ParticleEffects.ControlsName ) : null;
 				}
 				var nextSound = Projectile.SoundAttachment( Resting );
@@ -80,7 +81,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 			if ( SoundAttachment?.Type is { } lsnd )
 			{
 				if ( FlightSound is null || !FlightSound.IsActive )
-					FlightSound = Halo3SoundPlayer.StartLoop( lsnd, pos, firstPerson: false, source: this );
+					FlightSound = Halo3SoundPlayer.StartLoop( Source.Game, lsnd, pos, firstPerson: false, source: this );
 				FlightSound?.Update( pos, 1f );
 			}
 			if ( !DrawEffects ) return;
@@ -111,7 +112,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	readonly record struct Pending( Source Source, string Path, Vector3 Origin, Vector3 Direction, float Speed,
 		int Seed, float Scale, int Generation, int Delay );
 	readonly List<Pending> _pending = new();
-	static Halo3CombatData Data => MccMount.Find<Halo3Mount>( "halo3" )?.Combat;
+	static Halo3CombatData DataOf( Source source ) => Gen3Mount.Find( source.Game )?.Combat;
 	const float Dt = WorldUnits.TickInterval;
 	const string GrenadeRoot = "objects/weapons/grenade/";
 	static readonly string[] Grenades = [
@@ -127,7 +128,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	void Tick()
 	{
 		if ( _flying.Count == 0 && _pending.Count == 0 ) return;
-		if ( Data is null ) { ClearShots(); return; }
+		DropOrphans();
 		for ( var tick = 0; tick < HaloTick.Advanced; tick++ )
 		{
 			for ( var i = _pending.Count - 1; i >= 0; i-- )
@@ -158,6 +159,18 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		}
 	}
 
+	// Shots of a game whose mount has gone go with it.
+	void DropOrphans()
+	{
+		for ( var i = _flying.Count - 1; i >= 0; i-- )
+		{
+			if ( DataOf( _flying[i].Source ) is not null ) continue;
+			_flying[i].Destroy();
+			_flying.RemoveAt( i );
+		}
+		_pending.RemoveAll( p => DataOf( p.Source ) is null );
+	}
+
 	void ClearShots()
 	{
 		foreach ( var shot in _flying ) shot.Destroy();
@@ -173,10 +186,11 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 
 	internal void Grenade( Halo3Weapon weapon, int type, Vector3 aim, int seed )
 	{
-		if ( (uint)type >= Grenades.Length || Data?.Projectile( Grenades[type] ) is not { } p ) return;
-		var source = new Source( weapon.Owner.GameObject, weapon.GameObject, Grenades[type] );
+		if ( (uint)type >= Grenades.Length ) return;
+		var source = new Source( weapon.Owner.GameObject, weapon.GameObject, Grenades[type], weapon.GameIdent );
+		if ( DataOf( source ) is not { } data || data.Projectile( Grenades[type] ) is not { } p ) return;
 		// Grenade proj tags have zero initial speed. The multiplayer biped supplies the throw speed.
-		var velocity = aim * WorldUnits.ToInches( Data.GrenadeVelocity ) + (weapon.Owner.Controller?.Velocity ?? Vector3.Zero);
+		var velocity = aim * WorldUnits.ToInches( data.GrenadeVelocity ) + (weapon.Owner.Controller?.Velocity ?? Vector3.Zero);
 		Launch( source, p, weapon.EyePosition, velocity, seed, weapon.EyePosition, true );
 	}
 
@@ -186,7 +200,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	{
 		var eye = weapon.EyePosition;
 		var weaponObj = left && weapon.LeftWeapon.IsValid() ? weapon.LeftWeapon.GameObject : weapon.GameObject;
-		var source = new Source( weapon.Owner.GameObject, weaponObj, weaponPath ?? weapon.WeaponTag );
+		var source = new Source( weapon.Owner.GameObject, weaponObj, weaponPath ?? weapon.WeaponTag, weapon.GameIdent );
 		var origin = eye;
 		if ( barrel.FirstPersonOffsets?.FirstOrDefault()?.FirstPersonOffset is { } offset )
 		{
@@ -232,6 +246,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	void Launch( Source source, WeaponProjectile p, Vector3 position, Vector3 velocity, int seed, Vector3 muzzle,
 		bool tracer, Guid target = default, float scale = 1, int generation = 0 )
 	{
+		if ( DataOf( source ) is not { } data ) return;
 		var random = new HaloRandom( seed );
 		var shot = new Shot {
 			Source = source, Projectile = p, Position = position, PrevPosition = position, Velocity = velocity,
@@ -244,7 +259,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		if ( Networking.IsHost && p.Timer is [> 0, ..] )
 			foreach ( var attachment in p.Attachments )
 				if ( attachment.Type?.EndsWith( ".effe" ) == true )
-					foreach ( var (part, _) in Data.ShotParts( attachment.Type ) )
+					foreach ( var (part, _) in data.ShotParts( attachment.Type ) )
 						if ( part.Type.Class.ToString() == "jpt!" ) shot.Burn = part.Type.ToString().Replace( '\\', '/' );
 
 		if ( !Application.IsDedicatedServer )
@@ -252,20 +267,20 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 			shot.Attachment = p.TrailAttachment( false );
 			if ( shot.Attachment?.Type is { } trail )
 			{
-				var token = Halo3ParticleLibrary.Token( HaloPaths.WithoutExtension( trail ).Replace( '/', '\\' ) );
-				var events = Halo3ParticleLibrary.Get( token )?.Tag?.Events;
+				var token = Halo3ParticleLibrary.Token( source.Game, HaloPaths.WithoutExtension( trail ).Replace( '/', '\\' ) );
+				var events = Halo3ParticleLibrary.Of( token )?.Get( token )?.Tag?.Events;
 				// Tracer spacing applies to ribbons. A plasma bolt's light volume is the bolt itself.
 				shot.Tracer = events is { Count: > 0 } && events.All( e => e.ParticleSystems.Count == 0
 					&& e.Parts.Count > 0 && e.Parts.All( part => part.Type?.Class.ToString() == "cntl" ) );
 				if ( (tracer || !shot.Tracer) && events?.Any( e => e.ParticleSystems.Count > 0 || e.Parts.Count > 0 ) != false )
-					shot.Trail = Halo3Weapon.Play( trail, muzzle, velocity.Normal, looping: true );
+					shot.Trail = Halo3Weapon.Play( source.Game, trail, muzzle, velocity.Normal, looping: true );
 				if ( shot.Trail.IsValid() )
 				{
 					shot.Controls = EffectControls.Find( shot.Trail, Halo3ParticleEffects.ControlsName );
 					if ( shot.Tracer ) Halo3ParticleWorld.SeedTracer( shot.Trail, muzzle );
 				}
 			}
-			if ( MountResources<Halo3Game>.LoadModel( p.Model ) is { } model )
+			if ( MountResources.LoadModel( source.Game, p.Model ) is { } model )
 			{
 				shot.Model = Scene.CreateLocalObject( "projectile" );
 				shot.Model.Tags.Add( "projectile" );
@@ -304,7 +319,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		if ( !shot.TimerRunning && shot.Fuse > 0 && p.StartsTimer( shot.Contact, shot.Floor, shot.Resting ) )
 		{
 			shot.TimerRunning = true;
-			shot.Countdown = Halo3Weapon.Play( p.DetonationStarted, shot.Position, shot.Normal );
+			shot.Countdown = Halo3Weapon.Play( shot.Source.Game, p.DetonationStarted, shot.Position, shot.Normal );
 		}
 		if ( shot.TimerRunning ) shot.Timer += Dt;
 		if ( shot.Burn is not null && shot.Resting )
@@ -373,14 +388,15 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		if ( !camera.IsValid() ) return;
 		// Shooter does not hear their own flyby until after a bounce/contact, matching Halo 2/3.
 		if ( !shot.Contact && Halo2Unit.For( shot.Source.Attacker ) is { IsLocalPlayer: true } ) return;
-		if ( ProjectileDrawing.FlybyPoint( start, movement, camera.WorldPosition, shot.Projectile.FlybySound, Halo3SoundPlayer.MaximumDistance ) is not { } nearest ) return;
+		if ( ProjectileDrawing.FlybyPoint( start, movement, camera.WorldPosition, shot.Projectile.FlybySound, tag => Halo3SoundPlayer.MaximumDistance( shot.Source.Game, tag ) ) is not { } nearest ) return;
 		shot.FlybyPlayed = true;
-		Halo3SoundPlayer.Play( shot.Projectile.FlybySound, nearest, firstPerson: false, source: shot );
+		Halo3SoundPlayer.Play( shot.Source.Game, shot.Projectile.FlybySound, nearest, firstPerson: false, source: shot );
 	}
 
 	bool Contact( Shot shot, SceneTraceResult hit )
 	{
 		var p = shot.Projectile;
+		var data = DataOf( shot.Source );
 		var unit = Halo2Unit.For( hit.GameObject );
 		var vehicle = hit.GameObject?.GetComponentInParent<HaloVehicle>();
 		var target = unit?.GameObject ?? vehicle?.GameObject ?? hit.GameObject;
@@ -389,8 +405,8 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		var normal = hit.Normal.LengthSquared > 0 ? hit.Normal : -direction;
 		var point = hit.HitPosition;
 		var scale = shot.DamageScale * p.DamageScale( WorldUnits.ToWorldUnits( shot.Distance ) );
-		var material = Surface( hit, unit );
-		var rule = p.Material( material, Data.ParentMaterial );
+		var material = Surface( data, hit, unit );
+		var rule = p.Material( material, data.ParentMaterial );
 		var angle = MathF.Asin( Math.Clamp( -Vector3.Dot( direction, normal ), 0, 1 ) ).RadianToDegree();
 		var action = rule?.Select( unit is not null || vehicle.IsValid(), unit is not null,
 			WorldUnits.ToWorldUnits( velocity.Length ), angle, shot.Random.Float() ) ?? "impact (detonate)";
@@ -409,8 +425,8 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 			&& (action != "bounce" || !p.ProjectileFlags.Contains( "no impact effects on bounce" )) )
 		{
 			var detonating = action == "impact (detonate)" || action == "overpenetrate" && p.ProjectileFlags.Contains( "overpenetration detonation" );
-			Impact( p.MaterialEffects, material, action, point, normal, velocity, detonating ? p.DetonationEffectGround : null );
-			Halo3Weapon.Play( p.ImpactEffect, point, normal, velocity );
+			Impact( data, p.MaterialEffects, material, action, point, normal, velocity, detonating ? p.DetonationEffectGround : null );
+			Halo3Weapon.Play( shot.Source.Game, p.ImpactEffect, point, normal, velocity );
 		}
 
 		switch ( action )
@@ -491,8 +507,8 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 			Damage( shot.Source, shot.Attached, attached, shot.Position, -normal, shot.DamageScale, (int)shot.Random.NextUInt(), "explosion" );
 		if ( damage is not null )
 			Area( shot.Source, damage, shot.Position, normal, shot.DamageScale, (int)shot.Random.NextUInt() );
-		Halo3Weapon.Play( effect, shot.Position, normal );
-		Halo3Weapon.Play( p.DetonationSound, shot.Position + normal * 6f, normal );
+		Halo3Weapon.Play( shot.Source.Game, effect, shot.Position, normal );
+		Halo3Weapon.Play( shot.Source.Game, p.DetonationSound, shot.Position + normal * 6f, normal );
 		if ( shot.Generation < 3 && effect is not null )
 			EffectParts( shot.Source, effect, shot.Position, normal, ref shot.Random, shot.Generation, shot.DamageScale,
 				p.FireBombGrenade.FirstOrDefault()?.ProjectionOffset ?? 0 );
@@ -503,8 +519,9 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	void EffectParts( Source source, string effect, Vector3 position, Vector3 normal, ref HaloRandom random, int generation, float scale,
 		float projection = 0 )
 	{
+		if ( DataOf( source ) is not { } data ) return;
 		var rotation = Rotation.LookAt( normal );
-		foreach ( var (part, delay) in Data.ShotParts( effect ) )
+		foreach ( var (part, delay) in data.ShotParts( effect ) )
 		{
 			var path = part.Type.ToString().Replace( '\\', '/' );
 			var offset = part.RelativeOffset;
@@ -528,16 +545,17 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 
 	void SpawnPart( Pending part )
 	{
+		if ( DataOf( part.Source ) is not { } data ) return;
 		if ( part.Path.EndsWith( ".jpt!" ) )
 			Area( part.Source, part.Path, part.Origin, part.Direction, part.Scale, part.Seed );
 		else if ( part.Speed == 0 && part.Path.EndsWith( "/tertiary_impact_spawn.proj" )
-			&& Data.Projectile( part.Path )?.DetonationEffectGround is { } patches )
+			&& data.Projectile( part.Path )?.DetonationEffectGround is { } patches )
 		{
 			var random = new HaloRandom( part.Seed );
-			var projection = Data.Projectile( Grenades[3] )?.FireBombGrenade.FirstOrDefault()?.ProjectionOffset ?? 0;
+			var projection = data.Projectile( Grenades[3] )?.FireBombGrenade.FirstOrDefault()?.ProjectionOffset ?? 0;
 			EffectParts( part.Source, patches, part.Origin, part.Direction, ref random, part.Generation, part.Scale, projection );
 		}
-		else if ( Data.Projectile( part.Path ) is { } p )
+		else if ( data.Projectile( part.Path ) is { } p )
 			Launch( part.Source, p, part.Origin, part.Direction * WorldUnits.ToInches( part.Speed ), part.Seed,
 				part.Origin, true, scale: part.Scale, generation: part.Generation );
 	}

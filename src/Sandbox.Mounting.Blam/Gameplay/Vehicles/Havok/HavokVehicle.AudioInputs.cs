@@ -22,18 +22,19 @@ public sealed partial class HavokVehicle
 	Rotation? _lastRotation;
 	float _turnRate;
 
-	bool IsHalo2 => GameIdent == "halo2";
+	// Halo 3, ODST and Reach vehicles share the Gen3 rules; the rest are Halo 2's.
+	bool IsGen3 => HaloGames.IsGen3( GameIdent );
 
 	void InitFunctions()
 	{
-		if ( IsHalo2 )
+		if ( !IsGen3 )
 		{
 			var tag = Halo2.Data.HaloDataStore.Tag<FunctionsFile>( VehicleTag );
 			var functions = new Halo2.Combat.ObjectFunctions( tag?.Functions, AudioInput, Game.Random.Float( 0, 1 ) );
 			_function = functions.Get;
 			return;
 		}
-		var set = Sandbox.Mounting.Blam.MccMount.Find<Sandbox.Mounting.Blam.Halo3.Halo3Mount>( "halo3" )?.ReadVehicleFunctions( VehicleTag );
+		var set = Sandbox.Mounting.Blam.Halo3.Gen3Mount.Find( GameIdent )?.ReadVehicleFunctions( VehicleTag );
 		_function = name => set?.Evaluate( name, AudioInput ) ?? (0, false);
 	}
 
@@ -55,20 +56,20 @@ public sealed partial class HavokVehicle
 			// The wreck loops play from destroyed_audio = invert(alive).
 			"alive" => Dead ? 0 : 1,
 			// Halo 3 answers 1 while the boost control is held, else the boost fraction; Halo 2 the unit's boost envelope.
-			"boost" => !IsHalo2 && BoostHeld ? 1 : BoostFraction,
+			"boost" => IsGen3 && BoostHeld ? 1 : BoostFraction,
 			"hover" => Hover,
 			"engine_rpm" => EngineRpmInput( def ),
 			"engine_power" => EnginePowerInput( def ),
 			"engine_power_left" when def.Kind == HavokVehicleKind.Vtol => RotorPower.x,
 			"engine_power_right" when def.Kind == HavokVehicleKind.Vtol => RotorPower.y,
 			// Halo 3's jeep handler: clamp(1 - engine throttle) x rpm / max.
-			"engine_cruising" when def.Kind == HavokVehicleKind.HumanJeep && !IsHalo2 => Math.Clamp( 1 - MathF.Abs( EngineThrottle ), 0, 1 ) * EngineRpm,
+			"engine_cruising" when def.Kind == HavokVehicleKind.HumanJeep && IsGen3 => Math.Clamp( 1 - MathF.Abs( EngineThrottle ), 0, 1 ) * EngineRpm,
 			// Halo 2's engine_hack is engine_power without the driver seat power gate.
-			"engine_hack" => IsHalo2 ? (def.Kind is HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank ? MathF.Max( EngineFraction( def ), 1e-6f ) : SpeedPower( def )) : null,
+			"engine_hack" => !IsGen3 ? (def.Kind is HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank ? MathF.Max( EngineFraction( def ), 1e-6f ) : SpeedPower( def )) : null,
 			"thrust" when def.Kind == HavokVehicleKind.AlienFighter => _easedThrust,
 			"wingtip_contrail_new" when def.Fighter is { } fighter => (MathF.Sqrt( LocalVelocity.LengthSquared ) / MathF.Max( fighter.MaximumForwardSpeed, 0.001f ) * _easedThrust - 0.15f) / 0.15f,
 			// Halo 3's scout: the boost fraction times the contrail throttle seek.
-			"wingtip_contrail" when def.Scout is not null && !IsHalo2 => BoostFraction * ContrailFunction,
+			"wingtip_contrail" when def.Scout is not null && IsGen3 => BoostFraction * ContrailFunction,
 			"speed_forward" => LocalVelocity.x / MathF.Max( MaximumForwardSpeed( def ), 0.001f ),
 			"tread_grind" => def.Tank is not null ? TreadGrind : 0,
 			"horizontal_aiming_change" => _aimingChange,
@@ -78,17 +79,17 @@ public sealed partial class HavokVehicle
 
 	// Engine rpm over its maximum: Halo 3's jeep and tank multiply by the shift dip (rpm_function_scale), its chopper and Halo 2 don't.
 	float EngineFraction( HavokVehicleDefinition def ) =>
-		Math.Clamp( !IsHalo2 && def.Kind is HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank ? EngineRpm * EngineShiftDip : EngineRpm, 0, 1 );
+		Math.Clamp( IsGen3 && def.Kind is HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank ? EngineRpm * EngineShiftDip : EngineRpm, 0, 1 );
 
 	float? EngineRpmInput( HavokVehicleDefinition def ) => def.Kind switch
 	{
 		HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank or HavokVehicleKind.Chopper => EngineFraction( def ),
 		// Halo 3's fighter: the larger of its forward and slide speed states over their maximums.
-		HavokVehicleKind.AlienFighter when !IsHalo2 && def.Fighter is { } f => MathF.Max( MathF.Abs( SpeedState.x ) / MathF.Max( f.MaximumForwardSpeed, 0.001f ), MathF.Abs( SpeedState.y ) / MathF.Max( f.MaximumLeftSlide, 0.001f ) ),
+		HavokVehicleKind.AlienFighter when IsGen3 && def.Fighter is { } f => MathF.Max( MathF.Abs( SpeedState.x ) / MathF.Max( f.MaximumForwardSpeed, 0.001f ), MathF.Abs( SpeedState.y ) / MathF.Max( f.MaximumLeftSlide, 0.001f ) ),
 		// Halo 3's VTOL: the larger rotor's lift over the last 4 ticks.
 		HavokVehicleKind.Vtol => MathF.Max( RotorPower.x, RotorPower.y ),
 		// Scouts and fighters have no engine in Halo 2.
-		_ => IsHalo2 ? 0 : null,
+		_ => !IsGen3 ? 0 : null,
 	};
 
 	float? EnginePowerInput( HavokVehicleDefinition def )
@@ -98,13 +99,13 @@ public sealed partial class HavokVehicle
 			case HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank or HavokVehicleKind.Chopper:
 				// Off while the driver's seat has no power (Halo 2 reads seat power; Halo 3's unit field is taken to be the same).
 				if ( SeatPower <= 0 ) return 0;
-				return IsHalo2 ? MathF.Max( EngineFraction( def ), 1e-6f ) : EngineFraction( def );
+				return !IsGen3 ? MathF.Max( EngineFraction( def ), 1e-6f ) : EngineFraction( def );
 			case HavokVehicleKind.Vtol:
 				return (RotorPower.x + RotorPower.y) / 2;
-			case HavokVehicleKind.AlienScout when !IsHalo2:
+			case HavokVehicleKind.AlienScout when IsGen3:
 				return EngineFunction;
 			default:
-				return IsHalo2 ? SpeedPower( def ) : null;
+				return !IsGen3 ? SpeedPower( def ) : null;
 		}
 	}
 

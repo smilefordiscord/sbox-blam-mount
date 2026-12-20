@@ -139,7 +139,7 @@ sealed class Halo3DynamicObjectLights
 	{
 		if ( !entry.SceneLookSet )
 		{
-			Halo3Materials.SetSceneLook( renderer.Attributes, cache );
+			Gen3Mount.Of( cache )?.Materials.SetSceneLook( renderer.Attributes, cache );
 			entry.SceneLookSet = true;
 		}
 

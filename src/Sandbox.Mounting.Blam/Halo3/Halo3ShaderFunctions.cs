@@ -9,10 +9,11 @@ sealed class Halo3ShaderFunctions
 	sealed record DrivenOverlay( int Type, string Input, string Range, float Period, Halo3Function Function );
 	sealed record DrivenGroup( string Parameter, int Components, Vector4 Base, DrivenOverlay[] Overlays );
 
-	static readonly Dictionary<Material, DrivenGroup[]> Templates = new();
+	// Driven groups by material, each with the game whose mount made the material.
+	static readonly Dictionary<Material, (string Game, DrivenGroup[] Groups)> Templates = new();
 	static int _copyCounter;
 
-	public static void Register( Material material, ShaderTag tag )
+	public static void Register( string game, Material material, ShaderTag tag )
 	{
 		if ( material is null || tag?.Overlays is not { Count: > 0 } overlays ) return;
 
@@ -79,13 +80,15 @@ sealed class Halo3ShaderFunctions
 			groups[idx++] = new DrivenGroup( param, comp, baseVal, list.ToArray() );
 
 		lock ( Templates )
-			Templates[material] = groups;
+			Templates[material] = (game, groups);
 	}
 
-	public static void Clear()
+	// Forgets one game's templates (its mount's shutdown).
+	public static void Clear( string game )
 	{
 		lock ( Templates )
-			Templates.Clear();
+			foreach ( var material in Templates.Where( t => t.Value.Game == game ).Select( t => t.Key ).ToList() )
+				Templates.Remove( material );
 	}
 
 	sealed class SlotBinding
@@ -122,7 +125,8 @@ sealed class Halo3ShaderFunctions
 			for ( var i = 0; i < renderer.Materials.Count; i++ )
 			{
 				var original = renderer.Materials.GetOriginal( i );
-				if ( original is null || !Templates.TryGetValue( original, out var groups ) ) continue;
+				if ( original is null || !Templates.TryGetValue( original, out var template ) ) continue;
+				var groups = template.Groups;
 				var id = System.Threading.Interlocked.Increment( ref _copyCounter );
 				var copy = Halo3MaterialParams.CreateCopy( original, original.Name.Replace( ".vmat", $"_fn{id}.vmat" ) );
 				if ( copy is null ) continue;

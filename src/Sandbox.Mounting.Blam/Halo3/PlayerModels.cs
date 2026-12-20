@@ -5,37 +5,10 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 // Every Halo 3 biped model with a human-like skeleton as a player model: players/<model>.vmdl refitted onto s&box's human skeleton, and players/<model>.clothing wearing it.
 // Campaign maps strip geometry for unused models, so Find collects every map's copy and Register orders live geometry first, then the most variants, then map order (matching Halo3Models).
-sealed class PlayerModels
+// titles: readable names for well-known bipeds; the rest are titled after their render model tag.
+sealed class PlayerModels( IReadOnlyDictionary<string, string> titles )
 {
 	public const string Folder = "players";
-
-	// Readable names for well-known Halo 3 bipeds; the rest are titled after their render model tag.
-	static readonly Dictionary<string, string> Titles = new( StringComparer.OrdinalIgnoreCase )
-	{
-		["masterchief"] = "Master Chief",
-		["mp_masterchief"] = "Spartan",
-		["dervish"] = "Arbiter",
-		["elite"] = "Elite",
-		["mp_elite"] = "Elite (Multiplayer)",
-		["marine"] = "Marine",
-		["marine_female"] = "Marine (Female)",
-		["odst"] = "ODST",
-		["johnson"] = "Sergeant Johnson",
-		["miranda"] = "Miranda Keyes",
-		["lord_hood"] = "Lord Hood",
-		["cortana"] = "Cortana",
-		["cortana_near_death"] = "Cortana (Damaged)",
-		["brute"] = "Brute",
-		["jackal"] = "Jackal",
-		["crewman"] = "Crewman",
-		["civilian_fem"] = "Civilian (Female)",
-		["worker"] = "Worker",
-		["truth"] = "Prophet of Truth",
-		["truth_hologram"] = "Prophet of Truth (Hologram)",
-		["floodcombat_human"] = "Flood Combat Form",
-		["floodcombat_brute"] = "Flood Combat Brute",
-		["floodcombat_elite"] = "Flood Combat Elite",
-	};
 
 	sealed record Source( string MapPath, uint HlmtTagId, string DefaultVariant, bool Live, int Variants, int Order );
 
@@ -45,7 +18,7 @@ sealed class PlayerModels
 	public static string ModelName( string biped ) => $"{Folder}/{biped}";
 	public static string ClothingName( string biped ) => $"{Folder}/{biped}.clothing";
 
-	public static string Title( string biped ) => Titles.TryGetValue( biped, out var title )
+	public string Title( string biped ) => titles.TryGetValue( biped, out var title )
 		? title
 		: string.Join( ' ', biped.Split( ['_', ' '], StringSplitOptions.RemoveEmptyEntries ).Select( w => char.ToUpperInvariant( w[0] ) + w[1..] ) );
 

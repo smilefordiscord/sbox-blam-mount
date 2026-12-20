@@ -29,6 +29,9 @@ public sealed record Gen3Game
 
 	public Gen3Offsets Offsets { get; init; } = new();
 
+	// How the game lays out its jmad tags and their resource members (Reach's are a different structure, read by AnimationGraphTag.Reach.cs).
+	public Tags.Gen3AnimationGraph AnimationGraph { get; init; } = Tags.Gen3AnimationGraph.Halo3;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -48,6 +51,7 @@ public sealed record Gen3Game
 		TagsMarkerOffset = 0x48,
 		DllName = "haloreach.dll",
 		Layouts = new TagLayouts(),
+		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
 		Offsets = Halo3.Offsets with
 		{
 			SoundClasses = Halo3.Offsets.SoundClasses with
@@ -124,6 +128,54 @@ public sealed record Gen3Game
 				BspClustersBlock = 0x138,
 				BspClusterSize = 0x8C,
 			},
+			RenderGeometry = Halo3.Offsets.RenderGeometry with
+			{
+				StructureBspOffset = 0x44C,
+				StructureBspDecoratorOffset = 0x280,
+				LightmapBspOffset = 0x78,
+				MeshSize = 0x5C,
+				PartSize = 0x18,
+				SubpartSize = 0x10,
+				CompressionSize = 0x34,
+				WidePartIndices = true,
+				PartType = 0x10,
+				PartSpecializedRender = 0x11,
+				PartFlags = 0x12,
+				WidePartFlags = true,
+				PartWaterFlagMask = 1,
+				WideMeshFlags = true,
+				MeshRigidNode = 0x2E,
+				MeshVertexType = 0x2F,
+				MeshPrtType = 0x30,
+				MeshIndexBufferType = 0x32,
+				PerInstanceLightmapTexCoords = 0x7C,
+				PerInstanceLightmapTexCoordSize = 2,
+				PerInstanceLightmapTexCoordBuffer = 0,
+				ResourceHandle = 0x94,
+				IndexBufferFormat = 0x04,
+				IndexBufferSize = 0x08,
+				IndexBufferData = 0x14,
+				ReachVertexFormats = true,
+			},
+			RenderModel = Halo3.Offsets.RenderModel with
+			{
+				MarkerSize = 0x30,
+				MaterialSize = 0x2C,
+				LightingRed = 0x124,
+				LightingGreen = 0x164,
+				LightingBlue = 0x1A4,
+			},
+			Bitmap = Halo3.Offsets.Bitmap with
+			{
+				Sequences = 0x70,
+				Images = 0x7C,
+				HardwareTextures = 0xA8,
+				ImageEntryShift = -4,
+				ImageTypeIsByte = true,
+				InteropSize = 72,
+				InteropDxgiFormat = 0x34,
+				InteropCurve = 0x39,
+			},
 		},
 	};
 
@@ -192,8 +244,6 @@ public sealed record Gen3Game
 			RuntimeDecals = 0x168,
 			Instances = 0x1B4,
 			DecoratorSets = 0x1C0,
-			DecoratorGeometry = 0x1CC,
-			Geometry = 0x2E4,
 			TagResources = 0x380,
 			InstancedDefinitionSize = 0xB8,
 			InstancedDefinitionMesh = 0xB0,
@@ -204,6 +254,8 @@ public sealed record Gen3Game
 		{
 			Scenario = scenario,
 			StructureBsp = bsp,
+			// The sbsp's render and decorator geometry sit 0xC earlier like the rest of it.
+			RenderGeometry = h3.RenderGeometry with { StructureBspOffset = 0x2E4, StructureBspDecoratorOffset = 0x1CC },
 
 			// ugh!: a pitch range distances block at 0x34 moves the rest +0xC; pitch range parameters gain a distance index before the bounds.
 			SoundGestalt = h3.SoundGestalt with
@@ -332,6 +384,9 @@ public sealed record Gen3Game
 	};
 
 	public static bool IsGen3( string ident ) => For( ident ) is not null;
+
+	// Every Gen3 game, Halo 3 first.
+	public static IReadOnlyList<Gen3Game> All { get; } = [Halo3, Halo3Odst, HaloReach];
 
 	public override string ToString() => Ident;
 }

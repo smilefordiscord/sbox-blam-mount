@@ -3,7 +3,7 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Registers every bitmap of a map's bitmap tags as mount://halo3/<tag path>[_<index>].vtex (Halo3Mount.TextureName).
+// Registers every bitmap of a map's bitmap tags as mount://<ident>/<tag path>[_<index>].vtex (MccMount.TextureName).
 // Cube maps are cube textures, arrays texture arrays; BitmapTextureLoader.Create still makes one array layer on request.
 static class Halo3Textures
 {
@@ -61,7 +61,7 @@ static class Halo3Textures
 	}
 
 	// The registered texture of one image of a bitmap tag; an error texture if no map has its pixels.
-	public static Texture Load( TagEntry bitmapTag, int index = 0 ) => Texture.Load( Halo3Mount.TexturePath( bitmapTag.Path, index ) );
+	public static Texture Load( TagEntry bitmapTag, int index = 0 ) => Gen3Mount.Of( bitmapTag.Cache ) is { } mount ? Texture.Load( mount.TexturePath( bitmapTag.Path, index ) ) : null;
 
 	// Whether MCC samples the image through an sRGB view (s&box leaves that to the shader: SrgbRead, or decode in the shader).
 	public static bool IsSrgb( TagEntry bitmapTag, int index = 0 )

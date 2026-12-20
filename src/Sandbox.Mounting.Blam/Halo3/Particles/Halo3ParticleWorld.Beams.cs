@@ -8,13 +8,13 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // - Contrails emit aging profile points behind moving effect locations, integrating self-acceleration and rotation and staying alive after the effect ends until their trail finishes fading out.
 sealed partial class Halo3ParticleWorld
 {
-	sealed class CompiledBeam
+	internal sealed class CompiledBeam
 	{
 		public BeamSystem Beam;
 		public Material Material;
 	}
 
-	sealed class CompiledContrail
+	internal sealed class CompiledContrail
 	{
 		public ContrailSystem Contrail;
 		public Material Material;
@@ -127,9 +127,6 @@ sealed partial class Halo3ParticleWorld
 		"multiply_add", "add_src_times_dstalpha", "add_src_times_srcalpha", "inv_alpha_blend", "pre_multiplied_alpha"
 	];
 
-	static readonly Dictionary<(string Map, string Path), CompiledBeam[]> BeamCache = new();
-	static readonly Dictionary<(string Map, string Path), CompiledContrail[]> ContrailCache = new();
-
 	readonly List<BeamInstance> _beams = new();
 	readonly Dictionary<(EffectInstance Effect, int Event, int Part, int Place, int Beam), BeamInstance> _beamsByKey = new();
 	readonly List<ContrailInstance> _contrails = new();
@@ -143,12 +140,6 @@ sealed partial class Halo3ParticleWorld
 	RenderSlots _ribbonSlots;
 
 	[ThreadStatic] static Vertex[] _ribbonVertices;
-
-	internal static void ClearBeamCache()
-	{
-		lock ( BeamCache ) BeamCache.Clear();
-		lock ( ContrailCache ) ContrailCache.Clear();
-	}
 
 	// Steps beams and contrails at Halo's 30 Hz tick (call from Halo3ParticleWorld.OnPreRender inside the tick loop).
 	void UpdateBeamsAndContrails( float dt )
@@ -758,7 +749,7 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't draw Halo 3 beam/contrail: {e.Message}" );
+			Gen3Mount.First?.Logger.Warning( $"Couldn't draw Halo 3 beam/contrail: {e.Message}" );
 		}
 	}
 
@@ -903,13 +894,14 @@ sealed partial class Halo3ParticleWorld
 
 	static CompiledBeam[] GetBeams( TagEntry tag )
 	{
-		if ( !BeamTag.IsBeam( tag ) || string.IsNullOrEmpty( tag.Path ) )
+		if ( !BeamTag.IsBeam( tag ) || string.IsNullOrEmpty( tag.Path ) || Gen3Mount.Of( tag.Cache ) is not { } mount )
 			return null;
 
 		var key = (tag.Cache.FilePath, tag.Path);
-		lock ( BeamCache )
+		var cache = mount.Particles.Beams;
+		lock ( cache )
 		{
-			if ( BeamCache.TryGetValue( key, out var cached ) )
+			if ( cache.TryGetValue( key, out var cached ) )
 				return cached;
 		}
 
@@ -918,7 +910,7 @@ sealed partial class Halo3ParticleWorld
 		{
 			foreach ( var beam in new BeamTag( tag ).Beams )
 			{
-				var material = CreateRibbonMaterial( $"halo3 beam {tag.Path} {beam.Name}", tag.Cache,
+				var material = CreateRibbonMaterial( mount, $"halo3 beam {tag.Path} {beam.Name}", tag.Cache,
 					beam.Option( "blend_mode" ), beam.Option( "albedo" ), beam.Option( "black_point" ), beam.Option( "fog" ),
 					beam.BaseMap, beam.BaseMapIndex, beam.Palette, beam.PaletteIndex, beam.AlphaMap, beam.AlphaMapIndex );
 				if ( material is not null )
@@ -927,24 +919,25 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read Halo 3 beam {tag.Path}: {e.Message}" );
+			mount.Logger.Warning( e, $"Couldn't read {mount.Title} beam {tag.Path}: {e.Message}" );
 		}
 
 		var result = list.ToArray();
-		lock ( BeamCache )
-			BeamCache[key] = result;
+		lock ( cache )
+			cache[key] = result;
 		return result;
 	}
 
 	static CompiledContrail[] GetContrails( TagEntry tag )
 	{
-		if ( !ContrailTag.IsContrail( tag ) || string.IsNullOrEmpty( tag.Path ) )
+		if ( !ContrailTag.IsContrail( tag ) || string.IsNullOrEmpty( tag.Path ) || Gen3Mount.Of( tag.Cache ) is not { } mount )
 			return null;
 
 		var key = (tag.Cache.FilePath, tag.Path);
-		lock ( ContrailCache )
+		var cache = mount.Particles.Contrails;
+		lock ( cache )
 		{
-			if ( ContrailCache.TryGetValue( key, out var cached ) )
+			if ( cache.TryGetValue( key, out var cached ) )
 				return cached;
 		}
 
@@ -953,7 +946,7 @@ sealed partial class Halo3ParticleWorld
 		{
 			foreach ( var contrail in new ContrailTag( tag ).Contrails )
 			{
-				var material = CreateRibbonMaterial( $"halo3 contrail {tag.Path} {contrail.Name}", tag.Cache,
+				var material = CreateRibbonMaterial( mount, $"halo3 contrail {tag.Path} {contrail.Name}", tag.Cache,
 					contrail.Option( "blend_mode" ), contrail.Option( "albedo" ), contrail.Option( "black_point" ), contrail.Option( "fog" ),
 					contrail.BaseMap, contrail.BaseMapIndex, contrail.Palette, contrail.PaletteIndex, contrail.AlphaMap, contrail.AlphaMapIndex );
 				if ( material is not null )
@@ -962,16 +955,16 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read Halo 3 contrail {tag.Path}: {e.Message}" );
+			mount.Logger.Warning( e, $"Couldn't read {mount.Title} contrail {tag.Path}: {e.Message}" );
 		}
 
 		var result = list.ToArray();
-		lock ( ContrailCache )
-			ContrailCache[key] = result;
+		lock ( cache )
+			cache[key] = result;
 		return result;
 	}
 
-	static Material CreateRibbonMaterial( string name, CacheFile cache, string blendOption, string albedoOption, string blackPointOption, string fogOption,
+	static Material CreateRibbonMaterial( Gen3Mount mount, string name, CacheFile cache, string blendOption, string albedoOption, string blackPointOption, string fogOption,
 		TagEntry baseMap, int baseMapIndex, TagEntry palette, int paletteIndex, TagEntry alphaMap, int alphaMapIndex )
 	{
 		var blend = Array.IndexOf( RibbonBlendModes, blendOption ?? "additive" );
@@ -982,15 +975,15 @@ sealed partial class Halo3ParticleWorld
 		material.SetFeature( "F_BLEND_MODE", blend < 0 ? 1 : blend );
 		material.Set( "g_flAlbedoMode", (float)RibbonAlbedoMode( albedoOption ) );
 		material.Set( "g_flBlackPoint", blackPointOption == "on" ? 1f : 0f );
-		material.Set( "g_flExposureStops", Halo3Materials.CameraExposure( cache ) );
+		material.Set( "g_flExposureStops", mount.Materials.CameraExposure( cache ) );
 		material.Set( "g_flAltExposure", 1f );
 
 		var fog = fogOption == "on";
 		material.Set( "g_flFog", fog ? 1f : 0f );
-		if ( fog && Halo3Materials.Atmosphere( cache ) is { } atmosphere )
+		if ( fog && mount.Materials.Atmosphere( cache ) is { } atmosphere )
 			atmosphere.Apply( material );
 
-		var baseLoaded = baseMap is not null ? Texture.Load( Halo3Mount.TexturePath( baseMap.Path, Math.Max( 0, baseMapIndex ) ) ) : null;
+		var baseLoaded = baseMap is not null ? Texture.Load( mount.TexturePath( baseMap.Path, Math.Max( 0, baseMapIndex ) ) ) : null;
 		if ( baseLoaded is not null && !baseLoaded.IsError )
 		{
 			material.Set( "g_tBaseMap", baseLoaded );
@@ -1004,7 +997,7 @@ sealed partial class Halo3ParticleWorld
 
 		if ( palette is not null )
 		{
-			var texture = Texture.Load( Halo3Mount.TexturePath( palette.Path, Math.Max( 0, paletteIndex ) ) );
+			var texture = Texture.Load( mount.TexturePath( palette.Path, Math.Max( 0, paletteIndex ) ) );
 			if ( texture is not null && !texture.IsError )
 			{
 				material.Set( "g_tPalette", texture );
@@ -1014,7 +1007,7 @@ sealed partial class Halo3ParticleWorld
 
 		if ( alphaMap is not null )
 		{
-			var texture = Texture.Load( Halo3Mount.TexturePath( alphaMap.Path, Math.Max( 0, alphaMapIndex ) ) );
+			var texture = Texture.Load( mount.TexturePath( alphaMap.Path, Math.Max( 0, alphaMapIndex ) ) );
 			if ( texture is not null && !texture.IsError )
 			{
 				material.Set( "g_tAlphaMap", texture );

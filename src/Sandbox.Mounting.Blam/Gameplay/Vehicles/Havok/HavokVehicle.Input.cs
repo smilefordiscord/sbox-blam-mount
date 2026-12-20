@@ -31,7 +31,7 @@ public sealed partial class HavokVehicle
 		var controls = new HavokVehicleControls { HasGunner = gunner.IsValid() && gunner != driver };
 		if ( !driver.IsValid() ) return controls;
 		var input = VehicleInput.Of( driver );
-		var map = IsHalo2 ? Halo2Buttons : Halo3Buttons;
+		var map = !IsGen3 ? Halo2Buttons : Halo3Buttons;
 		var def = Definition;
 		controls.HasDriver = true;
 		controls.Throttle = _testFor > 0 ? _testThrottle : VehicleInput.SquareStick( input );

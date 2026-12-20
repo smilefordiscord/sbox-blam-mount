@@ -13,7 +13,7 @@ static class WaterVolumeTriggers
 	public const string Tag = "water";
 	public const string Halo3Tag = "halo3_water";
 
-	public static void Build( Halo3Mount host, CacheFile cache )
+	public static void Build( Gen3Mount host, CacheFile cache )
 	{
 		if ( cache is null )
 			return;
@@ -33,8 +33,8 @@ static class WaterVolumeTriggers
 			return;
 
 		GameObject root = null;
-		var surface = Halo3Surfaces.Get( "liquid_thin_water" )
-			?? Halo3Surfaces.Get( "liquid" )
+		var surface = host.Surfaces.Get( "liquid_thin_water" )
+			?? host.Surfaces.Get( "liquid" )
 			?? Surface.FindByName( "water" );
 
 		for ( var i = 0; i < water.Volumes.Count; i++ )

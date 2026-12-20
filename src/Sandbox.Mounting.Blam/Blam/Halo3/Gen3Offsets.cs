@@ -12,6 +12,10 @@ public sealed record Gen3Offsets
 	public LoopingSoundOffsets LoopingSound { get; init; } = new();
 	public SoundPlacementsOffsets SoundPlacements { get; init; } = new();
 
+	public RenderGeometryOffsets RenderGeometry { get; init; } = new();
+	public RenderModelOffsets RenderModel { get; init; } = new();
+	public BitmapOffsets Bitmap { get; init; } = new();
+
 	// Readers whose fields ODST moved (docs/odst/README.md).
 	public ScenarioOffsets Scenario { get; init; } = new();
 	public StructureBspOffsets StructureBsp { get; init; } = new();

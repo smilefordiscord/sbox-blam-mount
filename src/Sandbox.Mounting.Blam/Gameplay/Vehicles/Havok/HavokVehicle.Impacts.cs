@@ -55,8 +55,8 @@ public sealed partial class HavokVehicle
 			var body = collision.Other.Body;
 			// Units are keyframed in Halo: they take the hull's whole approach and pair as fixed.
 			var dynamic = body.IsValid() && body.BodyType == PhysicsBodyType.Dynamic && body.MotionEnabled && Halo2Unit.For( other ) is null;
-			var kind = dynamic ? VehicleImpactKind.Dynamic : IsHalo2 ? VehicleImpactKind.Default : VehicleImpactKind.Vehicle;
-			contact = new Contact { Tracker = new VehicleImpactTracker( VehicleImpactTracker.RangeOf( IsHalo2, kind ) ), Other = other, Body = body, Dynamic = dynamic };
+			var kind = dynamic ? VehicleImpactKind.Dynamic : !IsGen3 ? VehicleImpactKind.Default : VehicleImpactKind.Vehicle;
+			contact = new Contact { Tracker = new VehicleImpactTracker( VehicleImpactTracker.RangeOf( !IsGen3, kind ) ), Other = other, Body = body, Dynamic = dynamic };
 			_contacts[other] = contact;
 		}
 		contact.Ended = false;
@@ -145,7 +145,7 @@ public sealed partial class HavokVehicle
 	void StrikeUnit( HavokVehicleDefinition def, Halo2Unit unit, Contact contact )
 	{
 		// Halo 2 gates unit damage on its vehicle flag; Halo 3's flag of that name is set only on turrets, its hulls ram through their cddf.
-		if ( (IsHalo2 && !def.CausesCollisionDamage) || Dead ) return;
+		if ( (!IsGen3 && !def.CausesCollisionDamage) || Dead ) return;
 		var impact = VehicleCollisionDamage.Impact( contact.Impulse, Point.Zero, (Point)(SimVelocity / WorldUnits.WorldScale), HitterDamage( def ), allies: false );
 		var amount = VehicleCollisionDamage.ImpactAmount( impact, def.PlayerCollisionDamage );
 		DamageUnit( unit, amount, contact.Point, Driver?.GameObject ?? GameObject );
@@ -172,7 +172,7 @@ public sealed partial class HavokVehicle
 	// Halo 3's absolute damage: a fast vehicle's own change of speed against the world; its riders, bipeds in multiplayer, take none. Halo 2's isn't traced.
 	void StruckWorld( HavokVehicleDefinition def, Contact contact, float speed )
 	{
-		if ( IsHalo2 || DamageState is not { } state || state.Dead ) return;
+		if ( !IsGen3 || DamageState is not { } state || state.Dead ) return;
 		var amount = VehicleCollisionDamage.AbsoluteAmount( speed, contact.Impulse, HitterDamage( def ) );
 		var maximum = state.Definition.MaximumVitality;
 		var points = VehicleCollisionDamage.AbsolutePoints( amount, state.BodyHealth * maximum, maximum );
@@ -215,20 +215,20 @@ public sealed partial class HavokVehicle
 	// Sound and effect for a kind and material, each from the nearest material up the hierarchy that has one.
 	(MaterialEffectPart Sound, MaterialEffectPart Effect) MaterialEffect( string foot, int kind, string material )
 	{
-		if ( IsHalo2 )
+		if ( !IsGen3 )
 		{
 			var game = Halo2.Data.HaloDataStore.Game;
 			var index = Math.Max( 0, Halo2.Combat.HaloSurfaces.MaterialIndex( material ) );
 			var (effect, sound) = game?.MaterialEffect( foot, kind, index ) ?? default;
 			return (sound, effect);
 		}
-		return Sandbox.Mounting.Blam.MccMount.Find<Sandbox.Mounting.Blam.Halo3.Halo3Mount>( "halo3" )?.Combat?.Impact( foot, string.IsNullOrEmpty( material ) ? null : material, kind ) ?? default;
+		return Sandbox.Mounting.Blam.Halo3.Gen3Mount.Find( GameIdent )?.Combat?.Impact( foot, string.IsNullOrEmpty( material ) ? null : material, kind ) ?? default;
 	}
 
 	void PlayVehicleEffect( string tag, Vector3 point, Vector3 normal, Vector3 velocity )
 	{
-		if ( IsHalo2 ) Halo2.Combat.HaloEffects.Play( tag, point, normal, velocity );
-		else Halo3Weapon.Play( tag, point, normal, velocity );
+		if ( !IsGen3 ) Halo2.Combat.HaloEffects.Play( tag, point, normal, velocity );
+		else Halo3Weapon.Play( GameIdent, tag, point, normal, velocity );
 	}
 
 	// Every machine, each frame: the scrape (grinding) or roll loop: its sound from kind 14, as Halo resolves grinding's sounds as rolling's.
@@ -243,7 +243,7 @@ public sealed partial class HavokVehicle
 			_impactLoop = null;
 			_impactLoopKey = key;
 			if ( kind != VehicleImpactLoop.None && MaterialEffect( def.MaterialEffectsPath, 14, ImpactLoopMaterial ).Sound?.Tag is { } tag && tag.EndsWith( ".lsnd", StringComparison.OrdinalIgnoreCase ) )
-				_impactLoop = IsHalo2 ? Halo2.Combat.HaloSounds.CreateLoop( tag, this ) : Halo3SoundPlayer.CreateLoop( tag, this );
+				_impactLoop = !IsGen3 ? Halo2.Combat.HaloSounds.CreateLoop( tag, this ) : Halo3SoundPlayer.CreateLoop( GameIdent, tag, this );
 		}
 		if ( _impactLoop is null ) return;
 		_impactLoop.Active = true;

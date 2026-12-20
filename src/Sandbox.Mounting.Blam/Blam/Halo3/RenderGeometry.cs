@@ -9,13 +9,62 @@ namespace Blam.Halo3;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 
+// Per-game tag and resource offsets for RenderGeometry; defaults are Halo 3.
+public sealed record RenderGeometryOffsets
+{
+	public int RenderModelOffset { get; init; } = 0x64;
+	public int StructureBspOffset { get; init; } = 0x2F0;
+	public int StructureBspDecoratorOffset { get; init; } = 0x1D8;
+	public int LightmapBspOffset { get; init; } = 0x130;
+	public int ParticleModelOffset { get; init; }
+
+	public int MeshSize { get; init; } = 0x4C;
+	public int PartSize { get; init; } = 0x10;
+	public int SubpartSize { get; init; } = 8;
+	public int CompressionSize { get; init; } = 0x2C;
+
+	public bool WidePartIndices { get; init; }
+	public int PartType { get; init; } = 0x0C;
+	public int PartSpecializedRender { get; init; } = -1;
+	public int PartFlags { get; init; } = 0x0D;
+	public bool WidePartFlags { get; init; }
+	public int PartWaterFlagMask { get; init; } = 8;
+
+	public bool WideMeshFlags { get; init; }
+	public int MeshRigidNode { get; init; } = 0x2D;
+	public int MeshVertexType { get; init; } = 0x2E;
+	public int MeshPrtType { get; init; } = 0x2F;
+	public int MeshIndexBufferType { get; init; } = 0x30;
+
+	public int PerInstanceLightmapTexCoords { get; init; } = 0x70;
+	public int PerInstanceLightmapTexCoordSize { get; init; } = 0x10;
+	public int PerInstanceLightmapTexCoordBuffer { get; init; } = 0x0C;
+	public int ResourceHandle { get; init; } = 0x7C;
+
+	public int IndexBufferFormat { get; init; } = -1;
+	public int IndexBufferSize { get; init; } = 0x04;
+	public int IndexBufferData { get; init; } = 0x10;
+
+	public bool ReachVertexFormats { get; init; }
+}
+
 // A part of a mesh: a range of its index buffer drawn with one material.
 public readonly record struct GeometryPart( int Material, int IndexStart, int IndexCount, int Type, int Flags )
 {
+	readonly bool _hasExplicitWater;
+	readonly bool _water;
+
+	internal GeometryPart( int material, int indexStart, int indexCount, int type, int flags, bool isWater )
+		: this( material, indexStart, indexCount, type, flags )
+	{
+		_hasExplicitWater = true;
+		_water = isWater;
+	}
+
 	// Types: 0 not drawn, 1 opaque shadow-only, 2 opaque shadow-casting, 3 opaque non-shadowing, 4 transparent, 5 lightmap-only.
 	public bool IsDrawn => Type is 2 or 3 or 4;
 	public bool IsTransparent => Type == 4;
-	public bool IsWater => (Flags & 8) != 0;
+	public bool IsWater => _hasExplicitWater ? _water : (Flags & 8) != 0;
 }
 
 // A visibility subset of a part: decorator models draw one per decorator type.
@@ -73,10 +122,27 @@ public sealed class VertexBuffer( int count, int format, int stride, ReadOnlyMem
 	public ReadOnlyMemory<byte> Data { get; } = data;
 }
 
-public sealed class IndexBuffer( int type, ushort[] indices )
+public sealed class IndexBuffer
 {
-	public int Type { get; } = type;
-	public ushort[] Indices { get; } = indices;
+	public int Type { get; }
+	public ushort[] Indices { get; }
+	public int[] Indices32 { get; }
+	public bool Is32Bit => Indices32 is not null;
+	public int Count => Indices32?.Length ?? Indices.Length;
+	public int this[int index] => Indices32 is not null ? Indices32[index] : Indices[index];
+
+	public IndexBuffer( int type, ushort[] indices )
+	{
+		Type = type;
+		Indices = indices;
+	}
+
+	public IndexBuffer( int type, int[] indices )
+	{
+		Type = type;
+		Indices = Array.Empty<ushort>();
+		Indices32 = indices;
+	}
 }
 
 // A main vertex buffer decoded to model/world-format floats; arrays the format lacks are null.
@@ -96,6 +162,9 @@ public sealed class GeometryVertices
 
 // Static lighting of one vertex lit per vertex: the dominant light intensity and the L1 SH coefficients (RGB each).
 public readonly record struct VertexLighting( Vector3 Intensity, Vector3 C0, Vector3 C1, Vector3 C2, Vector3 C3 );
+
+// Reach per-vertex dual-vMF lighting (format 6, 6 bytes per vertex): index into direction_lut_1002, lobe bandwidth (0..1), and unscaled linear lobe and ambient colours.
+public readonly record struct ReachVertexLighting( byte DirectionIndex, float Bandwidth, Vector3 Lobe, Vector3 Ambient );
 
 // The render geometry struct (0x84) of a mode / sbsp / Lbsp / pmdf tag and its render_geometry_api_resource_definition (geometry.md §1).
 public sealed class RenderGeometry
@@ -119,23 +188,46 @@ public sealed class RenderGeometry
 	public bool IsLoaded => VertexBuffers is not null;
 
 	// Whether a render model's (mode) geometry resource is live, without reading the geometry.
-	public static bool IsRenderModelLive( TagEntry mode ) => mode.Cache.Resources.Get( mode.Data.U32( RenderModelOffset + 0x7C ) ) is not null;
+	public static bool IsRenderModelLive( TagEntry mode )
+	{
+		var o = mode.Cache.Game.Offsets.RenderGeometry;
+		return mode.Cache.Resources.Get( mode.Data.U32( o.RenderModelOffset + o.ResourceHandle ) ) is not null;
+	}
 
 	public RenderGeometry( TagView owner, int offset )
 	{
 		Cache = owner.Cache;
+		var o = Cache.Game.Offsets.RenderGeometry;
 		var g = owner.At( offset );
 
 		var meshes = new List<GeometryMesh>();
-		foreach ( var m in g.Block( 0x04, 0x4C ) )
+		foreach ( var m in g.Block( 0x04, o.MeshSize ) )
 		{
 			var parts = new List<GeometryPart>();
-			foreach ( var p in m.Block( 0x00, 0x10 ) )
-				parts.Add( new GeometryPart( p.I16( 0 ), p.U16( 4 ), p.U16( 6 ), p.I8( 0xC ), p.U8( 0xD ) ) );
+			foreach ( var p in m.Block( 0x00, o.PartSize ) )
+			{
+				var material = p.I16( 0 );
+				var indexStart = o.WidePartIndices ? (int)p.U32( 4 ) : p.U16( 4 );
+				var indexCount = o.WidePartIndices ? (int)p.U32( 8 ) : p.U16( 6 );
+				var type = p.I8( o.PartType );
+				var flags = o.WidePartFlags ? p.U16( o.PartFlags ) : p.U8( o.PartFlags );
+				if ( o.PartSpecializedRender >= 0 || o.PartWaterFlagMask != 8 )
+				{
+					var specialized = o.PartSpecializedRender >= 0 ? p.U8( o.PartSpecializedRender ) : 0;
+					var isWater = (flags & o.PartWaterFlagMask) != 0 || specialized == 6;
+					parts.Add( new GeometryPart( material, indexStart, indexCount, type, flags, isWater ) );
+				}
+				else
+					parts.Add( new GeometryPart( material, indexStart, indexCount, type, flags ) );
+			}
 
 			var subparts = new List<GeometrySubpart>();
-			foreach ( var p in m.Block( 0x0C, 8 ) )
-				subparts.Add( new GeometrySubpart( p.U16( 0 ), p.U16( 2 ), p.I16( 4 ) ) );
+			foreach ( var p in m.Block( 0x0C, o.SubpartSize ) )
+			{
+				subparts.Add( o.WidePartIndices
+					? new GeometrySubpart( (int)p.U32( 0 ), (int)p.U32( 4 ), p.I16( 8 ) )
+					: new GeometrySubpart( p.U16( 0 ), p.U16( 2 ), p.I16( 4 ) ) );
+			}
 
 			var slots = new short[8];
 			for ( var i = 0; i < 8; i++ )
@@ -148,17 +240,17 @@ public sealed class RenderGeometry
 				Subparts = subparts.ToArray(),
 				VertexBuffers = slots,
 				IndexBuffer = m.I16( 0x28 ),
-				Flags = m.U8( 0x2C ),
-				RigidNode = m.I8( 0x2D ),
-				VertexType = (GeometryVertexType)m.U8( 0x2E ),
-				PrtType = m.U8( 0x2F ),
-				IndexBufferType = m.U8( 0x30 ),
+				Flags = o.WideMeshFlags ? m.U16( 0x2C ) : m.U8( 0x2C ),
+				RigidNode = m.I8( o.MeshRigidNode ),
+				VertexType = (GeometryVertexType)m.U8( o.MeshVertexType ),
+				PrtType = m.U8( o.MeshPrtType ),
+				IndexBufferType = m.U8( o.MeshIndexBufferType ),
 			} );
 		}
 		Meshes = meshes;
 
 		var compression = new List<GeometryCompression>();
-		foreach ( var c in g.Block( 0x10, 0x2C ) )
+		foreach ( var c in g.Block( 0x10, o.CompressionSize ) )
 		{
 			compression.Add( new GeometryCompression(
 				new Vector3( c.F32( 0x04 ), c.F32( 0x0C ), c.F32( 0x14 ) ),
@@ -177,11 +269,11 @@ public sealed class RenderGeometry
 		NodeMaps = nodeMaps;
 
 		var lightmapTexCoords = new List<int>();
-		foreach ( var t in g.Block( 0x70, 0x10 ) )
-			lightmapTexCoords.Add( t.I16( 0xC ) );
+		foreach ( var t in g.Block( o.PerInstanceLightmapTexCoords, o.PerInstanceLightmapTexCoordSize ) )
+			lightmapTexCoords.Add( t.I16( o.PerInstanceLightmapTexCoordBuffer ) );
 		PerInstanceLightmapTexCoords = lightmapTexCoords;
 
-		ResourceHandle = g.U32( 0x7C );
+		ResourceHandle = g.U32( o.ResourceHandle );
 	}
 
 	// Reads the vertex and index buffers from the resource; false if it's dead or stripped.
@@ -213,6 +305,7 @@ public sealed class RenderGeometry
 			vertexBuffers.Add( new VertexBuffer( count, format, stride, size == 0 ? ReadOnlyMemory<byte>.Empty : Slice( data, d + 0x14, size ) ) );
 		}
 
+		var o = Cache.Game.Offsets.RenderGeometry;
 		var indexBuffers = new List<IndexBuffer>();
 		foreach ( var element in data.Block( root + 0x24, 12 ) )
 		{
@@ -221,15 +314,32 @@ public sealed class RenderGeometry
 
 			var d = definition.Offset;
 			var type = data.I32( d );
-			var size = data.I32( d + 4 );
-			var indices = new ushort[size / 2];
-			if ( size > 0 )
+			var format = o.IndexBufferFormat >= 0 ? data.I32( d + o.IndexBufferFormat ) : 0;
+			var size = data.I32( d + o.IndexBufferSize );
+			if ( format == 1 )
 			{
-				var bytes = Slice( data, d + 0x10, size ).Span;
-				for ( var i = 0; i < indices.Length; i++ )
-					indices[i] = BinaryPrimitives.ReadUInt16LittleEndian( bytes[(2 * i)..] );
+				var indices = new int[size / 4];
+				if ( size > 0 )
+				{
+					var bytes = Slice( data, d + o.IndexBufferData, size ).Span;
+					for ( var i = 0; i < indices.Length; i++ )
+						indices[i] = BinaryPrimitives.ReadInt32LittleEndian( bytes[(4 * i)..] );
+				}
+				indexBuffers.Add( new IndexBuffer( type, indices ) );
 			}
-			indexBuffers.Add( new IndexBuffer( type, indices ) );
+			else if ( format == 0 )
+			{
+				var indices = new ushort[size / 2];
+				if ( size > 0 )
+				{
+					var bytes = Slice( data, d + o.IndexBufferData, size ).Span;
+					for ( var i = 0; i < indices.Length; i++ )
+						indices[i] = BinaryPrimitives.ReadUInt16LittleEndian( bytes[(2 * i)..] );
+				}
+				indexBuffers.Add( new IndexBuffer( type, indices ) );
+			}
+			else
+				throw new NotSupportedException( $"Index buffer {indexBuffers.Count} format {format}" );
 		}
 
 		VertexBuffers = vertexBuffers;
@@ -252,10 +362,13 @@ public sealed class RenderGeometry
 
 	// A mesh's main vertices; compression is the model's (element 0) or the instanced geometry definition's, null for world (float) vertices.
 	public GeometryVertices Vertices( GeometryMesh mesh, GeometryCompression? compression ) =>
-		Buffer( mesh.MainBuffer ) is { } buffer ? DecodeVertices( buffer, compression ?? GeometryCompression.Identity ) : null;
+		Buffer( mesh.MainBuffer ) is { } buffer ? DecodeVertices( buffer, compression ?? GeometryCompression.Identity, Cache.Game.Offsets.RenderGeometry.ReachVertexFormats ) : null;
 
-	public static GeometryVertices DecodeVertices( VertexBuffer buffer, GeometryCompression compression )
+	public static GeometryVertices DecodeVertices( VertexBuffer buffer, GeometryCompression compression, bool reach = false )
 	{
+		if ( reach )
+			return DecodeReachVertices( buffer, compression );
+
 		var n = buffer.Count;
 		var s = buffer.Data.Span;
 		var stride = buffer.Stride;
@@ -355,6 +468,112 @@ public sealed class RenderGeometry
 		};
 	}
 
+	static GeometryVertices DecodeReachVertices( VertexBuffer buffer, GeometryCompression compression )
+	{
+		var n = buffer.Count;
+		var s = buffer.Data.Span;
+		var stride = buffer.Stride;
+		var positions = new Vector3[n];
+		var texCoords = new Vector2[n];
+		var normals = new Vector3[n];
+		Vector3[] tangents = null, binormals = null;
+		byte[] nodeIndices = null, nodeWeights = null;
+
+		switch ( buffer.Format )
+		{
+			// Reach world (36): f32 x4 position (w = binormal sign 0/1), f16 x2 uv, i16n x4 normal, i16n x4 tangent.
+			case 1:
+				Expect( buffer, 36 );
+				tangents = new Vector3[n];
+				binormals = new Vector3[n];
+				for ( var i = 0; i < n; i++ )
+				{
+					var v = s[(i * stride)..];
+					positions[i] = new Vector3( F32( v, 0 ), F32( v, 4 ), F32( v, 8 ) );
+					texCoords[i] = new Vector2( (float)BinaryPrimitives.ReadHalfLittleEndian( v[16..] ), (float)BinaryPrimitives.ReadHalfLittleEndian( v[18..] ) );
+					normals[i] = Short3N( v, 20 );
+					tangents[i] = Short3N( v, 28 );
+					binormals[i] = RebuildBinormal( normals[i], tangents[i], F32( v, 12 ) );
+				}
+				break;
+
+			// Reach rigid (36) and skinned (44): f32 x4 compressed position (w = binormal sign 0/1), u16n x2 uv, i16n x4 normal, i16n x4 tangent (+ nodes, weights).
+			case 2:
+			case 3:
+				Expect( buffer, buffer.Format == 2 ? 36 : 44 );
+				tangents = new Vector3[n];
+				binormals = new Vector3[n];
+				if ( buffer.Format == 3 )
+				{
+					nodeIndices = new byte[n * 4];
+					nodeWeights = new byte[n * 4];
+				}
+				for ( var i = 0; i < n; i++ )
+				{
+					var v = s[(i * stride)..];
+					positions[i] = compression.Position( new Vector3( F32( v, 0 ), F32( v, 4 ), F32( v, 8 ) ) );
+					texCoords[i] = compression.TexCoord( Unorm2( v, 16 ) );
+					normals[i] = Short3N( v, 20 );
+					tangents[i] = Short3N( v, 28 );
+					binormals[i] = RebuildBinormal( normals[i], tangents[i], F32( v, 12 ) );
+					if ( nodeIndices is not null )
+					{
+						v.Slice( 36, 4 ).CopyTo( nodeIndices.AsSpan( i * 4 ) );
+						v.Slice( 40, 4 ).CopyTo( nodeWeights.AsSpan( i * 4 ) );
+					}
+				}
+				break;
+
+			// Reach decorator model (32, swapped with 25): f32 x3 compressed position, f32 x2 compressed uv, f32 x3 normal.
+			case 24:
+				Expect( buffer, 32 );
+				for ( var i = 0; i < n; i++ )
+				{
+					var v = s[(i * stride)..];
+					positions[i] = compression.Position( new Vector3( F32( v, 0 ), F32( v, 4 ), F32( v, 8 ) ) );
+					texCoords[i] = compression.TexCoord( new Vector2( F32( v, 12 ), F32( v, 16 ) ) );
+					normals[i] = new Vector3( F32( v, 20 ), F32( v, 24 ), F32( v, 28 ) );
+				}
+				break;
+
+			// Reach particle model (20, swapped with 24): u16n x4 compressed position, u16n x2 compressed uv, i16n x4 normal.
+			case 25:
+				Expect( buffer, 20 );
+				for ( var i = 0; i < n; i++ )
+				{
+					var v = s[(i * stride)..];
+					positions[i] = compression.Position( Unorm3( v, 0 ) );
+					texCoords[i] = compression.TexCoord( Unorm2( v, 8 ) );
+					normals[i] = Short3N( v, 12 );
+				}
+				break;
+
+			default:
+				throw new NotSupportedException( $"Vertex format {buffer.Format} (stride {stride}) isn't a main vertex format" );
+		}
+
+		return new GeometryVertices
+		{
+			Count = n,
+			Positions = positions,
+			TexCoords = texCoords,
+			Normals = normals,
+			Tangents = tangents,
+			Binormals = binormals,
+			NodeIndices = nodeIndices,
+			NodeWeights = nodeWeights,
+		};
+	}
+
+	static Vector3 RebuildBinormal( Vector3 normal, Vector3 tangent, float w )
+	{
+		var binormal = Vector3.Cross( normal, tangent );
+		var lenSq = binormal.LengthSquared();
+		if ( lenSq > 1e-12f )
+			binormal /= MathF.Sqrt( lenSq );
+		return binormal * (w * 2f - 1f);
+	}
+
 	// A lightmap texcoord buffer (format 4: u16n x2, 0..1 of the BSP's lightmap atlas).
 	public static Vector2[] DecodeLightmapTexCoords( VertexBuffer buffer )
 	{
@@ -380,6 +599,28 @@ public sealed class RenderGeometry
 		return result;
 	}
 
+	// Reach per-vertex lighting buffer (format 6, stride 4): 6 packed bytes per vertex (direction LUT index, 2-bit bandwidth, RGB555 ambient, RGB8 lobe).
+	public static ReachVertexLighting[] DecodeReachVertexLighting( VertexBuffer buffer, int vertexCount = -1 )
+	{
+		Expect( buffer, 6, 4 );
+		var s = buffer.Data.Span;
+		var maxCount = s.Length / 6;
+		var count = vertexCount >= 0 ? Math.Min( vertexCount, maxCount ) : maxCount;
+		var result = new ReachVertexLighting[count];
+		for ( var i = 0; i < count; i++ )
+		{
+			var v = s[(i * 6)..];
+			var x = v[0];
+			var zw = BinaryPrimitives.ReadUInt16LittleEndian( v[1..] );
+			var dirIndex = (byte)(x & 0x7F);
+			var bw = (((zw & 1) << 1) | (x >> 7)) / 3f;
+			var lobe = new Vector3( v[3] / 255f, v[4] / 255f, v[5] / 255f );
+			var ambient = new Vector3( ((zw >> 1) & 31) / 31f, ((zw >> 6) & 31) / 31f, ((zw >> 11) & 31) / 31f );
+			result[i] = new ReachVertexLighting( dirIndex, bw * bw, lobe * lobe, ambient * ambient );
+		}
+		return result;
+	}
+
 	static Vector3 SharedExponent( ReadOnlySpan<byte> v, int offset )
 	{
 		var scale = MathF.Pow( 2, 31.75f * (v[offset + 3] / 255f * 2 - 1) );
@@ -393,7 +634,7 @@ public sealed class RenderGeometry
 		if ( Buffer( mesh.VertexBuffers.Length > GeometryMesh.SlotWaterParameters ? mesh.VertexBuffers[GeometryMesh.SlotWaterParameters] : -1 ) is not { Format: 27 } buffer || mesh.IndexBufferType != 3 )
 			return null;
 
-		var indices = Indices( mesh );
+		var indices = Indices32( mesh );
 		var floats = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>( buffer.Data.Span );
 		var result = new System.Numerics.Vector4[vertexCount];
 		var any = false;
@@ -415,7 +656,12 @@ public sealed class RenderGeometry
 	public ushort[] Indices( GeometryMesh mesh )
 	{
 		if ( IsLoaded && mesh.IndexBuffer >= 0 && mesh.IndexBuffer < IndexBuffers.Count )
-			return IndexBuffers[mesh.IndexBuffer].Indices;
+		{
+			var ib = IndexBuffers[mesh.IndexBuffer];
+			if ( ib.Is32Bit )
+				throw new InvalidOperationException( $"Mesh {mesh.Index} uses 32-bit indices; call Indices32 instead" );
+			return ib.Indices;
+		}
 
 		if ( Buffer( mesh.MainBuffer ) is not { } buffer )
 			return Array.Empty<ushort>();
@@ -423,6 +669,29 @@ public sealed class RenderGeometry
 		var implied = new ushort[buffer.Count];
 		for ( var i = 0; i < implied.Length; i++ )
 			implied[i] = (ushort)i;
+		return implied;
+	}
+
+	// The mesh's index buffer as 32-bit indices (supporting 16-bit, 32-bit and unindexed meshes).
+	public int[] Indices32( GeometryMesh mesh )
+	{
+		if ( IsLoaded && mesh.IndexBuffer >= 0 && mesh.IndexBuffer < IndexBuffers.Count )
+		{
+			var ib = IndexBuffers[mesh.IndexBuffer];
+			if ( ib.Is32Bit )
+				return ib.Indices32;
+			var widened = new int[ib.Indices.Length];
+			for ( var i = 0; i < widened.Length; i++ )
+				widened[i] = ib.Indices[i];
+			return widened;
+		}
+
+		if ( Buffer( mesh.MainBuffer ) is not { } buffer )
+			return Array.Empty<int>();
+
+		var implied = new int[buffer.Count];
+		for ( var i = 0; i < implied.Length; i++ )
+			implied[i] = i;
 		return implied;
 	}
 
@@ -452,7 +721,42 @@ public sealed class RenderGeometry
 		}
 	}
 
-	public IEnumerable<(int A, int B, int C)> Triangles( GeometryMesh mesh, GeometryPart part ) => Triangles( Indices( mesh ), part, mesh.IndexBufferType );
+	public static IEnumerable<(int A, int B, int C)> Triangles( int[] indices, GeometryPart part, int indexBufferType ) =>
+		Triangles( indices, part.IndexStart, part.IndexCount, indexBufferType );
+
+	public static IEnumerable<(int A, int B, int C)> Triangles( int[] indices, int start, int count, int indexBufferType )
+	{
+		var end = Math.Min( indices.Length, start + count );
+		if ( indexBufferType == 3 )
+		{
+			for ( var i = start; i + 2 < end; i += 3 )
+				yield return (indices[i], indices[i + 1], indices[i + 2]);
+			yield break;
+		}
+
+		if ( indexBufferType != 5 )
+			throw new NotSupportedException( $"Index buffer type {indexBufferType}" );
+
+		for ( var i = start; i + 2 < end; i++ )
+		{
+			int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+			if ( a == b || b == c || a == c )
+				continue;
+			yield return ((i - start) & 1) == 0 ? (a, b, c) : (a, c, b);
+		}
+	}
+
+	public IEnumerable<(int A, int B, int C)> Triangles( GeometryMesh mesh, GeometryPart part )
+	{
+		if ( IsLoaded && mesh.IndexBuffer >= 0 && mesh.IndexBuffer < IndexBuffers.Count )
+		{
+			var ib = IndexBuffers[mesh.IndexBuffer];
+			return ib.Is32Bit
+				? Triangles( ib.Indices32, part, mesh.IndexBufferType )
+				: Triangles( ib.Indices, part, mesh.IndexBufferType );
+		}
+		return Triangles( Indices32( mesh ), part, mesh.IndexBufferType );
+	}
 
 	static void Expect( VertexBuffer buffer, int stride )
 	{

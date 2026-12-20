@@ -46,8 +46,6 @@ public sealed record StructureBspOffsets
 	public int RuntimeDecals { get; init; } = 0x174;
 	public int Instances { get; init; } = 0x1C0;
 	public int DecoratorSets { get; init; } = 0x1CC;
-	public int DecoratorGeometry { get; init; } = RenderGeometry.StructureBspDecoratorOffset;
-	public int Geometry { get; init; } = RenderGeometry.StructureBspOffset;
 
 	// The structure_bsp_tag_resources handle: collision BSP and instanced geometry definitions.
 	public int TagResources { get; init; } = 0x38C;
@@ -135,7 +133,7 @@ public sealed class StructureBspTag
 		return null;
 	}
 
-	public RenderGeometry Geometry => new( Tag.Data, Tag.Cache.Game.Offsets.StructureBsp.Geometry );
+	public RenderGeometry Geometry => new( Tag.Data, Tag.Cache.Game.Offsets.RenderGeometry.StructureBspOffset );
 
 	// The structure_bsp_tag_resources resource handle: collision BSP and instanced geometry definitions.
 	public uint TagResourcesHandle => Tag.Data.U32( Tag.Cache.Game.Offsets.StructureBsp.TagResources );
@@ -168,20 +166,16 @@ public sealed class StructureBspTag
 		if ( data is null || !data.HasPrimary )
 			return null;
 
-		// Root: collision BSPs (0x60), large collision BSPs, instanced geometry definitions, havok data.
+		// Root: collision BSPs, large collision BSPs, instanced geometry definitions, havok data.
 		var root = data.Root;
-		CollisionBsp collision = null;
-		foreach ( var c in data.Block( root, CollisionBsp.Size ) )
-		{
-			collision = CollisionBsp.FromResource( data, c );
-			break;
-		}
+		var format = CollisionBspFormat.Of( tag.Cache );
+		var collision = CollisionBsp.Structure( data, format );
 
 		var definitions = new List<InstancedGeometryDefinition>();
 		foreach ( var o in data.Block( root + 0x18, at.InstancedDefinitionSize ) )
 		{
 			definitions.Add( new InstancedGeometryDefinition( definitions.Count, data.I16( o + at.InstancedDefinitionMesh ), data.I16( o + at.InstancedDefinitionCompression ),
-				new Vector3( data.F32( o + 4 ), data.F32( o + 8 ), data.F32( o + 0xC ) ), data.F32( o + 0x10 ), CollisionBsp.FromResource( data, o + 0x14 ) ) );
+				new Vector3( data.F32( o + 4 ), data.F32( o + 8 ), data.F32( o + 0xC ) ), data.F32( o + 0x10 ), CollisionBsp.FromResource( data, o + 0x14, format, false ) ) );
 		}
 
 		return new StructureBspResources( collision, definitions );

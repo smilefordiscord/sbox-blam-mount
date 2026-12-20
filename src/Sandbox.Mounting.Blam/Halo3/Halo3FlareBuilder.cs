@@ -12,7 +12,7 @@ static class Halo3FlareBuilder
 	const float SunDistance = 300;
 
 	// The scenario's static flares in the scene under a "lens flares" object; models keeps the models built in code. Light volumes are drawn by the effect runtime (LevelEffects, Halo3ParticleWorld.LightVolumes).
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models )
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models )
 	{
 		StaticAttachments found;
 		try
@@ -28,7 +28,7 @@ static class Halo3FlareBuilder
 
 		try
 		{
-			if ( found.Flares.Count > 0 && Build( $"halo3/{cache.Name}/lens_flares.vmdl", found.Flares ) is { } model )
+			if ( found.Flares.Count > 0 && Build( mount, mount.BuiltName( $"{cache.Name}/lens_flares.vmdl" ), found.Flares ) is { } model )
 			{
 				models.Add( model );
 				var renderer = new GameObject( true, "lens flares" ).AddComponent<ModelRenderer>();
@@ -42,7 +42,7 @@ static class Halo3FlareBuilder
 		}
 	}
 
-	public static Model Build( string name, IReadOnlyList<StaticFlare> flares )
+	public static Model Build( Gen3Mount mount, string name, IReadOnlyList<StaticFlare> flares )
 	{
 		var scale = Halo3Mount.WorldScale;
 		var meshes = new LensFlareMeshes();
@@ -99,7 +99,7 @@ static class Halo3FlareBuilder
 
 			// Halo 3 has no flare grab, so its flares add in gamma space over Borealis's frame copy.
 			FrameCopyReaders.Register( material );
-			material.Set( "g_tFlare", Texture.Load( Halo3Mount.TexturePath( bitmapPath, index ) ) is { IsError: false } map ? map : Texture.White );
+			material.Set( "g_tFlare", Texture.Load( mount.TexturePath( bitmapPath, index ) ) is { IsError: false } map ? map : Texture.White );
 			return material;
 		} );
 	}

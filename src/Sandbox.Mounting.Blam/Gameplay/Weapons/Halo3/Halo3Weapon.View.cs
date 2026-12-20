@@ -38,8 +38,9 @@ public sealed partial class Halo3Weapon
 	const float NeedlerRampTicks = 5f;
 
 	// Per-hand first-person animation, posing, cue and attachment state.
-	sealed class HandView( string weapon, bool dual, bool left )
+	sealed class HandView( FirstPersonViews views, string weapon, bool dual, bool left )
 	{
+		public readonly FirstPersonViews Views = views;
 		public readonly string Weapon = weapon;
 		public readonly bool Left = left;
 		public bool Dual = dual;
@@ -73,7 +74,7 @@ public sealed partial class Halo3Weapon
 		public readonly List<SoundHandle> Sounds = new();
 		public readonly CarriedEffects Effects = new( '_' );
 
-		public FirstPersonViews.ActionClip Clip( string label ) => FirstPersonViews.Action( Weapon, label, Dual );
+		public FirstPersonViews.ActionClip Clip( string label ) => Views?.Action( Weapon, label, Dual );
 
 		public Transform AnimationRoot()
 		{
@@ -232,18 +233,18 @@ public sealed partial class Halo3Weapon
 	HandView CreateHand( string weapon, bool dual, bool left )
 	{
 		if ( Data?.Weapon( weapon ) is not { } tag ) return null;
-		var part = new HandView( weapon, dual, left );
+		var part = new HandView( Views, weapon, dual, left );
 		Model arms = null, gun = null;
 		if ( part.Clip( "idle" ) is not null )
 		{
-			var armsPath = FirstPersonViews.ModelPath( weapon, true );
-			var gunPath = FirstPersonViews.ModelPath( weapon, false );
+			var armsPath = Views.ModelPath( weapon, true );
+			var gunPath = Views.ModelPath( weapon, false );
 			using var prewarm = ModelPrewarm.Start( [armsPath, gunPath] );
 			arms = Model.Load( armsPath );
 			gun = Model.Load( gunPath );
 		}
 		var animated = arms is { IsError: false, AnimationCount: > 0 } && gun is { IsError: false, AnimationCount: > 0 };
-		if ( !animated ) gun = MountResources<Halo3Game>.LoadModel( tag.Model );
+		if ( !animated ) gun = MountResources.LoadModel( GameIdent, tag.Model );
 		if ( gun is null || gun.IsError ) return null;
 
 		part.Root = Scene.CreateObject( false );
@@ -254,7 +255,7 @@ public sealed partial class Halo3Weapon
 		part.Gun = AddPart( part.Root, gun, "weapon" );
 		part.Gun.CreateAttachments = true;
 		part.Display = new WeaponDisplay( part.Gun );
-		part.ViewData = FirstPersonViews.DataFor( weapon );
+		part.ViewData = Views?.DataFor( weapon );
 		if ( animated && part.ViewData is not null )
 			part.Pose = Halo3FirstPersonPose.Create( part.Arms, part.Gun, part.ViewData, dual, left );
 		part.Root.Enabled = true;
@@ -609,7 +610,7 @@ public sealed partial class Halo3Weapon
 		{
 			var cue = variant.Sounds[part.NextSound++];
 			if ( !cue.ForHand( part.Left ) ) continue;
-			var handle = Halo3SoundPlayer.Play( cue.Path, EyePosition, firstPerson: true, source: source, scale: 1f, dualPan: dualPan );
+			var handle = Halo3SoundPlayer.Play( GameIdent, cue.Path, EyePosition, firstPerson: true, source: source, scale: 1f, dualPan: dualPan );
 			if ( handle is not null && handle.IsValid )
 			{
 				part.Sounds.RemoveAll( s => !s.IsValid || s.IsStopped || s.Finished );
@@ -621,7 +622,7 @@ public sealed partial class Halo3Weapon
 		{
 			var cue = variant.Effects[part.NextEffect++];
 			if ( !cue.ForHand( part.Left ) ) continue;
-			var effect = Play( cue.Path + ".effe", EyePosition, EyeAngles.Forward, firstPerson: part.Visible, dualPan: dualPan );
+			var effect = Play( GameIdent, cue.Path + ".effe", EyePosition, EyeAngles.Forward, firstPerson: part.Visible, dualPan: dualPan );
 			if ( effect.IsValid() && part.Gun.IsValid() )
 			{
 				GameObject Marker( string name ) => part.Gun.IsValid() ? part.Gun.GetAttachmentObject( name ) : null;
@@ -706,7 +707,7 @@ public sealed partial class Halo3Weapon
 		part.PlaceMarkers( at );
 		part.Effects.Follow();
 		(hand == Hand.Left ? _leftAttachments : _rightAttachments)?.Follow( part.Gun, EyePosition, EyeAngles.Forward );
-		Halo3Materials.Animate( Time.Now );
+		Mount?.Materials.Animate( Time.Now );
 		part.UpdateReveal();
 	}
 

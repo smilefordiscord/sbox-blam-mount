@@ -9,9 +9,9 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Mount component types can't be saved in a mounted scene, so the loader leaves a marker object (Mark) and Watch adds this to each live scene that has one, on a hidden object that isn't saved, as Halo2/SceneUpkeep does.
 sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber, IUpdateSubscriber, IFixedUpdateSubscriber
 {
-	// The marker the scene loader leaves, named after the map.
-	public const string MarkerTag = "halo3_screen_effects";
-	static readonly MapMarker Marker = new( MarkerTag, "halo3 screen effects: " );
+	// The marker the scene loader leaves, named after the map and tagged with its game (HaloSceneMarkers).
+	public const string MarkerTag = HaloSceneMarkers.Gen3Tag;
+	static readonly MapMarker Marker = new( MarkerTag, HaloSceneMarkers.Gen3Prefix );
 
 #if DEBUG
 	[ConVar( "halo3_shadow_debug", Help = "Draws halo3_shader's sun shadow terms instead of the scene: 1 the visibility used, 2 the raw shadow map visibility, 3 the caster volume reach, 4 the sun's share of the diffuse light." )]
@@ -48,6 +48,12 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	public static Vector2 SelfIllumExposure( Scene scene ) => scene is not null && CameraFxs.TryGetValue( scene, out var fx )
 		? new Vector2( fx.SelfIllumPreferredExposure, fx.SelfIllumExposureChange )
 		: new Vector2( 0, 1 );
+
+	// The mount the scene's map comes from, while it's active.
+	Gen3Mount Mount => Gen3Mount.Of( _cache );
+
+	// The map's fixed exposure in stops.
+	float Exposure => Mount?.Materials.CameraExposure( _cache ) ?? LightmapBrightness.DefaultExposureStops;
 
 	Halo3Weather _weather;
 	ZoneSetSwitcher _zoneSets;
@@ -90,7 +96,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// Leaves the marker in the scene being built and starts watching for it.
 	public static void Mark( CacheFile cache )
 	{
-		Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) );
+		Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) ).Tags.Add( HaloSceneMarkers.GameTag( cache.Game.Ident ) );
 		Watch();
 	}
 
@@ -136,7 +142,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"{_cache.Name}'s level scripts: {e.Message}" );
+			Mount?.Logger.Warning( e, $"{_cache.Name}'s level scripts: {e.Message}" );
 			_script?.Dispose();
 			_script = null;
 		}
@@ -173,11 +179,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
 			_water = new WaterVolumes( cache );
 			ReadMotionBlur( cache );
-			_scriptClock = new Halo3ScriptClock( cache.Name, Scene );
+			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the Halo 3 screen effects: {e.Message}" );
+			(Mount ?? Gen3Mount.First)?.Logger.Warning( e, $"Couldn't read the Halo 3 screen effects: {e.Message}" );
 			_atmospherics = null;
 		}
 		return _atmospherics is not null;
@@ -186,7 +192,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	(GameObject Marker, CacheFile Cache)? FindMap()
 	{
 		var marker = Marker.Find( Scene );
-		return marker is not null && MccMount.Find<Halo3Mount>( "halo3" ) is { } mount && mount.GetMap( Marker.MapOf( marker ) ) is { } cache ? (marker, cache) : null;
+		return marker is not null && Gen3Mount.Find( HaloSceneMarkers.GameOf( marker ) ) is { } mount && mount.GetMap( Marker.MapOf( marker ) ) is { } cache ? (marker, cache) : null;
 	}
 
 	// A map changed under a MapInstance takes its marker with it: going too lets Watch add a fresh upkeep for the next map.
@@ -225,7 +231,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		if ( _scriptClock is null && FindMap() is (var marker, var cache) )
 		{
 			(_marker, _cache) = (marker, cache);
-			_scriptClock = new Halo3ScriptClock( cache.Name, Scene );
+			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		_scriptClock?.Elapsed( Time.NowDouble );
 	}
@@ -235,7 +241,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var tag = cache.FindTag( path, "bitm" );
 		if ( tag is null )
 			return null;
-		var texture = Texture.Load( Halo3Mount.TexturePath( tag.Path ) );
+		var texture = Gen3Mount.Of( cache ) is { } mount ? Texture.Load( mount.TexturePath( tag.Path ) ) : null;
 		return texture is null || texture.IsError ? null : texture;
 	}
 
@@ -262,7 +268,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		var frameTime = _lastTime < 0 ? 0 : (float)(now - _lastTime);
 		var dt = Math.Clamp( frameTime, 0, 0.1f );
 		_lastTime = now;
-		Halo3Materials.Animate( Time.Now );
+		Mount?.Materials.Animate( Time.Now );
 		RunScripts();
 
 		// The view the weather last drew for (the editor's too), else the scene's camera; with neither, the weather object still goes in the world to learn the view.
@@ -297,7 +303,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't update the Halo 3 weather: {e.Message}" );
+			Mount?.Logger.Warning( $"Couldn't update the {_cache.Game.Title} weather: {e.Message}" );
 		}
 
 		if ( camera is not null )
@@ -311,7 +317,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		ShareHdrWithSky();
 		// The map's fixed exposure for what draws without the post-processing (halo3_weather's fallback; halo3_shader takes it per renderer).
-		Scene.RenderAttributes.Set( "Halo3SceneExposureStops", Halo3Materials.CameraExposure( _cache ) );
+		Scene.RenderAttributes.Set( "Halo3SceneExposureStops", Exposure );
 		// The camera fx's self-illumination exposure (halo3_shader's H3SelfIllumExposure).
 		if ( _cameraFx is not null )
 			Scene.RenderAttributes.Set( "Halo3SelfIllumExposure", new Vector2( _cameraFx.SelfIllumPreferredExposure, _cameraFx.SelfIllumExposureChange ) );
@@ -321,7 +327,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	Halo3Atmosphere SettingOf( AtmosphereCluster cluster )
 	{
 		if ( _atmospherics?.SettingOf( cluster ) is not { } setting )
-			return Halo3Materials.Atmosphere( _cache );
+			return Mount?.Materials.Atmosphere( _cache );
 		if ( !_settings.TryGetValue( setting.Index, out var atmosphere ) )
 			_settings[setting.Index] = atmosphere = Halo3Atmosphere.ForSetting( _cache, setting.Index );
 		return atmosphere;
@@ -356,7 +362,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// Keeps the post-processing for the current settings on the scene's camera (which the editor's view runs too), rebuilt when the camera fx changes.
 	void KeepPostFx( CameraComponent camera )
 	{
-		var key = (_bloomSettings, Halo3Materials.CameraExposure( _cache ), Halo3PostFx.Debug);
+		var key = (_bloomSettings, Exposure, Halo3PostFx.Debug);
 		if ( camera == _postLists.Camera && _postBuiltFor == key )
 			return;
 
@@ -430,7 +436,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 				if ( IsSkyObject( renderer.GameObject ) )
 				{
 					// Objects hung on the sky (Standoff's dishes) are fogged as the level's objects are, at their true distance.
-					Halo3Materials.SetSceneLook( renderer.Attributes, _cache, ScenarioObjectsBuilder.SkyboxScale );
+					Mount?.Materials.SetSceneLook( renderer.Attributes, _cache, ScenarioObjectsBuilder.SkyboxScale );
 					KeepSkyAnimation( renderer );
 				}
 			}
@@ -479,7 +485,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't light the Halo 3 sky: {e.Message}" );
+			Mount?.Logger.Warning( e, $"Couldn't light the {_cache.Game.Title} sky: {e.Message}" );
 		}
 		return _skyProbe;
 	}
@@ -543,8 +549,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		_envmapChecked = false;
 	}
 
-	// Watching for scenes with the marker.
-	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", typeof( Halo3Mount ), scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );
+	// Watching for scenes with the marker; every Gen3 mount shares it.
+	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", null, scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );
 
 	public static void Watch() => SceneWatcher.Watch( Feature );
 }

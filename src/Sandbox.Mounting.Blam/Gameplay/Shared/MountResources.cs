@@ -20,30 +20,12 @@ public abstract class MountResources<TGame> where TGame : IHaloGame {
 
 	public static string MapScene( string mapName ) => $"mount://{TGame.Ident}/maps/{mapName}.scene";
 
-	static string Mounted( string tagPath, string extension ) {
-		if ( string.IsNullOrEmpty( tagPath ) ) return null;
-
-		var path = tagPath.Replace( '\\', '/' );
-		var dot = path.LastIndexOf( '.' );
-		if ( dot > path.LastIndexOf( '/' ) )
-			path = path[..dot];
-
-		return $"mount://{TGame.Ident}/{path}{extension}";
-	}
+	static string Mounted( string tagPath, string extension ) => MountResources.Mounted( TGame.Ident, tagPath, extension );
 
 	// Null if the mount isn't enabled or doesn't have the model.
-	public static Model LoadModel( string tagPath ) {
-		var path = ModelPath( tagPath );
-		if ( path is null ) return null;
+	public static Model LoadModel( string tagPath ) => MountResources.LoadModel( TGame.Ident, tagPath );
 
-		var model = Sandbox.Model.Load( path );
-		return model is null || model.IsError ? null : model;
-	}
-
-	public static bool MountHas( string mountPath ) {
-		try { return GameMount<TGame>.Mount?.GetByPath( mountPath ) is not null; }
-		catch { return false; }
-	}
+	public static bool MountHas( string mountPath ) => MountResources.MountHas( TGame.Ident, mountPath );
 
 	// Puts a Halo model on a renderer, glass included, and returns the model it got or null.
 	// The mount splits a model with transparent glass into "__body", "__glass_tint" and "__glass_reflect" parts.
@@ -157,6 +139,37 @@ public abstract class MountResources<TGame> where TGame : IHaloGame {
 				renderer.BodyGroups &= ~((count == 64 ? ulong.MaxValue : (1UL << count) - 1) << bit);
 			bit += count;
 		}
+	}
+}
+
+// The same resource paths for a game a component names at run time by its mount ident (its GameIdent).
+public static class MountResources {
+	// "objects/weapons/rifle/battle_rifle/battle_rifle.hlmt" -> "mount://<ident>/objects/weapons/rifle/battle_rifle/battle_rifle.vmdl".
+	public static string ModelPath( string ident, string tagPath ) => Mounted( ident, tagPath, ".vmdl" );
+
+	public static string Mounted( string ident, string tagPath, string extension ) {
+		if ( string.IsNullOrEmpty( tagPath ) ) return null;
+
+		var path = tagPath.Replace( '\\', '/' );
+		var dot = path.LastIndexOf( '.' );
+		if ( dot > path.LastIndexOf( '/' ) )
+			path = path[..dot];
+
+		return $"mount://{ident}/{path}{extension}";
+	}
+
+	// Null if the mount isn't enabled or doesn't have the model.
+	public static Model LoadModel( string ident, string tagPath ) {
+		var path = ModelPath( ident, tagPath );
+		if ( path is null ) return null;
+
+		var model = Sandbox.Model.Load( path );
+		return model is null || model.IsError ? null : model;
+	}
+
+	public static bool MountHas( string ident, string mountPath ) {
+		try { return Sandbox.Mounting.Directory.Get( ident )?.GetByPath( mountPath ) is not null; }
+		catch { return false; }
 	}
 }
 

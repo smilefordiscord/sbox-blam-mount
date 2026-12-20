@@ -9,7 +9,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 // Actions are small and needed by combat even on dedicated servers. Only the local player's
 // view loads the skinned models, animation resources, overlays and materials.
-sealed class FirstPersonViews
+sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 {
 	public sealed record ActionVariant( string Name, AnimationTiming Timing, int LoopFrame, bool DisableOverlays,
 		FirstPersonWeapon.SoundCue[] Sounds, FirstPersonWeapon.EffectCue[] Effects, float Weight );
@@ -93,21 +93,19 @@ sealed class FirstPersonViews
 		public int[] WeaponBoneParents;
 	}
 
-	static readonly Dictionary<string, ViewData> Views = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, ViewData> Views = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, (string Map, uint Weapon, uint Arms)> _sources = new( StringComparer.OrdinalIgnoreCase );
 
-	public static void Clear() => Views.Clear();
+	public ViewData DataFor( string weapon ) => weapon is not null ? Views.GetValueOrDefault( weapon ) : null;
 
-	public static ViewData DataFor( string weapon ) => weapon is not null ? Views.GetValueOrDefault( weapon ) : null;
-
-	public static ActionClip Action( string weapon, string label, bool dual ) =>
+	public ActionClip Action( string weapon, string label, bool dual ) =>
 		weapon is not null && label is not null && Views.TryGetValue( weapon, out var view )
 			? (dual ? view.Dual : view.Single).GetValueOrDefault( label ) : null;
 
-	public static AnimationTiming? Timing( string weapon, string label, bool dual = false ) => Action( weapon, label, dual )?.Timing;
-	public static Transform[][] Ammunition( string weapon ) => Views.GetValueOrDefault( weapon )?.Ammunition;
+	public AnimationTiming? Timing( string weapon, string label, bool dual = false ) => Action( weapon, label, dual )?.Timing;
+	public Transform[][] Ammunition( string weapon ) => Views.GetValueOrDefault( weapon )?.Ammunition;
 
-	public static IEnumerable<string> AllSoundPaths( string weapon )
+	public IEnumerable<string> AllSoundPaths( string weapon )
 	{
 		if ( DataFor( weapon ) is not { } view ) yield break;
 		foreach ( var clip in view.Single.Values.Concat( view.Dual.Values ) )
@@ -125,14 +123,14 @@ sealed class FirstPersonViews
 	static string Name( string weapon, bool arms ) =>
 		$"{System.IO.Path.ChangeExtension( weapon, null )}_fp{(arms ? "_arms" : "")}";
 
-	public static string ModelPath( string weapon, bool arms ) => $"mount://halo3/{Name( weapon, arms )}.vmdl";
+	public string ModelPath( string weapon, bool arms ) => $"mount://{ident}/{Name( weapon, arms )}.vmdl";
 
 	public void Collect( CacheFile cache )
 	{
-		if ( _sources.Count == SandboxWeapons.Halo3.Length || FirstPersonWeapon.SpartanArms( cache ) is not { } arms )
+		if ( _sources.Count == weapons.Length || FirstPersonWeapon.SpartanArms( cache ) is not { } arms )
 			return;
 
-		foreach ( var entry in SandboxWeapons.Halo3 )
+		foreach ( var entry in weapons )
 		{
 			if ( _sources.ContainsKey( entry.Tag ) ) continue;
 			var tag = cache.FindTag( SandboxWeapons.CachePath( entry.Tag ), "weap" );

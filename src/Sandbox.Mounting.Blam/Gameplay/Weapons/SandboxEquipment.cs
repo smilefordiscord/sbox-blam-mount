@@ -34,11 +34,11 @@ public static class SandboxEquipment {
 	};
 
 	public static void RegisterHaloCe( MountContext context ) {
-		RegisterPowerup( context, HealthPackPath, "Health Pack", HaloPowerupKind.HealthPack, HaloPowerupGame.HaloCe,
+		RegisterPowerup( context, HealthPackPath, "Health Pack", HaloPowerupKind.HealthPack, "haloce",
 			"mount://haloce/powerups/healthpack/healthpack.vmdl" );
-		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, HaloPowerupGame.HaloCe,
+		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, "haloce",
 			"mount://haloce/powerups/over shield/over shield.vmdl" );
-		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, HaloPowerupGame.HaloCe,
+		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, "haloce",
 			"mount://haloce/powerups/active camoflage/active camoflage.vmdl" );
 
 		RegisterGrenade( context, FragGrenadePath, "M9 Frag Grenade", halo2: false, grenadeType: 0, slotOrder: 21,
@@ -48,9 +48,9 @@ public static class SandboxEquipment {
 	}
 
 	public static void RegisterHalo2( MountContext context ) {
-		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, HaloPowerupGame.Halo2,
+		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, "halo2",
 			"mount://halo2/objects/powerups/overshield/overshield.vmdl" );
-		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, HaloPowerupGame.Halo2,
+		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, "halo2",
 			"mount://halo2/objects/powerups/active_camouflage/active_camouflage.vmdl" );
 
 		RegisterGrenade( context, FragGrenadePath, "M9 Frag Grenade", halo2: true, grenadeType: 0, slotOrder: 31,
@@ -59,19 +59,19 @@ public static class SandboxEquipment {
 			"mount://halo2/objects/weapons/grenade/plasma_grenade/plasma_grenade.vmdl" );
 	}
 
-	public static void RegisterHalo3( MountContext context ) {
+	public static void RegisterGen3( MountContext context, string ident ) {
 		for ( int i = 0; i < Halo3Grenades.Length; i++ ) {
 			var (tag, title) = Halo3Grenades[i];
-			RegisterPowerup( context, Halo3GrenadePath( i ), title, HaloPowerupKind.FragGrenade + i, HaloPowerupGame.Halo3,
-				$"mount://halo3/objects/weapons/grenade/{tag}/{tag}_equipment.vmdl" );
+			RegisterPowerup( context, Halo3GrenadePath( i ), title, HaloPowerupKind.FragGrenade + i, ident,
+				$"mount://{ident}/objects/weapons/grenade/{tag}/{tag}_equipment.vmdl" );
 		}
 		// Halo 3 multiplayer: powerup_red is Overshield, powerup_blue is Active Camo, powerup_yellow is Custom Powerup.
-		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, HaloPowerupGame.Halo3,
-			"mount://halo3/objects/multi/powerups/powerup_red/powerup_red.vmdl" );
-		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, HaloPowerupGame.Halo3,
-			"mount://halo3/objects/multi/powerups/powerup_blue/powerup_blue.vmdl" );
-		RegisterPowerup( context, HealthPackPath, "Health Pack", HaloPowerupKind.HealthPack, HaloPowerupGame.Halo3,
-			"mount://halo3/objects/multi/powerups/powerup_yellow/powerup_yellow.vmdl" );
+		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, ident,
+			$"mount://{ident}/objects/multi/powerups/powerup_red/powerup_red.vmdl" );
+		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, ident,
+			$"mount://{ident}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl" );
+		RegisterPowerup( context, HealthPackPath, "Health Pack", HaloPowerupKind.HealthPack, ident,
+			$"mount://{ident}/objects/multi/powerups/powerup_yellow/powerup_yellow.vmdl" );
 
 		var equipmentKinds = new[] {
 			Halo3EquipmentKind.BubbleShield,
@@ -86,14 +86,14 @@ public static class SandboxEquipment {
 		for ( var i = 0; i < equipmentKinds.Length; i++ ) {
 			var kind = equipmentKinds[i];
 			var path = Halo3EquipmentPrefabPath( kind );
-			var preview = Halo3EquipmentItem.DefaultPickupModel( kind );
-			var loader = new Halo3EquipmentPrefabLoader( kind, Halo3EquipmentItem.DisplayTitle( kind ), preview, slotOrder: 20 + i );
+			var preview = Halo3EquipmentItem.DefaultPickupModel( kind, ident );
+			var loader = new Halo3EquipmentPrefabLoader( ident, kind, Halo3EquipmentItem.DisplayTitle( kind ), preview, slotOrder: 20 + i );
 			loader.Tags.Add( "weapon" );
 			context.Add( ResourceType.PrefabFile, path, loader );
 		}
 	}
 
-	static void RegisterPowerup( MountContext context, string path, string title, HaloPowerupKind kind, HaloPowerupGame game, string previewModel ) {
+	static void RegisterPowerup( MountContext context, string path, string title, HaloPowerupKind kind, string game, string previewModel ) {
 		var loader = new PowerupPrefabLoader( title, kind, game, previewModel );
 		loader.Tags.Add( "item" );
 		context.Add( ResourceType.PrefabFile, path, loader );
@@ -106,7 +106,7 @@ public static class SandboxEquipment {
 	}
 }
 
-sealed class PowerupPrefabLoader( string title, HaloPowerupKind kind, HaloPowerupGame game, string previewModel ) : ResourceLoader<BaseGameMount> {
+sealed class PowerupPrefabLoader( string title, HaloPowerupKind kind, string game, string previewModel ) : ResourceLoader<BaseGameMount> {
 	PrefabFile _prefab;
 
 	protected override Task<object> LoadAsync() {
@@ -140,7 +140,7 @@ sealed class PowerupPrefabLoader( string title, HaloPowerupKind kind, HaloPoweru
 
 			var pickup = root.AddComponent<HaloPowerupPickup>();
 			pickup.Kind = kind;
-			pickup.SourceGame = game;
+			pickup.GameIdent = game;
 			pickup.ModelPath = previewModel;
 			pickup.FloatingSpin = kind is HaloPowerupKind.Overshield or HaloPowerupKind.ActiveCamo;
 		}
@@ -153,7 +153,7 @@ sealed class PowerupPrefabLoader( string title, HaloPowerupKind kind, HaloPoweru
 	}
 }
 
-sealed class Halo3EquipmentPrefabLoader( Halo3EquipmentKind kind, string title, string previewModel, int slotOrder ) : ResourceLoader<BaseGameMount> {
+sealed class Halo3EquipmentPrefabLoader( string game, Halo3EquipmentKind kind, string title, string previewModel, int slotOrder ) : ResourceLoader<BaseGameMount> {
 	PrefabFile _prefab;
 
 	protected override Task<object> LoadAsync() {
@@ -186,6 +186,7 @@ sealed class Halo3EquipmentPrefabLoader( Halo3EquipmentKind kind, string title, 
 			root.Tags.Add( "halo3_equipment_item" );
 
 			var item = root.AddComponent<Halo3EquipmentItem>();
+			item.GameIdent = game;
 			item.Kind = kind;
 			item.PickupModelPath = previewModel;
 			item.DisplayName = title;

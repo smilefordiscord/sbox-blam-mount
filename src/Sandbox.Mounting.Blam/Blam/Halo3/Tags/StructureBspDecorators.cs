@@ -101,7 +101,7 @@ public sealed class StructureBspDecorators
 		if ( sets.Count == 0 )
 			return null;
 
-		var geometry = new RenderGeometry( d, at.DecoratorGeometry );
+		var geometry = new RenderGeometry( d, bsp.Tag.Cache.Game.Offsets.RenderGeometry.StructureBspDecoratorOffset );
 		if ( !geometry.Load() )
 			return null;
 

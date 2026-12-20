@@ -633,7 +633,7 @@ sealed partial class Halo3ParticleWorld
 			_contacts = 0;
 		}
 
-		if ( _contacts >= MaxContactsPerTick || Halo3ParticleLibrary.Effect( tag ) is not { } effect )
+		if ( _contacts >= MaxContactsPerTick || Gen3Mount.Of( tag.Cache )?.Particles.Effect( tag ) is not { } effect )
 			return;
 
 		_contacts++;

@@ -31,7 +31,7 @@ sealed record Halo3Cubemap( TagEntry Bitmap, int Index )
 	public override int GetHashCode() => HashCode.Combine( Bitmap?.Id, Index );
 }
 
-static partial class Halo3Materials
+sealed partial class Halo3Materials( Gen3Mount mount )
 {
 	public const string ShaderPath = "shaders/halo3_shader.shader";
 	public const string TransparentShaderPath = "shaders/halo3_shader_transparent.shader";
@@ -39,10 +39,10 @@ static partial class Halo3Materials
 	public const string WaterShaderPath = "shaders/halo3_water.shader";
 
 	// Materials made, per map (cache) for the two maps used last: older maps' materials are dropped so they and their textures can go once their scenes do.
-	static readonly List<(CacheFile Cache, Dictionary<(TagEntry Shader, Halo3Lighting Lighting, Halo3Lightmap Lightmap, float SkyScale, Halo3Cubemap Cubemap, TagEntry Surface, TagEntry AlbedoDecal), Material> Materials)> Created = new();
+	readonly List<(CacheFile Cache, Dictionary<(TagEntry Shader, Halo3Lighting Lighting, Halo3Lightmap Lightmap, float SkyScale, Halo3Cubemap Cubemap, TagEntry Surface, TagEntry AlbedoDecal), Material> Materials)> Created = new();
 	const int MapsKept = 2;
 
-	static Dictionary<(TagEntry, Halo3Lighting, Halo3Lightmap, float, Halo3Cubemap, TagEntry, TagEntry), Material> CreatedFor( CacheFile cache )
+	Dictionary<(TagEntry, Halo3Lighting, Halo3Lightmap, float, Halo3Cubemap, TagEntry, TagEntry), Material> CreatedFor( CacheFile cache )
 	{
 		var index = Created.FindIndex( c => c.Cache == cache );
 		var entry = index >= 0 ? Created[index] : (cache, new Dictionary<(TagEntry, Halo3Lighting, Halo3Lightmap, float, Halo3Cubemap, TagEntry, TagEntry), Material>());
@@ -57,11 +57,11 @@ static partial class Halo3Materials
 	// Materials whose texture transforms follow time-driven overlays halo3_shader can't (any wave but a ramp: cosine wobbles, curves, scales), re-evaluated on the CPU each frame by Animate. Each entry is the transform parameter, its tag value, and the overlays on it: 2 uniform scale, 3/4 scale x/y, 5/6 translation x/y.
 	sealed record AnimatedTransform( Material Material, CacheFile Cache, string Parameter, Vector4 Base, List<(int Type, float Period, Halo3Function Function)> Overlays );
 
-	static readonly List<AnimatedTransform> Animated = new();
-	static float _animatedAt = -1;
+	readonly List<AnimatedTransform> Animated = new();
+	float _animatedAt = -1;
 
 	// Moves every animated transform to time t (Halo3SceneUpkeep, once per frame): Halo's function of frac( t / period ) per overlay, over the tag's transform; drops entries of maps no longer cached.
-	public static void Animate( float t )
+	public void Animate( float t )
 	{
 		Halo3MaterialParams.CommitPending();
 		lock ( Created )
@@ -104,16 +104,18 @@ static partial class Halo3Materials
 	}
 
 	// Forgets every material made (mount shutdown).
-	public static void Clear()
+	public void Clear()
 	{
 		lock ( Created )
 		{
 			Created.Clear();
 			Animated.Clear();
-			WeaponDisplay.Clear();
-			Halo3ShaderFunctions.Clear();
+			WeaponDisplay.Clear( mount.Ident );
+			Halo3ShaderFunctions.Clear( mount.Ident );
 		}
-		Halo3MaterialParams.Clear();
+		// The parameter table is shared by every Gen3 mount; the last one to go clears it.
+		if ( Gen3Mount.Active.All( m => m == mount ) )
+			Halo3MaterialParams.Clear();
 		lock ( Exposures )
 			Exposures.Clear();
 		lock ( Atmospheres )
@@ -126,7 +128,7 @@ static partial class Halo3Materials
 	// cubemap: the BSP's baked cube map the surface reflects when its environment_mapping option is dynamic (MCC binds the cluster's; a cubemap per material since BSP meshes can't carry attributes).
 	// surface: for a pre-lighting decal, the shader of the surface under it, whose lighting terms it takes (LightLike).
 	// albedoDecal: a render model's multiply decal drawn in this surface's albedo (AddModelDecalAlbedo), its own material rather than a copy, which a model resolved by name to the surface's.
-	public static Material Create( string name, TagEntry shader, Halo3Lighting lighting, Halo3Lightmap lightmap = null, float skyScale = 0, Halo3Cubemap cubemap = null, TagEntry surface = null, TagEntry albedoDecal = null )
+	public Material Create( string name, TagEntry shader, Halo3Lighting lighting, Halo3Lightmap lightmap = null, float skyScale = 0, Halo3Cubemap cubemap = null, TagEntry surface = null, TagEntry albedoDecal = null )
 	{
 		if ( shader is null )
 			return null;
@@ -158,7 +160,7 @@ static partial class Halo3Materials
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Material for {shader}: {e.Message}" );
+			mount.Logger.Warning( e, $"Material for {shader}: {e.Message}" );
 			material = null;
 		}
 
@@ -204,11 +206,11 @@ static partial class Halo3Materials
 	static bool UsesDynamicCubemap( ShaderTag tag ) => (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic";
 
 	// The baked cube map a dynamic environment_mapping surface reflects, in the EnvMap slot as the per_pixel option's cube: MCC reads it as rgb * a * 256 at a level set by the roughness.
-	static void SetDynamicCubemap( Material material, Halo3Cubemap cubemap )
+	void SetDynamicCubemap( Material material, Halo3Cubemap cubemap )
 	{
 		if ( !IsCube( cubemap.Bitmap, cubemap.Index ) )
 			return;
-		var loaded = Texture.Load( Halo3Mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
+		var loaded = Texture.Load( mount.TexturePath( cubemap.Bitmap.Path, cubemap.Index ) );
 		if ( loaded is null || loaded.IsError )
 			return;
 		material.SetSlotTexture( "EnvMap", loaded, ShaderBitmaps.IsSrgb( cubemap.Bitmap, cubemap.Index ) );
@@ -266,7 +268,7 @@ static partial class Halo3Materials
 	}
 
 	// shaders\shader and the definitions sharing its categories (foliage, halogram, custom, cortana, decal).
-	static Material Standard( string name, ShaderTag tag )
+	Material Standard( string name, ShaderTag tag )
 	{
 		var blend = BlendMode( tag.Option( "blend_mode" ) );
 		var material = Material.Create( name, blend < 0 ? ShaderPath : TransparentShaderPath, anonymous: true );
@@ -331,12 +333,12 @@ static partial class Halo3Materials
 		if ( tag.Real( "thinness_medium" ) is not null )
 			material.SetParam( "g_vPlasmaThinness", new Vector3( tag.Scalar( "thinness_medium", 1 ), tag.Scalar( "thinness_wide", 1 ), tag.Scalar( "thinness_sharp", 1 ) ) );
 
-		Halo3ShaderFunctions.Register( material, tag );
+		Halo3ShaderFunctions.Register( mount.Ident, material, tag );
 		return material;
 	}
 
 	// Terrain: up to four materials (base, detail, bump, detail bump each) blended by the blend map's channels.
-	static Material Terrain( string name, ShaderTag tag )
+	Material Terrain( string name, ShaderTag tag )
 	{
 		var material = Material.Create( name, TerrainShaderPath, anonymous: true );
 		if ( material is null )
@@ -399,7 +401,7 @@ static partial class Halo3Materials
 	static readonly TagClass DecoratorSetClass = new( "dctr" );
 
 	// A decorator set (dctr: grass, plants, rocks; no render method): its one bitmap as an alpha-tested, two-sided foliage material; render shader 2 "static" and 5 "shaded" draw as plain diffuse.
-	static Material Decorator( string name, TagEntry dctr )
+	Material Decorator( string name, TagEntry dctr )
 	{
 		var material = Material.Create( name, ShaderPath, anonymous: true );
 		if ( material is null )
@@ -424,7 +426,7 @@ static partial class Halo3Materials
 	}
 
 	// Water (rmw): halo3_water (see H3Water), MCC's water shaders: wave slope array normals and displacement, the static cube reflection by fresnel, a body of water colour through which the scene behind shows (bent by the waves), foam.
-	static Material Water( string name, ShaderTag tag )
+	Material Water( string name, ShaderTag tag )
 	{
 		var material = Material.Create( name, WaterShaderPath, anonymous: true );
 		if ( material is null )
@@ -456,7 +458,7 @@ static partial class Halo3Materials
 		// The wave slope array: its layers are the animation's frames, the time warp overlays' periods its speeds.
 		if ( tag.Texture( "wave_slope_array" ) is { Bitmap: not null } slopes )
 		{
-			var waves = Texture.Load( Halo3Mount.TexturePath( slopes.Bitmap.Path, Math.Max( 0, slopes.BitmapIndex ) ) );
+			var waves = Texture.Load( mount.TexturePath( slopes.Bitmap.Path, Math.Max( 0, slopes.BitmapIndex ) ) );
 			if ( waves is not null && !waves.IsError && waves.Depth > 1 )
 			{
 				SetBindless( material, "g_flWaveSlopeArray", waves );
@@ -468,7 +470,7 @@ static partial class Halo3Materials
 				var displacement = displacementTexture?.Transform ?? new System.Numerics.Vector4( 1, 1, 0, 0 );
 
 				// MCC's water vertex shader moves the (tessellated) surface by the displacement array (waveshape default).
-				var displacementArray = tag.Option( "waveshape" ) == "default" && displacementTexture is { Bitmap: not null } ? Texture.Load( Halo3Mount.TexturePath( displacementTexture.Bitmap.Path, Math.Max( 0, displacementTexture.BitmapIndex ) ) ) : null;
+				var displacementArray = tag.Option( "waveshape" ) == "default" && displacementTexture is { Bitmap: not null } ? Texture.Load( mount.TexturePath( displacementTexture.Bitmap.Path, Math.Max( 0, displacementTexture.BitmapIndex ) ) ) : null;
 				if ( displacementArray is { IsError: false } && displacementArray.Depth > 1 )
 				{
 					SetBindless( material, "g_flWaveDisplacementArray", displacementArray );
@@ -501,7 +503,7 @@ static partial class Halo3Materials
 		// Dynamic refraction reads the scene behind from a copy of the frame, bent by the waves.
 		material.SetParam( "g_vWaterRefract", new Vector4( tag.Scalar( "refraction_texcoord_shift", 0 ), tag.Scalar( "minimal_wave_disturbance", 1 ), tag.Option( "refraction" ) == "dynamic" ? 1 : 0, 0 ) );
 
-		var shapeTexture = (globalShape == 1 || foam >= 2) && tag.Texture( "global_shape_texture" ) is { Bitmap: not null } shape ? Texture.Load( Halo3Mount.TexturePath( shape.Bitmap.Path, Math.Max( 0, shape.BitmapIndex ) ) ) : null;
+		var shapeTexture = (globalShape == 1 || foam >= 2) && tag.Texture( "global_shape_texture" ) is { Bitmap: not null } shape ? Texture.Load( mount.TexturePath( shape.Bitmap.Path, Math.Max( 0, shape.BitmapIndex ) ) ) : null;
 		material.SetSrgbTexture( "g_flGlobalShapeTexture", "g_flGlobalShapeSrgb", shapeTexture is { IsError: false } ? shapeTexture : null,
 			tag.Texture( "global_shape_texture" ) is { Bitmap: not null } s && ShaderBitmaps.IsSrgb( s.Bitmap, s.BitmapIndex ) );
 		// The reflection as MCC's water PS scales it (reflection_coefficient, Valhalla's 600, against a sunspot_cut of 0.01); the sun's glint comes from the cube's alpha, not an analytic term.
@@ -683,16 +685,16 @@ static partial class Halo3Materials
 	}
 
 	// A texture into a slot with its transform (and time-driven scroll) and sRGB flag; a missing bitmap leaves the slot's neutral default.
-	static void SetTexture( Material material, string slot, ShaderTexture texture, ShaderTag tag )
+	void SetTexture( Material material, string slot, ShaderTexture texture, ShaderTag tag )
 	{
 		SetTransform( material, $"g_v{slot}", texture, tag );
 		if ( texture.Bitmap is null )
 			return;
 
 		// The AR compass's default is 9, outside its eight selectable frames.
-		if ( slot == "SelfIllumMap" && WeaponDisplay.Register( material, texture, tag ) )
+		if ( slot == "SelfIllumMap" && WeaponDisplay.Register( mount.Ident, material, texture, tag ) )
 			texture = texture with { BitmapIndex = 0 };
-		var loaded = Texture.Load( Halo3Mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
+		var loaded = Texture.Load( mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
 		if ( loaded is null || loaded.IsError )
 			return;
 		// Cube maps go only to the env map slot, and it takes only cube maps (a 2D bitmap there reflects nothing).
@@ -740,7 +742,7 @@ static partial class Halo3Materials
 	}
 
 	// <prefix>Xform (scale u, scale v, offset u, offset v) and <prefix>Scroll from the time-driven translation overlays on it (types 5 x, 6 y): the offset runs from the function's start to its end each period (an identity function or a periodic slide), which halo3_shader turns into a speed (xy) over a repeat range (zw).
-	static void SetTransform( Material material, string prefix, ShaderTexture texture, ShaderTag tag )
+	void SetTransform( Material material, string prefix, ShaderTexture texture, ShaderTag tag )
 	{
 		var t = texture.Transform;
 		var scroll = Vector4.Zero;
@@ -869,10 +871,10 @@ static partial class Halo3Materials
 		_ => 0,
 	};
 
-	static readonly Dictionary<CacheFile, float> Exposures = new();
+	readonly Dictionary<CacheFile, float> Exposures = new();
 
 	// The map's fixed exposure in stops (LightmapBrightness.Exposure: its camera fx's auto exposure target for its average lightmap light).
-	public static float CameraExposure( CacheFile cache )
+	public float CameraExposure( CacheFile cache )
 	{
 		if ( cache is null )
 			return LightmapBrightness.DefaultExposureStops;
@@ -886,7 +888,7 @@ static partial class Halo3Materials
 
 	// Gives a live renderer its scene's map's exposure and fog (halo3_shader's Halo3SceneLook): a model shared between maps has materials made from the first map with its tags, whose exposure and fog may be another map's (Last Resort's vehicles came out at 005_intro's 3.3 stops).
 	// positionScale > 0: the renderer is drawn that many times smaller than it is (an object in the 3D skybox's scene). on false: the values without the switch (a scene's, for the objects whose records turn it on).
-	public static void SetSceneLook( RenderAttributes attributes, CacheFile cache, float positionScale = 0, bool on = true )
+	public void SetSceneLook( RenderAttributes attributes, CacheFile cache, float positionScale = 0, bool on = true )
 	{
 		if ( attributes is null || cache is null )
 			return;
@@ -899,10 +901,10 @@ static partial class Halo3Materials
 			attributes.Set( "Halo3FogScale", new Vector2( 1, 0 ) );
 	}
 
-	static readonly Dictionary<CacheFile, Halo3Atmosphere> Atmospheres = new();
+	readonly Dictionary<CacheFile, Halo3Atmosphere> Atmospheres = new();
 
 	// The map's atmosphere fog (its most used skya setting), or null for none.
-	public static Halo3Atmosphere Atmosphere( CacheFile cache )
+	public Halo3Atmosphere Atmosphere( CacheFile cache )
 	{
 		if ( cache is null )
 			return null;
