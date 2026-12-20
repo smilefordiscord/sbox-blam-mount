@@ -229,21 +229,17 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 
 	readonly HashSet<string> NotedDefinitions = new();
 
-	// Logs once per definition when its render methods draw as another's (Reach's glass, fur and mux as shaders\shader) or aren't world materials here (screen effects, the fur stencil, unknown definitions).
+	// Logs once per definition whose render methods aren't world materials here (screen effects, the fur stencil, unknown definitions).
 	void NoteDefinition( ShaderTag tag, string builder )
 	{
-		var standIn = Gen3MaterialModes.StandIn( tag.Kind );
-		if ( standIn is null && builder is not (null or "screen" or "stencil") )
+		if ( builder is not (null or "screen" or "stencil") )
 			return;
 		lock ( NotedDefinitions )
 		{
 			if ( !NotedDefinitions.Add( tag.Definition.Tag.Path ) )
 				return;
 		}
-		if ( standIn is not null )
-			mount.Logger.Info( $"{tag.Definition.Tag.Path} render methods draw as shaders\\{standIn} materials (closest the shaders have), first {tag.Tag.Path}" );
-		else
-			mount.Logger.Info( $"{tag.Definition.Tag.Path} render methods aren't world materials here, first {tag.Tag.Path}" );
+		mount.Logger.Info( $"{tag.Definition.Tag.Path} render methods aren't world materials here, first {tag.Tag.Path}" );
 	}
 
 	// The lighting path a game's surfaces take: Reach's vMF form of the same path.
@@ -352,7 +348,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		material.SetParam( "g_flBlendMode", (float)blend );
 	}
 
-	// shaders\shader and the definitions sharing its categories (foliage, halogram, custom, cortana, decal), and Reach's glass, fur and mux as their stand-in.
+	// shaders\shader and the definitions sharing its categories (foliage, halogram, custom, cortana, decal), and Reach's glass, fur and mux through modes of their own.
 	Material Standard( string name, ShaderTag tag )
 	{
 		string Option( string category ) => Gen3MaterialModes.Option( tag, category );
@@ -369,7 +365,11 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		SetDefaults( material, StandardSlots );
 		foreach ( var texture in tag.Textures )
 		{
-			if ( TextureSlot( texture.Name ) is { } slot )
+			if ( TextureSlot( texture.Name ) is not { } slot )
+				continue;
+			if ( tag.Kind == "mux" && MuxArray( slot ) is { } array && ShaderBitmaps.Type( texture.Bitmap, texture.BitmapIndex ) == (int)BitmapType.Array )
+				SetMuxArray( material, slot, array, texture, tag );
+			else
 				SetTexture( material, slot, texture, tag );
 		}
 
@@ -378,7 +378,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		if ( Gen3MaterialModes.AlphaTestFromAlbedo( Option( "alpha_test" ) ) && tag.Texture( "base_map" ) is { } alphaFromBase )
 			SetTexture( material, "AlphaTestMap", alphaFromBase, tag );
 
-		material.SetParam( "g_flAlbedoMode", (float)Gen3MaterialModes.AlbedoMode( Option( "albedo" ) ) );
+		material.SetParam( "g_flAlbedoMode", (float)Gen3MaterialModes.AlbedoMode( tag, Option( "albedo" ) ) );
 		material.SetParam( "g_flBumpMode", (float)Gen3MaterialModes.BumpMode( Option( "bump_mapping" ) ) );
 		material.SetParam( "g_flAlphaTest", alphaTest ? 1f : 0f );
 		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
@@ -393,12 +393,18 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		material.SetParam( "g_flEdgeFade", Option( "edge_fade" ) is "simple" ? 1f : 0f );
 		if ( tag.Bool( "use_material_texture" ) == true )
 			material.SetParam( "g_flUseMaterialTexture", 1f );
+		if ( Gen3MaterialModes.AlphaBlendSource( tag ) is var source and > 0 )
+			material.SetParam( "g_flAlphaBlendSource", (float)source );
 
 		foreach ( var (real, parameter, components) in Reals )
 		{
 			if ( tag.Real( real ) is { } v )
 				SetReal( material, parameter, components, v );
 		}
+
+		// Reach fur's layer count is an int parameter.
+		if ( tag.Kind == "fur" && tag.Ints.FirstOrDefault( i => i.Name == "layers_of_4" ) is { Name: not null } layers )
+			material.SetParam( "g_flLayersOf4", (float)layers.Value );
 
 		// Decals: the base map is whatever the albedo option samples, tinted when the tinting option says so.
 		if ( tag.Kind == "decal" )
@@ -698,8 +704,8 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	// The halo3_shader slot a texture parameter goes to, or null for one it doesn't sample.
 	internal static string TextureSlot( string name ) => name switch
 	{
-		"base_map" or "tex0_sampler" => "BaseMap",
-		"detail_map" => "DetailMap",
+		"base_map" or "tex0_sampler" or "fur_hairs_map" => "BaseMap",
+		"detail_map" or "fur_tint_map" => "DetailMap",
 		"detail_map2" => "DetailMap2",
 		"detail_map3" => "DetailMap3",
 		"detail_map_overlay" => "DetailMapOverlay",
@@ -719,6 +725,9 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		"overlay_map" => "OverlayMap",
 		"overlay_detail_map" => "OverlayDetailMap",
 		"environment_map" or "custom_cube" or "flat_environment_map" => "EnvMap",
+		"opacity_texture" => "OpacityTexture",
+		"warp_map" => "WarpMap",
+		"material_map" => "MaterialMap",
 		_ => null,
 	};
 
@@ -807,6 +816,21 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		("edge_fade_center_tint", "g_vEdgeFadeCenterTint", 3),
 		("edge_fade_edge_tint", "g_vEdgeFadeEdgeTint", 3),
 		("edge_fade_power", "g_flEdgeFadePower", 1),
+		("opacity_fresnel_coefficient", "g_flOpacityFresnelCoefficient", 1),
+		("opacity_fresnel_curve_steepness", "g_flOpacityFresnelSteepness", 1),
+		("opacity_fresnel_curve_bias", "g_flOpacityFresnelBias", 1),
+		("env_roughness_offset", "g_flEnvRoughnessOffset", 1),
+		("blend_material_scale", "g_flMuxBlendScale", 1),
+		("blend_material_offset", "g_flMuxBlendOffset", 1),
+		("fur_deep_color", "g_vFurDeepColor", 3),
+		("fur_tint_color", "g_vFurTintColor", 3),
+		("fur_intensity", "g_flFurIntensity", 1),
+		("fur_alpha_scale", "g_flFurAlphaScale", 1),
+		("fur_shear_x", "g_flFurShearX", 1),
+		("fur_shear_y", "g_flFurShearY", 1),
+		("fur_fix", "g_flFurFix", 1),
+		("warp_amount_x", "g_flWarpAmountX", 1),
+		("warp_amount_y", "g_flWarpAmountY", 1),
 	];
 
 	static void SetReal( Material material, string parameter, int components, System.Numerics.Vector4 v )
@@ -843,6 +867,27 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 			material.SetParam( "g_flDetailMapClamp", 1f );
 		if ( slot == "EnvMap" )
 			material.SetParam( "g_flHasEnvMap", 1f );
+	}
+
+	// The bindless index parameter of mux's texture array for a slot (its base, detail and bump maps are arrays whose layer the material map picks).
+	static string MuxArray( string slot ) => slot switch
+	{
+		"BaseMap" => "g_flMuxBaseArray",
+		"DetailMap" => "g_flMuxDetailArray",
+		"BumpMap" => "g_flMuxBumpArray",
+		_ => null,
+	};
+
+	// A mux texture array by bindless index, with the slot's transform, sRGB flag and (for the bump) unsigned flag.
+	void SetMuxArray( Material material, string slot, string parameter, ShaderTexture texture, ShaderTag tag )
+	{
+		SetTransform( material, $"g_v{slot}", texture, tag );
+		var loaded = Texture.Load( mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
+		if ( loaded is null || loaded.IsError )
+			return;
+		material.SetSrgbTexture( parameter, $"{parameter}Srgb", loaded, ShaderBitmaps.IsSrgb( texture.Bitmap, texture.BitmapIndex ) );
+		if ( slot == "BumpMap" )
+			material.SetParam( "g_flMuxBumpArrayUnsigned", ShaderBitmaps.IsSignedBump( texture.Bitmap, texture.BitmapIndex ) ? 0f : 1f );
 	}
 
 	// The self-illumination's time-driven pulses, which halo3_shader evaluates with g_flTime: a value overlay on self_illum_intensity, and a colour overlay on self_illum_color whose gradient goes as up to four stops (ShaderOverlay.TimeWave).
