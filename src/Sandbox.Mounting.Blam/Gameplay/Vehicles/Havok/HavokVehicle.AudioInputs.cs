@@ -35,7 +35,14 @@ public sealed partial class HavokVehicle
 			return;
 		}
 		var set = Sandbox.Mounting.Blam.Gen3.Gen3Mount.Find( GameIdent )?.ReadVehicleFunctions( VehicleTag );
-		_function = name => set?.Evaluate( name, AudioInput ) ?? (0, false);
+		_function = name =>
+		{
+			// Reach child turrets inherit parent object functions (e.g. wraith_turret_open_mapped, revenant_turret_open_mapped) when not defined locally.
+			if ( Definition?.IsReach == true && IsAttachedTurret && ParentVehicle.IsValid()
+				&& AudioInput( name ) is null && (set is null || !set.Exports( name )) )
+				return ParentVehicle.FunctionValue( name );
+			return set?.Evaluate( name, AudioInput ) ?? (0, false);
+		};
 	}
 
 	// A function value the vehicle's attachments read, with whether it's active.
@@ -48,6 +55,13 @@ public sealed partial class HavokVehicle
 	{
 		var def = Definition;
 		if ( def is null ) return null;
+		if ( def.IsReach && _seatOpen.Length > 0 )
+		{
+			var seats = def.Seats;
+			for ( var i = 0; i < _seatOpen.Length; i++ )
+				if ( HavokSeatOpen.Export( seats[i], _seatOpen[i], _seatTarget[i], name ) is { } seatOpen )
+					return seatOpen;
+		}
 		return name switch
 		{
 			"driver_seat_occupied" => Driver.IsValid() ? 1 : 0,

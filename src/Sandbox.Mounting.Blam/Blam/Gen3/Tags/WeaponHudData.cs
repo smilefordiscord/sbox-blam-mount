@@ -28,9 +28,11 @@ public sealed class WeaponHudData
 	int _paletteBase = 14;
 	public TagEntry Digits { get; private set; }
 	public uint[] Palette { get; private set; }
+	public uint[] ElitePalette { get; private set; }
 
-	// The player's own HUD (grenades, binoculars), as Get takes it.
+	// The player's own HUD (grenades, binoculars, Reach shield/health), as Get takes it.
 	public string UnitHud { get; private set; }
+	public string EliteUnitHud { get; private set; }
 
 	public void Collect( CacheFile cache )
 	{
@@ -43,21 +45,16 @@ public sealed class WeaponHudData
 				_tags.TryAdd( tag.Path.Replace( '\\', '/' ) + ".chdt", tag );
 		var at = cache.Game.Offsets.Hud;
 		UnitHud ??= at.UnitHud.Replace( '\\', '/' ) + ".chdt";
+		if ( reach ) EliteUnitHud ??= "ui/chud/elite.chdt";
 		Digits ??= cache.FindTag( @"objects\weapons\rifle\battle_rifle\bitmaps\numbers_plate", "bitm" )
 			?? cache.FindTag( @"objects\weapons\rifle\assault_rifle\bitmaps\numbers_plate", "bitm" );
 		if ( Palette is null && cache.FindTag( @"ui\chud\globals", "chgd" ) is { Address: not 0 } globals )
 		{
 			if ( reach )
 			{
-				// Reach's chgd block 0 (stride 0x534) holds 32 linear float4 (a, r, g, b) palette colours at +4 (outputs 18..49).
-				var row = globals.Data.Element( 0, 0x534, 0 );
-				if ( !row.IsNull )
-				{
-					var colors = new uint[32];
-					for ( var i = 0; i < colors.Length; i++ )
-						colors[i] = PackLinearRgb( row.F32( 8 + i * 16 ), row.F32( 12 + i * 16 ), row.F32( 16 + i * 16 ) );
-					Palette = colors;
-				}
+				// Reach's chgd block 0 (stride 0x534) holds 32 linear float4 (a, r, g, b) palette colours at +4 (outputs 18..49); row 0 Spartan, row 1 Elite.
+				Palette = ReadReachPalette( globals.Data.Element( 0, 0x534, 0 ) );
+				ElitePalette = ReadReachPalette( globals.Data.Element( 0, 0x534, 1 ) );
 			}
 			else
 			{
@@ -74,6 +71,15 @@ public sealed class WeaponHudData
 		}
 	}
 
+	static uint[] ReadReachPalette( TagView row )
+	{
+		if ( row.IsNull ) return null;
+		var colors = new uint[32];
+		for ( var i = 0; i < colors.Length; i++ )
+			colors[i] = PackLinearRgb( row.F32( 8 + i * 16 ), row.F32( 12 + i * 16 ), row.F32( 16 + i * 16 ) );
+		return colors;
+	}
+
 	internal static uint PackLinearRgb( float r, float g, float b )
 	{
 		static uint Byte( float v ) => (uint)Math.Clamp( (int)MathF.Round( v * 255f ), 0, 255 );
@@ -81,12 +87,16 @@ public sealed class WeaponHudData
 	}
 
 	// Resolves a chud_render_data color_input index to ARGB32 (chud_render_data_fetch_color_output).
-	public uint ResolveColor( int outputIndex, uint customA, uint customB, uint customC, uint customD )
+	public uint ResolveColor( int outputIndex, uint customA, uint customB, uint customC, uint customD ) =>
+		ResolveColor( outputIndex, customA, customB, customC, customD, false );
+
+	public uint ResolveColor( int outputIndex, uint customA, uint customB, uint customC, uint customD, bool elite )
 	{
 		if ( outputIndex is >= 0 and <= 3 )
 			return outputIndex switch { 0 => customA, 1 => customB, 2 => customC, _ => customD };
-		if ( outputIndex >= _paletteBase && Palette is not null && outputIndex - _paletteBase < Palette.Length )
-			return Palette[outputIndex - _paletteBase];
+		var palette = elite && ElitePalette is not null ? ElitePalette : Palette;
+		if ( outputIndex >= _paletteBase && palette is not null && outputIndex - _paletteBase < palette.Length )
+			return palette[outputIndex - _paletteBase];
 		return outputIndex switch
 		{
 			14 => 0x00031C38u,
@@ -104,14 +114,39 @@ public sealed class WeaponHudData
 	{
 		if ( string.IsNullOrEmpty( path ) ) return null;
 		if ( _parsed.TryGetValue( path, out var hud ) ) return hud;
-		return _tags.TryGetValue( path, out var tag ) ? _parsed[path] = new WeaponHud( tag.Data ) : null;
+		var key = path.Contains( '\\' ) ? path.Replace( '\\', '/' ) : path;
+		if ( !key.EndsWith( ".chdt", StringComparison.OrdinalIgnoreCase ) ) key += ".chdt";
+		if ( _parsed.TryGetValue( key, out hud ) ) return hud;
+		return _tags.TryGetValue( key, out var tag ) ? _parsed[key] = new WeaponHud( tag.Data ) : null;
 	}
 }
 
-public enum HudAnchor { TopLeft, TopRight, Crosshair = 4, Frag = 6, Plasma, Spike, Fire, Parent = 12, Center }
-public enum HudInput { Loaded = 8, Reserve, Heat, Battery, GrenadeSelected = 14, GrenadeCount, Charge, Yaw = 28, Pitch = 29, WeaponError = 55, WeaponError2 = 56, Autoaim = 57, RemoteDetonate = 69 }
-public enum HudShader { Simple, Meter, Text, Gradient = 4, Crosshair, SingleColorMeter = 9 }
+public enum HudAnchor { TopLeft, TopRight, TopCenter = 2, Crosshair = 4, BottomLeft = 5, Frag = 6, Plasma, Spike, Fire, Parent = 12, Center }
+public enum HudInput
+{
+	Loaded = 8, Reserve, Heat, Battery, GrenadeSelected = 14, GrenadeCount, Charge,
+	Yaw = 28, Pitch = 29, WeaponError = 55, WeaponError2 = 56, Autoaim = 57, RemoteDetonate = 69,
+	UnitHealth = 100, UnitShield, UnitShieldTrailing, Overshield1, Overshield2, Overshield3,
+	Overshield1Trailing, Overshield2Trailing, Overshield3Trailing, BoostEnergy, EquipmentEnergy,
+}
+public enum HudShader { Simple, Meter, Text, Gradient = 4, Crosshair, SingleColorMeter = 9, ShieldMeter = 11 }
 public enum HudTarget { Normal = 1, Enemy = 4, Headshot = 8, PlasmaTrack = 128 }
+
+// Dynamic Reach CHUD state flags evaluated per frame for meters (shield/health, equipment energy, vehicle boost).
+[Flags]
+public enum ReachHudFlags
+{
+	None = 0,
+	HasShield = 1 << 0,
+	ShieldWarning = 1 << 1,
+	Overshield1 = 1 << 2,
+	Overshield2 = 1 << 3,
+	Overshield3 = 1 << 4,
+	HasHealth = 1 << 5,
+	EquipmentReady = 1 << 6,
+	EquipmentDisabled = 1 << 7,
+	MotionSensor = 1 << 8,
+}
 
 // Active (slot 1) CHUD widget animation (.chad) keyframes sampled in Gen3WeaponHud.
 public sealed record HudAnimation(
@@ -122,6 +157,9 @@ public sealed record HudAnimation(
 	(float TimeMs, float Su, float Sv, float Tu, float Tv)[] Texture )
 {
 	public (float TimeMs, float X, float Y)[] Position { get; init; } = [];
+	public int Flags { get; init; }
+	public Gen3Function ColorCurve { get; init; }
+	public (float TimeMs, float Value)[] Flash { get; init; } = [];
 	public bool IsReach { get; init; }
 
 	public static HudAnimation Read( TagView widget )
@@ -146,27 +184,41 @@ public sealed record HudAnimation(
 		return new HudAnimation( inputSlot, (flags & 1) != 0, period, rot, scl, alp, tex );
 	}
 
-	public static HudAnimation ReadReach( TagView widget )
+	public static HudAnimation ReadReach( TagView widget ) => ReadReachSlot( widget, 1 );
+
+	public static HudAnimation ReadReachSlot( TagView widget, int slot )
 	{
 		var animData = widget.Element( 0x54, 0x64, 0 );
 		if ( animData.IsNull ) return null;
-		// Slot 1 = active animation (entry stride 0x14 -> offset 0x14: u8 flags, u8 function, tagRef chad at +4).
-		var entry = animData.At( 0x14 );
+		// Each animation slot has stride 0x14: u8 flags, u8 function, tagRef chad at +4 (1 = active, 2 = flashing).
+		var entry = animData.At( slot * 0x14 );
 		var flags = entry.U8( 0 );
 		var inputSlot = entry.U8( 1 );
 		var chad = entry.Reference( 4 );
 		if ( chad is null || chad.Address == 0 ) return null;
 
 		var d = chad.Data;
+		var chadFlags = d.U16( 0 );
 		var period = d.F32( 0x70 );
 		var pos = ReadPos( d.Element( 0x04, 0x20, 0 ), true );
 		var rot = ReadRot( d.Element( 0x10, 0x20, 0 ), true );
 		var scl = ReadScale( d.Element( 0x1C, 0x20, 0 ), true );
+		var colBlock = d.Element( 0x28, 0x20, 0 );
+		var colorCurve = colBlock.IsNull ? null : new Gen3Function( colBlock.Data( 0x0C ).ToArray() );
+		if ( colorCurve is { IsEmpty: true } ) colorCurve = null;
 		var alp = ReadAlpha( d.Element( 0x34, 0x20, 0 ), true );
+		var fls = ReadAlpha( d.Element( 0x40, 0x20, 0 ), true );
 		var tex = ReadTex( d.Element( 0x4C, 0x20, 0 ), true );
-		if ( pos.Length == 0 && rot.Length == 0 && scl.Length == 0 && alp.Length == 0 && tex.Length == 0 )
+		if ( pos.Length == 0 && rot.Length == 0 && scl.Length == 0 && colorCurve is null && alp.Length == 0 && fls.Length == 0 && tex.Length == 0 )
 			return null;
-		return new HudAnimation( inputSlot, (flags & 1) != 0, period, rot, scl, alp, tex ) { Position = pos, IsReach = true };
+		return new HudAnimation( inputSlot, (flags & 1) != 0, period, rot, scl, alp, tex )
+		{
+			Position = pos,
+			Flags = chadFlags,
+			ColorCurve = colorCurve,
+			Flash = fls,
+			IsReach = true,
+		};
 	}
 
 	static float KeyTime( TagView kf, bool reach ) => reach ? kf.F32( 0 ) : kf.U32( 0 );
@@ -216,25 +268,63 @@ public sealed record HudAnimation(
 		return list.ToArray();
 	}
 
-	// A time animation runs once from when its widget became active and holds its last key.
-	// Reach extern animations (slots 1/2) sample directly at rawInput * 1000 (milliradians for weapon error, 0..1000 for 0..1 inputs), and slot 3 holds 0.
+	// A time animation runs once from when its widget became active and holds its last key, unless Reach's loop (bit 1) or ping-pong (bit 2) flag is set.
+	// Reach extern animations (slots 1/2) sample directly at rawInput * 1000 (milliradians for weapon error, 0..255000 for 0..255 inputs), and slot 3 holds 0.
 	public float SampleTimeMs( float input01, float activeMs )
 	{
 		if ( IsReach )
 		{
 			if ( InputSlot == 3 ) return 0f;
+			float raw;
 			if ( InputSlot == 0 )
 			{
-				var t0 = PeriodMs > 0 ? Math.Clamp( activeMs / PeriodMs, 0f, 1f ) : 1f;
-				if ( Reverse ) t0 = 1f - t0;
-				return t0 * (PeriodMs > 0 ? PeriodMs : 1000f);
+				raw = activeMs;
 			}
-			var v = Reverse ? 1f - input01 : input01;
-			return MathF.Max( 0f, v * 1000f );
+			else
+			{
+				raw = MathF.Max( 0f, input01 * 1000f );
+			}
+			if ( PeriodMs > 0f )
+			{
+				if ( (Flags & 2) != 0 ) raw %= PeriodMs;
+				else if ( (Flags & 4) != 0 )
+				{
+					var span = PeriodMs * 2f;
+					raw %= span;
+					if ( raw > PeriodMs ) raw = span - raw;
+				}
+				else if ( InputSlot == 0 ) raw = Math.Clamp( raw, 0f, PeriodMs );
+			}
+			if ( Reverse ) raw = PeriodMs > 0f ? MathF.Max( 0f, PeriodMs - MathF.Min( PeriodMs, raw ) ) : 0f;
+			return MathF.Max( 0f, raw );
 		}
 		var t = InputSlot == 0 ? (PeriodMs > 0 ? Math.Clamp( activeMs / PeriodMs, 0f, 1f ) : 1f) : Math.Clamp( input01, 0f, 1f );
 		if ( Reverse ) t = 1f - t;
 		return t * (PeriodMs > 0 ? PeriodMs : 1000f);
+	}
+
+	public uint? SampleColor( float timeMs )
+	{
+		if ( ColorCurve is null || ColorCurve.IsEmpty ) return null;
+		var t = PeriodMs > 0f ? Math.Clamp( timeMs / PeriodMs, 0f, 1f ) : 0f;
+		return ColorCurve.ColorAt( ColorCurve.Evaluate( t ) );
+	}
+
+	public float SampleFlash( float timeMs )
+	{
+		if ( Flash is not { Length: > 0 } ) return 0f;
+		if ( Flash.Length == 1 || timeMs <= Flash[0].TimeMs ) return Flash[0].Value;
+		if ( timeMs >= Flash[^1].TimeMs ) return Flash[^1].Value;
+		for ( var i = 0; i < Flash.Length - 1; i++ )
+		{
+			if ( timeMs <= Flash[i + 1].TimeMs )
+			{
+				var span = MathF.Max( 1e-4f, Flash[i + 1].TimeMs - Flash[i].TimeMs );
+				var frac = (timeMs - Flash[i].TimeMs) / span;
+				return Flash[i].Value + (Flash[i + 1].Value - Flash[i].Value) * frac;
+			}
+		}
+		return Flash[^1].Value;
 	}
 
 	public (float X, float Y) SamplePosition( float timeMs )
@@ -412,17 +502,25 @@ public sealed class WeaponHud
 		public int ColorInputB { get; init; }
 		public int ColorInputC { get; init; }
 		public int ColorInputD { get; init; }
+		public int ColorInputE { get; init; }
 		public uint CustomColorA { get; init; }
 		public uint CustomColorB { get; init; }
 		public uint CustomColorC { get; init; }
 		public uint CustomColorD { get; init; }
 		public float[] CustomScalars { get; init; }
-		// Where each of the shader's six scalars comes from: 0 and 1 the external inputs, 2 to 5 the custom scalars, -2 constant one.
+		// Where each of the shader's six scalars comes from: 0 and 1 the external inputs, 2 to 5 the custom scalars, -2 constant one, -3 flash.
 		public int[] ScalarOutputs { get; init; }
 		public HudAnimation ActiveAnim { get; init; }
+		public HudAnimation FlashAnim { get; init; }
+		public ReachHudFlags ReachRequireAll { get; init; }
+		public ReachHudFlags ReachRequireAny { get; init; }
+		public ReachHudFlags ReachForbidAny { get; init; }
+		public ReachHudFlags ReachFlashAny { get; init; }
+		public bool HasReachFlash { get; init; }
 		public bool IsReach { get; init; }
 
 		public bool ScalarIsInput( int output ) => ScalarOutputs[output] is 0 or 1;
+		public bool ScalarIsFlash( int output ) => ScalarOutputs[output] == -3;
 		public HudInput ScalarInput( int output ) => ScalarOutputs[output] == 1 ? Input2 : Input;
 		public float CustomScalar( int output ) => ScalarOutputs[output] switch
 		{
@@ -434,6 +532,14 @@ public sealed class WeaponHud
 		public bool Visible( int zoom, bool left, HudTarget target = HudTarget.Normal ) =>
 			(ZoomMask & (1 << (zoom + 1))) != 0 && (HandMask & (left ? 2 : 1)) != 0 &&
 			(TargetMask == 0 || (TargetMask & (int)target) != 0);
+
+		public bool VisibleReach( ReachHudFlags flags ) =>
+			(flags & ReachRequireAll) == ReachRequireAll &&
+			(ReachRequireAny == ReachHudFlags.None || (flags & ReachRequireAny) != 0) &&
+			(flags & ReachForbidAny) == 0;
+
+		public bool IsReachFlashing( ReachHudFlags flags ) =>
+			HasReachFlash && (flags & ReachFlashAny) != 0;
 
 		public int Grenade => Anchor is >= HudAnchor.Frag and <= HudAnchor.Fire ? (int)Anchor - (int)HudAnchor.Frag : -1;
 	}
@@ -554,6 +660,11 @@ public sealed class WeaponHud
 		public int Target;
 		public bool Binoculars;
 		public int GrenadeSelect;
+		public ReachHudFlags RequireAll;
+		public ReachHudFlags RequireAny;
+		public ReachHudFlags ForbidAny;
+		public ReachHudFlags FlashAny;
+		public bool HasFlash;
 	}
 
 	static void ReadReach( TagView data, List<Widget> widgets )
@@ -561,8 +672,10 @@ public sealed class WeaponHud
 		foreach ( var group in data.Block( 0, 0xDC ) )
 		{
 			var cls = group.U8( 4 );
-			if ( cls is not (1 or 2 or 4) ) continue;
-			if ( group.StringId( 0 )?.EndsWith( "_halfscreen", StringComparison.OrdinalIgnoreCase ) == true ) continue;
+			var groupName = group.StringId( 0 );
+			var isHealthMeter = cls == 0 && string.Equals( groupName, "health_meter", StringComparison.OrdinalIgnoreCase );
+			if ( cls is not (1 or 2 or 3 or 4) && !isHealthMeter ) continue;
+			if ( groupName?.EndsWith( "_halfscreen", StringComparison.OrdinalIgnoreCase ) == true ) continue;
 
 			var state = new ReachState { Zoom = 7, Hands = 3 };
 			if ( !ApplyReachState( group, ref state ) ) continue;
@@ -604,8 +717,9 @@ public sealed class WeaponHud
 				continue;
 			}
 
-			if ( cls == 1 && !parent.IsNull && anchor is not (HudAnchor.TopRight or HudAnchor.TopLeft or HudAnchor.Crosshair) ) continue;
+			if ( cls == 1 && !parent.IsNull && anchor is not (HudAnchor.TopRight or HudAnchor.TopLeft or HudAnchor.Crosshair or HudAnchor.BottomLeft) ) continue;
 			if ( cls == 2 && !parent.IsNull && !state.Binoculars && anchor is not (HudAnchor.Crosshair or HudAnchor.Center) ) continue;
+			if ( (cls == 3 || isHealthMeter) && !parent.IsNull && anchor != HudAnchor.TopCenter ) continue;
 			foreach ( var bitmap in group.Block( 0x98, 0x9C ) ) AddReach( bitmap, false, parent, anchor, state, widgets );
 			foreach ( var text in group.Block( 0xA4, 0x84 ) ) AddReach( text, true, parent, anchor, state, widgets );
 		}
@@ -629,6 +743,7 @@ public sealed class WeaponHud
 		var shader = MapReachShader( render.U8( 0 ) );
 		if ( (int)shader < 0 ) return;
 
+		var widgetName = w.StringId( 0 );
 		var input = MapReachInput( w.U16( 8 ) );
 		var input2 = MapReachInput( w.U16( 10 ) );
 		var zoomLabel = 0;
@@ -637,13 +752,17 @@ public sealed class WeaponHud
 			var label = w.StringId( 0x80 );
 			if ( label?.EndsWith( 'x' ) != true || !int.TryParse( label[..^1], out zoomLabel ) ) return;
 		}
-		if ( !text && shader is not (HudShader.Simple or HudShader.Crosshair or HudShader.Meter or HudShader.Gradient or HudShader.SingleColorMeter) ) return;
-		if ( !text && shader == HudShader.Meter && (input is not (HudInput.Loaded or HudInput.Battery or HudInput.Charge or HudInput.Heat) || w.StringId( 0 )?.StartsWith( "meter_border" ) == true) )
+		if ( !text && shader is not (HudShader.Simple or HudShader.Crosshair or HudShader.Meter or HudShader.Gradient or HudShader.SingleColorMeter or HudShader.ShieldMeter) ) return;
+		if ( !text && shader == HudShader.Meter && (input is not (HudInput.Loaded or HudInput.Battery or HudInput.Charge or HudInput.Heat or HudInput.BoostEnergy or HudInput.EquipmentEnergy or HudInput.UnitHealth) || widgetName?.StartsWith( "meter_border" ) == true) )
+			return;
+		// Skip the boot-only flash blob and the top compass inside Reach's health_meter collection.
+		if ( !text && string.Equals( widgetName, "shield_boot_blob", StringComparison.OrdinalIgnoreCase ) )
 			return;
 
-		var anim = text ? null : HudAnimation.ReadReach( w );
-		// Skip dormant flash overlays whose active animation holds alpha at 0.
-		if ( anim is { Alpha.Length: > 0 } && Array.TrueForAll( anim.Alpha, k => k.Alpha <= 0.001f ) )
+		var anim = text ? null : HudAnimation.ReadReachSlot( w, 1 );
+		var flashAnim = text ? null : HudAnimation.ReadReachSlot( w, 2 );
+		// Skip dormant flash overlays whose active animation holds alpha at 0 (unless they have a dynamic flash state).
+		if ( !state.HasFlash && anim is { Alpha.Length: > 0 } && Array.TrueForAll( anim.Alpha, k => k.Alpha <= 0.001f ) )
 			return;
 
 		var flags = text ? 0u : w.U32( 0x7C );
@@ -689,6 +808,7 @@ public sealed class WeaponHud
 			anchor = childAnchor;
 		}
 		if ( (int)anchor < 0 ) return;
+		if ( !text && anchor == HudAnchor.TopCenter && input == HudInput.Yaw ) return;
 
 		// Reach stores Origin in [0, 1] with (0.5, 0.5) centered; Halo 3 uses [-1, +1] with (0, 0) centered.
 		var originX = placement.F32( 4 ) * 2f - 1f;
@@ -708,6 +828,7 @@ public sealed class WeaponHud
 			ColorInputB = render.U16( 0x56 ),
 			ColorInputC = render.U16( 0x58 ),
 			ColorInputD = render.U16( 0x5A ),
+			ColorInputE = render.U16( 0x5C ),
 			CustomColorA = customA,
 			CustomColorB = customB,
 			CustomColorC = customC,
@@ -720,11 +841,17 @@ public sealed class WeaponHud
 				MapReachScalarOutput( render.U16( 0x68 ) ), MapReachScalarOutput( render.U16( 0x6A ) ),
 			],
 			ActiveAnim = anim,
+			FlashAnim = flashAnim,
+			ReachRequireAll = state.RequireAll,
+			ReachRequireAny = state.RequireAny,
+			ReachForbidAny = state.ForbidAny,
+			ReachFlashAny = state.FlashAny,
+			HasReachFlash = state.HasFlash,
 			IsReach = true,
 		} );
 	}
 
-	// Reach State Data (0x38): CNF Yes groups (+0x00) and forbidden No groups (+0x18); Flash (+0x0C) does not hide widgets.
+	// Reach State Data (0x38): CNF Yes groups (+0x00), Flash groups (+0x0C) and forbidden No groups (+0x18).
 	static bool ApplyReachState( TagView widget, ref ReachState state )
 	{
 		var s = widget.Element( 0x1C, 0x38, 0 );
@@ -740,11 +867,27 @@ public sealed class WeaponHud
 			var targetMask = 0;
 			var binoculars = false;
 			var grenadeSelect = 0;
+			var posFlags = ReachHudFlags.None;
+			var negFlags = ReachHudFlags.None;
+			var posCount = 0;
 
 			foreach ( var t in triggers )
 			{
 				var inverted = (t.U8( 0 ) & 1) != 0;
 				var id = t.I32( 4 );
+				if ( MapReachFlag( id ) is { } mapped )
+				{
+					if ( inverted == mapped.Inverted )
+					{
+						posFlags |= mapped.Flag;
+						posCount++;
+					}
+					else
+					{
+						negFlags |= mapped.Flag;
+					}
+					continue;
+				}
 				switch ( id )
 				{
 					case 83: zoomMask |= inverted ? 1 : 6; break;
@@ -775,7 +918,32 @@ public sealed class WeaponHud
 			if ( targetMask != 0 ) { state.Target = state.Target == 0 ? targetMask : (state.Target & targetMask); continue; }
 			if ( binoculars ) { state.Binoculars = true; continue; }
 			if ( grenadeSelect != 0 ) { state.GrenadeSelect = grenadeSelect; continue; }
+			if ( posCount > 0 )
+			{
+				if ( posCount == 1 ) state.RequireAll |= posFlags;
+				else state.RequireAny |= posFlags;
+				continue;
+			}
+			if ( negFlags != ReachHudFlags.None )
+			{
+				state.ForbidAny |= negFlags;
+				continue;
+			}
 			return false;
+		}
+
+		foreach ( var group in s.Block( 0x0C, 0x0C ) )
+		{
+			foreach ( var t in group.Block( 0, 8 ) )
+			{
+				var inverted = (t.U8( 0 ) & 1) != 0;
+				var id = t.I32( 4 );
+				if ( MapReachFlag( id ) is { } mapped && inverted == mapped.Inverted )
+				{
+					state.HasFlash = true;
+					state.FlashAny |= mapped.Flag;
+				}
+			}
 		}
 
 		foreach ( var group in s.Block( 0x18, 0x0C ) )
@@ -784,6 +952,13 @@ public sealed class WeaponHud
 			{
 				var inverted = (t.U8( 0 ) & 1) != 0;
 				var id = t.I32( 4 );
+				if ( MapReachFlag( id ) is { } mapped )
+				{
+					// A No trigger hides the widget when its condition holds: forbid positive flags, require negated ones.
+					if ( inverted == mapped.Inverted ) state.ForbidAny |= mapped.Flag;
+					else state.RequireAll |= mapped.Flag;
+					continue;
+				}
 				if ( inverted ) continue;
 				switch ( id )
 				{
@@ -803,12 +978,29 @@ public sealed class WeaponHud
 		return state.Zoom != 0 && state.Hands != 0;
 	}
 
+	static (ReachHudFlags Flag, bool Inverted)? MapReachFlag( int triggerId ) => triggerId switch
+	{
+		31 => (ReachHudFlags.ShieldWarning, false),
+		32 => (ReachHudFlags.HasShield, false),
+		33 => (ReachHudFlags.Overshield1, false),
+		34 => (ReachHudFlags.Overshield2, false),
+		35 => (ReachHudFlags.Overshield3, false),
+		47 => (ReachHudFlags.MotionSensor, false),
+		48 => (ReachHudFlags.MotionSensor, true),
+		50 => (ReachHudFlags.HasHealth, false),
+		53 => (ReachHudFlags.EquipmentDisabled, false),
+		54 => (ReachHudFlags.EquipmentReady, false),
+		_ => null,
+	};
+
 	static HudAnchor MapReachAnchor( int anchor ) => anchor switch
 	{
 		0 => HudAnchor.Parent,
 		1 => HudAnchor.TopLeft,
+		2 => HudAnchor.TopCenter,
 		3 => HudAnchor.TopRight,
 		4 => HudAnchor.Center,
+		5 => HudAnchor.BottomLeft,
 		17 => HudAnchor.Crosshair,
 		_ => (HudAnchor)(-1),
 	};
@@ -818,6 +1010,7 @@ public sealed class WeaponHud
 		0 or 1 => HudShader.Simple,
 		2 => HudShader.Meter,
 		3 => HudShader.Text,
+		4 => HudShader.ShieldMeter,
 		5 => HudShader.Gradient,
 		6 => HudShader.Crosshair,
 		10 => HudShader.SingleColorMeter,
@@ -827,6 +1020,16 @@ public sealed class WeaponHud
 	static HudInput MapReachInput( int input ) => input switch
 	{
 		1 => (HudInput)1,
+		23 => HudInput.UnitHealth,
+		25 => HudInput.UnitShield,
+		26 => HudInput.Overshield1,
+		27 => HudInput.Overshield2,
+		28 => HudInput.Overshield3,
+		29 => HudInput.UnitShieldTrailing,
+		30 => HudInput.Overshield1Trailing,
+		31 => HudInput.Overshield2Trailing,
+		32 => HudInput.Overshield3Trailing,
+		35 => HudInput.BoostEnergy,
 		37 => HudInput.Yaw,
 		38 => HudInput.Pitch,
 		47 => HudInput.Loaded,
@@ -839,16 +1042,18 @@ public sealed class WeaponHud
 		64 => HudInput.GrenadeCount,
 		66 => HudInput.Charge,
 		69 => HudInput.RemoteDetonate,
+		73 => HudInput.EquipmentEnergy,
 		_ => 0,
 	};
 
-	// Reach scalar outputs shift +2 (0=Zero, 1=One, 2=InputA, 3=InputB, 4..7=CustomA..D) vs Halo 3 (0=InputA, 1=InputB, 2..5=CustomA..D).
+	// Reach scalar outputs shift +2 (0=Zero, 1=One, 2=InputA, 3=InputB, 4..7=CustomA..D, 8=Flash) vs Halo 3 (0=InputA, 1=InputB, 2..5=CustomA..D).
 	static int MapReachScalarOutput( int output ) => output switch
 	{
 		1 => -2,
 		2 => 0,
 		3 => 1,
 		>= 4 and <= 7 => output - 2,
+		8 => -3,
 		_ => -1,
 	};
 }

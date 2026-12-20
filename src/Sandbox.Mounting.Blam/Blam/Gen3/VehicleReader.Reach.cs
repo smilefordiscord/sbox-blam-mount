@@ -146,7 +146,14 @@ public static partial class VehicleReader
 				EntryFacingAngle: s.F32( 0x108 ),
 				MaximumRelativeVelocity: s.F32( 0x10C ),
 				TurnoverTime: s.F32( 0x24 ),
-				HudTagPath: string.IsNullOrEmpty( hud ) ? defaultHud : hud ) );
+				HudTagPath: string.IsNullOrEmpty( hud ) ? defaultHud : hud )
+			{
+				OpenTime = s.F32( 0x110 ),
+				CloseTime = s.F32( 0x114 ),
+				OpenFunctionName = s.StringId( 0x118 ) ?? "",
+				OpeningFunctionName = s.StringId( 0x11C ) ?? "",
+				ClosingFunctionName = s.StringId( 0x120 ) ?? "",
+			} );
 		}
 		return seats;
 	}

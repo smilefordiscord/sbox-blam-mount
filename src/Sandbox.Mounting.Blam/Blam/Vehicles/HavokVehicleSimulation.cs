@@ -499,6 +499,7 @@ public sealed partial class HavokVehicleSimulation
 		o.SlideSpeed = Vector3.Dot( velocity, state.Left );
 		o.VerticalSpeed = velocity.Z;
 		o.BoostFraction = BoostFraction;
+		o.BoostEnergy = BoostEnergy;
 		o.Boosting = boosting;
 		o.BoostHeld = boostWanted && Definition.HasBoost;
 		o.SeatPower = seatPower;

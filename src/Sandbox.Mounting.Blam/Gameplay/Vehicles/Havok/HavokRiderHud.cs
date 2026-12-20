@@ -6,6 +6,7 @@ public sealed class HavokRiderHud
 {
 	public string Game { get; private init; }
 	public string SeatHud { get; private init; }
+	public HavokVehicle Vehicle { get; private init; }
 	public IReadOnlyList<HavokVehicle> Guns { get; private init; }
 	public bool AllowsWeapons { get; private init; }
 
@@ -16,7 +17,7 @@ public sealed class HavokRiderHud
 		var guns = new List<HavokVehicle>();
 		AddGun( root, rider, guns );
 		foreach ( var turret in root.ChildTurrets ) AddGun( turret, rider, guns );
-		return new HavokRiderHud { Game = vehicle.GameIdent, SeatHud = seat.Tag?.HudTagPath, Guns = guns, AllowsWeapons = seat.AllowWeapons };
+		return new HavokRiderHud { Game = vehicle.GameIdent, SeatHud = seat.Tag?.HudTagPath, Vehicle = root, Guns = guns, AllowsWeapons = seat.AllowWeapons };
 	}
 
 	static void AddGun( HavokVehicle vehicle, PlayerController rider, List<HavokVehicle> guns )

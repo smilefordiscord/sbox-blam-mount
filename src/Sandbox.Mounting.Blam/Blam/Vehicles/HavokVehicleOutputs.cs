@@ -89,6 +89,7 @@ public sealed class HavokVehicleOutputs
 	public float Hover { get; internal set; }
 
 	public float BoostFraction { get; internal set; }
+	public float BoostEnergy { get; internal set; } = 1f;
 	public bool Boosting { get; internal set; }
 	public bool BoostHeld { get; internal set; }
 	// Halo 3's running trick (1 left roll, 2 right roll, 3 loop) or Reach's (its trick block index + 1), and how far through it is (0-1).
@@ -165,6 +166,7 @@ public sealed class HavokVehicleOutputs
 		Array.Copy( other.HoverCompression, HoverCompression, HoverCompression.Length );
 		Hover = other.Hover;
 		BoostFraction = other.BoostFraction;
+		BoostEnergy = other.BoostEnergy;
 		Boosting = other.Boosting;
 		BoostHeld = other.BoostHeld;
 		TrickType = other.TrickType;

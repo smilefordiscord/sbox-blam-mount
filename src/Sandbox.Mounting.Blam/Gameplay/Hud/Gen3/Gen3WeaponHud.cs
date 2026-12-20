@@ -29,7 +29,9 @@ public sealed class Gen3WeaponHud : Component
 	}
 
 	static RealTimeSince _drew = 100;
+	static RealTimeSince _drewReachAbility = 100;
 	public static bool DrawsCrosshair => _drew < 0.5f;
+	public static bool DrawsReachAbilityMeter => _drewReachAbility < 0.5f;
 
 	static readonly ConditionalWeakTable<Scene, Gen3WeaponHud> _byScene = new();
 
@@ -68,11 +70,18 @@ public sealed class Gen3WeaponHud : Component
 	Vector2 _screen;
 	float _scale, _reticleScale;
 	bool _reticle;
+	bool _elite;
+	bool _hidesReticle;
 	HudTarget _target;
+	ReachHudFlags _reachFlags;
+	float _reachHealth, _reachShield, _reachShieldTrailing, _reachBoostEnergy, _reachAbilityEnergy;
+	float _shieldLagDelay, _shieldWarnTimer;
+	bool _hadShield;
 	string _lastError;
 
-	// When each drawn widget became active, for its time animation.
+	// When each drawn widget became active, for its time animation, and its last Reach flash state.
 	readonly Dictionary<WeaponHud.Widget, float> _activeSince = new( ReferenceEqualityComparer.Instance );
+	readonly Dictionary<WeaponHud.Widget, bool> _wasFlashing = new( ReferenceEqualityComparer.Instance );
 	readonly HashSet<WeaponHud.Widget> _activeNow = new( ReferenceEqualityComparer.Instance );
 	readonly List<WeaponHud.Widget> _inactive = new();
 
@@ -112,15 +121,19 @@ public sealed class Gen3WeaponHud : Component
 		var seated = HavokRiderHud.For( player );
 		if ( weapon?.Tag is null || (seated is null ? !weapon.IsSupportWeapon && HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) : !seated.AllowsWeapons) ) weapon = null;
 		var rider = seated is { IsGen3: true } ? seated : null;
+		var ability = player.IsValid() ? ReachArmorAbilityController.For( player ) : null;
+		if ( ability is not { HasAbility: true, Definition: not null } ) ability = null;
 		// A held weapon's HUD comes from its own game; a seat of another game's vehicle then draws nothing of its own.
-		if ( (weapon?.GameIdent ?? rider?.Game) is { } game )
+		if ( (weapon?.GameIdent ?? rider?.Game ?? ability?.GameIdent) is { } game )
 			GameIdent = game;
 		if ( rider is not null && weapon is not null && !string.Equals( rider.Game, GameIdent, StringComparison.OrdinalIgnoreCase ) )
 			rider = null;
 		var mount = Gen3Mount.Find( GameIdent );
 		var combat = mount?.Combat;
-		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" )
-			|| ReachArmorAbilityController.HidesReticule( player ) )
+		var isReach = mount?.Game.Offsets.HudInterface.ReachHud == true;
+		var hidesReticle = ReachArmorAbilityController.HidesReticule( player );
+		if ( combat is null || (weapon is null && rider is null && !(isReach && ability is not null)) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" )
+			|| (!isReach && hidesReticle) )
 		{
 			_renderer?.Clear();
 			return;
@@ -139,7 +152,13 @@ public sealed class Gen3WeaponHud : Component
 			_scale = _screen.y / ReferenceHeight;
 			_reticleScale = _scale * ReticleFactor( mount.Game.ReferenceFovDegrees );
 			_reticle = false;
+			_hidesReticle = hidesReticle;
+			_elite = isReach && player.Renderer?.Model?.Name?.Contains( "elite", StringComparison.OrdinalIgnoreCase ) == true;
 
+			if ( isReach )
+				UpdateReachMeters( player, rider, ability, seated is not null );
+
+			var drewReachAbility = false;
 			if ( rider is not null )
 			{
 				// The vehicle weapons' HUDs, then the seat's unit HUD with the gun's state; the reticles go red on a target in the gun's autoaim along the view.
@@ -154,6 +173,7 @@ public sealed class Gen3WeaponHud : Component
 				Draw( HudWeapon.Of( firing, player ), _data.Get( rider.SeatHud ), false, false );
 			}
 
+			var drewUnitHud = false;
 			if ( weapon is not null )
 			{
 				var held = HudWeapon.Of( weapon );
@@ -161,23 +181,55 @@ public sealed class Gen3WeaponHud : Component
 					? HudTarget.PlasmaTrack
 					: Target( combat, player, weapon.Tag, weapon.ZoomLevel, weapon.EyePosition, weapon.EyeAngles.Forward, weapon.ChargeLevel >= 1 && weapon.Tag.WeaponType == "plasma pistol" );
 				var binoculars = weapon.ZoomLevel >= 0 && weapon.Tag.MagnificationLevels == 0;
-				if ( !binoculars )
+				if ( !binoculars && !hidesReticle )
 				{
 					Draw( held, _data.Get( weapon.Tag.HudInterface ), false, false );
 					if ( !_reticle && weapon.DualWielding && weapon.LeftWeapon is { Tag: not null } left )
 						Draw( HudWeapon.Of( left ), _data.Get( left.Tag.HudInterface ), true, false );
 				}
-				if ( binoculars || (weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable) )
-					Draw( held, _data.Get( _data.UnitHud ), false, true );
+				if ( binoculars || isReach || (weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable) )
+				{
+					var unitPath = _elite ? (_data.EliteUnitHud ?? _data.UnitHud) : _data.UnitHud;
+					var drawGrenades = weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable;
+					Draw( held, _data.Get( unitPath ), false, true, drawGrenades );
+					drewUnitHud = true;
+				}
+			}
+
+			if ( isReach )
+			{
+				var emptyWeapon = new HudWeapon( null, -1, 0, 0, 0, false, 0, 0, player.EyeAngles );
+				if ( !drewUnitHud )
+				{
+					var unitPath = _elite ? (_data.EliteUnitHud ?? _data.UnitHud) : _data.UnitHud;
+					Draw( emptyWeapon, _data.Get( unitPath ), false, true, drawGrenades: false );
+				}
+				// Draw Reach's personal equipment energy meter at bottom-left unless the vehicle seat already draws its own boost meter there.
+				var seatHasMeter = rider is not null && _data.Get( rider.SeatHud ) is { } seatHud
+					&& seatHud.Widgets.Any( w => w.Anchor == HudAnchor.BottomLeft );
+				if ( ability is not null && !seatHasMeter && _data.Get( ability.Definition.HudInterfaceTag ) is { } abilityHud )
+				{
+					var before = _quads.Count;
+					Draw( emptyWeapon, abilityHud, false, false );
+					drewReachAbility = _quads.Count > before;
+				}
 			}
 
 			_inactive.Clear();
 			foreach ( var widget in _activeSince.Keys )
 				if ( !_activeNow.Contains( widget ) ) _inactive.Add( widget );
-			foreach ( var widget in _inactive ) _activeSince.Remove( widget );
+			foreach ( var widget in _inactive )
+			{
+				_activeSince.Remove( widget );
+				_wasFlashing.Remove( widget );
+			}
 
 			_renderer ??= Components.GetOrCreate<HaloHudRenderer>();
-			if ( _renderer.Submit( camera, _quads ) && _reticle ) _drew = 0;
+			if ( _renderer.Submit( camera, _quads ) )
+			{
+				if ( _reticle ) _drew = 0;
+				if ( drewReachAbility ) _drewReachAbility = 0;
+			}
 		}
 		catch ( Exception e )
 		{
@@ -185,6 +237,56 @@ public sealed class Gen3WeaponHud : Component
 			if ( e.Message != _lastError ) Log.Warning( $"Halo 3 HUD: {e.Message}" );
 			_lastError = e.Message;
 		}
+	}
+
+	// Samples Reach player vitals (with shield damage lag), vehicle boost energy and armor ability state for CHUD meters.
+	void UpdateReachMeters( PlayerController player, HavokRiderHud rider, ReachArmorAbilityController ability, bool inVehicle )
+	{
+		var dt = Math.Clamp( Time.Delta, 0f, 0.1f );
+		var maxHealth = MathF.Max( HaloPlayerVitals.GetMaxHealth( player ), 1f );
+		_reachHealth = Math.Clamp( HaloPlayerVitals.GetHealth( player ) / maxHealth, 0f, 1f );
+
+		var maxArmour = MathF.Max( HaloPlayerVitals.GetMaxArmour( player ), 1f );
+		_reachShield = MathF.Max( 0f, HaloPlayerVitals.GetArmour( player ) / maxArmour );
+		if ( _reachShield > 0.001f )
+		{
+			_hadShield = true;
+			_shieldWarnTimer = 0f;
+		}
+		else if ( _hadShield )
+		{
+			_shieldWarnTimer = 3f;
+			_hadShield = false;
+		}
+		else if ( _shieldWarnTimer > 0f )
+		{
+			_shieldWarnTimer = MathF.Max( 0f, _shieldWarnTimer - dt );
+		}
+
+		if ( _reachShield >= _reachShieldTrailing )
+		{
+			_reachShieldTrailing = _reachShield;
+			_shieldLagDelay = 0f;
+		}
+		else
+		{
+			_shieldLagDelay += dt;
+			if ( _shieldLagDelay >= 0.25f )
+				_reachShieldTrailing = MathF.Max( _reachShield, _reachShieldTrailing - 1.2f * dt );
+		}
+
+		_reachBoostEnergy = rider?.Vehicle is { IsValid: true } vehicle ? Math.Clamp( vehicle.BoostEnergy, 0f, 1f ) : 1f;
+		_reachAbilityEnergy = ability is not null ? Math.Clamp( ability.Energy, 0f, 1f ) : 0f;
+
+		var flags = ReachHudFlags.HasHealth | ReachHudFlags.HasShield | ReachHudFlags.MotionSensor;
+		if ( _shieldWarnTimer > 0f && _reachShield <= 0.001f ) flags |= ReachHudFlags.ShieldWarning;
+		if ( _reachShield > 1f ) flags |= ReachHudFlags.Overshield1;
+		if ( _reachShield > 2f ) flags |= ReachHudFlags.Overshield2;
+		if ( _reachShield > 3f ) flags |= ReachHudFlags.Overshield3;
+		if ( inVehicle ) flags |= ReachHudFlags.EquipmentDisabled;
+		if ( ability is not null && _reachAbilityEnergy + 1e-4f >= ability.Definition.MinimumActivationEnergy )
+			flags |= ReachHudFlags.EquipmentReady;
+		_reachFlags = flags;
 	}
 
 	// An enemy in full autoaim turns the reticle red, a headshot target in the autoaim width too, and the charged plasma pistol's tracking.
@@ -197,21 +299,36 @@ public sealed class Gen3WeaponHud : Component
 		return target.Point.Distance( target.Unit.Head ) <= HaloUnits.ToInches( width ) + 0.01f ? HudTarget.Headshot : HudTarget.Enemy;
 	}
 
-	void Draw( HudWeapon weapon, WeaponHud hud, bool left, bool unit )
+	void Draw( HudWeapon weapon, WeaponHud hud, bool left, bool unit, bool drawGrenades = true )
 	{
 		if ( hud is null ) return;
 		foreach ( var w in hud.Widgets )
 		{
 			if ( !w.Visible( weapon.Zoom, left, _target ) ) continue;
+			if ( w.IsReach && !w.VisibleReach( _reachFlags ) ) continue;
 			var grenade = w.Grenade;
 			// Sandbox owns the ammo display for both hands. Keep the scope's own
-			// markings and meters, which are anchored to the crosshair.
-			if ( unit && (weapon.Zoom < 0 ? grenade < 0 : w.Anchor != HudAnchor.Center) ) continue;
-			if ( !unit && w.Anchor != HudAnchor.Crosshair ) continue;
+			// markings and meters, which are anchored to the crosshair (plus Reach TopCenter/BottomLeft meters).
+			if ( unit )
+			{
+				if ( weapon.Zoom < 0 )
+				{
+					var allowGrenade = grenade >= 0 && drawGrenades;
+					var allowMeter = w.IsReach && w.Anchor == HudAnchor.TopCenter;
+					if ( !allowGrenade && !allowMeter ) continue;
+				}
+				else if ( w.Anchor != HudAnchor.Center ) continue;
+			}
+			else
+			{
+				var allowCrosshair = w.Anchor == HudAnchor.Crosshair && !_hidesReticle;
+				var allowMeter = w.IsReach && w.Anchor == HudAnchor.BottomLeft;
+				if ( !allowCrosshair && !allowMeter ) continue;
+			}
 			if ( w.Input == HudInput.GrenadeSelected && grenade != weapon.SelectedGrenade ) continue;
 			if ( w.Input == HudInput.Charge && weapon.Charge <= 0 ) continue;
 
-			var anchor = grenade >= 0 ? new Vector2( 64 + grenade * 68, 42 ) * _scale : _screen * 0.5f;
+			var anchor = AnchorPosition( w.Anchor, grenade );
 			var count = grenade >= 0 ? weapon.GrenadeCount( grenade ) : 0;
 			var low = w.Input switch
 			{
@@ -237,8 +354,51 @@ public sealed class Gen3WeaponHud : Component
 			}
 
 			_activeNow.Add( w );
-			if ( !_activeSince.TryGetValue( w, out var activeAt ) ) _activeSince[w] = activeAt = RealTime.Now;
+			var flashing = w.IsReach && w.IsReachFlashing( _reachFlags );
+			if ( !_activeSince.TryGetValue( w, out var activeAt ) || (_wasFlashing.TryGetValue( w, out var prevFlash ) && prevFlash != flashing) )
+				_activeSince[w] = activeAt = RealTime.Now;
+			_wasFlashing[w] = flashing;
 			var activeMs = (RealTime.Now - activeAt) * 1000f;
+
+			// Evaluate active (or Reach flash) .chad animation (position, rotation, scale, color, alpha, flash scalar, texture UV).
+			var animPx = 0f;
+			var animPy = 0f;
+			var yawRad = 0f;
+			var animSx = 1f;
+			var animSy = 1f;
+			var animAlpha = 1f;
+			var animFlash = 0f;
+			uint? animColor = null;
+			(float Su, float Sv, float Tu, float Tv)? animTex = null;
+			var activeAnim = flashing ? w.FlashAnim : w.ActiveAnim;
+			if ( activeAnim is { } anim )
+			{
+				var inputKind = anim.InputSlot == 2 ? w.Input2 : w.Input;
+				var inputVal = inputKind switch
+				{
+					HudInput.Charge => Math.Clamp( weapon.Charge, 0f, 1f ),
+					HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ),
+					HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
+					HudInput.Pitch => Math.Clamp( 0.5f - weapon.Eye.pitch / 180f, 0f, 1f ),
+					HudInput.Yaw => ((weapon.Eye.yaw % 360f) + 360f) % 360f / 360f,
+					HudInput.WeaponError or HudInput.WeaponError2 => weapon.ErrorRad,
+					HudInput.UnitHealth => _reachHealth * 255f,
+					HudInput.UnitShield => _reachShield * 255f,
+					HudInput.BoostEnergy => _reachBoostEnergy,
+					HudInput.EquipmentEnergy => _reachAbilityEnergy * 255f,
+					HudInput.RemoteDetonate => 0f,
+					_ => w.IsReach ? 0f : 1f,
+				};
+				var timeMs = anim.SampleTimeMs( inputVal, activeMs );
+				(animPx, animPy) = anim.SamplePosition( timeMs );
+				yawRad = anim.SampleRotation( timeMs );
+				(animSx, animSy) = anim.SampleScale( timeMs );
+				animAlpha = Math.Clamp( anim.SampleAlpha( timeMs ), 0f, 1f );
+				animFlash = anim.SampleFlash( timeMs );
+				animColor = anim.SampleColor( timeMs );
+				animTex = anim.SampleTexture( timeMs );
+			}
+			if ( animAlpha <= 0.001f ) continue;
 
 			var highRes = w.Shader == HudShader.Simple ? HighResScope( w.Sprite ) : null;
 			Texture page;
@@ -249,15 +409,18 @@ public sealed class Gen3WeaponHud : Component
 			else if ( w.Shader == HudShader.Simple )
 			{
 				// The simple shader moves colours A and B towards colour D by scalar A (the laser's charge triangle whitens as it charges).
-				var towardD = w.ScalarIsInput( 0 ) ? MathF.Round( InputValue( w.ScalarInput( 0 ), weapon ) * 16f ) / 16f : Math.Clamp( w.CustomScalar( 0 ), 0f, 1f );
-				var cA = LerpRgb( ResolvedColor( w, w.ColorInputA ), ResolvedColor( w, w.ColorInputD ), towardD );
+				var towardD = w.ScalarIsInput( 0 ) ? MathF.Round( InputValue( w.ScalarInput( 0 ), weapon ) * 16f ) / 16f
+					: w.ScalarIsFlash( 0 ) ? MathF.Round( Math.Clamp( animFlash, 0f, 1f ) * 16f ) / 16f
+					: Math.Clamp( w.CustomScalar( 0 ), 0f, 1f );
+				var baseA = animColor is { } ovA ? QuantizeRgb( ovA ) : ResolvedColor( w, w.ColorInputA );
+				var cA = LerpRgb( baseA, ResolvedColor( w, w.ColorInputD ), towardD );
 				var cB = LerpRgb( ResolvedColor( w, w.ColorInputB ), ResolvedColor( w, w.ColorInputD ), towardD );
 				page = Page( new PageKey( w.Sprite.Bitmap, w.Sprite.Image, PageMode.Simple, cA, cB, ResolvedColor( w, w.ColorInputC ) ) );
 			}
 			else
 			{
 				var pageMode = w.Shader == HudShader.Crosshair ? PageMode.Alpha
-					: w.Shader == HudShader.Meter ? PageMode.MeterBlue
+					: w.Shader == HudShader.Meter && !w.IsReach ? PageMode.MeterBlue
 					: PageMode.Raw;
 				page = Page( new PageKey( w.Sprite.Bitmap, w.Sprite.Image, pageMode ) );
 			}
@@ -307,11 +470,56 @@ public sealed class Gen3WeaponHud : Component
 				};
 				color = Color.White;
 			}
+			else if ( w.Shader == HudShader.ShieldMeter && w.IsReach )
+			{
+				var valA = Math.Clamp( InputValue( w.ScalarInput( 0 ), weapon ), 0f, 1f );
+				var valB = Math.Clamp( InputValue( w.ScalarInput( 1 ), weapon ), 0f, 1f );
+				if ( valB <= 0f ) valA = valB = -0.001f;
+				var sC = Math.Clamp( w.CustomScalar( 2 ), 0f, 1f );
+				var sD = Math.Clamp( w.CustomScalar( 3 ), 0f, 1f );
+				var sE = Math.Clamp( w.ScalarIsFlash( 4 ) ? animFlash : w.CustomScalar( 4 ), 0f, 1f );
+				var unlitRgb = Vector4.Lerp( LinearRgb( ResolvedColor( w, w.ColorInputD ) ), LinearRgb( ResolvedColor( w, w.ColorInputE ) ), sE );
+				var unlitA = Math.Clamp( sD + (1f - sD) * sE, 0f, 1f );
+				effect = new()
+				{
+					Kind = HaloHudRenderer.QuadKind.ShieldMeter,
+					A = new Vector4( valA, valB, sC, unlitA ),
+					B = LinearRgb( animColor ?? ResolvedColor( w, w.ColorInputA ) ),
+					C = LinearRgb( ResolvedColor( w, w.ColorInputB ) ),
+					D = LinearRgb( ResolvedColor( w, w.ColorInputC ) ),
+					E = unlitRgb,
+				};
+				color = Color.White;
+			}
+			else if ( w.Shader == HudShader.Meter && w.IsReach )
+			{
+				// Reach chud_meter: lit = lerp(ColorB, ColorA, map.g) at sC alpha where map.b < sA / sE, else lerp(ColorC, ColorD, sB) at lerp(sD, sC, sB) alpha.
+				var sE = w.CustomScalar( 4 ) >= 0.0001f ? w.CustomScalar( 4 ) : 255f;
+				var sA = w.ScalarIsInput( 0 ) ? ReachRawInput( w.ScalarInput( 0 ), weapon ) : w.CustomScalar( 0 );
+				var frac = Math.Clamp( sA / sE, 0f, 1f );
+				var sB = Math.Clamp( w.ScalarIsFlash( 1 ) ? animFlash : w.CustomScalar( 1 ), 0f, 1f );
+				var sC = Math.Clamp( w.CustomScalar( 2 ), 0f, 1f );
+				var sD = Math.Clamp( w.CustomScalar( 3 ), 0f, 1f );
+				var litA = sC;
+				var unlitA = Math.Clamp( sD + (sC - sD) * sB, 0f, 1f );
+				var colA = LinearRgb( animColor ?? ResolvedColor( w, w.ColorInputA ) );
+				var colB = LinearRgb( ResolvedColor( w, w.ColorInputB ) );
+				var unlitRgb = Vector4.Lerp( LinearRgb( ResolvedColor( w, w.ColorInputC ) ), LinearRgb( ResolvedColor( w, w.ColorInputD ) ), sB );
+				var threshold = frac <= 0f ? -0.001f : frac - 0.0005f;
+				effect = new()
+				{
+					Kind = HaloHudRenderer.QuadKind.Gradient,
+					A = new Vector4( litA > 0.001f ? threshold : -0.001f, 0f, 1f, litA > 0.001f ? unlitA / litA : 1f ),
+					B = colB,
+					C = colA,
+					D = new Vector4( 0f, 0f, 0f, 1f ),
+					E = unlitRgb,
+				};
+				color = Color.White.WithAlpha( litA > 0.001f ? litA : unlitA );
+			}
 			else if ( w.Shader == HudShader.Meter )
 			{
-				int threshold = w.IsReach && (w.Input != HudInput.Loaded || w.CustomScalar( 4 ) > 0)
-					? (int)MathF.Round( Math.Clamp( InputValue( w.Input, weapon ), 0f, 1f ) * 255f ) + 1
-					: Math.Max( 0, weapon.Loaded ) + 1;
+				int threshold = Math.Max( 0, weapon.Loaded ) + 1;
 				effect = new()
 				{
 					Kind = HaloHudRenderer.QuadKind.Meter,
@@ -329,39 +537,9 @@ public sealed class Gen3WeaponHud : Component
 				color = grenade >= 0 && grenade != weapon.SelectedGrenade
 					? Color.White.WithAlpha( count > 0 ? 0.7f : 0.3f )
 					: Color.White;
-				if ( grenade < 0 && unit && !w.Extend ) _reticle = true;
+				if ( grenade < 0 && unit && !w.Extend && w.Anchor is HudAnchor.Crosshair or HudAnchor.Center ) _reticle = true;
 			}
 
-			// Evaluate active .chad animation (position, rotation, scale, alpha, texture UV transform).
-			var animPx = 0f;
-			var animPy = 0f;
-			var yawRad = 0f;
-			var animSx = 1f;
-			var animSy = 1f;
-			var animAlpha = 1f;
-			(float Su, float Sv, float Tu, float Tv)? animTex = null;
-			if ( w.ActiveAnim is { } anim )
-			{
-				var inputKind = anim.InputSlot == 2 ? w.Input2 : w.Input;
-				var inputVal = inputKind switch
-				{
-					HudInput.Charge => Math.Clamp( weapon.Charge, 0f, 1f ),
-					HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ),
-					HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
-					HudInput.Pitch => Math.Clamp( 0.5f - weapon.Eye.pitch / 180f, 0f, 1f ),
-					HudInput.Yaw => ((weapon.Eye.yaw % 360f) + 360f) % 360f / 360f,
-					HudInput.WeaponError or HudInput.WeaponError2 => weapon.ErrorRad,
-					HudInput.RemoteDetonate => 0f,
-					_ => w.IsReach ? 0f : 1f,
-				};
-				var timeMs = anim.SampleTimeMs( inputVal, activeMs );
-				(animPx, animPy) = anim.SamplePosition( timeMs );
-				yawRad = anim.SampleRotation( timeMs );
-				(animSx, animSy) = anim.SampleScale( timeMs );
-				animAlpha = Math.Clamp( anim.SampleAlpha( timeMs ), 0f, 1f );
-				animTex = anim.SampleTexture( timeMs );
-			}
-			if ( animAlpha <= 0.001f ) continue;
 			if ( animAlpha < 0.999f ) color = color.WithAlpha( color.a * animAlpha );
 
 			var s = w.Sprite;
@@ -526,18 +704,55 @@ public sealed class Gen3WeaponHud : Component
 		return _highResScopes[key] = texture is { IsError: false, Width: > 0, Height: > 0 } ? texture : null;
 	}
 
+	Vector2 AnchorPosition( HudAnchor anchor, int grenade )
+	{
+		if ( grenade >= 0 ) return new Vector2( 64 + grenade * 68, 42 ) * _scale;
+		return anchor switch
+		{
+			HudAnchor.TopCenter => new Vector2( _screen.x * 0.5f, 29f * _scale ),
+			HudAnchor.BottomLeft => new Vector2( 32f * _scale, _screen.y - 29f * _scale ),
+			_ => _screen * 0.5f,
+		};
+	}
+
 	uint ResolvedColor( WeaponHud.Widget w, int output ) =>
-		_data.ResolveColor( output, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD ) & 0x00FFFFFFu;
+		_data.ResolveColor( output, w.CustomColorA, w.CustomColorB, w.CustomColorC, w.CustomColorD, _elite ) & 0x00FFFFFFu;
 
 	// The 0 to 1 value of a widget input.
-	static float InputValue( HudInput input, HudWeapon weapon ) => (int)input switch
+	float InputValue( HudInput input, HudWeapon weapon ) => (int)input switch
 	{
 		1 => 1f,
 		(int)HudInput.Charge => Math.Clamp( weapon.Charge, 0f, 1f ),
 		(int)HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ),
 		(int)HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
+		(int)HudInput.UnitHealth => _reachHealth,
+		(int)HudInput.UnitShield => Math.Clamp( _reachShield, 0f, 1f ),
+		(int)HudInput.UnitShieldTrailing => Math.Clamp( _reachShieldTrailing, 0f, 1f ),
+		(int)HudInput.Overshield1 => Math.Clamp( _reachShield - 1f, 0f, 1f ),
+		(int)HudInput.Overshield2 => Math.Clamp( _reachShield - 2f, 0f, 1f ),
+		(int)HudInput.Overshield3 => Math.Clamp( _reachShield - 3f, 0f, 1f ),
+		(int)HudInput.Overshield1Trailing => Math.Clamp( _reachShieldTrailing - 1f, 0f, 1f ),
+		(int)HudInput.Overshield2Trailing => Math.Clamp( _reachShieldTrailing - 2f, 0f, 1f ),
+		(int)HudInput.Overshield3Trailing => Math.Clamp( _reachShieldTrailing - 3f, 0f, 1f ),
+		(int)HudInput.BoostEnergy => _reachBoostEnergy,
+		(int)HudInput.EquipmentEnergy => _reachAbilityEnergy,
 		_ => 0f,
 	};
+
+	// Reach external inputs in their native shader scale (boost and charge are 0..1, equipment/health/heat are 0..255, battery is 0..100, ammo is rounds).
+	float ReachRawInput( HudInput input, HudWeapon weapon ) => input switch
+	{
+		HudInput.BoostEnergy => _reachBoostEnergy,
+		HudInput.EquipmentEnergy => _reachAbilityEnergy * 255f,
+		HudInput.UnitHealth => _reachHealth * 255f,
+		HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ) * 255f,
+		HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ) * 100f,
+		HudInput.Charge => Math.Clamp( weapon.Charge, 0f, 1f ),
+		HudInput.Loaded => weapon.Loaded > 0 ? weapon.Loaded + 0.5f : 0f,
+		_ => InputValue( input, weapon ) * 255f,
+	};
+
+	static uint QuantizeRgb( uint argb ) => argb & 0x00F0F0F0u;
 
 	static uint LerpRgb( uint from, uint to, float t )
 	{
