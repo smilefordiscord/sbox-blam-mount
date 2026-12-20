@@ -518,6 +518,7 @@ public sealed class WeaponHud
 		public ReachHudFlags ReachFlashAny { get; init; }
 		public bool HasReachFlash { get; init; }
 		public bool IsReach { get; init; }
+		internal bool Additive { get; init; }
 
 		public bool ScalarIsInput( int output ) => ScalarOutputs[output] is 0 or 1;
 		public bool ScalarIsFlash( int output ) => ScalarOutputs[output] == -3;
@@ -755,7 +756,7 @@ public sealed class WeaponHud
 		if ( !text && shader is not (HudShader.Simple or HudShader.Crosshair or HudShader.Meter or HudShader.Gradient or HudShader.SingleColorMeter or HudShader.ShieldMeter) ) return;
 		if ( !text && shader == HudShader.Meter && (input is not (HudInput.Loaded or HudInput.Battery or HudInput.Charge or HudInput.Heat or HudInput.BoostEnergy or HudInput.EquipmentEnergy or HudInput.UnitHealth) || widgetName?.StartsWith( "meter_border" ) == true) )
 			return;
-		// Skip the boot-only flash blob and the top compass inside Reach's health_meter collection.
+		// Skip the boot-only flash blob inside Reach's health_meter collection.
 		if ( !text && string.Equals( widgetName, "shield_boot_blob", StringComparison.OrdinalIgnoreCase ) )
 			return;
 
@@ -808,7 +809,6 @@ public sealed class WeaponHud
 			anchor = childAnchor;
 		}
 		if ( (int)anchor < 0 ) return;
-		if ( !text && anchor == HudAnchor.TopCenter && input == HudInput.Yaw ) return;
 
 		// Reach stores Origin in [0, 1] with (0.5, 0.5) centered; Halo 3 uses [-1, +1] with (0, 0) centered.
 		var originX = placement.F32( 4 ) * 2f - 1f;
@@ -848,7 +848,34 @@ public sealed class WeaponHud
 			ReachFlashAny = state.FlashAny,
 			HasReachFlash = state.HasFlash,
 			IsReach = true,
+			Additive = render.I16( 0x74 ) == 1,
 		} );
+	}
+
+	// Converts s&box CCW view yaw (degrees) and Reach scenario north offset (radians) to Reach's 0..1 CHUD yaw input.
+	internal static float ReachYawInput( float viewYawDegrees, float localNorthRadians = 0f )
+	{
+		var turns = (-viewYawDegrees + localNorthRadians * (180f / MathF.PI)) / 360f;
+		return turns - MathF.Floor( turns );
+	}
+
+	// Applies CHUD texture animation scale and translation to normalized sprite bounds, wrapping the start into [0, 1) when looping.
+	internal static (float U0, float V0, float USpan, float VSpan) ApplyTextureTransform(
+		float left, float top, float right, float bottom,
+		float su, float sv, float tu, float tv, bool wrap, bool isReach )
+	{
+		var scaleU = su != 0f ? su : 1f;
+		var scaleV = sv != 0f ? sv : 1f;
+		var uSpan = (right - left) * scaleU;
+		var vSpan = (bottom - top) * scaleV;
+		var u0 = isReach ? left * scaleU + tu : left + (right - left) * tu;
+		var v0 = isReach ? top * scaleV + tv : top + (bottom - top) * tv;
+		if ( wrap )
+		{
+			u0 -= MathF.Floor( u0 );
+			v0 -= MathF.Floor( v0 );
+		}
+		return (u0, v0, uSpan, vSpan);
 	}
 
 	// Reach State Data (0x38): CNF Yes groups (+0x00), Flash groups (+0x0C) and forbidden No groups (+0x18).

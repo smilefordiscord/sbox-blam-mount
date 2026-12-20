@@ -23,8 +23,10 @@ public sealed partial class HavokVehicle
 	int[] _screenFrames = [];
 	// Reach's vtol propeller phase (gear_position), 0..1.
 	float _gearPosition;
-	// Reach per-seat open state and target (1 open while empty, 0 closed while occupied).
+	// Reach per-seat open state and target (1 open while empty, 0 closed while occupied), plus unit-level cargo door state.
 	float[] _seatOpen = [], _seatTarget = [];
+	bool[] _seatOccupied = [];
+	float _unitOpen, _unitOpenTarget, _unitOpenHold;
 
 	void InitAnimation()
 	{
@@ -68,6 +70,7 @@ public sealed partial class HavokVehicle
 		{
 			_seatOpen = new float[def.Seats.Count];
 			_seatTarget = new float[def.Seats.Count];
+			_seatOccupied = new bool[def.Seats.Count];
 			Array.Fill( _seatOpen, 1f );
 			Array.Fill( _seatTarget, 1f );
 		}
@@ -111,11 +114,12 @@ public sealed partial class HavokVehicle
 		}
 	}
 
-	// Advances each Reach seat's open/close ramp toward 0 while occupied and 1 while empty.
+	// Advances each Reach seat's open/close ramp and triggers unit-level cargo doors when a passenger enters or exits.
 	void UpdateSeatOpen( float dt )
 	{
 		if ( !Definition.IsReach || _seatOpen.Length == 0 ) return;
 		var seats = Definition.Seats;
+		var passengerChanged = false;
 		for ( var i = 0; i < _seatOpen.Length; i++ )
 		{
 			var occupied = false;
@@ -128,9 +132,17 @@ public sealed partial class HavokVehicle
 					break;
 				}
 			}
+			if ( occupied != _seatOccupied[i] )
+			{
+				_seatOccupied[i] = occupied;
+				if ( HavokUnitOpen.IsPassengerCargoSeat( seats[i] ) )
+					passengerChanged = true;
+			}
 			_seatTarget[i] = occupied ? 0f : 1f;
 			_seatOpen[i] = HavokSeatOpen.Step( _seatOpen[i], _seatTarget[i], seats[i].OpenTime, seats[i].CloseTime, dt );
 		}
+		if ( Definition.UnitOpenTime > 0f || Definition.UnitCloseTime > 0f )
+			(_unitOpen, _unitOpenTarget, _unitOpenHold) = HavokUnitOpen.Step( _unitOpen, _unitOpenTarget, _unitOpenHold, passengerChanged, Definition.UnitOpenTime, Definition.UnitCloseTime, dt );
 	}
 
 	// Plays each object overlay from the vehicle's functions: a frame ratio sets the frame, otherwise it loops at its playback speed (30 frames a second at 1).

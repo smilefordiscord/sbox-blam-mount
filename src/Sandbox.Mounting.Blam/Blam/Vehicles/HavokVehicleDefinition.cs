@@ -587,6 +587,44 @@ public static class HavokSeatOpen
 	}
 }
 
+// Reach unit-level open/close ramp for dropship cargo and troop doors (Pelican, Phantom), triggered when a passenger enters or exits.
+public static class HavokUnitOpen
+{
+	public const float HoldOpenSeconds = 2f;
+
+	public static bool IsPassengerCargoSeat( HavokSeatDefinition seat ) =>
+		!seat.IsDriver && !seat.IsGunner && !seat.IsBoarding && !seat.IsLocked && !seat.IsInvisible && seat.OpenFunctionName.Length == 0;
+
+	public static (float Open, float Target, float Hold) Step( float current, float target, float hold, bool triggered, float openTime, float closeTime, float dt )
+	{
+		if ( triggered )
+		{
+			target = 1f;
+			hold = HoldOpenSeconds;
+		}
+		current = HavokSeatOpen.Step( current, target, openTime, closeTime, dt );
+		if ( target > 0f && current >= 1f )
+		{
+			hold -= MathF.Max( dt, 0f );
+			if ( hold <= 0f )
+			{
+				hold = 0f;
+				target = 0f;
+			}
+		}
+		return (current, target, hold);
+	}
+
+	public static float? Export( float open, string name )
+	{
+		if ( string.Equals( name, "unit_open", StringComparison.OrdinalIgnoreCase ) )
+			return open;
+		if ( string.Equals( name, "unit_closed", StringComparison.OrdinalIgnoreCase ) )
+			return 1f - open;
+		return null;
+	}
+}
+
 // A child vehicle attached via the parent hlmt's variant objects (Warthog turret, Scorpion cannon, Wraith mortar, Reach truck trailer).
 public sealed record HavokChildTurretDefinition(
 	string VehicleTagPath,
@@ -678,6 +716,9 @@ public sealed class HavokVehicleDefinition
 	public float DriverPowerdownTime { get; init; } = 0.5f;
 	public float GunnerPowerupTime { get; init; } = 0.5f;
 	public float GunnerPowerdownTime { get; init; } = 0.5f;
+	// Reach unit-level open/close ramp times in seconds (cargo and troop doors on Pelican and Phantom).
+	internal float UnitOpenTime { get; init; }
+	internal float UnitCloseTime { get; init; }
 
 	// Unit aiming limits (rad/s, rad/s^2); 0 turns the aim instantly.
 	public float AimingVelocityMax { get; init; }

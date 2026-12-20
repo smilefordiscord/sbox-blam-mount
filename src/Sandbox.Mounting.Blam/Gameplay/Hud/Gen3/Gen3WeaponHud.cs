@@ -380,7 +380,7 @@ public sealed class Gen3WeaponHud : Component
 					HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ),
 					HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
 					HudInput.Pitch => Math.Clamp( 0.5f - weapon.Eye.pitch / 180f, 0f, 1f ),
-					HudInput.Yaw => ((weapon.Eye.yaw % 360f) + 360f) % 360f / 360f,
+					HudInput.Yaw => w.IsReach ? WeaponHud.ReachYawInput( weapon.Eye.yaw, Gen3SceneUpkeep.LocalNorth( Scene ) ) : ((weapon.Eye.yaw % 360f) + 360f) % 360f / 360f,
 					HudInput.WeaponError or HudInput.WeaponError2 => weapon.ErrorRad,
 					HudInput.UnitHealth => _reachHealth * 255f,
 					HudInput.UnitShield => _reachShield * 255f,
@@ -548,19 +548,7 @@ public sealed class Gen3WeaponHud : Component
 			var uSpan = highRes is not null ? 1f : s.Right - s.Left;
 			var vSpan = highRes is not null ? 1f : s.Bottom - s.Top;
 			if ( animTex is { } tex )
-			{
-				var su = tex.Su != 0 ? tex.Su : 1f;
-				var sv = tex.Sv != 0 ? tex.Sv : 1f;
-				u0 = u0 + uSpan * tex.Tu;
-				v0 = v0 + vSpan * tex.Tv;
-				uSpan *= su;
-				vSpan *= sv;
-				if ( w.Wrap )
-				{
-					u0 -= MathF.Floor( u0 );
-					v0 -= MathF.Floor( v0 );
-				}
-			}
+				(u0, v0, uSpan, vSpan) = WeaponHud.ApplyTextureTransform( u0, v0, u0 + uSpan, v0 + vSpan, tex.Su, tex.Sv, tex.Tu, tex.Tv, w.Wrap, w.IsReach );
 			var region = new Rect( u0 * page.Width, v0 * page.Height, uSpan * page.Width, vSpan * page.Height );
 			if ( effect.Kind == HaloHudRenderer.QuadKind.Gradient )
 			{
@@ -588,16 +576,16 @@ public sealed class Gen3WeaponHud : Component
 					var centerY = anchor.y + offset.y + localCx * sin + localCy * cos;
 					var rect = new Rect( centerX - rw * 0.5f, centerY - rh * 0.5f, rw, rh );
 					if ( w.Wrap && yawRad == 0f && (u0 + uSpan > 1f || v0 + vSpan > 1f) )
-						AddWrapped( page, rect, u0, v0, uSpan, vSpan, color, effect );
+						AddWrapped( page, rect, u0, v0, uSpan, vSpan, color, w.Additive, effect );
 					else
-						_quads.Add( new( page, rect, color, false, yawDeg ) { Region = region, Effect = effect } );
+						_quads.Add( new( page, rect, color, w.Additive, yawDeg ) { Region = region, Effect = effect } );
 					if ( w.Extend ) Extend( page, rect, region, dx, dy, color );
 				}
 		}
 	}
 
 	// HaloHudRenderer's sampler clamps UVs; split scrolling wrapped rulers when their span crosses 1.0.
-	void AddWrapped( Texture page, Rect rect, float u0, float v0, float uSpan, float vSpan, Color color, HaloHudRenderer.QuadEffect effect )
+	void AddWrapped( Texture page, Rect rect, float u0, float v0, float uSpan, float vSpan, Color color, bool additive, HaloHudRenderer.QuadEffect effect )
 	{
 		Span<(float U, float Span, float Frac0, float Frac1)> uParts = stackalloc (float, float, float, float)[2];
 		int uCount;
@@ -636,13 +624,14 @@ public sealed class Gen3WeaponHud : Component
 			{
 				var u = uParts[ui];
 				var v = vParts[vi];
+				if ( u.Span <= 1e-5f || v.Span <= 1e-5f ) continue;
 				var subRect = new Rect(
 					rect.Left + rect.Width * u.Frac0,
 					rect.Top + rect.Height * v.Frac0,
 					rect.Width * (u.Frac1 - u.Frac0),
 					rect.Height * (v.Frac1 - v.Frac0) );
 				var subRegion = new Rect( u.U * page.Width, v.V * page.Height, u.Span * page.Width, v.Span * page.Height );
-				_quads.Add( new( page, subRect, color, false, 0 ) { Region = subRegion, Effect = effect } );
+				_quads.Add( new( page, subRect, color, additive, 0 ) { Region = subRegion, Effect = effect } );
 			}
 	}
 
