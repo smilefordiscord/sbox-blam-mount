@@ -52,7 +52,18 @@ public sealed record ObjectOverlay( string Label, AnimationReference Animation, 
 public sealed record BlendScreen( string Label, AimingScreenBounds Bounds );
 
 // Reach's new blend screen entry (jmad +0xA0, 0x2C): yaw/pitch input sources and the overlay animation it drives.
-internal sealed record ReachBlendScreen( string Label, int YawSource, int PitchSource, AnimationReference Animation );
+internal sealed record ReachBlendScreen( string Label, int YawSource, int PitchSource, AnimationReference Animation )
+{
+	// Flags 0x4, weight 0x8, interpolation rate 0xC, weight source 0x16, yaw/pitch/weight object functions 0x18/0x1C/0x20, weight function index 0x24 (into the graph's functions, -1 for none).
+	public int Flags { get; init; }
+	public float Weight { get; init; } = 1;
+	public float InterpolationRate { get; init; }
+	public int WeightSource { get; init; }
+	public string YawFunction { get; init; } = "";
+	public string PitchFunction { get; init; } = "";
+	public string WeightFunction { get; init; } = "";
+	public int WeightFunctionIndex { get; init; } = -1;
+}
 
 // Where a game keeps the Halo 3 jmad fields that moved: an animation's effect events are 0xC in ODST.
 public sealed record AnimationGraphOffsets
@@ -390,8 +401,9 @@ public sealed partial class AnimationGraphTag
 	public IReadOnlyList<int> LeftArmNodes { get; private set; }
 	public IReadOnlyList<int> RightArmNodes { get; private set; }
 
-	// Reach's new blend screens (+0xA0); internal so Halo 3's tag snapshots stay as they were.
+	// Reach's new blend screens (+0xA0) and the functions their weights map through (+0x30); internal so Halo 3's tag snapshots stay as they were.
 	internal IReadOnlyList<ReachBlendScreen> NewBlendScreens { get; private set; } = [];
+	internal IReadOnlyList<byte[]> GraphFunctions { get; private set; } = [];
 
 	readonly Dictionary<int, AnimationResourceMember[]> _groups = new();
 

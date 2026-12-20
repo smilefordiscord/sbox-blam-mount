@@ -100,6 +100,7 @@ public static partial class VehicleReader
 			Boost = u.Boost,
 			EnergyBoost = u.EnergyBoost,
 			ReachVtol = u.ReachVtol,
+			IsReach = isReach,
 			Tricks = u.Tricks,
 			AntiGravityPoints = u.AntiGravityPoints,
 			FrictionPoints = u.FrictionPoints,
@@ -110,7 +111,8 @@ public static partial class VehicleReader
 			Markers = markers,
 			Attachments = ReadAttachments( vehicleTag.Data, vehicleTag.Cache.Game.Offsets.SoundPlacements ),
 			Suspensions = ReadSuspensions( render, hlmt?.Animation ),
-			Overlays = u.ReachVtol is not null ? ReadOverlays( render, hlmt?.Animation ) : [],
+			Overlays = isReach ? ReadOverlays( render, hlmt?.Animation ) : [],
+			BlendScreens = isReach ? ReadBlendScreens( render, hlmt?.Animation ) : [],
 			SuspensionSoundPath = u.SuspensionSoundPath,
 			CrashSoundPath = "",
 			SpecialEffectPath = u.SpecialEffectPath,
@@ -868,35 +870,75 @@ public static partial class VehicleReader
 		} ).ToArray();
 	}
 
-	// The graph's object overlays, each moved node's frames as changes from the default pose (Reach's Falcon only for now).
+	// The graph's object overlays, each moved node's frames as changes from the default pose; on Reach also its looping idle, skipping overlays the suspension entries already play.
 	static HavokOverlayDefinition[] ReadOverlays( RenderModelTag render, TagEntry graphTag )
 	{
 		if ( render is null || graphTag is not { Address: not 0 } || graphTag.Class != AnimationGraphTag.Class ) return [];
 		var set = ModelAnimationSet.For( render, new AnimationGraphTag( graphTag ) );
 		var defaults = set.DefaultPose();
 		var names = render.Nodes.Select( n => n.Name ?? "" ).ToArray();
+		var suspensions = set.Graph.VehicleSuspension.Select( e => set.Resolve( e.Animation )?.Name ).Where( n => n is not null ).ToHashSet();
 		var overlays = new List<HavokOverlayDefinition>();
 		foreach ( var o in set.Graph.ObjectOverlays )
 		{
 			var animation = set.Resolve( o.Animation );
+			if ( animation is null || suspensions.Contains( animation.Name ) || OverlayTracks( set, defaults, names, animation ) is not { Count: > 0 } deltas ) continue;
+			overlays.Add( new HavokOverlayDefinition( o.Label, o.FunctionControls == 0 ? o.Function : "", o.PlaybackSpeedFunction ?? "",
+				o.BlendWeightFunction ?? (o.FunctionControls == 1 ? o.Function : ""),
+				animation.Animation.FrameCount, deltas ) );
+		}
+		if ( set.FindLabel( "any", "any", "any", "idle" ) is { } idle && idle.Animation.FrameCount > 1 && OverlayTracks( set, defaults, names, idle ) is { Count: > 0 } idleDeltas )
+			overlays.Add( new HavokOverlayDefinition( "idle", "", "", "", idle.Animation.FrameCount, idleDeltas ) );
+		return overlays.ToArray();
+	}
+
+	// Reach's blend screens (steering, throttle, aiming) with their pose meshes; acceleration screens are left out until the unit's filtered acceleration is ported.
+	static HavokBlendScreenDefinition[] ReadBlendScreens( RenderModelTag render, TagEntry graphTag )
+	{
+		if ( render is null || graphTag is not { Address: not 0 } || graphTag.Class != AnimationGraphTag.Class ) return [];
+		var set = ModelAnimationSet.For( render, new AnimationGraphTag( graphTag ) );
+		var defaults = set.DefaultPose();
+		var names = render.Nodes.Select( n => n.Name ?? "" ).ToArray();
+		var screens = new List<HavokBlendScreenDefinition>();
+		foreach ( var b in set.Graph.NewBlendScreens )
+		{
+			var yaw = (HavokBlendSource)b.YawSource;
+			var pitch = (HavokBlendSource)b.PitchSource;
+			if ( yaw is HavokBlendSource.AccelerationYaw or HavokBlendSource.AccelerationPitch || pitch is HavokBlendSource.AccelerationYaw or HavokBlendSource.AccelerationPitch ) continue;
+			var animation = set.Resolve( b.Animation );
 			if ( animation is null ) continue;
-			IReadOnlyList<HavokSuspensionTrack> tracks;
+			PoseOverlayMesh mesh;
 			try
 			{
-				tracks = VehicleSuspensionTracks.Tracks( defaults, names, animation.Animation.FrameCount, f => set.LocalPose( animation, f ) );
+				mesh = animation.Animation.Decode().PoseOverlay;
 			}
 			catch ( Exception )
 			{
 				continue;
 			}
-			var deltas = tracks.Select( t => new HavokSuspensionTrack( t.NodeIndex, t.NodeName,
-				t.Translations.Select( v => v - defaults[t.NodeIndex].Translation ).ToArray(),
-				t.Rotations.Select( r => Quaternion.Normalize( Quaternion.Inverse( defaults[t.NodeIndex].Rotation ) * r ) ).ToArray() ) ).ToList();
-			overlays.Add( new HavokOverlayDefinition( o.Label, o.FunctionControls == 0 ? o.Function : "", o.PlaybackSpeedFunction ?? "",
-				o.BlendWeightFunction ?? (o.FunctionControls == 1 ? o.Function : ""),
-				animation.Animation.FrameCount, deltas ) );
+			if ( mesh is not { Points.Length: > 0, Indices.Length: > 0 } || OverlayTracks( set, defaults, names, animation ) is not { Count: > 0 } deltas ) continue;
+			var curve = b.WeightFunctionIndex >= 0 && b.WeightFunctionIndex < set.Graph.GraphFunctions.Count ? new Gen3Function( set.Graph.GraphFunctions[b.WeightFunctionIndex] ) : Gen3Function.Empty;
+			screens.Add( new HavokBlendScreenDefinition( b.Label, yaw, pitch, b.YawFunction, b.PitchFunction, b.WeightSource, b.WeightFunction, curve,
+				mesh.Type, mesh.Points, mesh.Indices, animation.Animation.FrameCount, deltas ) );
 		}
-		return overlays.ToArray();
+		return screens.ToArray();
+	}
+
+	// Each node an animation moves, its frames as changes from the default pose; null when it doesn't decode.
+	static List<HavokSuspensionTrack> OverlayTracks( ModelAnimationSet set, Blam.Halo1.Tags.NodePose[] defaults, string[] names, RenderModelAnimation animation )
+	{
+		IReadOnlyList<HavokSuspensionTrack> tracks;
+		try
+		{
+			tracks = VehicleSuspensionTracks.Tracks( defaults, names, animation.Animation.FrameCount, f => set.LocalPose( animation, f ) );
+		}
+		catch ( Exception )
+		{
+			return null;
+		}
+		return tracks.Select( t => new HavokSuspensionTrack( t.NodeIndex, t.NodeName,
+			t.Translations.Select( v => v - defaults[t.NodeIndex].Translation ).ToArray(),
+			t.Rotations.Select( r => Quaternion.Normalize( Quaternion.Inverse( defaults[t.NodeIndex].Rotation ) * r ) ).ToArray() ) ).ToList();
 	}
 
 	static Quaternion SafeNormalize( Quaternion q )

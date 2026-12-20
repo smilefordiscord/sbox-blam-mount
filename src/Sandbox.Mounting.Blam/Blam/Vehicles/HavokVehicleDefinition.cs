@@ -187,6 +187,29 @@ public sealed record HavokSuspensionTrack( int NodeIndex, string NodeName, Vecto
 // A graph object overlay the vehicle's functions play: the frame from FrameFunction when set, else looping at PlaybackFunction's speed (1 when empty), weighted by WeightFunction (1 when empty); Tracks hold each moved node's change from the default pose.
 public sealed record HavokOverlayDefinition( string Label, string FrameFunction, string PlaybackFunction, string WeightFunction, int FrameCount, IReadOnlyList<HavokSuspensionTrack> Tracks );
 
+// Where a Reach blend screen reads its yaw or pitch (jmad new blend screens, haloreach.dll's source switch).
+public enum HavokBlendSource
+{
+	None = 0,
+	ObjectFunction = 1,
+	AimYaw = 4,
+	AimPitch = 5,
+	LookYaw = 6,
+	LookPitch = 7,
+	AccelerationYaw = 10,
+	AccelerationPitch = 11,
+	Steering = 12,
+	VelocityYaw = 13,
+	VelocityPitch = 14,
+	ThrottleSide = 41,
+	ThrottleForward = 42,
+}
+
+// A Reach blend screen overlay (steering, throttle, aiming): its yaw and pitch sources pick up to three frames through the animation's pose mesh, whose points are each frame's (yaw, pitch);
+// WeightSource 0 weighs it 1, 1 by WeightFunction, 3 by speed, through WeightCurve when set. Tracks hold each moved node's change from the default pose.
+public sealed record HavokBlendScreenDefinition( string Label, HavokBlendSource YawSource, HavokBlendSource PitchSource, string YawFunction, string PitchFunction,
+	int WeightSource, string WeightFunction, Blam.Gen3.Tags.Gen3Function WeightCurve, int MeshType, (float Yaw, float Pitch)[] MeshPoints, int[] MeshIndices, int FrameCount, IReadOnlyList<HavokSuspensionTrack> Tracks );
+
 // One anti-gravity point. Offset is read but Halo never uses it; DamageStateErrors are the oscillation per region damage state.
 // Reach damps with DampFactor while the point moves toward the ground and ExtensionDampFactor while it moves away; water-only points touch only water.
 public sealed record HavokAntiGravityPointDefinition(
@@ -612,6 +635,8 @@ public sealed class HavokVehicleDefinition
 	public HavokBoostParams Boost { get; init; }
 	// Reach's energy pool boost, which replaces Halo 3's boost timer; null for Halo 2 and Halo 3.
 	public HavokEnergyBoostParams EnergyBoost { get; init; }
+	// Whether Reach's rules apply (its function exports, graph overlays and blend screens).
+	public bool IsReach { get; init; }
 	// Reach's VTOL (Falcon), which replaces Halo 3's Vtol parameters.
 	public ReachVtolParams ReachVtol { get; init; }
 	public IReadOnlyList<HavokTrickDefinition> Tricks { get; init; } = Array.Empty<HavokTrickDefinition>();
@@ -627,6 +652,7 @@ public sealed class HavokVehicleDefinition
 	public IReadOnlyList<HavokVehicleAttachmentDefinition> Attachments { get; init; } = Array.Empty<HavokVehicleAttachmentDefinition>();
 	public IReadOnlyList<HavokSuspensionDefinition> Suspensions { get; init; } = Array.Empty<HavokSuspensionDefinition>();
 	public IReadOnlyList<HavokOverlayDefinition> Overlays { get; init; } = Array.Empty<HavokOverlayDefinition>();
+	public IReadOnlyList<HavokBlendScreenDefinition> BlendScreens { get; init; } = Array.Empty<HavokBlendScreenDefinition>();
 	public string SuspensionSoundPath { get; init; } = "";
 	public string CrashSoundPath { get; init; } = "";
 	public string SpecialEffectPath { get; init; } = "";
