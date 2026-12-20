@@ -297,7 +297,7 @@ public sealed partial class Gen3Weapon
 			{
 				if ( !v.IsValid() || v.IsAttachedTurret || v.SeatOf( shooter.Player ) is not null ) continue;
 				var kind = v.Definition?.Kind ?? Blam.Vehicles.HavokVehicleKind.HumanJeep;
-				var isAir = kind is Blam.Vehicles.HavokVehicleKind.AlienFighter or Blam.Vehicles.HavokVehicleKind.Vtol or Blam.Vehicles.HavokVehicleKind.HumanPlane;
+				var isAir = kind is Blam.Vehicles.HavokVehicleKind.AlienFighter or Blam.Vehicles.HavokVehicleKind.Vtol or Blam.Vehicles.HavokVehicleKind.HumanPlane or Blam.Vehicles.HavokVehicleKind.SpaceFighter;
 				var isGround = kind is Blam.Vehicles.HavokVehicleKind.HumanJeep or Blam.Vehicles.HavokVehicleKind.HumanTank or Blam.Vehicles.HavokVehicleKind.AlienScout or Blam.Vehicles.HavokVehicleKind.Chopper;
 				if ( !(isAir && wantAir || isGround && wantGround) ) continue;
 				var center = v.Center;

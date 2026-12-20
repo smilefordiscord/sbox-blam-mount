@@ -78,7 +78,8 @@ public static partial class VehicleReader
 			MaximumRemoteUpdatePeriod = u.MaximumRemoteUpdatePeriod,
 			AntiGravityBankLift = u.AntiGravityBankLift,
 			SteeringBankReactionScale = u.SteeringBankReactionScale,
-			GravityScale = u.GravityScale > 0f ? u.GravityScale : 1f,
+			// Reach scales gravity by the tag's value as it stands (the Pelican's 0 floats it while powered).
+			GravityScale = u.GravityScale > 0f || isReach ? u.GravityScale : 1f,
 			PhysicsRadius = u.PhysicsRadius,
 			MinFlipAngularVelocity = u.MinFlipAngularVelocity,
 			MaxFlipAngularVelocity = u.MaxFlipAngularVelocity,
@@ -100,6 +101,7 @@ public static partial class VehicleReader
 			Boost = u.Boost,
 			EnergyBoost = u.EnergyBoost,
 			ReachVtol = u.ReachVtol,
+			SpaceFighter = u.SpaceFighter,
 			IsReach = isReach,
 			Tricks = u.Tricks,
 			AntiGravityPoints = u.AntiGravityPoints,
@@ -153,6 +155,7 @@ public static partial class VehicleReader
 		public HavokBoostParams Boost;
 		public HavokEnergyBoostParams EnergyBoost;
 		public ReachVtolParams ReachVtol;
+		public SpaceFighterParams SpaceFighter;
 		public IReadOnlyList<HavokTrickDefinition> Tricks = Array.Empty<HavokTrickDefinition>();
 		public IReadOnlyList<HavokAntiGravityPointDefinition> AntiGravityPoints = Array.Empty<HavokAntiGravityPointDefinition>();
 		public IReadOnlyList<HavokFrictionPointDefinition> FrictionPoints = Array.Empty<HavokFrictionPointDefinition>();

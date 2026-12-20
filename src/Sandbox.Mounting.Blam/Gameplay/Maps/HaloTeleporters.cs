@@ -352,7 +352,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			var kind = vehicle.Definition?.Kind switch {
 				HavokVehicleKind.HumanJeep or HavokVehicleKind.AlienScout or HavokVehicleKind.Chopper => Passability.LightLandVehicles,
 				HavokVehicleKind.HumanTank => Passability.HeavyLandVehicles,
-				HavokVehicleKind.AlienFighter or HavokVehicleKind.Vtol or HavokVehicleKind.HumanPlane => Passability.FlyingVehicles,
+				HavokVehicleKind.AlienFighter or HavokVehicleKind.Vtol or HavokVehicleKind.HumanPlane or HavokVehicleKind.SpaceFighter => Passability.FlyingVehicles,
 				_ => Passability.None,
 			};
 			UpdateVehicle( vehicle, kind, !vehicle.Frozen && vehicle.Driver.IsValid() );

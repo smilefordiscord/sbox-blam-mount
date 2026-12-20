@@ -466,8 +466,10 @@ public sealed partial class HavokVehicleSimulation
 	{
 		var p = Definition.Plane;
 		UpdateBoost( ref throttle, false );
-		planeForward = SeekSpeed( planeForward, Target( throttle.X, p.Forward ), p.Forward );
-		planeLeft = SeekSpeed( planeLeft, Target( throttle.Y, p.Left ), p.Left );
+		// Reach's shared control helper stops both seeks while jump is held and boost power is down.
+		var stopped = Rules.PlaneBanksWithVelocity && input.Jump && BoostFraction <= 0f;
+		planeForward = SeekSpeed( planeForward, stopped ? 0f : Target( throttle.X, p.Forward ), p.Forward );
+		planeLeft = SeekSpeed( planeLeft, stopped ? 0f : Target( throttle.Y, p.Left ), p.Left );
 		Current.ForwardSpeedState = planeForward;
 		Current.SlideSpeedState = planeLeft;
 	}
@@ -489,9 +491,10 @@ public sealed partial class HavokVehicleSimulation
 		axes[1] = referenceLeft;
 		axes[2] = referenceUp;
 		Span<float> targets = stackalloc float[3];
+		var sideBoost = Rules.PlaneBanksWithVelocity ? boost : 1f;
 		targets[0] = planeForward * boost;
-		targets[1] = planeLeft;
-		targets[2] = planeVertical;
+		targets[1] = planeLeft * sideBoost;
+		targets[2] = planeVertical * sideBoost;
 		var force = Vector3.Zero;
 		for ( var i = 0; i < 3; i++ )
 		{
@@ -508,9 +511,7 @@ public sealed partial class HavokVehicleSimulation
 			}
 		}
 
-		var leftFraction = MathF.Abs( p.Left.PositiveLimit ) > 1e-6f ? planeLeft / MathF.Abs( p.Left.PositiveLimit ) : 0f;
-		var bank = -0.25f * leftFraction * p.MaximumBankAngle;
-		if ( MathF.Abs( bank ) < 0.075f * p.MaximumBankAngle ) bank = 0f;
+		var bank = Rules.PlaneBanksWithVelocity ? PlaneVelocityBank( p, boost, maximum, f ) : PlaneControlBank( p );
 		var target = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( f, bank ) * Frame( f, referenceLeft, referenceUp ) );
 		var (axis, angle) = AxisAngle( Quaternion.Normalize( target * Quaternion.Conjugate( state.Rotation ) ) );
 		var maximumTurn = 2.0943952f * (boosting && p.BoostedTurnScale > 0f ? p.BoostedTurnScale : 1f);
@@ -521,6 +522,29 @@ public sealed partial class HavokVehicleSimulation
 		foreach ( var point in Physics.AntiGravityPoints ) point.Strength = seatPower;
 		ApplyForces( world, 0f, force, torque );
 		Current.EngineFunction = Math.Clamp( MathF.Abs( planeForward ) / maximum, 0f, 1f ) * seatPower;
+	}
+
+	float PlaneControlBank( HumanPlaneParams p )
+	{
+		var leftFraction = MathF.Abs( p.Left.PositiveLimit ) > 1e-6f ? planeLeft / MathF.Abs( p.Left.PositiveLimit ) : 0f;
+		var bank = -0.25f * leftFraction * p.MaximumBankAngle;
+		return MathF.Abs( bank ) < 0.075f * p.MaximumBankAngle ? 0f : bank;
+	}
+
+	// Reach banks by the slide and by the velocity across the facing (scaled by the forward share left over from the slide); a slide past 7.5% of the bank wins in its own direction, otherwise the larger one.
+	float PlaneVelocityBank( HumanPlaneParams p, float boost, float maximum, Vector3 facing )
+	{
+		var limit = p.MaximumBankAngle;
+		var inverse = MathF.Abs( maximum ) < 1e-4f ? 0f : 1f / maximum;
+		var leftFraction = MathF.Abs( p.Left.PositiveLimit ) < 0.001f ? 0f : planeLeft * boost / MathF.Abs( p.Left.PositiveLimit );
+		var spare = MathF.Max( MathF.Abs( planeForward * boost * inverse ) - MathF.Abs( leftFraction ), 0f );
+		var control = -0.25f * leftFraction * limit;
+		var velocity = state.LinearVelocity;
+		var skid = (facing.X * velocity.Y - facing.Y * velocity.X) * spare * limit * inverse;
+		float bank;
+		if ( MathF.Abs( control ) > 0.075f * limit ) bank = control < 0f ? MathF.Min( control, skid ) : MathF.Max( control, skid );
+		else bank = MathF.Abs( skid ) > MathF.Abs( control ) ? skid : control;
+		return Math.Clamp( bank, -limit, limit );
 	}
 
 	static Quaternion Frame( Vector3 forwardAxis, Vector3 leftAxis, Vector3 upAxis )

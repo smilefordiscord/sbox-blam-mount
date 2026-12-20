@@ -178,10 +178,10 @@ sealed record Gen3Profile
 		SandboxSource = cache => string.Equals( cache.Name, "forge_halo", StringComparison.OrdinalIgnoreCase ),
 		Weapons = SandboxWeapons.HaloReach,
 		Vehicles = SandboxVehicles.HaloReach,
-		// Warthog and Falcon turrets, the Sabre, Seraph and the flyable Pelican and Phantom: indexed for gameplay, not listed.
+		// Warthog and Falcon turrets, and the Seraph, Pelican and Phantom (no driver seat a player may take): indexed for gameplay, not listed.
 		UnlistedVehicles = new HashSet<string>( StringComparer.OrdinalIgnoreCase )
 		{
-			"warthog_chaingun", "warthog_gauss", "warthog_rocket", "warthog_troop", "sabre", "seraph", "pelican", "phantom_mp",
+			"warthog_chaingun", "warthog_gauss", "warthog_rocket", "warthog_troop", "seraph", "pelican", "phantom_mp",
 			"machinegun", "plasma_turret_mounted", "shade_plasma_cannon", "shade_flak_cannon", "shade_anti_air_cannon",
 		},
 		RegisterEquipment = SandboxEquipment.RegisterReach,
