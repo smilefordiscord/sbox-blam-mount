@@ -44,6 +44,28 @@ public readonly record struct SoundDistances( float DontPlay, float Attack, floa
 		view.F32( offset + 0x18 ),
 		view.F32( offset + 0x1C ) );
 
+	// Evaluates Halo 3's 4-point distance attenuation curve (dont_play, attack, minimum, maximum).
+	public float EvaluateHalo3( float distance )
+	{
+		if ( Maximum <= 0f )
+			return 1f;
+		if ( distance >= Maximum )
+			return 0f;
+
+		static float Rolloff( float min, float max, float d )
+		{
+			var span = max - min;
+			var linear = MathF.Abs( span ) < 0.0001f ? (d < max ? 1f : 0f) : Math.Clamp( (max - d) / span, 0f, 1f );
+			var clampedMin = MathF.Max( min, 0.0001f );
+			var inverse = clampedMin / MathF.Max( clampedMin, MathF.Max( d, 0.0001f ) );
+			return linear * inverse;
+		}
+
+		if ( distance < Attack )
+			return Rolloff( Maximum - Attack, Maximum - DontPlay, Maximum - distance );
+		return Rolloff( Minimum, Maximum, distance );
+	}
+
 	// Evaluates Reach's piecewise distance attenuation curve (linear * inverse between consecutive positive control points).
 	public float EvaluateReach( float distance )
 	{
@@ -185,6 +207,11 @@ public sealed record SoundPlayback( uint DistanceFlags, float DontPlayDistance, 
 {
 	public static readonly SoundPlayback None = new( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 );
 
+	internal SoundCone ConeValue { get; init; } = SoundCone.None;
+
+	// Directional cone parameters read from the gestalt playback entry.
+	internal SoundCone Cone() => ConeValue;
+
 	public SoundDistances FullDistances() => new( DontPlayDistance, AttackDistance, MinimumDistance, SustainBeginDistance, SustainEndDistance, MaximumDistance, SustainDecibels );
 }
 
@@ -280,6 +307,9 @@ public sealed record SoundGestaltOffsets
 	public int PlaybackGainBase { get; init; } = 0x1C;
 	public int PlaybackGainVariance { get; init; } = 0x20;
 	public int PlaybackRandomPitchBounds { get; init; } = 0x24;
+	internal int PlaybackInnerConeAngle { get; init; } = 0x28;
+	internal int PlaybackOuterConeAngle { get; init; } = 0x2C;
+	internal int PlaybackOuterConeGain { get; init; } = 0x30;
 	public int PitchRangeDistancesBlock { get; init; } = -1;
 	public int PitchRangeDistanceSize { get; init; } = 0x20;
 	public int PitchRangeParametersBlock { get; init; } = 0x34;
@@ -341,7 +371,10 @@ public sealed class SoundGestalt
 			p.F32( o.PlaybackSkipFraction ), p.F32( o.PlaybackGainBase ), p.F32( o.PlaybackGainVariance ), p.I16( o.PlaybackRandomPitchBounds ), p.I16( o.PlaybackRandomPitchBounds + 2 ), p.F32( o.PlaybackMaximumBendPerSecond ),
 			o.PlaybackSustainBeginDistance >= 0 ? p.F32( o.PlaybackSustainBeginDistance ) : 0,
 			o.PlaybackSustainEndDistance >= 0 ? p.F32( o.PlaybackSustainEndDistance ) : 0,
-			o.PlaybackSustainDecibels >= 0 ? p.F32( o.PlaybackSustainDecibels ) : 0 );
+			o.PlaybackSustainDecibels >= 0 ? p.F32( o.PlaybackSustainDecibels ) : 0 )
+		{
+			ConeValue = new SoundCone( p.F32( o.PlaybackInnerConeAngle ), p.F32( o.PlaybackOuterConeAngle ), p.F32( o.PlaybackOuterConeGain ) ),
+		};
 	}
 
 	public SoundScale GetScale( int index )

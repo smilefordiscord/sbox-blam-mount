@@ -296,9 +296,12 @@ sealed class SoundEventLoader : ResourceLoader<BaseGameMount>
 	// Length of the longest permutation in seconds.
 	public float LongestSeconds => Files.Count == 0 ? 0 : (float)Files.Max( f => f.Seconds );
 
-	public Curve BuildFalloff( SoundDistances distances )
+	public Curve BuildFalloff( SoundDistances distances ) => BuildFalloff( distances, _reachFalloff );
+
+	// Builds a Halo 3 or Reach distance falloff curve from a resolved distance envelope.
+	public static Curve BuildFalloff( SoundDistances distances, bool reachFalloff )
 	{
-		if ( _reachFalloff || distances.HasSustain )
+		if ( reachFalloff || distances.HasSustain )
 			return Falloff( distances );
 		if ( distances.DontPlay > 0 || distances.Attack > 0 )
 			return Falloff( Math.Clamp( distances.DontPlay / distances.Maximum, 0, 1 ), Math.Clamp( distances.Attack / distances.Maximum, 0, 1 ), Math.Clamp( distances.Minimum / distances.Maximum, 0, 1 ) );

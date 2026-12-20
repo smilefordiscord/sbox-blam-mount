@@ -74,6 +74,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	float Exposure => Mount?.Materials.CameraExposure( _cache ) ?? LightmapBrightness.DefaultExposureStops;
 
 	Gen3Weather _weather;
+	Gen3LevelAudio _levelAudio;
 	ZoneSetSwitcher _zoneSets;
 	ZoneSetScene _zoneSet;
 	GameObject _fallbackEnvmap;
@@ -129,6 +130,8 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	{
 		_script?.Dispose();
 		_script = null;
+		_levelAudio?.Dispose();
+		_levelAudio = null;
 		_scriptClock?.Withdraw();
 		_zoneSets?.Dispose();
 		_zoneSets = null;
@@ -204,6 +207,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 				: null;
 			_zoneSets = fixedZoneSet ? null : new ZoneSetSwitcher( cache, _atmospherics );
 			_weather = new Gen3Weather( cache );
+			_levelAudio = new Gen3LevelAudio( cache, Scene, _zoneSet );
 			_bloomSettings = BloomSettings.From( _cameraFx );
 			var reach = cache.Game.Look == Gen3Look.Reach;
 			LocalNorths.AddOrUpdate( Scene, new( reach && cache.Scenario is { Address: not 0 } scnr ? scnr.Data.F32( 0x20 ) : 0f ) );
@@ -314,6 +318,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		_lastTime = now;
 		Mount?.Materials.Animate( Time.Now );
 		RunScripts();
+		_levelAudio?.Update( Scene );
 
 		// The view the weather last drew for (the editor's too), else the scene's camera; with neither, the weather object still goes in the world to learn the view.
 		var camera = Camera();

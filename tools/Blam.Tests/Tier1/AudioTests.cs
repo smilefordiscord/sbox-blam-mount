@@ -525,6 +525,119 @@ public sealed class AudioTests
 		Assert.True( Blam.Gen3.Gen3Game.HaloReach.IsCombatSoundClass( 56 ) );
 		Assert.False( Blam.Gen3.Gen3Game.Halo3.IsCombatSoundClass( 56 ) );
 	}
+
+	[Fact]
+	public void SoundVolumeSphereCylinderAndPillClosestPointMaths()
+	{
+		// Sphere: point source and finite radius.
+		var sphere = new Blam.Gen3.SoundVolumeShape( Blam.Gen3.SoundVolumeType.Sphere, new( 1, 2, 3 ), System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitZ, 0f );
+		var (sc, sd, sa) = sphere.ClosestPointTo( new( 4, 6, 3 ) );
+		Assert.True( sa );
+		Assert.Equal( new System.Numerics.Vector3( 1, 2, 3 ), sc );
+		Assert.Equal( 5f, sd, 5 );
+
+		var solidSphere = sphere with { Radius = 2f };
+		var (ssc, ssd, ssa) = solidSphere.ClosestPointTo( new( 6, 2, 3 ) );
+		Assert.True( ssa );
+		Assert.Equal( 3f, ssd, 5 );
+		Assert.Equal( new System.Numerics.Vector3( 3, 2, 3 ), ssc );
+		Assert.Equal( 0f, solidSphere.ClosestPointTo( new( 2, 2, 3 ) ).Distance, 5 );
+
+		// Vertical cylinder: audible only between z=0 and z=10, radial distance only.
+		var cyl = new Blam.Gen3.SoundVolumeShape( Blam.Gen3.SoundVolumeType.Cylinder, new( 0, 0, 0 ), System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitZ, 10f );
+		var (cc, cd, ca) = cyl.ClosestPointTo( new( 3, 4, 6 ) );
+		Assert.True( ca );
+		Assert.Equal( new System.Numerics.Vector3( 0, 0, 6 ), cc );
+		Assert.Equal( 5f, cd, 5 );
+		Assert.False( cyl.ClosestPointTo( new( 0, 0, -0.1f ) ).Audible );
+		Assert.False( cyl.ClosestPointTo( new( 0, 0, 10.1f ) ).Audible );
+		Assert.False( (cyl with { Height = 0f }).ClosestPointTo( new( 0, 0, 0 ) ).Audible );
+
+		// Solid cylinder with radius subtracts radius radially while still gating axial slabs.
+		var solidCyl = cyl with { Radius = 2f };
+		Assert.Equal( 3f, solidCyl.ClosestPointTo( new( 3, 4, 5 ) ).Distance, 5 );
+		Assert.Equal( 0f, solidCyl.ClosestPointTo( new( 1, 0, 5 ) ).Distance, 5 );
+		Assert.False( solidCyl.ClosestPointTo( new( 0, 0, 11 ) ).Audible );
+
+		// Tilted pill (capsule) along +X via pitch = -pi/2: segment [0..10] along +X with hemispherical endcaps.
+		var (fwd, up) = Blam.Gen3.Tags.ScenarioPlacement.BasisFromAngles( new( 0f, -MathF.PI * 0.5f, 0f ) );
+		Assert.Equal( 1f, fwd.Length(), 5 );
+		Assert.Equal( 1f, up.Length(), 5 );
+		Assert.Equal( 0f, System.Numerics.Vector3.Dot( fwd, up ), 5 );
+		var pill = new Blam.Gen3.SoundVolumeShape( Blam.Gen3.SoundVolumeType.Pill, System.Numerics.Vector3.Zero, fwd, up, 10f );
+
+		// Mid-segment projects perpendicularly onto (4, 0, 0).
+		var (pm, pmd, pma) = pill.ClosestPointTo( new( 4, 3, 0 ) );
+		Assert.True( pma );
+		Assert.Equal( 4f, pm.X, 4 );
+		Assert.Equal( 0f, pm.Y, 4 );
+		Assert.Equal( 3f, pmd, 4 );
+
+		// Beyond both endcaps clamps to the endpoints and remains audible.
+		var (p0, p0d, p0a) = pill.ClosestPointTo( new( -3, 4, 0 ) );
+		Assert.True( p0a );
+		Assert.Equal( System.Numerics.Vector3.Zero, p0 );
+		Assert.Equal( 5f, p0d, 4 );
+
+		var (p1, p1d, p1a) = pill.ClosestPointTo( new( 13, 0, 4 ) );
+		Assert.True( p1a );
+		Assert.Equal( 10f, p1.X, 4 );
+		Assert.Equal( 5f, p1d, 4 );
+
+		// Solid capsule with radius subtracts radius from the segment distance.
+		var solidPill = pill with { Radius = 1.5f };
+		Assert.Equal( 3.5f, solidPill.ClosestPointTo( new( 13, 0, 4 ) ).Distance, 4 );
+		Assert.Equal( 0f, solidPill.ClosestPointTo( new( 5, 1, 0 ) ).Distance, 4 );
+	}
+
+	[Fact]
+	public void SoundConeAttenuationAndCombinedVolumeGainMatchHalo()
+	{
+		// Deadlock kookaburra cone: inner 45 deg, outer 90 deg, outer gain -15 dB.
+		var inner = MathF.PI * 0.25f;
+		var outer = MathF.PI * 0.5f;
+		var outerGainDb = -15f;
+		var outerAmp = MathF.Pow( 10f, outerGainDb / 20f );
+		var cone = new Blam.Gen3.SoundCone( inner, outer, outerGainDb );
+		var origin = System.Numerics.Vector3.Zero;
+		var forward = System.Numerics.Vector3.UnitX;
+
+		// Inside inner cone: unity gain.
+		Assert.Equal( 1f, cone.GainAt( forward, origin, new( 10, 0, 0 ) ), 5 );
+		Assert.Equal( 1f, cone.GainAt( forward, origin, new( 10, 5, 0 ) ), 5 );
+
+		// Midpoint angle (67.5 deg): linear amplitude midpoint between 1 and outerAmp.
+		var midAngle = (inner + outer) * 0.5f;
+		var midPos = new System.Numerics.Vector3( MathF.Cos( midAngle ) * 10f, MathF.Sin( midAngle ) * 10f, 0f );
+		Assert.Equal( 0.5f * (1f + outerAmp), cone.GainAt( forward, origin, midPos ), 4 );
+
+		// At and behind outer cone: outerAmp.
+		Assert.Equal( outerAmp, cone.GainAt( forward, origin, new( 0, 10, 0 ) ), 5 );
+		Assert.Equal( outerAmp, cone.GainAt( forward, origin, new( -10, 0, 0 ) ), 5 );
+
+		// Degenerate step cone (inner == outer) drops directly at inner.
+		var stepCone = new Blam.Gen3.SoundCone( MathF.PI * 0.5f, MathF.PI * 0.5f, -12f );
+		var stepAmp = MathF.Pow( 10f, -12f / 20f );
+		Assert.Equal( 1f, stepCone.GainAt( forward, origin, new( 1, 1, 0 ) ), 5 );
+		Assert.Equal( stepAmp, stepCone.GainAt( forward, origin, new( -1, 1, 0 ) ), 5 );
+
+		// Zero outer cone gain (default when unattenuated) yields unity gain; negative placement override beats playback.
+		var flatCone = new Blam.Gen3.SoundCone( inner, outer, 0f );
+		Assert.Equal( 1f, flatCone.GainAt( forward, origin, new( -10, 0, 0 ) ), 5 );
+		var merged = new Blam.Gen3.SoundCone( MathF.PI, MathF.PI, -6f ).Merge( new Blam.Gen3.SoundCone( inner, outer, 0f ) );
+		Assert.Equal( (inner, outer, -6f), (merged.InnerAngle, merged.OuterAngle, merged.OuterGainDecibels) );
+
+		// Combined pill + cone + Reach sustain curve, and cylinder out-of-slab muting.
+		var distances = new Blam.Gen3.SoundDistances( 0, 0, 8, 15, 25, 50, -6 );
+		var pillCone = new Blam.Gen3.SoundVolumeShape( Blam.Gen3.SoundVolumeType.Pill, origin, forward, System.Numerics.Vector3.UnitZ, 20f, 0f, cone );
+		// Listener at (-20, 0, 10): closest point on pill is (0, 0, 10), distance 20 (on sustain plateau), directly behind forward (outerAmp).
+		var expectedSustain = MathF.Pow( 10f, -6f / 20f );
+		Assert.Equal( expectedSustain * outerAmp, pillCone.GainAt( new( -20, 0, 10 ), distances, reachFalloff: true ), 4 );
+
+		var cyl = new Blam.Gen3.SoundVolumeShape( Blam.Gen3.SoundVolumeType.Cylinder, origin, forward, System.Numerics.Vector3.UnitZ, 20f );
+		Assert.Equal( 1f, cyl.GainAt( new( 5, 0, 10 ), distances, reachFalloff: false ), 5 );
+		Assert.Equal( 0f, cyl.GainAt( new( 5, 0, 25 ), distances, reachFalloff: false ), 5 );
+	}
 }
 
 // Seeded bytes, the same on every run and machine.

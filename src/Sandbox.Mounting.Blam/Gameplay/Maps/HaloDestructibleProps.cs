@@ -166,6 +166,7 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 	public Vector3 InitialPosition { get; private set; }
 	public Guid LastAttackerId { get; private set; }
 	public string LastWeaponName { get; private set; }
+	internal bool IsDestroyed => _destroyed;
 
 	internal void Initialize( DestructiblePropDefinition definition ) {
 		if ( Definition is not null ) return;

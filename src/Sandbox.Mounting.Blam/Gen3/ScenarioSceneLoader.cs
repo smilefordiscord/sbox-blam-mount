@@ -140,9 +140,9 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 				Gen3FlareBuilder.Build( Host, cache, Models, plan, sceneKey );
 			var flaresMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-			// Sound scenery and cluster background sounds (LevelSounds.cs), filtered to the scene's active BSPs.
+			// Sound scenery, placed-object looping sounds and cluster background sounds (LevelSounds.cs), filtered to the scene's active BSPs.
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			LevelSounds.Build( Host, cache, bspIndices );
+			LevelSounds.Build( Host, cache, bspIndices, plan );
 			var soundsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Effect scenery and objects' effects at rest (Gen3Effects.cs). h3-effects
