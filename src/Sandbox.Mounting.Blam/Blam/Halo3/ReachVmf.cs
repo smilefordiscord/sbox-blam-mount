@@ -18,6 +18,12 @@ public static class ReachVmf
 	// The analytic light id Reach gives a probe lit by the sky's sun; the low byte picks the sky.
 	public const uint SkySunLight = 0xFFBEEF00;
 
+	// Whether an analytic light id names a sky's sun; other non-zero ids are scenario lights, not resolved here.
+	public static bool IsSkySun( uint id ) => (id & SkySunLight) == SkySunLight;
+
+	// The size of a probe: 16 halves and the analytic light id.
+	public const int ProbeSize = 0x24;
+
 	// A probe from its four constants (c0 = direction, visibility; c1 = lobe, bandwidth; c3 = ambient) and the analytic light: without one the visibility and gel blend are 0, with one the gel blend is 1.
 	public static LightProbe Probe( Vector4 c0, Vector4 c1, Vector4 c2, Vector4 c3, bool analytic, Vector3 sunDirection, Vector3 sunIntensity )
 	{
@@ -38,6 +44,14 @@ public static class ReachVmf
 		return (C( 0 ), C( 1 ), C( 2 ), C( 3 ), view.U32( field + 0x20 ));
 	}
 
+	// A 0x24-byte probe as a vMF LightProbe whose analytic light is the sky's sun (the sky probe's dominant light) where its id names the sky, else none.
+	public static LightProbe ReadProbe( TagView view, int field, LightProbe sky )
+	{
+		var (c0, c1, c2, c3, id) = ReadProbe( view, field );
+		var analytic = IsSkySun( id ) && sky is not null;
+		return Probe( c0, c1, c2, c3, analytic, analytic ? sky.DominantDirection : Vector3.Zero, analytic ? sky.DominantIntensity : Vector3.Zero );
+	}
+
 	static float Half( TagView view, int field ) => (float)BitConverter.UInt16BitsToHalf( view.U16( field ) );
 
 	// A probe as constant per-vertex lighting.
@@ -47,18 +61,21 @@ public static class ReachVmf
 		return new VertexLighting( Vector3.Zero, c[0], c[1], c[2], c[3] );
 	}
 
-	// Format 6 per-vertex lighting with its buffer's HDR scale (Lbsp per-vertex buffer +0x02, a half): squared lobe and ambient times the scale, bandwidth 1, gel blend 1.
-	public static VertexLighting[] PerVertex( IReadOnlyList<ReachVertexLighting> lit, float hdrScale, IReadOnlyList<Vector3> directions )
+	// Format 6 per-vertex lighting with its buffer's HDR scale (Lbsp per-vertex buffer +0x02, a half): squared lobe and ambient times the scale, bandwidth 1, gel blend 1; the analytic visibility is 0 where the surface has no analytic light.
+	public static VertexLighting[] PerVertex( IReadOnlyList<ReachVertexLighting> lit, float hdrScale, IReadOnlyList<Vector3> directions, bool analytic = true )
 	{
 		var result = new VertexLighting[lit.Count];
 		for ( var i = 0; i < result.Length; i++ )
 		{
 			var v = lit[i];
-			var direction = v.DirectionIndex < directions.Count ? directions[v.DirectionIndex] : Vector3.UnitZ;
-			result[i] = new VertexLighting( Vector3.Zero, direction, v.Lobe * hdrScale, v.Ambient * hdrScale, new Vector3( v.Visibility, 1, 1 ) );
+			var direction = directions is not null && v.DirectionIndex < directions.Count ? directions[v.DirectionIndex] : Vector3.UnitZ;
+			result[i] = new VertexLighting( Vector3.Zero, direction, v.Lobe * hdrScale, v.Ambient * hdrScale, new Vector3( analytic ? v.Visibility : 0, 1, 1 ) );
 		}
 		return result;
 	}
+
+	// What a lightmapped surface without an analytic light carries per vertex: Sh0.w = 1 tells halo3_shader's lightmap mode to leave the sun out.
+	public static readonly VertexLighting NoAnalyticLight = new( new Vector3( 1, 0, 0 ), Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero );
 
 	public const string DirectionTablePath = @"rasterizer\direction_lut_1002";
 	public const string DiffusePowerPath = @"rasterizer\diffuse_power_specular\diffuse_power";

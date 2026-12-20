@@ -37,6 +37,7 @@ public sealed record Gen3Offsets
 
 	// Structure BSP readers whose fields Reach moved (docs/reach/geometry.md).
 	public LightmapBspOffsets LightmapBsp { get; init; } = new();
+	public ScenarioLightmapOffsets ScenarioLightmap { get; init; } = new();
 	public DecoratorSetOffsets DecoratorSet { get; init; } = new();
 
 	// Readers whose fields Reach moved (docs/reach/objects.md).

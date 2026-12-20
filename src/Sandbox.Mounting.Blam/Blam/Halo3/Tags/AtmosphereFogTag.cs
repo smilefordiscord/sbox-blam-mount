@@ -26,15 +26,22 @@ public sealed record AtmosphereFogTag( float DistanceBias, float DepthFadeFactor
 	}
 
 	// The scenario's first fog palette entry, what a map with one fogg (17 of Reach's 20 multiplayer maps) always uses; null without one or without atmosphere globals, which switch the fog off.
-	public static AtmosphereFogTag ForScenario( CacheFile cache )
+	public static AtmosphereFogTag ForScenario( CacheFile cache ) => Palette( cache ).FirstOrDefault( f => f is not null );
+
+	// The scenario's fog palette (scnr +0x534) read in order, null where an entry has no fogg; empty without atmosphere globals.
+	public static AtmosphereFogTag[] Palette( CacheFile cache )
 	{
 		if ( cache?.Scenario is not { } entry || entry.Data.IsNull )
-			return null;
+			return [];
 		var scenario = new ScenarioTag( entry );
 		if ( scenario.AtmosphereGlobals() is not { Address: not 0 } )
-			return null;
-		return scenario.FogPalette().Select( p => p.Fog ).FirstOrDefault( f => f is { Address: not 0 } && f.Class == Class ) is { } fog ? Read( fog ) : null;
+			return [];
+		return scenario.FogPalette().Select( p => p.Fog is { Address: not 0 } f && f.Class == Class ? Read( f ) : null ).ToArray();
 	}
+
+	// The fog a camera cluster uses with several entries (fog-composite.md §2.2, without the atmosphere volumes multiplayer maps don't have): the cluster's palette entry, else entry 0.
+	public static AtmosphereFogTag ForCluster( AtmosphereFogTag[] palette, int clusterFog ) =>
+		clusterFog >= 0 && clusterFog < palette.Length && palette[clusterFog] is { } fog ? fog : palette.FirstOrDefault( f => f is not null );
 }
 
 // The fog table's constants for a camera height, as Reach packs them every frame (fog-composite.md §2.3): atmosphere (sky colour and extinction, sky heights and distance bias, ground colour and extinction, ground heights and depth fade), fog light, table bounds.

@@ -105,7 +105,7 @@ sealed class Halo3DynamicObjectLights
 
 		try
 		{
-			if ( ScenarioLightmapProbes.For( scenario ) is { } probes )
+			if ( ScenarioLightmapProbes.For( scenario, _sky ) is { } probes )
 			{
 				foreach ( var air in probes.AirProbes )
 				{

@@ -113,6 +113,8 @@ static class StructureBspBuilder
 			mount.Logger.Warning( e, $"{cache.Name}: couldn't look for triangles BSPs share: {e.Message}" );
 		}
 
+		var vmf = Vmf( cache, new ScenarioTag( cache.Scenario ) );
+
 		// The scene loads every BSP, so seams two of them close are open, as in Halo while both are loaded (120_halo's Warthog run door).
 		var openSeams = StructureSeams.Shared( loaded.Select( l => l.Bsp.Seams ) );
 
@@ -127,7 +129,7 @@ static class StructureBspBuilder
 				await gate.WaitAsync( cancel ).ConfigureAwait( false );
 				try
 				{
-					return mount.Read( () => PrepareBsp( scenario, one, droppedHere, openSeams, materialNames, sun ) );
+					return mount.Read( () => PrepareBsp( scenario, one, droppedHere, openSeams, materialNames, sun, vmf ) );
 				}
 				finally
 				{
@@ -203,7 +205,7 @@ static class StructureBspBuilder
 	internal sealed record CollisionLists( List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open, List<bool> WalkThrough );
 
 	// One BSP's CPU work: every cluster's and instance's groups, the collision and the decorators. Any thread.
-	static PreparedBsp PrepareBsp( ScenarioStructureBsps scenario, Loaded loaded, HashSet<SharedTriangles.Key> dropped, HashSet<int> openSeams, List<string> materialNames, DecoratorSun? sun )
+	static PreparedBsp PrepareBsp( ScenarioStructureBsps scenario, Loaded loaded, HashSet<SharedTriangles.Key> dropped, HashSet<int> openSeams, List<string> materialNames, DecoratorSun? sun, VmfBake vmf )
 	{
 		var (reference, bsp, lightmapBsp, geometry, resources) = loaded;
 		var layout = new LevelLayout( bsp, geometry ) { Dropped = dropped };
@@ -215,8 +217,8 @@ static class StructureBspBuilder
 				continue;
 
 			var mesh = geometry.Meshes[cluster.Mesh];
-			var lightmapTexCoords = geometry.Buffer( mesh.VertexBuffers[GeometryMesh.SlotLightmapTexCoord] ) is { Format: 4 } uv ? RenderGeometry.DecodeLightmapTexCoords( uv ) : null;
-			layout.Add( cluster.Mesh, mesh, -1, null, null, lightmapTexCoords is null ? Halo3Lighting.Unlit : Halo3Lighting.PerPixel, lightmapTexCoords, null, Cubemap( cluster.Cubemaps.FirstOrDefault() ) );
+			var (lighting, lightmapTexCoords, vertexLighting) = BspSurfaceLighting.Cluster( geometry, mesh, lightmapBsp, cluster.Index, vmf );
+			layout.Add( cluster.Mesh, mesh, -1, null, null, LightingOf( lighting ), lightmapTexCoords, vertexLighting, Cubemap( cluster.Cubemaps.FirstOrDefault() ) );
 		}
 
 		if ( resources is not null )
@@ -233,8 +235,8 @@ static class StructureBspBuilder
 				var mesh = geometry.Meshes[definition.Mesh];
 				var compressed = definition.Compression >= 0 && definition.Compression < geometry.Compression.Count;
 				var compression = compressed ? geometry.Compression[definition.Compression] : GeometryCompression.Identity;
-				var (lighting, lightmapTexCoords, vertexLighting) = InstanceLighting( geometry, lightmapBsp, instance );
-				layout.Add( definition.Mesh, mesh, compressed ? definition.Compression : -1, compression, instance, lighting, lightmapTexCoords, vertexLighting, Cubemap( InstanceCubemap( bsp, instance ) ) );
+				var (lighting, lightmapTexCoords, vertexLighting) = BspSurfaceLighting.Instance( geometry, lightmapBsp, instance, vmf );
+				layout.Add( definition.Mesh, mesh, compressed ? definition.Compression : -1, compression, instance, LightingOf( lighting ), lightmapTexCoords, vertexLighting, Cubemap( InstanceCubemap( bsp, instance ) ) );
 			}
 		}
 
@@ -479,25 +481,30 @@ static class StructureBspBuilder
 		[VertexLayout.TexCoord( 9 )] public Color32 DecalTexCoord2;
 	}
 
-	// How an instance is lit: its lightmap texcoords when it's in the lightmap atlas, else its per-vertex SH, else its probe as constant per-vertex SH, else unlit.
-	static (Halo3Lighting, System.Numerics.Vector2[], VertexLighting[]) InstanceLighting( RenderGeometry geometry, LightmapBspTag lightmapBsp, StructureInstance instance )
+	// Reach's inputs to its BSP light: the per-vertex direction table and the sky's lighting (its sun the analytic light); null where the map's light isn't vMF.
+	internal static VmfBake Vmf( CacheFile cache, ScenarioTag scenario )
 	{
-		if ( instance.Index >= lightmapBsp.Instances.Count )
-			return (Halo3Lighting.Unlit, null, null);
-
-		var lit = lightmapBsp.Instances[instance.Index];
-		if ( lit.LightprobeTexture >= 0 && instance.LightmapTexCoords >= 0 && instance.LightmapTexCoords < geometry.PerInstanceLightmapTexCoords.Count
-			&& geometry.Buffer( geometry.PerInstanceLightmapTexCoords[instance.LightmapTexCoords] ) is { Format: 4 } uv )
-			return (Halo3Lighting.PerPixel, RenderGeometry.DecodeLightmapTexCoords( uv ), null);
-
-		if ( lit.PerVertex >= 0 && lit.PerVertex < lightmapBsp.PerVertexBuffers.Count && geometry.Buffer( lightmapBsp.PerVertexBuffers[lit.PerVertex] ) is { Format: 6 } sh )
-			return (Halo3Lighting.PerVertex, null, RenderGeometry.DecodeVertexLighting( sh ));
-
-		if ( lit.Probe >= 0 && lightmapBsp.Probe( lit.Probe ) is { } probe )
-			return (Halo3Lighting.PerVertex, null, [probe]);
-
-		return (Halo3Lighting.Unlit, null, null);
+		if ( cache.Game.StaticLighting != Gen3StaticLighting.DualVmf )
+			return null;
+		LightProbe sky = null;
+		try
+		{
+			sky = ScenarioObjectsBuilder.SkyLighting( scenario );
+		}
+		catch ( Exception )
+		{
+			// Without a readable sky model nothing has an analytic light.
+		}
+		return new VmfBake( ReachVmf.Directions( cache ), sky );
 	}
+
+	// The lighting path of a cluster's or instance's lighting (BspSurfaceLighting).
+	internal static Halo3Lighting LightingOf( DecalSurfaceLighting lighting ) => lighting switch
+	{
+		DecalSurfaceLighting.PerPixel => Halo3Lighting.PerPixel,
+		DecalSurfaceLighting.PerVertex => Halo3Lighting.PerVertex,
+		_ => Halo3Lighting.Unlit,
+	};
 
 	// The structure collision BSP and every instance's own that isn't render only (placed by the instance), with each triangle's global material name, whether sound passes through it (AcousticCollision: the structure's surfaces without a material, the sky's, or flagged invisible; instances' are all solid) and whether it's an instance without the collidable flag (WalkThroughCollision).
 	// Structure faces closing an open seam are left out.
