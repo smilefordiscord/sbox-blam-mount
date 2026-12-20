@@ -112,8 +112,8 @@ public sealed partial class HavokVehicleSimulation
 			case HavokVehicleKind.AlienScout: ScoutControl( ref throttle ); break;
 			case HavokVehicleKind.AlienFighter: FighterControl( ref throttle ); break;
 			case HavokVehicleKind.Chopper: ChopperControl( ref throttle ); break;
-			// Reach's rewritten vtol (ReachVtol) has no motor here yet, so the Falcon sits unpowered.
 			case HavokVehicleKind.Vtol when Definition.Vtol is not null: VtolControl( ref throttle ); break;
+			case HavokVehicleKind.Vtol when Definition.ReachVtol is not null: ReachVtolControl(); break;
 			case HavokVehicleKind.HumanPlane: PlaneControl( ref throttle ); break;
 		}
 		UpdateBrakingCounter( throttle );
@@ -137,6 +137,7 @@ public sealed partial class HavokVehicleSimulation
 			case HavokVehicleKind.AlienFighter: FighterPhysics( world, throttle ); break;
 			case HavokVehicleKind.Chopper: ChopperPhysics( world, throttle ); break;
 			case HavokVehicleKind.Vtol when Definition.Vtol is not null: VtolPhysics( world, throttle ); break;
+			case HavokVehicleKind.Vtol when Definition.ReachVtol is not null: ReachVtolPhysics( world, throttle ); break;
 			case HavokVehicleKind.HumanPlane: PlanePhysics( world, throttle ); break;
 			default: ApplyForces( world, 0f, Vector3.Zero, Vector3.Zero ); break;
 		}
