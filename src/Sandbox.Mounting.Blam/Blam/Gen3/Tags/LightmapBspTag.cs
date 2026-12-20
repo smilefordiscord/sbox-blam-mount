@@ -117,14 +117,14 @@ public sealed class LightmapBspTag
 		return at.InstanceAnalyticLight < 0 || element.IsNull ? 0 : element.U32( at.InstanceAnalyticLight );
 	}
 
-	// A Reach instance probe (0x24) as a vMF probe with the sky's sun as its analytic light; null where the game's probes aren't vMF.
-	public LightProbe VmfProbe( int index, LightProbe sky )
+	// A Reach instance probe (0x24) as a vMF probe with the sky's sun or a resolved stli scenario light; null where the game's probes aren't vMF.
+	public LightProbe VmfProbe( int index, LightProbe sky, ReachAnalyticLights lights = null, System.Numerics.Vector3 position = default )
 	{
 		var at = Tag.Cache.Game.Offsets.LightmapBsp;
 		if ( at.VmfProbes < 0 )
 			return null;
 		var probe = Tag.Data.Element( at.VmfProbes, ReachVmf.ProbeSize, index );
-		return probe.IsNull ? null : ReachVmf.ReadProbe( probe, 0, sky );
+		return probe.IsNull ? null : ReachVmf.ReadProbe( probe, 0, sky, lights, position );
 	}
 
 	// An instance probe (0x48 of half floats: direction, intensity rgb, R c0..c8, G c0..c8, B c0..c8) as per-vertex style lighting: intensity and the L1 part; null where the game's probes aren't SH.

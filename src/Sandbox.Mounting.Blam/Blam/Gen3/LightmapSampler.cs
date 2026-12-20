@@ -268,24 +268,33 @@ public sealed class LightmapSampler
 		return bsp.Indices.Count == 0 ? null : bsp;
 	}
 
-	// What Reach's BSP light needs from the scenario: the per-vertex direction table and each sky's sun, the analytic light id 0xFFBEEF00 | n names (sky n % sky count, ReachVmf.IsSkySun).
+	// What Reach's BSP light needs from the scenario: the per-vertex direction table, each sky's sun, and the stli scenario analytic lights.
 	sealed class VmfScene
 	{
 		public readonly IReadOnlyList<Vector3> Directions;
+		public readonly ReachAnalyticLights Lights;
 		readonly ScenarioTag _scenario;
 		readonly Dictionary<int, LightProbe> _skies = new();
 
 		public VmfScene( CacheFile cache )
 		{
 			Directions = ReachVmf.Directions( cache );
+			Lights = ReachAnalyticLights.For( cache );
 			_scenario = new ScenarioTag( cache.Scenario );
 		}
 
 		// A BSP's clusters take its default sky's sun (none where it has no default sky).
 		public LightProbe BspSky( int bsp ) => bsp >= 0 && bsp < _scenario.StructureBspDefaultSkies.Count && _scenario.StructureBspDefaultSkies[bsp] >= 0 ? Sky( _scenario.StructureBspDefaultSkies[bsp] & 0xFF ) : null;
 
-		// The sky an analytic light id names, or null for none or a scenario light.
-		public LightProbe SkyOf( uint id ) => ReachVmf.IsSkySun( id ) ? Sky( (int)(id & 0xFF) ) : null;
+		// The sky or stli analytic light an id names at world position at, or null.
+		public LightProbe AnalyticOf( uint id, Vector3 at )
+		{
+			if ( ReachVmf.IsSkySun( id ) )
+				return Sky( (int)(id & 0xFF) );
+			if ( id != 0 && Lights?.Resolve( id, at ) is { } stli )
+				return new LightProbe( stli.Direction, stli.Intensity, [] );
+			return null;
+		}
 
 		LightProbe Sky( int index )
 		{
@@ -318,7 +327,7 @@ public sealed class LightmapSampler
 
 		var structure = new StructureBspTag( reference.Bsp );
 		var bspSky = scene.BspSky( reference.Index );
-		var bake = new VmfBake( scene.Directions, bspSky );
+		var bake = new VmfBake( scene.Directions, bspSky, scene.Lights );
 		var bsp = new Bsp
 		{
 			Index = reference.Index,
@@ -338,7 +347,7 @@ public sealed class LightmapSampler
 			else if ( kind == DecalSurfaceLighting.PerVertex && light is { Length: 1 } && count > 1 )
 			{
 				// An instance lit by its probe comes as one constant entry.
-				var probe = lightmapBsp.VmfProbe( lightmapBsp.Instances[instance.Index].Probe, sky );
+				var probe = lightmapBsp.VmfProbe( lightmapBsp.Instances[instance.Index].Probe, sky, scene.Lights, instance.BoundingCenter );
 				if ( probe is null )
 					return;
 				surface = new VmfSurface( VmfKind.Probe, probe, probe.DominantDirection, probe.DominantIntensity );
@@ -371,9 +380,9 @@ public sealed class LightmapSampler
 				if ( definition.Mesh < 0 || definition.Mesh >= geometry.Meshes.Count )
 					continue;
 				var compression = definition.Compression >= 0 && definition.Compression < geometry.Compression.Count ? geometry.Compression[definition.Compression] : GeometryCompression.Identity;
-				var sky = scene.SkyOf( lightmapBsp.InstanceAnalyticLight( instance.Index ) );
-				var (kind, uv, light) = BspSurfaceLighting.Instance( geometry, lightmapBsp, instance, bake with { Sky = sky } );
-				AddSurface( geometry.Meshes[definition.Mesh], compression, instance, kind, uv, light, sky );
+				var analytic = scene.AnalyticOf( lightmapBsp.InstanceAnalyticLight( instance.Index ), instance.BoundingCenter );
+				var (kind, uv, light) = BspSurfaceLighting.Instance( geometry, lightmapBsp, instance, bake with { Sky = analytic } );
+				AddSurface( geometry.Meshes[definition.Mesh], compression, instance, kind, uv, light, analytic );
 			}
 		}
 

@@ -14,6 +14,7 @@ sealed partial class Gen3ParticleWorld
 		public EffectInstance Effect;
 		public Place Place;
 		public bool Timed;
+		public float Duration;
 		public int Born;
 		public int LastTick;
 		public (Vector3 Position, Rotation Rotation) Frame;
@@ -35,7 +36,8 @@ sealed partial class Gen3ParticleWorld
 		for ( var pi = 0; pi < parts.Length; pi++ )
 		{
 			var part = parts[pi];
-			var timed = part.Light.DestroyAfter > 0;
+			var timed = part.Light is { DestroyAfter: > 0 };
+			var duration = timed ? part.Light.DestroyAfter : MathF.Max( run.End, 0.1f );
 			if ( timed && (!starting || run.ReusingParts) )
 				continue;
 
@@ -45,7 +47,7 @@ sealed partial class Gen3ParticleWorld
 				if ( timed )
 				{
 					if ( _lights.Count < MaxLights )
-						_lights.Add( new LightInstance { Part = part, Effect = effect, Place = places[p], Timed = true, Born = _ticks, Frame = places[p].Frame } );
+						_lights.Add( new LightInstance { Part = part, Effect = effect, Place = places[p], Timed = true, Duration = duration, Born = _ticks, Frame = places[p].Frame } );
 					continue;
 				}
 
@@ -54,12 +56,13 @@ sealed partial class Gen3ParticleWorld
 				{
 					if ( _lights.Count >= MaxLights )
 						continue;
-					instance = new LightInstance { Part = part, Effect = effect, Born = _ticks };
+					instance = new LightInstance { Part = part, Effect = effect, Duration = duration, Born = _ticks };
 					_lightsByKey[key] = instance;
 					_lights.Add( instance );
 				}
 
 				instance.Place = places[p];
+				instance.Duration = duration;
 				instance.LastTick = _ticks;
 			}
 		}
@@ -74,10 +77,9 @@ sealed partial class Gen3ParticleWorld
 		for ( var i = _lights.Count - 1; i >= 0; i-- )
 		{
 			var instance = _lights[i];
-			var tag = instance.Part.Light;
 			var ticks = _ticks - instance.Born;
 			var shown = instance.Timed
-				? ticks <= tag.DestroyAfter * 30
+				? ticks <= instance.Duration * 30
 				: instance.LastTick >= _ticks - 1 && instance.Place.Valid && !instance.Effect.Done && !instance.Effect.Dormant;
 			if ( !shown )
 			{
@@ -89,7 +91,10 @@ sealed partial class Gen3ParticleWorld
 			if ( instance.Place.Valid )
 				instance.Frame = instance.Place.Frame;
 			var age = ticks * Tick;
-			SnapshotLight( instance, instance.Timed ? age / tag.DestroyAfter : age, stops );
+			var input = instance.Timed || instance.Part.CheapLight is not null
+				? Math.Clamp( age / MathF.Max( instance.Duration, Tick ), 0f, 1f )
+				: age;
+			SnapshotLight( instance, input, stops );
 		}
 	}
 
@@ -115,10 +120,31 @@ sealed partial class Gen3ParticleWorld
 
 	void SnapshotLight( LightInstance instance, float input, float stops )
 	{
-		var tag = instance.Part.Light;
 		var (origin, rotation) = instance.Frame;
 		origin += rotation * instance.Part.Offset;
 		rotation *= instance.Part.Orientation;
+
+		if ( instance.Part.CheapLight is { } cheap )
+		{
+			var (color, intensity, radius) = cheap.At( input );
+			var reach = radius * Units;
+			if ( !instance.Light.IsValid() )
+			{
+				var pt = new ScenePointLight( Scene.SceneWorld, origin * Units, reach, Color.Black );
+				pt.LinearAttenuation = HaloLightCode( 1, 1 );
+				pt.QuadraticAttenuation = 10000 / (Units * Units);
+				pt.ShadowsEnabled = false;
+				pt.FogLighting = SceneLight.FogLightingMode.None;
+				instance.Light = pt;
+			}
+			instance.Light.Position = origin * Units;
+			instance.Light.Radius = reach;
+			var scale = intensity * MathF.Pow( 2, stops ) / 1.4938016f;
+			instance.Light.LightColor = new Color( color.X * scale, color.Y * scale, color.Z * scale );
+			return;
+		}
+
+		var tag = instance.Part.Light;
 		if ( !instance.Light.IsValid() )
 			instance.Light = MakeLight( tag, origin * Units );
 
@@ -130,9 +156,9 @@ sealed partial class Gen3ParticleWorld
 			cookie.MarkUsed( 65535 );
 
 		// Halo's colour x intensity / D, at the self-illumination exposure of the map's camera exposure for s&box's own shaders (H3DynamicLights takes it back out).
-		var (color, intensity) = tag.At( input );
-		var scale = intensity * MathF.Pow( 2, stops ) / 1.4938016f / Diffusion( tag );
-		instance.Light.LightColor = new Color( color.X * scale, color.Y * scale, color.Z * scale );
+		var (lColor, lIntensity) = tag.At( input );
+		var lScale = lIntensity * MathF.Pow( 2, stops ) / 1.4938016f / Diffusion( tag );
+		instance.Light.LightColor = new Color( lColor.X * lScale, lColor.Y * lScale, lColor.Z * lScale );
 	}
 
 	// Halo floors the diffusion at 1e-6 and takes a max distance of 0 or less as 5.

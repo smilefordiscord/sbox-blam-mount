@@ -32,6 +32,11 @@ public sealed class FirstPersonWeapon
 		public bool Any => Moving is not null || Overlays is not null || PitchAndTurn is not null || OverchargedJitter is not null;
 	}
 
+	public sealed record FunctionOverlay( string Name, GraphAnimation Clip, string FrameFunction, string SpeedFunction, string WeightFunction )
+	{
+		public bool IsReplacement => Clip.Type == AnimationType.Replacement;
+	}
+
 	public RenderModelTag Arms { get; }
 	public RenderModelTag Weapon { get; }
 	public IReadOnlyDictionary<string, GraphAnimation> Actions { get; }
@@ -42,18 +47,21 @@ public sealed class FirstPersonWeapon
 	public bool AmmunitionIsReplacement => Ammunition?.Type == AnimationType.Replacement;
 	public bool AmmunitionIsNormalized { get; }
 	public int HandNodeIndex( bool left ) => left ? _leftHand : _hand;
+	public IReadOnlyList<FunctionOverlay> FunctionOverlays() => _functionOverlays;
 	readonly AnimationGraphTag _graph;
 	readonly ModelAnimationSet _arms, _weapon;
 	readonly RenderModelNode[] _armNodeByGraph;
+	readonly IReadOnlyList<FunctionOverlay> _functionOverlays;
 	readonly int _hand, _leftHand, _leftArm, _rightArm, _cameraControl, _aimYawArm, _aimPitchArm;
 
 	public static TagEntry SpartanArms( CacheFile cache ) => PlayerRepresentation.SpartanArms( cache );
+	public static TagEntry EliteArms( CacheFile cache ) => PlayerRepresentation.EliteArms( cache );
 
-	public static FirstPersonWeapon Find( TagEntry weapon, TagEntry arms )
+	public static FirstPersonWeapon Find( TagEntry weapon, TagEntry arms, int firstPersonIndex = 0 )
 	{
 		if ( arms is not { Address: not 0 } || weapon is not { Address: not 0 } ) return null;
 		var views = weapon.Cache.Layouts.Weapon.Field( "first person" );
-		var view = weapon.Data.Element( views.Offset, views.Struct.Size, 0 );
+		var view = weapon.Data.Element( views.Offset, views.Struct.Size, firstPersonIndex );
 		if ( view.IsNull || view.Reference( views.Struct.Field( "first person model" ).Offset ) is not { Address: not 0 } model ) return null;
 		var animations = view.Reference( views.Struct.Field( "first person animations" ).Offset );
 		if ( !AnimationGraphTag.IsGraph( animations ) ) return null;
@@ -121,6 +129,24 @@ public sealed class FirstPersonWeapon
 		DualActions = dual;
 		Overlays = BuildOverlays( graph, _arms, singleOverlays, isReach );
 		DualOverlays = canDual ? BuildOverlays( graph, _arms, dualOverlays, false ) : BuildOverlays( graph, _arms, new(), false );
+		_functionOverlays = isReach ? BuildFunctionOverlays( graph, _arms, _weapon, Ammunition ) : [];
+	}
+
+	static IReadOnlyList<FunctionOverlay> BuildFunctionOverlays( AnimationGraphTag graph, ModelAnimationSet arms, ModelAnimationSet weapon, GraphAnimation ammunition )
+	{
+		var list = new List<FunctionOverlay>();
+		foreach ( var o in graph.ObjectOverlays )
+		{
+			if ( string.Equals( o.Function, "ammo", StringComparison.OrdinalIgnoreCase ) ) continue;
+			var clip = (arms.Resolve( o.Animation ) ?? weapon.Resolve( o.Animation ))?.Animation;
+			if ( clip is not { HasData: true, FrameCount: > 0 } || clip == ammunition ) continue;
+			var frameFn = o.FunctionControls == 0 && !string.IsNullOrEmpty( o.Function ) ? o.Function : null;
+			var speedFn = !string.IsNullOrEmpty( o.PlaybackSpeedFunction ) ? o.PlaybackSpeedFunction : (o.FunctionControls == 2 && !string.IsNullOrEmpty( o.Function ) ? o.Function : null);
+			var weightFn = !string.IsNullOrEmpty( o.BlendWeightFunction ) ? o.BlendWeightFunction : (o.FunctionControls == 1 && !string.IsNullOrEmpty( o.Function ) ? o.Function : null);
+			if ( frameFn is null && speedFn is null && weightFn is null ) continue;
+			list.Add( new FunctionOverlay( o.Label, clip, frameFn, speedFn, weightFn ) );
+		}
+		return list;
 	}
 
 	static readonly AimingScreenBounds DefaultReachLookBounds = new( 0.995f, 0.995f, 1, 1, 1.396f, 1.571f, 1, 1 );
@@ -321,17 +347,23 @@ public sealed class FirstPersonWeapon
 	}
 
 	// The Needler's ammunition clip replaces the local needle poses; the gun root still follows the action.
-	public NodePose[] AmmunitionPose( int rounds ) => Ammunition is null ? null :
-		_weapon.LocalPose( _weapon.Find( Ammunition.Name ), Math.Clamp( rounds, 0, Ammunition.FrameCount - 1 ) );
+	public NodePose[] AmmunitionPose( int rounds ) => WeaponClipPose( Ammunition, rounds );
+
+	// Parent-local poses for a weapon-side clip (ammunition or a replacement function overlay).
+	public NodePose[] WeaponClipPose( GraphAnimation clip, int frame ) => clip is null ? null :
+		_weapon.LocalPose( _weapon.Find( clip.Name ), Math.Clamp( frame, 0, clip.FrameCount - 1 ) );
 
 	// Which components each weapon bone actually sets in the ammunition clip (so replacement animations don't clobber unset rotations/scales).
-	public (bool[] Rotation, bool[] Translation, bool[] Scale) AmmunitionComponents()
+	public (bool[] Rotation, bool[] Translation, bool[] Scale) AmmunitionComponents() => WeaponClipComponents( Ammunition );
+
+	// Which components each weapon bone actually sets in a replacement clip.
+	public (bool[] Rotation, bool[] Translation, bool[] Scale) WeaponClipComponents( GraphAnimation clip )
 	{
 		var count = Weapon.Nodes.Count;
 		var setsRot = new bool[count];
 		var setsPos = new bool[count];
 		var setsScale = new bool[count];
-		if ( Ammunition is null || _weapon.Find( Ammunition.Name ) is not { } entry )
+		if ( clip is null || _weapon.Find( clip.Name ) is not { } entry )
 			return (setsRot, setsPos, setsScale);
 		var data = entry.Animation.Decode();
 		for ( var n = 0; n < Math.Min( data.NodeCount, entry.NodeOfAnimationNode.Length ); n++ )

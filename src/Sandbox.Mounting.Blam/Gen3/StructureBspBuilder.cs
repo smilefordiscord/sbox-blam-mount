@@ -198,7 +198,7 @@ static class StructureBspBuilder
 	sealed record Loaded( ScenarioStructureBsp Reference, StructureBspTag Bsp, LightmapBspTag LightmapBsp, RenderGeometry Geometry, StructureBspResources Resources );
 
 	// A drawn group of a cluster's or instance's mesh (one BSP material, opaque or transparent) with only the vertices its triangles use; Water when it carries water parameters and is tessellated.
-	internal sealed record PreparedPart( int Material, Gen3Lighting Lighting, Gen3Cubemap Cubemap, bool Transparent, bool Water, Gen3Vertex[] Vertices, int[] Indices, BBox Bounds );
+	internal sealed record PreparedPart( int Material, Gen3Lighting Lighting, Gen3Cubemap Cubemap, bool Transparent, bool Water, Gen3Vertex[] Vertices, int[] Indices, BBox Bounds, AnalyticLight? AnalyticLight = null );
 
 	internal sealed record PreparedBsp( ScenarioStructureBsp Reference, StructureBspTag Bsp, List<PreparedPart> Parts, CollisionLists Collision, List<PreparedDecoratorSet> Decorators );
 
@@ -236,13 +236,24 @@ static class StructureBspBuilder
 				var compressed = definition.Compression >= 0 && definition.Compression < geometry.Compression.Count;
 				var compression = compressed ? geometry.Compression[definition.Compression] : GeometryCompression.Identity;
 				var (lighting, lightmapTexCoords, vertexLighting) = BspSurfaceLighting.Instance( geometry, lightmapBsp, instance, vmf );
-				layout.Add( definition.Mesh, mesh, compressed ? definition.Compression : -1, compression, instance, LightingOf( lighting ), lightmapTexCoords, vertexLighting, Cubemap( InstanceCubemap( bsp, instance ) ) );
+				var analytic = QuantizeAnalytic( BspSurfaceLighting.InstanceAnalyticLight( lightmapBsp, instance, vmf ) );
+				layout.Add( definition.Mesh, mesh, compressed ? definition.Compression : -1, compression, instance, LightingOf( lighting ), lightmapTexCoords, vertexLighting, Cubemap( InstanceCubemap( bsp, instance ) ), analytic );
 			}
 		}
 
 		var collision = Collision( bsp, resources, openSeams, materialNames );
 		var decorators = BuildDecorators ? PrepareDecorators( bsp, sun ) : null;
 		return new PreparedBsp( reference, bsp, layout.Parts, collision, decorators );
+	}
+
+	// Quantizes a point stli light direction lightly so nearby indoor instances share materials.
+	static AnalyticLight? QuantizeAnalytic( AnalyticLight? light )
+	{
+		if ( light is not { } al ) return null;
+		static float Q( float v ) => MathF.Round( v * 20f ) * 0.05f;
+		var d = new System.Numerics.Vector3( Q( al.Direction.X ), Q( al.Direction.Y ), Q( al.Direction.Z ) );
+		if ( d.LengthSquared() > 1e-6f ) d = System.Numerics.Vector3.Normalize( d );
+		return new AnalyticLight( d, al.Intensity );
 	}
 
 	// One BSP's objects from its layout: the collision and opaque aggregates under the BSP's object, then its decorators, then its transparent parts. Main thread.
@@ -499,7 +510,7 @@ static class StructureBspBuilder
 		{
 			// Without a readable sky model nothing has an analytic light.
 		}
-		return new VmfBake( ReachVmf.Directions( cache ), sky );
+		return new VmfBake( ReachVmf.Directions( cache ), sky, ReachAnalyticLights.For( cache ) );
 	}
 
 	// The lighting path of a cluster's or instance's lighting (BspSurfaceLighting).
@@ -598,7 +609,7 @@ static class StructureBspBuilder
 
 		// A cluster (instance null, world vertices) or a placed instance's mesh; vertexLighting has one entry per vertex, or a single one for the whole mesh; cubemap is the baked cube map its dynamic environment maps reflect.
 		// compressionIndex: the instance definition's compression, -1 for the identity (clusters, and definitions without one).
-		public void Add( int meshIndex, GeometryMesh mesh, int compressionIndex, GeometryCompression? compression, StructureInstance instance, Gen3Lighting lighting, System.Numerics.Vector2[] lightmapTexCoords, VertexLighting[] vertexLighting, Gen3Cubemap cubemap )
+		public void Add( int meshIndex, GeometryMesh mesh, int compressionIndex, GeometryCompression? compression, StructureInstance instance, Gen3Lighting lighting, System.Numerics.Vector2[] lightmapTexCoords, VertexLighting[] vertexLighting, Gen3Cubemap cubemap, AnalyticLight? analyticLight = null )
 		{
 			System.Numerics.Vector3 Place( System.Numerics.Vector3 p ) => instance?.Transform( p ) ?? p;
 			if ( !_decoded.TryGetValue( (meshIndex, compressionIndex), out var source ) )
@@ -651,13 +662,13 @@ static class StructureBspBuilder
 					if ( water is not null && IsWater( group, indices, water, materialIndex ) )
 					{
 						var (tessellated, tessellatedIndices) = TessellateWater( vertices, water, indices );
-						Parts.Add( new PreparedPart( materialIndex, lighting, cubemap, true, true, tessellated, tessellatedIndices, BoundsOf( tessellated ) ) );
+						Parts.Add( new PreparedPart( materialIndex, lighting, cubemap, true, true, tessellated, tessellatedIndices, BoundsOf( tessellated ), analyticLight ) );
 						continue;
 					}
 				}
 
 				var (used, usedIndices) = Compact( vertices, indices );
-				Parts.Add( new PreparedPart( materialIndex, lighting, cubemap, transparent, false, used, usedIndices, BoundsOf( used ) ) );
+				Parts.Add( new PreparedPart( materialIndex, lighting, cubemap, transparent, false, used, usedIndices, BoundsOf( used ), analyticLight ) );
 			}
 		}
 
@@ -881,7 +892,7 @@ static class StructureBspBuilder
 	// Makes a BSP's materials and models on the main thread from its layout: opaque parts as fragments of an aggregate per material, transparent parts into models of their own, one material per render method, lighting and (where it's reflected) cube map.
 	sealed class LevelBuilder( Gen3Mount mount, string modelName, StructureBspTag bsp, Gen3Lightmap lightmap )
 	{
-		readonly Dictionary<(int, Gen3Lighting, Gen3Cubemap), Material> _materials = new();
+		readonly Dictionary<(int, Gen3Lighting, Gen3Cubemap, AnalyticLight?), Material> _materials = new();
 		// Each material's triangles of a cluster or placed instance, with only the vertices they use.
 		readonly Dictionary<Material, List<AggregateFragment<Gen3Vertex>>> _fragments = new();
 		// The opaque parts drawn, for a level without Halo's collision.
@@ -889,21 +900,24 @@ static class StructureBspBuilder
 
 		public List<Model> Transparent { get; } = new();
 
-		Material MaterialFor( int index, Gen3Lighting lighting, Gen3Cubemap cubemap )
+		Material MaterialFor( int index, Gen3Lighting lighting, Gen3Cubemap cubemap, AnalyticLight? analyticLight )
 		{
 			var shader = bsp.Materials[index];
 			if ( cubemap is not null && !Gen3Materials.UsesDynamicCubemap( shader ) )
 				cubemap = null;
-			if ( _materials.TryGetValue( (index, lighting, cubemap), out var material ) )
+			if ( _materials.TryGetValue( (index, lighting, cubemap, analyticLight), out var material ) )
 				return material;
 
-			material = shader is null ? null : mount.Materials.Create( MaterialName( modelName, shader, lighting, cubemap ), shader, lighting, lightmap, cubemap: cubemap );
-			return _materials[(index, lighting, cubemap)] = material;
+			var matName = MaterialName( modelName, shader, lighting, cubemap );
+			if ( analyticLight is not null )
+				matName = matName.Replace( ".vmat", $"_al{_materials.Count}.vmat" );
+			material = shader is null ? null : mount.Materials.Create( matName, shader, lighting, lightmap, cubemap: cubemap, analyticLight: analyticLight );
+			return _materials[(index, lighting, cubemap, analyticLight)] = material;
 		}
 
 		public void Add( PreparedPart part )
 		{
-			if ( MaterialFor( part.Material, part.Lighting, part.Cubemap ) is not { } material )
+			if ( MaterialFor( part.Material, part.Lighting, part.Cubemap, part.AnalyticLight ) is not { } material )
 				return;
 
 			if ( part.Transparent )

@@ -196,6 +196,7 @@ public sealed record ScenarioOffsets
 	public int StructureBsps { get; init; } = 0x18;
 	public int StructureBspSize { get; init; } = 0x6C;
 	public int StructureBspDesign { get; init; } = 0x10;
+	public int StructureBspLightingInfo { get; init; } = -1;
 	public int StructureBspDefaultSky { get; init; } = 0x42;
 	public int StructureBspCubemaps { get; init; } = 0x48;
 	public int StructureDesigns { get; init; } = -1;

@@ -73,12 +73,28 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 		public OverlayClipData OverchargedJitter;
 	}
 
+	public sealed class FunctionOverlayData
+	{
+		public string Name;
+		public string FrameFunction;
+		public string SpeedFunction;
+		public string WeightFunction;
+		public bool IsReplacement;
+		public OverlayClipData Overlay;
+		public Transform[][] ReplacementFrames;
+		public bool[] SetsRot;
+		public bool[] SetsPos;
+		public bool[] SetsScale;
+		public int FrameCount => IsReplacement ? (ReplacementFrames?.Length ?? 0) : (Overlay?.FrameCount ?? 0);
+	}
+
 	internal sealed class ViewData
 	{
 		public readonly Dictionary<string, ActionClip> Single = new( StringComparer.OrdinalIgnoreCase );
 		public readonly Dictionary<string, ActionClip> Dual = new( StringComparer.OrdinalIgnoreCase );
 		public OverlayBank SingleOverlays;
 		public OverlayBank DualOverlays;
+		public FunctionOverlayData[] FunctionOverlays;
 		public readonly Dictionary<string, Transform[][]> ArmsFrames = new( StringComparer.OrdinalIgnoreCase );
 		public readonly Dictionary<string, Transform[][]> GunFrames = new( StringComparer.OrdinalIgnoreCase );
 		public readonly Dictionary<string, Transform[]> HandOffsets = new( StringComparer.OrdinalIgnoreCase );
@@ -96,11 +112,16 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 
 	readonly Dictionary<string, ViewData> Views = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, (string Map, uint Weapon, uint Arms)> _sources = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, ViewData> _eliteViews = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, (string Map, uint Weapon, uint Arms)> _eliteSources = new( StringComparer.OrdinalIgnoreCase );
 
-	public ViewData DataFor( string weapon ) => weapon is not null ? Views.GetValueOrDefault( weapon ) : null;
+	public bool HasElite( string weapon ) => weapon is not null && _eliteViews.ContainsKey( weapon );
 
-	public ActionClip Action( string weapon, string label, bool dual ) =>
-		weapon is not null && label is not null && Views.TryGetValue( weapon, out var view )
+	public ViewData DataFor( string weapon, bool elite = false ) => weapon is null ? null
+		: (elite && _eliteViews.TryGetValue( weapon, out var ev ) ? ev : Views.GetValueOrDefault( weapon ));
+
+	public ActionClip Action( string weapon, string label, bool dual, bool elite = false ) =>
+		weapon is not null && label is not null && DataFor( weapon, elite ) is { } view
 			? (dual ? view.Dual : view.Single).GetValueOrDefault( label ) : null;
 
 	public AnimationTiming? Timing( string weapon, string label, bool dual = false ) => Action( weapon, label, dual )?.Timing;
@@ -121,21 +142,43 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 	public static string Sequence( string name, bool dual, bool left ) =>
 		string.IsNullOrEmpty( name ) ? name : dual ? (left ? $"{name}:dual_left" : $"{name}:dual_right") : name;
 
-	static string Name( string weapon, bool arms ) =>
-		$"{System.IO.Path.ChangeExtension( weapon, null )}_fp{(arms ? "_arms" : "")}";
+	static string Name( string weapon, bool arms, bool elite = false ) =>
+		$"{System.IO.Path.ChangeExtension( weapon, null )}_fp{(elite ? "_elite" : "")}{(arms ? "_arms" : "")}";
 
-	public string ModelPath( string weapon, bool arms ) => $"mount://{ident}/{Name( weapon, arms )}.vmdl";
+	public string ModelPath( string weapon, bool arms, bool elite = false ) =>
+		$"mount://{ident}/{Name( weapon, arms, elite && HasElite( weapon ) )}.vmdl";
 
 	public void Collect( CacheFile cache )
 	{
-		if ( _sources.Count == weapons.Length || FirstPersonWeapon.SpartanArms( cache ) is not { } arms )
+		var spartanArms = FirstPersonWeapon.SpartanArms( cache );
+		var eliteArms = FirstPersonWeapon.EliteArms( cache );
+		if ( spartanArms is null && eliteArms is null )
+			return;
+		if ( _sources.Count == weapons.Length && (eliteArms is null || _eliteSources.Count == weapons.Length) )
 			return;
 
 		foreach ( var entry in weapons )
 		{
-			if ( _sources.ContainsKey( entry.Tag ) ) continue;
+			var needSpartan = spartanArms is not null && !_sources.ContainsKey( entry.Tag );
+			var needElite = eliteArms is not null && !_eliteSources.ContainsKey( entry.Tag );
+			if ( !needSpartan && !needElite ) continue;
 			var tag = cache.FindTag( SandboxWeapons.CachePath( entry.Tag ), "weap" );
-			if ( FirstPersonWeapon.Find( tag, arms ) is not { } view || !view.Actions.ContainsKey( "idle" ) ) continue;
+			if ( tag is null ) continue;
+
+			if ( needSpartan && FirstPersonWeapon.Find( tag, spartanArms, 0 ) is { } view && view.Actions.ContainsKey( "idle" ) )
+			{
+				Views[entry.Tag] = BuildViewData( view );
+				_sources[entry.Tag] = (cache.FilePath, tag.Id, spartanArms.Id);
+			}
+			if ( needElite && FirstPersonWeapon.Find( tag, eliteArms, 1 ) is { } eliteView && eliteView.Actions.ContainsKey( "idle" ) )
+			{
+				_eliteViews[entry.Tag] = BuildViewData( eliteView );
+				_eliteSources[entry.Tag] = (cache.FilePath, tag.Id, eliteArms.Id);
+			}
+		}
+
+		static ViewData BuildViewData( FirstPersonWeapon view )
+		{
 			var data = new ViewData
 			{
 				RightHandBone = view.HandNodeIndex( left: false ),
@@ -146,8 +189,7 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 			};
 			CollectActions( view.Actions, data.Single );
 			CollectActions( view.DualActions, data.Dual );
-			Views[entry.Tag] = data;
-			_sources[entry.Tag] = (cache.FilePath, tag.Id, arms.Id);
+			return data;
 		}
 
 		static void CollectActions( IReadOnlyDictionary<string, GraphAnimation> labels, Dictionary<string, ActionClip> actions )
@@ -182,19 +224,24 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 	{
 		foreach ( var (weapon, source) in _sources )
 		{
-			context.Add( ResourceType.Model, Name( weapon, true ), new Loader( source.Map, source.Weapon, source.Arms, true, Views[weapon] ) );
-			context.Add( ResourceType.Model, Name( weapon, false ), new Loader( source.Map, source.Weapon, source.Arms, false, Views[weapon] ) );
+			context.Add( ResourceType.Model, Name( weapon, true ), new Loader( source.Map, source.Weapon, source.Arms, true, Views[weapon], 0 ) );
+			context.Add( ResourceType.Model, Name( weapon, false ), new Loader( source.Map, source.Weapon, source.Arms, false, Views[weapon], 0 ) );
+		}
+		foreach ( var (weapon, source) in _eliteSources )
+		{
+			context.Add( ResourceType.Model, Name( weapon, true, true ), new Loader( source.Map, source.Weapon, source.Arms, true, _eliteViews[weapon], 1 ) );
+			context.Add( ResourceType.Model, Name( weapon, false, true ), new Loader( source.Map, source.Weapon, source.Arms, false, _eliteViews[weapon], 1 ) );
 		}
 	}
 
-	sealed class Loader( string map, uint weapon, uint hands, bool arms, ViewData data ) : Gen3Loader
+	sealed class Loader( string map, uint weapon, uint hands, bool arms, ViewData data, int firstPersonIndex ) : Gen3Loader
 	{
 		protected override bool PreparesOffMainThread => true;
 
 		protected override object Prepare()
 		{
 			var cache = Host.GetCache( map );
-			if ( FirstPersonWeapon.Find( cache.GetTag( weapon ), cache.GetTag( hands ) ) is not { } view ) return null;
+			if ( FirstPersonWeapon.Find( cache.GetTag( weapon ), cache.GetTag( hands ), firstPersonIndex ) is not { } view ) return null;
 			var model = arms ? view.Arms : view.Weapon;
 			// Halo 3/ODST keep permutation 0 per region; Reach's fp arms have flair_forearm:jun at index 0, so pick only "default" permutations.
 			var isReach = cache.Game.AnimationGraph == Gen3AnimationGraph.Reach;
@@ -218,6 +265,7 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 				// Build overlays and camera_control tracks once off the main thread.
 				data.SingleOverlays ??= BuildOverlayBank( view, view.Overlays );
 				if ( view.DualOverlays.Any ) data.DualOverlays ??= BuildOverlayBank( view, view.DualOverlays );
+				data.FunctionOverlays ??= BuildFunctionOverlays( view );
 
 				foreach ( var clip in singleClips.Concat( dualClips ).Distinct() )
 					CollectCameraControl( view, clip );
@@ -304,6 +352,45 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 						data.CameraControls[clip.Name] = track;
 				}
 			}
+		}
+
+		static FunctionOverlayData[] BuildFunctionOverlays( FirstPersonWeapon view )
+		{
+			var overlays = view.FunctionOverlays();
+			if ( overlays.Count == 0 ) return [];
+			var result = new List<FunctionOverlayData>( overlays.Count );
+			foreach ( var ov in overlays )
+			{
+				if ( ov.IsReplacement )
+				{
+					var frames = Enumerable.Range( 0, ov.Clip.FrameCount ).Select( f => Frame( view.WeaponClipPose( ov.Clip, f ) ) ).ToArray();
+					var (rot, pos, scl) = view.WeaponClipComponents( ov.Clip );
+					result.Add( new FunctionOverlayData
+					{
+						Name = ov.Name,
+						FrameFunction = ov.FrameFunction,
+						SpeedFunction = ov.SpeedFunction,
+						WeightFunction = ov.WeightFunction,
+						IsReplacement = true,
+						ReplacementFrames = frames,
+						SetsRot = rot,
+						SetsPos = pos,
+						SetsScale = scl,
+					} );
+				}
+				else if ( BuildOverlay( view, ov.Clip ) is { } built )
+				{
+					result.Add( new FunctionOverlayData
+					{
+						Name = ov.Name,
+						FrameFunction = ov.FrameFunction,
+						SpeedFunction = ov.SpeedFunction,
+						WeightFunction = ov.WeightFunction,
+						Overlay = built,
+					} );
+				}
+			}
+			return result.ToArray();
 		}
 
 		static OverlayBank BuildOverlayBank( FirstPersonWeapon view, FirstPersonWeapon.OverlaySet set )

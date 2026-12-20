@@ -9,8 +9,8 @@ namespace Blam.Gen3;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 
-// What Reach's BSP light needs besides its Lbsp: the per-vertex direction table and the sky's lighting, whose sun is the analytic light.
-public sealed record VmfBake( IReadOnlyList<Vector3> Directions, LightProbe Sky );
+// What Reach's BSP light needs besides its Lbsp: the per-vertex direction table, the sky's lighting (whose sun is the default analytic light), and the scenario's stli analytic lights.
+public sealed record VmfBake( IReadOnlyList<Vector3> Directions, LightProbe Sky, ReachAnalyticLights Lights = null );
 
 // How a BSP's clusters and instances are lit from its Lbsp (lighting.md §1.3, Reach lighting-vmf.md §1), for the level and the decals on it alike.
 public static class BspSurfaceLighting
@@ -35,15 +35,25 @@ public static class BspSurfaceLighting
 		return (DecalSurfaceLighting.Unlit, null, null);
 	}
 
+	// Resolves a Reach instance's non-sky stli analytic light (null when sky sun, none, or non-Reach).
+	public static AnalyticLight? InstanceAnalyticLight( LightmapBspTag lightmapBsp, StructureInstance instance, VmfBake vmf )
+	{
+		if ( vmf?.Lights is null || instance.Index >= lightmapBsp.Instances.Count )
+			return null;
+		var id = lightmapBsp.InstanceAnalyticLight( instance.Index );
+		return id != 0 && !ReachVmf.IsSkySun( id ) ? vmf.Lights.Resolve( id, instance.BoundingCenter ) : null;
+	}
+
 	// An instance: its lightmap texcoords when it's in the lightmap atlas, else its per-vertex light, else its probe as constant per-vertex light, else unlit.
-	// Reach: an instance whose analytic light isn't the sky's sun has none (other scenario lights aren't resolved); lightmapped ones say so per vertex (ReachVmf.NoAnalyticLight).
+	// Reach: resolves sky sun or stli scenario analytic lights; instances with no resolved analytic light drop sun visibility (ReachVmf.NoAnalyticLight).
 	public static (DecalSurfaceLighting, Vector2[], VertexLighting[]) Instance( RenderGeometry geometry, LightmapBspTag lightmapBsp, StructureInstance instance, VmfBake vmf )
 	{
 		if ( instance.Index >= lightmapBsp.Instances.Count )
 			return (DecalSurfaceLighting.Unlit, null, null);
 
 		var lit = lightmapBsp.Instances[instance.Index];
-		var analytic = vmf is null || ReachVmf.IsSkySun( lightmapBsp.InstanceAnalyticLight( instance.Index ) );
+		var lightId = vmf is null ? 0u : lightmapBsp.InstanceAnalyticLight( instance.Index );
+		var analytic = vmf is null || ReachVmf.IsSkySun( lightId ) || (lightId != 0 && vmf.Lights?.Resolve( lightId, instance.BoundingCenter ) is not null);
 		if ( lit.LightprobeTexture >= 0 && instance.LightmapTexCoords >= 0 && instance.LightmapTexCoords < geometry.PerInstanceLightmapTexCoords.Count
 			&& geometry.Buffer( geometry.PerInstanceLightmapTexCoords[instance.LightmapTexCoords] ) is { Format: 4 } uv )
 			return (DecalSurfaceLighting.PerPixel, RenderGeometry.DecodeLightmapTexCoords( uv ), analytic ? null : [ReachVmf.NoAnalyticLight]);
@@ -57,7 +67,7 @@ public static class BspSurfaceLighting
 		{
 			if ( vmf is null && lightmapBsp.Probe( lit.Probe ) is { } probe )
 				return (DecalSurfaceLighting.PerVertex, null, [probe]);
-			if ( vmf is not null && lightmapBsp.VmfProbe( lit.Probe, vmf.Sky ) is { } vmfProbe )
+			if ( vmf is not null && lightmapBsp.VmfProbe( lit.Probe, vmf.Sky, vmf.Lights, instance.BoundingCenter ) is { } vmfProbe )
 				return (DecalSurfaceLighting.PerVertex, null, [ReachVmf.Vertex( vmfProbe )]);
 		}
 
