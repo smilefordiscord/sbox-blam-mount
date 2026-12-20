@@ -42,10 +42,13 @@ public sealed class Halo3Snapshot : IGameSnapshot
 	readonly string _maps;
 	readonly SoundBanks _banks;
 	readonly ResourceStore _store = new();
+
+	internal ResourceStore Store => _store;
 	readonly Memo<uint> _sounds = new();
 
 	public Halo3Snapshot( string gameDirectory, Gen3Game game )
 	{
+		Tier2Settings.ApplyPageBudget();
 		_game = game;
 		_maps = Path.Combine( gameDirectory, "maps" );
 		var fmod = Path.Combine( gameDirectory, "fmod", "pc" );

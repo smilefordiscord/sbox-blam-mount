@@ -60,6 +60,8 @@ public abstract class Gen3Mount : MccMount
 	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
 	volatile ResourceStore _store = new();
 
+	static int _orphansSwept;
+
 	private protected Gen3Mount()
 	{
 		_caches = new( this );
@@ -103,6 +105,17 @@ public abstract class Gen3Mount : MccMount
 	{
 		if ( _store.IsClosed )
 			_store = new ResourceStore();
+
+		// Page temp files a crashed or killed editor left behind, once per process.
+		if ( System.Threading.Interlocked.Exchange( ref _orphansSwept, 1 ) == 0 )
+		{
+			Task.Run( () =>
+			{
+				var freed = global::Blam.IO.ScratchMemory.DeleteOrphans();
+				if ( freed > 0 )
+					Log.Info( $"Deleted {freed / 1048576} MiB of page temp files left by closed editors" );
+			} );
+		}
 
 		if ( !System.IO.Directory.Exists( MapsDirectory ) )
 		{
