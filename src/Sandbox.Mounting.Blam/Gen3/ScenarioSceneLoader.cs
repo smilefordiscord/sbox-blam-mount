@@ -104,7 +104,18 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			if ( bsp )
 			{
-				StructureBspBuilder.Build( Host, cache, Models, level );
+				// Only games that kill outside their safe zones (Reach's 4-byte safe zone triggers, as HaloMapHazards) make them the playable space.
+				BBox? playable = null;
+				try
+				{
+					if ( cache.Game.Offsets.Scenario.SafeZoneTriggerSize >= 4 )
+						playable = LevelNavMesh.PlayableBounds( global::Blam.Gen3.KillVolumes.Read( cache ).SafeZones );
+				}
+				catch ( Exception e )
+				{
+					Host.Logger.Warning( $"{sceneKey}: couldn't read safe zones for the navmesh bounds: {e.Message}" );
+				}
+				StructureBspBuilder.Build( Host, cache, Models, level, playable );
 				WaterVolumeTriggers.Build( Host, cache, bspMask );
 			}
 			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;

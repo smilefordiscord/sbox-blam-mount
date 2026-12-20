@@ -30,6 +30,7 @@ public static class Mcc
 		"halo2" => Path.Combine( Directory, "halo2", "h2_maps_win64_dx11" ),
 		"halo3" => Path.Combine( Directory, "halo3", "maps" ),
 		"halo3odst" => Path.Combine( Directory, "halo3odst", "maps" ),
+		"haloreach" => Path.Combine( Directory, "haloreach", "maps" ),
 		_ => throw new ArgumentException( game ),
 	};
 

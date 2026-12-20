@@ -49,7 +49,8 @@ static class StructureBspBuilder
 
 	internal sealed record Level( ScenarioStructureBsps Scenario, ScenarioStructureBsp[] References, Task<PreparedBsp>[] Bsps );
 
-	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models, Prepared prepared )
+	// playable: the level's playable space (LevelNavMesh.PlayableBounds), whose outside collision is kept off the navmesh; null keeps it all.
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models, Prepared prepared, BBox? playable = null )
 	{
 		var level = prepared.Header.GetAwaiter().GetResult();
 		for ( var i = 0; i < level.Bsps.Length; i++ )
@@ -59,7 +60,7 @@ static class StructureBspBuilder
 			{
 				var bsp = level.Bsps[i].GetAwaiter().GetResult();
 				level.Bsps[i] = null;
-				BuildBsp( mount, cache, bsp, models );
+				BuildBsp( mount, cache, bsp, models, playable );
 			}
 			catch ( Exception e )
 			{
@@ -257,7 +258,7 @@ static class StructureBspBuilder
 	}
 
 	// One BSP's objects from its layout: the collision and opaque aggregates under the BSP's object, then its decorators, then its transparent parts. Main thread.
-	static void BuildBsp( Gen3Mount mount, CacheFile cache, PreparedBsp prepared, List<Model> models )
+	static void BuildBsp( Gen3Mount mount, CacheFile cache, PreparedBsp prepared, List<Model> models, BBox? playable )
 	{
 		var reference = prepared.Reference;
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
@@ -267,8 +268,8 @@ static class StructureBspBuilder
 		foreach ( var part in prepared.Parts )
 			builder.Add( part );
 
-		var (collision, openCollision, walkThrough, aggregates) = builder.Create( prepared.Collision );
-		if ( collision is not null || openCollision is not null || walkThrough is not null || aggregates.Count > 0 )
+		var (collision, farCollision, openCollision, walkThrough, aggregates) = builder.Create( prepared.Collision, playable );
+		if ( collision is not null || farCollision is not null || openCollision is not null || walkThrough is not null || aggregates.Count > 0 )
 		{
 			var go = new GameObject( true, name );
 			go.Tags.Add( ZoneSetSwitcher.BspTag( reference.Index ) );
@@ -279,6 +280,16 @@ static class StructureBspBuilder
 				var collider = go.AddComponent<ModelCollider>();
 				collider.Model = collision;
 				collider.Static = true;
+			}
+			if ( farCollision is not null )
+			{
+				models.Add( farCollision );
+				var far = new GameObject( go, true, "far collision" );
+				far.Tags.Add( "world" );
+				far.Tags.Add( LevelNavMesh.ExcludedTag );
+				var farCollider = far.AddComponent<ModelCollider>();
+				farCollider.Model = farCollision;
+				farCollider.Static = true;
 			}
 			if ( openCollision is not null )
 				models.Add( openCollision );
@@ -942,8 +953,8 @@ static class StructureBspBuilder
 			_opaque.Add( part );
 		}
 
-		// The level's collision model, Halo's collision or the drawn geometry when the BSP has none (null if neither has any), the parts of Halo's that sound passes through and that only shots hit (null if none), and the opaque aggregates.
-		public (Model Collision, Model OpenCollision, Model WalkThrough, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates) Create( CollisionLists collision )
+		// The level's collision model, Halo's collision or the drawn geometry when the BSP has none (null if neither has any), its part outside the playable space (null if none), the parts of Halo's that sound passes through and that only shots hit (null if none), and the opaque aggregates.
+		public (Model Collision, Model FarCollision, Model OpenCollision, Model WalkThrough, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates) Create( CollisionLists collision, BBox? playable )
 		{
 			var aggregates = new List<(Model, List<AggregateFragmentInfo>)>();
 			foreach ( var (material, fragments) in _fragments )
@@ -987,12 +998,24 @@ static class StructureBspBuilder
 				}
 			}
 			if ( indices.Count == 0 )
-				return (null, openCollision, walkThrough, aggregates);
+				return (null, null, openCollision, walkThrough, aggregates);
+
+			Model farCollision = null;
+			if ( playable is { } bounds && LevelNavMesh.Split( vertices, indices, materials, bounds ) is { } split )
+			{
+				var farBuilder = Model.Builder.WithName( $"{modelName}_far_collision.vmdl" );
+				farBuilder.AddCollisionMesh( vertices, split.Far, mount.Surfaces.AddSurfaces( farBuilder, split.FarMaterials ) );
+				farBuilder.AddTraceMesh( vertices, split.Far );
+				farCollision = farBuilder.Create();
+				if ( split.Near.Count == 0 )
+					return (null, farCollision, openCollision, walkThrough, aggregates);
+				(indices, materials) = (split.Near, split.NearMaterials);
+			}
 
 			var builder = Model.Builder.WithName( $"{modelName}.vmdl" );
 			builder.AddCollisionMesh( vertices, indices, mount.Surfaces.AddSurfaces( builder, materials ) );
 			builder.AddTraceMesh( vertices, indices );
-			return (builder.Create(), openCollision, walkThrough, aggregates);
+			return (builder.Create(), farCollision, openCollision, walkThrough, aggregates);
 		}
 	}
 }
