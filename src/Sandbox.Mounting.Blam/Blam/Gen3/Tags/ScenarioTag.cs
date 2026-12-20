@@ -201,11 +201,6 @@ public sealed record ScenarioOffsets
 	public int StructureDesigns { get; init; } = -1;
 	public int StructureDesignSize { get; init; } = 0x20;
 	public int LightmapDataReferenceSize { get; init; } = 0x10;
-	public int BspChecksumOffset { get; init; } = 0x0;
-	public int BspWorldBoundsZ { get; init; } = 0x50;
-	public int BspClusters { get; init; } = -1;
-	public int BspClusterSize { get; init; } = 0x118;
-	public bool BspInstancesInTag { get; init; } = true;
 
 	public int Skies { get; init; } = 0x34;
 	public int SkySize { get; init; } = 0x14;
@@ -322,11 +317,16 @@ public sealed record ScenarioOffsets
 	public int CameraFxPalette { get; init; } = 0x4FC;
 	public int WeatherPalette { get; init; } = -1;
 	public int ClusterData { get; init; } = 0x508;
+	public int ClusterDataSize { get; init; } = 0x68;
+	public int ClusterDataAtmosphere { get; init; } = 0x50;
+	public int ClusterDataCameraFx { get; init; } = 0x5C;
 	public int EditorFolders { get; init; } = 0x614;
 	public int CameraFx { get; init; } = 0x660;
 	public int ScreenEffect { get; init; } = 0x670;
 	public int AmbientOcclusion { get; init; } = -1;
 	public int SkyParameters { get; init; } = 0x680;
+	// Halo 3 and ODST skya atmosphere settings block (0xA4 each), or -1 where the game split fog and rain out of skya (Reach).
+	public int SkyParametersSettings { get; init; } = 0x34;
 	public int AtmosphereGlobals { get; init; } = -1;
 	public int GlobalLighting { get; init; } = 0x690;
 	public int Lightmap { get; init; } = 0x6AC;
