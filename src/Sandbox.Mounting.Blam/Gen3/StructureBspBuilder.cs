@@ -209,7 +209,8 @@ static class StructureBspBuilder
 	static PreparedBsp PrepareBsp( ScenarioStructureBsps scenario, Loaded loaded, HashSet<SharedTriangles.Key> dropped, HashSet<int> openSeams, List<string> materialNames, DecoratorSun? sun, VmfBake vmf )
 	{
 		var (reference, bsp, lightmapBsp, geometry, resources) = loaded;
-		var layout = new LevelLayout( bsp, geometry ) { Dropped = dropped };
+		var wetness = bsp.Tag.Cache.Game.StaticLighting == Gen3StaticLighting.DualVmf ? WetnessBspTag.ForBsp( bsp.Tag.Cache, reference.Index ) : null;
+		var layout = new LevelLayout( bsp, geometry, wetness ) { Dropped = dropped };
 		var Cubemap = Cubemaps( scenario, reference );
 
 		foreach ( var cluster in bsp.Clusters )
@@ -219,7 +220,7 @@ static class StructureBspBuilder
 
 			var mesh = geometry.Meshes[cluster.Mesh];
 			var (lighting, lightmapTexCoords, vertexLighting) = BspSurfaceLighting.Cluster( geometry, mesh, lightmapBsp, cluster.Index, vmf );
-			layout.Add( cluster.Mesh, mesh, -1, null, null, LightingOf( lighting ), lightmapTexCoords, vertexLighting, Cubemap( cluster.Cubemaps.FirstOrDefault() ) );
+			layout.Add( cluster.Mesh, mesh, -1, null, null, LightingOf( lighting ), lightmapTexCoords, vertexLighting, Cubemap( cluster.Cubemaps.FirstOrDefault() ), clusterIndex: cluster.Index );
 		}
 
 		if ( resources is not null )
@@ -609,7 +610,7 @@ static class StructureBspBuilder
 	}
 
 	// Lays out a BSP's meshes on any thread: each drawn group of a cluster or placed instance with only the vertices it uses (tessellated where it's water), in the order Build makes their materials.
-	sealed class LevelLayout( StructureBspTag bsp, RenderGeometry geometry )
+	sealed class LevelLayout( StructureBspTag bsp, RenderGeometry geometry, WetnessBspTag wetness = null )
 	{
 		public List<PreparedPart> Parts { get; } = new();
 
@@ -637,7 +638,7 @@ static class StructureBspBuilder
 
 		// A cluster (instance null, world vertices) or a placed instance's mesh; vertexLighting has one entry per vertex, or a single one for the whole mesh; cubemap is the baked cube map its dynamic environment maps reflect.
 		// compressionIndex: the instance definition's compression, -1 for the identity (clusters, and definitions without one).
-		public void Add( int meshIndex, GeometryMesh mesh, int compressionIndex, GeometryCompression? compression, StructureInstance instance, Gen3Lighting lighting, System.Numerics.Vector2[] lightmapTexCoords, VertexLighting[] vertexLighting, Gen3Cubemap cubemap, AnalyticLight? analyticLight = null )
+		public void Add( int meshIndex, GeometryMesh mesh, int compressionIndex, GeometryCompression? compression, StructureInstance instance, Gen3Lighting lighting, System.Numerics.Vector2[] lightmapTexCoords, VertexLighting[] vertexLighting, Gen3Cubemap cubemap, AnalyticLight? analyticLight = null, int clusterIndex = -1 )
 		{
 			System.Numerics.Vector3 Place( System.Numerics.Vector3 p ) => instance?.Transform( p ) ?? p;
 			if ( !_decoded.TryGetValue( (meshIndex, compressionIndex), out var source ) )
@@ -676,7 +677,7 @@ static class StructureBspBuilder
 				if ( indices.Count == 0 || bsp.Materials[materialIndex] is null )
 					continue;
 
-				vertices ??= Vertices( source, instance, lightmapTexCoords, vertexLighting );
+				vertices ??= Vertices( source, instance, lightmapTexCoords, vertexLighting, wetness, clusterIndex );
 
 				// Water carries its depth, global shape texture coordinate and displacement scale per vertex in Sh3 (unused with per-pixel lightmaps), for halo3_shader's water, and is tessellated for its displacement.
 				// Only the mesh's water is: a dry transparent part beside it (all its parameters zero, not flagged water, its shader not displaced) draws as it is.
@@ -875,7 +876,7 @@ static class StructureBspBuilder
 			return (output, written == outputIndices.Length ? outputIndices : outputIndices[..written]);
 		}
 
-		static Gen3Vertex[] Vertices( GeometryVertices source, StructureInstance instance, System.Numerics.Vector2[] lightmapTexCoords, VertexLighting[] vertexLighting )
+		static Gen3Vertex[] Vertices( GeometryVertices source, StructureInstance instance, System.Numerics.Vector2[] lightmapTexCoords, VertexLighting[] vertexLighting, WetnessBspTag wetness, int clusterIndex )
 		{
 			var vertices = new Gen3Vertex[source.Count];
 			for ( var i = 0; i < source.Count; i++ )
@@ -908,6 +909,13 @@ static class StructureBspBuilder
 					vertex.Sh1 = new Vector4( sh.C1, sh.Intensity.Y );
 					vertex.Sh2 = new Vector4( sh.C2, sh.Intensity.Z );
 					vertex.Sh3 = new Vector4( sh.C3, 0 );
+				}
+
+				// Reach stores per-vertex rain exposure in Sh3.z as dryness (0 wet, 1 sheltered) so unset vertices default to wet.
+				if ( wetness is not null )
+				{
+					var wet = instance is not null ? wetness.InstanceVertex( instance.Index, i ) : wetness.ClusterVertex( clusterIndex, i );
+					vertex.Sh3.z = 1f - wet;
 				}
 
 				vertices[i] = vertex;

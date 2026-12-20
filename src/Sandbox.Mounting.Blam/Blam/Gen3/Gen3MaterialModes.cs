@@ -169,10 +169,10 @@ public static class Gen3MaterialModes
 		_ => 3,
 	};
 
-	// halo3_shader's g_flSelfIllumMode.
+	// halo3_shader's g_flSelfIllumMode; Reach's window_room compiles to zero in shipping templates.
 	public static int SelfIllumMode( string option ) => option switch
 	{
-		null or "off" or "none" => 0,
+		null or "off" or "none" or "window_room" => 0,
 		"3_channel_self_illum" => 2,
 		"plasma" or "plasma_wide_and_sharp_five_change_color" => 3,
 		"from_diffuse" => 4,
@@ -183,6 +183,32 @@ public static class Gen3MaterialModes
 		"illum_change_color" or "simple_four_change_color" or "change_color" or "change_color_detail" => 9,
 		"multilayer_additive" => 10,
 		_ => 1,
+	};
+
+	// halo3_shader's g_flParallaxMode: 0 off, 1 height map, 2 Reach decal sphere.
+	public static int ParallaxMode( string option ) => option switch
+	{
+		null or "off" => 0,
+		"sphere" => 2,
+		_ => 1,
+	};
+
+	// halo3_shader's g_flDecalInteriorMode: 0 off, 1 floor/simple, 2 hole, 3 box.
+	public static int DecalInteriorMode( string option ) => option switch
+	{
+		"simple" or "floor" => 1,
+		"hole" => 2,
+		"box" => 3,
+		_ => 0,
+	};
+
+	// halo3_shader's g_flWetnessMode on Reach: 0 dry/proof, 1 darkening, 2 puddle ripples and sheen.
+	public static int WetnessMode( string kind, string option ) => option switch
+	{
+		"ripples" or "flood" => 2,
+		"default" when kind is "shader" or "terrain" or "custom" or "mux" => 1,
+		"simple" when kind == "foliage" => 1,
+		_ => 0,
 	};
 
 	// halo3_shader's g_flOverlayMode.
@@ -267,17 +293,13 @@ public static class Gen3MaterialModes
 		},
 		"self_illumination" => option switch
 		{
-			"off" or "none" or "simple" or "3_channel_self_illum" or "plasma" or "from_diffuse" or "illum_detail" or "meter" or "self_illum_times_diffuse" or "simple_with_alpha_mask" or "multilayer_additive" or "change_color" or "illum_change_color" => Gen3MaterialMatch.Native,
+			"off" or "none" or "simple" or "3_channel_self_illum" or "plasma" or "from_diffuse" or "illum_detail" or "meter" or "self_illum_times_diffuse" or "simple_with_alpha_mask" or "multilayer_additive" or "change_color" or "illum_change_color" or "window_room" => Gen3MaterialMatch.Native,
 			"change_color_detail" or "simple_four_change_color" or "illum_detail_world_space_four_cc" or "plasma_wide_and_sharp_five_change_color" => Gen3MaterialMatch.Closest,
 			_ => Gen3MaterialMatch.Unmapped,
 		},
 		"blend_mode" => option is "opaque" or "additive" or "add_src_times_srcalpha" or "add_src_times_dstalpha" or "multiply_add" or "maximum" or "alpha_blend" or "multiply" or "double_multiply" or "pre_multiplied_alpha" or "inv_alpha_blend" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
-		"parallax" => option switch
-		{
-			"off" or "simple" or "interpolated" or "simple_detail" => Gen3MaterialMatch.Native,
-			"sphere" => Gen3MaterialMatch.Closest,
-			_ => Gen3MaterialMatch.Unmapped,
-		},
+		"parallax" => option is "off" or "simple" or "interpolated" or "simple_detail" or "sphere" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
+		"interier" => option is "off" or "simple" or "floor" or "hole" or "box" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"overlay" => option is "none" or "additive" or "additive_detail" or "multiply" or "multiply_and_additive_detail" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"edge_fade" => option is "none" or "simple" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"misc" => option is "default" or "first_person_never" or "first_person_sometimes" or "first_person_always" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
@@ -297,8 +319,7 @@ public static class Gen3MaterialModes
 		"specular" => option == "leave" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"blending" => option == "standard" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"warp" when kind == "fur" => option is "none" or "from_texture" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
-		// Glass's lightest wetness (no definition's wetness is drawn).
-		"wetness" when kind == "glass" && option == "simple" => Gen3MaterialMatch.Closest,
+		"wetness" => option is "default" or "proof" or "simple" or "ripples" or "flood" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		_ => Off( option ),
 	};
 
@@ -306,6 +327,7 @@ public static class Gen3MaterialModes
 	{
 		"blending" => option == "morph" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"environment_map" => option is "none" or "per_pixel" or "dynamic" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
+		"wetness" => option is "default" or "proof" or "ripples" or "flood" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		_ when category.StartsWith( "material_", StringComparison.Ordinal ) => option switch
 		{
 			"off" or "diffuse_only" or "diffuse_plus_specular" or "diffuse_only_plus_self_illum" or "diffuse_plus_specular_plus_self_illum" => Gen3MaterialMatch.Native,
@@ -313,7 +335,7 @@ public static class Gen3MaterialModes
 			null => Gen3MaterialMatch.Unmapped,
 			_ => Gen3MaterialMatch.Closest,
 		},
-		_ => Off( category == "wetness" && option == "proof" ? "default" : option ),
+		_ => Off( option ),
 	};
 
 	static Gen3MaterialMatch Water( string category, string option ) => category switch

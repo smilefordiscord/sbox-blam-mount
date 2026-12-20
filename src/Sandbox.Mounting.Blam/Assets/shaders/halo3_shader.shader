@@ -667,6 +667,25 @@ SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAM
 	#define g_vMaterialMapXform H3Param( 267, float4( 1.0, 1.0, 0.0, 0.0 ) )
 	#define g_vMaterialMapScroll H3Param( 268, float4( 0.0, 0.0, 0.0, 0.0 ) )
 	#define g_flMaterialMapSrgb H3Param( 266, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	// Reach decal parallax (sphere) and interior mapping (floor, hole, box).
+	#define g_flSphereRadius H3Param( 272, float4( 0.5, 0.0, 0.0, 0.0 ) ).x
+	#define g_flSphereHeight H3Param( 272, float4( 0.5, 0.0, 0.0, 0.0 ) ).y
+	#define g_flDecalInteriorMode H3Param( 272, float4( 0.5, 0.0, 0.0, 0.0 ) ).z
+	#define g_flDecalAlphaMask H3Param( 272, float4( 0.5, 0.0, 0.0, 0.0 ) ).w
+	#define g_flInteriorMaskThreshold H3Param( 273, float4( 0.5, 0.1, 0.28, 0.0 ) ).x
+	#define g_flThinShellHeight H3Param( 273, float4( 0.5, 0.1, 0.28, 0.0 ) ).y
+	#define g_flInteriorExtent H3Param( 273, float4( 0.5, 0.1, 0.28, 0.0 ) ).z
+	#define g_flInteriorFogFactor H3Param( 273, float4( 0.5, 0.1, 0.28, 0.0 ) ).w
+	#define g_vInteriorFogTop H3Param( 274, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+	#define g_vInteriorFogBottom H3Param( 275, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+	#define g_tInteriorMap H3Texture( 276, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vInteriorMapXform H3Param( 277, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vInteriorMapScroll H3Param( 278, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flInteriorMapSrgb H3Param( 276, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_tWallMap H3Texture( 279, float4( 0.0, 0.0, 0.0, 1.0 ) )
+	#define g_vWallMapXform H3Param( 280, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vWallMapScroll H3Param( 281, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flWallMapSrgb H3Param( 279, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
 
 	// Water's refraction reads the frame behind from a copy (as MCC's water reads scene_ldr_texture).
 	#if HALO3_WATER
@@ -833,6 +852,15 @@ float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >
 #define g_flMuxDetailArraySrgb H3Param( 258, float4( -1.0, 0.0, -1.0, 0.0 ) ).w
 #define g_flMuxBumpArray H3Param( 259, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
 #define g_flMuxBumpArrayUnsigned H3Param( 259, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+// Reach wetness: mode (0 off, 1 dimming, 2 ripples), dim coeff, sheen contribution, sheen thickness, tints and tweaks.
+#define g_flWetnessMode H3Param( 269, float4( 0.0, 1.0, 0.0, 0.0 ) ).x
+#define g_flWetDimCoeff H3Param( 269, float4( 0.0, 1.0, 0.0, 0.0 ) ).y
+#define g_flWetSheenContrib H3Param( 269, float4( 0.0, 1.0, 0.0, 0.0 ) ).z
+#define g_flWetSheenThickness H3Param( 269, float4( 0.0, 1.0, 0.0, 0.0 ) ).w
+#define g_vWetDimTint H3Param( 270, float4( 0.847, 0.847, 0.922, 0.0 ) ).xyz
+#define g_flWetSpecMaskTweak H3Param( 270, float4( 0.847, 0.847, 0.922, 0.0 ) ).w
+#define g_vWetSheenTint H3Param( 271, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+#define g_flWetSurfaceTilt H3Param( 271, float4( 1.0, 1.0, 1.0, 0.0 ) ).w
 
 // An object's L2 SH probe (Halo3Lightmap.SetProbe): RGB per coefficient, D3DX order; Halo3HasProbe 1 once set.
 float4 g_vProbeSh0Attr < Attribute( "Halo3ProbeSh0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -1208,6 +1236,9 @@ float g_flReachCloudSrgb < Attribute( "Halo3ReachCloudSrgb" ); Default( 0.0 ); >
 float4 g_vReachCloudXform0 < Attribute( "Halo3ReachCloudXform0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 float4 g_vReachCloudXform1 < Attribute( "Halo3ReachCloudXform1" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 float4 g_vReachCloudSun < Attribute( "Halo3ReachCloudSun" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
+// Reach surface wetness (Gen3SceneUpkeep): wetness 0..1, ripple strength, 1 / world scale, active flag, and rain_noise_boundary bindless index.
+float4 g_vReachWetness < Attribute( "Halo3ReachWetness" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float g_flReachWetNoise < Attribute( "Halo3ReachWetNoise" ); Default( -1.0 ); >;
 
 float3 H3ReachCloudGel( float3 positionWs )
 {
@@ -2111,7 +2142,7 @@ float3 H3MuxBump( float2 uv )
 	return H3BumpNormal( H3MuxRead( g_flMuxBumpArray, 0, g_vBumpMapXform, g_vBumpMapScroll, uv, H3MuxSelect( uv ) ), g_flMuxBumpArrayUnsigned );
 }
 
-// Reach glass's opacity by its alpha blend source: the albedo's or the opacity texture's alpha, the opacity fresnel added as 1 - (1 - a)(1 - fresnel) for the sources with one.
+	// Reach glass's opacity by its alpha blend source: the albedo's or the opacity texture's alpha, the opacity fresnel added as 1 - (1 - a)(1 - fresnel) for the sources with one.
 float H3ReachGlassOpacity( H3Surface s, float2 uv )
 {
 	int source = (int)round( g_flAlphaBlendSource );
@@ -2124,7 +2155,182 @@ float H3ReachGlassOpacity( H3Surface s, float2 uv )
 	}
 	return saturate( 1 - ( 1 - a ) * ( 1 - H3GlassOpacityFresnel( s ) ) );
 }
+
+// Parallax UV shift: 1 height-map parallax (scaled by viewTs.z for decals), 2 Reach decal sphere parallax.
+float2 H3ParallaxUv( float2 uv, float3 viewTs )
+{
+	if ( g_flParallaxMode > 1.5 )
+	{
+		float3 toCenter = float3( 0.5 - uv.x, 0.5 - uv.y, g_flSphereHeight );
+		float d2 = dot( toCenter, toCenter );
+		float d = sqrt( d2 );
+		if ( d <= g_flSphereRadius && d > 1e-5 )
+		{
+			float3 dir = toCenter / d;
+			float b = dot( dir, viewTs );
+			float disc = b * b * d2 + ( g_flSphereRadius * g_flSphereRadius - d2 );
+			float t = b * d - sqrt( max( disc, 0.0 ) );
+			return uv + viewTs.xy * t;
+		}
+		return uv;
+	}
+	float h = ( SAMPLE( HeightMap, uv ).g - 0.5 ) * g_flHeightScale;
+	if ( g_flDecalKill > 0.5 )
+		return uv + viewTs.xy * ( h / max( viewTs.z, 0.25 ) ) / max( abs( g_vHeightMapXform.xy ), 1e-4 );
+	return uv + viewTs.xy * h;
+}
+
+// Reach decal interior mapping (floor, cylindrical hole, rectangular box) driven by base/alpha mask > mask_threshold.
+void H3DecalInterior( float2 rawUv, float3 viewTs, float maskAlpha, inout float3 albedoRgb, inout float3 nt )
+{
+	if ( maskAlpha * 2.0 - 1.0 <= g_flInteriorMaskThreshold )
+		return;
+	int mode = (int)round( g_flDecalInteriorMode );
+	if ( mode == 1 )
+	{
+		float2 floorUv = rawUv - viewTs.xy * ( g_flThinShellHeight / max( viewTs.z, 1e-4 ) );
+		albedoRgb = SAMPLE( InteriorMap, floorUv ).rgb;
+		nt = float3( 0, 0, 1 );
+		return;
+	}
+	float2 p = rawUv - 0.5;
+	if ( mode == 2 )
+	{
+		float r2 = g_flInteriorExtent * g_flInteriorExtent;
+		if ( dot( p, p ) > r2 )
+			return;
+		float v2 = dot( viewTs.xy, viewTs.xy );
+		float pv = dot( p, viewTs.xy );
+		float disc = r2 * v2 - p.x * p.x * viewTs.y * viewTs.y - p.y * p.y * viewTs.x * viewTs.x + 2.0 * p.x * p.y * viewTs.x * viewTs.y;
+		float t = ( v2 > 1e-7 && disc >= 0.0 ) ? ( -pv - sqrt( disc ) ) / v2 : -1e6;
+		float z = t * viewTs.z;
+		if ( z >= 0.0 )
+			return;
+		if ( z > -g_flThinShellHeight )
+		{
+			float2 hit = p + t * viewTs.xy;
+			float2 wallUv = float2( z, atan2( hit.y, hit.x ) * g_flInteriorExtent );
+			float fog = exp2( z * g_flInteriorFogFactor );
+			albedoRgb = SAMPLE( WallMap, wallUv ).rgb * lerp( g_vInteriorFogBottom, g_vInteriorFogTop, fog );
+			nt = normalize( float3( -hit.x, -hit.y, 0.0 ) );
+		}
+		else
+		{
+			float2 floorUv = rawUv - viewTs.xy * ( g_flThinShellHeight / max( viewTs.z, 1e-4 ) );
+			float fog = exp2( -g_flThinShellHeight * g_flInteriorFogFactor );
+			albedoRgb = SAMPLE( InteriorMap, floorUv ).rgb * lerp( g_vInteriorFogBottom, g_vInteriorFogTop, fog );
+			nt = float3( 0, 0, 1 );
+		}
+		return;
+	}
+	if ( mode == 3 )
+	{
+		float halfSize = g_flInteriorExtent;
+		if ( abs( p.x ) > halfSize || abs( p.y ) > halfSize )
+			return;
+		float sx = viewTs.x < 0.0 ? 1.0 : -1.0;
+		float sy = viewTs.y < 0.0 ? 1.0 : -1.0;
+		float tx = abs( viewTs.x ) > 1e-6 ? ( sx * halfSize - p.x ) / viewTs.x : -1e6;
+		float ty = abs( viewTs.y ) > 1e-6 ? ( sy * halfSize - p.y ) / viewTs.y : -1e6;
+		float zx = tx * viewTs.z;
+		float zy = ty * viewTs.z;
+		bool hitY = zx < zy;
+		float z = hitY ? zy : zx;
+		if ( z >= 0.0 )
+			return;
+		if ( z > -g_flThinShellHeight )
+		{
+			float v = hitY ? ( p.x + ty * viewTs.x + sy * halfSize ) : ( p.y + tx * viewTs.y + sx * halfSize );
+			float fog = exp2( z * g_flInteriorFogFactor );
+			albedoRgb = SAMPLE( WallMap, float2( z, v ) ).rgb * lerp( g_vInteriorFogBottom, g_vInteriorFogTop, fog );
+			nt = hitY ? float3( 0, -sy, 0 ) : float3( -sx, 0, 0 );
+		}
+		else
+		{
+			float2 floorUv = rawUv - viewTs.xy * ( g_flThinShellHeight / max( viewTs.z, 1e-4 ) );
+			float fog = exp2( -g_flThinShellHeight * g_flInteriorFogFactor );
+			albedoRgb = SAMPLE( InteriorMap, floorUv ).rgb * lerp( g_vInteriorFogBottom, g_vInteriorFogTop, fog );
+			nt = float3( 0, 0, 1 );
+		}
+	}
+}
 #endif
+
+// Procedural expanding raindrop rings in world XY for Reach wetness ripples.
+float2 H3RainRippleSlope( float2 worldXY, float t )
+{
+	float2 slope = 0;
+	[unroll]
+	for ( int layer = 0; layer < 2; layer++ )
+	{
+		float2 p = worldXY * ( layer == 0 ? 1.8 : 2.9 ) + float2( layer * 17.3, layer * 31.7 );
+		float2 cell = floor( p );
+		float2 f = frac( p );
+		float h = frac( sin( dot( cell, float2( 127.1, 311.7 ) ) ) * 43758.5453 );
+		float2 center = 0.2 + 0.6 * frac( float2( h * 13.7, h * 29.3 ) );
+		float phase = frac( t * ( 0.9 + 0.4 * h ) + h );
+		float2 d = f - center;
+		float r = length( d );
+		float ring = r - phase * 0.45;
+		float env = exp( -ring * ring * 180.0 ) * ( 1.0 - phase ) * saturate( 1.0 - r * 2.2 );
+		slope += d / max( r, 1e-3 ) * ( cos( ring * 45.0 ) * env );
+	}
+	return slope;
+}
+
+// Applies Reach rain wetness darkening (mode 1) and puddle ripples plus sheen reflection (mode 2).
+float3 H3ApplyReachWetness( float3 color, H3Surface s, Halo3Light light, float3 positionWs, float dryness )
+{
+	if ( g_flWetnessMode < 0.5 || g_vReachWetness.w < 0.5 )
+		return color;
+	float perVertexWet = saturate( 1.0 - dryness );
+	float3 toCam = g_vCameraPositionWs - positionWs;
+	float distWuSq = dot( toCam, toCam ) * ( g_vReachWetness.z * g_vReachWetness.z );
+	if ( g_flWetnessMode < 1.5 )
+	{
+		float w = saturate( 2.0 - 0.0004 * sqrt( distWuSq ) ) * g_vReachWetness.x * perVertexWet;
+		return w > 0.01 ? color * lerp( 1.0, g_vWetDimTint * g_flWetDimCoeff, w ) : color;
+	}
+	float wDist = saturate( 2.0 - 0.0004 * distWuSq ) * g_vReachWetness.x;
+	if ( wDist * perVertexWet <= 0.01 )
+		return color;
+	float2 worldXY = positionWs.xy * g_vReachWetness.z;
+	float baseMask = saturate( perVertexWet - saturate( g_flWetSurfaceTilt - s.VertexNormal.z ) );
+	float nBias = 0;
+	if ( g_flReachWetNoise >= 0 )
+	{
+		float3 noise = Bindless::GetTexture2D( (int)round( g_flReachWetNoise ) ).Sample( g_sWrap, worldXY * float2( 0.742825, 0.778425 ) ).rgb;
+		nBias = dot( noise.rbg, float3( 0.2, 0.2, -0.4 ) );
+	}
+	float edgeAmp = min( 2.5 - abs( 0.5 - baseMask ) * 5.0, 1.0 );
+	float puddle = saturate( baseMask + nBias * edgeAmp );
+	float wDim = wDist * max( puddle * 2.0 - 1.0, 0.0 );
+	float wSheen = wDist * max( puddle * 3.0 - 2.0, 0.0 );
+	float3 wetN = lerp( s.Normal, s.VertexNormal, g_flWetSheenThickness );
+	float upMask = saturate( ( s.VertexNormal.z - 0.6 ) * 5.0 );
+	float2 ripple = H3RainRippleSlope( worldXY, g_flTime ) * g_vReachWetness.y;
+	wetN.xy += ripple * upMask;
+	wetN = normalize( wetN );
+	float rippleBoost = 1.0 + ( abs( ripple.x ) + abs( ripple.y ) ) * 2.0;
+	float f = saturate( 1.0 - dot( wetN, s.View ) );
+	float fresnel = f * f * 0.8 + 0.2;
+	float3 dimMul = lerp( 1.0, saturate( ( 2.0 - fresnel ) * g_flWetDimCoeff * g_vWetDimTint ), wDim );
+	float specTweak = 1.0 + g_flWetSpecMaskTweak * ( s.SpecularMask - 1.0 );
+	float sheenWeight = wSheen * rippleBoost * g_flWetSheenContrib * fresnel * specTweak;
+	float3 reflDir = reflect( -s.View, wetN );
+	float3 envSample = 0;
+	if ( g_flHasEnvMap > 0.5 || g_flHasObjectEnvMap > 0.5 )
+	{
+		float4 raw = H3SampleEnvRaw( float3( reflDir.x, -reflDir.y, reflDir.z ), 0 );
+		envSample = raw.rgb * raw.rgb * raw.a * 64.0;
+	}
+	else if ( light.Vmf > 0.5 )
+		envSample = H3VmfIrradiance( light, reflDir );
+	float3 sheenLight = light.Vmf > 0.5
+		? ( light.VmfAmbient + light.VmfLobe + saturate( dot( light.SunDirection, s.VertexNormal ) * 0.7 + 0.3 ) * light.SunIntensity ) * ( 0.05 + 0.15 * light.VmfVisibility )
+		: float3( 0.2, 0.2, 0.2 );
+	return color * dimMul + envSample * sheenLight * g_vWetSheenTint * sheenWeight;
+}
 
 // ---- Albedo (albedo category). Returns linear albedo, alpha = the specular mask from diffuse / opacity.
 #if !HALO3_TERRAIN
@@ -2978,7 +3184,7 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 
 #if ( S_ALPHA_TEST || HALO3_TRANSPARENT ) && !HALO3_TERRAIN
 // Decorators (g_flAlphaTest 2) test their alpha times the distance fade against g_flDecoratorCutoff (0.3 Halo 3, 0.5 Reach), with or without a fade (Zanzibar's kelp has none); everything else against 0.5. Decals (F_ALPHA_TEST too) drop what falls outside their uv.
-void H3AlphaClip( PixelInput i, float2 uv )
+void H3AlphaClip( PixelInput i, float2 uv, float2 rawUv )
 {
 	if ( g_flAlphaTest > 0.5 )
 	{
@@ -2988,7 +3194,7 @@ void H3AlphaClip( PixelInput i, float2 uv )
 			clip( SAMPLE( AlphaTestMap, uv ).a - ( g_flAlphaTest > 1.5 ? g_flDecoratorCutoff : 0.5 ) );
 	}
 
-	if ( g_flDecalKill > 0.5 && g_flDecalAlbedoUv1 < 0.5 && ( any( uv < 0 ) || any( uv > 1 ) ) )
+	if ( g_flDecalKill > 0.5 && g_flDecalAlbedoUv1 < 0.5 && ( any( rawUv < 0 ) || any( rawUv > 1 ) ) )
 		discard;
 }
 #endif
@@ -2999,14 +3205,15 @@ float4 H3DepthPs( PixelInput i )
 	#if HALO3_WATER
 		discard;
 	#elif ( S_ALPHA_TEST || HALO3_TRANSPARENT ) && !HALO3_TERRAIN
-		float2 uv = i.vTextureCoords.xy;
+		float2 rawUv = i.vTextureCoords.xy;
+		float2 uv = rawUv;
 		if ( g_flParallaxMode > 0.5 )
 		{
 			float3 viewWs = normalize( g_vCameraPositionWs - ( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz ) );
-			float3 viewTs = float3( dot( viewWs, normalize( i.vTangentUWs ) ), dot( viewWs, normalize( i.vTangentVWs ) ), dot( viewWs, normalize( i.vNormalWs ) ) );
-			uv += viewTs.xy * ( SAMPLE( HeightMap, uv ).g - 0.5 ) * g_flHeightScale;
+			float3 viewTs = normalize( float3( dot( viewWs, normalize( i.vTangentUWs ) ), dot( viewWs, normalize( i.vTangentVWs ) ), dot( viewWs, normalize( i.vNormalWs ) ) ) );
+			uv = H3ParallaxUv( uv, viewTs );
 		}
-		H3AlphaClip( i, uv );
+		H3AlphaClip( i, uv, rawUv );
 	#endif
 	return float4( 0, 0, 0, 1 );
 }
@@ -3123,31 +3330,30 @@ float4 H3MainPs( PixelInput i )
 		color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, dot( w, g_vTerrainDiffuse ), lightSpec );
 		if ( g_vTerrainMaterials.y > 2.5 )
 			color += w.y * H3SelfIllumination( uv, s.Albedo );
+		color = H3ApplyReachWetness( color, s, light, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vSh3.z );
 
 		// The view modes: the roughness from the materials' phong powers as two_lobe_phong's.
 		if ( g_bWireframeMode || ToolsVis::WantsToolsVis() )
 			return H3ToolsVis( i, s, nt, diffuse * diffuseAo * shadow, specular * ao * shadow, dot( w, max( 1.01 - 0.005 * g_vTerrainPower, 0.01 ) ), 1, g_tBaseMap0, ao );
 		return float4( H3FinishColor( color * fogExtinction + fogInscatter ), 1 );
 	#else
-		// Parallax (simple): the uv moved along the view by the height map.
+		// Parallax (simple height map or Reach decal sphere): shift uv along the tangent-space view.
+		float2 rawUv = uv;
+		float3 viewTs = normalize( float3( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ), dot( viewWs, vertexNormal ) ) );
 		if ( g_flParallaxMode > 0.5 )
-		{
-			float3 viewTs = float3( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ), dot( viewWs, vertexNormal ) );
-			float h = ( SAMPLE( HeightMap, uv ).g - 0.5 ) * g_flHeightScale;
-			uv += viewTs.xy * h;
-		}
+			uv = H3ParallaxUv( uv, viewTs );
 
 		#if HALO3_WATER
 			return H3Water( i, uv, tangentWs, binormalWs, vertexNormal, viewWs, fogExtinction, fogInscatter );
 		#endif
 
 		#if ( S_ALPHA_TEST || HALO3_TRANSPARENT ) && !H3_FORWARD_EQUAL
-			H3AlphaClip( i, uv );
+			H3AlphaClip( i, uv, rawUv );
 		#endif
 
 		// Albedo mode 12 is Reach's fur, stepped along the tangent-space view.
 		float4 albedo = (int)round( g_flAlbedoMode ) == 12
-			? H3FurAlbedo( uv, float3( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ), dot( viewWs, vertexNormal ) ) )
+			? H3FurAlbedo( uv, viewTs )
 			: H3Albedo( uv, viewWs, vertexNormal );
 
 		// Bump (bump_mapping): 0 off, 1 standard, 2 detail (detail_unorm, detail_masked alike, masked by the mask's red), 4 detail_blend and 5 three_detail_blend (Reach: the detail normals blended by the base map's alpha times blend_alpha, added unscaled), 6 Reach mux's chosen bump layer.
@@ -3172,6 +3378,17 @@ float4 H3MainPs( PixelInput i )
 			nt.xy += detail;
 		}
 		nt = normalize( nt );
+		// Reach decal interior mapping (floor, hole, box) and unshifted alpha mask override.
+		float decalMaskAlpha = g_flDecalAlphaMask > 0.5 ? SAMPLE( AlphaMaskMap, rawUv ).a : albedo.a;
+		if ( g_flDecalInteriorMode > 0.5 )
+		{
+			H3DecalInterior( rawUv, viewTs, decalMaskAlpha, albedo.rgb, nt );
+			albedo.a = min( decalMaskAlpha * 2.0, 1.0 );
+		}
+		else if ( g_flDecalAlphaMask > 0.5 )
+		{
+			albedo.a = decalMaskAlpha;
+		}
 		s.Normal = normalize( nt.x * tangentWs + nt.y * binormalWs + nt.z * vertexNormal );
 		s.Albedo = max( albedo.rgb, 0 ) * H3DecalAlbedo( g_flDecalAlbedoUv1 > 0.5 ? float4( i.vTextureCoords.zw, 0, 0 ) : i.vDecalTexCoords, i.vDecalTexCoord2 );
 		s.Alpha = saturate( albedo.a );
@@ -3242,6 +3459,7 @@ float4 H3MainPs( PixelInput i )
 			color = (int)round( g_flLightingMode ) == 4 ? s.Albedo * max( i.vSh0.rgb, 0 ) * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) : H3Shade( s, light, ao );
 			if ( (int)round( g_flMaterialModel ) != 5 )
 				color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, H3MaterialLightSpecular( s ) );
+			color = H3ApplyReachWetness( color, s, light, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vSh3.z );
 			color += H3SelfIllumination( uv, s.Albedo, float2( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ) ) );
 		}
 

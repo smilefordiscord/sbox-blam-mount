@@ -46,6 +46,10 @@ sealed class Gen3Weather
 	public Vector3? LastCamera { get; private set; }
 	Vector3 _lastForward = Vector3.Forward;
 
+	// Current Reach surface wetness amount (0..1) and rain ripple strength driven by active rain.
+	public float ReachWetness { get; private set; }
+	public float ReachRippleStrength { get; private set; }
+
 	public Gen3Weather( CacheFile cache )
 	{
 		_cache = cache;
@@ -90,14 +94,24 @@ sealed class Gen3Weather
 
 		var camera = cameraWorld / Halo3Mount.WorldScale;
 		var forward = _lastForward;
+		float wetTarget = 0, rippleTarget = 0;
 		foreach ( var effect in Effects() )
 		{
 			effect.Weight = Math.Clamp( effect.Weight + (effect.Id == _activeId ? dt : -dt) / FadeTime, 0, 1 );
 			if ( effect.Weight > 0 )
+			{
 				effect.Update( camera, forward, dt, scene, _occlusion );
+				if ( effect.ReachWetness > 0 )
+				{
+					wetTarget = MathF.Max( wetTarget, effect.ReachWetness * effect.Weight );
+					rippleTarget = MathF.Max( rippleTarget, effect.ReachRippleStrength * effect.Weight );
+				}
+			}
 			else
 				effect.Reset();
 		}
+		ReachWetness = wetTarget;
+		ReachRippleStrength = rippleTarget;
 	}
 
 	// Per scene: the drawn object.
@@ -162,6 +176,8 @@ sealed class Gen3Weather
 		public uint Id { get; init; }
 		public string Name { get; init; }
 		public float Weight;
+		public float ReachWetness { get; init; }
+		public float ReachRippleStrength { get; init; }
 		public List<Particles> Systems { get; init; }
 
 		public static Effect Build( TagEntry tag )
@@ -169,10 +185,16 @@ sealed class Gen3Weather
 			try
 			{
 				var systems = new List<Particles>();
+				float reachWetness = 0, reachRipple = 0;
 				if ( tag.Is( RainClass ) )
 				{
-					if ( Particles.BuildReach( new RainTag( tag ) ) is { } rain )
+					var rainTag = new RainTag( tag );
+					if ( Particles.BuildReach( rainTag ) is { } rain )
+					{
 						systems.Add( rain );
+						reachWetness = Math.Clamp( rainTag.RainAmount, 0f, 1f );
+						reachRipple = Math.Clamp( rainTag.RippleStrength, 0f, 1f );
+					}
 				}
 				else
 				{
@@ -186,7 +208,7 @@ sealed class Gen3Weather
 						}
 					}
 				}
-				return new Effect { Id = tag.Id, Name = tag.Path, Systems = systems };
+				return new Effect { Id = tag.Id, Name = tag.Path, Systems = systems, ReachWetness = reachWetness, ReachRippleStrength = reachRipple };
 			}
 			catch ( Exception e )
 			{

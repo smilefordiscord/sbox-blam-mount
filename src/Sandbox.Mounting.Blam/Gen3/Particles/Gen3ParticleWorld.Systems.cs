@@ -38,9 +38,10 @@ sealed partial class Gen3ParticleWorld
 		public float InvLifespan;
 		public float EmitTime;
 
-		// The particle random and correlations 1-8.
+		// The particle random, correlations 1-8, and Reach simulation A/B values captured at spawn.
 		public float Random;
 		public float C1, C2, C3, C4, C5, C6, C7, C8;
+		public float SimA, SimB;
 
 		// Turns, and turns a second.
 		public float Rotation;
@@ -99,7 +100,10 @@ sealed partial class Gen3ParticleWorld
 	const float RestSpeed = 0.25f;
 
 	// Halo's inputs (ParticleInput, 28 entries in Reach), filled for each evaluation.
-	readonly float[] _inputs = new float[28];
+	readonly float[] _inputs = new float[Gen3ParticleInputs.Count];
+
+	// Default ground-trace length (world units) for Reach Jetwash emitters.
+	const float DefaultJetwashLength = 5f;
 
 	static bool _loggedBoatHull;
 
@@ -111,7 +115,7 @@ sealed partial class Gen3ParticleWorld
 			Effect = effect,
 			Group = effect?.Group,
 			FirstPerson = effect?.Definition?.FirstPerson == true,
-			IsReach = effect?.Definition?.Game == global::Blam.Gen3.Gen3Game.HaloReach.Ident,
+			IsReach = Gen3ParticleInputs.IsReachGame( effect?.Definition?.Game ),
 			Random = _random.Next(),
 			Correlation1 = _random.Next(),
 			Correlation2 = _random.Next(),
@@ -180,55 +184,16 @@ sealed partial class Gen3ParticleWorld
 	// The system's inputs at a location: its age and randoms, the LOD, game time, the effect's scales.
 	void SystemInputs( SystemInstance system, SystemLocation location )
 	{
-		var v = _inputs;
-		Array.Clear( v );
-		v[(int)ParticleInput.SystemAge] = system.Age;
-		v[(int)ParticleInput.SystemRandom] = system.Random;
-		v[(int)ParticleInput.SystemCorrelation1] = system.Correlation1;
-		v[(int)ParticleInput.SystemCorrelation2] = system.Correlation2;
-		v[(int)ParticleInput.LocationLod] = location.Lod;
-		v[(int)ParticleInput.GameTime] = _gameTime;
 		if ( system.Effect is { } effect )
 			(system.A, system.B) = (effect.A, effect.B);
-		v[(int)ParticleInput.EffectAScale] = system.A;
-		v[(int)ParticleInput.EffectBScale] = system.B;
-		v[(int)ParticleInput.LocationRandom] = location.Random;
-		if ( system.IsReach )
-		{
-			v[(int)ParticleInput.ReachSystemCorrelation3] = system.Correlation3;
-			v[(int)ParticleInput.ReachSystemCorrelation4] = system.Correlation4;
-		}
+		Gen3ParticleInputs.WriteSystem( _inputs, system.IsReach, system.Age, system.Random,
+			system.Correlation1, system.Correlation2, system.Correlation3, system.Correlation4,
+			location.Lod, _gameTime, system.A, system.B, location.Random );
 	}
 
-	void ParticleInputs( SystemInstance system, in Particle p, float age, float rotation )
-	{
-		var v = _inputs;
-		v[(int)ParticleInput.ParticleAge] = age;
-		v[(int)ParticleInput.ParticleRandom] = p.Random;
-		v[(int)ParticleInput.ParticleCorrelation1] = p.C1;
-		v[(int)ParticleInput.ParticleCorrelation2] = p.C2;
-		v[(int)ParticleInput.ParticleCorrelation3] = p.C3;
-		v[(int)ParticleInput.ParticleCorrelation4] = p.C4;
-		if ( system.IsReach )
-		{
-			// Reach particle_update_0_dx: input 20 is |velocity| * 0.1, 21 is invalid (0), 22-25 are rnd2.xyzw.
-			v[20] = p.Velocity.Length * 0.1f;
-			v[21] = 0;
-			v[22] = p.C5;
-			v[23] = p.C6;
-			v[24] = p.C7;
-			v[25] = p.C8;
-		}
-		else
-		{
-			v[(int)ParticleInput.ParticleCorrelation5] = p.C5;
-			v[(int)ParticleInput.ParticleCorrelation6] = p.C6;
-			v[(int)ParticleInput.ParticleCorrelation7] = p.C7;
-			v[(int)ParticleInput.ParticleCorrelation8] = p.C8;
-		}
-		v[(int)ParticleInput.ParticleEmissionTime] = p.EmitTime;
-		v[(int)ParticleInput.ParticleRotation] = rotation - MathF.Floor( rotation );
-	}
+	void ParticleInputs( SystemInstance system, in Particle p, float age, float rotation ) =>
+		Gen3ParticleInputs.WriteParticle( _inputs, system.IsReach, age, p.EmitTime, rotation, p.Random,
+			p.C1, p.C2, p.C3, p.C4, p.C5, p.C6, p.C7, p.C8, p.Velocity.Length, p.SimA, p.SimB );
 
 	float Evaluate( ParticleProperty p, float empty ) => p is null ? empty : p.Evaluate( _inputs, empty );
 
@@ -353,6 +318,24 @@ sealed partial class Gen3ParticleWorld
 
 		SystemInputs( system, location );
 		ParticleInputs( system, p, 0, 0 );
+
+		var local = definition.Local;
+		var (origin, turn) = EmitterFrame( emitter, location, local );
+
+		// Reach Jetwash probes the ground first so SimA (normalized height) and SimB (radial fraction) feed spawn properties like InitialVelocity.
+		var hasJetwashHit = false;
+		Vector3 washHit = default;
+		Vector3 washNormal = Vector3.Up;
+		if ( !local && emitter.Shape == EmissionShape.Jetwash )
+		{
+			if ( !Trace( origin, Vector3.Down * DefaultJetwashLength, out var washFraction, out washHit, out washNormal ) )
+				return;
+			hasJetwashHit = true;
+			p.SimA = Math.Clamp( washFraction, 0f, 1f );
+			p.SimB = _random.Next();
+			ParticleInputs( system, p, 0, 0 );
+		}
+
 		var radius = Evaluate( emitter.EmissionRadius, 0 );
 		var angle = Evaluate( emitter.EmissionAngle, 0 ).DegreeToRadian();
 		var speed = Evaluate( emitter.InitialVelocity, 0 );
@@ -366,9 +349,6 @@ sealed partial class Gen3ParticleWorld
 		var axisScale = emitter.GetAxisScale();
 		if ( axisScale != System.Numerics.Vector3.One )
 			position = new Vector3( position.x * axisScale.X, position.y * axisScale.Y, position.z * axisScale.Z );
-
-		var local = definition.Local;
-		var (origin, turn) = EmitterFrame( emitter, location, local );
 
 		p.Position = origin + turn * position;
 		p.Velocity = turn * (direction * speed);
@@ -388,15 +368,17 @@ sealed partial class Gen3ParticleWorld
 				p.Velocity = Vector3.Zero;
 				p.Flags |= AtRest;
 			}
-			else if ( emitter.Shape == EmissionShape.Jetwash && Trace( origin, Vector3.Down * 4f, out _, out var washHit, out var washNormal ) )
+			else if ( hasJetwashHit )
 			{
 				var washTheta = _random.Next() * MathF.PI * 2;
 				var (ws, wc) = MathF.SinCos( washTheta );
 				var tangent = washNormal.Cross( MathF.Abs( washNormal.z ) > 0.99f ? Vector3.Forward : Vector3.Up ).Normal;
 				var bitangent = washNormal.Cross( tangent );
 				var radial = tangent * wc + bitangent * ws;
-				p.Position = washHit + washNormal * 0.02f + radial * (MathF.Max( radius, 0.2f ) * _random.Next());
+				p.Position = washHit + washNormal * 0.02f + radial * (MathF.Max( radius, 0.2f ) * p.SimB);
 				p.Velocity = (radial + washNormal * 0.15f).Normal * speed;
+				if ( definition.System.InheritsVelocity && system.Effect is { } washEffect )
+					p.Velocity += washEffect.TotalVelocity;
 			}
 		}
 

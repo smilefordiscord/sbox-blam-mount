@@ -43,6 +43,7 @@ public sealed class RainTag
 	public float WetnessFadeIn { get; }
 	public float WetnessFadeOut { get; }
 	public Vector3 WetnessDarkening { get; }
+	internal float RippleStrength { get; }
 
 	// Bit 0: standard premultiplied alpha blend (1) versus distortion/refraction mode (0).
 	public bool AlphaBlend => (Flags & 1) != 0;
@@ -89,6 +90,7 @@ public sealed class RainTag
 		WetnessFadeIn = d.F32( 0x12C );
 		WetnessFadeOut = d.F32( 0x130 );
 		WetnessDarkening = d.Vec3( 0x134 );
+		RippleStrength = d.F32( 0xCC );
 	}
 
 	// The scenario's weather palette entries, empty where the game has none.
