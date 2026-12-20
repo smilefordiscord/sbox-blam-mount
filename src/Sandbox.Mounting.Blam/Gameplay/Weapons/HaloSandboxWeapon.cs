@@ -421,7 +421,7 @@ public abstract class HaloSandboxWeapon : BaseCombatWeapon, PlayerController.IEv
 
 	ushort Buttons()
 	{
-		if ( SeatForbidsWeapons ) return 0;
+		if ( SeatForbidsWeapons || ReachArmorAbilityController.SuppressesWeapons( Owner ) ) return 0;
 		ushort b = TestButtons;
 		if ( Input.Down( "attack1" ) ) b |= HaloButtons.Fire;
 		if ( Input.Down( "attack2" ) ) b |= HaloButtons.Zoom;

@@ -54,7 +54,7 @@ public static class AutoAim {
 		var width = HaloUnits.ToInches( autoaimWidth ?? HaloDataStore.SpartanBiped?.AutoaimWidth ?? 0 );
 
 		foreach ( var unit in Halo2Unit.All( scene ) ) {
-			if ( unit == shooter ) continue;
+			if ( unit == shooter || HaloWeapons.ReachArmorAbilityController.BlocksTracking( unit.GameObject ) ) continue;
 			Consider( unit, unit.WorldPosition + Vector3.Up * HaloUnits.ToInches( 0.2f ), unit.Head, width, parameters, position, direction );
 		}
 

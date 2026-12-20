@@ -1,4 +1,5 @@
 using System;
+using Blam.Halo3;
 using HaloShared;
 using Sandbox.Mounting.Blam;
 using WorldUnits = HaloShared.WorldUnits;
@@ -31,6 +32,17 @@ public static class SandboxEquipment {
 		Halo3EquipmentKind.Flare => "entities/equipment/flare.prefab",
 		Halo3EquipmentKind.DeployableCover => "entities/equipment/deployable_cover.prefab",
 		_ => "entities/equipment/bubble_shield.prefab",
+	};
+
+	public static string ReachAbilityPrefabPath( ReachArmorAbilityKind kind ) => kind switch {
+		ReachArmorAbilityKind.Sprint => "entities/equipment/sprint.prefab",
+		ReachArmorAbilityKind.Jetpack => "entities/equipment/jet_pack.prefab",
+		ReachArmorAbilityKind.ArmorLock => "entities/equipment/armor_lock.prefab",
+		ReachArmorAbilityKind.ActiveCamo => "entities/equipment/active_camo.prefab",
+		ReachArmorAbilityKind.Hologram => "entities/equipment/hologram.prefab",
+		ReachArmorAbilityKind.DropShield => "entities/equipment/drop_shield.prefab",
+		ReachArmorAbilityKind.Evade => "entities/equipment/evade.prefab",
+		_ => "entities/equipment/sprint.prefab",
 	};
 
 	public static void RegisterHaloCe( MountContext context ) {
@@ -79,8 +91,7 @@ public static class SandboxEquipment {
 		RegisterGen3Equipment( context, ident );
 	}
 
-	// Reach: frag and plasma grenades and the overshield and camo powerups.
-	// TODO: Reach's armor abilities (objects/equipment: sprint, jet_pack, active_camouflage, armor_lockup, drop_shield, hologram, evade) replace Halo 3's equipment; register them once a Reach equipment reader reads their energy-based eqip tags.
+	// Reach: frag and plasma grenades, overshield and camo powerups, and the seven armor abilities.
 	public static void RegisterReach( MountContext context, string ident ) {
 		// Reach has only the first two of Halo 3's grenade types.
 		RegisterGen3Grenades( context, ident, 2 );
@@ -88,6 +99,7 @@ public static class SandboxEquipment {
 			$"mount://{ident}/objects/multi/powerups/powerup_red/powerup_red.vmdl" );
 		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, ident,
 			$"mount://{ident}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl" );
+		RegisterReachEquipment( context, ident );
 	}
 
 	static void RegisterGen3Grenades( MountContext context, string ident, int count ) {
@@ -112,8 +124,44 @@ public static class SandboxEquipment {
 		for ( var i = 0; i < equipmentKinds.Length; i++ ) {
 			var kind = equipmentKinds[i];
 			var path = Halo3EquipmentPrefabPath( kind );
+			var title = Halo3EquipmentItem.DisplayTitle( kind );
 			var preview = Halo3EquipmentItem.DefaultPickupModel( kind, ident );
-			var loader = new Halo3EquipmentPrefabLoader( ident, kind, Halo3EquipmentItem.DisplayTitle( kind ), preview, slotOrder: 20 + i );
+			var slotOrder = 20 + i;
+			var loader = new EquipmentPrefabLoader( title, preview, "halo3_equipment_item", ( root, prefabPath ) => {
+				var item = root.AddComponent<Halo3EquipmentItem>();
+				item.GameIdent = ident;
+				item.Kind = kind;
+				item.PickupModelPath = preview;
+				item.DisplayName = title;
+				item.PreferredSlot = 5;
+				item.SlotOrder = slotOrder;
+				item.Value = 25;
+				if ( !Application.IsDedicatedServer )
+					item.DisplayIcon = Texture.Load( $"thumb:{prefabPath}" );
+			} );
+			loader.Tags.Add( "weapon" );
+			context.Add( ResourceType.PrefabFile, path, loader );
+		}
+	}
+
+	static void RegisterReachEquipment( MountContext context, string ident ) {
+		for ( var i = 0; i < ReachArmorAbilityReader.Entries.Length; i++ ) {
+			var (kind, _, title, _) = ReachArmorAbilityReader.Entries[i];
+			var path = ReachAbilityPrefabPath( kind );
+			var preview = ReachArmorAbilityItem.DefaultPickupModel( kind, ident );
+			var slotOrder = 20 + i;
+			var loader = new EquipmentPrefabLoader( title, preview, "halo_reach_armor_ability", ( root, prefabPath ) => {
+				var item = root.AddComponent<ReachArmorAbilityItem>();
+				item.GameIdent = ident;
+				item.Kind = kind;
+				item.PickupModelPath = preview;
+				item.DisplayName = title;
+				item.PreferredSlot = 5;
+				item.SlotOrder = slotOrder;
+				item.Value = 25;
+				if ( !Application.IsDedicatedServer )
+					item.DisplayIcon = Texture.Load( $"thumb:{prefabPath}" );
+			} );
 			loader.Tags.Add( "weapon" );
 			context.Add( ResourceType.PrefabFile, path, loader );
 		}
@@ -179,7 +227,7 @@ sealed class PowerupPrefabLoader( string title, HaloPowerupKind kind, string gam
 	}
 }
 
-sealed class Halo3EquipmentPrefabLoader( string game, Halo3EquipmentKind kind, string title, string previewModel, int slotOrder ) : ResourceLoader<BaseGameMount> {
+sealed class EquipmentPrefabLoader( string title, string previewModel, string rootTag, Action<GameObject, string> setup ) : ResourceLoader<BaseGameMount> {
 	PrefabFile _prefab;
 
 	protected override Task<object> LoadAsync() {
@@ -209,18 +257,8 @@ sealed class Halo3EquipmentPrefabLoader( string game, Halo3EquipmentKind kind, s
 			var root = new GameObject( true, System.IO.Path.GetFileNameWithoutExtension( Path ) );
 			root.NetworkMode = NetworkMode.Object;
 			root.Tags.Add( "removable" );
-			root.Tags.Add( "halo3_equipment_item" );
-
-			var item = root.AddComponent<Halo3EquipmentItem>();
-			item.GameIdent = game;
-			item.Kind = kind;
-			item.PickupModelPath = previewModel;
-			item.DisplayName = title;
-			item.PreferredSlot = 5;
-			item.SlotOrder = slotOrder;
-			item.Value = 25;
-			if ( !Application.IsDedicatedServer )
-				item.DisplayIcon = Texture.Load( $"thumb:{Path}" );
+			root.Tags.Add( rootTag );
+			setup( root, Path );
 		}
 		return _prefab = builder.Create();
 	}

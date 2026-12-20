@@ -110,7 +110,8 @@ public sealed class Halo3WeaponHud : Component
 		if ( rider is not null && weapon is not null && !string.Equals( rider.Game, GameIdent, StringComparison.OrdinalIgnoreCase ) )
 			rider = null;
 		var combat = Gen3Mount.Find( GameIdent )?.Combat;
-		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) )
+		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" )
+			|| ReachArmorAbilityController.HidesReticule( player ) )
 		{
 			_renderer?.Clear();
 			return;
