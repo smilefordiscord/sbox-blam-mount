@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Sandbox;
 
 namespace HaloShared;
 
@@ -31,6 +33,36 @@ public enum SoundStealing {
 // Over the object's limit it steals from that object's copies, over the definition's from any; with none to steal, the new sound doesn't play.
 // Speech replaces its source's last line; channel numbers match Halo's so "first" picks the same channel.
 public sealed class SoundChannels( SoundStealing stealing ) {
+	// Each scene has its own channels, so the sounds a stopped scene played last don't keep it alive.
+	readonly ConditionalWeakTable<Scene, SoundChannelBank> _byScene = new();
+	readonly SoundChannelBank _sceneless = new( stealing );
+
+	SoundChannelBank Current => Game.ActiveScene is { } scene ? _byScene.GetValue( scene, _ => new SoundChannelBank( stealing ) ) : _sceneless;
+
+	// Channels holding a sound.
+	public int Count => Current.Count;
+
+	// The channel a new sound plays on, or -1 if it doesn't play; a sound it takes the channel of is stopped.
+	// Call Assign with the channel once the sound has started.
+	// Null limits play it on a free channel; source is compared with Equals.
+	public int Admit( string definition, SoundClassLimits? limits, object source, double now ) => Current.Admit( definition, limits, source, 0, false, now );
+
+	// distanceSquared and loopTrack only matter to SoundStealing.Nearest.
+	public int Admit( string definition, SoundClassLimits? limits, object source, float distanceSquared, bool loopTrack, double now ) =>
+		Current.Admit( definition, limits, source, distanceSquared, loopTrack, now );
+
+	// Records the sound started on a channel Admit gave.
+	public void Assign( int channel, string definition, SoundClassLimits? limits, object source, double now, IChannelSound sound ) =>
+		Current.Assign( channel, definition, limits, source, now, sound );
+
+	// The line an object is saying, or null.
+	public IChannelSound SpeechOf( object source ) => Current.SpeechOf( source );
+
+	public void Clear() => Current.Clear();
+}
+
+// One scene's channels.
+sealed class SoundChannelBank( SoundStealing stealing ) {
 	sealed class Channel {
 		public string Definition;
 		public object Source;
@@ -43,7 +75,6 @@ public sealed class SoundChannels( SoundStealing stealing ) {
 	readonly List<int> _like = new();
 	readonly List<int> _likeSource = new();
 
-	// Channels holding a sound.
 	public int Count {
 		get {
 			Release();
@@ -54,12 +85,6 @@ public sealed class SoundChannels( SoundStealing stealing ) {
 		}
 	}
 
-	// The channel a new sound plays on, or -1 if it doesn't play; a sound it takes the channel of is stopped.
-	// Call Assign with the channel once the sound has started.
-	// Null limits play it on a free channel; source is compared with Equals.
-	public int Admit( string definition, SoundClassLimits? limits, object source, double now ) => Admit( definition, limits, source, 0, false, now );
-
-	// distanceSquared and loopTrack only matter to SoundStealing.Nearest.
 	public int Admit( string definition, SoundClassLimits? limits, object source, float distanceSquared, bool loopTrack, double now ) {
 		Release();
 		if ( limits is not { } c ) return FreeChannel();
@@ -94,7 +119,6 @@ public sealed class SoundChannels( SoundStealing stealing ) {
 		return FreeChannel();
 	}
 
-	// Records the sound started on a channel Admit gave.
 	public void Assign( int channel, string definition, SoundClassLimits? limits, object source, double now, IChannelSound sound ) {
 		if ( channel < 0 || sound is null ) return;
 		while ( _channels.Count <= channel ) _channels.Add( null );
@@ -107,7 +131,6 @@ public sealed class SoundChannels( SoundStealing stealing ) {
 		};
 	}
 
-	// The line an object is saying, or null.
 	public IChannelSound SpeechOf( object source ) {
 		if ( source is null ) return null;
 		foreach ( var c in _channels )
