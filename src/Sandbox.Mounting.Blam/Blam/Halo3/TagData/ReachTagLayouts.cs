@@ -219,7 +219,11 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Reference( 0xA8, "clang melee against melee weapon damage response" )
 		.Reference( 0xB8, "lunge melee explosive damage" );
 
+	TagStruct WeaponTargetTrackingType => field ??= new TagStruct( "weapon target tracking type", 0x4 )
+		.StringId( 0x0, "tracking type" );
+
 	TagStruct WeaponTargetTracking => field ??= new TagStruct( "weapon target tracking", 0x38 )
+		.Block( 0x0, "tracking types", WeaponTargetTrackingType )
 		.Float( 0xC, "acquire time" )
 		.Float( 0x10, "grace time" )
 		.Float( 0x14, "decay time" )
@@ -366,7 +370,7 @@ public sealed class ReachTagLayouts : TagLayouts
 
 	public override TagStruct Weapon => field ??= new TagStruct( "weapon", 0x4B8, Item )
 		.Flags32( 0x204, "weapon flags", ["must be readied", "doesn't count toward maximum", "aim assists only when zoomed", "prevents grenade throwing", "prevents melee attack", "detonates when dropped", "cannot fire at maximum age", "secondary trigger overrides grenades", "support weapon", "ais use weapon melee damage", "allows binoculars", "loop fp firing animation", "prevents crouching", "cannot fire while boosting", "use empty melee on empty", "uses 3rd person camera", "can be dual wielded", "can only be dual wielded", "melee only", "cant fire if parent dead", "weapon ages with each kill", "allows unaimed lunge", "cannot be used by player", "hold fp firing animation", "strict deviation angle", "notifies target units"] )
-		.Flags32( 0x208, "secondary weapon flags", ["magnetizes only when zoomed", "force enable equipment tossing", "non-lunge melee dash disabled", "don't drop on dual wield melee", "is equipment special weapon"] )
+		.Flags32( 0x208, "secondary weapon flags", ["magnetizes only when zoomed", "force enable equipment tossing", "non-lunge melee dash disabled", "don't drop on dual wield melee", "is equipment special weapon", "uses ghost reticle", "never overheats", "force tracers to come from weapon barrel", "cannot fire during emp", "weapon can headshot", "ai cannot fire tracking projectiles"] )
 		.Enum( 0x20C, "secondary trigger mode", ["normal", "slaved to primary", "inhibits primary", "loads alternate ammunition", "loads multiple primary ammunition"] )
 		.Int16( 0x20E, "maximum alternate shots loaded" )
 		.Float( 0x210, "turn on time" )

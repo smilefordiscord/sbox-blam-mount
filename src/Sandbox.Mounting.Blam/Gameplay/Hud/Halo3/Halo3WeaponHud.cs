@@ -157,7 +157,9 @@ public sealed class Halo3WeaponHud : Component
 			if ( weapon is not null )
 			{
 				var held = HudWeapon.Of( weapon );
-				_target = Target( combat, player, weapon.Tag, weapon.ZoomLevel, weapon.EyePosition, weapon.EyeAngles.Forward, weapon.ChargeLevel >= 1 && weapon.Tag.WeaponType == "plasma pistol" );
+				_target = weapon.IsLocked && weapon.Tag.TargetTracking is [{ AcquireTime: > 0 }, ..]
+					? HudTarget.PlasmaTrack
+					: Target( combat, player, weapon.Tag, weapon.ZoomLevel, weapon.EyePosition, weapon.EyeAngles.Forward, weapon.ChargeLevel >= 1 && weapon.Tag.WeaponType == "plasma pistol" );
 				var binoculars = weapon.ZoomLevel >= 0 && weapon.Tag.MagnificationLevels == 0;
 				if ( !binoculars )
 				{

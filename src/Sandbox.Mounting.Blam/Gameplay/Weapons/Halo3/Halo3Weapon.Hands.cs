@@ -87,6 +87,7 @@ public sealed partial class Halo3Weapon
 
 	protected override void OnDisabled()
 	{
+		StopTrackingSound();
 		_worldAttachments?.Stop( WorldPosition, playEnd: false );
 		_worldAttachments = null;
 		EndSupportCamera();
@@ -207,6 +208,8 @@ public sealed partial class Halo3Weapon
 		var trigger = (buttons & HaloButtons.Fire) != 0;
 		var meleeKey = (buttons & HaloButtons.Melee) != 0;
 		var unit = Halo2Unit.For( Owner.GameObject );
+		if ( unit is not null && Tag is { TargetTracking: [var tracking, ..] } )
+			env.TrackTarget = FindTrackTargetId( unit, Tag, tracking, ZoomLevel, EyePosition, EyeAngles.Forward, Data?.Spartan?.AutoaimWidth ?? 0 );
 		if ( unit is not null && Tag is not null && (meleeKey || (trigger && (Tag.MeleeOnly || Tag.HasFlag( "primary trigger melee attacks" )))) )
 		{
 			var aim = EyeAngles.ToRotation();
@@ -253,5 +256,67 @@ public sealed partial class Halo3Weapon
 		if ( Tag?.HasFlag( "weapon ages with each kill" ) != true ) return;
 		Age = MathF.Min( 1, Age + 0.1f );
 		if ( _state.Holds( 0 ) ) _pendingAge += 0.1f;
+	}
+
+	static int TrackTargetId( GameObject go ) => go.IsValid() ? go.Id.GetHashCode() | 1 : 0;
+
+	static Guid FindTrackTarget( Scene scene, int id )
+	{
+		if ( id == 0 || scene is null ) return Guid.Empty;
+		foreach ( var u in Halo2Unit.All( scene ) )
+			if ( TrackTargetId( u.GameObject ) == id ) return u.GameObject.Id;
+		foreach ( var v in scene.GetAllComponents<HavokVehicle>() )
+			if ( v.IsValid() && !v.IsAttachedTurret && TrackTargetId( v.GameObject ) == id ) return v.GameObject.Id;
+		foreach ( var v in scene.GetAllComponents<HaloVehicle>() )
+			if ( v.IsValid() && TrackTargetId( v.GameObject ) == id ) return v.GameObject.Id;
+		return Guid.Empty;
+	}
+
+	static int FindTrackTargetId( Halo2Unit shooter, Halo2.Data.WeaponTag tag, Halo2.Data.TargetTrackingTag tracking,
+		int zoomLevel, Vector3 origin, Vector3 forward, float autoaimWidth )
+	{
+		if ( !Halo2.Combat.AutoAim.GetParameters( tag, zoomLevel, out var parameters ) ) return 0;
+		var scene = shooter.Scene;
+		GameObject best = null;
+		var bestAngle = float.MaxValue;
+		var bestDist = float.MaxValue;
+
+		if ( tracking.Tracks( "bipeds" ) && Halo2.Combat.AutoAim.Search( shooter, parameters, origin, forward, out var target, autoaimWidth )
+			&& target.AutoaimLevel >= 1f )
+		{
+			best = target.Unit.GameObject;
+			bestAngle = target.Angle;
+			bestDist = target.Distance;
+		}
+
+		var wantAir = tracking.Tracks( "flying_vehicles" );
+		var wantGround = tracking.Tracks( "ground_vehicles" );
+		if ( (wantAir || wantGround) && scene is not null )
+		{
+			foreach ( var v in scene.GetAllComponents<HavokVehicle>() )
+			{
+				if ( !v.IsValid() || v.IsAttachedTurret || v.SeatOf( shooter.Player ) is not null ) continue;
+				var kind = v.Definition?.Kind ?? Blam.Vehicles.HavokVehicleKind.HumanJeep;
+				var isAir = kind is Blam.Vehicles.HavokVehicleKind.AlienFighter or Blam.Vehicles.HavokVehicleKind.Vtol or Blam.Vehicles.HavokVehicleKind.HumanPlane;
+				var isGround = kind is Blam.Vehicles.HavokVehicleKind.HumanJeep or Blam.Vehicles.HavokVehicleKind.HumanTank or Blam.Vehicles.HavokVehicleKind.AlienScout or Blam.Vehicles.HavokVehicleKind.Chopper;
+				if ( !(isAir && wantAir || isGround && wantGround) ) continue;
+				var center = v.Center;
+				var delta = center - origin;
+				var dist = delta.Length;
+				if ( dist <= 1f || dist > parameters.AutoaimRange ) continue;
+				var angle = MathF.Acos( Math.Clamp( Vector3.Dot( forward, delta / dist ), -1f, 1f ) ).RadianToDegree();
+				if ( angle > parameters.AutoaimAngle ) continue;
+				var tr = scene.Trace.Ray( origin, center ).WithoutTags( Halo2Unit.NotLevel ).IgnoreGameObjectHierarchy( v.GameObject ).Run();
+				if ( tr.Hit && tr.Fraction < 0.98f ) continue;
+				if ( best is null || angle < bestAngle || (MathF.Abs( angle - bestAngle ) < 0.5f && dist < bestDist) )
+				{
+					best = v.GameObject;
+					bestAngle = angle;
+					bestDist = dist;
+				}
+			}
+		}
+
+		return best is not null ? TrackTargetId( best ) : 0;
 	}
 }

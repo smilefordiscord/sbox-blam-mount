@@ -43,6 +43,10 @@ public sealed class WeaponProjectile
 	public string MaterialEffects { get; set; }
 	public string FlybySound { get; set; }
 	public float BounceMaximumRange { get; set; }
+	public float MaximumLatchTimeToDetonate { get; set; }
+	public float MaximumLatchTimeToArm { get; set; }
+	public bool SupportsTethering => ProjectileFlags.Contains( "supports tethering" );
+	public ReachResponse[] MaterialResponse { get; set; } = [];
 	public Attachment[] Attachments { get; set; } = [];
 	public Function[] Functions { get; set; } = [];
 	public sealed class Function
@@ -142,6 +146,88 @@ public sealed class WeaponProjectile
 				|| !biped && ResponseFlags.Contains( "only against bipeds" ) ) return DefaultResponse;
 			return PotentialResponse;
 		}
+	}
+
+	public sealed class ReachResponse
+	{
+		public string GlobalMaterialName { get; set; }
+		public string[] ResponseFlags { get; set; } = [];
+		public float ChanceFraction { get; set; }
+		public float[] BetweenAngle { get; set; }
+		public float[] AndVelocity { get; set; }
+		public string Response { get; set; }
+		public float AngularNoise { get; set; }
+		public float VelocityNoise { get; set; }
+		public float InitialFriction { get; set; }
+		public float ParallelFriction { get; set; }
+		public float PerpendicularFriction { get; set; }
+
+		static bool Within( float[] range, float value ) =>
+			range is not [var low, var high, ..] || high == 0 || (value >= low && value <= high);
+
+		public bool Matches( bool unit, bool biped, bool vehicle, float speed, float angle, float roll, bool tethered )
+		{
+			if ( ChanceFraction < 1 && roll >= ChanceFraction ) return false;
+			if ( !Within( BetweenAngle, angle ) || !Within( AndVelocity, speed ) ) return false;
+			foreach ( var flag in ResponseFlags )
+			{
+				var ok = flag switch
+				{
+					"only against units (except giants)" => unit,
+					"never against units (except giants)" => !unit,
+					"only against bipeds" => biped,
+					"only against vehicles" => vehicle,
+					"only when tethered" => tethered,
+					"only when not tethered" => !tethered,
+					"only against dead bipeds" => false,
+					"only ai projectiles" => false,
+					_ => true,
+				};
+				if ( !ok ) return false;
+			}
+			return true;
+		}
+	}
+
+	public readonly record struct ContactRule( string Action, float ParallelFriction, float PerpendicularFriction,
+		float InitialFriction, float AngularNoise, float VelocityNoise, float MaximumDistance );
+
+	// Matches Halo 3's default/potential response table or Reach's ordered material response list.
+	public ContactRule MatchResponse( string name, Func<string, string> parent, bool unit, bool biped, bool vehicle,
+		float speed, float angle, float roll, bool tethered )
+	{
+		if ( MaterialResponses.Length > 0 )
+		{
+			if ( Material( name, parent ) is not { } rule )
+				return new( "impact (detonate)", 0, 0, 0, 0, 0, 0 );
+			var action = rule.Select( unit, biped, speed, angle, roll ) ?? "impact (detonate)";
+			return new( action, rule.ParallelFriction, rule.PerpendicularFriction, rule.InitialFriction,
+				rule.AngularNoise, rule.VelocityNoise, rule.MaximumDistance );
+		}
+		if ( MaterialResponse.Length > 0 )
+		{
+			for ( var depth = 0; depth < 32 && !string.IsNullOrEmpty( name ); depth++ )
+			{
+				var matchedMaterial = false;
+				foreach ( var entry in MaterialResponse )
+				{
+					if ( entry.GlobalMaterialName != name ) continue;
+					matchedMaterial = true;
+					if ( entry.Matches( unit, biped, vehicle, speed, angle, roll, tethered ) )
+						return new( entry.Response ?? "impact (detonate)", entry.ParallelFriction, entry.PerpendicularFriction,
+							entry.InitialFriction, entry.AngularNoise, entry.VelocityNoise, 0 );
+				}
+				if ( matchedMaterial ) break;
+				name = parent( name );
+			}
+			foreach ( var entry in MaterialResponse )
+			{
+				if ( entry.GlobalMaterialName == "default_material" && entry.Matches( unit, biped, vehicle, speed, angle, roll, tethered ) )
+					return new( entry.Response ?? "impact (detonate)", entry.ParallelFriction, entry.PerpendicularFriction,
+						entry.InitialFriction, entry.AngularNoise, entry.VelocityNoise, 0 );
+			}
+		}
+		return new( "impact (detonate)", 0, 0, 0, 0, 0, 0 );
 	}
 
 	public Response Material( string name, Func<string, string> parent )

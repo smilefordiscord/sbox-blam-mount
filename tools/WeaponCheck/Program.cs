@@ -81,10 +81,10 @@ static List<string> Check( Halo3CombatData data, string path )
 		if ( ok || failures.Any( f => f.StartsWith( action + " (" ) ) ) return;
 		failures.Add( $"{action} (shots {events.Primary}+{events.Secondary}, hits {events.Hits}, loaded {s.Slot0.Loaded}, age {s.Slot0.Age:0.###}, heat {s.Slot0.Heat:0.###}{(s.Slot0.Overheated ? " overheated" : "")})" );
 	}
-	void Run( int count, ushort buttons = 0 )
+	void Run( int count, ushort buttons = 0, int trackTarget = 0 )
 	{
 		for ( var i = 0; i < count; i++ )
-			sim.Tick( ref s, buttons, new CombatEnvironment { CommandTick = ++tick, MeleeEta = -1 }, events );
+			sim.Tick( ref s, buttons, new CombatEnvironment { CommandTick = ++tick, MeleeEta = -1, TrackTarget = trackTarget }, events );
 	}
 	void Reset()
 	{
@@ -171,22 +171,80 @@ static List<string> Check( Halo3CombatData data, string path )
 			Run( 2 );
 			Require( events.Primary == 1 && events.MaximumError == 0 && s.Slot0.Barrel0.Error > 0, "bloom" );
 		}
-		// Reach's plasma repeater: heat from a weapon function overheats it under held fire, and the vent cools it.
-		if ( tag.Barrel( 0 ).HeatGeneratedPerRoundFunction is { Length: > 0 } )
+		// Reach's grenade launcher: quick tap unlatches without EMP, held trigger tethers and releases EMP super detonation.
+		if ( tag.Trigger( 0 ).Behavior == "latch-tether" )
+		{
+			var proj = data.Projectile( tag.Barrel( 0 ).Projectile );
+			var armTicks = proj is not null ? WorldUnits.SecondsToTicks( proj.MaximumLatchTimeToArm ) : 0;
+			var emp = proj is not null ? data.Damage( proj.SuperDetonationDamage ) : null;
+			Require( proj is { SupportsTethering: true } && armTicks > 0 && proj.SuperDetonation is not null && emp?.SideEffect == "emp", "tether emp tag" );
+			if ( proj is not null )
+			{
+				var tetheredHit = proj.MatchResponse( "default_material", data.ParentMaterial, true, true, false, 10, 85, 0, tethered: true );
+				var untetheredHit = proj.MatchResponse( "default_material", data.ParentMaterial, true, true, false, 10, 85, 0, tethered: false );
+				Require( tetheredHit.Action == "bounce" && untetheredHit.Action == "impact (detonate)", "tether response" );
+			}
+			Reset();
+			Run( 1, HaloButtons.Fire );
+			Run( 2 );
+			Require( events.Primary == 1 && events.TetherReleases == 1 && events.LastTetherTicks <= armTicks, "tether tap" );
+			Reset();
+			Run( armTicks + 5, HaloButtons.Fire );
+			Require( events.Primary == 1 && s.Slot0.Trigger0.Tethered && events.TetherReleases == 0, "tether hold" );
+			Run( 2 );
+			Require( events.TetherReleases == 1 && events.LastTetherTicks > armTicks && !s.Slot0.Trigger0.Tethered, "tether emp release" );
+		}
+		// Reach's plasma repeater: function-driven heat slows ROF without overheating; reload manually vents and fire interrupts it.
+		if ( tag.HeatVentingTime > 0 && tag.NeverOverheats )
 		{
 			Reset();
-			Run( 300, HaloButtons.Fire );
-			Require( events.Overheats > 0, "function heat" );
-			Run( (int)MathF.Ceiling( MathF.Max( tag.HeatVentingTime, 1 ) * 30 ) + 30 );
-			Require( !s.Slot0.Overheated, "vent" );
+			Run( 120, HaloButtons.Fire );
+			Require( events.Primary > 0 && s.Slot0.Heat >= 0.99f && !s.Slot0.Overheated && events.Overheats == 0, "function heat" );
+			Run( 1 );
+			Run( 1, HaloButtons.Reload );
+			Require( s.Slot0.Venting != VentingState.None && events.VentStarts == 1, "manual vent start" );
+			Run( (int)MathF.Ceiling( tag.HeatVentingTime * 30 ) + 30 );
+			Require( s.Slot0.Heat <= 0.001f && s.Slot0.Venting == VentingState.None && events.VentEnds == 1, "manual vent cool" );
+			Reset();
+			Run( 40, HaloButtons.Fire );
+			var beforeInterrupt = events.Primary;
+			Run( 1 );
+			Run( 1, HaloButtons.Reload );
+			Require( s.Slot0.Venting == VentingState.Released, "vent interrupt start" );
+			Run( 1, HaloButtons.Fire );
+			Require( s.Slot0.Venting is VentingState.ExitingWait or VentingState.Exiting or VentingState.None, "vent interrupt" );
+			var exitTicks = (data.FirstPerson( path, "vent_enter", false )?.Frames ?? 0) + (data.FirstPerson( path, "vent_exit", false )?.Frames ?? 0);
+			Run( Math.Max( exitTicks + 5, 30 ) );
+			Require( s.Slot0.Venting == VentingState.None && events.VentEnds == 1, "vent interrupt exit" );
+			Run( 10, HaloButtons.Fire );
+			Require( events.Primary > beforeInterrupt, "vent interrupt fire" );
 		}
-		// Reach's plasma launcher: a full charge releases one shot per fire fraction.
+		// Reach's plasma launcher: acquires target lock before release, fires one guided shot per fire fraction, then decays lock.
 		if ( tag.Trigger( 0 ).FireFractions is { Count: > 0 } fractions )
 		{
 			Reset();
-			Run( (int)MathF.Ceiling( tag.Trigger( 0 ).ChargingTime * 30 ) + 2, HaloButtons.Fire );
+			var chargeTicks = (int)MathF.Ceiling( tag.Trigger( 0 ).ChargingTime * 30 ) + 2;
+			Run( chargeTicks, HaloButtons.Fire );
 			Run( 90 );
 			Require( events.Primary == fractions.Count, "charged release" );
+			if ( tag.TargetTracking is [var tracking, ..] && tracking.AcquireTime > 0 )
+			{
+				var proj = data.Projectile( tag.Barrel( 0 ).Projectile );
+				Require( proj is not null && (proj.GuidedAngularVelocityLower > 0 || proj.GuidedAngularVelocityUpper > 0), "lock-on guided proj" );
+				var acquireTicks = WorldUnits.SecondsToTicks( tracking.AcquireTime );
+				var holdTicks = WorldUnits.SecondsToTicks( tracking.GraceTime ) + WorldUnits.SecondsToTicks( tracking.DecayTime );
+				Reset();
+				events.Sim = sim;
+				Run( Math.Max( 1, acquireTicks / 2 ), trackTarget: 42 );
+				Require( s.Slot0.Tracking.Phase == TrackingPhase.Acquiring && !s.Slot0.Tracking.Locked, "lock-on acquiring" );
+				Run( acquireTicks, trackTarget: 42 );
+				Require( s.Slot0.Tracking.Locked && s.Slot0.Tracking.Target == 42, "lock-on acquired" );
+				Run( chargeTicks, HaloButtons.Fire, trackTarget: 42 );
+				Run( 90, trackTarget: 42 );
+				Require( events.Primary == fractions.Count && events.LockedShots == fractions.Count, "lock-on release" );
+				Run( holdTicks + 5 );
+				Require( !s.Slot0.Tracking.Locked && s.Slot0.Tracking.Phase == TrackingPhase.None, "lock-on decay" );
+			}
 		}
 	}
 
@@ -227,13 +285,15 @@ static List<string> Check( Halo3CombatData data, string path )
 
 sealed class Events : ICombatEvents
 {
-	public int Primary, Secondary, Left, Hits, Overheats;
+	public CombatSim Sim;
+	public int Primary, Secondary, Left, Hits, Overheats, TetherReleases, LastTetherTicks, VentStarts, VentEnds, LockedShots;
 	public float MaximumError;
 	public List<int> Grenades = new();
 
 	public void Fired( Hand hand, int slot, int barrel, int shotCount, float error, float dual, float recoil )
 	{
 		MaximumError = MathF.Max( MaximumError, error );
+		if ( Sim is not null && Sim.Current.SlotOf( slot ).Tracking.Locked ) LockedShots++;
 		if ( hand == Hand.Left ) Left++;
 		else if ( barrel == 0 ) Primary++;
 		else Secondary++;
@@ -255,4 +315,7 @@ sealed class Events : ICombatEvents
 	public void ThrowEnded() { }
 	public void Swap() { }
 	public void DualPickup() { }
+	public void TetherReleased( Hand hand, int slot, int heldTicks ) { TetherReleases++; LastTetherTicks = heldTicks; }
+	public void VentStarted( Hand hand, int slot ) => VentStarts++;
+	public void VentEnding( Hand hand, int slot ) => VentEnds++;
 }

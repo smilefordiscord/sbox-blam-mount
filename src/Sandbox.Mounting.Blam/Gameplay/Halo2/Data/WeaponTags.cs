@@ -20,16 +20,19 @@ public sealed class WeaponTag {
 	// The marker a hand holds the weapon by; empty for its origin.
 	public string HandleNode { get; set; }
 	public string[] WeaponFlags { get; set; } = Array.Empty<string>();
+	public string[] SecondaryWeaponFlags { get; set; } = Array.Empty<string>();
 	public float HeatRecoveryThreshold { get; set; }
 	public float OverheatedThreshold { get; set; }
 	public float ExternalAgingAmount { get; set; }
 	// Fraction per second.
 	public float HeatLossPerSecond { get; set; }
 	public float OverheatedHeatLossPerSecond { get; set; }
-	// Reach: the weapon functions whose values set the heat loss per second instead, and how long a forced vent lasts.
+	// Reach: weapon functions setting heat loss while idle, venting or overheated, plus the venting duration and exit threshold.
 	public string HeatLossFunction { get; set; }
+	public string HeatLossVentingFunction { get; set; }
 	public string OverheatedHeatLossFunction { get; set; }
 	public float HeatVentingTime { get; set; }
+	public float HeatVentingExitHeat { get; set; }
 	// Heat loss is scaled by 1 - age x this.
 	public float AgeHeatRecoveryPenalty { get; set; }
 	// How much slower a used battery fires.
@@ -61,6 +64,8 @@ public sealed class WeaponTag {
 	public float MagnetismAngle { get; set; }
 	public float MagnetismRange { get; set; }
 	public float DeviationAngle { get; set; }
+	// Reach: target lock-on timing, types and sounds.
+	public List<TargetTrackingTag> TargetTracking { get; set; } = new();
 	public string PickupSound { get; set; }
 	// How much firing knocks down active camouflage.
 	public float ActiveCamoDing { get; set; }
@@ -102,19 +107,31 @@ public sealed class WeaponTag {
 	public string OverheatedDamageEffect { get; set; }
 
 	public bool HasFlag( string flag ) => WeaponFlags?.Contains( flag ) ?? false;
+	public bool HasSecondaryFlag( string flag ) => SecondaryWeaponFlags?.Contains( flag ) ?? false;
+	public bool NeverOverheats => HasSecondaryFlag( "never overheats" );
 
-	// The value of the Gen3 weapon function exported under this name, from the weapon's heat or battery age; null without one.
-	public float? FunctionValue( string name, float heat, float age ) {
-		if ( string.IsNullOrEmpty( name ) || Functions?.FirstOrDefault( f => f.ExportName == name ) is not { } function ) return null;
-		return function.Gen3Value( function.ImportName switch { "heat" => heat, "age" => age, _ => 0 } );
+	// The value of the Gen3 weapon function exported under this name, from heat, battery age or venting progress; null without one.
+	public float? FunctionValue( string name, float heat, float age, bool venting = false, int ventingTicks = 0 ) {
+		if ( string.IsNullOrEmpty( name ) ) return null;
+		float BuiltIn( string input ) => input switch {
+			"heat" => heat,
+			"age" => age,
+			"is_venting" => venting ? 1f : 0f,
+			"venting_time" when HeatVentingTime > 0 => Math.Clamp( ventingTicks * HaloUnits.TickInterval / HeatVentingTime, 0f, 1f ),
+			_ => 0f,
+		};
+		if ( Functions?.FirstOrDefault( f => f.ExportName == name ) is { } function )
+			return function.Gen3Value( BuiltIn( function.ImportName ) );
+		return name is "is_venting" or "venting_time" ? BuiltIn( name ) : null;
 	}
 
-	// Heat lost per second: Reach's heat loss functions where named, else the fixed rates; a forced vent empties the heat over its venting time.
-	public float HeatLoss( bool overheated, float heat, float age ) {
-		if ( overheated && FunctionValue( OverheatedHeatLossFunction, heat, age ) is { } overheatedLoss ) return overheatedLoss;
+	// Heat lost per second: overheated rate/function, then manual venting function, then normal heat loss function or fixed rate.
+	public float HeatLoss( bool overheated, float heat, float age, bool venting = false, int ventingTicks = 0 ) {
+		if ( overheated && FunctionValue( OverheatedHeatLossFunction, heat, age, venting, ventingTicks ) is { } overheatedLoss ) return overheatedLoss;
 		if ( overheated && OverheatedHeatLossPerSecond > 0 ) return OverheatedHeatLossPerSecond;
+		if ( venting && FunctionValue( HeatLossVentingFunction, heat, age, venting, ventingTicks ) is { } ventingLoss ) return ventingLoss;
 		if ( overheated && HeatVentingTime > 0 && string.IsNullOrEmpty( OverheatedHeatLossFunction ) && !string.IsNullOrEmpty( HeatLossFunction ) ) return 1 / HeatVentingTime;
-		return FunctionValue( HeatLossFunction, heat, age ) ?? HeatLossPerSecond;
+		return FunctionValue( HeatLossFunction, heat, age, venting, ventingTicks ) ?? HeatLossPerSecond;
 	}
 
 	// Reach's melee block fills the fields Halo 3 keeps inline.
@@ -166,6 +183,22 @@ public sealed class MeleeDamageParametersTag {
 
 public sealed class FirstPersonTag {
 	public string FirstPersonAnimations { get; set; }
+}
+
+// Reach: weapon target tracking lock-on parameters.
+public sealed class TargetTrackingTag {
+	public List<TargetTrackingTypeTag> TrackingTypes { get; set; } = new();
+	public float AcquireTime { get; set; }
+	public float GraceTime { get; set; }
+	public float DecayTime { get; set; }
+	public string TrackingSound { get; set; }
+	public string LockedSound { get; set; }
+
+	public bool Tracks( string type ) => TrackingTypes.Count == 0 || TrackingTypes.Any( t => t.TrackingType == type );
+}
+
+public sealed class TargetTrackingTypeTag {
+	public string TrackingType { get; set; }
 }
 
 public sealed class MagazineTag {
