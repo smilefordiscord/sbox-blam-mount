@@ -27,7 +27,7 @@ public static class WorldVisibility
 			var mixed = false;
 			foreach ( var (tree, leaves, first) in bsps )
 			{
-				var nodes = tree.Nodes;
+				var nodes = tree.Tree;
 				if ( nodes.Count == 0 )
 					continue;
 

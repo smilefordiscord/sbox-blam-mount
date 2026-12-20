@@ -44,11 +44,15 @@ public sealed class CollisionBsp
 	static readonly Elements Large = new( 12, 16, 24, 20 );
 	const int SupernodeSize = 0x80;
 
+	readonly (int Plane, int Back, int Front)[] _stored;
 	readonly (CollisionPlane Plane, int Back, int Front)[] _nodes;
 
-	// The 3D tree, rooted at node 0: a child is a node, -1 for solid, or another negative for a leaf (see Leaf).
+	// The 3D nodes as stored: plane (signed i16 in the small variant), back and front child (-1 solid, other negatives leaves with bit 23 set in the small variant, bit 31 in the large).
+	public IReadOnlyList<(int Plane, int Back, int Front)> Nodes => _stored;
+
+	// The tree decoded, rooted at node 0: a child is a node, -1 for solid, or another negative for a leaf (see Leaf).
 	// Reach's supernodes come first, 15 axis-aligned nodes each, then the BSP's own 3D nodes.
-	public IReadOnlyList<(CollisionPlane Plane, int Back, int Front)> Nodes => _nodes;
+	internal IReadOnlyList<(CollisionPlane Plane, int Back, int Front)> Tree => _nodes;
 
 	// How many leaves the tree's leaf block holds.
 	public int LeafCount { get; }
@@ -87,25 +91,22 @@ public sealed class CollisionBsp
 		var supernodeCount = supernodes.Length / SupernodeSize;
 		var first = supernodeCount * 15;
 		var nodeData = Block( 0, e.Node ).Span;
-		_nodes = new (CollisionPlane, int, int)[first + nodeData.Length / e.Node];
-		for ( var i = first; i < _nodes.Length; i++ )
+		_stored = new (int, int, int)[nodeData.Length / e.Node];
+		_nodes = new (CollisionPlane, int, int)[first + _stored.Length];
+		for ( var i = 0; i < _stored.Length; i++ )
 		{
-			var n = nodeData[((i - first) * e.Node)..];
-			int back, front;
-			uint plane;
-			if ( large )
+			var n = nodeData[(i * e.Node)..];
+			_stored[i] = large
+				? (BinaryPrimitives.ReadInt32LittleEndian( n ), BinaryPrimitives.ReadInt32LittleEndian( n[4..] ), BinaryPrimitives.ReadInt32LittleEndian( n[8..] ))
+				: (BinaryPrimitives.ReadInt16LittleEndian( n ), Child24( n[2..] ), Child24( n[5..] ));
+			var (stored, back, front) = _stored[i];
+			var plane = large ? (uint)stored : (uint)(ushort)stored;
+			if ( !large )
 			{
-				plane = BinaryPrimitives.ReadUInt32LittleEndian( n );
-				back = BinaryPrimitives.ReadInt32LittleEndian( n[4..] );
-				front = BinaryPrimitives.ReadInt32LittleEndian( n[8..] );
+				back = SmallChild( back );
+				front = SmallChild( front );
 			}
-			else
-			{
-				plane = (uint)U16( n, 0 );
-				back = SmallChild( Child24( n[2..] ) );
-				front = SmallChild( Child24( n[5..] ) );
-			}
-			_nodes[i] = (PlaneOf( plane & ~flip, (plane & flip) != 0 ), back >= 0 ? back + first : back, front >= 0 ? front + first : front);
+			_nodes[first + i] = (PlaneOf( plane & ~flip, (plane & flip) != 0 ), back >= 0 ? back + first : back, front >= 0 ? front + first : front);
 		}
 
 		for ( var s = 0; s < supernodeCount; s++ )
@@ -216,9 +217,9 @@ public sealed class CollisionBsp
 		return view.Cache.File.Read( view.Cache.PointerOffset( pointer ), count * size );
 	}, format, false );
 
-	public int NodeCount => _nodes.Length;
+	public int NodeCount => _stored.Length;
 
-	// The leaf index of a child below -1.
+	// The leaf index of a decoded tree child below -1.
 	public static int Leaf( int child ) => child & 0x7FFFFFFF;
 
 	// The leaf a point is in, -1 in solid, -2 if the tree is empty or broken; on or in front of a plane goes front.
