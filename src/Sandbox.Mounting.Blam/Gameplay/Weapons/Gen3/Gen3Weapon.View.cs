@@ -245,12 +245,13 @@ public sealed partial class Gen3Weapon
 	{
 		if ( Data?.Weapon( weapon ) is not { } tag ) return null;
 		var elite = !dual && WantEliteHands( weapon );
-		var part = new HandView( Views, weapon, dual, left, elite );
+		var views = Views;
+		var part = new HandView( views, weapon, dual, left, elite );
 		Model arms = null, gun = null;
-		if ( part.Clip( "idle" ) is not null )
+		if ( views is not null && part.Clip( "idle" ) is not null )
 		{
-			var armsPath = Views.ModelPath( weapon, true, elite );
-			var gunPath = Views.ModelPath( weapon, false, elite );
+			var armsPath = views.ModelPath( weapon, true, elite );
+			var gunPath = views.ModelPath( weapon, false, elite );
 			using var prewarm = ModelPrewarm.Start( [armsPath, gunPath] );
 			arms = Model.Load( armsPath );
 			gun = Model.Load( gunPath );

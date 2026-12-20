@@ -33,8 +33,8 @@ static class WaterVolumeTriggers
 			return;
 
 		GameObject root = null;
-		var surface = host.Surfaces.Get( "liquid_thin_water" )
-			?? host.Surfaces.Get( "liquid" )
+		var surface = host?.Surfaces.Get( "liquid_thin_water" )
+			?? host?.Surfaces.Get( "liquid" )
 			?? Surface.FindByName( "water" );
 
 		for ( var i = 0; i < water.Volumes.Count; i++ )

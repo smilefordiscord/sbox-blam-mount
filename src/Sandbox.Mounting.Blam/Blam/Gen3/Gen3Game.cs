@@ -338,6 +338,13 @@ public sealed record Gen3Game
 				ReachHud = true,
 			},
 
+			// drdf: classes shrank to 0x84 bytes and reference a camera_shake (csdt) tag at +0x58.
+			DamageResponse = Halo3.Offsets.DamageResponse with
+			{
+				ClassSize = 0x84,
+				CameraShakeReference = 0x58,
+			},
+
 			// Reach scnr (0x858): top-level sddt block, RuntimeBspMask zone sets, dense 0x48 PVS, 0x58 placement header with 0x58 Megalo MP struct, 0x7C sector trigger volumes, 0x18 scripts.
 			Scenario = Halo3.Offsets.Scenario with
 			{

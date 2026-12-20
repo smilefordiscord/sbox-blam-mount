@@ -205,6 +205,8 @@ public sealed class BitmapTag
 	// How many images the tag lists, without reading them; 0 for an empty or missing block.
 	public static int ImageCount( TagView data )
 	{
+		if ( data.IsNull )
+			return 0;
 		var offset = data.Cache.Game.Offsets.Bitmap.Images;
 		return data.I32( offset ) > 0 && data.U32( offset + 4 ) != 0 ? data.I32( offset ) : 0;
 	}

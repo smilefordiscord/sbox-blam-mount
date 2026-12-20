@@ -128,7 +128,7 @@ static class ScenarioObjectsBuilder
 			var references = (bspMask is { } mask ? bsps.BspsInMask( mask ) : bsps.SceneBsps).Where( r => r.Bsp is not null && r.Lightmap is not null ).ToList();
 			foreach ( var reference in references )
 			{
-				if ( Gen3Lightmap.ForBsp( cache, reference.Lightmap ) is { } lightmap )
+				if ( Gen3Lightmap.ForBsp( mount, reference.Lightmap ) is { } lightmap )
 				{
 					AddPath( lightmap.LightprobeArrayPath );
 					AddPath( lightmap.IntensityArrayPath );

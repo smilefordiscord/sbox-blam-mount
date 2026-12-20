@@ -42,6 +42,7 @@ public sealed record Gen3Offsets
 
 	// Readers whose fields Reach moved (docs/reach/objects.md).
 	public HudInterfaceOffsets HudInterface { get; init; } = new();
+	public DamageResponseOffsets DamageResponse { get; init; } = new();
 
 	// A Halo 3 offset moved by a list of (from which Halo 3 offset, how many bytes later) shifts in order.
 	public static int Shift( IReadOnlyList<(int From, int Shift)> shifts, int offset )

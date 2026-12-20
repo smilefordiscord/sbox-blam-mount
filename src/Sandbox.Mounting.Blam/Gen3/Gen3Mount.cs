@@ -58,7 +58,7 @@ public abstract class Gen3Mount : MccMount
 	}
 
 	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
-	ResourceStore _store = new();
+	volatile ResourceStore _store = new();
 
 	private protected Gen3Mount()
 	{
@@ -125,7 +125,7 @@ public abstract class Gen3Mount : MccMount
 		_vehicles = new();
 		_bodyModel = null;
 		_eliteBodyModel = null;
-		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Where( Profile.MapFile ).Order() )
+		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Where( Profile.MapFile ).Order( StringComparer.OrdinalIgnoreCase ) )
 		{
 			try
 			{

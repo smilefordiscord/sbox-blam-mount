@@ -123,6 +123,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		{
 			Created.Clear();
 			Animated.Clear();
+			_animatedAt = -1;
 			WeaponDisplay.Clear( mount.Ident );
 			Gen3ShaderFunctions.Clear( mount.Ident );
 		}
