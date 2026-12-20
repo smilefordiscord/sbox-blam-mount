@@ -106,7 +106,7 @@ static class DrivenParameters
 	// Images are power of two tall, so the mips stop at one pixel per image and never mix two.
 	public static Texture FrameAtlas( TagEntry bitmap )
 	{
-		if ( bitmap is null || bitmap.Class != BitmapTag.Class )
+		if ( bitmap is null || bitmap.Class != BitmapTag.Class || MccMount.Find<Halo2Mount>( "halo2" ) is not { } mount )
 			return null;
 
 		var images = new BitmapTag( bitmap ).Bitmaps;
@@ -117,7 +117,7 @@ static class DrivenParameters
 		var atlas = new byte[width * height * 4 * images.Count];
 		for ( var i = 0; i < images.Count; i++ )
 		{
-			var rgba = BitmapTextureLoader.TopLevelRgba( images[i] );
+			var rgba = BitmapTextureLoader.TopLevelRgba( mount, images[i] );
 			rgba.AsSpan( 0, width * height * 4 ).CopyTo( atlas.AsSpan( i * width * height * 4 ) );
 		}
 

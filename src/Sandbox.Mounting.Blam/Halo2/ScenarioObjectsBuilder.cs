@@ -135,7 +135,7 @@ static class ScenarioObjectsBuilder
 			var (placement, spawn) = placements[i];
 			try
 			{
-				var go = Place( placement, spawn is null ? root : items, tints?[i], objectModels, created.GetValueOrDefault( placement ) );
+				var go = Place( host, placement, spawn is null ? root : items, tints?[i], objectModels, created.GetValueOrDefault( placement ) );
 				if ( go is null )
 					continue;
 
@@ -361,7 +361,7 @@ static class ScenarioObjectsBuilder
 		}
 	}
 
-	static GameObject Place( ObjectPlacement placement, GameObject parent, Color? tint, ObjectModels objectModels, ObjectCreationOrder.Created created )
+	static GameObject Place( Halo2Mount host, ObjectPlacement placement, GameObject parent, Color? tint, ObjectModels objectModels, ObjectCreationOrder.Created created )
 	{
 		var objectTag = ObjectTag.IsObject( placement.Object ) ? new ObjectTag( placement.Object ) : null;
 		var physics = placement.Kind == "crate" && objectTag?.Model is { Address: not 0 } crateModel
@@ -373,7 +373,7 @@ static class ScenarioObjectsBuilder
 			hlmt => objectModels.ModelFor( hlmt, placement, created?.Handle, physics ), physics is not null, castsShadow );
 
 		// The effects it carries (Halo2/ObjectEffects.cs); effect scenery is only that.
-		go = ObjectEffects.Attach( placement.Object, placement.Frame, parent, go );
+		go = ObjectEffects.Attach( host, placement.Object, placement.Frame, parent, go );
 		if ( go is null )
 			return null;
 

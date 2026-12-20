@@ -76,6 +76,30 @@ public sealed class PageCacheTests : IDisposable
 	}
 
 	[Fact]
+	public void PagesAreKeyedWithoutCaseAndRefusedAfterDispose()
+	{
+		var page = Pattern( 20_000, 11 );
+		var path = Path.Combine( _directory, "L200.bin" );
+		using ( var file = File.Create( path ) )
+		using ( var deflate = new DeflateStream( file, CompressionLevel.Fastest ) )
+			deflate.Write( page );
+
+		using var upper = new MappedFile( path );
+		using var lower = new MappedFile( Path.Combine( _directory, "l200.bin" ) );
+		var store = new ResourceStore();
+		var a = store.Page( upper, 0, (int)upper.Length, page.Length );
+		var b = store.Page( lower, 0, (int)lower.Length, page.Length );
+		Assert.True( MemoryMarshal.TryGetMemoryManager( a, out ScratchMemory.Block first ) );
+		Assert.True( MemoryMarshal.TryGetMemoryManager( b, out ScratchMemory.Block second ) );
+		Assert.Same( first, second );
+
+		store.Dispose();
+		Assert.Throws<ObjectDisposedException>( () => store.Page( upper, 0, (int)upper.Length, page.Length ) );
+		store.ClearPages();
+		Assert.Throws<ObjectDisposedException>( () => store.Page( upper, 0, (int)upper.Length, page.Length ) );
+	}
+
+	[Fact]
 	public void ScratchFilesGoWhenDisposed()
 	{
 		var scratch = new ScratchMemory( _directory );

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Reflection;
 using HaloShared;
+using Sandbox.Mounting.Blam;
 
 namespace HaloWeapons;
 
@@ -588,8 +589,8 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 	[Property] public HaloPowerupKind Kind { get; set; } = HaloPowerupKind.HealthPack;
 	int GrenadeType => Kind - HaloPowerupKind.FragGrenade;
 	bool IsGrenade => GrenadeType is >= 0 and < 4;
-	/// <summary>The mount whose visuals and sounds the powerup prefers: haloce, halo2 or a Gen3 game.</summary>
-	[Property] public string GameIdent { get; set; } = "haloce";
+	/// <summary>The mount whose visuals and sounds the powerup prefers: haloce, halo2 or a Gen3 game. Left empty, it's the game of the map the powerup sits in.</summary>
+	[Property] public string GameIdent { get; set; }
 	[Property] public string ModelPath { get; set; } = "";
 	[Property] public float PickupRadius { get; set; } = DefaultPickupRadius;
 	// 0 = consumed/destroyed on pickup (Sandbox spawn menu / HaloMapItems handles map respawn). > 0 = hides and respawns itself.
@@ -611,6 +612,7 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 	}
 
 	protected override void OnStart() {
+		if ( string.IsNullOrEmpty( GameIdent ) ) GameIdent = SceneGame();
 		_spinPhase = Game.Random.Float( 0f, MathF.PI * 2f );
 		BuildVisualAndCollision();
 		ApplyVisualState( Available );
@@ -668,6 +670,16 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 		else {
 			box.IsTrigger = true;
 		}
+	}
+
+	// The game of the map the powerup came with, else of the scene's map (its own or a MapInstance's), else Halo CE.
+	string SceneGame() {
+		if ( HaloSceneMarkers.GameAt( GameObject ) is { } game ) return game;
+		if ( HaloSceneMarkers.FindIn( Scene ) is { } marker ) return marker.Game;
+		foreach ( var instance in Scene.GetAllComponents<MapInstance>() ) {
+			if ( instance.IsValid() && instance.IsLoaded && HaloSceneMarkers.FindIn( instance.GameObject ) is { } inside ) return inside.Game;
+		}
+		return "haloce";
 	}
 
 	string ResolveModelPath() {

@@ -550,7 +550,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	}
 
 	// Watching for scenes with the marker; every Gen3 mount shares it.
-	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", null, scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );
+	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", null, scene => HaloSceneMarkers.HasGen3Map( scene ), "Couldn't add the Halo 3 scene upkeep" );
 
 	public static void Watch() => SceneWatcher.Watch( Feature );
 }

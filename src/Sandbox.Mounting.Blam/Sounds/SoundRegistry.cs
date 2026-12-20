@@ -390,6 +390,8 @@ sealed class SoundRegistry( string ident )
 			_looped.Clear();
 			_loopingSounds.Clear();
 			_trackFiles.Clear();
+			_playables.Clear();
+			_rangeLoops.Clear();
 		}
 	}
 }
