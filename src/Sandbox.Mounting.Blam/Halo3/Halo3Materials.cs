@@ -21,7 +21,7 @@ enum Halo3Lighting
 	// A colour per vertex (Halo3Vertex.Sh0.rgb) as the whole light, diffuse only: MCC's static_per_vertex_color, which lights sky models from their baked vertex colours.
 	VertexColor,
 
-	// A neutral ambient plus the s&box sun, for baked light the mount doesn't read yet (Reach's vMF lightmaps).
+	// A neutral ambient plus the s&box sun, for baked light the mount can't read (a Reach lightmap whose textures are missing).
 	Flat,
 
 	// Reach's dual-vMF light per vertex (Halo3Vertex.Sh0..Sh3 as ReachVmf lays it out).
@@ -29,6 +29,9 @@ enum Halo3Lighting
 
 	// One Reach vMF probe for the whole mesh (Halo3Lightmap.SetProbe with a ReachVmf probe); s&box's lighting until then.
 	VmfProbe,
+
+	// Reach's vMF lightmap (the Lbsp's intensity array and direction map) at the vertex's lightmap texcoord; Sh0.w = 1 where the surface has no analytic light (ReachVmf.NoAnalyticLight).
+	VmfPerPixel,
 }
 
 // Materials for Halo 3 render method tags (rmsh, rmtr, rmfl, rmhg, rmw, rmd, rmcs, rmct): halo3_shader.shader and its variants.
@@ -151,7 +154,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		// A cube map only a dynamic environment map reads; any other surface is the same material whichever cluster it's in.
 		if ( cubemap is not null && !UsesDynamicCubemap( shader ) )
 			cubemap = null;
-		var key = (shader, lighting, lighting == Halo3Lighting.PerPixel ? lightmap : null, skyScale, cubemap, surface, albedoDecal);
+		var key = (shader, lighting, lighting is Halo3Lighting.PerPixel or Halo3Lighting.VmfPerPixel ? lightmap : null, skyScale, cubemap, surface, albedoDecal);
 		lock ( Created )
 		{
 			if ( CreatedFor( shader.Cache ).TryGetValue( key, out var existing ) )
@@ -240,14 +243,14 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			mount.Logger.Info( $"{tag.Definition.Tag.Path} render methods aren't world materials here, first {tag.Tag.Path}" );
 	}
 
-	// The lighting path a game's surfaces take: Reach's vMF form of the same path, flat where the mount doesn't read its baked light yet (lightmaps).
+	// The lighting path a game's surfaces take: Reach's vMF form of the same path.
 	static Halo3Lighting StaticLighting( CacheFile cache, Halo3Lighting lighting ) => cache.Game.StaticLighting switch
 	{
 		Gen3StaticLighting.DualVmf => lighting switch
 		{
 			Halo3Lighting.PerVertex => Halo3Lighting.VmfPerVertex,
 			Halo3Lighting.Probe => Halo3Lighting.VmfProbe,
-			Halo3Lighting.PerPixel => Halo3Lighting.Flat,
+			Halo3Lighting.PerPixel => Halo3Lighting.VmfPerPixel,
 			_ => lighting,
 		},
 		_ => lighting,
@@ -310,13 +313,15 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 	// A texture a material reaches by bindless index (-1 for none), held by the material's parameter block (Halo3MaterialParams).
 	static void SetBindless( Material material, string name, Texture texture ) => material.SetParam( name, texture );
 
-	// Lighting path and, per pixel, the BSP's lightmap arrays as bindless indices with their scales.
+	// Lighting path and, per pixel, the BSP's lightmap arrays as bindless indices with their scales (Reach's: the intensity array, the direction map and the compress constant).
 	static void SetLighting( Material material, Halo3Lighting lighting, Halo3Lightmap lightmap )
 	{
-		var lightprobe = lighting == Halo3Lighting.PerPixel ? lightmap?.LightprobeArray : null;
+		var lightprobe = lighting is Halo3Lighting.PerPixel or Halo3Lighting.VmfPerPixel ? lightmap?.LightprobeArray : null;
+		var intensity = lightprobe is not null ? lightmap.IntensityArray : null;
 		var mode = lighting switch
 		{
 			Halo3Lighting.PerPixel when lightprobe is not null => 1,
+			Halo3Lighting.VmfPerPixel => lightprobe is not null && intensity is not null ? 8 : 5,
 			Halo3Lighting.PerVertex => 2,
 			Halo3Lighting.Probe => 3,
 			Halo3Lighting.VertexColor => 4,
@@ -326,10 +331,9 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			_ => 0,
 		};
 		material.SetParam( "g_flLightingMode", (float)mode );
-		if ( mode != 1 )
+		if ( mode is not (1 or 8) )
 			return;
 
-		var intensity = lightmap.IntensityArray;
 		var s = lightmap.Scales;
 		SetBindless( material, "g_flLightprobeArray", lightprobe );
 		SetBindless( material, "g_flIntensityArray", intensity );

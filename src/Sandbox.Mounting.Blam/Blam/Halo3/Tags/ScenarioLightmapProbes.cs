@@ -64,7 +64,19 @@ public sealed record MachineProbes( ulong ObjectId, Vector3 Minimum, Vector3 Max
 
 public sealed record AirProbe( Vector3 Position, string Name, ushort BspMask, LightProbe Probe );
 
+// Where a game keeps the scenario lightmap's (sLdT) probe blocks; Halo 3's by default. Air probes: position, name, BSP mask, probe at +0x14. Scenery: object id, probe at +0x08. Machines (0x2C): object id, bounds, points (position, probe at +0x0C) at +0x20.
+public sealed record ScenarioLightmapOffsets
+{
+	public int AirProbes { get; init; } = 0x1C;
+	public int AirProbeSize { get; init; } = 0x5C;
+	public int SceneryProbes { get; init; } = 0x28;
+	public int SceneryProbeSize { get; init; } = 0x50;
+	public int MachineProbes { get; init; } = 0x34;
+	public int MachinePointSize { get; init; } = 0x54;
+}
+
 // The probes of a scenario's lightmap (sLdT, scnr +0x6AC) that light objects: per placed scenery, per machine, and air probes (lighting.md §1.1, §4.3).
+// Reach's are one-lobe vMF probes (ReachVmf), most of them in each BSP's Lbsp in the same layouts (LightmapBspOffsets.VmfAirProbes...), their analytic light the sky's sun.
 public sealed class ScenarioLightmapProbes
 {
 	public static readonly TagClass Class = new( "sLdT" );
@@ -77,20 +89,49 @@ public sealed class ScenarioLightmapProbes
 	readonly Dictionary<ulong, LightProbe> _scenery = new();
 	readonly Dictionary<ulong, MachineProbes> _machines = new();
 
-	// The scenario's, or null if it has none.
-	public static ScenarioLightmapProbes For( ScenarioTag scenario ) =>
-		scenario.Lightmaps is { Address: not 0 } tag && tag.Class == Class ? new ScenarioLightmapProbes( tag ) : null;
+	// The scenario's, or null if it has none; sky is the sky's lighting, whose sun Reach's probes take as their analytic light.
+	public static ScenarioLightmapProbes For( ScenarioTag scenario, LightProbe sky = null ) =>
+		scenario.Lightmaps is { Address: not 0 } tag && tag.Class == Class ? new ScenarioLightmapProbes( tag, sky ) : null;
 
-	public ScenarioLightmapProbes( TagEntry tag )
+	public ScenarioLightmapProbes( TagEntry tag, LightProbe sky = null )
 	{
 		Tag = tag;
-		var data = tag.Data;
-		AirProbes = data.Block( 0x1C, 0x5C ).Select( e => new AirProbe( e.Vec3( 0 ), e.StringId( 0xC ), e.U16( 0x10 ), LightProbe.Read( e, 0x14 ) ) ).ToList();
-		Scenery = data.Block( 0x28, 0x50 ).Select( e => new SceneryProbe( ObjectId( e ), LightProbe.Read( e, 8 ) ) ).ToList();
-		Machines = data.Block( 0x34, 0x2C ).Select( e => new MachineProbes( ObjectId( e ),
-			new Vector3( e.F32( 0x08 ), e.F32( 0x10 ), e.F32( 0x18 ) ), new Vector3( e.F32( 0x0C ), e.F32( 0x14 ), e.F32( 0x1C ) ),
-			e.Block( 0x20, 0x54 ).Select( p => (p.Vec3( 0 ), LightProbe.Read( p, 0xC ))).ToList() ) ).ToList();
+		var cache = tag.Cache;
+		var at = cache.Game.Offsets.ScenarioLightmap;
+		var vmf = cache.Game.StaticLighting == Gen3StaticLighting.DualVmf;
+		LightProbe Probe( TagView e, int field ) => vmf ? ReachVmf.ReadProbe( e, field, sky ) : LightProbe.Read( e, field );
 
+		var air = new List<AirProbe>();
+		var scenery = new List<SceneryProbe>();
+		var machines = new List<MachineProbes>();
+		void ReadBlocks( TagView data, int airBlock, int sceneryBlock, int machineBlock )
+		{
+			if ( airBlock >= 0 )
+				air.AddRange( data.Block( airBlock, at.AirProbeSize ).Select( e => new AirProbe( e.Vec3( 0 ), e.StringId( 0xC ), e.U16( 0x10 ), Probe( e, 0x14 ) ) ) );
+			if ( sceneryBlock >= 0 )
+				scenery.AddRange( data.Block( sceneryBlock, at.SceneryProbeSize ).Select( e => new SceneryProbe( ObjectId( e ), Probe( e, 8 ) ) ) );
+			if ( machineBlock >= 0 )
+				machines.AddRange( data.Block( machineBlock, 0x2C ).Select( e => new MachineProbes( ObjectId( e ),
+					new Vector3( e.F32( 0x08 ), e.F32( 0x10 ), e.F32( 0x18 ) ), new Vector3( e.F32( 0x0C ), e.F32( 0x14 ), e.F32( 0x1C ) ),
+					e.Block( 0x20, at.MachinePointSize ).Select( p => (p.Vec3( 0 ), Probe( p, 0xC ))).ToList() ) ) );
+		}
+
+		var data = tag.Data;
+		ReadBlocks( data, at.AirProbes, at.SceneryProbes, at.MachineProbes );
+
+		var bspAt = cache.Game.Offsets.LightmapBsp;
+		if ( bspAt.VmfAirProbes >= 0 || bspAt.VmfSceneryProbes >= 0 || bspAt.VmfMachineProbes >= 0 )
+		{
+			foreach ( var e in data.Block( 0x4, cache.Game.Offsets.Scenario.LightmapDataReferenceSize ) )
+			{
+				if ( e.Reference( 0 ) is { Address: not 0 } lightmap )
+					ReadBlocks( lightmap.Data, bspAt.VmfAirProbes, bspAt.VmfSceneryProbes, bspAt.VmfMachineProbes );
+			}
+		}
+
+		AirProbes = air;
+		Scenery = scenery;
+		Machines = machines;
 		foreach ( var probe in Scenery )
 			_scenery.TryAdd( probe.ObjectId, probe.Probe );
 		foreach ( var machine in Machines )
