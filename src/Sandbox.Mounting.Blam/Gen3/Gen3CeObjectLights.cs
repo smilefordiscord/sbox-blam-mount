@@ -169,18 +169,26 @@ sealed class Gen3CeObjectLights
 
 	(CeLight Light, float Scale)? Sample( System.Numerics.Vector3 center, float radius )
 	{
-		var probe = _sampler?.SampleObject( center, radius )?.ToProbe() ?? _sky;
-		return probe is null ? null : ToCe( probe.Coefficients, probe.DominantDirection, _scale );
+		var sample = _sampler?.SampleObject( center, radius );
+		if ( sample is { Vmf: true } vmf )
+		{
+			// Reach's vMF probe: its main light the analytic light, else the lobe.
+			var light = vmf.ToProbe();
+			var main = light.DominantIntensity != System.Numerics.Vector3.Zero ? light.DominantDirection : light.Coefficients[0];
+			return ToCe( n => ReachVmf.IrradianceToward( light, n ), main, _scale );
+		}
+		var probe = sample?.ToProbe() ?? _sky;
+		return probe is null ? null : ToCe( n => LightmapSample.IrradianceToward( probe.Coefficients, n ), probe.DominantDirection, _scale );
 	}
 
-	// Halo CE's object light for an L2 probe: the main light along the dominant direction and the bounce light opposite, each the probe's light that way above its light from the sides (the ambient), all in Halo CE's gamma space, since halo1_model adds them there and lights albedo x light as a whole. Light past 1 (Halo 3's sun at the map's exposure) is handed over divided by its brightest channel, which comes back as the scale.
-	static (CeLight Light, float Scale) ToCe( System.Numerics.Vector3[] coefficients, System.Numerics.Vector3 dominant, float scale )
+	// Halo CE's object light for a probe (its irradiance over pi toward a direction): the main light along the dominant direction and the bounce light opposite, each the probe's light that way above its light from the sides (the ambient), all in Halo CE's gamma space, since halo1_model adds them there and lights albedo x light as a whole. Light past 1 (Halo 3's sun at the map's exposure) is handed over divided by its brightest channel, which comes back as the scale.
+	static (CeLight Light, float Scale) ToCe( Func<System.Numerics.Vector3, System.Numerics.Vector3> irradiance, System.Numerics.Vector3 dominant, float scale )
 	{
 		var d = dominant.LengthSquared() > 1e-6f ? System.Numerics.Vector3.Normalize( dominant ) : System.Numerics.Vector3.UnitZ;
 		var u = System.Numerics.Vector3.Normalize( System.Numerics.Vector3.Cross( d, MathF.Abs( d.Z ) < 0.9f ? System.Numerics.Vector3.UnitZ : System.Numerics.Vector3.UnitX ) );
 		var v = System.Numerics.Vector3.Cross( d, u );
 
-		System.Numerics.Vector3 Toward( System.Numerics.Vector3 n ) => System.Numerics.Vector3.Max( LightmapSample.IrradianceToward( coefficients, n ), System.Numerics.Vector3.Zero ) * scale;
+		System.Numerics.Vector3 Toward( System.Numerics.Vector3 n ) => System.Numerics.Vector3.Max( irradiance( n ), System.Numerics.Vector3.Zero ) * scale;
 
 		var sides = (Toward( u ) + Toward( -u ) + Toward( v ) + Toward( -v )) * 0.25f;
 		var main = Toward( d );

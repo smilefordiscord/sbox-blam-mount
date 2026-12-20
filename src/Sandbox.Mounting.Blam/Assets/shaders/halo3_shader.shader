@@ -1007,6 +1007,10 @@ struct Halo3Light
 	float3 VmfLobe;
 	float3 VmfAmbient;
 	float VmfVisibility;
+
+	// Reach's bounce light on an object lit from the lightmap under it (static_sh's k_ps_bounce_light): direction toward it and intensity, zero otherwise.
+	float3 VmfBounceDirection;
+	float3 VmfBounceIntensity;
 };
 
 // Splits an L1 SH (D3DX order, sh1 ~ -y, sh2 ~ z, sh3 ~ -x) and its dominant light intensity into the residual SH and the analytic light.
@@ -1119,7 +1123,13 @@ Halo3Light H3StaticLight( PixelInput i )
 	if ( mode == 6 )
 		return H3VmfLight( i.vSh0.xyz, i.vSh3.y, i.vSh1.xyz, i.vSh2.xyz, i.vSh3.x, g_vVmfSun.xyz, g_vVmfSun.w > 0.5 ? g_vVmfSunColor : 0 );
 	if ( mode == 7 && g_flHasProbe > 0.5 )
-		return H3VmfLight( g_vProbeSh0.xyz, g_vProbeSh3.y, g_vProbeSh1.xyz, g_vProbeSh2.xyz, g_vProbeSh3.x, g_vProbeSun.xyz, g_vProbeSun.w > 0.5 ? g_vProbeSunColor.rgb : 0 );
+	{
+		Halo3Light l = H3VmfLight( g_vProbeSh0.xyz, g_vProbeSh3.y, g_vProbeSh1.xyz, g_vProbeSh2.xyz, g_vProbeSh3.x, g_vProbeSun.xyz, g_vProbeSun.w > 0.5 ? g_vProbeSunColor.rgb : 0 );
+		// A sampled object's probe carries its bounce light in Sh4 (direction) and Sh5 (intensity); baked probes leave them zero.
+		l.VmfBounceDirection = g_vProbeSh4.xyz;
+		l.VmfBounceIntensity = g_vProbeSh5.xyz;
+		return l;
+	}
 	if ( mode == 8 && g_flLightprobeArray >= 0 && g_flIntensityArray >= 0 )
 		return H3VmfLightmap( i.vTextureCoords.zw, i.vSh0.w < 0.5 );
 	if ( mode == 3 && g_flHasProbe > 0.5 )
@@ -1180,11 +1190,17 @@ float3 H3VmfSunDiffuse( Halo3Light l, float3 n )
 	return saturate( dot( l.SunDirection, n ) ) * l.SunIntensity * l.VmfVisibility / HaloPi;
 }
 
-// Irradiance / pi of the residual SH toward n (L1 and, for probes, L2), D3DX basis with the cosine lobe folded in; a vMF bundle's lobe and ambient for Reach.
+// Reach's bounce light on a probe-lit object: N.L toward it times its intensity, / pi.
+float3 H3VmfBounce( Halo3Light l, float3 n )
+{
+	return saturate( dot( l.VmfBounceDirection, n ) ) * l.VmfBounceIntensity / HaloPi;
+}
+
+// Irradiance / pi of the residual SH toward n (L1 and, for probes, L2), D3DX basis with the cosine lobe folded in; a vMF bundle's lobe and ambient (and an object's bounce light) for Reach.
 float3 H3ShIrradiance( Halo3Light l, float3 n )
 {
 	if ( l.Vmf > 0.5 )
-		return H3VmfIrradiance( l, n ) / HaloPi;
+		return H3VmfIrradiance( l, n ) / HaloPi + H3VmfBounce( l, n );
 	float3 e = 0.886227 * l.C0 - 1.023328 * float3( dot( n, l.L1r ), dot( n, l.L1g ), dot( n, l.L1b ) );
 	e += 0.858086 * n.x * n.y * l.C4 - 0.858086 * n.y * n.z * l.C5 + 0.247708 * ( 3 * n.z * n.z - 1 ) * l.C6
 		- 0.858086 * n.x * n.z * l.C7 + 0.429043 * ( n.x * n.x - n.y * n.y ) * l.C8;
@@ -1552,7 +1568,7 @@ float3 H3VmfShade( H3Surface s, Halo3Light l, float ao )
 
 	// Foliage's analytic light wraps around the leaf.
 	float sunTerm = model == 4 ? ( 0.466392 * nl + 0.326475 ) * nl + 0.207133 : saturate( nl );
-	float3 diffuse = ( H3VmfIrradiance( l, n ) + sunTerm * l.SunIntensity * l.VmfVisibility ) / HaloPi * s.Prt;
+	float3 diffuse = ( ( H3VmfIrradiance( l, n ) + sunTerm * l.SunIntensity * l.VmfVisibility ) / HaloPi + H3VmfBounce( l, n ) ) * s.Prt;
 	float shadow = H3SunShadowFactor( l, n, s.SunVisibility );
 	float diffuseScale = g_flDiffuseCoefficient;
 	float fresnel = pow( 1 - saturate( nv ), g_flFresnelCurveSteepness );

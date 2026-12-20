@@ -3,7 +3,7 @@ using Blam.Gen3;
 
 namespace Sandbox.Mounting.Blam.Gen3;
 
-// Lights what isn't drawn by halo3_shader (a game's own objects, s&box's primitives) with the map's baked light: an s&box light probe volume over the lightmapped BSPs (LightProbeGrid), each probe what Halo 3 lights an object with there (the lightmap under it, its dominant light included, LightmapSampler.ToProbe).
+// Lights what isn't drawn by halo3_shader (a game's own objects, s&box's primitives) with the map's baked light: an s&box light probe volume over the lightmapped BSPs (LightProbeGrid), each probe what Halo 3 lights an object with there (the lightmap under it, its dominant light included, LightmapSampler.ToProbe); Reach's vMF object light, its analytic light and bounce included.
 static class Gen3ProbeVolume
 {
 	public const string ObjectName = "halo3 light probes";
@@ -43,6 +43,7 @@ static class Gen3ProbeVolume
 		}, cancel );
 	}
 
+	// Per hit: the 9 L2 coefficients of its probe, or for Reach's vMF light the 6 faces' irradiance (both average linearly over a cell's sub-samples).
 	sealed class HitCache
 	{
 		public readonly List<LightmapSample> Hits = new();
@@ -66,7 +67,15 @@ static class Gen3ProbeVolume
 			var offset = index * 9;
 			if ( Computed[index] == 0 )
 			{
-				Hits[index].WriteProbeCoefficients( Coeffs.AsSpan( offset, 9 ) );
+				var hit = Hits[index];
+				if ( hit.Vmf )
+				{
+					for ( var f = 0; f < 6; f++ )
+						Coeffs[offset + f] = hit.IrradianceToward( LightProbeGrid.Axes[f] );
+					Coeffs[offset + 6] = Coeffs[offset + 7] = Coeffs[offset + 8] = System.Numerics.Vector3.Zero;
+				}
+				else
+					hit.WriteProbeCoefficients( Coeffs.AsSpan( offset, 9 ) );
 				Computed[index] = 1;
 			}
 			return Coeffs.AsSpan( offset, 9 );
@@ -160,7 +169,7 @@ static class Gen3ProbeVolume
 
 			for ( var f = 0; f < 6; f++ )
 			{
-				var e = LightmapSample.IrradianceToward( coeffs, LightProbeGrid.Axes[f] );
+				var e = sampler.IsVmf ? coeffs[f] : LightmapSample.IrradianceToward( coeffs, LightProbeGrid.Axes[f] );
 				var face = new Vector3( MathF.Max( e.X, 0 ), MathF.Max( e.Y, 0 ), MathF.Max( e.Z, 0 ) ) * scale;
 				lastFaces[f] = face;
 				columnFaces[dst + f] = face;
