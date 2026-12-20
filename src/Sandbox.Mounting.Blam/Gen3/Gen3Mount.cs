@@ -58,7 +58,7 @@ public abstract class Gen3Mount : MccMount
 	}
 
 	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
-	ResourceStore _store = new();
+	volatile ResourceStore _store = new();
 
 	private protected Gen3Mount()
 	{

@@ -64,8 +64,8 @@ sealed class Gen3Surfaces( Gen3Mount mount )
 		return parents;
 	}
 
-	// Forgets the last mount's footsteps; the first map with a player's footsteps sets them again.
-	public void Clear() => Surfaces.Footsteps.Clear();
+	// Forgets the last mount's footsteps and friction; the first map with a player's footsteps sets them again.
+	public void Clear() => Surfaces.Clear();
 
 	public void Register( MountContext context, CacheFile cache, HashSet<string> registered )
 	{

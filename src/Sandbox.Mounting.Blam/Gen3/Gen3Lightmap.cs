@@ -26,11 +26,11 @@ sealed class Gen3Lightmap
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TagEntry, Gen3Lightmap> Cache = new();
 
 	// The lighting of an Lbsp (scenario_lightmap_bsp_data, from sLdT +0x04 per BSP), or null without one.
-	public static Gen3Lightmap ForBsp( CacheFile cache, TagEntry lightmapBsp )
+	public static Gen3Lightmap ForBsp( Gen3Mount mount, TagEntry lightmapBsp )
 	{
-		if ( lightmapBsp is null || lightmapBsp.Data.IsNull )
+		if ( mount is null || lightmapBsp is null || lightmapBsp.Data.IsNull )
 			return null;
-		return Cache.GetValue( lightmapBsp, t => new Gen3Lightmap( new LightmapBspSh( t ), Gen3Mount.Of( cache ) ) );
+		return Cache.GetValue( lightmapBsp, t => new Gen3Lightmap( new LightmapBspSh( t ), mount ) );
 	}
 
 	// The arrays (loaded through the resource system each time, not held here, so they go with the scenes using them), or null where a texture is missing or not an array (so halo3_shader falls back to neutral light).

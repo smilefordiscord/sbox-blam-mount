@@ -263,7 +263,7 @@ static class StructureBspBuilder
 		var reference = prepared.Reference;
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
 		var name = System.IO.Path.GetFileName( path );
-		var lightmap = Gen3Lightmap.ForBsp( cache, reference.Lightmap );
+		var lightmap = Gen3Lightmap.ForBsp( mount, reference.Lightmap );
 		var builder = new LevelBuilder( mount, mount.BuiltName( path ), prepared.Bsp, lightmap );
 		foreach ( var part in prepared.Parts )
 			builder.Add( part );

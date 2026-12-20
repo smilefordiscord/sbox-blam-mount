@@ -137,9 +137,9 @@ sealed class Gen3DynamicObjectLights
 
 	void UpdateRenderer( ModelRenderer renderer, Entry entry, CacheFile cache, CameraComponent camera, bool overlay, float dt )
 	{
-		if ( !entry.SceneLookSet )
+		if ( !entry.SceneLookSet && Gen3Mount.Of( cache ) is { } mount )
 		{
-			Gen3Mount.Of( cache )?.Materials.SetSceneLook( renderer.Attributes, cache );
+			mount.Materials.SetSceneLook( renderer.Attributes, cache );
 			entry.SceneLookSet = true;
 		}
 

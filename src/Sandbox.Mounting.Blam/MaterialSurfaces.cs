@@ -20,6 +20,12 @@ sealed class MaterialSurfaces<TMount>( string ident, string game, string prefix,
 		if ( !string.IsNullOrEmpty( material ) && float.IsFinite( friction ) ) _tagFriction.TryAdd( material, friction );
 	}
 
+	public void Clear()
+	{
+		Footsteps.Clear();
+		_tagFriction.Clear();
+	}
+
 	public void Add( MountContext context, string material ) => context.Add( ResourceType.GameResource, ResourcePath( material ), new SurfaceLoader( this, material ) );
 
 	// The surface of a global material, or null (the default surface) for none. Main thread only.

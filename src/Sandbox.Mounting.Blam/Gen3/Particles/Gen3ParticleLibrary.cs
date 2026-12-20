@@ -336,6 +336,10 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 			Forget( CheapLibraries, dropped );
 		lock ( VectorFields )
 			Forget( VectorFields, dropped );
+		lock ( Beams )
+			Forget( Beams, dropped );
+		lock ( Contrails )
+			Forget( Contrails, dropped );
 	}
 
 	static void Forget<T>( Dictionary<(string Map, string Path), T> cache, string[] maps )

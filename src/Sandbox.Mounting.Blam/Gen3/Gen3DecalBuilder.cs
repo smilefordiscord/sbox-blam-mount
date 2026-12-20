@@ -404,7 +404,7 @@ static class Gen3DecalBuilder
 		var (reference, bsp, decals, albedo) = prepared;
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
 		var name = System.IO.Path.GetFileName( path );
-		var lightmap = reference.Lightmap is null ? null : Gen3Lightmap.ForBsp( cache, reference.Lightmap );
+		var lightmap = reference.Lightmap is null ? null : Gen3Lightmap.ForBsp( mount, reference.Lightmap );
 		var meshes = new Dictionary<Material, List<Gen3Vertex>>();
 		var blended = new List<(Material Material, List<Gen3Vertex> Vertices)>();
 		var blendedPieces = new List<DecalBatches.Piece>();
