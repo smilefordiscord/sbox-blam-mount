@@ -9,7 +9,8 @@ namespace Sandbox.Mounting.Blam.Gen3;
 // A game that stores its maps as MCC Gen3 caches; each game is a sealed mount that supplies its profile.
 public abstract class Gen3Mount : MccMount
 {
-	internal Gen3Profile Profile { get; }
+	// Each sealed mount's profile; a property, not a field, because the engine's base constructor already reads Ident.
+	internal abstract Gen3Profile Profile { get; }
 
 	public override string Ident => Profile.Ident;
 	public override string Title => Profile.Title;
@@ -59,9 +60,8 @@ public abstract class Gen3Mount : MccMount
 	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
 	ResourceStore _store = new();
 
-	private protected Gen3Mount( Gen3Profile profile )
+	private protected Gen3Mount()
 	{
-		Profile = profile;
 		_caches = new( this );
 		Sounds = new( this );
 		Surfaces = new( this );

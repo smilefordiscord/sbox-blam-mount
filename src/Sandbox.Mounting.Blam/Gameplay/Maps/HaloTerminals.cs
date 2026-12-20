@@ -70,18 +70,6 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 	// ODST's 30 Superintendent audio logs (Sadie's Story, Circles 1-9) mapped to their real sound/dialog/arg tags.
 	static readonly LoreEntry[] OdstAudioLogs = BuildOdstAudioLogs();
 
-	static readonly string[] OdstCircleNames = [
-		"Circle 1 — New Mombasa Transit",
-		"Circle 2 — Old Mombasa",
-		"Circle 3 — Evacuation",
-		"Circle 4 — Commissioner Kinsler",
-		"Circle 5 — The Precinct",
-		"Circle 6 — NMPD Detour",
-		"Circle 7 — Riot Control",
-		"Circle 8 — Underground",
-		"Circle 9 — Data Center",
-	];
-
 	static readonly Color OdstAccent = new( 0.98f, 0.84f, 0.20f );
 	static readonly Color ReachAccent = new( 0.45f, 0.82f, 1.0f );
 	static SoundHandle _activeAudioLog;
@@ -99,7 +87,7 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 			for ( var arc = 1; arc <= arcs; arc++ ) {
 				list.Add( new LoreEntry(
 					$"COMM LOG {n:D2} // CIRCLE {circle}, ARC {arc}",
-					$"SUPERINTENDENT // {OdstCircleNames[circle - 1].ToUpperInvariant()}",
+					$"SUPERINTENDENT // CIRCLE {circle}",
 					$"Sadie's Story — Circle {circle}, Arc {arc} downloaded to VISR COMM database.",
 					Corrupted: false,
 					AudioTag: $"sound/dialog/arg/cir{circle}_arc{arc}0" ) );
