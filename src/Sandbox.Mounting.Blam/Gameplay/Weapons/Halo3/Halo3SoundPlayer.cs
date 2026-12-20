@@ -19,13 +19,6 @@ internal static class Halo3SoundPlayer
 	internal static readonly SoundEvents Events = new();
 	static readonly SoundChannels Channels = new( SoundStealing.Oldest );
 
-	// Halo 3's sncl authors combat classes (-12..-15 dB) ~10 dB lower than Halo 2 (-2 dB)
-	// for Halo 3's Xbox 360 master compressor headroom; music/ambient/dialog sit at -3..-6 dB.
-	const float CombatMakeupDb = 10f;
-
-	static bool IsCombatClass( int soundClass ) =>
-		soundClass is (>= 0 and <= 15) or (>= 20 and <= 26) or 37 or 50 or 51;
-
 	static float Decibels( float db ) => MathF.Pow( 10f, db / 20f );
 
 	static float Amplitude( float db ) => MathF.Pow( 10f, Math.Clamp( db, -64f, 0f ) / 20f );
@@ -47,7 +40,7 @@ internal static class Halo3SoundPlayer
 		return new SoundClassLimits( Math.Max( 1, c.MaxPerTag ), Math.Max( 1, c.MaxPerObject ), Math.Max( 0, c.PreemptionMs ), c.Multilingual );
 	}
 
-	static bool ComputeScale( Halo3Sounds.SoundMeta meta, float scale, out float volumeScale, out float pitchScale )
+	static bool ComputeScale( Gen3Game game, Halo3Sounds.SoundMeta meta, float scale, out float volumeScale, out float pitchScale )
 	{
 		volumeScale = 1f;
 		pitchScale = 1f;
@@ -60,7 +53,7 @@ internal static class Halo3SoundPlayer
 
 		var gain0 = BaseGainDb( meta, 0f );
 		var gainS = BaseGainDb( meta, scale );
-		var makeup = IsCombatClass( meta.SoundClass ) ? CombatMakeupDb : 0f;
+		var makeup = game.SoundMakeupDecibels( meta.SoundClass );
 		var targetDb = MathF.Min( 0f, gainS + makeup );
 		volumeScale = Decibels( targetDb - gain0 );
 
@@ -96,7 +89,7 @@ internal static class Halo3SoundPlayer
 				if ( SoundEvents.ListenerDistanceSquared( position ) < meta.DontPlayDistance * meta.DontPlayDistance )
 					return null;
 			}
-			if ( !ComputeScale( meta, scale, out var scaleVol, out var scalePitch ) ) return null;
+			if ( !ComputeScale( mount.Game, meta, scale, out var scaleVol, out var scalePitch ) ) return null;
 			volume *= scaleVol;
 			var local = firstPerson && !meta.AlwaysSpatialize;
 			var eventPath = mount.SoundPath( key );
@@ -176,16 +169,17 @@ internal static class Halo3SoundPlayer
 		if ( pitch != 1f ) handle.Pitch *= pitch;
 	}
 
-	// The Gen3 rules LoopingSoundPlayer plays a game's looping sounds by: the combat makeup, the class's channel limits, details as one-shots; no doppler (halo3.dll's per-frame pitch code isn't read yet).
+	// The Gen3 rules LoopingSoundPlayer plays a game's looping sounds by: per-game combat makeup, the class's channel limits, details as one-shots; no doppler.
 	sealed class LoopingGame( string game ) : ILoopingSoundGame
 	{
 		static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LoopingGame> Games = new();
+		readonly Gen3Game _game = Gen3Game.For( game ) ?? Gen3Game.Halo3;
 
 		public static LoopingGame For( string game ) => Games.GetOrAdd( game, g => new LoopingGame( g ) );
 
 		public SoundEvents Events => Halo3SoundPlayer.Events;
 
-		public float MakeupDecibels( int soundClass ) => IsCombatClass( soundClass ) ? CombatMakeupDb : 0;
+		public float MakeupDecibels( int soundClass ) => _game.SoundMakeupDecibels( soundClass );
 
 		public float DopplerFactor( int soundClass ) => 0;
 
