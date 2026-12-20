@@ -15,16 +15,16 @@ AssemblyLoadContext.Default.Resolving += (context, name) => {
 	return File.Exists( file ) ? context.LoadFromAssemblyPath( file ) : null;
 };
 
-CheckMaps();
+CheckMaps( args.FirstOrDefault() ?? "halo3" );
 
 // Install the resolver before the JIT encounters any engine types.
 [System.Runtime.CompilerServices.MethodImpl( System.Runtime.CompilerServices.MethodImplOptions.NoInlining )]
-static void CheckMaps()
+static void CheckMaps( string ident )
 {
 	var maps = 0;
-	var profile = Gen3Profile.Halo3;
+	var profile = ident switch { "halo3" => Gen3Profile.Halo3, "halo3odst" => Gen3Profile.Halo3Odst, _ => throw new ArgumentException( $"No sandbox profile for {ident}." ) };
 	using var store = new ResourceStore();
-	foreach ( var file in Directory.EnumerateFiles( Mcc.MapsDirectory( profile.GameFolder ) ?? throw new Exception( "Set BLAM_MCC_DIR to the MCC install." ), "*.map" ) )
+	foreach ( var file in Directory.EnumerateFiles( Mcc.Directory is { } mcc ? Path.Combine( mcc, profile.GameFolder, "maps" ) : throw new Exception( "Set BLAM_MCC_DIR to the MCC install." ), "*.map" ) )
 	{
 		using var map = CacheFile.Open( file, profile.Game, store );
 		if ( !map.HasTags || !profile.SandboxSource( map ) ) continue;
@@ -36,7 +36,7 @@ static void CheckMaps()
 		Console.WriteLine( $"{map.Name}: {profile.Weapons.Length} weapons passed" );
 		maps++;
 	}
-	if ( maps == 0 ) throw new Exception( "No multiplayer maps found." );
+	if ( maps == 0 ) throw new Exception( $"No {profile.Title} sandbox source maps found." );
 }
 
 static void Check( string map, Halo3CombatData data, string path )

@@ -84,7 +84,8 @@ sealed class Halo3CombatData( FirstPersonViews views, string ident ) : ICombatDa
 	public float GrenadeVelocity { get; private set; } = 10;
 	public Blam.Halo3.Tags.WeaponHudData Hud { get; } = new();
 	public bool Halo2CancelsAndBuffering => false;
-	public int GrenadeTypes => 4;
+	// matg lists one grenade per type (four in Halo 3 and ODST); the combat state holds at most four.
+	public int GrenadeTypes => GrenadeThrowingEffects.Length is > 0 and <= 4 and var types ? types : 4;
 	public readonly MountPrefabs Effects = new( () => Gen3Mount.Find( ident ), ident, waitsForMount: true );
 
 	// The mount ident of the game the data comes from.

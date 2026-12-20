@@ -63,7 +63,7 @@ dotnet build "%REPO_DIR%src\Sandbox.Mounting.Blam" -c Release -p:DeployToSbox=tr
 if errorlevel 1 goto :fail
 
 echo.
-echo Done! Start s^&box and enable Halo: Combat Evolved, Halo 2, and/or Halo 3 in the mount list.
+echo Done! Start s^&box and enable Halo: Combat Evolved, Halo 2, Halo 3, and/or Halo 3: ODST in the mount list.
 goto :done
 
 :fail

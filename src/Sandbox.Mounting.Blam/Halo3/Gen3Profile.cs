@@ -41,6 +41,41 @@ sealed record Gen3Profile
 	// Whether placed terminals become interactive (Halo 3's Forerunner terminals).
 	public bool Terminals { get; init; }
 
+	// Snow variants, the DLC hornet and detachable turrets: indexed for gameplay, not listed.
+	static readonly string[] UnlistedVehicleNames =
+	[
+		"warthog_snow", "warthog_gauss_snow", "mongoose_snow", "ghost_snow", "scorpion_snow",
+		"hornet_lite", "machinegun_turret", "plasma_cannon", "missile_pod",
+	];
+
+	// Readable names for Halo 3's well-known bipeds.
+	static readonly Dictionary<string, string> Halo3PlayerModels = new( StringComparer.OrdinalIgnoreCase )
+	{
+		["masterchief"] = "Master Chief",
+		["mp_masterchief"] = "Spartan",
+		["dervish"] = "Arbiter",
+		["elite"] = "Elite",
+		["mp_elite"] = "Elite (Multiplayer)",
+		["marine"] = "Marine",
+		["marine_female"] = "Marine (Female)",
+		["odst"] = "ODST",
+		["johnson"] = "Sergeant Johnson",
+		["miranda"] = "Miranda Keyes",
+		["lord_hood"] = "Lord Hood",
+		["cortana"] = "Cortana",
+		["cortana_near_death"] = "Cortana (Damaged)",
+		["brute"] = "Brute",
+		["jackal"] = "Jackal",
+		["crewman"] = "Crewman",
+		["civilian_fem"] = "Civilian (Female)",
+		["worker"] = "Worker",
+		["truth"] = "Prophet of Truth",
+		["truth_hologram"] = "Prophet of Truth (Hologram)",
+		["floodcombat_human"] = "Flood Combat Form",
+		["floodcombat_brute"] = "Flood Combat Brute",
+		["floodcombat_elite"] = "Flood Combat Elite",
+	};
+
 	public static Gen3Profile Halo3 { get; } = new()
 	{
 		Game = Gen3Game.Halo3,
@@ -49,39 +84,34 @@ sealed record Gen3Profile
 		SandboxSource = cache => cache.Type == CacheType.Multiplayer,
 		Weapons = SandboxWeapons.Halo3,
 		Vehicles = SandboxVehicles.Halo3,
-		UnlistedVehicles = new HashSet<string>( StringComparer.OrdinalIgnoreCase )
-		{
-			"warthog_snow", "warthog_gauss_snow", "mongoose_snow", "ghost_snow", "scorpion_snow",
-			"hornet_lite", "machinegun_turret", "plasma_cannon", "missile_pod",
-		},
+		UnlistedVehicles = new HashSet<string>( UnlistedVehicleNames, StringComparer.OrdinalIgnoreCase ),
 		RegisterEquipment = SandboxEquipment.RegisterGen3,
-		PlayerModelTitles = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase )
-		{
-			["masterchief"] = "Master Chief",
-			["mp_masterchief"] = "Spartan",
-			["dervish"] = "Arbiter",
-			["elite"] = "Elite",
-			["mp_elite"] = "Elite (Multiplayer)",
-			["marine"] = "Marine",
-			["marine_female"] = "Marine (Female)",
-			["odst"] = "ODST",
-			["johnson"] = "Sergeant Johnson",
-			["miranda"] = "Miranda Keyes",
-			["lord_hood"] = "Lord Hood",
-			["cortana"] = "Cortana",
-			["cortana_near_death"] = "Cortana (Damaged)",
-			["brute"] = "Brute",
-			["jackal"] = "Jackal",
-			["crewman"] = "Crewman",
-			["civilian_fem"] = "Civilian (Female)",
-			["worker"] = "Worker",
-			["truth"] = "Prophet of Truth",
-			["truth_hologram"] = "Prophet of Truth (Hologram)",
-			["floodcombat_human"] = "Flood Combat Form",
-			["floodcombat_brute"] = "Flood Combat Brute",
-			["floodcombat_elite"] = "Flood Combat Elite",
-		},
+		PlayerModelTitles = Halo3PlayerModels,
 		HighResScopes = global::Blam.Halo3.HighResScopes.Halo3,
 		Terminals = true,
+	};
+
+	public static Gen3Profile Halo3Odst { get; } = new()
+	{
+		Game = Gen3Game.Halo3Odst,
+		GameFolder = "halo3odst",
+		Maps = MccMaps.Halo3Odst,
+		// ODST has no multiplayer maps; the Mombasa Streets hub holds every sandbox weapon and the multiplayer ODST's first-person arms.
+		SandboxSource = cache => string.Equals( cache.Name, "h100", StringComparison.OrdinalIgnoreCase ),
+		Weapons = SandboxWeapons.Halo3Odst,
+		Vehicles = SandboxVehicles.Halo3Odst,
+		UnlistedVehicles = new HashSet<string>( UnlistedVehicleNames, StringComparer.OrdinalIgnoreCase ),
+		RegisterEquipment = SandboxEquipment.RegisterOdst,
+		PlayerModelTitles = new Dictionary<string, string>( Halo3PlayerModels, StringComparer.OrdinalIgnoreCase )
+		{
+			["odst_cine"] = "ODST (Cinematic)",
+			["odst_oni_op"] = "ONI Operative",
+			["civilian_police"] = "NMPD Officer",
+			["bugger"] = "Drone",
+			["floodcombat_odst"] = "Flood Combat ODST",
+			["floodcombat_civilian"] = "Flood Combat Civilian",
+		},
+		// ODST ships Halo 3's scope bitmaps unchanged.
+		HighResScopes = global::Blam.Halo3.HighResScopes.Halo3,
 	};
 }

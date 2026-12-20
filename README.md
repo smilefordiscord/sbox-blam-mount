@@ -4,14 +4,14 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
 
 ## Progress
 
-**Halo: Combat Evolved**, **Halo 2 (classic)**, and **Halo 3** all mount as separate entries (`haloce`, `halo2`, `halo3`) in s&box's mount list, with MCC's own map names and pictures in the map pickers. Only the Steam version of MCC is supported.
+**Halo: Combat Evolved**, **Halo 2 (classic)**, **Halo 3** and **Halo 3: ODST** all mount as separate entries (`haloce`, `halo2`, `halo3`, `halo3odst`) in s&box's mount list, with MCC's own map names and pictures in the map pickers. Only the Steam version of MCC is supported.
 
 | Game | Mount | Status | Maps | Shaders | Models | Effects | Audio | Weapons | Vehicles | NPCs |
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Halo: Combat Evolved** | `haloce` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ *(10)* | ✅ *(6)* | ⬜ |
 | **Halo 2** *(Classic)* | `halo2` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(WIP)* | 🚧 *(WIP)* | ⬜ |
 | **Halo 3** | `halo3` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | ✅ | ✅ | ✅ | ✅ | ✅ | 🚧 *(27 WIP)* | 🚧 *(WIP)* | ⬜ |
-| **Halo 3: ODST** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| **Halo 3: ODST** | `halo3odst` | ![In Progress](https://img.shields.io/badge/In%20Progress-d29922?style=flat-square) | 🚧 *(WIP)* | 🚧 *(WIP)* | 🚧 *(WIP)* | 🚧 *(WIP)* | 🚧 *(WIP)* | 🚧 *(WIP)* | 🚧 *(WIP)* | ⬜ |
 | **Halo: Reach** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Halo 4** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Halo 2: Anniversary** | — | ![Planned](https://img.shields.io/badge/Planned-6e7681?style=flat-square) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -51,6 +51,10 @@ Mount the classic Halo games directly inside [s&box](https://sbox.game) from you
   - **Grenades** use the existing `halo_grenades 1` setting. Press G to cycle available types and middle mouse to throw. Frag, Plasma, Spike and Firebomb pickups appear under Items. You start with two frags.
   - **Tag data**: weapons, projectiles, damage effects, equipment, bipeds, and weapon/unit HUDs (chud) as JSON (`game.json`, `hud.json`, `tags/<tag path>.<class>.json`) in the same shape as the other games' documents.
 
+- **Halo 3: ODST (`mount://halo3odst/`)** runs on the Halo 3 pipeline with ODST's own tag layouts. Work in progress.
+  - **Maps**: the 11 campaign levels (Mombasa Streets hub, the scene and linear levels, and both cinematics) with MCC's names and pictures. Firefight is zone sets inside these levels.
+  - **Sandbox weapons** come from Mombasa Streets (`h100`): the M7S SMG and M6C/SOCOM plus the Halo 3 weapons ODST's levels place, with the multiplayer ODST's first-person arms. Vehicles, grenades, Halo 3's equipment and the campaign health pack are in the spawn menu too.
+
 </details>
 
 ## What the mounts provide
@@ -85,7 +89,7 @@ Or build with `dotnet`:
 dotnet build src/Sandbox.Mounting.Blam -c Release -p:DeployToSbox=true -p:SboxDir="D:\path\to\sbox"
 ```
 
-Start s&box and enable Halo: Combat Evolved, Halo 2 or Halo 3 in the mount list. The build cooks the mount's shaders into `.shader_c` files with s&box's `ShaderCompiler`, which s&box loads as they are; cooked shaders are tied to the s&box version, so run `build.bat` again after every s&box update.
+Start s&box and enable Halo: Combat Evolved, Halo 2, Halo 3 or Halo 3: ODST in the mount list. The build cooks the mount's shaders into `.shader_c` files with s&box's `ShaderCompiler`, which s&box loads as they are; cooked shaders are tied to the s&box version, so run `build.bat` again after every s&box update.
 
 A Debug build (without `-c Release`) adds developer console variables: `halo_perf`, `halo3_postfx_debug`, `halo3_shadow_debug`, `halo3_particles_by_system`, `halo3_particles_single_pass` and `halo_hold`.
 
