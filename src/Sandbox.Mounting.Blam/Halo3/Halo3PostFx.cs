@@ -218,6 +218,7 @@ sealed class Halo3PostFx
 		Row( 6, new Vector4( blur.Taps, blur.CentreFalloff, 0, blur.Strength ) );
 		Row( 7, new Vector4( frame.Underwater ? 1 : 0, frame.Murkiness, 1 / Halo3Mount.WorldScale, 0 ) );
 		Row( 8, new Vector4( frame.FogColor, 0 ) );
+		Row( 9, frame.Reach );
 		_params?.Update( new ReadOnlySpan<float>( _paramData ), 0, 0, ParamTexels, 1 );
 	}
 
@@ -233,7 +234,7 @@ sealed class Halo3PostFx
 }
 
 // The final composite's per-frame colour: the hue/saturation matrix (3 rows of 4, applied to ( rgb, 1 )), contrast exponent and exposure boost in stops; and the motion blur.
-readonly record struct PostFrame( Vector4 HueSaturation0, Vector4 HueSaturation1, Vector4 HueSaturation2, float Contrast, float ExposureBoost, MotionBlurFrame Blur = default, bool Underwater = false, float Murkiness = 0, Vector3 FogColor = default )
+readonly record struct PostFrame( Vector4 HueSaturation0, Vector4 HueSaturation1, Vector4 HueSaturation2, float Contrast, float ExposureBoost, MotionBlurFrame Blur = default, bool Underwater = false, float Murkiness = 0, Vector3 FogColor = default, Vector4 Reach = default )
 {
 	public static readonly PostFrame Neutral = new( new Vector4( 1, 0, 0, 0 ), new Vector4( 0, 1, 0, 0 ), new Vector4( 0, 0, 1, 0 ), 1, 0 );
 }

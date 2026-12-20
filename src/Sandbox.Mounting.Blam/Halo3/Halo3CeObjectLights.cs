@@ -54,7 +54,7 @@ sealed class Halo3CeObjectLights
 			_sampler = LightmapSampler.For( cache );
 			try
 			{
-				_sky = ScenarioObjectsBuilder.SkyLighting( new ScenarioTag( cache.Scenario ) );
+				_sky = ScenarioObjectsBuilder.SkyLighting( new ScenarioTag( cache.Scenario ), spherical: true );
 			}
 			catch ( Exception )
 			{

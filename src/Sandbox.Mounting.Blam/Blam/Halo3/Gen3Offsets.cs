@@ -29,6 +29,7 @@ public sealed record Gen3Offsets
 	public LensFlareOffsets LensFlare { get; init; } = new();
 	public AnimationGraphOffsets AnimationGraph { get; init; } = new();
 	public VisionModeOffsets VisionMode { get; init; } = new();
+	public PhysicsModelOffsets PhysicsModel { get; init; } = new();
 
 	// Structure BSP readers whose fields Reach moved (docs/reach/geometry.md).
 	public LightmapBspOffsets LightmapBsp { get; init; } = new();
