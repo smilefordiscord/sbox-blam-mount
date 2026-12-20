@@ -20,7 +20,8 @@ static class StructureBspModel
 	public sealed record Parts( Model Collision, Model OpenCollision, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
 
 	/// <param name="globals">The map's globals, which name the collision surfaces' materials; null for none.</param>
-	public static Parts Build( string name, StructureBspTag bsp, LightmapTag lightmap, GlobalsTag globals )
+	/// <param name="bspIndex">The BSP's index in its scenario, which picks its planar fogs (PlanarFog.VertexValue).</param>
+	public static Parts Build( string name, StructureBspTag bsp, LightmapTag lightmap, GlobalsTag globals, int bspIndex )
 	{
 		var builder = Model.Builder.WithName( name );
 		var fragments = new Dictionary<Material, List<AggregateFragment<LevelVertex>>>();
@@ -32,8 +33,8 @@ static class StructureBspModel
 		var meshCount = 0;
 
 		// page: the lightmap page, or PerVertexLit, or -1 for none. lodSphere: what MCC sizes the section by for shader
-		// LODs (world units). inFog: the section is in the BSP's planar fog.
-		void Add( GeometrySection section, InstancedGeometryInstance instance, int page, List<LevelVertex> vertices, (System.Numerics.Vector3 Center, float Radius) lodSphere, bool inFog )
+		// LODs (world units). fogPlane: the BSP fog plane whose planar fog the section gets, -1 for none.
+		void Add( GeometrySection section, InstancedGeometryInstance instance, int page, List<LevelVertex> vertices, (System.Numerics.Vector3 Center, float Radius) lodSphere, int fogPlane )
 		{
 			foreach ( var group in section.Parts.Where( p => p.IsDrawn ).GroupBy( p => p.Material ) )
 			{
@@ -51,7 +52,7 @@ static class StructureBspModel
 				foreach ( var part in group )
 				{
 					// Each part's vertices carry its LOD magic number (vertices are shared by a section's parts).
-					var lodSize = new Vector3( lodSphere.Radius * Halo2Mount.WorldScale, part.LodMagic > 0 ? part.LodMagic : 1, inFog ? 1 : 0 );
+					var lodSize = new Vector3( lodSphere.Radius * Halo2Mount.WorldScale, part.LodMagic > 0 ? part.LodMagic : 1, PlanarFog.VertexValue( bspIndex, fogPlane ) );
 					foreach ( var (a, b, c) in section.Triangles( part ) )
 					{
 						foreach ( var index in new[] { a, b, c } )
@@ -118,12 +119,8 @@ static class StructureBspModel
 				continue;
 
 			var page = Page( lightmap?.ClusterPages, i );
-			Add( cluster, null, page, ReadVertices( cluster, null, page >= 0, default, default ), bsp.ClusterBounds[i], bsp.ClusterPlanarFog[i] >= 0 );
+			Add( cluster, null, page, ReadVertices( cluster, null, page >= 0, default, default ), bsp.ClusterBounds[i], bsp.ClusterFogPlanes[i] );
 		}
-
-		// An instance's cluster isn't stored with it: taken as in the fog when its centre is inside a fog cluster's bounds.
-		bool InPlanarFog( InstancedGeometryInstance instance ) => Enumerable.Range( 0, bsp.Clusters.Count )
-			.Any( c => bsp.ClusterPlanarFog[c] >= 0 && System.Numerics.Vector3.Distance( instance.BoundingCenter, bsp.ClusterBounds[c].Center ) <= bsp.ClusterBounds[c].Radius );
 
 		foreach ( var instance in bsp.Instances )
 		{
@@ -140,7 +137,7 @@ static class StructureBspModel
 			// MCC sizes small instances up (radius under 0.13 world units: 1.75 times the projected size).
 			var radius = instance.BoundingRadius * (instance.BoundingRadius < 0.13f ? 1.75f : 1f);
 			Add( definition, instance, page, ReadVertices( definition, instance, page >= 0 || page == PerVertexLit, incident, colors ), (instance.BoundingCenter, radius),
-				InPlanarFog( instance ) );
+				bsp.InstanceFogPlanes[instance.Index] );
 		}
 
 		if ( meshCount == 0 )

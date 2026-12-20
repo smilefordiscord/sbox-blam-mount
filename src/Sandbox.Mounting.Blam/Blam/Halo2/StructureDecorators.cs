@@ -40,7 +40,7 @@ public readonly record struct DecoratorDecalVertex( Vector3 Position, Vector2 Te
 /// <param name="SpriteVertices">Grass cards: four vertices per placement, with <paramref name="Indices"/> (a triangle
 /// list into them).</param>
 /// <param name="DecalVertices">Floating decals, with <paramref name="Indices"/>.</param>
-public sealed record DecoratorGroup( DecoratorSetTag Set, int SetIndex, DecoratorType Type, TagEntry Shader, int Fade, int CacheBlock,
+public sealed record DecoratorGroup( DecoratorSetTag Set, int SetIndex, DecoratorType Type, TagEntry Shader, int Fade, int CacheBlock, int Cluster,
 	IReadOnlyList<DecoratorPlacement> Placements, IReadOnlyList<DecoratorSpriteVertex> SpriteVertices,
 	IReadOnlyList<DecoratorDecalVertex> DecalVertices, IReadOnlyList<int> Indices );
 
@@ -149,6 +149,7 @@ public sealed class StructureDecorators
 		var setIndex = (sbyte)data.U8( g );
 		var classIndex = data.U8( g + 1 );
 		var permutationIndex = data.U8( g + 2 );
+		var cluster = data.I16( g + 4 );
 		var cacheBlockIndex = data.I16( g + 6 );
 		var start = data.I16( g + 8 );
 		var count = data.I16( g + 0xA );
@@ -185,7 +186,7 @@ public sealed class StructureDecorators
 				}
 
 				return placements.Count == 0 ? null
-					: new DecoratorGroup( set, setIndex, decoratorClass.Type, shader, fade, cacheBlockIndex, placements, [], [], [] );
+					: new DecoratorGroup( set, setIndex, decoratorClass.Type, shader, fade, cacheBlockIndex, cluster, placements, [], [], [] );
 			}
 
 			case DecoratorType.AxisRotatingQuad:
@@ -214,7 +215,7 @@ public sealed class StructureDecorators
 				}
 
 				return indices.Count < 3 ? null
-					: new DecoratorGroup( set, setIndex, decoratorClass.Type, shader, fade, cacheBlockIndex, [], vertices, [], indices );
+					: new DecoratorGroup( set, setIndex, decoratorClass.Type, shader, fade, cacheBlockIndex, cluster, [], vertices, [], indices );
 			}
 
 			case DecoratorType.FloatingDecal:
@@ -240,7 +241,7 @@ public sealed class StructureDecorators
 				}
 
 				return indices.Count < 3 ? null
-					: new DecoratorGroup( set, setIndex, decoratorClass.Type, shader, fade, cacheBlockIndex, [], [], vertices, indices );
+					: new DecoratorGroup( set, setIndex, decoratorClass.Type, shader, fade, cacheBlockIndex, cluster, [], [], vertices, indices );
 			}
 
 			default:

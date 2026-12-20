@@ -22,10 +22,22 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 	protected override void BuildScene()
 	{
 		var cache = Host.GetCache( MapPath );
+
+		// Everything in a scene comes from the scenario; without a reader for this game's the scene stays empty.
+		if ( !Host.Reads( Gen3Parts.Scenario ) )
+		{
+			if ( !sky )
+				Host.Logger.Warning( $"{cache.Name}: no {Host.Title} scenario reader yet, so the scene stays empty" );
+			return;
+		}
+
 		if ( sky )
 		{
 			// The engine turns a navmesh on for every mounted scene; nothing walks in the sky scene.
 			Game.ActiveScene.NavMesh.IsEnabled = false;
+			// The sky is a placed object.
+			if ( !Host.Reads( Gen3Parts.Objects ) )
+				return;
 			KeepModels();
 			var skyPrewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( Host, cache, sky: true ) );
 			try
@@ -41,7 +53,14 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 
 		var buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		KeepModels();
-		var probes = StartProbes( cancel => Halo3ProbeVolume.Prepare( Host, cache, cancel ) );
+
+		// Parts whose readers don't cover this game yet are left out (Gen3Profile.Pending).
+		var bsp = Host.Reads( Gen3Parts.StructureBsp );
+		var objects = Host.Reads( Gen3Parts.Objects );
+		var effects = Host.Reads( Gen3Parts.Effects );
+		if ( Host.Profile.Pending != Gen3Parts.None )
+			Host.Logger.Info( $"{cache.Name}: skipping {Host.Profile.Pending & ~Gen3Parts.Shaders} (no {Host.Title} readers yet)" );
+		var probes = bsp ? StartProbes( cancel => Halo3ProbeVolume.Prepare( Host, cache, cancel ) ) : null;
 
 		// The scenario plan, read once for every builder that places objects (null if it can't be read: ScenarioObjectsBuilder.Build reports it).
 		ScenarioPlan plan = null;
@@ -54,8 +73,8 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 		}
 
 		// Decode placed objects' models and the scene's textures on workers while BSP geometry and decals build.
-		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( Host, cache, plan: plan ) );
-		var textures = StartTexturePrewarm( cache, ScenarioObjectsBuilder.CollectRenderModels( plan ) );
+		var prewarm = objects ? StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( Host, cache, plan: plan ) ) : null;
+		var textures = bsp && Host.Reads( Gen3Parts.Shaders ) ? StartTexturePrewarm( cache, objects ? ScenarioObjectsBuilder.CollectRenderModels( plan ) : [] ) : Task.FromResult<ModelPrewarm>( null );
 
 		// The level's and the decals' CPU work starts on workers now; their builds below make the materials, models and objects on this thread.
 		var cancelPrepare = new CancellationTokenSource();
@@ -63,28 +82,37 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 		Task<List<Halo3DecalBuilder.PreparedBsp>> decals = null;
 		try
 		{
-			level = StructureBspBuilder.Start( Host, cache, plan, cancelPrepare.Token );
-			decals = Halo3DecalBuilder.Start( Host, cache, cancelPrepare.Token );
+			if ( bsp )
+			{
+				level = StructureBspBuilder.Start( Host, cache, plan, cancelPrepare.Token );
+				decals = Halo3DecalBuilder.Start( Host, cache, cancelPrepare.Token );
+			}
 
 			// Level geometry and collision (StructureBspBuilder.cs).
 			var lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			StructureBspBuilder.Build( Host, cache, Models, level );
-			WaterVolumeTriggers.Build( Host, cache );
+			if ( bsp )
+			{
+				StructureBspBuilder.Build( Host, cache, Models, level );
+				WaterVolumeTriggers.Build( Host, cache );
+			}
 			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// The scenario's decals laid onto the level (Halo3DecalBuilder.cs).
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			Halo3DecalBuilder.Build( Host, cache, Models, decals );
+			if ( bsp )
+				Halo3DecalBuilder.Build( Host, cache, Models, decals );
 			var decalsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Objects, multiplayer spawns and objects, the sky (ScenarioObjectsBuilder.cs).
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			ScenarioObjectsBuilder.Build( Host, cache, Models, plan );
+			if ( objects )
+				ScenarioObjectsBuilder.Build( Host, cache, Models, plan );
 			var objectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			Halo3FlareBuilder.Build( Host, cache, Models );
+			if ( objects && effects )
+				Halo3FlareBuilder.Build( Host, cache, Models );
 			var flaresMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Sound scenery and cluster background sounds (LevelSounds.cs).
@@ -94,20 +122,24 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 
 			// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			Host.Effects.Build( cache, Models );
+			if ( effects )
+				Host.Effects.Build( cache, Models );
 			var effectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
-			Halo3SceneUpkeep.Mark( cache );
+			if ( bsp )
+				Halo3SceneUpkeep.Mark( cache );
 			AddPostProcessing();
 
 			// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			AddVisibility( () => BuildVisibility( cache ), cache.Name );
+			if ( bsp )
+				AddVisibility( () => BuildVisibility( cache ), cache.Name );
 			var visibilityMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			AddProbes( probes, Halo3ProbeVolume.ObjectName, Host.BuiltName( $"{cache.Name}/light_probes" ), cache.Name );
+			if ( probes is not null )
+				AddProbes( probes, Halo3ProbeVolume.ObjectName, Host.BuiltName( $"{cache.Name}/light_probes" ), cache.Name );
 			var probesMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;

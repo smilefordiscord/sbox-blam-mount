@@ -6,7 +6,7 @@ using WorldUnits = HaloShared.WorldUnits;
 namespace HaloWeapons;
 
 // Registers Sandbox spawn-menu prefabs for:
-// - Halo CE / Halo 2 / Halo 3 powerups (Health Pack, Overshield, Active Camouflage) and ODST's health pack -> Entities ("item")
+// - Halo CE / Halo 2 / Halo 3 / Reach powerups (Health Pack, Overshield, Active Camouflage) and ODST's health pack -> Entities ("item")
 // - Halo 3 and ODST deployable equipment (Bubble Shield, Portable Gravity Lift, Regenerator, Power Drain, Trip Mine, Flare, Deployable Cover) -> Weapons ("weapon", Slot 5)
 // - Standalone throwable Halo CE & Halo 2 Frag and Plasma Grenade weapons -> Weapons ("weapon", Slot 4)
 public static class SandboxEquipment {
@@ -60,7 +60,7 @@ public static class SandboxEquipment {
 	}
 
 	public static void RegisterGen3( MountContext context, string ident ) {
-		RegisterGen3Grenades( context, ident );
+		RegisterGen3Grenades( context, ident, Halo3Grenades.Length );
 		// Halo 3 multiplayer: powerup_red is Overshield, powerup_blue is Active Camo, powerup_yellow is Custom Powerup.
 		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, ident,
 			$"mount://{ident}/objects/multi/powerups/powerup_red/powerup_red.vmdl" );
@@ -73,14 +73,25 @@ public static class SandboxEquipment {
 
 	// ODST has no multiplayer powerups; its health pack is the campaign's.
 	public static void RegisterOdst( MountContext context, string ident ) {
-		RegisterGen3Grenades( context, ident );
+		RegisterGen3Grenades( context, ident, Halo3Grenades.Length );
 		RegisterPowerup( context, HealthPackPath, "Health Pack", HaloPowerupKind.HealthPack, ident,
 			$"mount://{ident}/objects/gear/atlas/military/health_pack/health_pack.vmdl" );
 		RegisterGen3Equipment( context, ident );
 	}
 
-	static void RegisterGen3Grenades( MountContext context, string ident ) {
-		for ( int i = 0; i < Halo3Grenades.Length; i++ ) {
+	// Reach: frag and plasma grenades and the overshield and camo powerups.
+	// TODO: Reach's armor abilities (objects/equipment: sprint, jet_pack, active_camouflage, armor_lockup, drop_shield, hologram, evade) replace Halo 3's equipment; register them once a Reach equipment reader reads their energy-based eqip tags.
+	public static void RegisterReach( MountContext context, string ident ) {
+		// Reach has only the first two of Halo 3's grenade types.
+		RegisterGen3Grenades( context, ident, 2 );
+		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, ident,
+			$"mount://{ident}/objects/multi/powerups/powerup_red/powerup_red.vmdl" );
+		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, ident,
+			$"mount://{ident}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl" );
+	}
+
+	static void RegisterGen3Grenades( MountContext context, string ident, int count ) {
+		for ( int i = 0; i < count; i++ ) {
 			var (tag, title) = Halo3Grenades[i];
 			RegisterPowerup( context, Halo3GrenadePath( i ), title, HaloPowerupKind.FragGrenade + i, ident,
 				$"mount://{ident}/objects/weapons/grenade/{tag}/{tag}_equipment.vmdl" );
