@@ -69,7 +69,7 @@ sealed class Halo3DamageResponse : ICameraShakeTag {
 
 // Per mount, so identical paths on the Halo 2 and Halo 3 mounts never share a tag or an animation.
 // Keep the multiplayer tags in game.json order and deserialize only the documents actually used.
-sealed class Halo3CombatData : ICombatData {
+sealed class Halo3CombatData( FirstPersonViews views, string ident ) : ICombatData {
 	static readonly HashSet<TagClass> Classes = [new( "weap" ), new( "proj" ), new( "jpt!" ), new( "drdf" ), new( "foot" ), new( "effe" ), new( "ligh" )];
 	public readonly record struct WeaponAttachmentDef( string Tag, string Kind, string Marker, string PrimaryScale, string SecondaryScale );
 
@@ -85,7 +85,7 @@ sealed class Halo3CombatData : ICombatData {
 	public Blam.Halo3.Tags.WeaponHudData Hud { get; } = new();
 	public bool Halo2CancelsAndBuffering => false;
 	public int GrenadeTypes => 4;
-	public readonly MountPrefabs Effects = new( () => Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" ), Halo3Game.Ident, waitsForMount: true );
+	public readonly MountPrefabs Effects = new( () => Gen3Mount.Find( ident ), ident, waitsForMount: true );
 
 	public void Collect( CacheFile cache ) {
 		Hud.Collect( cache );
@@ -211,7 +211,7 @@ sealed class Halo3CombatData : ICombatData {
 	}
 
 	public AnimationTiming? FirstPerson( string weapon, string label, bool dual ) {
-		if ( FirstPersonViews.Timing( weapon, label, dual ) is { } timing ) return timing;
+		if ( views.Timing( weapon, label, dual ) is { } timing ) return timing;
 		// Without a graph the sim still needs a reload keyframe, or an empty gun can never refill.
 		if ( !label.StartsWith( "reload_" ) ) return null;
 		var mag = Weapon( weapon )?.Magazine( 0 );

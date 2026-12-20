@@ -5,25 +5,23 @@ using PcmClip = global::Blam.Audio.PcmClip;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Halo 3's sounds, from MCC's FMOD banks (halo3/fmod/pc), as Halo 2's (SoundRegistry): every snd! is a sound event mount://halo3/<tag path>.sound picking one of its permutations at random, and looping sounds get <tag>__track<n>.sound, <tag>__detail<n>.sound and <tag>.sndscape.
+// A Gen3 game's sounds, from MCC's FMOD banks (<game>/fmod/pc), as Halo 2's (SoundRegistry): every snd! is a sound event mount://<ident>/<tag path>.sound picking one of its permutations at random, and looping sounds get <tag>__track<n>.sound, <tag>__detail<n>.sound and <tag>.sndscape.
 // Registering reads tags only; banks open and samples decode (on the thread pool) when a sound first loads. Dialog is English.
-static class Halo3Sounds
+sealed class Halo3Sounds( Gen3Mount mount )
 {
 	const SoundLanguage Language = SoundLanguage.English;
 
-	// Compact runtime metadata kept per registered Halo 3 snd! and lsnd tag for Halo3SoundPlayer.
+	// Compact runtime metadata kept per registered snd! and lsnd tag for Halo3SoundPlayer.
 	internal sealed record SoundMeta( int SoundClass, SoundClass ClassInfo, bool AlwaysSpatialize,
 		float DontPlayDistance, float AttackDistance, float MaximumDistance, SoundPlayback Playback, SoundScale Scale, List<float> PermutationSkips );
 
-	static readonly System.Threading.Lock _lock = new();
-	static readonly SoundRegistry _registry = new( "halo3" );
-	static readonly Dictionary<string, SoundMeta> _meta = new( StringComparer.OrdinalIgnoreCase );
-	static SoundBanks _banks;
-	static bool _missingBanks;
+	readonly System.Threading.Lock _lock = new();
+	readonly SoundRegistry _registry = new( mount.Ident );
+	readonly Dictionary<string, SoundMeta> _meta = new( StringComparer.OrdinalIgnoreCase );
+	SoundBanks _banks;
+	bool _missingBanks;
 
-	public static string EventPath( string tagPath ) => $"mount://halo3/{Halo3Mount.ResourcePath( tagPath )}.sound";
-
-	public static string ScaleOneEventPath( string tagPath ) => $"mount://halo3/{Halo3Mount.ResourcePath( tagPath )}__scale1.sound";
+	public string ScaleOneEventPath( string tagPath ) => $"mount://{mount.Ident}/{MccMount.ResourcePath( tagPath )}__scale1.sound";
 
 	public static string NormalizeTagKey( string tagPath )
 	{
@@ -34,7 +32,7 @@ static class Halo3Sounds
 		return key;
 	}
 
-	internal static SoundMeta GetMeta( string tagPath )
+	internal SoundMeta GetMeta( string tagPath )
 	{
 		var key = NormalizeTagKey( tagPath );
 		if ( key is null ) return null;
@@ -43,23 +41,23 @@ static class Halo3Sounds
 	}
 
 	// Registers a sound tag's scale 1 event (<tag>__scale1.sound), for surface footsteps.
-	public static bool RegisterScaleOne( MountContext context, string tagPath ) => _registry.RegisterScaleOne( context, tagPath );
+	public bool RegisterScaleOne( MountContext context, string tagPath ) => _registry.RegisterScaleOne( context, tagPath );
 
-	internal static SoundBanks Banks => _banks;
+	internal SoundBanks Banks => _banks;
 
-	internal static SoundRegistry.LoopableSound GetSound( string tagPath ) => _registry.GetSound( tagPath );
+	internal SoundRegistry.LoopableSound GetSound( string tagPath ) => _registry.GetSound( tagPath );
 
-	internal static bool IsLooped( string tagPath ) => _registry.IsLooped( tagPath );
+	internal bool IsLooped( string tagPath ) => _registry.IsLooped( tagPath );
 
 	// The resources registered for a looping sound tag, or null if none of its sounds play.
-	internal static LoopingSoundResources GetLoopingSound( string tagPath ) => _registry.GetLoopingSound( tagPath );
+	internal LoopingSoundResources GetLoopingSound( string tagPath ) => _registry.GetLoopingSound( tagPath );
 
 	// A looping sound as LoopingSoundPlayback plays it, or null.
-	internal static LoopingSoundAsset GetPlayable( string tagPath ) => _registry.GetPlayable( NormalizeTagKey( tagPath ) );
+	internal LoopingSoundAsset GetPlayable( string tagPath ) => _registry.GetPlayable( NormalizeTagKey( tagPath ) );
 
-	public static void Register( Halo3Mount mount, MountContext context, CacheFile cache, HashSet<string> registered )
+	public void Register( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
-		if ( !OpenBanks( mount ) )
+		if ( !OpenBanks() )
 			return;
 
 		var gestalt = SoundGestalt.ForCache( cache );
@@ -97,7 +95,7 @@ static class Halo3Sounds
 			}
 		}
 	}
-	static bool OpenBanks( Halo3Mount mount )
+	bool OpenBanks()
 	{
 		lock ( _lock )
 		{
@@ -106,11 +104,11 @@ static class Halo3Sounds
 			if ( _missingBanks )
 				return false;
 
-			var dll = System.IO.Path.GetFullPath( System.IO.Path.Combine( mount.FmodDirectory, "..", "..", Halo3Mount.Gen3.DllName ) );
+			var dll = System.IO.Path.GetFullPath( System.IO.Path.Combine( mount.FmodDirectory, "..", "..", mount.Game.DllName ) );
 			var banks = new SoundBanks( mount.FmodDirectory, dll, Language );
 			if ( !banks.Exists || !File.Exists( dll ) )
 			{
-				mount.Logger.Warning( $"Couldn't find Halo 3's FMOD banks in {mount.FmodDirectory} (or halo3.dll), sounds won't be available" );
+				mount.Logger.Warning( $"Couldn't find {mount.Title}'s FMOD banks in {mount.FmodDirectory} (or {mount.Game.DllName}), sounds won't be available" );
 				_missingBanks = true;
 				return false;
 			}
@@ -118,7 +116,7 @@ static class Halo3Sounds
 			global::Blam.Audio.Fsb5Vorbis.OggDecoder ??= EngineInternals.DecodeOgg;
 			if ( global::Blam.Audio.Fsb5Vorbis.OggDecoder is null )
 			{
-				mount.Logger.Warning( "This s&box build has no Ogg Vorbis decoder the mount can call (Sandbox.SoundData.FromOGG), Halo 3 sounds won't be available" );
+				mount.Logger.Warning( $"This s&box build has no Ogg Vorbis decoder the mount can call (Sandbox.SoundData.FromOGG), {mount.Title} sounds won't be available" );
 				_missingBanks = true;
 				return false;
 			}
@@ -128,11 +126,11 @@ static class Halo3Sounds
 		}
 	}
 
-	static void Register( MountContext context, SoundTag sound, SoundClasses classes )
+	void Register( MountContext context, SoundTag sound, SoundClasses classes )
 	{
 		var tag = sound.Tag;
 		var soundClass = classes?.Get( sound.SoundClass );
-		var (rangeFiles, skipFractions) = _registry.AddFiles( context, tag.Path, sound.PitchRanges, r => r.Permutations, p => p.SkipFraction, p => new Halo3SoundFileLoader( tag.Path, p ) );
+		var (rangeFiles, skipFractions) = _registry.AddFiles( context, tag.Path, sound.PitchRanges, r => r.Permutations, p => p.SkipFraction, p => new Halo3SoundFileLoader( this, tag.Path, p ) );
 
 		// As Halo 2 plays a sound (Halo2Sounds): gain = base + r * variance + the class's gain at the scale (at most 0 dB), pitch = random pitch + the scale's pitch from the first pitch range whose maximum gain bounds hold it. The event is the sound at scale 0.
 		var playback = sound.Playback;
@@ -172,7 +170,7 @@ static class Halo3Sounds
 		soundClass?.GainMin ?? 0, soundClass?.GainMax ?? 0, sound.Playback.RandomPitchMin, sound.Playback.RandomPitchMax, sound.SoundClass, 0 );
 
 	// As Halo 2's, with each track's loop marked as looping seamlessly here; lsnd flag bit 3 or the loop's own flag keeps a track spatialized for first-person playback.
-	static void RegisterLoopingSound( MountContext context, LoopingSoundTag lsnd )
+	void RegisterLoopingSound( MountContext context, LoopingSoundTag lsnd )
 	{
 		var spatialized = (lsnd.Flags & (1u << 3)) != 0;
 		var tracks = lsnd.Tracks.Select( ( t, i ) => new SoundRegistry.Track( i, t.Start?.Path, t.GetLoop( alternate: false )?.Path, t.GainDecibels, t.End?.Path,
@@ -185,7 +183,7 @@ static class Halo3Sounds
 
 	internal static float Decibels( float decibels ) => SoundRegistry.Decibels( decibels );
 
-	public static void Shutdown()
+	public void Shutdown()
 	{
 		lock ( _lock )
 		{
@@ -198,7 +196,7 @@ static class Halo3Sounds
 	}
 
 	// One permutation as a sound file, its gain baked in; sounds a looping sound plays as its loop loop seamlessly.
-	sealed class Halo3SoundFileLoader( string tagPath, SoundPermutation permutation ) : PermutationFileLoader
+	sealed class Halo3SoundFileLoader( Halo3Sounds sounds, string tagPath, SoundPermutation permutation ) : PermutationFileLoader
 	{
 		protected internal override MccMount Reader => Host as MccMount;
 
@@ -206,20 +204,20 @@ static class Halo3Sounds
 		{
 			get
 			{
-				var sample = _banks?.Find( permutation.Hash )?.Sample;
+				var sample = sounds._banks?.Find( permutation.Hash )?.Sample;
 				return sample is { SampleRate: > 0 } ? (double)sample.SampleCount / sample.SampleRate : 0;
 			}
 		}
 
 		public override PcmClip DecodeClip()
 		{
-			var banks = _banks;
+			var banks = sounds._banks;
 			if ( banks is null || !banks.Contains( permutation.Hash ) )
 				return new PcmClip( [], 1, 48000 );
 
 			var samples = banks.Decode( permutation.Hash );
 			var pcm = samples.Pcm;
-			if ( IsLooped( tagPath ) )
+			if ( sounds.IsLooped( tagPath ) )
 			{
 				var loopEnd = (int)banks.LoopEnd( permutation.Hash );
 				var trimmed = loopEnd * samples.Channels;
@@ -236,6 +234,6 @@ static class Halo3Sounds
 			return new PcmClip( pcm, samples.Channels, samples.SampleRate );
 		}
 
-		protected override DecodedSound Decode() => new( DecodeClip(), IsLooped( tagPath ) ? 0 : -1 );
+		protected override DecodedSound Decode() => new( DecodeClip(), sounds.IsLooped( tagPath ) ? 0 : -1 );
 	}
 }

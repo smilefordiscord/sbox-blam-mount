@@ -11,6 +11,8 @@ static class Halo3ObjectPhantoms
 	public static Dictionary<string, PhantomVolumes.Volume[]> Build( CacheFile cache )
 	{
 		var table = new Dictionary<string, PhantomVolumes.Volume[]>( StringComparer.OrdinalIgnoreCase );
+		if ( Gen3Mount.Of( cache ) is not { } mount )
+			return table;
 		foreach ( var tag in cache.TagsOf( "hlmt" ) )
 		{
 			if ( tag.Address == 0 || string.IsNullOrEmpty( tag.Path ) )
@@ -18,11 +20,11 @@ static class Halo3ObjectPhantoms
 			try
 			{
 				if ( Volumes( new ModelTag( tag ) ) is { Length: > 0 } volumes )
-					table[Halo3Mount.ModelPath( tag.Path )] = volumes;
+					table[mount.ModelPath( tag.Path )] = volumes;
 			}
 			catch ( Exception e )
 			{
-				MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"{cache.Name}: couldn't read the phantoms of {tag.Path}: {e.Message}" );
+				mount.Logger.Warning( e, $"{cache.Name}: couldn't read the phantoms of {tag.Path}: {e.Message}" );
 			}
 		}
 		return table;

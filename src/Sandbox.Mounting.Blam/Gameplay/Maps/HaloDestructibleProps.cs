@@ -597,7 +597,7 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 		var def = Definition ?? DestructiblePropCatalog.Find( gameIdent, modelPath );
 		if ( def?.Effects.TryGetValue( effectPath, out var meta ) == true && !string.IsNullOrEmpty( meta.LoopingSound ) ) {
 			var resources = gameIdent == "halo3"
-				? Halo3Sounds.GetLoopingSound( meta.LoopingSound )
+				? Gen3Mount.Find( gameIdent )?.Sounds.GetLoopingSound( meta.LoopingSound )
 				: gameIdent == "halo2"
 					? MccMount.Find<Halo2Mount>( "halo2" )?.Sounds?.GetLoopingSound( meta.LoopingSound )
 					: null;

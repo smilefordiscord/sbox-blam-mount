@@ -26,8 +26,6 @@ sealed partial class Halo3ParticleWorld
 	// Most dynamic lights effects keep on at once.
 	const int MaxLights = 32;
 
-	static readonly Dictionary<string, Texture> Gels = new();
-
 	// The event's light parts: the timed ones made once as its duration starts, the others kept while it shows them.
 	void ShowLights( EffectInstance effect, EventRun run )
 	{
@@ -158,10 +156,11 @@ sealed partial class Halo3ParticleWorld
 			spot.LinearAttenuation = HaloLightCode( smoothness, tag.PercentSpherical );
 			if ( tag.Gel is { Address: not 0 } gel && gel.Class == BitmapTag.Class )
 			{
-				if ( !Gels.TryGetValue( gel.Path, out var cookie ) )
+				Texture cookie = null;
+				if ( Gen3Mount.Of( gel.Cache ) is { } mount && !mount.Particles.Gels.TryGetValue( gel.Path, out cookie ) )
 				{
-					var texture = Texture.Load( Halo3Mount.TexturePath( gel.Path ) );
-					Gels[gel.Path] = cookie = texture is null || texture.IsError ? null : texture;
+					var texture = Texture.Load( mount.TexturePath( gel.Path ) );
+					mount.Particles.Gels[gel.Path] = cookie = texture is null || texture.IsError ? null : texture;
 				}
 				if ( cookie is not null )
 					spot.LightCookie = cookie;

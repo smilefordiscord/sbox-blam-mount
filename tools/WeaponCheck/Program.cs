@@ -22,17 +22,18 @@ CheckMaps();
 static void CheckMaps()
 {
 	var maps = 0;
+	var profile = Gen3Profile.Halo3;
 	using var store = new ResourceStore();
-	foreach ( var file in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ) ?? throw new Exception( "Set BLAM_MCC_DIR to the MCC install." ), "*.map" ) )
+	foreach ( var file in Directory.EnumerateFiles( Mcc.MapsDirectory( profile.GameFolder ) ?? throw new Exception( "Set BLAM_MCC_DIR to the MCC install." ), "*.map" ) )
 	{
-		using var map = CacheFile.Open( file, Gen3Game.Halo3, store );
-		if ( !map.HasTags || map.Type != CacheType.Multiplayer ) continue;
-		FirstPersonViews.Clear();
-		new FirstPersonViews().Collect( map );
-		var data = new Halo3CombatData();
+		using var map = CacheFile.Open( file, profile.Game, store );
+		if ( !map.HasTags || !profile.SandboxSource( map ) ) continue;
+		var views = new FirstPersonViews( profile.Ident, profile.Weapons );
+		views.Collect( map );
+		var data = new Halo3CombatData( views, profile.Ident );
 		data.Collect( map );
-		foreach ( var entry in SandboxWeapons.Halo3 ) Check( map.Name, data, entry.Tag );
-		Console.WriteLine( $"{map.Name}: {SandboxWeapons.Halo3.Length} weapons passed" );
+		foreach ( var entry in profile.Weapons ) Check( map.Name, data, entry.Tag );
+		Console.WriteLine( $"{map.Name}: {profile.Weapons.Length} weapons passed" );
 		maps++;
 	}
 	if ( maps == 0 ) throw new Exception( "No multiplayer maps found." );

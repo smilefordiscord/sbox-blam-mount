@@ -8,9 +8,9 @@ namespace Sandbox.Mounting.Blam.Halo3;
 static class LevelSounds
 {
 	// bspIndices: the scenario's structure BSPs the scene has (a zone set's); null for all of them.
-	public static void Build( Halo3Mount mount, CacheFile cache, IReadOnlyCollection<int> bspIndices = null )
+	public static void Build( Gen3Mount mount, CacheFile cache, IReadOnlyCollection<int> bspIndices = null )
 	{
-		if ( Halo3Sounds.Banks is null )
+		if ( mount.Sounds.Banks is null )
 			return;
 
 		var scenario = cache.Scenario;
@@ -21,13 +21,13 @@ static class LevelSounds
 		try
 		{
 			foreach ( var attachment in SoundPlacements.ReadSoundScenery( scenario ).Where( p => p.IsPlaced ).SelectMany( p => p.Sounds ) )
-				Halo3Sounds.GetLoopingSound( attachment.LoopingSound.Path )?.Prefetch();
+				mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path )?.Prefetch();
 
 			var bsps = SoundPlacements.StructureBsps( scenario );
 			var backgrounds = Enumerable.Range( 0, bsps.Count ).Where( b => bsps[b] is not null && (bspIndices is null || bspIndices.Contains( b )) )
 				.SelectMany( b => SoundPlacements.ReadClusterSounds( scenario, bsps[b] ) ).Select( c => c.BackgroundSound?.Path ).Distinct();
 			foreach ( var path in backgrounds )
-				Halo3Sounds.GetLoopingSound( path )?.Prefetch( background: true );
+				mount.Sounds.GetLoopingSound( path )?.Prefetch( background: true );
 		}
 		catch ( Exception e )
 		{
@@ -44,7 +44,7 @@ static class LevelSounds
 				var distances = (placement.DistanceMin, placement.DistanceMax);
 				foreach ( var attachment in placement.Sounds )
 				{
-					var resources = Halo3Sounds.GetLoopingSound( attachment.LoopingSound.Path );
+					var resources = mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path );
 					if ( resources is null )
 						continue;
 
@@ -69,7 +69,7 @@ static class LevelSounds
 			for ( var b = 0; b < bsps.Count; b++ )
 			{
 				if ( bsps[b] is not null && (bspIndices is null || bspIndices.Contains( b )) )
-					counts.Clusters += AddClusters( scenario, bsps[b], b, root );
+					counts.Clusters += AddClusters( mount, scenario, bsps[b], b, root );
 			}
 		}
 		catch ( Exception e )
@@ -81,12 +81,12 @@ static class LevelSounds
 	}
 
 	// Each cluster's background sound as a soundscape trigger over its box; smaller boxes are added later so they win where boxes overlap.
-	static int AddClusters( TagEntry scenario, TagEntry bsp, int bspIndex, GameObject root )
+	static int AddClusters( Gen3Mount mount, TagEntry scenario, TagEntry bsp, int bspIndex, GameObject root )
 	{
 		var count = 0;
 		foreach ( var cluster in SoundPlacements.ReadClusterSounds( scenario, bsp ).OrderByDescending( Volume ) )
 		{
-			var background = Halo3Sounds.GetLoopingSound( cluster.BackgroundSound?.Path );
+			var background = mount.Sounds.GetLoopingSound( cluster.BackgroundSound?.Path );
 			if ( background?.Soundscape is null )
 				continue;
 

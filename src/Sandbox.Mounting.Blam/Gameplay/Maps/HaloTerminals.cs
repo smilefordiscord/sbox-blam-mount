@@ -89,7 +89,7 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 
 	void StartAmbientLoop() {
 		if ( Application.IsHeadless || _ambientLoop.IsValid() ) return;
-		var resources = Halo3Sounds.GetLoopingSound( "sound/device_machines/terminals/terminal_loop/terminal_loop" );
+		var resources = Gen3Mount.Find( Halo3Game.Ident )?.Sounds.GetLoopingSound( "sound/device_machines/terminals/terminal_loop/terminal_loop" );
 		if ( resources is null ) return;
 
 		_ambientLoop = Scene.CreateLocalObject( "halo3_terminal_loop" );

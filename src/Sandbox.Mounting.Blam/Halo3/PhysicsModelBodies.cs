@@ -13,11 +13,11 @@ static class PhysicsModelBodies
 	public static void Add( ModelBuilder builder, PhysicsModelPlan plan, ModelTag hlmt, RenderModelTag render, string[] bones, Transform[] pose, float scale )
 	{
 		var trace = hlmt?.CollisionModel is { } collTag ? PrepareTraceMesh( new CollisionModelTag( collTag ), render, pose, scale ) : null;
-		AddPrepared( builder, plan, bones, pose, scale, trace );
+		AddPrepared( builder, plan, bones, pose, scale, trace, Gen3Mount.Of( render.Tag.Cache )?.Surfaces );
 	}
 
 	// Adds a prepared Halo 3 physics plan and collision trace mesh to a ModelBuilder on the main thread.
-	public static void AddPrepared( ModelBuilder builder, PhysicsModelPlan plan, string[] bones, Transform[] pose, float scale, PreparedTraceMesh trace )
+	public static void AddPrepared( ModelBuilder builder, PhysicsModelPlan plan, string[] bones, Transform[] pose, float scale, PreparedTraceMesh trace, Halo3Surfaces surfaces )
 	{
 		var bindPoses = new Transform[plan.Bodies.Count];
 		var boned = new bool[plan.Bodies.Count];
@@ -31,7 +31,7 @@ static class PhysicsModelBodies
 				: boned[i] ? pose[body.RenderNode] : Transform.Zero;
 			bindPoses[i] = bindPose;
 
-			var surface = ThreadSafe.IsMainThread ? Halo3Surfaces.Get( body.Material ) : null;
+			var surface = ThreadSafe.IsMainThread ? surfaces?.Get( body.Material ) : null;
 			var built = builder.AddBody( body.Mass, surface, boned[i] ? bones[body.RenderNode] : null );
 			built.SetDamping( body.LinearDamping, body.AngularDamping );
 			if ( boned[i] )

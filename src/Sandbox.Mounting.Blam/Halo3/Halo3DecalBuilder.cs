@@ -9,13 +9,13 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // The projection is done on a worker (Start); materials and models are made on the main thread (Build).
 static class Halo3DecalBuilder
 {
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models ) => Build( mount, cache, models, Start( mount, cache ) );
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models ) => Build( mount, cache, models, Start( mount, cache ) );
 
 	// Starts projecting every BSP's decals on a worker, inside the mount's Read so shutdown waits for it.
-	public static Task<List<PreparedBsp>> Start( Halo3Mount mount, CacheFile cache, CancellationToken cancel = default ) =>
+	public static Task<List<PreparedBsp>> Start( Gen3Mount mount, CacheFile cache, CancellationToken cancel = default ) =>
 		Task.Run( () => mount.Read( () => Prepare( mount, cache, cancel ) ), cancel );
 
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models, Task<List<PreparedBsp>> prepared )
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models, Task<List<PreparedBsp>> prepared )
 	{
 		var bsps = prepared.GetAwaiter().GetResult();
 		var materials = new Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material>();
@@ -23,7 +23,7 @@ static class Halo3DecalBuilder
 		{
 			try
 			{
-				BuildBsp( cache, bsp, materials, models );
+				BuildBsp( mount, cache, bsp, materials, models );
 			}
 			catch ( Exception e )
 			{
@@ -42,7 +42,7 @@ static class Halo3DecalBuilder
 
 	internal sealed record PreparedBsp( ScenarioStructureBsp Reference, StructureBspTag Bsp, List<PreparedDecal> Decals, List<AlbedoRegion> Albedo );
 
-	static List<PreparedBsp> Prepare( Halo3Mount mount, CacheFile cache, CancellationToken cancel )
+	static List<PreparedBsp> Prepare( Gen3Mount mount, CacheFile cache, CancellationToken cancel )
 	{
 		var scenario = new ScenarioTag( cache.Scenario );
 		var bsps = new ScenarioStructureBsps( cache );
@@ -57,7 +57,7 @@ static class Halo3DecalBuilder
 
 			try
 			{
-				if ( PrepareBsp( scenario, bsps, reference, placed, systems ) is { } bsp )
+				if ( PrepareBsp( mount, scenario, bsps, reference, placed, systems ) is { } bsp )
 					prepared.Add( bsp );
 			}
 			catch ( Exception e )
@@ -68,7 +68,7 @@ static class Halo3DecalBuilder
 		return prepared;
 	}
 
-	static PreparedBsp PrepareBsp( ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems )
+	static PreparedBsp PrepareBsp( Gen3Mount mount, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems )
 	{
 		var bsp = new StructureBspTag( reference.Bsp );
 		var decals = BspDecals.Read( bsp, scenario );
@@ -123,7 +123,7 @@ static class Halo3DecalBuilder
 				var terms = surface is null ? "" : Halo3Materials.SurfaceTermsKey( piece.Decal.RenderMethod, ShaderTag.Get( surface ) );
 				var index = system.Decals.ToList().IndexOf( piece.Decal );
 				var on = surface is null ? "" : $"_on_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( surface.Path ) )}";
-				var name = $"halo3/{path}/decals/{Halo3Mount.ResourcePath( system.Tag.Path )}_{index}_{lighting.ToString().ToLowerInvariant()}{on}.vmat";
+				var name = $"{mount.BuiltName( path )}/decals/{MccMount.ResourcePath( system.Tag.Path )}_{index}_{lighting.ToString().ToLowerInvariant()}{on}.vmat";
 
 				var vertices = new List<Halo3Vertex>( piece.Triangles.Count );
 				foreach ( var v in piece.Triangles )
@@ -180,7 +180,7 @@ static class Halo3DecalBuilder
 		return prepared.Count == 0 && albedo.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, albedo );
 	}
 
-	static void BuildBsp( CacheFile cache, PreparedBsp prepared, Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material> materials, List<Model> models )
+	static void BuildBsp( Gen3Mount mount, CacheFile cache, PreparedBsp prepared, Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material> materials, List<Model> models )
 	{
 		var (reference, bsp, decals, albedo) = prepared;
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
@@ -204,12 +204,12 @@ static class Halo3DecalBuilder
 			if ( surfaceMaterials.TryGetValue( key, out var material ) )
 				return material;
 			// A copy: Halo3Materials.Create shares the level's own material.
-			var name = StructureBspBuilder.MaterialName( $"halo3/{path}", shader, lighting, cubemap );
-			material = Halo3MaterialParams.CreateCopy( Halo3Materials.Create( name, shader, lighting, lighting == Halo3Lighting.PerPixel ? lightmap : null, cubemap: cubemap ), name.Replace( ".vmat", $"_decal{surfaceMaterials.Count}.vmat" ) );
+			var name = StructureBspBuilder.MaterialName( mount.BuiltName( path ), shader, lighting, cubemap );
+			material = Halo3MaterialParams.CreateCopy( mount.Materials.Create( name, shader, lighting, lighting == Halo3Lighting.PerPixel ? lightmap : null, cubemap: cubemap ), name.Replace( ".vmat", $"_decal{surfaceMaterials.Count}.vmat" ) );
 			if ( material is not null )
 			{
 				for ( var k = 0; k < layers.Count; k++ )
-					Halo3Materials.AddDecalAlbedo( material, k, layers[k] );
+					mount.Materials.AddDecalAlbedo( material, k, layers[k] );
 				Halo3MaterialParams.Commit( material );
 			}
 			return surfaceMaterials[key] = material;
@@ -222,7 +222,7 @@ static class Halo3DecalBuilder
 			{
 				var key = (piece.Decal, piece.Lighting, piece.Lighting == Halo3Lighting.PerPixel ? lightmap : null, piece.SurfaceTerms);
 				if ( !materials.TryGetValue( key, out var material ) )
-					materials[key] = material = Halo3Materials.CreateDecal( piece.MaterialName, piece.Decal, piece.Lighting, lightmap, piece.Surface is null ? null : ShaderTag.Get( piece.Surface ) );
+					materials[key] = material = mount.Materials.CreateDecal( piece.MaterialName, piece.Decal, piece.Lighting, lightmap, piece.Surface is null ? null : ShaderTag.Get( piece.Surface ) );
 				if ( material is null )
 					continue;
 
@@ -261,12 +261,12 @@ static class Halo3DecalBuilder
 			return;
 
 		var root = new GameObject( true, $"{name} decals" );
-		AddModel( root, $"halo3/{path}_decals.vmdl", meshes.Select( m => (m.Key, m.Value) ), models );
+		AddModel( root, $"{mount.BuiltName( path )}_decals.vmdl", meshes.Select( m => (m.Key, m.Value) ), models );
 		var groups = DecalBatches.Group( blendedPieces, BlendedCell );
 		for ( var k = 0; k < groups.Count; k++ )
 		{
 			var go = new GameObject( root, true, $"blended {k}" );
-			AddModel( go, $"halo3/{path}_decal{k}.vmdl", groups[k].Select( b => (blended[b.Pieces[0]].Material, b.Pieces.SelectMany( i => blended[i].Vertices ).ToList()) ), models );
+			AddModel( go, $"{mount.BuiltName( path )}_decal{k}.vmdl", groups[k].Select( b => (blended[b.Pieces[0]].Material, b.Pieces.SelectMany( i => blended[i].Vertices ).ToList()) ), models );
 		}
 	}
 
