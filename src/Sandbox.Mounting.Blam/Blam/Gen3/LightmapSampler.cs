@@ -238,6 +238,7 @@ public sealed class LightmapSampler
 	{
 		IsVmf = cache.Game.StaticLighting == Gen3StaticLighting.DualVmf;
 		var vmf = IsVmf ? new VmfScene( cache ) : null;
+		_objectHitSun = vmf?.AnalyticOf( ReachVmf.SkySunLight, default );
 		foreach ( var reference in new ScenarioStructureBsps( cache ).SceneBsps )
 		{
 			if ( reference.Bsp is null || reference.Lightmap is null )
@@ -478,6 +479,12 @@ public sealed class LightmapSampler
 	static int Cell( float v ) => (int)MathF.Floor( v / CellSize );
 
 	static long CellKey( int x, int y ) => (long)x << 32 | (uint)y;
+
+	// Reach's analytic light for a sample that hit another object: sky 0's sun.
+	readonly LightProbe _objectHitSun;
+
+	// The light of an object whose ray hit another object first (ObjectHitLighting).
+	public LightProbe ObjectHit( LightProbe hit, float? occlusion ) => ObjectHitLighting.Probe( hit, occlusion, IsVmf, _objectHitSun );
 
 	// What Halo 3 samples for an object without a baked probe: one ray straight down from the top of its bounding sphere (centre, radius at least 0.05), 10 x max(radius, 0.4) long.
 	public LightmapSample? SampleObject( Vector3 center, float radius )

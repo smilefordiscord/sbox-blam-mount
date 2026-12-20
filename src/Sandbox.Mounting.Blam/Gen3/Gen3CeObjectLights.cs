@@ -115,7 +115,7 @@ sealed class Gen3CeObjectLights
 
 		if ( jumped || System.Numerics.Vector3.Distance( center, lit.SampledAt ) >= ResampleDistance )
 		{
-			if ( Sample( center, radius ) is var (target, scale) )
+			if ( Sample( renderer, center, radius ) is var (target, scale) )
 			{
 				lit.Target = target;
 				lit.TargetScale = scale;
@@ -167,17 +167,19 @@ sealed class Gen3CeObjectLights
 		lit.AppliedScale = lit.Scale;
 	}
 
-	(CeLight Light, float Scale)? Sample( System.Numerics.Vector3 center, float radius )
+	(CeLight Light, float Scale)? Sample( ModelRenderer renderer, System.Numerics.Vector3 center, float radius )
 	{
-		var sample = _sampler?.SampleObject( center, radius );
-		if ( sample is { Vmf: true } vmf )
+		// A ray that meets another lit Halo object first takes its light; view models keep the lightmap.
+		var hit = renderer.RenderOptions.Overlay ? null : Gen3ObjectHits.Probe( renderer.Scene, _cache, _sampler, renderer.GameObject, center, radius );
+		var sample = hit is null ? _sampler?.SampleObject( center, radius ) : null;
+		if ( sample is { Vmf: true } || (hit is not null && _sampler.IsVmf) )
 		{
 			// Reach's vMF probe: its main light the analytic light, else the lobe.
-			var light = vmf.ToProbe();
+			var light = hit ?? sample.Value.ToProbe();
 			var main = light.DominantIntensity != System.Numerics.Vector3.Zero ? light.DominantDirection : light.Coefficients[0];
 			return ToCe( n => ReachVmf.IrradianceToward( light, n ), main, _scale );
 		}
-		var probe = sample?.ToProbe() ?? _sky;
+		var probe = hit ?? sample?.ToProbe() ?? _sky;
 		return probe is null ? null : ToCe( n => LightmapSample.IrradianceToward( probe.Coefficients, n ), probe.DominantDirection, _scale );
 	}
 

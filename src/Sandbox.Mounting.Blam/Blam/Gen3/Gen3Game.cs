@@ -233,6 +233,7 @@ public sealed record Gen3Game
 				LightingBlue = 0x1A4,
 				VmfProbe = 0x1E4,
 				VmfSun = 0x224,
+				VolumeSamples = 0x24C,
 			},
 			Bitmap = Halo3.Offsets.Bitmap with
 			{

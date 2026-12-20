@@ -58,6 +58,7 @@ sealed partial class Gen3ParticleWorld
 
 	const byte Collided = 0x1;
 	const byte AtRest = 0x2;
+	const byte HasCollided = 0x4;
 
 	sealed class SystemInstance
 	{
@@ -609,21 +610,23 @@ sealed partial class Gen3ParticleWorld
 		p.Rotation += p.AngularVelocity * dt;
 
 		SystemInputs( system, location );
+		var turbXform = movement.Turbulence
+			? Gen3ParticleMovement.EvaluateTurbulenceXform( movement.TurbulenceUOffset, movement.TurbulenceVOffset, movement.TurbulenceUScale, movement.TurbulenceVScale, _inputs )
+			: default;
 		ParticleInputs( system, p, p.Age, p.Rotation );
 
-		// Reach turbulence (movement type 4): sample 2D turbulence texture at (emitTime + scroll, rnd2.x), remap [0,1] -> [-0.5,0.5], scale by amplitude and add to position (particle_update_0_dx).
+		// Reach turbulence (movement type 4) transforms (emitTime, C5) by m_turbulence_xform and displaces position by (tex - 0.5) * amplitude * dt.
 		if ( movement.Turbulence )
 		{
 			var amplitude = Evaluate( movement.TurbulenceAmplitude, 0 );
 			if ( MathF.Abs( amplitude ) > 1e-6f )
 			{
-				var scroll = Evaluate( movement.TurbulenceScroll, 0 );
-				var u = p.EmitTime + scroll;
-				var v = p.C5;
-				var sample = movement.TurbulenceField is not null
-					? movement.TurbulenceField.Sample( u, v ) - new Vector3( 0.5f )
-					: FallbackTurbulence( u, v );
-				p.Position += sample * (amplitude * dt);
+				var uv = Gen3ParticleMovement.TurbulenceUv( p.EmitTime, p.C5, turbXform );
+				var raw = movement.TurbulenceField is not null
+					? movement.TurbulenceField.Sample( uv.X, uv.Y )
+					: FallbackTurbulence( uv.X, uv.Y ) + new Vector3( 0.5f );
+				var delta = Gen3ParticleMovement.TurbulenceDelta( new System.Numerics.Vector3( raw.x, raw.y, raw.z ), amplitude, dt );
+				p.Position += new Vector3( delta.X, delta.Y, delta.Z );
 			}
 		}
 
@@ -636,10 +639,12 @@ sealed partial class Gen3ParticleWorld
 			p.Velocity += (system.Definition.Local ? accel : location.Rotation * accel) * dt;
 		}
 
+		var gravityAccel = 0f;
 		if ( movement.Physics )
 		{
 			// In a local system the location's up is its z: gravity pulls along the marker's down.
-			p.Velocity.z -= Evaluate( movement.Gravity, 0 ) * Gravity * dt;
+			gravityAccel = Evaluate( movement.Gravity, 0 ) * Gravity;
+			p.Velocity.z -= gravityAccel * dt;
 			p.Velocity *= 1 - Math.Clamp( Evaluate( movement.Drag, 0 ) * dt, 0, 1 );
 			p.AngularVelocity *= 1 - Math.Clamp( Evaluate( movement.AngularDrag, 0 ) * dt, 0, 1 );
 		}
@@ -647,7 +652,6 @@ sealed partial class Gen3ParticleWorld
 		if ( !movement.Collides || system.Definition.Local )
 			return true;
 
-		// The collider looks 12 ticks ahead, every sixth tick while nothing is near; a hit within the first two ticks is now.
 		if ( p.Countdown > 0 )
 		{
 			p.Countdown--;
@@ -655,40 +659,99 @@ sealed partial class Gen3ParticleWorld
 		}
 
 		var from = p.Previous;
-		var ahead = p.Velocity * (dt * 12);
-		if ( !Trace( from, ahead, out var fraction, out var point, out var normal ) )
+		if ( system.IsReach )
+		{
+			// Reach's collider looks 5 ticks ahead along the gravity-curved path and triggers when the hit is within the first tick (t < 0.2).
+			var lookahead = Gen3ParticleMovement.ReachLookaheadDelta( new System.Numerics.Vector3( p.Velocity.x, p.Velocity.y, p.Velocity.z ), gravityAccel, dt );
+			var ahead = new Vector3( lookahead.X, lookahead.Y, lookahead.Z );
+			if ( !Trace( from, ahead, out var fraction, out var point, out var normal ) )
+			{
+				p.Countdown = 4;
+				p.Flags &= unchecked((byte)~Collided);
+				return true;
+			}
+
+			if ( fraction >= Gen3ParticleMovement.ReachHitFractionThreshold )
+			{
+				p.Countdown = (byte)Math.Clamp( (int)(fraction * Gen3ParticleMovement.ReachLookaheadTicks) - 1, 0, 4 );
+				p.Flags &= unchecked((byte)~Collided);
+				return true;
+			}
+
+			var (bouncedVel, bouncedAng) = Gen3ParticleMovement.Bounce(
+				new System.Numerics.Vector3( p.Velocity.x, p.Velocity.y, p.Velocity.z ),
+				p.AngularVelocity,
+				new System.Numerics.Vector3( normal.x, normal.y, normal.z ),
+				Evaluate( movement.Friction, 0 ),
+				Evaluate( movement.Elasticity, 0 ) );
+			p.Position = point + normal * Gen3ParticleMovement.SurfaceOffset;
+			p.Velocity = new Vector3( bouncedVel.X, bouncedVel.Y, bouncedVel.Z );
+			p.AngularVelocity = bouncedAng;
+			p.Countdown = 0;
+
+			var particle = system.Definition.Particle;
+			if ( (p.Flags & Collided) == 0 )
+			{
+				if ( (p.Flags & HasCollided) == 0 && particle.FirstCollisionEffect is { } firstCollision )
+					Contact( firstCollision, system, location, p, normal );
+				else if ( particle.CollisionEffect is { } collision )
+					Contact( collision, system, location, p, normal );
+				p.Flags |= Collided | HasCollided;
+			}
+
+			if ( particle.Tag.DiesOnStructureCollision )
+				return false;
+
+			if ( normal.z > FloorNormal && p.Velocity.LengthSquared <= RestSpeed * RestSpeed )
+			{
+				if ( particle.Tag.DiesAtRest )
+					return false;
+
+				p.Flags |= AtRest;
+				p.Velocity = Vector3.Zero;
+			}
+
+			return true;
+		}
+
+		// The Halo 3/ODST collider looks 12 ticks ahead, every sixth tick while nothing is near; a hit within the first two ticks is now.
+		var h3Ahead = p.Velocity * (dt * 12);
+		if ( !Trace( from, h3Ahead, out var h3Fraction, out var h3Point, out var h3Normal ) )
 		{
 			p.Countdown = 5;
 			return true;
 		}
 
-		if ( fraction > 1 / 6f )
+		if ( h3Fraction > 1 / 6f )
 		{
-			p.Countdown = (byte)Math.Clamp( (int)(fraction * 12) - 2, 0, 5 );
+			p.Countdown = (byte)Math.Clamp( (int)(h3Fraction * 12) - 2, 0, 5 );
 			return true;
 		}
 
-		var friction = Math.Clamp( Evaluate( movement.Friction, 0 ), 0, 1 );
-		var elasticity = Math.Clamp( Evaluate( movement.Elasticity, 0 ), 0, 1 );
-		var into = normal * p.Velocity.Dot( normal );
-		p.Position = point + normal * 0.005f;
-		p.Velocity = (p.Velocity - into) * (1 - friction) - into * elasticity;
-		p.AngularVelocity *= 1 - friction;
+		var (h3Vel, h3Ang) = Gen3ParticleMovement.Bounce(
+			new System.Numerics.Vector3( p.Velocity.x, p.Velocity.y, p.Velocity.z ),
+			p.AngularVelocity,
+			new System.Numerics.Vector3( h3Normal.x, h3Normal.y, h3Normal.z ),
+			Evaluate( movement.Friction, 0 ),
+			Evaluate( movement.Elasticity, 0 ) );
+		p.Position = h3Point + h3Normal * Gen3ParticleMovement.SurfaceOffset;
+		p.Velocity = new Vector3( h3Vel.X, h3Vel.Y, h3Vel.Z );
+		p.AngularVelocity = h3Ang;
 
-		var particle = system.Definition.Particle;
+		var h3Particle = system.Definition.Particle;
 		if ( (p.Flags & Collided) == 0 )
 		{
 			p.Flags |= Collided;
-			if ( particle.CollisionEffect is { } collision )
-				Contact( collision, system, location, p, normal );
+			if ( h3Particle.CollisionEffect is { } h3Collision )
+				Contact( h3Collision, system, location, p, h3Normal );
 		}
 
-		if ( particle.Tag.DiesOnStructureCollision )
+		if ( h3Particle.Tag.DiesOnStructureCollision )
 			return false;
 
-		if ( normal.z > FloorNormal && p.Velocity.LengthSquared <= RestSpeed * RestSpeed )
+		if ( h3Normal.z > FloorNormal && p.Velocity.LengthSquared <= RestSpeed * RestSpeed )
 		{
-			if ( particle.Tag.DiesAtRest )
+			if ( h3Particle.Tag.DiesAtRest )
 				return false;
 
 			p.Flags |= AtRest;
