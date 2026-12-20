@@ -811,6 +811,9 @@ public sealed record Gen3Game
 			// The sbsp's render and decorator geometry sit 0xC earlier like the rest of it.
 			RenderGeometry = h3.RenderGeometry with { StructureBspOffset = 0x2E4, StructureBspDecoratorOffset = 0x1CC },
 
+			// sncl: entries are 0xC0 with a field inserted at 0x10, so the distances and gains sit 4 bytes later than Halo 3's.
+			SoundClasses = h3.SoundClasses with { ClassSize = 0xC0, DontPlayDistance = 0x38, AttackDistance = 0x3C, MinimumDistance = 0x40, MaximumDistance = 0x44, GainMin = 0x48, GainMax = 0x4C },
+
 			// ugh!: a pitch range distances block at 0x34 moves the rest +0xC; pitch range parameters gain a distance index before the bounds.
 			SoundGestalt = h3.SoundGestalt with
 			{

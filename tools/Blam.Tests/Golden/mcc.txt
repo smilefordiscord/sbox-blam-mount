@@ -3934,7 +3934,7 @@ halo3odst/c100 scenario:bsps 1 0 E104552DFB275011
 halo3odst/c100 scenario:camera_fx 1 0 ADC7824C21841FAA
 halo3odst/c100 scenario:screen_effect 1 0 FCFA5632CEF84A21
 halo3odst/c100 scenario:scripts 1 0 106957BAB818AA93
-halo3odst/c100 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/c100 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/c100 scenario:weather 1 0 6242833ED853EAA1
 halo3odst/c100 scenario:zone_sets 1 0 D9B559C194AE2F01
 halo3odst/c100 sounds 675 0 EE40ABB4E59EFDE0
@@ -3970,7 +3970,7 @@ halo3odst/c200 scenario:bsps 1 0 751E3EA5956C535B
 halo3odst/c200 scenario:camera_fx 1 0 4C441E5992893263
 halo3odst/c200 scenario:screen_effect 1 0 E971171875B50F36
 halo3odst/c200 scenario:scripts 1 0 D64F599B391DBE01
-halo3odst/c200 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/c200 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/c200 scenario:weather 1 0 6242833ED853EAA1
 halo3odst/c200 scenario:zone_sets 1 0 62A61DCD4CF029A4
 halo3odst/c200 sounds 598 0 951DC31DAD6DB7B4
@@ -4008,7 +4008,7 @@ halo3odst/h100 scenario:bsps 1 0 996FE062570BC428
 halo3odst/h100 scenario:camera_fx 1 0 757B3C918A9CBEEC
 halo3odst/h100 scenario:screen_effect 1 0 F6DF19E9788BBA18
 halo3odst/h100 scenario:scripts 1 0 5156FBBA51080EC4
-halo3odst/h100 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/h100 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/h100 scenario:weather 1 0 ABFCACDA4D35886E
 halo3odst/h100 scenario:zone_sets 1 0 C6177FBE369D8ED4
 halo3odst/h100 sounds 7745 0 B5833178A9631324
@@ -4046,7 +4046,7 @@ halo3odst/l200 scenario:bsps 1 0 176D0AF9A522E255
 halo3odst/l200 scenario:camera_fx 1 0 675EC222F6C3CDEE
 halo3odst/l200 scenario:screen_effect 1 0 D3382D8A9CF007CC
 halo3odst/l200 scenario:scripts 1 0 0D63CA0FF64899BA
-halo3odst/l200 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/l200 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/l200 scenario:weather 1 0 52A999D7C581A72A
 halo3odst/l200 scenario:zone_sets 1 0 DAF833D6676D9C2F
 halo3odst/l200 sounds 7809 0 4A42AA55D031C7A7
@@ -4084,7 +4084,7 @@ halo3odst/l300 scenario:bsps 1 0 B6046109C6F6FC79
 halo3odst/l300 scenario:camera_fx 1 0 1B224AFD3027B984
 halo3odst/l300 scenario:screen_effect 1 0 D6C1BDE454C9C556
 halo3odst/l300 scenario:scripts 1 0 5A032AD36DFA92F7
-halo3odst/l300 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/l300 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/l300 scenario:weather 1 0 52A999D7C581A72A
 halo3odst/l300 scenario:zone_sets 1 0 8F6E11E6391ECAEA
 halo3odst/l300 sounds 7807 0 36542B777CD696EA
@@ -4122,7 +4122,7 @@ halo3odst/sc100 scenario:bsps 1 0 865B15BB4721B839
 halo3odst/sc100 scenario:camera_fx 1 0 073016F160F9D3A9
 halo3odst/sc100 scenario:screen_effect 1 0 97143BA3833C2FE2
 halo3odst/sc100 scenario:scripts 1 0 61AAFF8DC9E2C7E9
-halo3odst/sc100 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/sc100 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/sc100 scenario:weather 1 0 C193BAFEBEABE9D4
 halo3odst/sc100 scenario:zone_sets 1 0 FB33CA219F5F8495
 halo3odst/sc100 sounds 7650 0 16F318D24910D47D
@@ -4160,7 +4160,7 @@ halo3odst/sc110 scenario:bsps 1 0 F66EDA8CE98F4978
 halo3odst/sc110 scenario:camera_fx 1 0 F76D7E8E942ABFEC
 halo3odst/sc110 scenario:screen_effect 1 0 9250CF9C3D3CF6F3
 halo3odst/sc110 scenario:scripts 1 0 C85B8BA6359C6B7D
-halo3odst/sc110 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/sc110 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/sc110 scenario:weather 1 0 52A999D7C581A72A
 halo3odst/sc110 scenario:zone_sets 1 0 78B6CBD64BCE6F3A
 halo3odst/sc110 sounds 7621 0 3A08FFB9CF756BF0
@@ -4198,7 +4198,7 @@ halo3odst/sc120 scenario:bsps 1 0 98387C16FF7E195E
 halo3odst/sc120 scenario:camera_fx 1 0 172D382CCFA3D11D
 halo3odst/sc120 scenario:screen_effect 1 0 208E689EECCFE3FC
 halo3odst/sc120 scenario:scripts 1 0 6191CDB7F704A2F0
-halo3odst/sc120 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/sc120 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/sc120 scenario:weather 1 0 52A999D7C581A72A
 halo3odst/sc120 scenario:zone_sets 1 0 F97BFFB4C565D75B
 halo3odst/sc120 sounds 7622 0 3D2073BC580A8D4C
@@ -4236,7 +4236,7 @@ halo3odst/sc130 scenario:bsps 1 0 AD10A257D7F5CC18
 halo3odst/sc130 scenario:camera_fx 1 0 AEA10B8F9A20C662
 halo3odst/sc130 scenario:screen_effect 1 0 ACE662B2DE98CE78
 halo3odst/sc130 scenario:scripts 1 0 63EF379128B6F8B6
-halo3odst/sc130 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/sc130 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/sc130 scenario:weather 1 0 52A999D7C581A72A
 halo3odst/sc130 scenario:zone_sets 1 0 B95AA650A860675A
 halo3odst/sc130 sounds 7659 0 37C0188E1F67986B
@@ -4274,7 +4274,7 @@ halo3odst/sc140 scenario:bsps 1 0 57E508900C3A3703
 halo3odst/sc140 scenario:camera_fx 1 0 1C6278C06DBC3918
 halo3odst/sc140 scenario:screen_effect 1 0 1F34AEE6E324B800
 halo3odst/sc140 scenario:scripts 1 0 95E09224AF8350E0
-halo3odst/sc140 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/sc140 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/sc140 scenario:weather 1 0 52A999D7C581A72A
 halo3odst/sc140 scenario:zone_sets 1 0 A00DF23EBCAEFFDE
 halo3odst/sc140 sounds 7623 0 2172F56C6EF6029A
@@ -4312,7 +4312,7 @@ halo3odst/sc150 scenario:bsps 1 0 F6771BABCE7424E8
 halo3odst/sc150 scenario:camera_fx 1 0 F93E00390C794D73
 halo3odst/sc150 scenario:screen_effect 1 0 913CB7DD9A682321
 halo3odst/sc150 scenario:scripts 1 0 2C65628ECD7BC7C4
-halo3odst/sc150 scenario:sound_classes 1 0 74D9A94111DE805A
+halo3odst/sc150 scenario:sound_classes 1 0 45CE8D87C3D693A4
 halo3odst/sc150 scenario:weather 1 0 E448F5805FCC7A65
 halo3odst/sc150 scenario:zone_sets 1 0 B40E66C8C5755EAA
 halo3odst/sc150 sounds 4096 0 9EB1DE8A59B63DC1
