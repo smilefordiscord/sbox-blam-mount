@@ -1033,7 +1033,7 @@ static class RenderModelBuilder
 			if ( opaque.TryGetValue( index, out var known ) )
 				return known;
 			var tag = index >= 0 && index < model.Materials.Count && model.Materials[index] is { Address: not 0 } shader ? ShaderTag.Get( shader ) : null;
-			return opaque[index] = tag?.Definition is not null && tag.Kind != "decal" && tag.Option( "blend_mode" ) is null or "opaque";
+			return opaque[index] = tag?.Definition is not null && tag.Kind != "decal" && Gen3MaterialModes.Option( tag, "blend_mode" ) is null or "opaque";
 		}
 
 		var triangles = new List<SurfaceTriangle>();

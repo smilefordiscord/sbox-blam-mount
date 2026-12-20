@@ -539,6 +539,17 @@ SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAM
 	#define g_vBumpDetailMapScroll H3Param( 114, float4( 0.0, 0.0, 0.0, 0.0 ) )
 	#define g_flBumpDetailMapSrgb H3Param( 112, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
 	#define g_flBumpDetailMapUnsigned H3Param( 112, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+	// Reach's second and third bump detail maps (detail_blend, three_detail_blend), in terrain-only slots.
+	#define g_tBumpDetailMap2 H3Texture( 50, float4( 0.5, 0.5, 1.0, 1.0 ) )
+	#define g_vBumpDetailMap2Xform H3Param( 51, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vBumpDetailMap2Scroll H3Param( 52, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flBumpDetailMap2Srgb H3Param( 50, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_flBumpDetailMap2Unsigned H3Param( 50, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
+	#define g_tBumpDetailMap3 H3Texture( 62, float4( 0.5, 0.5, 1.0, 1.0 ) )
+	#define g_vBumpDetailMap3Xform H3Param( 63, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vBumpDetailMap3Scroll H3Param( 64, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flBumpDetailMap3Srgb H3Param( 62, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_flBumpDetailMap3Unsigned H3Param( 62, float4( -1.0, 0.0, 0.0, 0.0 ) ).z
 	#define g_tBumpDetailMaskMap H3Texture( 115, float4( 1.0, 1.0, 1.0, 1.0 ) )
 	#define g_vBumpDetailMaskMapXform H3Param( 116, float4( 1.0, 1.0, 0.0, 0.0 ) )
 	#define g_vBumpDetailMaskMapScroll H3Param( 117, float4( 0.0, 0.0, 0.0, 0.0 ) )
@@ -606,6 +617,8 @@ float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >
 // Category modes, from the render method's options (Halo3Materials.cs has the numbering).
 #define g_flAlbedoMode H3Param( 141, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 #define g_flBumpMode H3Param( 142, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+// blend_alpha (Reach): scales the base map's alpha that blends the detail maps (albedo and bump detail_blend, three_detail_blend).
+#define g_flBlendAlpha H3Param( 142, float4( 0.0, 1.0, 0.0, 0.0 ) ).y
 #define g_flAlphaTest H3Param( 143, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 #define g_flSpecularMaskMode H3Param( 144, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 #define g_flMaterialModel H3Param( 145, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
@@ -692,7 +705,7 @@ float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >
 // Decals' tint (tint_color, intensity) and the level's static lighting.
 #define g_vTint H3Param( 211, float4( 1.0, 1.0, 1.0, 1.0 ) )
 
-// Static lighting (Halo3Lighting): 0 neutral, 1 per pixel, 2 per vertex, 3 probe, 4 vertex colour (Sh0.rgb, diffuse only: the sky's static_per_vertex_color).
+// Static lighting (Halo3Lighting): 0 neutral, 1 per pixel, 2 per vertex, 3 probe, 4 vertex colour (Sh0.rgb, diffuse only: the sky's static_per_vertex_color), 5 flat (the neutral ambient plus the s&box sun, for a game whose baked light the mount doesn't read yet).
 #define g_flLightingMode H3Param( 212, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 // The BSP's lightmap arrays as bindless indices (Texture.Index; -1 for none) and their five decode scales (Lbsp +0x08, +0x20, +0x38, +0x50, +0x68).
@@ -1013,9 +1026,25 @@ Halo3Light H3NeutralLight()
 	return l;
 }
 
+// Flat lighting: the neutral ambient, and the s&box sun as the dominant light in Halo's units (its colour times H3WhitePoint less the exposure, as H3DynamicLights brings s&box lights in) so the exposure after it gives what a stock material shows.
+Halo3Light H3FlatLight()
+{
+	Halo3Light l = H3NeutralLight();
+	if ( g_DirectionalLightEnabled )
+	{
+		l.Direction = -normalize( g_DirectionalLightDirection.xyz );
+		l.SunDirection = l.Direction;
+		l.Intensity = max( g_DirectionalLightColor.rgb, 0 ) * H3WhitePoint * exp2( -H3Stops() ) / 0.281;
+		l.SunIntensity = l.Intensity;
+	}
+	return l;
+}
+
 Halo3Light H3StaticLight( PixelInput i )
 {
 	int mode = (int)round( g_flLightingMode );
+	if ( mode == 5 )
+		return H3FlatLight();
 	if ( mode == 1 && g_flLightprobeArray >= 0 )
 	{
 		float2 uv = i.vTextureCoords.zw;
@@ -1611,7 +1640,7 @@ float4 H3Albedo( float2 uv, float3 viewWs, float3 normalWs )
 	{
 		case 1: // detail_blend
 		{
-			float4 blended = lerp( detail, SAMPLE( DetailMap2, uv ), base.a );
+			float4 blended = lerp( detail, SAMPLE( DetailMap2, uv ), saturate( base.a * g_flBlendAlpha ) );
 			a = float4( base.rgb * blended.rgb * DetailMultiplier, blended.a );
 			break;
 		}
@@ -1628,7 +1657,8 @@ float4 H3Albedo( float2 uv, float3 viewWs, float3 normalWs )
 		}
 		case 5: // three_detail_blend
 		{
-			float b1 = saturate( 2 * base.a ), b2 = saturate( 2 * base.a - 1 );
+			float blend = saturate( base.a * g_flBlendAlpha );
+			float b1 = saturate( 2 * blend ), b2 = saturate( 2 * blend - 1 );
 			float4 first = lerp( detail, SAMPLE( DetailMap2, uv ), b1 );
 			float4 blended = lerp( first, SAMPLE( DetailMap3, uv ), b2 );
 			a = float4( base.rgb * blended.rgb * DetailMultiplier, blended.a );
@@ -2416,15 +2446,24 @@ float4 H3MainPs( PixelInput i )
 
 		float4 albedo = H3Albedo( uv, viewWs, vertexNormal );
 
-		// Bump (bump_mapping): 0 off, 1 standard, 2 detail (detail_unorm, detail_masked alike, masked by the mask's red).
+		// Bump (bump_mapping): 0 off, 1 standard, 2 detail (detail_unorm, detail_masked alike, masked by the mask's red), 4 detail_blend and 5 three_detail_blend (Reach: the detail normals blended by the base map's alpha times blend_alpha, added unscaled).
 		float3 nt = float3( 0, 0, 1 );
 		int bumpMode = (int)round( g_flBumpMode );
 		if ( bumpMode >= 1 )
 			nt = H3BumpNormal( SAMPLE( BumpMap, uv ), g_flBumpMapUnsigned );
-		if ( bumpMode >= 2 )
+		if ( bumpMode == 2 || bumpMode == 3 )
 		{
 			float mask = bumpMode == 3 ? SAMPLE( BumpDetailMaskMap, uv ).r : 1;
 			nt.xy += H3BumpNormal( SAMPLE( BumpDetailMap, uv ), g_flBumpDetailMapUnsigned ).xy * g_flBumpDetailCoefficient * mask;
+		}
+		else if ( bumpMode >= 4 )
+		{
+			float blend = saturate( SAMPLE( BaseMap, uv ).a * g_flBlendAlpha );
+			float2 d1 = H3BumpNormal( SAMPLE( BumpDetailMap, uv ), g_flBumpDetailMapUnsigned ).xy;
+			float2 d2 = H3BumpNormal( SAMPLE( BumpDetailMap2, uv ), g_flBumpDetailMap2Unsigned ).xy;
+			float2 detail = bumpMode == 4 ? lerp( d1, d2, blend )
+				: lerp( lerp( d1, d2, saturate( 2 * blend ) ), H3BumpNormal( SAMPLE( BumpDetailMap3, uv ), g_flBumpDetailMap3Unsigned ).xy, saturate( 2 * blend - 1 ) );
+			nt.xy += detail;
 		}
 		nt = normalize( nt );
 		s.Normal = normalize( nt.x * tangentWs + nt.y * binormalWs + nt.z * vertexNormal );
@@ -2432,9 +2471,9 @@ float4 H3MainPs( PixelInput i )
 		s.Alpha = saturate( albedo.a );
 		s.Uv = uv;
 
-		// Specular mask: 0 none (1), 1 from diffuse (albedo alpha), 2 from texture (alpha), 3 from colour texture (rgb luminance).
+		// Specular mask: 0 none (1), 1 from diffuse (albedo alpha), 2 from texture (alpha), 3 from colour texture (rgb luminance), 4 texture alpha times albedo alpha (Reach's specular_mask_mult_diffuse).
 		int maskMode = (int)round( g_flSpecularMaskMode );
-		s.SpecularMask = maskMode == 1 ? s.Alpha : maskMode == 2 ? SAMPLE( SpecularMaskTexture, uv ).a : maskMode == 3 ? dot( SAMPLE( SpecularMaskTexture, uv ).rgb, LumaWeights ) : 1;
+		s.SpecularMask = maskMode == 1 ? s.Alpha : maskMode == 2 ? SAMPLE( SpecularMaskTexture, uv ).a : maskMode == 3 ? dot( SAMPLE( SpecularMaskTexture, uv ).rgb, LumaWeights ) : maskMode == 4 ? s.Alpha * SAMPLE( SpecularMaskTexture, uv ).a : 1;
 
 		#if HALO3_BLEND == 2 || HALO3_BLEND == 3
 			// Multiply blends multiply the frame by the albedo itself; in the view modes and wireframe by one, so what's under them shows.
@@ -2447,7 +2486,8 @@ float4 H3MainPs( PixelInput i )
 		#endif
 
 		Halo3Light light = H3StaticLight( i );
-		s.SunVisibility = H3SunVisibility( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, vertexNormal, light, (int)round( g_flLightingMode ) != 3 );
+		// A level's baked light already holds its own shadows, so the sun only darkens inside a caster's volume; probe-lit objects and flat lighting take the whole shadow map.
+		s.SunVisibility = H3SunVisibility( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, vertexNormal, light, (int)round( g_flLightingMode ) != 3 && (int)round( g_flLightingMode ) != 5 );
 		s.Prt = (int)round( g_flLightingMode ) == 3 ? 1 - i.vSh1.w : 1;
 		if ( g_flShadowDebug > 13.5 )
 			return H3FogDebug( i, fogExtinction );
@@ -2492,7 +2532,7 @@ float4 H3MainPs( PixelInput i )
 		}
 		else
 		{
-			color = g_flLightingMode > 3.5 ? s.Albedo * max( i.vSh0.rgb, 0 ) * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) : H3Shade( s, light, ao );
+			color = (int)round( g_flLightingMode ) == 4 ? s.Albedo * max( i.vSh0.rgb, 0 ) * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) : H3Shade( s, light, ao );
 			if ( (int)round( g_flMaterialModel ) != 5 )
 				color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, H3MaterialLightSpecular( s ) );
 			color += H3SelfIllumination( uv, s.Albedo, float2( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ) ) );
@@ -2527,7 +2567,7 @@ float4 H3MainPs( PixelInput i )
 		{
 			float shadow = H3SunShadowFactor( light, s.Normal, s.SunVisibility );
 			float3 diffuseAo = HaloDiffuseAmbientOcclusion( ao, s.Albedo );
-			float3 diffuse = ( g_flLightingMode > 3.5 ? max( i.vSh0.rgb, 0 ) : H3DiffuseLight( light, s.Normal ) * g_flDiffuseCoefficient * shadow ) * diffuseAo;
+			float3 diffuse = ( (int)round( g_flLightingMode ) == 4 ? max( i.vSh0.rgb, 0 ) : H3DiffuseLight( light, s.Normal ) * g_flDiffuseCoefficient * shadow ) * diffuseAo;
 			return H3ToolsVis( i, s, nt, diffuse, ( g_vDebugSpecular + g_vDebugEnv ) * shadow, g_flDebugRoughness, opacity, g_tBaseMap, ao );
 		}
 

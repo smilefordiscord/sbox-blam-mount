@@ -3,6 +3,13 @@ using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
 
+// How a Gen3 game bakes static light: Halo 3 and ODST as L1 SH lightmaps, per-vertex SH and L2 probes; Reach as dual-vMF lobes (docs/reach/lighting.md).
+public enum Gen3StaticLighting
+{
+	SphericalHarmonics,
+	DualVmf,
+}
+
 // One game that stores its maps as MCC Gen3 caches: what its container header and tag layouts look like, and the names it goes by.
 // All three games say cache version 13, so the game comes from the mount folder, never from the file.
 public sealed record Gen3Game
@@ -32,6 +39,9 @@ public sealed record Gen3Game
 	// How the game lays out its jmad tags and their resource members (Reach's are a different structure, read by AnimationGraphTag.Reach.cs).
 	public Tags.Gen3AnimationGraph AnimationGraph { get; init; } = Tags.Gen3AnimationGraph.Halo3;
 
+	// How the game bakes its static light, which picks the mount's lighting path.
+	public Gen3StaticLighting StaticLighting { get; init; } = Gen3StaticLighting.SphericalHarmonics;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -52,6 +62,7 @@ public sealed record Gen3Game
 		DllName = "haloreach.dll",
 		Layouts = new TagLayouts(),
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
+		StaticLighting = Gen3StaticLighting.DualVmf,
 		Offsets = Halo3.Offsets with
 		{
 			SoundClasses = Halo3.Offsets.SoundClasses with
@@ -175,6 +186,26 @@ public sealed record Gen3Game
 				InteropSize = 72,
 				InteropDxgiFormat = 0x34,
 				InteropCurve = 0x39,
+				// Reach's format enum moves up 5 from 0x1F (DXN is 38); its DXN mono alpha (44) is the unsigned lightmap direction.
+				SignedFormats = [22, 26, 29, 38],
+			},
+			// Render methods gain a base tagref and template locks before the options; the postprocess grows to 0xB4 with a packed 0x18 texture element (docs/reach/shader_system.md).
+			RenderMethod = Halo3.Offsets.RenderMethod with
+			{
+				Options = 0x20,
+				Postprocess = 0x38,
+				PostprocessSize = 0xB4,
+				Flags = 0x58,
+				SortLayer = 0x5A,
+				CustomFog = 0x5C,
+				GlobalMaterial = 0x64,
+				ParticleRenderMethod = 0x40,
+				TextureSize = 0x18,
+				TextureExternMode = 0x14,
+				TextureTransform = 0x15,
+				TextureFilterNibble = true,
+				PixelParameterRegister = 0x8F,
+				ExtraGroups = ["rmgl", "rmss", "rmfu", "rmfs", "rmmx"],
 			},
 		},
 	};

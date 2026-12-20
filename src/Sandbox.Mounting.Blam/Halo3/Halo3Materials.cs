@@ -20,6 +20,9 @@ enum Halo3Lighting
 
 	// A colour per vertex (Halo3Vertex.Sh0.rgb) as the whole light, diffuse only: MCC's static_per_vertex_color, which lights sky models from their baked vertex colours.
 	VertexColor,
+
+	// A neutral ambient plus the s&box sun, for a game whose baked light the mount doesn't read yet (Reach's dual-vMF, Gen3StaticLighting).
+	Flat,
 }
 
 // Materials for Halo 3 render method tags (rmsh, rmtr, rmfl, rmhg, rmw, rmd, rmcs, rmct): halo3_shader.shader and its variants.
@@ -132,6 +135,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 	{
 		if ( shader is null )
 			return null;
+		lighting = StaticLighting( shader.Cache, lighting );
 		// A cube map only a dynamic environment map reads; any other surface is the same material whichever cluster it's in.
 		if ( cubemap is not null && !UsesDynamicCubemap( shader ) )
 			cubemap = null;
@@ -147,13 +151,17 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		if ( !decorator && tag?.Definition is null )
 			return null;
 
+		var builder = decorator ? null : Gen3MaterialModes.Builder( tag.Kind );
+		if ( !decorator )
+			NoteDefinition( tag, builder );
+
 		Material material;
 		try
 		{
-			material = decorator ? Decorator( name, shader ) : tag.Kind switch
+			material = decorator ? Decorator( name, shader ) : builder switch
 			{
 				"terrain" => Terrain( name, tag ),
-				"shader" or "foliage" or "halogram" or "custom" or "cortana" or "decal" => Standard( name, tag ),
+				"standard" => Standard( name, tag ),
 				"water" => Water( name, tag ),
 				_ => null,
 			};
@@ -200,6 +208,32 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		return material;
 	}
 
+	readonly HashSet<string> NotedDefinitions = new();
+
+	// Logs once per definition when its render methods draw as another's (Reach's glass, fur and mux as shaders\shader) or aren't world materials here (screen effects, the fur stencil, unknown definitions).
+	void NoteDefinition( ShaderTag tag, string builder )
+	{
+		var standIn = Gen3MaterialModes.StandIn( tag.Kind );
+		if ( standIn is null && builder is not (null or "screen" or "stencil") )
+			return;
+		lock ( NotedDefinitions )
+		{
+			if ( !NotedDefinitions.Add( tag.Definition.Tag.Path ) )
+				return;
+		}
+		if ( standIn is not null )
+			mount.Logger.Info( $"{tag.Definition.Tag.Path} render methods draw as shaders\\{standIn} materials (closest the shaders have), first {tag.Tag.Path}" );
+		else
+			mount.Logger.Info( $"{tag.Definition.Tag.Path} render methods aren't world materials here, first {tag.Tag.Path}" );
+	}
+
+	// The lighting path a game's surfaces take: its baked light where the mount reads that game's format, flat otherwise.
+	static Halo3Lighting StaticLighting( CacheFile cache, Halo3Lighting lighting ) => cache.Game.StaticLighting switch
+	{
+		Gen3StaticLighting.DualVmf => Halo3Lighting.Flat,
+		_ => lighting,
+	};
+
 	// Whether a shader's environment map is the dynamic one, the only one that reflects a BSP's baked cube map (decorator sets have none).
 	internal static bool UsesDynamicCubemap( TagEntry shader ) => shader is not null && shader.Class != DecoratorSetClass && UsesDynamicCubemap( ShaderTag.Get( shader ) );
 
@@ -233,6 +267,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			Halo3Lighting.PerVertex => 2,
 			Halo3Lighting.Probe => 3,
 			Halo3Lighting.VertexColor => 4,
+			Halo3Lighting.Flat => 5,
 			_ => 0,
 		};
 		material.SetParam( "g_flLightingMode", (float)mode );
@@ -247,19 +282,6 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		material.SetParam( "g_flLightmapScale4", s[4] );
 	}
 
-	// halo3_shader_transparent's F_BLEND_MODE for a blend_mode option, -1 for opaque.
-	static int BlendMode( string option ) => option switch
-	{
-		null or "opaque" => -1,
-		"additive" or "add_src_times_srcalpha" or "add_src_times_dstalpha" or "multiply_add" or "maximum" => 0,
-		"alpha_blend" => 1,
-		"multiply" => 2,
-		"double_multiply" => 3,
-		"pre_multiplied_alpha" => 4,
-		"inv_alpha_blend" => 5,
-		_ => 1,
-	};
-
 	// Puts a transparent material in its blend's shared pipeline (F_BLEND_MODE) with the blend in g_flBlendMode: multiply and double multiply in multiply's (halo3_shader drew them alike), the rest in the premultiplied one.
 	internal static void SetBlendMode( Material material, int blend )
 	{
@@ -267,10 +289,11 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		material.SetParam( "g_flBlendMode", (float)blend );
 	}
 
-	// shaders\shader and the definitions sharing its categories (foliage, halogram, custom, cortana, decal).
+	// shaders\shader and the definitions sharing its categories (foliage, halogram, custom, cortana, decal), and Reach's glass, fur and mux as their stand-in.
 	Material Standard( string name, ShaderTag tag )
 	{
-		var blend = BlendMode( tag.Option( "blend_mode" ) );
+		string Option( string category ) => Gen3MaterialModes.Option( tag, category );
+		var blend = Gen3MaterialModes.BlendMode( Option( "blend_mode" ) );
 		var material = Material.Create( name, blend < 0 ? ShaderPath : TransparentShaderPath, anonymous: true );
 		if ( material is null )
 			return null;
@@ -287,19 +310,24 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 				SetTexture( material, slot, texture, tag );
 		}
 
-		material.SetParam( "g_flAlbedoMode", (float)AlbedoMode( tag.Option( "albedo" ) ) );
-		material.SetParam( "g_flBumpMode", (float)BumpMode( tag.Option( "bump_mapping" ) ) );
-		material.SetParam( "g_flAlphaTest", tag.Option( "alpha_test" ) is null or "none" ? 0f : 1f );
+		// Reach foliage clips by the base map's alpha.
+		var alphaTest = Option( "alpha_test" ) is not (null or "none" or "off");
+		if ( Gen3MaterialModes.AlphaTestFromAlbedo( Option( "alpha_test" ) ) && tag.Texture( "base_map" ) is { } alphaFromBase )
+			SetTexture( material, "AlphaTestMap", alphaFromBase, tag );
+
+		material.SetParam( "g_flAlbedoMode", (float)Gen3MaterialModes.AlbedoMode( Option( "albedo" ) ) );
+		material.SetParam( "g_flBumpMode", (float)Gen3MaterialModes.BumpMode( Option( "bump_mapping" ) ) );
+		material.SetParam( "g_flAlphaTest", alphaTest ? 1f : 0f );
 		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
-		material.SetFeature( "F_ALPHA_TEST", tag.Option( "alpha_test" ) is null or "none" ? 0 : 1 );
-		material.SetParam( "g_flSpecularMaskMode", (float)SpecularMaskMode( tag.Option( "specular_mask" ) ) );
-		material.SetParam( "g_flMaterialModel", (float)MaterialModel( tag ) );
-		material.SetParam( "g_flEnvMode", (float)EnvMode( tag.Option( "environment_mapping" ) ) );
-		material.SetParam( "g_flSelfIllumMode", (float)SelfIllumMode( tag.Option( "self_illumination" ) ) );
+		material.SetFeature( "F_ALPHA_TEST", alphaTest ? 1 : 0 );
+		material.SetParam( "g_flSpecularMaskMode", (float)Gen3MaterialModes.SpecularMaskMode( Option( "specular_mask" ) ) );
+		material.SetParam( "g_flMaterialModel", (float)Gen3MaterialModes.MaterialModel( tag.Kind, Option( "material_model" ) ) );
+		material.SetParam( "g_flEnvMode", (float)Gen3MaterialModes.EnvMode( Option( "environment_mapping" ) ) );
+		material.SetParam( "g_flSelfIllumMode", (float)Gen3MaterialModes.SelfIllumMode( Option( "self_illumination" ) ) );
 		SetSelfIllumWaves( material, tag );
-		material.SetParam( "g_flParallaxMode", tag.Option( "parallax" ) is null or "off" ? 0f : 1f );
-		material.SetParam( "g_flOverlayMode", (float)OverlayMode( tag.Option( "overlay" ) ) );
-		material.SetParam( "g_flEdgeFade", tag.Option( "edge_fade" ) is "simple" ? 1f : 0f );
+		material.SetParam( "g_flParallaxMode", Option( "parallax" ) is null or "off" ? 0f : 1f );
+		material.SetParam( "g_flOverlayMode", (float)Gen3MaterialModes.OverlayMode( Option( "overlay" ) ) );
+		material.SetParam( "g_flEdgeFade", Option( "edge_fade" ) is "simple" ? 1f : 0f );
 		if ( tag.Bool( "use_material_texture" ) == true )
 			material.SetParam( "g_flUseMaterialTexture", 1f );
 
@@ -376,7 +404,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		material.SetParam( "g_vTerrainTintBlend", PerMaterial( "albedo_specular_tint_blend", 0 ) );
 		material.SetParam( "g_vTerrainFresnel", PerMaterial( "fresnel_curve_steepness", 5 ) );
 		material.SetParam( "g_vTerrainEnv", PerMaterial( "environment_specular_contribution", 0 ) );
-		material.SetParam( "g_flEnvMode", (float)EnvMode( tag.Option( "environment_map" ) ) );
+		material.SetParam( "g_flEnvMode", (float)Gen3MaterialModes.EnvMode( tag.Option( "environment_map" ) ) );
 		var envTint = tag.Vector( "env_tint_color", System.Numerics.Vector4.One );
 		material.SetParam( "g_vEnvTint", new Vector3( envTint.X, envTint.Y, envTint.Z ) );
 		material.SetParam( "g_flEnvRoughnessScale", tag.Scalar( "env_roughness_scale", 1 ) );
@@ -514,7 +542,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 
 	// How far (world units) MCC's water vertex shader can move a water vertex of this shader at most, along any axis: H3WaterDisplacement's largest texel (displacement_range less half of it) per layer, for a displacement scale and global shape of 1, times the largest choppiness. 0 unless waveshape is default.
 	// Whether a shader blends (its blend_mode isn't opaque): MCC draws it in the transparent pass whatever the mesh part's type says (Sandtrap's additive god ray and steam sheets are opaque type 2 parts).
-	public static bool IsBlended( TagEntry shader ) => shader is not null && ShaderTag.Get( shader ) is { } tag && BlendMode( tag.Option( "blend_mode" ) ) >= 0;
+	public static bool IsBlended( TagEntry shader ) => shader is not null && ShaderTag.Get( shader ) is { } tag && Gen3MaterialModes.BlendMode( Gen3MaterialModes.Option( tag, "blend_mode" ) ) >= 0;
 
 	public static float WaterDisplacementReach( TagEntry shader )
 	{
@@ -537,7 +565,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 	static readonly (string Slot, int Kind)[] StandardSlots =
 	[
 		("BaseMap", 0), ("DetailMap", 0), ("DetailMap2", 0), ("DetailMap3", 0), ("DetailMapOverlay", 0), ("ChangeColorMap", 3), ("BumpMap", 1), ("BumpDetailMap", 1),
-		("BumpDetailMaskMap", 2), ("AlphaTestMap", 2), ("SpecularMaskTexture", 2), ("MaterialTexture", 2), ("SelfIllumMap", 3), ("SelfIllumDetailMap", 0), ("AlphaMaskMap", 2),
+		("BumpDetailMap2", 1), ("BumpDetailMap3", 1), ("BumpDetailMaskMap", 2), ("AlphaTestMap", 2), ("SpecularMaskTexture", 2), ("MaterialTexture", 2), ("SelfIllumMap", 3), ("SelfIllumDetailMap", 0), ("AlphaMaskMap", 2),
 		("HeightMap", 4), ("OverlayMap", 3), ("OverlayDetailMap", 0), ("EnvMap", 3),
 	];
 
@@ -578,6 +606,8 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		"change_color_map" or "color_mask_map" or "blend_map" => "ChangeColorMap",
 		"bump_map" => "BumpMap",
 		"bump_detail_map" => "BumpDetailMap",
+		"bump_detail_map2" => "BumpDetailMap2",
+		"bump_detail_map3" => "BumpDetailMap3",
 		"bump_detail_mask_map" => "BumpDetailMaskMap",
 		"alpha_test_map" => "AlphaTestMap",
 		"specular_mask_texture" => "SpecularMaskTexture",
@@ -624,6 +654,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		("albedo_color3", "g_vAlbedoColor3", 4),
 		("neutral_gray", "g_vNeutralGray", 4),
 		("bump_detail_coefficient", "g_flBumpDetailCoefficient", 1),
+		("blend_alpha", "g_flBlendAlpha", 1),
 		("height_scale", "g_flHeightScale", 1),
 		("diffuse_coefficient", "g_flDiffuseCoefficient", 1),
 		("specular_coefficient", "g_flSpecularCoefficient", 1),
@@ -784,99 +815,12 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 				Animated.Add( new AnimatedTransform( material, tag.Tag.Cache, $"{prefix}Xform", new Vector4( t.X, t.Y, t.Z, t.W ), animated ) );
 	}
 
-	static int AlbedoMode( string option ) => option switch
-	{
-		"detail_blend" => 1,
-		"constant_color" => 2,
-		"two_change_color" or "two_change_color_anim_overlay" or "two_change_color_chameleon" or "two_change_color_tex_overlay" => 3,
-		"four_change_color" => 4,
-		"three_detail_blend" => 5,
-		"two_detail_overlay" => 6,
-		"two_detail" => 7,
-		"color_mask" or "color_mask_hard_light" => 8,
-		"two_detail_black_point" => 9,
-		"two_color" => 10,
-		"chameleon" or "chameleon_masked" or "chameleon_albedo_masked" => 11,
-		_ => 0,
-	};
-
-	static int BumpMode( string option ) => option switch
-	{
-		"standard" or "standard_mask" => 1,
-		"detail" or "detail_unorm" => 2,
-		"detail_masked" or "detail_plus_detail_masked" => 3,
-		_ => 0,
-	};
-
-	static int SpecularMaskMode( string option ) => option switch
-	{
-		"specular_mask_from_diffuse" => 1,
-		"specular_mask_from_texture" => 2,
-		"specular_mask_from_color_texture" => 3,
-		_ => 0,
-	};
-
-	// halo3_shader's g_flMaterialModel: 0 diffuse only, 1 cook_torrance family, 2 two lobe phong, 3 single lobe phong, 4 foliage, 5 none (unlit), 6 glass, 7 organism.
-	static int MaterialModel( ShaderTag tag )
-	{
-		if ( tag.Kind == "foliage" )
-			return 4;
-		// Halograms have no material model: MCC's halogram templates draw their self-illumination, overlay and edge fade only, no albedo lit by the level (Sandtrap's god ray sheets).
-		if ( tag.Kind == "halogram" )
-			return 5;
-		var option = tag.Option( "material_model" );
-		return option switch
-		{
-			null or "diffuse_only" => 0,
-			"two_lobe_phong" or "two_lobe_phong_tint_map" => 2,
-			"single_lobe_phong" => 3,
-			"foliage" => 4,
-			"none" => 5,
-			"glass" => 6,
-			"organism" => 7,
-			_ when option.StartsWith( "cook_torrance" ) || option == "car_paint" => 1,
-			_ => 0,
-		};
-	}
-
-	static int EnvMode( string option ) => option switch
-	{
-		null or "none" => 0,
-		"per_pixel" or "custom_map" => 1,
-		"dynamic" => 2,
-		_ => 3,
-	};
-
-	static int SelfIllumMode( string option ) => option switch
-	{
-		null or "off" or "none" => 0,
-		"3_channel_self_illum" => 2,
-		"plasma" or "plasma_wide_and_sharp_five_change_color" => 3,
-		"from_diffuse" => 4,
-		"illum_detail" or "illum_detail_world_space_four_cc" => 5,
-		"meter" => 6,
-		"self_illum_times_diffuse" => 7,
-		"simple_with_alpha_mask" => 8,
-		"illum_change_color" or "simple_four_change_color" => 9,
-		"multilayer_additive" => 10,
-		_ => 1,
-	};
-
-	static int OverlayMode( string option ) => option switch
-	{
-		"additive" => 1,
-		"additive_detail" => 2,
-		"multiply" => 3,
-		"multiply_and_additive_detail" => 4,
-		_ => 0,
-	};
-
 	readonly Dictionary<CacheFile, float> Exposures = new();
 
 	// The map's fixed exposure in stops (LightmapBrightness.Exposure: its camera fx's auto exposure target for its average lightmap light).
 	public float CameraExposure( CacheFile cache )
 	{
-		if ( cache is null )
+		if ( cache is null || cache.Game.StaticLighting != Gen3StaticLighting.SphericalHarmonics )
 			return LightmapBrightness.DefaultExposureStops;
 		lock ( Exposures )
 		{

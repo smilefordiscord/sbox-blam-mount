@@ -61,7 +61,7 @@ sealed partial class Halo3Materials
 			yield return ("g_flDiffuseCoefficient", 1, new System.Numerics.Vector4( surface.Scalar( "diffuse_coefficient_m_0", 1 ), 0, 0, 0 ));
 			yield break;
 		}
-		yield return ("g_flMaterialModel", 1, new System.Numerics.Vector4( MaterialModel( surface ), 0, 0, 0 ));
+		yield return ("g_flMaterialModel", 1, new System.Numerics.Vector4( Gen3MaterialModes.MaterialModel( surface.Kind, Gen3MaterialModes.Option( surface, "material_model" ) ), 0, 0, 0 ));
 		foreach ( var (real, parameter, components) in Reals )
 		{
 			if ( SurfaceLightingReals.Contains( real ) && surface.Real( real ) is { } v )
@@ -114,7 +114,7 @@ sealed partial class Halo3Materials
 			return null;
 		}
 
-		SetLighting( material, lighting, lightmap );
+		SetLighting( material, StaticLighting( tag.Tag.Cache, lighting ), lightmap );
 		material.SetParam( "g_flDecalPull", DecalProjector.DepthPull );
 		material.SetParam( "g_flExposureStops", CameraExposure( tag.Tag.Cache ) );
 		if ( (tag.Flags & 3) == 0 && Atmosphere( tag.Tag.Cache ) is { } fog )
