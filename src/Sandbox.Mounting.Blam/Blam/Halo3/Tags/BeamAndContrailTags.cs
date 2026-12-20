@@ -102,37 +102,39 @@ public sealed class BeamSystem
 
 	public BeamSystem( TagEntry tag, TagView e )
 	{
+		var fx = tag.Cache.Game.Offsets.Effect;
+		var rmAt = tag.Cache.Game.Offsets.RenderMethod;
 		Name = e.StringId( 0x0 ) ?? "";
 		var rm = e.At( 0x4 );
 		RenderMethod = ShaderTag.Get( tag, rm );
 		Definition = RenderMethodDefinition.Get( rm.Reference( 0 ) );
-		Options = rm.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
-		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm, tag.Cache.Game.Offsets.RenderMethod );
+		Options = rm.Block( rmAt.Options, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
+		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm, rmAt );
 
-		AppearanceFlags = e.U16( 0x44 );
-		ProfileShape = (BeamProfileShape)e.U8( 0x46 );
-		NGonSides = e.I8( 0x47 );
-		UvTiling = e.Vec2( 0x48 );
-		UvScrolling = e.Vec2( 0x50 );
-		OriginFadeRange = e.F32( 0x58 );
-		OriginFadeCutoff = e.F32( 0x5C );
-		EdgeFadeRange = e.F32( 0x60 );
-		EdgeFadeCutoff = e.F32( 0x64 );
+		AppearanceFlags = e.U16( fx.Beam( 0x44 ) );
+		ProfileShape = (BeamProfileShape)e.U8( fx.Beam( 0x46 ) );
+		NGonSides = e.I8( fx.Beam( 0x47 ) );
+		UvTiling = e.Vec2( fx.Beam( 0x48 ) );
+		UvScrolling = e.Vec2( fx.Beam( 0x50 ) );
+		OriginFadeRange = e.F32( fx.Beam( 0x58 ) );
+		OriginFadeCutoff = e.F32( fx.Beam( 0x5C ) );
+		EdgeFadeRange = e.F32( fx.Beam( 0x60 ) );
+		EdgeFadeCutoff = e.F32( fx.Beam( 0x64 ) );
 
-		Length = ParticleProperty.Read( e, 0x68 );
-		Offset = ParticleProperty.Read( e, 0x88 );
-		ProfileDensity = ParticleProperty.Read( e, 0xA8 );
-		ProfileOffset = ParticleProperty.Read( e, 0xC8 );
-		ProfileOffsetStart = e.Vec2( 0xE8 );
-		ProfileOffsetEnd = e.Vec2( 0xF0 );
-		ProfileRotation = ParticleProperty.Read( e, 0xF8 );
-		ProfileThickness = ParticleProperty.Read( e, 0x118 );
-		ProfileColor = ParticleProperty.Read( e, 0x138 );
-		ProfileAlpha = ParticleProperty.Read( e, 0x158 );
-		ProfileBlackPoint = ParticleProperty.Read( e, 0x178 );
-		ProfilePalette = ParticleProperty.Read( e, 0x198 );
-		ProfileIntensity = ParticleProperty.Read( e, 0x1B8 );
-		MaxProfileCount = e.I32( 0x1E0 );
+		Length = ParticleProperty.Read( e, fx.Beam( 0x68 ) );
+		Offset = ParticleProperty.Read( e, fx.Beam( 0x88 ) );
+		ProfileDensity = ParticleProperty.Read( e, fx.Beam( 0xA8 ) );
+		ProfileOffset = ParticleProperty.Read( e, fx.Beam( 0xC8 ) );
+		ProfileOffsetStart = e.Vec2( fx.Beam( 0xE8 ) );
+		ProfileOffsetEnd = e.Vec2( fx.Beam( 0xF0 ) );
+		ProfileRotation = ParticleProperty.Read( e, fx.Beam( 0xF8 ) );
+		ProfileThickness = ParticleProperty.Read( e, fx.Beam( 0x118 ) );
+		ProfileColor = ParticleProperty.Read( e, fx.Beam( 0x138 ) );
+		ProfileAlpha = ParticleProperty.Read( e, fx.Beam( 0x158 ) );
+		ProfileBlackPoint = ParticleProperty.Read( e, fx.Beam( 0x178 ) );
+		ProfilePalette = ParticleProperty.Read( e, fx.Beam( 0x198 ) );
+		ProfileIntensity = ParticleProperty.Read( e, fx.Beam( 0x1B8 ) );
+		MaxProfileCount = e.I32( fx.Beam( 0x1E0 ) );
 	}
 
 	BeamSystem( ReadOnlySpan<byte> data, Func<int, byte[]> resolveDataRef, string name, IReadOnlyDictionary<string, string> options )
@@ -270,6 +272,8 @@ public sealed class ContrailSystem
 
 	public ContrailSystem( TagEntry tag, TagView e )
 	{
+		var fx = tag.Cache.Game.Offsets.Effect;
+		var rmAt = tag.Cache.Game.Offsets.RenderMethod;
 		Name = e.StringId( 0x0 ) ?? "";
 		OriginFadeRange = e.F32( 0x4 );
 		OriginFadeCutoff = e.F32( 0x8 );
@@ -280,36 +284,36 @@ public sealed class ContrailSystem
 		LodOutDistance = e.F32( 0x1C );
 		LodFeatherOutDistance = e.F32( 0x20 );
 
-		EmissionRate = ParticleProperty.Read( e, 0x24 );
-		ProfileLifespan = ParticleProperty.Read( e, 0x44 );
-		ProfileSelfAcceleration = ParticleProperty.Read( e, 0x64 );
-		SelfAccelerationStart = e.Vec3( 0x84 );
-		SelfAccelerationEnd = e.Vec3( 0x90 );
-		ProfileSize = ParticleProperty.Read( e, 0x9C );
-		ProfileOffset = ParticleProperty.Read( e, 0xBC );
-		ProfileOffsetStart = e.Vec2( 0xDC );
-		ProfileOffsetEnd = e.Vec2( 0xE4 );
-		ProfileRotation = ParticleProperty.Read( e, 0xEC );
-		ProfileRotationRate = ParticleProperty.Read( e, 0x10C );
+		EmissionRate = ParticleProperty.Read( e, fx.Contrail( 0x24 ) );
+		ProfileLifespan = ParticleProperty.Read( e, fx.Contrail( 0x44 ) );
+		ProfileSelfAcceleration = ParticleProperty.Read( e, fx.Contrail( 0x64 ) );
+		SelfAccelerationStart = e.Vec3( fx.Contrail( 0x84 ) );
+		SelfAccelerationEnd = e.Vec3( fx.Contrail( 0x90 ) );
+		ProfileSize = ParticleProperty.Read( e, fx.Contrail( 0x9C ) );
+		ProfileOffset = ParticleProperty.Read( e, fx.Contrail( 0xBC ) );
+		ProfileOffsetStart = e.Vec2( fx.Contrail( 0xDC ) );
+		ProfileOffsetEnd = e.Vec2( fx.Contrail( 0xE4 ) );
+		ProfileRotation = ParticleProperty.Read( e, fx.Contrail( 0xEC ) );
+		ProfileRotationRate = ParticleProperty.Read( e, fx.Contrail( 0x10C ) );
 
-		AppearanceFlags = e.U16( 0x12C );
-		ProfileShape = (BeamProfileShape)e.U8( 0x12E );
-		NGonSides = e.I8( 0x12F );
+		AppearanceFlags = e.U16( fx.Contrail( 0x12C ) );
+		ProfileShape = (BeamProfileShape)e.U8( fx.Contrail( 0x12E ) );
+		NGonSides = e.I8( fx.Contrail( 0x12F ) );
 
-		var rm = e.At( 0x130 );
+		var rm = e.At( fx.Contrail( 0x130 ) );
 		RenderMethod = ShaderTag.Get( tag, rm );
 		Definition = RenderMethodDefinition.Get( rm.Reference( 0 ) );
-		Options = rm.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
-		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm, tag.Cache.Game.Offsets.RenderMethod );
+		Options = rm.Block( rmAt.Options, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
+		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm, rmAt );
 
-		UvTiling = e.Vec2( 0x170 );
-		UvScrolling = e.Vec2( 0x178 );
-		ProfileColor = ParticleProperty.Read( e, 0x180 );
-		ProfileAlpha = ParticleProperty.Read( e, 0x1A0 );
-		ProfileSecondaryAlpha = ParticleProperty.Read( e, 0x1C0 );
-		ProfileBlackPoint = ParticleProperty.Read( e, 0x1E0 );
-		ProfilePalette = ParticleProperty.Read( e, 0x200 );
-		ProfileIntensity = ParticleProperty.Read( e, 0x220 );
+		UvTiling = e.Vec2( fx.Contrail( 0x170 ) );
+		UvScrolling = e.Vec2( fx.Contrail( 0x178 ) );
+		ProfileColor = ParticleProperty.Read( e, fx.Contrail( 0x180 ) );
+		ProfileAlpha = ParticleProperty.Read( e, fx.Contrail( 0x1A0 ) );
+		ProfileSecondaryAlpha = ParticleProperty.Read( e, fx.Contrail( 0x1C0 ) );
+		ProfileBlackPoint = ParticleProperty.Read( e, fx.Contrail( 0x1E0 ) );
+		ProfilePalette = ParticleProperty.Read( e, fx.Contrail( 0x200 ) );
+		ProfileIntensity = ParticleProperty.Read( e, fx.Contrail( 0x220 ) );
 	}
 
 	ContrailSystem( ReadOnlySpan<byte> data, Func<int, byte[]> resolveDataRef, string name, IReadOnlyDictionary<string, string> options )
@@ -414,7 +418,7 @@ static class EmbeddedRenderMethodTextures
 		TagEntry baseMap = null, palette = null, alphaMap = null;
 		int baseIndex = 0, paletteIndex = 0, alphaIndex = 0;
 
-		var postprocess = rm.Block( 0x28, 0x8C );
+		var postprocess = rm.Block( at.Postprocess, at.PostprocessSize );
 		if ( postprocess.Count == 0 )
 			return (baseMap, baseIndex, palette, paletteIndex, alphaMap, alphaIndex);
 

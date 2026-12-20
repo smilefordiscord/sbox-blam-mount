@@ -2,7 +2,25 @@ using System;
 
 namespace Blam.Halo3.Tags;
 
-// A dynamic light (ligh, Assembly's Halo3MCC ligh.xml): type +0x4 (0 sphere, 1 projective), max distance +0x8, frustum near width +0xC, height scale +0x10, field of view +0x14 (radians), colour function (input +0x18, data +0x28), intensity function (input +0x3C, data +0x4C), gel +0x60, distance diffusion +0x70, angular smoothness +0x74, percent spherical +0x78, destroy after +0x7C, lens flare +0x84.
+// Where a game moved the dynamic light fields from Halo 3's (negative: absent).
+public sealed record LightOffsets
+{
+	public int NearWidth { get; init; } = 0xC;
+	public int HeightScale { get; init; } = 0x10;
+	public int FieldOfView { get; init; } = 0x14;
+	public int ColorInput { get; init; } = 0x18;
+	public int ColorData { get; init; } = 0x28;
+	public int IntensityInput { get; init; } = 0x3C;
+	public int IntensityData { get; init; } = 0x4C;
+	public int Gel { get; init; } = 0x60;
+	public int DistanceDiffusion { get; init; } = 0x70;
+	public int AngularSmoothness { get; init; } = 0x74;
+	public int PercentSpherical { get; init; } = 0x78;
+	public int DestroyAfter { get; init; } = 0x7C;
+	public int LensFlare { get; init; } = 0x84;
+}
+
+// A dynamic light (ligh): type +0x4 (0 sphere, 1 projective), max distance +0x8, frustum, colour and intensity functions, gel, duration and lens flare.
 public sealed class LightTag
 {
 	public static readonly TagClass Class = new( "ligh" );
@@ -30,21 +48,22 @@ public sealed class LightTag
 	{
 		Tag = tag;
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.Light;
 		Projective = d.I16( 0x4 ) == 1;
 		MaxDistance = d.F32( 0x8 );
-		NearWidth = d.F32( 0xC );
-		HeightScale = d.F32( 0x10 );
-		FieldOfView = d.F32( 0x14 );
-		ColorInput = d.StringId( 0x18 ) ?? "";
-		Color = new Halo3Function( d.Data( 0x28 ).ToArray() );
-		IntensityInput = d.StringId( 0x3C ) ?? "";
-		Intensity = new Halo3Function( d.Data( 0x4C ).ToArray() );
-		Gel = d.Reference( 0x60 );
-		DistanceDiffusion = d.F32( 0x70 );
-		AngularSmoothness = d.F32( 0x74 );
-		PercentSpherical = d.F32( 0x78 );
-		DestroyAfter = d.F32( 0x7C );
-		LensFlare = d.Reference( 0x84 );
+		NearWidth = d.F32( at.NearWidth );
+		HeightScale = d.F32( at.HeightScale );
+		FieldOfView = d.F32( at.FieldOfView );
+		ColorInput = d.StringId( at.ColorInput ) ?? "";
+		Color = new Halo3Function( d.Data( at.ColorData ).ToArray() );
+		IntensityInput = d.StringId( at.IntensityInput ) ?? "";
+		Intensity = new Halo3Function( d.Data( at.IntensityData ).ToArray() );
+		Gel = d.Reference( at.Gel );
+		DistanceDiffusion = at.DistanceDiffusion < 0 ? 1f : d.F32( at.DistanceDiffusion );
+		AngularSmoothness = at.AngularSmoothness < 0 ? 0f : d.F32( at.AngularSmoothness );
+		PercentSpherical = at.PercentSpherical < 0 ? 0f : d.F32( at.PercentSpherical );
+		DestroyAfter = d.F32( at.DestroyAfter );
+		LensFlare = d.Reference( at.LensFlare );
 	}
 
 	// The light's colour (linear 0-1) and intensity at function input x, a range function halfway between its curves as Halo's are with no range input.

@@ -49,6 +49,7 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		_volumesByKey.Clear();
 		ClearLights();
 		ClearBeamsAndContrails();
+		ClearCheapParticles();
 	}
 
 	// After the components' updates, so an effect spawned this frame starts this frame.
@@ -77,6 +78,7 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 				UpdateEffects( Tick );
 				UpdateSystems( Tick );
 				UpdateBeamsAndContrails( Tick );
+				UpdateCheapParticles( Tick );
 			}
 
 			Snapshot( _tickTime / Tick );

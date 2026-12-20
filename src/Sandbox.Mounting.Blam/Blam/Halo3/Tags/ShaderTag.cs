@@ -152,8 +152,8 @@ public sealed class ShaderTag
 	{
 		Tag = tag;
 		Group = tag.Class.ToString().PadRight( 4 );
-		Definition = RenderMethodDefinition.Get( data.Reference( 0 ) );
 		var at = tag.Cache.Game.Offsets.RenderMethod;
+		Definition = RenderMethodDefinition.Get( data.Reference( 0 ) );
 		Options = data.Block( at.Options, 2 ).Select( o => (int)o.I16( 0 ) ).ToArray();
 		Flags = data.U16( at.Flags );
 		CustomFog = data.I32( at.CustomFog );

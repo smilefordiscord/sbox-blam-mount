@@ -9,6 +9,7 @@ public sealed record ScreenEffectOffsets
 {
 	public int Block { get; init; }
 	public int Size { get; init; } = 0x84;
+	public bool FlagsIsU16 { get; init; }
 	public IReadOnlyList<(int From, int Shift)> Shifts { get; init; } = [];
 
 	public int Move( int offset ) => Gen3Offsets.Shift( Shifts, offset );
@@ -32,7 +33,7 @@ public sealed class ScreenEffectTag
 			var effect = new ScreenEffect
 			{
 				Name = e.StringId( 0x00 ),
-				Flags = e.U32( 0x04 ),
+				Flags = at.FlagsIsU16 ? e.U16( 0x04 ) : e.U32( 0x04 ),
 				MaximumDistance = e.F32( 0x08 ),
 				DistanceFalloff = new Halo3Function( e.Data( 0x0C ).ToArray() ),
 				Lifetime = e.F32( at.Move( 0x20 ) ),

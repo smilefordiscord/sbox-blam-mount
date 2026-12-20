@@ -6,14 +6,15 @@ namespace Blam.Halo3.Tags;
 // Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
 using Vector3 = System.Numerics.Vector3;
 
-// How big a game's camera fx settings tag is: Halo 3 MCC's 0x170 has SSAO, colour grading and lightshafts after 0xE4.
+// How a game lays out its camera fx settings tag: Halo 3 MCC's 0x170 has SSAO, colour grading and lightshafts after 0xE4; Reach drops anti-bloom (0xDC) and moves defaults to globals\defaults\default.
 public sealed record CameraFxOffsets
 {
 	public int Size { get; init; } = 0x170;
+	public bool HasAntiBloom { get; init; } = true;
+	public IReadOnlyList<(int From, int Shift)> Shifts { get; init; } = [];
+	public string DefaultPath { get; init; } = CameraFxTag.DefaultPath;
 
-	// Reach drops the anti-bloom block (+0x28), moving every field after it 8 bytes earlier.
-	public bool AntiBloom { get; init; } = true;
-	public int BloomShift { get; init; }
+	public int Move( int offset ) => Gen3Offsets.Shift( Shifts, offset );
 }
 
 // A camera_fx_settings (cfxs, 0x170) tag's exposure, bloom and colour grading; a setting flagged "use default" (bit 0 of its flags) takes the next tag's in its chain (a cluster's: the scenario's, then globals\default's).
@@ -77,18 +78,20 @@ public sealed class CameraFxTag
 		Defaults = defaults;
 		_chain = chain;
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.CameraFx;
 
 		// The first tag in the chain whose setting isn't "use default"; the last one whatever its flags.
 		TagView Source( int flagsField )
 		{
+			var field = at.Move( flagsField );
 			for ( var i = 0; i < chain.Length - 1; i++ )
 			{
-				if ( (chain[i].U16( flagsField ) & 1) == 0 )
+				if ( (chain[i].U16( field ) & 1) == 0 )
 					return chain[i];
 			}
 			return chain[^1];
 		}
-		float Scalar( int flagsField, int valueField ) => Source( flagsField ).F32( valueField );
+		float Scalar( int flagsField, int valueField ) => Source( flagsField ).F32( at.Move( valueField ) );
 
 		var exposure = Source( 0 );
 		ExposureFlags = exposure.U16( 0 );
@@ -100,22 +103,20 @@ public sealed class CameraFxTag
 		ExposureDelay = exposure.F32( 0x1C );
 		ExposureMeasureMix = Scalar( 0x20, 0x24 );
 
-		var at = tag.Cache.Game.Offsets.CameraFx;
-		int B( int h3Offset ) => h3Offset + at.BloomShift;
-		AntiBloom = at.AntiBloom ? Scalar( 0x28, 0x2C ) : 0;
-		BloomPoint = Scalar( B( 0x30 ), B( 0x34 ) );
-		InherentBloom = Scalar( B( 0x40 ), B( 0x44 ) );
-		BloomIntensity = Scalar( B( 0x50 ), B( 0x54 ) );
-		LargeColor = Source( B( 0x60 ) ).Vec3( B( 0x64 ) );
-		MediumColor = Source( B( 0x70 ) ).Vec3( B( 0x74 ) );
-		SmallColor = Source( B( 0x80 ) ).Vec3( B( 0x84 ) );
-		BlingIntensity = Scalar( B( 0x90 ), B( 0x94 ) );
-		BlingLength = Scalar( B( 0xA0 ), B( 0xA4 ) );
-		BlingSpikes = d.I16( B( 0xC2 ) );
-		SelfIllumPreferredExposure = Scalar( B( 0xC4 ), B( 0xC8 ) );
-		SelfIllumExposureChange = Scalar( B( 0xD4 ), B( 0xD8 ) );
+		AntiBloom = at.HasAntiBloom ? Scalar( 0x28, 0x2C ) : 0;
+		BloomPoint = Scalar( 0x30, 0x34 );
+		InherentBloom = Scalar( 0x40, 0x44 );
+		BloomIntensity = Scalar( 0x50, 0x54 );
+		LargeColor = Source( 0x60 ).Vec3( at.Move( 0x64 ) );
+		MediumColor = Source( 0x70 ).Vec3( at.Move( 0x74 ) );
+		SmallColor = Source( 0x80 ).Vec3( at.Move( 0x84 ) );
+		BlingIntensity = Scalar( 0x90, 0x94 );
+		BlingLength = Scalar( 0xA0, 0xA4 );
+		BlingSpikes = d.I16( at.Move( 0xC2 ) );
+		SelfIllumPreferredExposure = Scalar( 0xC4, 0xC8 );
+		SelfIllumExposureChange = Scalar( 0xD4, 0xD8 );
 
-		// ODST's and Reach's camera fx end before the SSAO, colour grading and lightshafts.
+		// ODST and Reach camera fx end before the SSAO, colour grading and lightshafts.
 		if ( at.Size <= 0xE4 )
 		{
 			ColorGradingCounts = [0, 0, 0, 0, 0, 0];
@@ -152,7 +153,7 @@ public sealed class CameraFxTag
 	{
 		if ( tag is null || tag.Data.IsNull )
 			return null;
-		var defaults = tag.Cache.FindTag( DefaultPath, "cfxs" );
+		var defaults = tag.Cache.FindTag( tag.Cache.Game.Offsets.CameraFx.DefaultPath, "cfxs" );
 		TagView[] chain = defaults is null || defaults.Data.IsNull || defaults == tag ? [tag.Data] : [tag.Data, defaults.Data];
 		return new CameraFxTag( tag, defaults, chain );
 	}
@@ -173,7 +174,7 @@ public sealed class CameraFxTag
 		var scenario = cache?.Scenario?.Data ?? default;
 		if ( scenario.IsNull )
 			return null;
-		return Get( scenario.Reference( cache.Game.Offsets.Scenario.CameraFx ) ) ?? Get( cache.FindTag( DefaultPath, "cfxs" ) );
+		return Get( scenario.Reference( cache.Game.Offsets.Scenario.CameraFx ) ) ?? Get( cache.FindTag( cache.Game.Offsets.CameraFx.DefaultPath, "cfxs" ) );
 	}
 }
 

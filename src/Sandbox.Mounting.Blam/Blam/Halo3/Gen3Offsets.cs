@@ -28,6 +28,8 @@ public sealed record Gen3Offsets
 	public CameraFxOffsets CameraFx { get; init; } = new();
 	public LensFlareOffsets LensFlare { get; init; } = new();
 	public AnimationGraphOffsets AnimationGraph { get; init; } = new();
+	public DecalSystemOffsets DecalSystem { get; init; } = new();
+	public LightOffsets Light { get; init; } = new();
 	public VisionModeOffsets VisionMode { get; init; } = new();
 	public PhysicsModelOffsets PhysicsModel { get; init; } = new();
 

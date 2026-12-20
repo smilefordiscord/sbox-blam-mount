@@ -40,22 +40,27 @@ public sealed class LightVolume
 	public ParticleProperty ProfileAlpha { get; }
 	public ParticleProperty ProfileIntensity { get; }
 
+	readonly bool _lodEnabled;
+	readonly float _lodIn, _lodFeatherIn, _lodOut, _lodFeatherOut;
+
 	public LightVolume( TagEntry tag, TagView e )
 	{
+		var fx = tag.Cache.Game.Offsets.Effect;
+		var rmAt = tag.Cache.Game.Offsets.RenderMethod;
 		Name = e.StringId( 0x0 ) ?? "";
 		var rm = e.At( 0x4 );
 		RenderMethod = ShaderTag.Get( tag, rm );
 		Definition = RenderMethodDefinition.Get( rm.Reference( 0 ) );
-		Options = rm.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
+		Options = rm.Block( rmAt.Options, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
 
 		// The postprocess's base_map: its texture slot named in the template's texture names (rmt2 +0x6C).
-		var postprocess = rm.Block( 0x28, 0x8C );
+		var postprocess = rm.Block( rmAt.Postprocess, rmAt.PostprocessSize );
 		if ( postprocess.Count > 0 )
 		{
 			var pp = postprocess[0];
 			var template = pp.Reference( 0 );
 			var names = template is null || template.Data.IsNull ? [] : template.Data.Block( 0x6C, 4 ).Select( s => s.StringId( 0 ) ).ToList();
-			var textures = pp.Block( 0x10, tag.Cache.Game.Offsets.RenderMethod.TextureSize );
+			var textures = pp.Block( 0x10, rmAt.TextureSize );
 			var slot = names.IndexOf( "base_map" );
 			if ( slot < 0 && textures.Count > 0 )
 				slot = 0;
@@ -66,16 +71,38 @@ public sealed class LightVolume
 			}
 		}
 
-		AppearanceFlags = e.U16( 0x44 );
-		BrightnessRatio = e.F32( 0x48 );
-		Length = ParticleProperty.Read( e, 0x4C );
-		Offset = ParticleProperty.Read( e, 0x6C );
-		ProfileDensity = ParticleProperty.Read( e, 0x8C );
-		ProfileLength = ParticleProperty.Read( e, 0xAC );
-		ProfileThickness = ParticleProperty.Read( e, 0xCC );
-		ProfileColor = ParticleProperty.Read( e, 0xEC );
-		ProfileAlpha = ParticleProperty.Read( e, 0x10C );
-		ProfileIntensity = ParticleProperty.Read( e, 0x12C );
+		AppearanceFlags = e.U16( fx.LightVolume( 0x44 ) );
+		BrightnessRatio = e.F32( fx.LightVolume( 0x48 ) );
+		if ( fx.LightVolumeLodFlags >= 0 )
+		{
+			_lodEnabled = (e.U32( fx.LightVolumeLodFlags ) & 1) != 0;
+			_lodIn = e.F32( fx.LightVolumeLodFlags + 0x4 );
+			_lodFeatherIn = e.F32( fx.LightVolumeLodFlags + 0x8 );
+			_lodOut = e.F32( fx.LightVolumeLodFlags + 0x10 );
+			_lodFeatherOut = e.F32( fx.LightVolumeLodFlags + 0x14 );
+		}
+		Length = ParticleProperty.Read( e, fx.LightVolume( 0x4C ) );
+		Offset = ParticleProperty.Read( e, fx.LightVolume( 0x6C ) );
+		ProfileDensity = ParticleProperty.Read( e, fx.LightVolume( 0x8C ) );
+		ProfileLength = ParticleProperty.Read( e, fx.LightVolume( 0xAC ) );
+		ProfileThickness = ParticleProperty.Read( e, fx.LightVolume( 0xCC ) );
+		ProfileColor = ParticleProperty.Read( e, fx.LightVolume( 0xEC ) );
+		ProfileAlpha = ParticleProperty.Read( e, fx.LightVolume( 0x10C ) );
+		ProfileIntensity = ParticleProperty.Read( e, fx.LightVolume( 0x12C ) );
+	}
+
+	// Reach light volumes carry their own LOD distances (flags bit 0); Halo 3 and ODST always return 1.
+	public float LodAt( float distance )
+	{
+		if ( !_lodEnabled || _lodOut <= 0 )
+			return 1;
+		if ( distance <= _lodIn || distance >= _lodOut )
+			return 0;
+		if ( _lodFeatherIn > 0 && distance < _lodIn + _lodFeatherIn )
+			return (distance - _lodIn) / _lodFeatherIn;
+		if ( _lodFeatherOut > 0 && distance > _lodOut - _lodFeatherOut )
+			return (_lodOut - distance) / _lodFeatherOut;
+		return 1;
 	}
 
 	// The chosen option of a category (null if the definition has no such category).
