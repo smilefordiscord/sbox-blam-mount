@@ -299,6 +299,7 @@ public sealed record Gen3Game
 				GrenadeThrowingEffect = 0x8,
 				PlayerRepresentationModelAndClass = false,
 				PlayerRepresentationFirstPersonHands = 0x14,
+				SoftCeilings = 0x450,
 			},
 
 			// jmad: events live in each animation's shared data block (0xD4), which an animation may borrow from another graph.
@@ -428,6 +429,8 @@ public sealed record Gen3Game
 				TriggerVolumeKillIndex = 0x78,
 				TriggerVolumeHasType = true,
 				TriggerVolumePrismSize = SectorVolume.ReachPrismSize,
+				SoftCeilingMetadata = 0x25C,
+				AtmosphereDumplings = 0x2A4,
 				ZoneSetSwitchVolumes = 0x2C8,
 				ZoneSetSwitchVolumeSize = 0x08,
 				Decals = 0x35C,
@@ -764,6 +767,7 @@ public sealed record Gen3Game
 			TriggerVolumeKillIndex = 0x78,
 			TriggerVolumeHasType = true,
 			TriggerVolumePrismSize = SectorVolume.OdstPrismSize,
+			SoftCeilingMetadata = 0x268,
 			ZoneSetSwitchVolumes = 0x2A4,
 			ZoneSetSwitchVolumeSize = 0xC,
 			Decals = 0x37C,

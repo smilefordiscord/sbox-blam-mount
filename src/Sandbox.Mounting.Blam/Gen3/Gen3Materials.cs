@@ -1014,15 +1014,17 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	}
 
 	// Gives a live renderer its scene's map's exposure and fog (halo3_shader's Halo3SceneLook): a model shared between maps has materials made from the first map with its tags, whose exposure and fog may be another map's (Last Resort's vehicles came out at 005_intro's 3.3 stops).
-	// positionScale > 0: the renderer is drawn that many times smaller than it is (an object in the 3D skybox's scene). on false: the values without the switch (a scene's, for the objects whose records turn it on).
-	public void SetSceneLook( RenderAttributes attributes, CacheFile cache, float positionScale = 0, bool on = true )
+	// positionScale > 0: the renderer is drawn that many times smaller than it is (an object in the 3D skybox's scene). on false: the values without the switch (a scene's, for the objects whose records turn it on). writeFog false lets main-scene renderers inherit live blended fog from Scene.RenderAttributes.
+	public void SetSceneLook( RenderAttributes attributes, CacheFile cache, float positionScale = 0, bool on = true, Gen3Atmosphere atmosphereOverride = null, bool writeFog = true )
 	{
 		if ( attributes is null || cache is null )
 			return;
 		if ( on )
 			attributes.Set( "Halo3SceneLook", 1f );
 		attributes.Set( "Halo3SceneExposureStops", CameraExposure( cache ) );
-		if ( Atmosphere( cache ) is { } fog )
+		if ( !writeFog && positionScale <= 0 )
+			return;
+		if ( (atmosphereOverride ?? Atmosphere( cache )) is { } fog )
 			fog.Apply( attributes, positionScale );
 		else
 			attributes.Set( "Halo3FogScale", new Vector2( 1, 0 ) );

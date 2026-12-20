@@ -139,7 +139,7 @@ sealed class Gen3DynamicObjectLights
 	{
 		if ( !entry.SceneLookSet && Gen3Mount.Of( cache ) is { } mount )
 		{
-			mount.Materials.SetSceneLook( renderer.Attributes, cache );
+			mount.Materials.SetSceneLook( renderer.Attributes, cache, writeFog: false );
 			entry.SceneLookSet = true;
 		}
 
