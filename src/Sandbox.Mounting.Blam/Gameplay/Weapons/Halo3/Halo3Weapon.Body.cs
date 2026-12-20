@@ -112,6 +112,28 @@ public sealed partial class Halo3Weapon
 		 90f.DegreeToRadian(),
 	];
 
+	// Control points from Halo: Reach's camera\biped_turret_camera.trak (15 uniform pitch steps from -90 to +90 deg).
+	static readonly Vector3[] ReachSupportCameraPoints =
+	[
+		new(  0.0500f, -0.1800f,  0.4500f ),
+		new( -0.0761f, -0.1800f,  0.4986f ),
+		new( -0.2148f, -0.1800f,  0.5048f ),
+		new( -0.3518f, -0.1800f,  0.4673f ),
+		new( -0.4737f, -0.1800f,  0.3895f ),
+		new( -0.5691f, -0.1800f,  0.2786f ),
+		new( -0.6295f, -0.1800f,  0.1447f ),
+		new( -0.6500f, -0.1800f,  0.0000f ),
+		new( -0.6302f, -0.1800f, -0.1417f ),
+		new( -0.5745f, -0.1800f, -0.2676f ),
+		new( -0.4909f, -0.1800f, -0.3680f ),
+		new( -0.3901f, -0.1800f, -0.4368f ),
+		new( -0.2837f, -0.1800f, -0.4716f ),
+		new( -0.1836f, -0.1800f, -0.4741f ),
+		new( -0.1000f, -0.1800f, -0.4500f ),
+	];
+
+	static readonly float[] ReachSupportCameraPitches = Enumerable.Range( 0, 15 ).Select( i => (-90f + i * (180f / 14f)).DegreeToRadian() ).ToArray();
+
 	readonly HaloObserver _supportObserver = new();
 	readonly HaloObserver.Command _supportPending = new();
 	float _lastSupportCamera = -1;
@@ -122,17 +144,20 @@ public sealed partial class Halo3Weapon
 		_supportObserver.Clear();
 	}
 
-	// Evaluates Halo 3's biped_support_camera track at up-positive pitch (radians) using piecewise pitch-to-t mapping
+	// Evaluates the support-weapon camera track at up-positive pitch (radians) using piecewise pitch-to-t mapping
 	// and Halo's 4-point Newton forward-difference cubic spline.
-	static Vector3 SampleSupportTrack( float pitch )
+	Vector3 SampleSupportTrack( float pitch )
 	{
-		var count = SupportCameraPoints.Length;
+		var reach = string.Equals( GameIdent, "haloreach", StringComparison.OrdinalIgnoreCase );
+		var points = reach ? ReachSupportCameraPoints : SupportCameraPoints;
+		var pitches = reach ? ReachSupportCameraPitches : SupportCameraPitches;
+		var count = points.Length;
 		var t = 0f;
-		if ( pitch <= SupportCameraPitches[0] )
+		if ( pitch <= pitches[0] )
 		{
 			t = 0f;
 		}
-		else if ( pitch >= SupportCameraPitches[^1] )
+		else if ( pitch >= pitches[^1] )
 		{
 			t = 1f;
 		}
@@ -140,9 +165,9 @@ public sealed partial class Halo3Weapon
 		{
 			for ( var i = 0; i < count - 1; i++ )
 			{
-				if ( pitch <= SupportCameraPitches[i + 1] )
+				if ( pitch <= pitches[i + 1] )
 				{
-					var seg = (pitch - SupportCameraPitches[i]) / MathF.Max( 1e-6f, SupportCameraPitches[i + 1] - SupportCameraPitches[i] );
+					var seg = (pitch - pitches[i]) / MathF.Max( 1e-6f, pitches[i + 1] - pitches[i] );
 					t = (i + seg) / (count - 1);
 					break;
 				}
@@ -154,9 +179,9 @@ public sealed partial class Halo3Weapon
 		var h = 1f / (count - 1);
 		var t0 = index * h;
 		return new Vector3(
-			NewtonCubic( SupportCameraPoints[index].x, SupportCameraPoints[index + 1].x, SupportCameraPoints[index + 2].x, SupportCameraPoints[index + 3].x, t0, h, t ),
-			NewtonCubic( SupportCameraPoints[index].y, SupportCameraPoints[index + 1].y, SupportCameraPoints[index + 2].y, SupportCameraPoints[index + 3].y, t0, h, t ),
-			NewtonCubic( SupportCameraPoints[index].z, SupportCameraPoints[index + 1].z, SupportCameraPoints[index + 2].z, SupportCameraPoints[index + 3].z, t0, h, t ) );
+			NewtonCubic( points[index].x, points[index + 1].x, points[index + 2].x, points[index + 3].x, t0, h, t ),
+			NewtonCubic( points[index].y, points[index + 1].y, points[index + 2].y, points[index + 3].y, t0, h, t ),
+			NewtonCubic( points[index].z, points[index + 1].z, points[index + 2].z, points[index + 3].z, t0, h, t ) );
 	}
 
 	static float NewtonCubic( float f0, float f1, float f2, float f3, float t0, float h, float t )

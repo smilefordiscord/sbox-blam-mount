@@ -119,7 +119,7 @@ static class RenderModelBuilder
 	sealed record DecodedMesh( List<Halo3SkinnedVertex> Vertices, Halo3Lighting Lighting );
 
 	// Decodes a Halo 3 render model, its decal splits, animations, markers and collision/physics bodies off the main thread.
-	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0, PhysicsModelPlan physics = null, int maxChoicesPerRegion = 0 )
+	public static Prepared Prepare( string name, RenderModelTag model, ModelTag hlmt, float scale, float skyScale = 0, PhysicsModelPlan physics = null, int maxChoicesPerRegion = 0, bool defaultPermutationsOnly = false )
 	{
 		var geometry = model.Geometry();
 		if ( !geometry.Load() )
@@ -164,9 +164,27 @@ static class RenderModelBuilder
 		var hasAnyPart = false;
 		foreach ( var region in model.Regions )
 		{
-			var choiceCount = Math.Min( region.Permutations.Count, perRegion );
-			var choices = new List<PreparedChoice>( choiceCount );
-			for ( var choice = 0; choice < choiceCount; choice++ )
+			IEnumerable<int> selectedIndices;
+			if ( defaultPermutationsOnly )
+			{
+				var defaultIndex = -1;
+				for ( var p = 0; p < region.Permutations.Count; p++ )
+				{
+					if ( string.Equals( region.Permutations[p].Name, "default", StringComparison.OrdinalIgnoreCase ) )
+					{
+						defaultIndex = p;
+						break;
+					}
+				}
+				selectedIndices = defaultIndex >= 0 ? [defaultIndex] : [];
+			}
+			else
+			{
+				selectedIndices = Enumerable.Range( 0, Math.Min( region.Permutations.Count, perRegion ) );
+			}
+
+			var choices = new List<PreparedChoice>();
+			foreach ( var choice in selectedIndices )
 			{
 				var permutation = region.Permutations[choice];
 				var choiceName = ChoiceName( region, choice );
@@ -200,7 +218,7 @@ static class RenderModelBuilder
 						// Only successful materials contribute at commit time. Keep original indices (including
 						// unsplit decals) and the full default mesh's bounds, even for unreferenced vertices.
 						PreparedDefaultMesh defaultMesh = null;
-						if ( choice == 0 )
+						if ( choices.Count == 0 )
 						{
 							defaultMesh = defaults[m] ??= new PreparedDefaultMesh( m, vertices.Select( v => v.Position ).ToArray(),
 								skinned ? BoneBounds( pose, vertices ) : null );

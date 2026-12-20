@@ -220,8 +220,12 @@ public sealed partial class Halo3Shots
 		var unit = Halo2Unit.For( target );
 		var area = kind == "explosion";
 		var attacker = source.Attacker.IsValid() ? source.Attacker : null;
+		if ( unit is not null && ReachArmorAbilityController.HandleIncomingDamage( unit.GameObject, attacker, kind, point, direction ) )
+			return;
 		if ( tag.SideEffect == "emp" && target.GetComponentInParent<HaloVehicle>() is { } vehicle )
 			Halo3VehicleEmp.Apply( vehicle, 3.5f );
+		if ( tag.SideEffect == "emp" && target.GetComponentInParent<HavokVehicle>() is { } havokVehicle )
+			Halo3VehicleEmp.Apply( havokVehicle, 3.5f );
 
 		if ( unit is not null && data.Spartan is { } spartan )
 		{

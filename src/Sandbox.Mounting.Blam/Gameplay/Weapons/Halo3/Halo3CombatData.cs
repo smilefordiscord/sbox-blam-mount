@@ -80,6 +80,7 @@ sealed class Halo3CombatData( FirstPersonViews views, string ident ) : ICombatDa
 	readonly Dictionary<string, Blam.Halo3.Tags.ObjectFunctionSet> _functions = new( StringComparer.OrdinalIgnoreCase );
 	public PlayerDamage Spartan { get; private set; }
 	public PlayerInformationTag Player { get; private set; }
+	public ReachArmorAbilityCatalog ReachAbilities { get; private set; }
 	public string[] GrenadeThrowingEffects { get; private set; } = [];
 	public float GrenadeVelocity { get; private set; } = 10;
 	public Blam.Halo3.Tags.WeaponHudData Hud { get; } = new();
@@ -123,6 +124,8 @@ sealed class Halo3CombatData( FirstPersonViews views, string ident ) : ICombatDa
 		if ( _parents.Count == 0 )
 			foreach ( var material in GlobalsTag.Materials( cache ) )
 				if ( material.Name is { Length: > 0 } name ) _parents.TryAdd( name, material.Parent );
+		if ( ReachAbilities is null && cache.Game.Ident == Gen3Game.HaloReach.Ident )
+			ReachAbilities = ReachArmorAbilityReader.Read( cache );
 	}
 
 	public WeaponAttachmentDef[] WeaponAttachments( string path ) {

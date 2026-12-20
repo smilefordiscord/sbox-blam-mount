@@ -247,6 +247,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 
 	public override void DrawCrosshair( Painter painter, Vector2 center )
 	{
+		if ( ReachArmorAbilityController.HidesReticule( Owner ) ) return;
 		if ( Halo3.UI.Halo3WeaponHud.DrawsCrosshair ) return;
 		if ( _state.ZoomLevel >= 0 && (Tag?.MagnificationLevels ?? 0) > 0 ) return;
 		DrawPlainCrosshair( painter, center, _state.Slot0.Barrel0.Error );
@@ -254,6 +255,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 
 	void ICombatEvents.Fired( Hand hand, int slot, int barrel, int shotCount, float error, float dual, float recoil )
 	{
+		ReachArmorAbilityController.NotifyCombatAction( Owner, fired: true );
 		var tag = Data.Weapon( _sim.Current.SlotWeapon( slot ) );
 		if ( tag is null ) return;
 		var aim = EyeAngles.Forward;
@@ -390,6 +392,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 
 	void ICombatEvents.MeleeStarted( MeleeAnimation animation, int strike )
 	{
+		ReachArmorAbilityController.NotifyCombatAction( Owner, melee: true );
 		var airborne = _sim.Current.MeleeAirborne;
 		var label = animation switch {
 			MeleeAnimation.Dash => airborne ? "melee_dash_airborne" : "melee_dash",
@@ -475,6 +478,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	}
 	void ICombatEvents.ThrowStarted( int type )
 	{
+		ReachArmorAbilityController.NotifyCombatAction( Owner, grenade: true );
 		ViewMessage( "throw_grenade" );
 		BodyAction( BodyAct.Throw );
 		if ( Data?.GrenadeThrowingEffects is { Length: > 0 } effects && (uint)type < effects.Length && !string.IsNullOrEmpty( effects[type] ) )

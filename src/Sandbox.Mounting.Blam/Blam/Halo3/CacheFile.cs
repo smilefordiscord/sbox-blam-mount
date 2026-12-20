@@ -32,7 +32,9 @@ public sealed class CacheFile : IDisposable
 	readonly long _tagSectionSize;
 	readonly ulong _virtualBase;
 	readonly long _debugMask;
+	readonly long _localeMask;
 	volatile string[] _strings;
+	volatile Dictionary<string, string> _englishLocales;
 	int[] _namespaceStarts;
 	int _namespace0Size;
 	int _namespace0Rest;
@@ -89,6 +91,7 @@ public sealed class CacheFile : IDisposable
 
 		long SectionOffset( int index ) => (uint)(file.U32( 0x4DC + 8 * index ) + file.U32( 0x4CC + 4 * index ));
 		_debugMask = file.U32( 0x4CC );
+		_localeMask = file.U32( 0x4CC + 12 );
 		ResourceSectionOffset = SectionOffset( 1 );
 		_tagSectionOffset = SectionOffset( 2 );
 		_tagSectionSize = file.U32( 0x4DC + 8 * 2 + 4 );
@@ -279,6 +282,60 @@ public sealed class CacheFile : IDisposable
 			_namespace0Size = size0;
 			_namespace0Rest = next;
 			_strings = strings;
+		}
+	}
+
+	// English (language 0) localized text for a string id from matg's language table (+0x18), or null.
+	public string GetLocaleString( string stringId )
+	{
+		if ( string.IsNullOrEmpty( stringId ) )
+			return null;
+		var locales = _englishLocales;
+		if ( locales is null )
+		{
+			LoadEnglishLocales();
+			locales = _englishLocales;
+		}
+		return locales.GetValueOrDefault( stringId );
+	}
+
+	void LoadEnglishLocales()
+	{
+		lock ( _tags )
+		{
+			if ( _englishLocales is not null )
+				return;
+
+			var map = new Dictionary<string, string>( StringComparer.Ordinal );
+			if ( Globals is { Address: not 0 } globals )
+			{
+				// matg language entries: 12 x 0x50 starting at +0x18 (count, size, index VA, data VA).
+				var entry = globals.Data.At( 0x18 );
+				var count = (int)entry.U32( 0 );
+				var indexVa = entry.U32( 8 );
+				var dataVa = entry.U32( 12 );
+				if ( count > 0 && indexVa != 0 && dataVa != 0 )
+				{
+					var indexOffset = (uint)(indexVa + _localeMask);
+					var dataOffset = (uint)(dataVa + _localeMask);
+					for ( var i = 0; i < count; i++ )
+					{
+						var at = indexOffset + 8L * i;
+						if ( at + 8 > File.Length ) break;
+						var sid = File.U32( at );
+						var strOff = File.I32( at + 4 );
+						if ( strOff < 0 || dataOffset + strOff >= File.Length ) continue;
+						var key = GetString( sid );
+						if ( string.IsNullOrEmpty( key ) ) continue;
+						var start = dataOffset + strOff;
+						var len = 0;
+						while ( len < 2048 && start + len < File.Length && File.U8( start + len ) != 0 ) len++;
+						if ( len > 0 )
+							map.TryAdd( key, System.Text.Encoding.UTF8.GetString( File.Span( start, len ) ) );
+					}
+				}
+			}
+			_englishLocales = map;
 		}
 	}
 

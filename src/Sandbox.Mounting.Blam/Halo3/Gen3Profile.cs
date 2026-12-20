@@ -187,7 +187,7 @@ sealed record Gen3Profile
 		PlayerModelTitles = ReachPlayerModels,
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
-		// Every part has a Reach reader. Objects read through ReachTagLayouts; Reach vehicles have no physics reader yet (VehicleReader skips them), and the structure BSP's baked decal strips (PreplacedDecals) still need a builder.
+		// Every part has a Reach reader. Objects read through ReachTagLayouts; Reach vehicles have no physics reader yet (VehicleReader skips them).
 		Pending = Gen3Parts.None,
 	};
 }

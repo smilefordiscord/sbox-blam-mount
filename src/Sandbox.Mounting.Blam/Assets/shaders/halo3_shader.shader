@@ -85,8 +85,9 @@ float2 g_flHalo3Params < Default2( -1.0, 0.0 ); >;
 #define S_UV2 1
 #define CUSTOM_MATERIAL_INPUTS
 
-// Decorators (StructureBspBuilder.AddDecorators, set on the set's material): the distances the set fades over, as MCC's DecoratorsVS: fade = saturate( (end - d) / (end - start) ) by the instance's distance (its position in TEXCOORD1) from the camera, horizontally; its alpha is multiplied by the fade and the instance isn't drawn once the fade is at or below 0.3. 0: off.
-#define g_vDecoratorFade H3Param( 1, float4( 0.0, 0.0, 0.0, 0.0 ) ).xy
+// Decorators (StructureBspBuilder.AddDecorators, set on the set's material): the distances the set fades over, as MCC's DecoratorsVS: fade = saturate( (end - d) / (end - start) ) by the instance's distance (its position in TEXCOORD1) from the camera, horizontally; its alpha is multiplied by the fade and the instance isn't drawn once the fade is at or below g_flDecoratorCutoff (0.3 Halo 3, 0.5 Reach). 0: off.
+#define g_vDecoratorFade H3Param( 1, float4( 0.0, 0.0, 0.3, 0.0 ) ).xy
+#define g_flDecoratorCutoff H3Param( 1, float4( 0.0, 0.0, 0.3, 0.0 ) ).z
 
 // Scroll: time-driven translation overlays (Halo3Materials), per second (xy) over the offset range they repeat in (zw; 0 = none).
 float2 H3Scrolled( float4 xform, float4 scroll )
@@ -320,7 +321,7 @@ float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
 	{
 		float fade = saturate( ( g_vDecoratorFade.y - distance( v.vTexCoord2.xy, g_vCameraPositionWs.xy ) ) / ( g_vDecoratorFade.y - g_vDecoratorFade.x ) );
 		o.vSh3.w = fade;
-		if ( fade <= 0.3 )
+		if ( fade <= g_flDecoratorCutoff )
 			o.vPositionPs = float4( 0, 0, 0, 1 );
 	}
 
@@ -2487,15 +2488,15 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 #endif
 
 #if ( S_ALPHA_TEST || HALO3_TRANSPARENT ) && !HALO3_TERRAIN
-// Decorators (g_flAlphaTest 2) test their alpha times the distance fade against 0.3, as MCC's decorator pixel shader, with or without a fade (Zanzibar's kelp has none); everything else against 0.5. Decals (F_ALPHA_TEST too) drop what falls outside their uv.
+// Decorators (g_flAlphaTest 2) test their alpha times the distance fade against g_flDecoratorCutoff (0.3 Halo 3, 0.5 Reach), with or without a fade (Zanzibar's kelp has none); everything else against 0.5. Decals (F_ALPHA_TEST too) drop what falls outside their uv.
 void H3AlphaClip( PixelInput i, float2 uv )
 {
 	if ( g_flAlphaTest > 0.5 )
 	{
 		if ( g_vDecoratorFade.y > g_vDecoratorFade.x )
-			clip( SAMPLE( AlphaTestMap, uv ).a * i.vSh3.w - 0.3 );
+			clip( SAMPLE( AlphaTestMap, uv ).a * i.vSh3.w - g_flDecoratorCutoff );
 		else
-			clip( SAMPLE( AlphaTestMap, uv ).a - ( g_flAlphaTest > 1.5 ? 0.3 : 0.5 ) );
+			clip( SAMPLE( AlphaTestMap, uv ).a - ( g_flAlphaTest > 1.5 ? g_flDecoratorCutoff : 0.5 ) );
 	}
 
 	if ( g_flDecalKill > 0.5 && g_flDecalAlbedoUv1 < 0.5 && ( any( uv < 0 ) || any( uv > 1 ) ) )
