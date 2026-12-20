@@ -168,31 +168,7 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 		if ( sounds is null ) return;
 
 		LoopingSoundResources resources;
-		if ( IsReach ) {
-			var data = Gen3Mount.Find( GameIdent )?.TerminalFor( _reachDataKey );
-			var soundPath = !string.IsNullOrEmpty( data?.ActivationSound )
-				? $"mount://{GameIdent}/{data.ActivationSound.Replace( '\\', '/' )}.sound"
-				: $"mount://{GameIdent}/sound/device_machines/omaha/terminals_reach/activation.sound";
-			HaloMountAssets.PlaySound( pos, isLocal, soundPath );
-			HaloMountAssets.FlashLight( Scene, pos, ReachAccent, 120f, 0.35f );
-
-			if ( isLocal ) {
-				var isVault = data?.Action?.Contains( "vault", StringComparison.OrdinalIgnoreCase ) == true
-					|| data?.TagName?.Contains( "vault", StringComparison.OrdinalIgnoreCase ) == true;
-				var label = FormatReachTitle( data?.TagName ?? GameObject.Name, isVault );
-				var pageCount = data?.Pages?.Count ?? 0;
-				var pageIndex = pageCount > 0 ? _reachPage % pageCount : 0;
-				var code = pageCount > 0 ? $"{label} // PAGE {pageIndex + 1} OF {pageCount}" : label;
-				var header = isVault ? "ONI VAULT DATABASE" : "UNSC DATA PAD";
-				var body = pageCount > 0 ? data.Pages[pageIndex] : "Data Pad archive unlocked.";
-				if ( body.Length > 900 ) body = body[..897] + "...";
-				HaloTerminalHud.Show( Scene, code, header, body, corrupted: false, accentOverride: ReachAccent, seconds: 12f );
-				if ( pageCount > 1 ) _reachPage = (pageIndex + 1) % pageCount;
-			}
-			_accessed = true;
-			return true;
-		}
-		else if ( IsOdst ) {
+		if ( IsOdst ) {
 			var isPhone = GameObject.Name.Contains( "phone", StringComparison.OrdinalIgnoreCase );
 			resources = isPhone
 				? sounds.GetLoopingSound( "sound/device_machines/atlas/arg_nav_objects/arg_phone/arg_phone" )

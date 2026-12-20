@@ -32,7 +32,10 @@ public sealed class FirstPersonWeapon
 		public bool Any => Moving is not null || Overlays is not null || PitchAndTurn is not null || OverchargedJitter is not null;
 	}
 
-	public sealed record FunctionOverlay( string Name, GraphAnimation Clip, string FrameFunction, string SpeedFunction, string WeightFunction );
+	public sealed record FunctionOverlay( string Name, GraphAnimation Clip, string FrameFunction, string SpeedFunction, string WeightFunction )
+	{
+		public bool IsReplacement => Clip.Type == AnimationType.Replacement;
+	}
 
 	public RenderModelTag Arms { get; }
 	public RenderModelTag Weapon { get; }

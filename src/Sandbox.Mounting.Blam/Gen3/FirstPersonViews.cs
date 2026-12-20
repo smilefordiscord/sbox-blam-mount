@@ -361,7 +361,7 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 			var result = new List<FunctionOverlayData>( overlays.Count );
 			foreach ( var ov in overlays )
 			{
-				if ( ov.Clip.Type == AnimationType.Replacement )
+				if ( ov.IsReplacement )
 				{
 					var frames = Enumerable.Range( 0, ov.Clip.FrameCount ).Select( f => Frame( view.WeaponClipPose( ov.Clip, f ) ) ).ToArray();
 					var (rot, pos, scl) = view.WeaponClipComponents( ov.Clip );
