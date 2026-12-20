@@ -10,6 +10,7 @@ public sealed class ExplosiveBarrelTests
 	[InlineData( "halo2/scenarios/objects/multi/lockout/power_module/power_module_baked_0123456789abcdef.vmdl", "halo2", "scenarios/objects/multi/lockout/power_module/power_module" )]
 	[InlineData( "mount://halo3/objects/gear/human/military/fusion_coil/fusion_coil.vmdl", "halo3", "objects/gear/human/military/fusion_coil/fusion_coil" )]
 	[InlineData( "mount://halo3/objects/gear/human/industrial/propane_tank/propane_tank.vmdl", "halo3", "objects/gear/human/industrial/propane_tank/propane_tank" )]
+	[InlineData( "mount://halo3odst/objects/gear/human/industrial/propane_tank/propane_tank.vmdl", "halo3odst", "objects/gear/human/industrial/propane_tank/propane_tank" )]
 	public void ModelNameNormalizesToGameAndHlmtPath( string modelName, string expectedGame, string expectedPath )
 	{
 		Assert.True( ExplosiveBarrelPaths.TryParseModelName( modelName, out var game, out var path ) );

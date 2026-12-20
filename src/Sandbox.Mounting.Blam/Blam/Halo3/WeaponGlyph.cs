@@ -15,7 +15,7 @@ public static class WeaponGlyph
 	public static Source? Find( TagEntry weapon )
 	{
 		if ( weapon is not { Address: not 0 } ) return null;
-		var hud = weapon.Data.Reference( TagLayouts.Weapon.Offset( "hud interface" ) );
+		var hud = weapon.Data.Reference( weapon.Cache.Layouts.Weapon.Offset( "hud interface" ) );
 		if ( hud is not { Address: not 0 } ) return null;
 
 		foreach ( var group in hud.Data.Block( 0, 0x50 ) )

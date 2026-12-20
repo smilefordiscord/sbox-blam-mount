@@ -1,4 +1,5 @@
 using Blam.Halo3;
+using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
@@ -46,16 +47,16 @@ static class Halo3Surfaces
 
 	// The global materials' names by index.
 	public static List<string> MaterialNames( CacheFile cache ) =>
-		cache.Globals?.Data.Block( 0x464, 0x170 ).Select( m => m.StringId( 0 ) ).ToList() ?? new List<string>();
+		GlobalsTag.Materials( cache ).Select( m => m.Name ).ToList();
 
 	// Each global material's parent by name.
 	static Dictionary<string, string> MaterialParents( CacheFile cache )
 	{
 		var parents = new Dictionary<string, string>( StringComparer.Ordinal );
-		foreach ( var material in cache.Globals?.Data.Block( 0x464, 0x170 ) ?? [] )
+		foreach ( var material in GlobalsTag.Materials( cache ) )
 		{
-			if ( material.StringId( 0 ) is { Length: > 0 } name )
-				parents.TryAdd( name, material.StringId( 4 ) );
+			if ( material.Name is { Length: > 0 } name )
+				parents.TryAdd( name, material.Parent );
 		}
 
 		return parents;
@@ -66,8 +67,8 @@ static class Halo3Surfaces
 
 	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
-		foreach ( var material in cache.Globals?.Data.Block( 0x464, 0x170 ) ?? [] )
-			Surfaces.SetFriction( material.StringId( 0 ), material.F32( 0x18 ) );
+		foreach ( var material in GlobalsTag.Materials( cache ) )
+			Surfaces.SetFriction( material.Name, material.Friction );
 
 		foreach ( var material in MaterialNames( cache ) )
 		{

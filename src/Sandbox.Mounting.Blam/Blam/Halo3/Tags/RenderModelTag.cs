@@ -80,6 +80,9 @@ public sealed class RenderModelTag
 
 	public RenderGeometry Geometry() => new( Tag.Data, RenderGeometry.RenderModelOffset );
 
+	// The mesh a decorator set or other instanced model draws its instances with (mode +0x1C), or -1.
+	public int InstanceMeshIndex() => Tag.Data.I32( 0x1C );
+
 	// The nodes' default pose in model space: each node's rotation and translation chained through its parents.
 	public (Vector3 Translation, Quaternion Rotation)[] DefaultPose()
 	{

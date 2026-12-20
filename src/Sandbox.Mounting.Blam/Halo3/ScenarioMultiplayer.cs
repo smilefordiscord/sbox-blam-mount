@@ -8,26 +8,8 @@ namespace Sandbox.Mounting.Blam.Halo3;
 static class ScenarioMultiplayer
 {
 	static readonly string[] Shapes = ["none", "sphere", "cylinder", "box"];
-	static readonly TagClass MultiplayerGlobalsClass = new( "mulg" );
-
 	// Reads per-teleporter recharge time in seconds from the map's multiplayer globals, or 0 when absent.
-	public static float TeleporterRechargeTime( CacheFile cache )
-	{
-		var mulg = cache.Tags.FirstOrDefault( t => t.Class == MultiplayerGlobalsClass && t.Address != 0 );
-		if ( mulg is null )
-			return 0;
-
-		var runtime = mulg.Data.Block( 0xC, 0x12C );
-		if ( runtime.Count == 0 )
-			return 0;
-
-		var constants = runtime[0].Block( 0x120, 0x140 );
-		if ( constants.Count == 0 )
-			return 0;
-
-		var seconds = constants[0].F32( 0x13C );
-		return float.IsFinite( seconds ) && seconds > 0 ? seconds : 0;
-	}
+	public static float TeleporterRechargeTime( CacheFile cache ) => MultiplayerGlobalsTag.TeleporterRechargeTime( cache );
 
 	// Tags halo3_mp, halo3_mp_<role> (halo3_mp_koth_hill_area, halo3_mp_teleporter_2way...), game_<engine> per game type it's in, and from the placement team_<n> (8 neutral), order_<n>, channel_<n>, respawn_<seconds>, shape_<boundary>, plus teleporter passability and boundary dimensions.
 	public static void TagObject( GameObject go, ScenarioPlacement placement, MultiplayerObject role, float teleporterRechargeTime = 0 )

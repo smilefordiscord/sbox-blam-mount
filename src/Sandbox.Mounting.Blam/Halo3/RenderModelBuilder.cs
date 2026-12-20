@@ -929,19 +929,10 @@ static class RenderModelBuilder
 			}
 		}
 
-		var dmgInfos = hlmt.Tag.Data.Block( 0x88, 0xA4 );
-		if ( dmgInfos.Count > 0 )
+		foreach ( var (region, state) in hlmt.RegionStateResponses() )
 		{
-			foreach ( var se in dmgInfos[0].Block( 0x68, 0x2C ) )
-			{
-				foreach ( var re in se.Block( 0xC, 0x88 ) )
-				{
-					if ( re.I16( 0x44 ) >= (int)global::Blam.DestructibleRegionDamageState.Destroyed )
-						MarkByName( re.StringId( 0x40 ) );
-					if ( re.I16( 0x4C ) >= (int)global::Blam.DestructibleRegionDamageState.Destroyed )
-						MarkByName( re.StringId( 0x48 ) );
-				}
-			}
+			if ( state >= (int)global::Blam.DestructibleRegionDamageState.Destroyed )
+				MarkByName( region );
 		}
 
 		return result;

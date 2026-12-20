@@ -13,10 +13,10 @@ public sealed class Halo3VehicleTests
 	[Fact]
 	public void Halo3VehicleAndTrackLayoutsValidate()
 	{
-		Assert.Empty( TagLayouts.Vehicle.Validate( TagFormat.Halo3 ) );
-		Assert.Empty( TagLayouts.CameraTrack.Validate( TagFormat.Halo3 ) );
-		Assert.Empty( TagLayouts.Unit.Validate( TagFormat.Halo3 ) );
-		Assert.Empty( TagLayouts.Biped.Validate( TagFormat.Halo3 ) );
+		Assert.Empty( Gen3Game.Halo3.Layouts.Vehicle.Validate( TagFormat.Halo3 ) );
+		Assert.Empty( Gen3Game.Halo3.Layouts.CameraTrack.Validate( TagFormat.Halo3 ) );
+		Assert.Empty( Gen3Game.Halo3.Layouts.Unit.Validate( TagFormat.Halo3 ) );
+		Assert.Empty( Gen3Game.Halo3.Layouts.Biped.Validate( TagFormat.Halo3 ) );
 	}
 
 	[SkippableFact]
@@ -30,9 +30,10 @@ public sealed class Halo3VehicleTests
 		var testedMaps = 0;
 		var checkedGameExport = false;
 
+		using var store = new ResourceStore();
 		foreach ( var mapPath in Directory.EnumerateFiles( mapsDir, "*.map" ).Where( Tier2Settings.Includes ).Order( StringComparer.OrdinalIgnoreCase ) )
 		{
-			using var map = CacheFile.Open( mapPath );
+			using var map = CacheFile.Open( mapPath, Gen3Game.Halo3, store );
 			if ( !map.HasTags || map.Type != CacheType.Multiplayer )
 				continue;
 

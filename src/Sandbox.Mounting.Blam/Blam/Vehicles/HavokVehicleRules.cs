@@ -55,7 +55,7 @@ public sealed record HavokVehicleRules
 
 	public static readonly HavokVehicleRules Halo3 = new()
 	{
-		Game = "halo3",
+		Game = global::Blam.Halo3.Gen3Game.Halo3.Ident,
 		IsHalo3 = true,
 		TicksPerSecond = 60,
 		GripGain = 0.033f,
@@ -89,5 +89,6 @@ public sealed record HavokVehicleRules
 		FighterLiftIsForce = true,
 	};
 
-	public static HavokVehicleRules For( string game ) => game == "halo2" ? Halo2 : Halo3;
+	// Every Gen3 game (Halo 3, ODST, Reach) drives by Halo 3's rules.
+	public static HavokVehicleRules For( string game ) => game == Halo2.Game ? Halo2 : Halo3;
 }

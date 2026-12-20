@@ -10,12 +10,16 @@ internal static class PlayerRepresentation
 	public static TagView Spartan( CacheFile cache )
 	{
 		if ( cache.Globals is not { Address: not 0 } globals ) return default;
-		var players = TagLayouts.Globals.Field( "player representation" );
+		var players = cache.Layouts.Globals.Field( "player representation" );
 		foreach ( var player in globals.Data.Block( players.Offset, players.Struct.Size ) )
 			if ( player.U8( 4 ) == 0 && player.U8( 5 ) == 1 ) // model Spartan, class multiplayer
 				return player;
 		return default;
 	}
+
+	// The multiplayer Spartan's biped, or null.
+	public static TagEntry SpartanUnit( CacheFile cache ) =>
+		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Layouts.Globals.Field( "player representation" ).Struct.Offset( "third person unit" ) ) : null;
 }
 
 // The multiplayer Spartan's vitality and the two columns of the damage table that affect it.
@@ -66,9 +70,8 @@ public sealed class PlayerDamage
 
 	public static PlayerDamage Read( CacheFile cache )
 	{
-		var player = PlayerRepresentation.Spartan( cache );
-		if ( player.IsNull || player.Reference( 0x28 ) is not { Address: not 0 } unit ) return null;
-		if ( unit.Data.Reference( TagLayouts.ObjectDefinition.Offset( "model" ) ) is not { Address: not 0 } model ) return null;
+		if ( PlayerRepresentation.SpartanUnit( cache ) is not { Address: not 0 } unit ) return null;
+		if ( unit.Data.Reference( cache.Layouts.ObjectDefinition.Offset( "model" ) ) is not { Address: not 0 } model ) return null;
 		var info = model.Data.Element( 0x88, 0xA4, 0 ); // hlmt new damage info
 		if ( info.IsNull || !(info.F32( 0xC ) > 0) ) return null;
 		return new PlayerDamage( cache.Globals.Data, unit.Data, info );
@@ -76,7 +79,7 @@ public sealed class PlayerDamage
 
 	PlayerDamage( TagView globals, TagView unit, TagView info )
 	{
-		AutoaimWidth = unit.F32( TagLayouts.Biped.Offset( "autoaim width" ) );
+		AutoaimWidth = unit.F32( unit.Cache.Layouts.Biped.Offset( "autoaim width" ) );
 		BodyMaterial = info.StringId( 0x4 ); // the Spartan's indirect, body and head materials agree
 		MaximumVitality = info.F32( 0xC );
 		StunTime = info.F32( 0x14 );

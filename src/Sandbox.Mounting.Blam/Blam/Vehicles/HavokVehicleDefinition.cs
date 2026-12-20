@@ -434,7 +434,7 @@ public sealed record HavokVehicleAttachmentDefinition(
 // Full normalized definition of a Halo 2 or Halo 3 vehicle, engine-free so physics and tag readers test headlessly.
 public sealed class HavokVehicleDefinition
 {
-	// "halo2" or "halo3".
+	// The mount ident: "halo2", or a Gen3 game's ("halo3", "halo3odst", "haloreach").
 	public string Game { get; init; } = "";
 	public string TagPath { get; init; } = "";
 	public string DisplayName { get; init; } = "";

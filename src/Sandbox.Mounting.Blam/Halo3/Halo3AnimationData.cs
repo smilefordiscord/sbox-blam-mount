@@ -22,7 +22,7 @@ sealed class Halo3AnimationData : AnimationDocuments<Halo3Mount, Halo3AnimationD
 			if ( hlmt.RenderModel is not { } renderModel || hlmt.Animation is null )
 				continue;
 
-			var live = cache.Resources.Get( renderModel.Data.U32( RenderGeometry.RenderModelOffset + 0x7C ) ) is not null;
+			var live = RenderGeometry.IsRenderModelLive( renderModel );
 			var rank = ((live ? 1L : 0L) << 32) | (uint)hlmt.VariantCount;
 			Offer( $"anims/{Halo3Mount.ResourcePath( tag.Path )}.json", cache.FilePath, tag.Id, rank, () =>
 				ModelAnimationSet.For( new RenderModelTag( renderModel ), hlmt ) is { Animations.Count: > 0 } set ? AnimationDataExport.AnimationResources( tag, set ) : null );

@@ -114,6 +114,9 @@ public sealed class ResourceGestalt
 
 	public IReadOnlyList<ResourceEntry> Entries => _entries;
 
+	// Halo 3 marks an unused entry with salt 0xFFFF; Reach also leaves entries with no type (index -1) and salt 0.
+	public static bool IsEmpty( ResourceEntry entry ) => entry.Salt == 0xFFFF || entry.Type is null;
+
 	internal ResourceGestalt( CacheFile cache )
 	{
 		_cache = cache;
@@ -149,7 +152,7 @@ public sealed class ResourceGestalt
 		if ( handle == 0xFFFFFFFF || index >= _entries.Length )
 			return null;
 		var entry = _entries[index];
-		if ( entry.Salt == 0xFFFF || handle > 0xFFFF && entry.Salt != handle >> 16 )
+		if ( IsEmpty( entry ) || handle > 0xFFFF && entry.Salt != handle >> 16 )
 			return null;
 		return entry;
 	}
@@ -207,7 +210,7 @@ public sealed class ResourceGestalt
 					var starts = new Dictionary<int, SortedSet<int>>();
 					foreach ( var entry in _entries )
 					{
-						if ( entry.Salt == 0xFFFF || entry.SegmentIndex < 0 || entry.SegmentIndex >= _segments.Length )
+						if ( IsEmpty( entry ) || entry.SegmentIndex < 0 || entry.SegmentIndex >= _segments.Length )
 							continue;
 						var s = _segments[entry.SegmentIndex];
 						if ( s.PrimaryPage >= 0 ) (starts.TryGetValue( s.PrimaryPage, out var a ) ? a : starts[s.PrimaryPage] = new()).Add( s.PrimaryOffset );
@@ -236,85 +239,73 @@ public sealed class ResourceGestalt
 		if ( page.SharedFile < 0 )
 			holder = _cache;
 		else if ( page.SharedFile < _sharedFiles.Length )
-			holder = ResourceFiles.Get( Path.Combine( _cache.Directory, _sharedFiles[page.SharedFile] ) );
+			holder = _cache.Store.Get( Path.Combine( _cache.Directory, _sharedFiles[page.SharedFile] ), _cache.Game );
 		else
 			return null;
 
 		if ( holder is null )
 			return null;
 
-		return PageCache.Get( holder, holder.ResourceSectionOffset + page.Offset, page.CompressedSize, page.Size );
+		return _cache.Store.Page( holder, holder.ResourceSectionOffset + page.Offset, page.CompressedSize, page.Size );
 	}
 }
 
-// shared.map and campaign.map, opened once for every map's pages in them.
-public static class ResourceFiles
+// A mount's shared.map and campaign.map, opened once for every map's pages in them, and the inflated pages of all its maps.
+// Pages are inflated once per session into scratch memory the OS can page out instead of the managed heap.
+public sealed class ResourceStore : IDisposable
 {
-	static readonly ConcurrentDictionary<string, Lazy<CacheFile>> Files = new( StringComparer.OrdinalIgnoreCase );
-	static volatile bool _closed;
+	readonly ConcurrentDictionary<string, Lazy<CacheFile>> _files = new( StringComparer.OrdinalIgnoreCase );
+	readonly ConcurrentDictionary<(string, long), Lazy<ReadOnlyMemory<byte>>> _pages = new();
+	volatile ScratchMemory _scratch = new();
+	volatile bool _closed;
 
-	public static CacheFile Get( string path )
+	public bool IsClosed => _closed;
+
+	// Bytes of inflated pages, and of the temp files holding them.
+	public long Bytes => _scratch.Bytes;
+	public long FileBytes => _scratch.FileBytes;
+
+	// A shared resource file of the game, or null if it isn't there.
+	public CacheFile Get( string path, Gen3Game game )
 	{
 		if ( _closed )
-			throw new ObjectDisposedException( nameof( ResourceFiles ) );
+			throw new ObjectDisposedException( nameof( ResourceStore ) );
 		if ( !File.Exists( path ) )
 			return null;
 
 		// A failed open (the file locked by a Steam verify, say) is forgotten so the next read tries again.
 		var key = Path.GetFullPath( path );
-		var lazy = Files.GetOrAdd( key, p => new Lazy<CacheFile>( () => CacheFile.Open( p ) ) );
+		var lazy = _files.GetOrAdd( key, p => new Lazy<CacheFile>( () => CacheFile.Open( p, game, this ) ) );
 		try
 		{
 			return lazy.Value;
 		}
 		catch
 		{
-			Files.TryRemove( new KeyValuePair<string, Lazy<CacheFile>>( key, lazy ) );
+			_files.TryRemove( new KeyValuePair<string, Lazy<CacheFile>>( key, lazy ) );
 			throw;
 		}
 	}
 
-	public static void Open() => _closed = false;
+	public ReadOnlyMemory<byte> Page( CacheFile holder, long offset, int compressedSize, int size ) => Page( holder.File, offset, compressedSize, size );
 
-	public static void Close()
-	{
-		_closed = true;
-		foreach ( var file in Files.Values.Where( f => f.IsValueCreated ) )
-			file.Value.Dispose();
-		Files.Clear();
-		PageCache.Clear();
-	}
-}
-
-// Inflated pages, shared by all maps (they all use the same shared.map pages), each inflated once per session into scratch memory the OS can page out instead of the managed heap.
-public static class PageCache
-{
-	static readonly ConcurrentDictionary<(string, long), Lazy<ReadOnlyMemory<byte>>> Pages = new();
-	static volatile ScratchMemory _scratch = new();
-
-	// Bytes of inflated pages, and of the temp files holding them.
-	public static long Bytes => _scratch.Bytes;
-	public static long FileBytes => _scratch.FileBytes;
-
-	public static ReadOnlyMemory<byte> Get( CacheFile holder, long offset, int compressedSize, int size ) => Get( holder.File, offset, compressedSize, size );
-
-	public static ReadOnlyMemory<byte> Get( MappedFile file, long offset, int compressedSize, int size )
+	public ReadOnlyMemory<byte> Page( MappedFile file, long offset, int compressedSize, int size )
 	{
 		// A failed inflate is forgotten so the next read tries again.
 		var key = (file.Path, offset);
-		var page = Pages.GetOrAdd( key, _ => new Lazy<ReadOnlyMemory<byte>>( () => Inflate( file, offset, compressedSize, size ) ) );
+		var page = _pages.GetOrAdd( key, _ => new Lazy<ReadOnlyMemory<byte>>( () => Inflate( file, offset, compressedSize, size ) ) );
 		try
 		{
 			return page.Value;
 		}
 		catch
 		{
-			Pages.TryRemove( new KeyValuePair<(string, long), Lazy<ReadOnlyMemory<byte>>>( key, page ) );
+			_pages.TryRemove( new KeyValuePair<(string, long), Lazy<ReadOnlyMemory<byte>>>( key, page ) );
 			throw;
 		}
 	}
 
-	static ReadOnlyMemory<byte> Inflate( MappedFile file, long offset, int compressedSize, int size )
+	ReadOnlyMemory<byte> Inflate( MappedFile file, long offset, int compressedSize, int size )
 	{
 		// A full or unwritable temp folder falls back to the managed heap.
 		Memory<byte> data;
@@ -341,14 +332,24 @@ public static class PageCache
 	}
 
 	// Drops every page and deletes their temp files; nothing may still be reading them.
-	public static void Clear()
+	public void ClearPages()
 	{
-		lock ( Pages )
+		lock ( _pages )
 		{
-			Pages.Clear();
+			_pages.Clear();
 			var old = _scratch;
 			_scratch = new ScratchMemory();
 			old.Dispose();
 		}
+	}
+
+	// Closes the shared files and drops every page; nothing may still be reading them.
+	public void Dispose()
+	{
+		_closed = true;
+		foreach ( var file in _files.Values.Where( f => f.IsValueCreated ) )
+			file.Value.Dispose();
+		_files.Clear();
+		ClearPages();
 	}
 }

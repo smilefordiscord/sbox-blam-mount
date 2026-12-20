@@ -79,7 +79,7 @@ sealed class PlayerModels
 				continue;
 			}
 
-			var live = cache.Resources.Get( modeTag.Data.U32( RenderGeometry.RenderModelOffset + 0x7C ) ) is not null;
+			var live = RenderGeometry.IsRenderModelLive( modeTag );
 			AddSource( biped, new Source( cache.FilePath, hlmtTag.Id, obje.DefaultVariant, live, hlmt.VariantCount, _order++ ) );
 
 			// Sergeant Johnson is a named variant of the marine hlmt in Halo 3.

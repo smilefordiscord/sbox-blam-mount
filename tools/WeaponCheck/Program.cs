@@ -22,9 +22,10 @@ CheckMaps();
 static void CheckMaps()
 {
 	var maps = 0;
+	using var store = new ResourceStore();
 	foreach ( var file in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ) ?? throw new Exception( "Set BLAM_MCC_DIR to the MCC install." ), "*.map" ) )
 	{
-		using var map = CacheFile.Open( file );
+		using var map = CacheFile.Open( file, Gen3Game.Halo3, store );
 		if ( !map.HasTags || map.Type != CacheType.Multiplayer ) continue;
 		FirstPersonViews.Clear();
 		new FirstPersonViews().Collect( map );

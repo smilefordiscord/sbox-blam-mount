@@ -14,9 +14,10 @@ public sealed class Halo3HudTests
 		Tier2Settings.SkipUnlessEnabled();
 		Skip.If( Mcc.Game( "halo3" ) is null, "Halo 3 isn't installed" );
 		var tested = 0;
+		using var store = new ResourceStore();
 		foreach ( var path in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ), "*.map" ).Where( Tier2Settings.Includes ) )
 		{
-			using var map = CacheFile.Open( path );
+			using var map = CacheFile.Open( path, Gen3Game.Halo3, store );
 			if ( !map.HasTags || map.Type != CacheType.Multiplayer ) continue;
 			var data = new WeaponHudData();
 			data.Collect( map );
@@ -85,9 +86,10 @@ public sealed class Halo3HudTests
 		Skip.If( Mcc.Game( "halo3" ) is null, "Halo 3 isn't installed" );
 		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		var huds = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
+		using var store = new ResourceStore();
 		foreach ( var path in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ), "*.map" ).Where( Tier2Settings.Includes ) )
 		{
-			using var map = CacheFile.Open( path );
+			using var map = CacheFile.Open( path, Gen3Game.Halo3, store );
 			if ( !map.HasTags || map.Type != CacheType.Multiplayer ) continue;
 			var data = new WeaponHudData();
 			data.Collect( map );

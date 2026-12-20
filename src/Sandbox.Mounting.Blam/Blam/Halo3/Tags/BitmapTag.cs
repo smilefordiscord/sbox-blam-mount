@@ -155,4 +155,7 @@ public sealed class BitmapTag
 	}
 
 	public static IReadOnlyList<BitmapImage> ImagesOf( TagEntry tag ) => new BitmapTag( tag ).Images;
+
+	// How many images the tag lists (bitm +0x60), without reading them; 0 for an empty or missing block.
+	public static int ImageCount( TagView data ) => data.I32( 0x60 ) > 0 && data.U32( 0x64 ) != 0 ? data.I32( 0x60 ) : 0;
 }

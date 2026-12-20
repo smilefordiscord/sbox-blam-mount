@@ -81,7 +81,7 @@ public static class VehicleReader
 
 		return new HavokVehicleDefinition
 		{
-			Game = "halo3",
+			Game = vehicleTag.Cache.Game.Ident,
 			TagPath = TagPath( vehicleTag ),
 			DisplayName = FormatDisplayName( vehicleTag.Path, resolvedVariant ),
 			ModelPath = TagPath( obj.Model ),

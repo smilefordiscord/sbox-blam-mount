@@ -25,12 +25,12 @@ public static class TagExport
 	];
 
 	// True if Tag can write this tag.
-	public static bool CanExport( TagEntry tag ) => !string.IsNullOrEmpty( tag.Path ) && tag.Address != 0 && TagLayouts.For( tag ) is not null;
+	public static bool CanExport( TagEntry tag ) => !string.IsNullOrEmpty( tag.Path ) && tag.Address != 0 && tag.Cache.Layouts.For( tag ) is not null;
 
 	// A tag as JSON, all of the fields in its layout.
 	public static byte[] Tag( TagEntry tag )
 	{
-		var layout = TagLayouts.For( tag ) ?? throw new ArgumentException( $"{tag} can't be exported", nameof( tag ) );
+		var layout = tag.Cache.Layouts.For( tag ) ?? throw new ArgumentException( $"{tag} can't be exported", nameof( tag ) );
 		return Write( json => new TagJsonWriter<TagEntry>( new CacheTagSource( tag.Cache ) ).WriteTag( json, tag, layout ) );
 	}
 
@@ -47,14 +47,14 @@ public static class TagExport
 			return null;
 
 		var data = new CacheTagSource( cache );
-		var representations = TagLayouts.Globals.Field( "player representation" );
+		var representations = cache.Layouts.Globals.Field( "player representation" );
 		var unit = representations.Struct.Offset( "third person unit" );
-		var materialEffects = TagLayouts.ObjectDefinition.Offset( "material effects" );
+		var materialEffects = cache.Layouts.ObjectDefinition.Offset( "material effects" );
 		foreach ( var representation in data.BlockElements( data.TagAddress( globals ) + (uint)representations.Offset, representations.Struct.Size ) )
 		{
 			if ( data.Reference( representation + (uint)unit ) is TagEntry { Address: not 0 } biped
 				&& data.Reference( data.TagAddress( biped ) + (uint)materialEffects ) is TagEntry { Address: not 0 } foot )
-				return MaterialEffectSounds.Read( data, foot, TagLayouts.MaterialEffects );
+				return MaterialEffectSounds.Read( data, foot, cache.Layouts.MaterialEffects );
 		}
 
 		return null;
@@ -64,8 +64,10 @@ public static class TagExport
 	{
 		var sections = new TagJsonSections();
 		var mapNames = new List<string>();
+		var game = Gen3Game.Halo3;
 		foreach ( var cache in maps )
 		{
+			game = cache.Game;
 			mapNames.Add( cache.Name );
 			var writer = new TagJsonWriter<TagEntry>( new CacheTagSource( cache ) );
 			foreach ( var (name, tagClass) in classes )
@@ -74,7 +76,7 @@ public static class TagExport
 				foreach ( var tag in cache.Tags.Where( t => t.Class == tagClass && CanExport( t ) ) )
 				{
 					if ( !section.Has( tag ) )
-						section.Add( tag, Write( json => writer.WriteTag( json, tag, TagLayouts.For( tag ) ) ) );
+						section.Add( tag, Write( json => writer.WriteTag( json, tag, cache.Layouts.For( tag ) ) ) );
 				}
 			}
 		}
@@ -82,7 +84,7 @@ public static class TagExport
 		return Write( json =>
 		{
 			json.WriteStartObject();
-			json.WriteString( "Source", "Halo 3 (MCC), read from the installed maps by the halo3 mount" );
+			json.WriteString( "Source", $"{game.Title} (MCC), read from the installed maps by the {game.Ident} mount" );
 			json.WriteStartArray( "Maps" );
 			foreach ( var name in mapNames )
 				json.WriteStringValue( name );

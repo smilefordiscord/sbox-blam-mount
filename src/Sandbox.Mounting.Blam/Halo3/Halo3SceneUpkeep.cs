@@ -347,12 +347,10 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 	void ReadMotionBlur( CacheFile cache )
 	{
-		var rasg = cache.FindTag( "globals\\rasterizer_globals", "rasg" );
-		if ( rasg is null || rasg.Data.IsNull )
+		if ( global::Blam.Halo3.Tags.RasterizerMotionBlur.Read( cache ) is not { } d )
 			return;
-		var d = rasg.Data;
-		_blur = new MotionBlurFrame( false, 1, Math.Clamp( d.I32( 0x88 ), 2, 20 ), new Vector2( d.F32( 0x8C ), d.F32( 0x90 ) ), new Vector2( d.F32( 0x94 ), d.F32( 0x98 ) ), d.F32( 0x9C ), Vector2.Zero );
-		_expectedFrameTime = d.F32( 0xA0 ) > 0 ? d.F32( 0xA0 ) : 0.03f;
+		_blur = new MotionBlurFrame( false, 1, Math.Clamp( d.Taps, 2, 20 ), new Vector2( d.MaximumBlur.X, d.MaximumBlur.Y ), new Vector2( d.BlurScale.X, d.BlurScale.Y ), d.CenterFalloff, Vector2.Zero );
+		_expectedFrameTime = d.ExpectedDt > 0 ? d.ExpectedDt : 0.03f;
 	}
 
 	// Keeps the post-processing for the current settings on the scene's camera (which the editor's view runs too), rebuilt when the camera fx changes.
