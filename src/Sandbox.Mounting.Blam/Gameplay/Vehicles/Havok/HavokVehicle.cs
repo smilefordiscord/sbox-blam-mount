@@ -23,6 +23,8 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 	[Sync( SyncFlags.FromHost )] public int TrickType { get; set; }
 	// Where a Reach trick turns the driver's look, zero when it doesn't (the driver's machine applies it).
 	[Sync( SyncFlags.FromHost )] public Vector3 TrickDriverFacing { get; set; }
+	// Reach's filtered seat acceleration (wu/s^2 in the vehicle's frame), which the acceleration blend screens lean by.
+	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] public Vector3 SeatAcceleration { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool Grounded { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool IsUpending { get; set; }
 	[Sync( SyncFlags.FromHost )] public Vector3 GunAimDirection { get; set; }
@@ -42,6 +44,8 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 	readonly List<(HavokVehicle Vehicle, HavokChildTurretDefinition Attachment)> _childTrailers = new();
 	readonly List<HavokSeat> _seats = new();
 	HavokChildTurretDefinition _trailerAttachment;
+	SeatAccelerationFilter _turretAcceleration;
+	float _turretEmpTime, _lookRoll, _sentLookRoll;
 
 	public HavokVehicleDefinition Definition => _definition ??= HavokVehicleCatalog.Get( GameIdent, VehicleTag, Variant );
 	public HavokVehicle ParentVehicle { get; internal set; }
@@ -367,6 +371,33 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		return new IPressable.Tooltip( action, "directions_car", "" );
 	}
 
+	// A turret without its own simulation runs Reach's acceleration filter on the parent's velocity in its own frame, at the Halo tick.
+	void TickTurretAcceleration()
+	{
+		if ( Definition.SeatAcceleration is not { } seat ) return;
+		_turretAcceleration ??= new SeatAccelerationFilter( seat );
+		var v = LocalVelocity;
+		_turretAcceleration.Update( new System.Numerics.Vector3( v.x, v.y, v.z ), WorldUnits.TickInterval, WorldUnits.TicksPerSecond );
+		SeatAcceleration = (Vector3)_turretAcceleration.Output;
+	}
+
+	// The driver's machine sends its space fighter look roll (radians) when it changes; the host sets it straight.
+	internal void SetLookRoll( float roll )
+	{
+		if ( MathF.Abs( roll - _sentLookRoll ) < 0.0005f ) return;
+		_sentLookRoll = roll;
+		if ( Networking.IsHost ) _lookRoll = roll;
+		else SendLookRoll( roll );
+	}
+
+	[Rpc.Host]
+	void SendLookRoll( float roll )
+	{
+		var driver = Driver;
+		if ( !driver.IsValid() || (Networking.IsActive && (driver.Network.Owner ?? Connection.Host) != Rpc.Caller) ) return;
+		_lookRoll = float.IsFinite( roll ) ? roll : 0f;
+	}
+
 	[Rpc.Host]
 	void RequestFlip( PlayerController player )
 	{
@@ -385,6 +416,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		BoostHeld = output.BoostHeld;
 		TrickType = output.TrickType;
 		TrickDriverFacing = (Vector3)output.TrickDriverFacing;
+		SeatAcceleration = (Vector3)output.SeatAcceleration;
 		Grounded = output.Grounded;
 		IsUpending = output.Upending;
 		AirborneTicks = output.AirborneTicks;
@@ -401,11 +433,14 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			if ( IsAttachedTurret && ParentVehicle.IsValid() ) SimVelocity = ParentVehicle.SimVelocity;
 			if ( _sim is null )
 			{
-				var duration = gunner.IsValid() ? Definition.GunnerPowerupTime : Definition.GunnerPowerdownTime;
-				SeatPower = Math.Clamp( SeatPower + (gunner.IsValid() ? 1 : -1) * Time.Delta / Math.Max( duration, 0.001f ), 0, 1 );
+				var powered = gunner.IsValid() && _turretEmpTime <= 0;
+				var duration = powered ? Definition.GunnerPowerupTime : Definition.GunnerPowerdownTime;
+				SeatPower = Math.Clamp( SeatPower + (powered ? 1 : -1) * Time.Delta / Math.Max( duration, 0.001f ), 0, 1 );
+				_turretEmpTime = Math.Max( _turretEmpTime - Time.Delta, 0 );
 			}
 			for ( var i = 0; i < HaloTick.Advanced; i++ )
 			{
+				if ( _sim is null ) TickTurretAcceleration();
 				var input = gunner.IsValid() ? gunner.Network.Owner ?? Connection.Local : null;
 				ReadGunControls( gunner, input, gunner.IsValid() && (gunner == Driver || gunner == ParentVehicle?.Driver) );
 				TickWeapon();

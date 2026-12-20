@@ -74,6 +74,8 @@ public static partial class VehicleReader
 			ReachVtol = vtol,
 			Plane = plane,
 			SpaceFighter = spaceFighter,
+			SeatAcceleration = ReadSeatAcceleration( data.Reference( 0x2B4 ) ),
+			EmpDisabledTime = data.F32( 0x458 ),
 			// Every type's control boosts only with the unit's has-boost flag (the Pelican carries a peak power but no flag).
 			Boost = new HavokBoostParams( Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0, PeakPower: energy.PeakPower, RisePower: 0f, PeakTime: 0f, FallPower: 0f, DeadTime: 0f ),
 			EnergyBoost = energy,
@@ -453,7 +455,21 @@ public static partial class VehicleReader
 				CosmeticRollSpringK: b.F32( 0x98 ),
 				CosmeticRollSpringC: b.F32( 0x9C ),
 				TurnDecelerationThreshold: b.F32( 0xA0 ),
-				TurnDecelerationFraction: b.F32( 0xA4 ) );
+				TurnDecelerationFraction: b.F32( 0xA4 ) )
+			{
+				Look = new SpaceFighterLookParams(
+					RollRate: b.F32( 0x5C ),
+					RollAcceleration: b.F32( 0x60 ),
+					RollDeceleration: b.F32( 0x64 ),
+					RollBrakeFraction: b.F32( 0x68 ),
+					AutoLevelDelay: b.F32( 0x6C ),
+					AutoLevelMaximumPitch: b.F32( 0x70 ),
+					AutoLevelVelocityLimit: b.F32( 0x74 ),
+					AutoLevelAccelerationLimit: b.F32( 0x78 ),
+					AutoLevelCancelRate: b.F32( 0x7C ),
+					AutoLevelSpringK: b.F32( 0x80 ),
+					AutoLevelSpringC: b.F32( 0x84 ) ),
+			};
 			return (HavokVehicleKind.SpaceFighter, null, null, null, null, null, null, spaceFighter);
 		}
 
@@ -500,6 +516,23 @@ public static partial class VehicleReader
 		return (
 			(ToLegacy( own ), boost is null ? null : ToLegacy( boost ), ToLegacy( player ), ToLegacy( defaults ), upper),
 			(own, boost, player, defaults));
+	}
+
+	// A seat acceleration tag (sadt): 0x48-byte springs at +0, picked per local axis by the i16s at +0xC/+0xE/+0x10 (-1 none).
+	static SeatAccelerationDefinition ReadSeatAcceleration( TagEntry tag )
+	{
+		if ( tag is not { Address: not 0 } || tag.Class != SeatAccelerationClass ) return null;
+		var d = tag.Data;
+		var springs = d.Block( 0x0, 0x48 );
+		SeatAccelerationAxis Axis( int at )
+		{
+			var index = d.I16( at );
+			if ( index < 0 || index >= springs.Count ) return null;
+			var s = springs[index];
+			return new SeatAccelerationAxis( s.F32( 0x0 ), s.F32( 0x4 ), s.F32( 0x8 ), s.F32( 0x28 ), s.Data( 0x30 ).ToArray(), s.Data( 0x10 ).ToArray() );
+		}
+		var (forward, left, up) = (Axis( 0xC ), Axis( 0xE ), Axis( 0x10 ));
+		return forward is null && left is null && up is null ? null : new SeatAccelerationDefinition( forward, left, up );
 	}
 
 	// Reach's cddf (0x50): symmetric game (+0x00..+0x27) and absolute (+0x28..+0x4F) halves, each with apply/friendly scales, min speed, mapping function and accel bounds.

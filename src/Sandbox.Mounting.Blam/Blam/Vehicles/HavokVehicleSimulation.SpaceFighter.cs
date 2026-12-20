@@ -117,8 +117,8 @@ public sealed partial class HavokVehicleSimulation
 		SpringRoll( rollTarget, p );
 		spaceRoll = Math.Clamp( spaceRoll, -limit, limit );
 
-		// Dead-beat attitude toward the rolled facing, closing the rotation in pi / turn rate seconds.
-		var target = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( facing, spaceRoll ) * Frame( facing, referenceLeft, referenceUp ) );
+		// Dead-beat attitude toward the facing rolled by the driver's look roll plus the cosmetic roll, closing the rotation in pi / turn rate seconds.
+		var target = Quaternion.Normalize( Quaternion.CreateFromAxisAngle( facing, input.LookRoll + spaceRoll ) * Frame( facing, referenceLeft, referenceUp ) );
 		var (axis, angle) = AxisAngle( Quaternion.Normalize( target * Quaternion.Conjugate( state.Rotation ) ) );
 		var desiredOmega = axis * (angle * p.Turning.TurnRate / MathF.PI);
 		var alpha = (desiredOmega - state.AngularVelocity) / Dt;

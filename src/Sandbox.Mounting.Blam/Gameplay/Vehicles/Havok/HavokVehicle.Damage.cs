@@ -37,6 +37,25 @@ public sealed partial class HavokVehicle
 	// Body vitality left, 0..1.
 	public float Vitality => _damage?.BodyHealth ?? 1;
 
+	// Host: an EMP (a damage effect with the "emp" side effect). Reach cuts the seat power of the vehicle and its child turrets for each tag's EMP disabled time; other games keep the stand-in stall.
+	public void ApplyEmp()
+	{
+		if ( !Networking.IsHost || Definition is not { } def ) return;
+		if ( !def.IsReach )
+		{
+			Halo3VehicleEmp.Apply( this, 3.5f );
+			return;
+		}
+		if ( _sim is not null ) _sim.ApplyEmp();
+		else if ( def.EmpDisabledTime > 0 )
+		{
+			_turretEmpTime = def.EmpDisabledTime;
+			SeatPower = 0;
+		}
+		foreach ( var child in _childTurrets )
+			if ( child.IsValid() ) child.ApplyEmp();
+	}
+
 	// Host: damage from a weapon or blast, in Halo damage points.
 	void TakeDamage( in DamageInfo damage, string globalMaterial = null )
 	{

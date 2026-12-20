@@ -1014,7 +1014,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 			if ( !vehicle.IsValid() || !vehicle.Active ) continue;
 			var vPos = vehicle.WorldPosition + Vector3.Up * 24f;
 			if ( vPos.DistanceSquared( epicenter ) <= radiusSq && HasSight( epicenter, vPos, vehicle.GameObject ) )
-				Halo3VehicleEmp.Apply( vehicle, 3.5f );
+				vehicle.ApplyEmp();
 		}
 	}
 

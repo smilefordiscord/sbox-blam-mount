@@ -222,7 +222,7 @@ public sealed partial class Gen3Shots
 		if ( tag.SideEffect == "emp" && target.GetComponentInParent<HaloVehicle>() is { } vehicle )
 			Halo3VehicleEmp.Apply( vehicle, 3.5f );
 		if ( tag.SideEffect == "emp" && target.GetComponentInParent<HavokVehicle>() is { } havokVehicle )
-			Halo3VehicleEmp.Apply( havokVehicle, 3.5f );
+			havokVehicle.ApplyEmp();
 
 		if ( unit is not null && data.Spartan is { } spartan )
 		{

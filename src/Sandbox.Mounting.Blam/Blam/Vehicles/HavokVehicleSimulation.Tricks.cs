@@ -26,11 +26,11 @@ public sealed partial class HavokVehicleSimulation
 
 	bool AnimatedTrickPlaying => animatedTrick >= 0 && animatedTrickFrame < Definition.Tricks[animatedTrick].Movement.Count;
 
-	// The control update: the cooldown counts down, then with no trick running the first trick whose activation the stick matches starts.
+	// The control update: the cooldown counts down, then with no trick running, no cooldown and no EMP the first trick whose activation the stick matches starts.
 	void AnimatedTrickControl()
 	{
 		animatedTrickCooldown = Math.Max( animatedTrickCooldown - 1, 0 );
-		if ( animatedTrickRunning || animatedTrickCooldown != 0 ) return;
+		if ( animatedTrickRunning || animatedTrickCooldown != 0 || empTicks > 0 ) return;
 		var index = SelectAnimatedTrick();
 		if ( index >= 0 ) StartAnimatedTrick( index );
 	}
@@ -100,6 +100,12 @@ public sealed partial class HavokVehicleSimulation
 		var frame = Quaternion.Normalize( animatedTrickBase * animatedTrickTurn );
 		var linear = Vector3.Transform( velocity, frame );
 		if ( trick.VelocityPreservation == 2 ) linear += animatedTrickWorldVelocity;
+		// An EMP mid-trick drops the root motion's linear velocity: the vehicle keeps its own and any climb loses 0.2 wu/s a tick.
+		if ( empTicks > 0 )
+		{
+			linear = state.LinearVelocity;
+			if ( linear.Z >= 0f ) linear.Z -= 0.2f;
+		}
 		state.LinearVelocity = linear;
 		state.AngularVelocity = Vector3.Transform( spin, frame );
 		animatedTrickFrame = start + step;
