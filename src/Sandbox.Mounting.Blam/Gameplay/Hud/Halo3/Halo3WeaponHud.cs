@@ -17,15 +17,15 @@ public sealed class Halo3WeaponHud : Component
 	// ui/chud/globals gives the fullscreen Spartan HUD a 1280 x 720 canvas.
 	const float ReferenceHeight = 720;
 
-	// Halo 3's original 70 degree observer FOV becomes 43.5 degrees vertical
-	// after the 4:3 conversion and render scale (docs/halo3/live_tools.md).
-	static readonly float AuthoredHalfFovTan = MathF.Tan( 0.785f * MathF.Atan( 0.75f * MathF.Tan( 35f.DegreeToRadian() ) ) );
+	// Authored observer FOV (70 in Halo 3/ODST, 78 in Reach) converted through Halo's 4:3 and 0.785 render scale.
+	static float AuthoredHalfFovTan( float referenceFovDegrees ) =>
+		MathF.Tan( 0.785f * MathF.Atan( 0.75f * MathF.Tan( (referenceFovDegrees * 0.5f).DegreeToRadian() ) ) );
 
-	static float ReticleFactor()
+	static float ReticleFactor( float referenceFovDegrees )
 	{
 		var scale = Math.Clamp( HaloWeaponHud.CrosshairScale, 0.25f, 3f );
 		var vertical = HaloWeapon.VerticalFieldOfView;
-		return vertical <= 1 ? scale : scale * AuthoredHalfFovTan / MathF.Tan( vertical.DegreeToRadian() * 0.5f );
+		return vertical <= 1 ? scale : scale * AuthoredHalfFovTan( referenceFovDegrees ) / MathF.Tan( vertical.DegreeToRadian() * 0.5f );
 	}
 
 	static RealTimeSince _drew = 100;
@@ -80,15 +80,23 @@ public sealed class Halo3WeaponHud : Component
 	static readonly Color Warning = new( 1, 0.23f, 0.16f );
 
 	// The values a HUD's widgets read, from a held weapon or a vehicle gun.
-	readonly record struct HudWeapon( Halo3Weapon Held, int Zoom, int Loaded, float Age, float Heat, bool Overheated, float Charge, Angles Eye )
+	readonly record struct HudWeapon( Halo3Weapon Held, int Zoom, int Loaded, float Age, float Heat, bool Overheated, float Charge, float ErrorRad, Angles Eye )
 	{
-		public static HudWeapon Of( Halo3Weapon weapon ) =>
-			new( weapon, weapon.ZoomLevel, weapon.Loaded, weapon.Age, weapon.Heat, weapon.Overheated, weapon.ChargeLevel, weapon.EyeAngles );
+		public static HudWeapon Of( Halo3Weapon weapon )
+		{
+			var errorRad = 0f;
+			if ( weapon.Tag?.Barrel( 0 ) is { ErrorAngle.Length: >= 2 } barrel )
+			{
+				var (low, high) = barrel.ErrorAngleBounds( 0f );
+				errorRad = (low + (high - low) * Math.Clamp( weapon.WeaponError, 0f, 1f )).DegreeToRadian();
+			}
+			return new( weapon, weapon.ZoomLevel, weapon.Loaded, weapon.Age, weapon.Heat, weapon.Overheated, weapon.ChargeLevel, errorRad, weapon.EyeAngles );
+		}
 
 		public static HudWeapon Of( HavokVehicle gun, PlayerController rider )
 		{
 			var slot = gun?.GunSlot ?? default;
-			return new( null, -1, slot.Loaded, slot.Age, slot.Heat, slot.Overheated, 0, rider.EyeAngles );
+			return new( null, -1, slot.Loaded, slot.Age, slot.Heat, slot.Overheated, 0, 0, rider.EyeAngles );
 		}
 
 		public int SelectedGrenade => Held?.SelectedGrenade ?? -1;
@@ -109,7 +117,8 @@ public sealed class Halo3WeaponHud : Component
 			GameIdent = game;
 		if ( rider is not null && weapon is not null && !string.Equals( rider.Game, GameIdent, StringComparison.OrdinalIgnoreCase ) )
 			rider = null;
-		var combat = Gen3Mount.Find( GameIdent )?.Combat;
+		var mount = Gen3Mount.Find( GameIdent );
+		var combat = mount?.Combat;
 		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" )
 			|| ReachArmorAbilityController.HidesReticule( player ) )
 		{
@@ -128,7 +137,7 @@ public sealed class Halo3WeaponHud : Component
 			_activeNow.Clear();
 			_screen = Screen.Size;
 			_scale = _screen.y / ReferenceHeight;
-			_reticleScale = _scale * ReticleFactor();
+			_reticleScale = _scale * ReticleFactor( mount.Game.ReferenceFovDegrees );
 			_reticle = false;
 
 			if ( rider is not null )
@@ -267,20 +276,40 @@ public sealed class Halo3WeaponHud : Component
 				var full = w.CustomScalar( 4 ) > 0 ? w.CustomScalar( 4 ) : 1f;
 				float Along( int output ) => w.ScalarIsInput( output ) ? InputValue( w.ScalarInput( output ), weapon ) : w.CustomScalar( output ) / full;
 				float Plain( int output ) => w.ScalarIsInput( output ) ? InputValue( w.ScalarInput( output ), weapon ) : w.CustomScalar( output );
+				var d = LinearRgb( ResolvedColor( w, w.ColorInputC ) );
+				if ( w.IsReach ) d.w = 1f;
 				effect = new()
 				{
 					Kind = HaloHudRenderer.QuadKind.Gradient,
 					A = new Vector4( Along( 0 ), Along( 1 ), Plain( 2 ), Plain( 3 ) ),
 					B = LinearRgb( ResolvedColor( w, w.ColorInputA ) ),
 					C = LinearRgb( ResolvedColor( w, w.ColorInputB ) ),
-					D = LinearRgb( ResolvedColor( w, w.ColorInputC ) ),
+					D = d,
 					E = LinearRgb( ResolvedColor( w, w.ColorInputD ) )
+				};
+				color = Color.White;
+			}
+			else if ( w.Shader == HudShader.SingleColorMeter )
+			{
+				var val = w.ScalarIsInput( 0 ) ? InputValue( w.ScalarInput( 0 ), weapon ) : w.CustomScalar( 0 );
+				var unlitAlpha = w.CustomScalar( 3 );
+				var baseColor = LinearRgb( ResolvedColor( w, w.ColorInputA ) );
+				effect = new()
+				{
+					Kind = HaloHudRenderer.QuadKind.Gradient,
+					A = new Vector4( Math.Clamp( val, 0f, 1f ), 0f, 1f, unlitAlpha ),
+					B = baseColor,
+					C = baseColor,
+					D = Vector4.Zero,
+					E = baseColor,
 				};
 				color = Color.White;
 			}
 			else if ( w.Shader == HudShader.Meter )
 			{
-				int threshold = Math.Max( 0, weapon.Loaded ) + 1;
+				int threshold = w.IsReach && (w.Input != HudInput.Loaded || w.CustomScalar( 4 ) > 0)
+					? (int)MathF.Round( Math.Clamp( InputValue( w.Input, weapon ), 0f, 1f ) * 255f ) + 1
+					: Math.Max( 0, weapon.Loaded ) + 1;
 				effect = new()
 				{
 					Kind = HaloHudRenderer.QuadKind.Meter,
@@ -301,7 +330,9 @@ public sealed class Halo3WeaponHud : Component
 				if ( grenade < 0 && unit && !w.Extend ) _reticle = true;
 			}
 
-			// Evaluate active .chad animation (rotation, scale, alpha, texture UV transform).
+			// Evaluate active .chad animation (position, rotation, scale, alpha, texture UV transform).
+			var animPx = 0f;
+			var animPy = 0f;
 			var yawRad = 0f;
 			var animSx = 1f;
 			var animSy = 1f;
@@ -317,14 +348,18 @@ public sealed class Halo3WeaponHud : Component
 					HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
 					HudInput.Pitch => Math.Clamp( 0.5f - weapon.Eye.pitch / 180f, 0f, 1f ),
 					HudInput.Yaw => ((weapon.Eye.yaw % 360f) + 360f) % 360f / 360f,
-					_ => 1f,
+					HudInput.WeaponError or HudInput.WeaponError2 => weapon.ErrorRad,
+					HudInput.RemoteDetonate => 0f,
+					_ => w.IsReach ? 0f : 1f,
 				};
 				var timeMs = anim.SampleTimeMs( inputVal, activeMs );
+				(animPx, animPy) = anim.SamplePosition( timeMs );
 				yawRad = anim.SampleRotation( timeMs );
 				(animSx, animSy) = anim.SampleScale( timeMs );
 				animAlpha = Math.Clamp( anim.SampleAlpha( timeMs ), 0f, 1f );
 				animTex = anim.SampleTexture( timeMs );
 			}
+			if ( animAlpha <= 0.001f ) continue;
 			if ( animAlpha < 0.999f ) color = color.WithAlpha( color.a * animAlpha );
 
 			var s = w.Sprite;
@@ -354,7 +389,7 @@ public sealed class Halo3WeaponHud : Component
 			}
 			var width = s.Width * w.ScaleX * animSx * scale;
 			var height = s.Height * w.ScaleY * animSy * scale;
-			var offset = new Vector2( w.X * scale, w.Y * scale );
+			var offset = new Vector2( (w.X + animPx) * scale, (w.Y + animPy) * scale );
 			var cos = MathF.Cos( yawRad );
 			var sin = MathF.Sin( yawRad );
 			var yawDeg = yawRad * (180f / MathF.PI);

@@ -56,6 +56,9 @@ public sealed record Gen3Game
 	public bool DualWielding { get; init; } = true;
 	public bool WeaponBinoculars { get; init; } = true;
 
+	// Horizontal reference FOV the weapon projection and HUD reticles are authored for (70 in Halo 3/ODST, 78 in Reach).
+	public float ReferenceFovDegrees { get; init; } = 70f;
+
 	// Combat-class makeup gain in dB (Halo 3/ODST author combat classes at -12..-15 dB so +10 dB restores headroom; Reach authors them at -3..-9 dB so 0 dB uses them as authored).
 	public float CombatMakeupDb { get; init; } = 10f;
 
@@ -92,6 +95,7 @@ public sealed record Gen3Game
 		Look = Gen3Look.Reach,
 		DualWielding = false,
 		WeaponBinoculars = false,
+		ReferenceFovDegrees = 78f,
 		CombatMakeupDb = 0f,
 		HasReachCombatSoundClasses = true,
 		Offsets = Halo3.Offsets with
@@ -309,13 +313,13 @@ public sealed record Gen3Game
 				SharedDataSize = 0xD4,
 				SharedGraph = 0x1C,
 				SharedIndex = 0x2C,
-				PrimaryKeyframeEvent = 1,
-				SecondaryKeyframeEvent = 2,
-				AllowInterruptionEvent = 6,
+				FrameEventPrimaryKey = 1,
+				FrameEventSecondaryKey = 2,
+				FrameEventAllowInterruption = 6,
 			},
 
 
-			// chdt: widgets (0xDC) hold bitmap widgets at 0x98 (0x9C: bitmap 0x80, sprite index 0x90).
+			// chdt: widgets (0xDC) hold bitmap widgets at 0x98 (0x9C) and text widgets at 0xA4 (0x84).
 			HudInterface = new HudInterfaceOffsets
 			{
 				WidgetSize = 0xDC,
@@ -323,7 +327,12 @@ public sealed record Gen3Game
 				BitmapWidgetSize = 0x9C,
 				Bitmap = 0x80,
 				Sprite = 0x90,
-				WeaponHud = false,
+				TextWidgets = 0xA4,
+				TextWidgetSize = 0x84,
+				TextFont = 0x7E,
+				TextString = 0x80,
+				WeaponHud = true,
+				ReachHud = true,
 			},
 
 			// Reach scnr (0x858): top-level sddt block, RuntimeBspMask zone sets, dense 0x48 PVS, 0x58 placement header with 0x58 Megalo MP struct, 0x7C sector trigger volumes, 0x18 scripts.

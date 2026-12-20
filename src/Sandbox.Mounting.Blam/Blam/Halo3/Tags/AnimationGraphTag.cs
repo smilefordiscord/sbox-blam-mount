@@ -51,6 +51,9 @@ public sealed record ObjectOverlay( string Label, AnimationReference Animation, 
 
 public sealed record BlendScreen( string Label, AimingScreenBounds Bounds );
 
+// Reach's new blend screen entry (jmad +0xA0, 0x2C): yaw/pitch input sources and the overlay animation it drives.
+internal sealed record ReachBlendScreen( string Label, int YawSource, int PitchSource, AnimationReference Animation );
+
 // Where a game keeps the Halo 3 jmad fields that moved: an animation's effect events are 0xC in ODST.
 public sealed record AnimationGraphOffsets
 {
@@ -71,10 +74,10 @@ public sealed record AnimationGraphOffsets
 	public int SharedGraph { get; init; }
 	public int SharedIndex { get; init; }
 
-	// The frame event types of the primary keyframe, the secondary keyframe and the allow interruption event.
-	public int PrimaryKeyframeEvent { get; init; } = 0;
-	public int SecondaryKeyframeEvent { get; init; } = 1;
-	public int AllowInterruptionEvent { get; init; } = 4;
+	// Frame event type indices for primary key, secondary key and allow-interruption (Reach renumbered 0/1/4 to 1/2/6).
+	public int FrameEventPrimaryKey { get; init; } = 0;
+	public int FrameEventSecondaryKey { get; init; } = 1;
+	public int FrameEventAllowInterruption { get; init; } = 4;
 }
 
 // One animation of a Halo 3 graph (0x88 bytes): its header and, in a model_animation_tag_resource member, its data.
@@ -328,6 +331,9 @@ public sealed partial class AnimationGraphTag
 	public IReadOnlyList<uint> ResourceGroups { get; private set; }
 	public IReadOnlyList<int> LeftArmNodes { get; private set; }
 	public IReadOnlyList<int> RightArmNodes { get; private set; }
+
+	// Reach's new blend screens (+0xA0); internal so Halo 3's tag snapshots stay as they were.
+	internal IReadOnlyList<ReachBlendScreen> NewBlendScreens { get; private set; } = [];
 
 	readonly Dictionary<int, AnimationResourceMember[]> _groups = new();
 
