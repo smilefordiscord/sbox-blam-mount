@@ -74,6 +74,8 @@ public static class DestructiblePropReader
 	{
 		var hd = hlmt.Data;
 		var at = hlmt.Cache.Game.Offsets.Model;
+		if ( at.DamageInfo < 0 )
+			return null;
 		var dmgInfos = hd.Block( at.DamageInfo, 0xA4 );
 		if ( dmgInfos.Count == 0 )
 			return null;
@@ -372,17 +374,17 @@ public static class DestructiblePropReader
 		var byKey = new Dictionary<(string Region, int State), DestructibleVariantState>();
 		var order = new List<(string Region, int State)>();
 
-		foreach ( var v in hd.Block( 0x64, at.VariantSize ) )
+		foreach ( var v in hd.Block( at.Variants, at.VariantSize ) )
 		{
-			foreach ( var r in v.Block( at.VariantRegions, 0x14 ) )
+			foreach ( var r in v.Block( at.VariantRegions, at.RegionSize ) )
 			{
 				var rName = r.StringId( 0x0 ) ?? "";
 				if ( string.IsNullOrEmpty( rName ) )
 					continue;
 
-				foreach ( var p in r.Block( 0x8, 0x18 ) )
+				foreach ( var p in r.Block( 0x8, at.PermutationSize ) )
 				{
-					foreach ( var s in p.Block( 0xC, 0x20 ) )
+					foreach ( var s in p.Block( 0xC, at.PermutationStateSize ) )
 					{
 						var state = s.I16( 0x6 );
 						if ( state <= 0 )

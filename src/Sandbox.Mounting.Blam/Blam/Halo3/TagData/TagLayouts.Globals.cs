@@ -20,6 +20,6 @@ public partial class TagLayouts
 		.Block( 0x18, "effects", MaterialEffectMaterial );
 
 	// Effects by material: a biped's footsteps (0 walk, 1 run, 3 shuffle, 4 jump, 5 land) or an object's impacts.
-	public TagStruct MaterialEffects => field ??= new TagStruct( "material effects", 0xC )
+	public virtual TagStruct MaterialEffects => field ??= new TagStruct( "material effects", 0xC )
 		.Block( 0x0, "effects", MaterialEffect );
 }

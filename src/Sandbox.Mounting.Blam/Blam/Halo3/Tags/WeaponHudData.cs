@@ -14,6 +14,8 @@ public sealed class WeaponHudData
 
 	public void Collect( CacheFile cache )
 	{
+		if ( !cache.Game.Offsets.HudInterface.WeaponHud )
+			return;
 		foreach ( var tag in cache.TagsOf( "chdt" ) )
 			if ( tag.Address != 0 && !string.IsNullOrEmpty( tag.Path ) )
 				_tags.TryAdd( tag.Path.Replace( '\\', '/' ) + ".chdt", tag );

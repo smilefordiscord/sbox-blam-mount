@@ -140,14 +140,35 @@ public sealed class FirstPersonWeapon
 		public bool ForHand( bool left ) => (Flags & (left ? 4 : 2)) == 0;
 	}
 
-	// Animation effect events (jmad animation block 0x44, referencing graph effects block 0x2C).
-	public static IEnumerable<EffectCue> Effects( GraphAnimation clip )
+	// The block holding an animation's events and the graph whose sound and effect lists they index; Reach keeps them in shared animation data, possibly another graph's.
+	static (TagView Events, TagView Graph, AnimationGraphOffsets At) EventSource( GraphAnimation clip )
 	{
 		var graph = clip.Graph.Tag.Data;
-		var animation = graph.Element( 0x50, 0x88, clip.Index );
-		foreach ( var e in animation.Block( 0x44, clip.Graph.Tag.Cache.Game.Offsets.AnimationGraph.EffectEventSize ) )
+		var at = clip.Graph.Tag.Cache.Game.Offsets.AnimationGraph;
+		var animation = graph.Element( at.Animations, at.AnimationSize, clip.Index );
+		if ( at.SharedData < 0 || animation.IsNull )
+			return (animation, graph, at);
+		var shared = animation.Element( at.SharedData, at.SharedDataSize, 0 );
+		if ( !shared.IsNull )
+			return (shared, graph, at);
+		if ( animation.Reference( at.SharedGraph ) is { Address: not 0 } other && other.Is( new TagClass( "jmad" ) ) )
 		{
-			var effect = graph.Element( 0x2C, 0x14, e.I16( 0 ) );
+			var borrowed = other.Data.Element( at.Animations, at.AnimationSize, animation.I16( at.SharedIndex ) );
+			if ( !borrowed.IsNull )
+				return (borrowed.Element( at.SharedData, at.SharedDataSize, 0 ), other.Data, at);
+		}
+		return (default, graph, at);
+	}
+
+	// Animation effect events, referencing the graph's effects (0x14: effect, flags 0x10).
+	public static IEnumerable<EffectCue> Effects( GraphAnimation clip )
+	{
+		var (events, graph, at) = EventSource( clip );
+		if ( events.IsNull )
+			yield break;
+		foreach ( var e in events.Block( at.EffectEvents, at.EffectEventSize ) )
+		{
+			var effect = graph.Element( at.EffectReferences, 0x14, e.I16( 0 ) );
 			if ( !effect.IsNull && effect.Reference( 0 ) is { Address: not 0 } tag && tag.Is( new TagClass( "effe" ) ) )
 				yield return new EffectCue( tag.Path, e.I16( 2 ), effect.I16( 0x10 ) );
 		}
@@ -156,8 +177,10 @@ public sealed class FirstPersonWeapon
 	// The same frame events used by the 30 Hz simulation, available without reading animation resource pages.
 	public static int EventFrame( GraphAnimation clip, int kind )
 	{
-		var animation = clip.Graph.Tag.Data.Element( 0x50, 0x88, clip.Index );
-		foreach ( var e in animation.Block( 0x2C, 4 ) )
+		var (events, _, at) = EventSource( clip );
+		if ( events.IsNull )
+			return 0;
+		foreach ( var e in events.Block( at.FrameEvents, 4 ) )
 			if ( e.I16( 0 ) == kind ) return e.I16( 2 );
 		return 0;
 	}
@@ -171,11 +194,12 @@ public sealed class FirstPersonWeapon
 
 	public static IEnumerable<SoundCue> Sounds( GraphAnimation clip )
 	{
-		var graph = clip.Graph.Tag.Data;
-		var animation = graph.Element( 0x50, 0x88, clip.Index );
-		foreach ( var e in animation.Block( 0x38, 8 ) )
+		var (events, graph, at) = EventSource( clip );
+		if ( events.IsNull )
+			yield break;
+		foreach ( var e in events.Block( at.SoundEvents, 8 ) )
 		{
-			var sound = graph.Element( 0x20, 0x14, e.I16( 0 ) );
+			var sound = graph.Element( at.SoundReferences, 0x14, e.I16( 0 ) );
 			if ( !sound.IsNull && sound.Reference( 0 ) is { } tag && tag.Is( new TagClass( "snd!" ) ) )
 				yield return new SoundCue( tag.Path, e.I16( 2 ), sound.I16( 0x10 ) );
 		}

@@ -55,6 +55,22 @@ public enum MultiplayerObjectType : byte
 	VipInfluenceArea = 21,
 	VipDestinationZone = 22,
 	JuggernautDestinationZone = 23,
+
+	// Reach's own types, matched by name.
+	AmmoPack = 24,
+	Turret = 25,
+	Device = 26,
+	SecondaryObjective = 27,
+	PrimaryObjective = 28,
+	NamedLocationArea = 29,
+	DangerZone = 30,
+	Fireteam1RespawnZone = 31,
+	Fireteam2RespawnZone = 32,
+	Fireteam3RespawnZone = 33,
+	Fireteam4RespawnZone = 34,
+	SafeVolume = 35,
+	KillVolume = 36,
+	CinematicCameraPosition = 37,
 }
 
 // Game engine bits of an object's (and a placement's) multiplayer properties.
@@ -133,8 +149,8 @@ public sealed class ObjectTag
 		if ( multiplayer.Count > 0 )
 		{
 			var e = multiplayer[0];
-			Multiplayer = new MultiplayerObject( (GameEngines)e.U16( m.Offset( "game engine flags" ) ), (MultiplayerObjectType)e.U8( m.Offset( "type" ) ), e.U8( m.Offset( "teleporter passability" ) ),
-				e.U16( m.Offset( "flags" ) ), e.U8( m.Offset( "boundary shape" ) ), e.U8( m.Offset( "spawn timer type" ) ), e.I16( m.Offset( "default spawn time" ) ),
+			Multiplayer = new MultiplayerObject( Engines( e, m.Field( "game engine flags" ) ), Role( e, m.Field( "type" ) ), e.U8( m.Offset( "teleporter passability" ) ),
+				MultiplayerFlags( e, m.Field( "flags" ) ), e.U8( m.Offset( "boundary shape" ) ), e.U8( m.Offset( "spawn timer type" ) ), e.I16( m.Offset( "default spawn time" ) ),
 				e.I16( m.Offset( "default abandonment time" ) ), e.Vec4( m.Offset( "boundary width radius" ) ), e.Reference( m.Offset( "spawned object" ) ) );
 		}
 	}
@@ -180,6 +196,45 @@ public sealed class ObjectTag
 
 	static float Fraction( float v ) => MathF.Abs( v ) % 1f;
 
+	// An enum or flags field at its own width.
+	static uint Bits( TagView e, TagField f ) => f.Size( TagFormat.Halo3 ) switch
+	{
+		1 => e.U8( f.Offset ),
+		2 => e.U16( f.Offset ),
+		_ => e.U32( f.Offset ),
+	};
+
+	// Halo 3's game engine bits; Reach's sandbox, megalo, campaign and survival bits are not game types, so they read as none.
+	static GameEngines Engines( TagView e, TagField f ) => f.Options is [ "capture the flag", .. ] ? (GameEngines)Bits( e, f ) : GameEngines.None;
+
+	// The type by its option name, so each game's numbering lands on the same members.
+	static MultiplayerObjectType Role( TagView e, TagField f )
+	{
+		var index = (int)Bits( e, f );
+		return index < f.Options.Count && Enum.TryParse<MultiplayerObjectType>( TagField.PascalCase( f.Options[index] ), true, out var type ) ? type : MultiplayerObjectType.Ordinary;
+	}
+
+	// Editor only and valid initial spawn at bits 0 and 1 by name; other named bits are dropped, unnamed bits stay where they are.
+	static ushort MultiplayerFlags( TagView e, TagField f )
+	{
+		var raw = Bits( e, f );
+		var flags = 0u;
+		for ( var i = 0; i < 16; i++ )
+		{
+			if ( (raw & (1u << i)) == 0 )
+				continue;
+
+			flags |= (i < f.Options.Count ? f.Options[i] : null) switch
+			{
+				"editor only" or "only visible in editor" => 1u,
+				"valid initial player spawn" => 2u,
+				null => 1u << i,
+				_ => 0u,
+			};
+		}
+		return (ushort)flags;
+	}
+
 	public override string ToString() => Tag.ToString();
 }
 
@@ -195,6 +250,9 @@ public sealed record ObjectOffsets
 	// Units and vehicles; bipeds add their own.
 	public IReadOnlyList<(int From, int Shift)> UnitShifts { get; init; } = [];
 	public IReadOnlyList<(int From, int Shift)> BipedShifts { get; init; } = [];
+
+	// Whether the vehicle reader's Halo 3 unit and vehicle physics fields apply; Reach's vehicles are a different structure, read only through ReachTagLayouts for now.
+	public bool Halo3Vehicles { get; init; } = true;
 
 	// A Halo 3 offset in this game's tag of that kind.
 	public int Object( int offset ) => Gen3Offsets.Shift( ObjectShifts, offset );
@@ -237,14 +295,14 @@ public sealed class ObjectModel
 		CollisionModel = data.Reference( 0x10 );
 		Animation = data.Reference( 0x20 );
 		PhysicsModel = data.Reference( 0x30 );
-		LodRenderModel = data.Reference( 0x54 );
-
 		var at = tag.Cache.Game.Offsets.Model;
-		Variants = data.Block( 0x64, at.VariantSize ).Select( v => new Variant(
+		LodRenderModel = at.LodRenderModel < 0 ? null : data.Reference( at.LodRenderModel );
+
+		Variants = data.Block( at.Variants, at.VariantSize ).Select( v => new Variant(
 			v.StringId( 0 ),
-			v.Block( at.VariantRegions, 0x14 ).Select( r => new Region( r.StringId( 0 ), r.I8( 4 ), r.U8( 5 ), r.I16( 6 ),
-				r.Block( 8, 0x18 ).Select( p => new Permutation( p.StringId( 0 ), p.I8( 4 ), p.U8( 5 ), p.F32( 8 ) ) ).ToList() ) ).ToList(),
-			v.Block( at.VariantObjects, 0x1C ).Select( o => new Attachment( o.StringId( 0 ), o.StringId( 4 ), o.StringId( 8 ), o.Reference( 0xC ) ) ).ToList(),
+			v.Block( at.VariantRegions, at.RegionSize ).Select( r => new Region( r.StringId( 0 ), r.I8( 4 ), r.U8( 5 ), r.I16( 6 ),
+				r.Block( 8, at.PermutationSize ).Select( p => new Permutation( p.StringId( 0 ), p.I8( 4 ), p.U8( 5 ), p.F32( 8 ) ) ).ToList() ) ).ToList(),
+			v.Block( at.VariantObjects, at.ObjectSize ).Select( o => new Attachment( o.StringId( 0 ), o.StringId( 4 ), o.StringId( 8 ), o.Reference( 0xC ) ) ).ToList(),
 			v.I32( at.VariantInstanceGroup ) ) ).ToList();
 	}
 
