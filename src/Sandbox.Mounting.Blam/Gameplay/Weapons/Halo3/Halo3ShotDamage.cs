@@ -55,8 +55,10 @@ public sealed partial class Halo3Shots
 		{
 			var point = closest.Hit ? closest.HitPosition + closest.Normal : eye + aim * reach;
 			var normal = closest.Hit ? closest.Normal : -aim;
-			Halo3Weapon.Play( source.Game, HammerImpact, point, normal );
-			EffectParts( source, HammerImpact, point, normal, ref random, 0, 1 );
+			// Reach names the impact in the weapon's melee block; Halo 3 leaves it to the hammer's one effect.
+			var impact = tag.LungeMeleeExplosiveDamage ?? HammerImpact;
+			Halo3Weapon.Play( source.Game, impact, point, normal );
+			EffectParts( source, impact, point, normal, ref random, 0, 1 );
 		}
 		return closest.Hit;
 	}

@@ -52,6 +52,10 @@ public sealed record Gen3Game
 	// How the game fogs and grades its frame.
 	public Gen3Look Look { get; init; } = Gen3Look.Halo3;
 
+	// Whether players dual wield, and whether a weapon without its own zoom zooms through the player's binoculars; Reach does neither.
+	public bool DualWielding { get; init; } = true;
+	public bool WeaponBinoculars { get; init; } = true;
+
 	// Horizontal reference FOV the weapon projection and HUD reticles are authored for (70 in Halo 3/ODST, 78 in Reach).
 	public float ReferenceFovDegrees { get; init; } = 70f;
 
@@ -89,6 +93,8 @@ public sealed record Gen3Game
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
 		StaticLighting = Gen3StaticLighting.DualVmf,
 		Look = Gen3Look.Reach,
+		DualWielding = false,
+		WeaponBinoculars = false,
 		ReferenceFovDegrees = 78f,
 		CombatMakeupDb = 0f,
 		HasReachCombatSoundClasses = true,

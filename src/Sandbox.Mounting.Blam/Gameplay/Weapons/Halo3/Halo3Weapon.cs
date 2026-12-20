@@ -99,7 +99,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		if ( _holsteredAt >= 0 && Heat > 0 && Tag is { } tag )
 		{
 			var elapsed = MathF.Max( 0f, Time.Now - _holsteredAt );
-			var rate = Overheated && tag.OverheatedHeatLossPerSecond > 0 ? tag.OverheatedHeatLossPerSecond : tag.HeatLossPerSecond;
+			var rate = tag.HeatLoss( Overheated, Heat, Age );
 			if ( tag.AgeHeatRecoveryPenalty > 0 ) rate *= MathF.Max( 0f, 1f - Age * tag.AgeHeatRecoveryPenalty );
 			Heat = MathF.Max( 0f, Heat - rate * elapsed );
 			if ( Overheated && Heat <= tag.HeatRecoveryThreshold ) Overheated = false;
