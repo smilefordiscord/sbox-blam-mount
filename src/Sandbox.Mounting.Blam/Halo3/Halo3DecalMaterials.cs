@@ -115,6 +115,7 @@ sealed partial class Halo3Materials
 		}
 
 		SetLighting( material, StaticLighting( tag.Tag.Cache, lighting ), lightmap );
+		SetLook( material, tag.Tag.Cache );
 		material.SetParam( "g_flDecalPull", DecalProjector.DepthPull );
 		material.SetParam( "g_flExposureStops", CameraExposure( tag.Tag.Cache ) );
 		if ( (tag.Flags & 3) == 0 && Atmosphere( tag.Tag.Cache ) is { } fog )

@@ -30,6 +30,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// rasg's default bitmap 7, the auto exposure measure's weights.
 	Texture _exposureWeights;
 	Halo3ScreenEffects _screenEffects;
+	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg height fog.
+	ReachGrading? _reachGrading;
+	AtmosphereFogTag _reachFog;
 	Halo3Distortion _distortion;
 	Halo3PatchyFog _patchyFog;
 	WaterVolumes _water;
@@ -172,7 +175,10 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_zoneSets = new ZoneSetSwitcher( cache, _atmospherics );
 			_weather = new Halo3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );
-			_screenEffects = new Halo3ScreenEffects( ScreenEffectTag.ForScenario( cache ) );
+			var reach = cache.Game.Look == Gen3Look.Reach;
+			_screenEffects = new Halo3ScreenEffects( reach ? null : ScreenEffectTag.ForScenario( cache ) );
+			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
+			_reachFog = reach ? AtmosphereFogTag.ForScenario( cache ) : null;
 			Halo3ScreenEffects.Register( Scene, _screenEffects );
 			_distortion = new Halo3Distortion();
 			Halo3Distortion.Register( Scene, _distortion );
@@ -279,6 +285,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			return;
 		}
 
+		KeepReachFog( eye );
 		Halo3ObjectLighting.ApplyOnce( Scene, _cache );
 		Halo3ObjectLighting.Keep( Scene );
 		_ceObjectLights.Update( Scene, _cache, camera );
@@ -333,12 +340,47 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		return atmosphere;
 	}
 
+	// Reach's fog table constants for the camera's height (ReachFogConstants), on the scene for halo3_shader's ReachFog.
+	void KeepReachFog( Vector3 eye )
+	{
+		if ( _reachFog is null )
+			return;
+		var c = ReachFogConstants.Build( _reachFog, eye.z / Halo3Mount.WorldScale );
+		var a = Scene.RenderAttributes;
+		static Vector4 V( System.Numerics.Vector4 v ) => new( v.X, v.Y, v.Z, v.W );
+		a.Set( "Halo3ReachFogAtm0", V( c.Atm0 ) );
+		a.Set( "Halo3ReachFogAtm1", V( c.Atm1 ) );
+		a.Set( "Halo3ReachFogAtm2", V( c.Atm2 ) );
+		a.Set( "Halo3ReachFogAtm3", V( c.Atm3 ) );
+		a.Set( "Halo3ReachFogLight0", V( c.Fog0 ) );
+		a.Set( "Halo3ReachFogLight1", V( c.Fog1 ) );
+		a.Set( "Halo3ReachFogLight2", V( c.Fog2 ) );
+		a.Set( "Halo3ReachFogLut0", V( c.Lut0 ) );
+		a.Set( "Halo3ReachFogLut1", V( c.Lut1 ) );
+		a.Set( "Halo3ReachFogLut2", V( c.Lut2 ) );
+		a.Set( "Halo3ReachFogScale", new Vector4( 1 / Halo3Mount.WorldScale, 1, c.HasFogLight ? 1 : 0, 0 ) );
+	}
+
 	// This frame's screen effects and motion blur for the camera.
 	PostFrame Frame( CameraComponent camera, float frameTime )
 	{
 		var view = camera.WorldTransform;
 		var eye = view.Position / Halo3Mount.WorldScale;
 		var frame = _screenEffects.Evaluate( eye, view.Rotation.Forward );
+		if ( _reachGrading is { } grading )
+		{
+			// Reach's composite: the colour matrix in place of Halo 3's hue/saturation rows, no contrast curve, its gamma and noise in row 9.
+			var m = grading.ColorMatrix();
+			frame = frame with
+			{
+				HueSaturation0 = new Vector4( m[0].X, m[0].Y, m[0].Z, m[0].W ),
+				HueSaturation1 = new Vector4( m[1].X, m[1].Y, m[1].Z, m[1].W ),
+				HueSaturation2 = new Vector4( m[2].X, m[2].Y, m[2].Z, m[2].W ),
+				Contrast = 1,
+				ExposureBoost = frame.ExposureBoost + grading.ExposureStops,
+				Reach = new Vector4( 1, 0.5f * grading.Gamma, grading.DarknessNoise, grading.AdditiveNoise ),
+			};
+		}
 
 		// Under water (inside one of the structure design's water volumes), MCC fogs the frame and its LDR alpha of 1 stops the motion blur.
 		var water = _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) );

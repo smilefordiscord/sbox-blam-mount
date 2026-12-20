@@ -10,6 +10,13 @@ public enum Gen3StaticLighting
 	DualVmf,
 }
 
+// How a Gen3 game fogs and grades its frame: Halo 3 and ODST with skya scattering and a tone curve, Reach with fogg height fog and a gamma 2 composite graded by its screen effects (docs/reach/fog-composite.md).
+public enum Gen3Look
+{
+	Halo3,
+	Reach,
+}
+
 // One game that stores its maps as MCC Gen3 caches: what its container header and tag layouts look like, and the names it goes by.
 // All three games say cache version 13, so the game comes from the mount folder, never from the file.
 public sealed record Gen3Game
@@ -42,6 +49,9 @@ public sealed record Gen3Game
 	// How the game bakes its static light, which picks the mount's lighting path.
 	public Gen3StaticLighting StaticLighting { get; init; } = Gen3StaticLighting.SphericalHarmonics;
 
+	// How the game fogs and grades its frame.
+	public Gen3Look Look { get; init; } = Gen3Look.Halo3;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -63,8 +73,11 @@ public sealed record Gen3Game
 		Layouts = new TagLayouts(),
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
 		StaticLighting = Gen3StaticLighting.DualVmf,
+		Look = Gen3Look.Reach,
 		Offsets = Halo3.Offsets with
 		{
+			// cfxs is 0xDC: no anti-bloom block, the bloom and self-illumination fields 8 bytes earlier (docs/reach/lighting.md §4.1).
+			CameraFx = Halo3.Offsets.CameraFx with { Size = 0xDC, AntiBloom = false, BloomShift = -8 },
 			SoundClasses = Halo3.Offsets.SoundClasses with
 			{
 				GlobalsSize = 0x6C,
@@ -175,6 +188,8 @@ public sealed record Gen3Game
 				LightingRed = 0x124,
 				LightingGreen = 0x164,
 				LightingBlue = 0x1A4,
+				VmfProbe = 0x1E4,
+				VmfSun = 0x224,
 			},
 			Bitmap = Halo3.Offsets.Bitmap with
 			{

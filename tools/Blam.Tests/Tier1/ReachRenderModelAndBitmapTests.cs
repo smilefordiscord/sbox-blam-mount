@@ -74,17 +74,17 @@ public sealed class ReachRenderModelAndBitmapTests
 	{
 		// 3 vertices -> ceil(1.5 * 3) = 5 dwords = 20 bytes (18 used).
 		var raw = new byte[20];
-		// Vertex 0: dir=42, bw=3 (1.0), ambient=(31, 0, 31), lobe=(255, 128, 0).
+		// Vertex 0: dir=42, vis=3 (1.0), ambient=(31, 0, 31), lobe=(255, 128, 0).
 		raw[0] = (byte)(42 | 0x80);
 		BinaryPrimitives.WriteUInt16LittleEndian( raw.AsSpan( 1 ), (ushort)(1 | (31 << 1) | (0 << 6) | (31 << 11)) );
 		raw[3] = 255;
 		raw[4] = 128;
 		raw[5] = 0;
-		// Vertex 1: dir=7, bw=2 (4/9), ambient=(0, 31, 0), lobe=(0, 0, 255).
+		// Vertex 1: dir=7, vis=2 (4/9), ambient=(0, 31, 0), lobe=(0, 0, 255).
 		raw[6] = 7;
 		BinaryPrimitives.WriteUInt16LittleEndian( raw.AsSpan( 7 ), (ushort)(1 | (31 << 6)) );
 		raw[11] = 255;
-		// Vertex 2: dir=91, bw=1 (1/9), ambient=(15, 15, 15), lobe=(255, 255, 255).
+		// Vertex 2: dir=91, vis=1 (1/9), ambient=(15, 15, 15), lobe=(255, 255, 255).
 		raw[12] = (byte)(91 | 0x80);
 		BinaryPrimitives.WriteUInt16LittleEndian( raw.AsSpan( 13 ), (ushort)((15 << 1) | (15 << 6) | (15 << 11)) );
 		raw[15] = raw[16] = raw[17] = 255;
@@ -92,19 +92,19 @@ public sealed class ReachRenderModelAndBitmapTests
 		var lit = RenderGeometry.DecodeReachVertexLighting( new VertexBuffer( 5, 6, 4, raw ) );
 		Assert.Equal( 3, lit.Length );
 		Assert.Equal( 42, lit[0].DirectionIndex );
-		Assert.Equal( 1f, lit[0].Bandwidth, 4 );
+		Assert.Equal( 1f, lit[0].Visibility, 4 );
 		Assert.Equal( 1f, lit[0].Lobe.X, 4 );
 		Assert.Equal( 1f, lit[0].Ambient.X, 4 );
 		Assert.Equal( 0f, lit[0].Ambient.Y, 4 );
 		Assert.Equal( 1f, lit[0].Ambient.Z, 4 );
 
 		Assert.Equal( 7, lit[1].DirectionIndex );
-		Assert.Equal( 4f / 9f, lit[1].Bandwidth, 4 );
+		Assert.Equal( 4f / 9f, lit[1].Visibility, 4 );
 		Assert.Equal( 1f, lit[1].Ambient.Y, 4 );
 		Assert.Equal( 1f, lit[1].Lobe.Z, 4 );
 
 		Assert.Equal( 91, lit[2].DirectionIndex );
-		Assert.Equal( 1f / 9f, lit[2].Bandwidth, 4 );
+		Assert.Equal( 1f / 9f, lit[2].Visibility, 4 );
 	}
 
 	[Fact]
