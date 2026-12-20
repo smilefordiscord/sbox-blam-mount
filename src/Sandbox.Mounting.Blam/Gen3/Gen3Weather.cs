@@ -1,3 +1,4 @@
+using Blam;
 using Blam.Gen3;
 using Blam.Gen3.Tags;
 
@@ -29,13 +30,21 @@ sealed class Gen3Weather
 	// A particle this close to the camera (world units) fades out.
 	const float NearFade = 0.1f;
 
+	// Reach's GPU rain grid (128x128 drops) and drop alpha scale.
+	const float ReachDropCount = 128 * 128;
+	const float ReachAlphaScale = 0.5f;
+
+	static readonly TagClass RainClass = new( "rain" );
+
 	readonly CacheFile _cache;
 	readonly Dictionary<uint, Effect> _effects = new();
 	readonly Occlusion _occlusion = new();
+	bool _rainBlockersLoaded;
 	uint _activeId;
 
 	// The camera the weather was last drawn for (s&box units), which follows the editor's view too.
 	public Vector3? LastCamera { get; private set; }
+	Vector3 _lastForward = Vector3.Forward;
 
 	public Gen3Weather( CacheFile cache )
 	{
@@ -48,6 +57,18 @@ sealed class Gen3Weather
 		_activeId = effect?.Id ?? 0;
 		if ( effect is null )
 			return;
+		if ( !_rainBlockersLoaded && effect.Is( RainClass ) )
+		{
+			_rainBlockersLoaded = true;
+			try
+			{
+				_occlusion.SetRainBlockers( RainBlockers.Read( _cache ) );
+			}
+			catch ( Exception e )
+			{
+				Gen3Mount.Of( _cache )?.Logger.Warning( e, $"Couldn't read the {_cache.Game.Title} rain blockers: {e.Message}" );
+			}
+		}
 		lock ( _effects )
 		{
 			if ( !_effects.ContainsKey( effect.Id ) )
@@ -68,11 +89,12 @@ sealed class Gen3Weather
 			return;
 
 		var camera = cameraWorld / Halo3Mount.WorldScale;
+		var forward = _lastForward;
 		foreach ( var effect in Effects() )
 		{
 			effect.Weight = Math.Clamp( effect.Weight + (effect.Id == _activeId ? dt : -dt) / FadeTime, 0, 1 );
 			if ( effect.Weight > 0 )
-				effect.Update( camera, dt, scene, _occlusion );
+				effect.Update( camera, forward, dt, scene, _occlusion );
 			else
 				effect.Reset();
 		}
@@ -119,6 +141,7 @@ sealed class Gen3Weather
 		try
 		{
 			LastCamera = Graphics.CameraPosition;
+			_lastForward = Graphics.CameraRotation.Forward;
 			if ( _material is null )
 				return;
 			foreach ( var effect in Effects() )
@@ -129,11 +152,11 @@ sealed class Gen3Weather
 		}
 		catch ( Exception e )
 		{
-			Gen3Mount.Of( _cache )?.Logger.Warning( $"Couldn't draw the Halo 3 weather: {e.Message}" );
+			Gen3Mount.Of( _cache )?.Logger.Warning( $"Couldn't draw the {_cache.Game.Title} weather: {e.Message}" );
 		}
 	}
 
-	// One weather effect's particle systems.
+	// One weather effect's particle systems (Halo 3/ODST effe or Reach rain).
 	sealed class Effect
 	{
 		public uint Id { get; init; }
@@ -145,29 +168,37 @@ sealed class Gen3Weather
 		{
 			try
 			{
-				var effect = new WeatherEffectTag( tag );
 				var systems = new List<Particles>();
-				foreach ( var system in effect.Systems )
+				if ( tag.Is( RainClass ) )
 				{
-					foreach ( var emitter in system.Emitters )
+					if ( Particles.BuildReach( new RainTag( tag ) ) is { } rain )
+						systems.Add( rain );
+				}
+				else
+				{
+					var effect = new WeatherEffectTag( tag );
+					foreach ( var system in effect.Systems )
 					{
-						if ( Particles.Build( system, emitter ) is { } particles )
-							systems.Add( particles );
+						foreach ( var emitter in system.Emitters )
+						{
+							if ( Particles.Build( system, emitter ) is { } particles )
+								systems.Add( particles );
+						}
 					}
 				}
 				return new Effect { Id = tag.Id, Name = tag.Path, Systems = systems };
 			}
 			catch ( Exception e )
 			{
-				Gen3Mount.Of( tag.Cache )?.Logger.Warning( e, $"Couldn't read the Halo 3 weather {tag.Path}: {e.Message}" );
+				Gen3Mount.Of( tag.Cache )?.Logger.Warning( e, $"Couldn't read the {tag.Cache.Game.Title} weather {tag.Path}: {e.Message}" );
 				return null;
 			}
 		}
 
-		public void Update( Vector3 camera, float dt, Scene scene, Occlusion occlusion )
+		public void Update( Vector3 camera, Vector3 forward, float dt, Scene scene, Occlusion occlusion )
 		{
 			foreach ( var s in Systems )
-				s.Update( camera, dt, Weight, scene, occlusion );
+				s.Update( camera, forward, dt, Weight, scene, occlusion );
 		}
 
 		public void Reset()
@@ -183,17 +214,24 @@ sealed class Gen3Weather
 		}
 	}
 
-	// One emitter's particles, in Halo world units around the camera.
+	// One emitter's particles (or Reach rain drops), in Halo world units around the camera.
 	sealed class Particles
 	{
-		readonly WeatherParticleSystem _system;
 		readonly WeatherEmitter _emitter;
+		readonly RainTag _rain;
 		readonly Texture _sprite;
 		readonly float _srgb;
 		readonly bool _srgbView;
 		readonly bool _additive;
 		readonly bool _occluded;
+		readonly bool _streak;
+		readonly Vector3 _tint;
 		readonly float _box;
+		readonly float _forwardShift;
+		readonly float _nearFade;
+		readonly bool _reachFade;
+		readonly Vector3 _reachVelocity;
+		readonly float _reachWidth, _reachHeight, _reachAlpha;
 		readonly Random _random = new();
 		readonly Vector3[] _position, _velocity, _acceleration;
 		readonly float[] _age, _life, _width, _height, _alpha;
@@ -208,7 +246,6 @@ sealed class Gen3Weather
 
 		Particles( WeatherParticleSystem system, WeatherEmitter emitter, Texture sprite, bool srgb, bool additive, int count )
 		{
-			_system = system;
 			_emitter = emitter;
 			_sprite = sprite;
 			// An sRGB sprite reads through its sRGB view where it has one, else the shader decodes it.
@@ -216,11 +253,45 @@ sealed class Gen3Weather
 			_srgb = srgb && !_srgbView ? 1f : 0f;
 			_additive = additive;
 			_occluded = (system.Flags & 0x2000) != 0;
+			_streak = system.IsStreak;
+			_tint = Vector3.One;
 			_count = count;
 			// A globe emitter's box holds as much as its sphere (same particle density).
 			_box = Math.Clamp( emitter.EmissionRadius.Largest * (emitter.Shape == GlobeShape ? 0.806f : 1), MinimumBox, MaximumBox );
+			_nearFade = NearFade;
 			_gravity = emitter.Gravity * TickRate;
 			_drag = emitter.Drag is > 0 and < 1 ? -MathF.Log( 1 - emitter.Drag ) * TickRate : 0;
+			_position = new Vector3[count];
+			_velocity = new Vector3[count];
+			_acceleration = new Vector3[count];
+			_age = new float[count];
+			_life = new float[count];
+			_width = new float[count];
+			_height = new float[count];
+			_alpha = new float[count];
+			_hidden = new bool[count];
+			_vertices = new Vertex[count * 4];
+			_indices = QuadIndices.Make( count );
+		}
+
+		Particles( RainTag rain, Texture sprite, bool srgb, int count, float box, float width, float height, float alpha, Vector3 tint )
+		{
+			_rain = rain;
+			_sprite = sprite;
+			_srgbView = srgb && Borealis.HasSrgbView( sprite );
+			_srgb = srgb && !_srgbView ? 1f : 0f;
+			_occluded = true;
+			_streak = true;
+			_tint = tint;
+			_count = count;
+			_box = box;
+			_forwardShift = 0.45f * 2f * box;
+			_nearFade = MathF.Max( rain.DropFadeDistance, 1e-4f );
+			_reachFade = true;
+			_reachVelocity = new Vector3( rain.Direction.X, rain.Direction.Y, rain.Direction.Z ) * rain.Speed;
+			_reachWidth = width;
+			_reachHeight = height;
+			_reachAlpha = alpha;
 			_position = new Vector3[count];
 			_velocity = new Vector3[count];
 			_acceleration = new Vector3[count];
@@ -254,15 +325,56 @@ sealed class Gen3Weather
 			return new Particles( system, emitter, sprite, srgb, additive, count );
 		}
 
+		public static Particles BuildReach( RainTag rain )
+		{
+			if ( !rain.HasDrops )
+				return null;
+
+			var effectiveCube = rain.EffectiveCubeSize;
+			var box = Math.Clamp( effectiveCube * 0.5f, MinimumBox, MaximumBox );
+			var ratio = MathF.Min( 2f * box / effectiveCube, 1f );
+			var count = Math.Clamp( (int)MathF.Round( ReachDropCount * ratio * ratio * ratio ), 0, MaxParticles );
+			if ( count == 0 )
+				return null;
+
+			var bitmap = rain.DropTexture;
+			var sprite = Gen3Mount.Of( bitmap.Cache ) is { } mount ? Texture.Load( mount.TexturePath( bitmap.Path, 0 ) ) : null;
+			var srgb = ShaderBitmaps.IsSrgb( bitmap, 0 );
+
+			var width = rain.DropSize;
+			var streakLength = rain.Speed / TickRate;
+			var aspect = Math.Clamp( streakLength / MathF.Max( width, 1e-4f ), 1f, MathF.Max( rain.MaxStreakAspect, 1f ) );
+			var height = width * aspect;
+			var brightnessDiv = MathF.Max( aspect, MathF.Max( rain.MinBrightnessAspect, 1f ) );
+			var subsampleBoost = MathF.Min( ReachDropCount / count, 4f );
+			var alpha = Math.Clamp( rain.DropAlpha * ReachAlphaScale / brightnessDiv * subsampleBoost, 0f, 1f );
+			// Non-alpha-blend tags (m70_bonus_heavy_rain) tune intensity for a refraction shader; cap it for alpha blending.
+			var intensity = rain.AlphaBlend ? rain.DropIntensity : MathF.Min( rain.DropIntensity, 1.5f );
+			var tint = new Vector3( rain.DropTint.X, rain.DropTint.Y, rain.DropTint.Z ) * intensity;
+			return new Particles( rain, sprite, srgb, count, box, width, height, alpha, tint );
+		}
+
 		float Rand() => _random.NextSingle();
 
 		float Signed() => 2 * Rand() - 1;
 
-		void Spawn( int i, Vector3 camera, bool anywhereInLife )
+		void Spawn( int i, Vector3 center, bool anywhereInLife )
 		{
-			var e = _emitter;
-			_position[i] = camera + new Vector3( Signed(), Signed(), Signed() ) * _box;
+			_position[i] = center + new Vector3( Signed(), Signed(), Signed() ) * _box;
+			if ( _rain is not null )
+			{
+				_velocity[i] = _reachVelocity;
+				_acceleration[i] = Vector3.Zero;
+				_life[i] = float.PositiveInfinity;
+				_age[i] = 0;
+				_width[i] = _reachWidth;
+				_height[i] = _reachHeight;
+				_alpha[i] = _reachAlpha;
+				_hidden[i] = false;
+				return;
+			}
 
+			var e = _emitter;
 			// Straight down, tilted up to the emission angle.
 			var angle = e.EmissionAngle.Sample( Rand() ) * MathF.PI / 180 * MathF.Sqrt( Rand() );
 			var heading = Rand() * 2 * MathF.PI;
@@ -282,12 +394,13 @@ sealed class Gen3Weather
 			_hidden[i] = false;
 		}
 
-		public void Update( Vector3 camera, float dt, float weight, Scene scene, Occlusion occlusion )
+		public void Update( Vector3 camera, Vector3 forward, float dt, float weight, Scene scene, Occlusion occlusion )
 		{
+			var center = _forwardShift > 0 ? camera + forward * _forwardShift : camera;
 			if ( !Started )
 			{
 				for ( var i = 0; i < _count; i++ )
-					Spawn( i, camera, true );
+					Spawn( i, center, true );
 				Started = true;
 			}
 
@@ -298,32 +411,42 @@ sealed class Gen3Weather
 			{
 				for ( var i = 0; i < _count; i++ )
 				{
-					_age[i] += dt;
-					if ( _age[i] >= _life[i] )
-						Spawn( i, camera, false );
+					Vector3 v;
+					if ( _rain is null )
+					{
+						_age[i] += dt;
+						if ( _age[i] >= _life[i] )
+							Spawn( i, center, false );
 
-					var v = _velocity[i] + (_acceleration[i] + new Vector3( 0, 0, -_gravity )) * dt;
-					v *= damping;
-					_velocity[i] = v;
+						v = _velocity[i] + (_acceleration[i] + new Vector3( 0, 0, -_gravity )) * dt;
+						v *= damping;
+						_velocity[i] = v;
+					}
+					else
+						v = _velocity[i];
 					var p = _position[i] + v * dt;
 
 					// Wrapped into the box around the camera; a wrapped particle is checked for cover again.
-					var r = p - camera;
+					var r = p - center;
 					var wrapped = false;
 					r.x = Wrap( r.x, box, ref wrapped );
 					r.y = Wrap( r.y, box, ref wrapped );
 					r.z = Wrap( r.z, box, ref wrapped );
-					p = camera + r;
+					p = center + r;
 					_position[i] = p;
-					if ( wrapped || _age[i] <= dt )
+					if ( _rain is not null )
+						_hidden[i] = occlusion.Covered( scene, p );
+					else if ( wrapped || _age[i] <= dt )
 						_hidden[i] = _occluded && occlusion.Covered( scene, p );
 					if ( _hidden[i] )
 						continue;
 
-					var fade = Envelope( _age[i], _life[i] );
-					var distance = r.Length;
-					if ( distance < NearFade )
-						fade *= distance / NearFade;
+					var fade = _rain is not null ? 1f : Envelope( _age[i], _life[i] );
+					var distance = (p - camera).Length;
+					if ( _reachFade )
+						fade *= Math.Clamp( distance / _nearFade - 1f, 0f, 1f );
+					else if ( distance < _nearFade )
+						fade *= distance / _nearFade;
 					var alpha = _alpha[i] * fade * weight;
 					if ( alpha <= 1e-3f )
 						continue;
@@ -380,19 +503,27 @@ sealed class Gen3Weather
 				_sprite.MarkUsed( 65535 );
 				Graphics.Attributes.Set( "Halo3WeatherSprite", (float)(_sprite.Index + (_srgbView ? 1 : 0)) );
 				Graphics.Attributes.Set( "Halo3WeatherSrgb", _srgb );
-				Graphics.Attributes.Set( "Halo3WeatherStreak", _system.IsStreak ? 1f : 0f );
+				Graphics.Attributes.Set( "Halo3WeatherStreak", _streak ? 1f : 0f );
+				Graphics.Attributes.Set( "Halo3WeatherTint", _tint );
 				Graphics.Draw( _vertices.AsSpan(), _drawn, _indices.AsSpan(), _drawn / 4 * 6, material );
 			}
 		}
 	}
 
-	// Which places are under cover: per 1 world unit column, the height of the first surface a ray down from above the level hits.
+	// Which places are under cover: per 1 world unit column, the highest surface hit by a ray down from above the level or by Reach's sddt rain blockers.
 	sealed class Occlusion
 	{
 		readonly Dictionary<(int, int), float> _tops = new();
+		RainBlockers _blockers;
 
 		// Above every Halo 3 level (world units).
 		const float Ceiling = 2000;
+
+		public void SetRainBlockers( RainBlockers blockers )
+		{
+			_blockers = blockers is { Instances.Count: > 0 } ? blockers : null;
+			_tops.Clear();
+		}
 
 		public bool Covered( Scene scene, Vector3 p )
 		{
@@ -402,16 +533,24 @@ sealed class Gen3Weather
 				if ( _tops.Count > 200_000 )
 					_tops.Clear();
 				top = float.NegativeInfinity;
+				var cx = key.Item1 + 0.5f;
+				var cy = key.Item2 + 0.5f;
 				try
 				{
-					var from = new Vector3( key.Item1 + 0.5f, key.Item2 + 0.5f, Ceiling ) * Halo3Mount.WorldScale;
-					var to = new Vector3( key.Item1 + 0.5f, key.Item2 + 0.5f, -Ceiling ) * Halo3Mount.WorldScale;
+					var from = new Vector3( cx, cy, Ceiling ) * Halo3Mount.WorldScale;
+					var to = new Vector3( cx, cy, -Ceiling ) * Halo3Mount.WorldScale;
 					var trace = scene.Trace.Ray( from, to ).Run();
 					if ( trace.Hit )
 						top = trace.HitPosition.z / Halo3Mount.WorldScale;
 				}
 				catch ( Exception )
 				{
+				}
+				if ( _blockers is not null )
+				{
+					var blockerTop = _blockers.CeilingAt( cx, cy );
+					if ( blockerTop > top )
+						top = blockerTop;
 				}
 				_tops[key] = top;
 			}

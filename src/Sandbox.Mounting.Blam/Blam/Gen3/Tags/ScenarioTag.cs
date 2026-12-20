@@ -311,6 +311,11 @@ public sealed record ScenarioOffsets
 	public int WaterInstanceSize { get; init; } = 0x2C;
 	public int WaterInstancePlanes { get; init; } = 0x14;
 	public bool WaterInstanceHasFog { get; init; }
+	// Structure design (sddt) instanced rain-blocker geometry and instances (Reach), -1 where absent.
+	public int DesignRenderGeometry { get; init; } = -1;
+	public int DesignInstancedDefinitions { get; init; } = -1;
+	public int DesignInstancedInstances { get; init; } = -1;
+	public int DesignInstancedInstanceSize { get; init; } = 0xA0;
 	public int ScriptExpressions { get; init; } = 0x49C;
 	public int AtmospherePalette { get; init; } = 0x4F0;
 	public int AtmospherePaletteSize { get; init; } = 0x8;

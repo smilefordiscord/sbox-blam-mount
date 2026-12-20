@@ -113,6 +113,20 @@ public sealed class ScenarioScripts
 		return names;
 	}
 
+	// The weather palette names passed to weather_animate or weather_animate_force anywhere in the scenario's scripts.
+	public HashSet<string> WeatherStates()
+	{
+		var names = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		foreach ( var node in _nodes )
+		{
+			if ( node.Flags == FreeSlotFlags )
+				continue;
+			if ( FunctionName( node ) is "weather_animate" or "weather_animate_force" && Arguments( node ) is [var first, ..] && Get( first ) is { IsPrimitive: true, Text.Length: > 0 } state )
+				names.Add( state.Text );
+		}
+		return names;
+	}
+
 	// A hash of everything the scripts are made of, so a translation can be reused while it holds.
 	public string Fingerprint()
 	{

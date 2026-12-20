@@ -48,6 +48,7 @@ public sealed class ClusterAtmospherics
 	public int Mismatched { get; }
 
 	readonly Dictionary<(int Bsp, int Cluster), int> _fogs = new();
+	readonly TagEntry _reachWeather;
 
 	public ClusterAtmospherics( CacheFile cache )
 	{
@@ -57,6 +58,7 @@ public sealed class ClusterAtmospherics
 			? scenario.Block( at.AtmospherePalette, 8 ).Select( e => (e.StringId( 0 ), (int)e.I16( 4 )) ).ToArray()
 			: [];
 		CameraFxPalette = CameraFxPaletteEntry.Read( cache );
+		_reachWeather = at.WeatherPalette >= 0 ? RainTag.DefaultFor( cache ) : null;
 
 		var skya = at.SkyParametersSettings >= 0 ? scenario.Reference( at.SkyParameters ) : null;
 		Settings = skya is null || skya.Data.IsNull
@@ -121,7 +123,8 @@ public sealed class ClusterAtmospherics
 	// A cluster's atmosphere fog palette index (Reach's fogg, scnr +0x534), -1 unset or where the game has none.
 	public int FogOf( AtmosphereCluster cluster ) => cluster is not null && _fogs.TryGetValue( (cluster.Bsp, cluster.Cluster), out var fog ) ? fog : -1;
 
-	public TagEntry WeatherOf( AtmosphereCluster cluster ) => SettingOf( cluster )?.Effect is { } e && !e.Data.IsNull ? e : null;
+	public TagEntry WeatherOf( AtmosphereCluster cluster ) =>
+		SettingOf( cluster )?.Effect is { } e && !e.Data.IsNull ? e : _reachWeather;
 
 	public CameraFxPaletteEntry CameraFxOf( AtmosphereCluster cluster ) =>
 		cluster is null || cluster.CameraFx < 0 || cluster.CameraFx >= CameraFxPalette.Count ? null : CameraFxPalette[cluster.CameraFx];
