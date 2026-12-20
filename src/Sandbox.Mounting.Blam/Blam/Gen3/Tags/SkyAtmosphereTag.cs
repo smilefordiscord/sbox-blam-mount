@@ -25,14 +25,19 @@ public sealed record PatchyFogSheets( TagEntry Bitmap, float TextureRepeatRate, 
 public static class SkyAtmosphereTag
 {
 	// The scenario's skya, or null.
-	public static TagEntry Of( CacheFile cache ) => cache?.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.SkyParameters ) is { Data.IsNull: false } skya ? skya : null;
+	public static TagEntry Of( CacheFile cache )
+	{
+		if ( cache?.Game.Offsets.Scenario.SkyParametersSettings is not >= 0 )
+			return null;
+		return cache.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.SkyParameters ) is { Data.IsNull: false } skya ? skya : null;
+	}
 
 	// A setting of the scenario's sky atmosphere, or null.
-	public static AtmosphereSetting Setting( CacheFile cache, int index ) => Of( cache ) is { } skya && index >= 0 ? Setting( skya, index ) : null;
+	public static AtmosphereSetting Setting( CacheFile cache, int index ) => Of( cache ) is { } skya && index >= 0 ? Setting( skya, cache.Game.Offsets.Scenario.SkyParametersSettings, index ) : null;
 
-	static AtmosphereSetting Setting( TagEntry skya, int index )
+	static AtmosphereSetting Setting( TagEntry skya, int offset, int index )
 	{
-		var setting = skya.Data.Element( 0x34, 0xA4, index );
+		var setting = skya.Data.Element( offset, 0xA4, index );
 		return setting.IsNull ? null : AtmosphereSetting.Read( setting );
 	}
 
@@ -43,17 +48,19 @@ public static class SkyAtmosphereTag
 		if ( scenario.IsNull )
 			return null;
 		var at = cache.Game.Offsets.Scenario;
+		if ( at.SkyParametersSettings < 0 || at.AtmospherePaletteSize != 8 )
+			return null;
 		var skya = scenario.Reference( at.SkyParameters );
 		var palette = scenario.Block( at.AtmospherePalette, 8 );
 		if ( skya is null || skya.Data.IsNull )
 			return null;
 		if ( palette.Count == 0 )
-			return Setting( skya, 0 );
+			return Setting( skya, at.SkyParametersSettings, 0 );
 
 		var uses = new Dictionary<int, int>();
-		foreach ( var bsp in scenario.Block( at.ClusterData, 0x68 ) )
+		foreach ( var bsp in scenario.Block( at.ClusterData, at.ClusterDataSize ) )
 		{
-			foreach ( var cluster in bsp.Block( 0x50, 4 ) )
+			foreach ( var cluster in bsp.Block( at.ClusterDataAtmosphere, 4 ) )
 			{
 				var index = cluster.I16( 0 );
 				if ( index >= 0 && index < palette.Count )
@@ -61,10 +68,10 @@ public static class SkyAtmosphereTag
 			}
 		}
 		if ( uses.Count == 0 )
-			return Setting( skya, 0 );
+			return Setting( skya, at.SkyParametersSettings, 0 );
 
 		var chosen = uses.OrderByDescending( u => u.Value ).ThenBy( u => u.Key ).First().Key;
-		return Setting( skya, palette[chosen].I16( 4 ) );
+		return Setting( skya, at.SkyParametersSettings, palette[chosen].I16( 4 ) );
 	}
 
 	// The scenario's patchy fog sheets, or null when its sky atmosphere has none.
