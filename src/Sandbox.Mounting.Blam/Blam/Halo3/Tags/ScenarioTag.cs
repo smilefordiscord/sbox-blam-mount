@@ -203,6 +203,18 @@ public sealed record ScenarioOffsets
 	public int SoftSurfaces { get; init; } = 0x738;
 	public int Cubemaps { get; init; } = 0x744;
 
+	// Structure BSPs (ScenarioStructureBsps, WaterVolumes, ZoneSetVisibility): the BSP block and its cube map bitmap, where each BSP's structure design is referenced (Reach lists them in a block of their own), the sLdT Lbsp element (Reach lists one per BSP in order), the cube map element, and a visible set's per-BSP element.
+	public int StructureBsps { get; init; } = 0x18;
+	public int StructureBspSize { get; init; } = 0x6C;
+	public int StructureBspCubemaps { get; init; } = 0x48;
+	public int StructureDesigns { get; init; } = 0x18;
+	public int StructureDesignSize { get; init; } = 0x6C;
+	public int StructureDesign { get; init; } = 0x10;
+	public int LightmapBspSize { get; init; } = 0x10;
+	public bool LightmapBspsInOrder { get; init; }
+	public int CubemapSize { get; init; } = 0x10;
+	public int PotentiallyVisibleSetBspSize { get; init; } = 0x54;
+
 	public PlacementBlock Placement( PlacementKind kind ) => Placements.First( b => b.Kind == kind );
 }
 

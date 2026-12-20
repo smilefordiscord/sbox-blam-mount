@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Blam.Halo3.Tags;
 
-// A scenario structure BSP (scnr +0x18, 0x6C): its sbsp, the Lbsp holding its geometry and static lighting, and its baked cube maps (+0x48, a bitmap of cube images the sbsp's clusters and instances index).
+// A scenario structure BSP (scnr +0x18, 0x6C; Reach +0x50, 0xAC): its sbsp, the Lbsp holding its geometry and static lighting, and its baked cube maps (+0x48, a bitmap of cube images the sbsp's clusters and instances index).
 public sealed record ScenarioStructureBsp( int Index, TagEntry Bsp, TagEntry Lightmap, TagEntry Cubemaps );
 
 // A zone set (scnr +0x58, 0x28): the BSPs loaded together.
@@ -28,33 +28,39 @@ public sealed class ScenarioStructureBsps
 		var lightmaps = new List<TagEntry>();
 		if ( scenario.Reference( at.Lightmap ) is { Address: not 0 } scenarioLightmap )
 		{
-			foreach ( var e in scenarioLightmap.Data.Block( 0x4, 0x10 ) )
+			foreach ( var e in scenarioLightmap.Data.Block( 0x4, at.LightmapBspSize ) )
 			{
 				if ( e.Reference( 0 ) is { Address: not 0 } lightmap )
 					lightmaps.Add( lightmap );
+				else if ( at.LightmapBspsInOrder )
+					lightmaps.Add( null );
 			}
 		}
 
 		var bsps = new List<ScenarioStructureBsp>();
-		foreach ( var e in scenario.Block( 0x18, 0x6C ) )
+		var checksumAt = cache.Game.Offsets.StructureBsp.Checksum;
+		foreach ( var e in scenario.Block( at.StructureBsps, at.StructureBspSize ) )
 		{
 			var index = bsps.Count;
 			var bsp = e.Reference( 0 ) is { Address: not 0 } b ? b : null;
 			TagEntry lightmap = null;
-			if ( bsp is not null )
+			// Reach's placeholder Lbsps of BSPs that keep their geometry in the sbsp carry no index or checksum.
+			if ( bsp is not null && at.LightmapBspsInOrder )
+				lightmap = index < lightmaps.Count ? lightmaps[index] : null;
+			else if ( bsp is not null )
 			{
-				var checksum = bsp.Data.U32( 0 );
+				var checksum = bsp.Data.U32( checksumAt );
 				bool Matches( TagEntry t ) => t.Data.I16( 2 ) == index && t.Data.U32( 4 ) == checksum;
 				lightmap = lightmaps.FirstOrDefault( Matches )
 					?? cache.TagsOf( "Lbsp" ).FirstOrDefault( t => t.Address != 0 && Matches( t ) )
 					?? lightmaps.FirstOrDefault( t => t.Data.I16( 2 ) == index );
 			}
 
-			bsps.Add( new ScenarioStructureBsp( index, bsp, lightmap, e.Reference( 0x48 ) is { Address: not 0 } cubemaps ? cubemaps : null ) );
+			bsps.Add( new ScenarioStructureBsp( index, bsp, lightmap, e.Reference( at.StructureBspCubemaps ) is { Address: not 0 } cubemaps ? cubemaps : null ) );
 		}
 		Bsps = bsps;
 
-		CubemapPoints = scenario.Block( at.Cubemaps, 0x10 ).Select( p => p.Vec3( 0 ) ).ToArray();
+		CubemapPoints = scenario.Block( at.Cubemaps, at.CubemapSize ).Select( p => p.Vec3( 0 ) ).ToArray();
 
 		var zoneSets = new List<ScenarioZoneSet>();
 		foreach ( var z in scenario.Block( at.ZoneSets, 0x28 ) )
@@ -97,9 +103,9 @@ public sealed class ScenarioStructureBsps
 		var spots = new HashSet<(int, int, int)>();
 		if ( bsp is null )
 			return spots;
-		foreach ( var i in bsp.Data.Block( bsp.Cache.Game.Offsets.StructureBsp.Instances, 0x78 ) )
+		foreach ( var i in new StructureBspTag( bsp ).Instances )
 		{
-			var p = i.Vec3( 0x28 );
+			var p = i.Position;
 			spots.Add( ((int)MathF.Round( p.X * 100 ), (int)MathF.Round( p.Y * 100 ), (int)MathF.Round( p.Z * 100 )) );
 		}
 		return spots;

@@ -176,6 +176,9 @@ public sealed class ResourceGestalt
 		return new ResourceData( entry, control, Slice( segment.PrimaryPage, segment.PrimaryOffset, primarySize ), Slice( segment.SecondaryPage, segment.SecondaryOffset, secondarySize ) );
 	}
 
+	// A resource's control data alone, without reading its pages, or null if it's dead.
+	public ResourceData ReadControl( uint handle ) => Get( handle ) is { } entry ? new ResourceData( entry, ControlData( entry ), null, null ) : null;
+
 	// One of a live resource's two page slices alone (a bitmap's smaller levels without its full size one), or null.
 	public ReadOnlyMemory<byte>? ReadSlice( uint handle, bool secondary, int size )
 	{

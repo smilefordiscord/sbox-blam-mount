@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace Blam.Halo3.Tags;
 
-// The scenario's potentially visible sets (scnr +0x40, 0x2C each, one per BSP combination a zone set loads): the BSPs it covers (+0x0) and per BSP (+0x14, 0x54 each) per cluster (+0x0, 0xC each) a bit vector over each BSP's clusters (+0x0, 0xC each, bits +0x0 as 32-bit words). +0xC holds the same with doors closed.
+// The scenario's potentially visible sets (scnr +0x40, 0x2C each, one per BSP combination a zone set loads): the BSPs it covers (+0x0) and per BSP (+0x14, 0x54 each, Reach 0x48) per cluster (+0x0, 0xC each) a bit vector over each BSP's clusters (+0x0, 0xC each, bits +0x0 as 32-bit words). +0xC holds the same with doors closed.
 public sealed class ZoneSetVisibility
 {
 	public uint BspMask { get; }
@@ -10,11 +10,11 @@ public sealed class ZoneSetVisibility
 	// Sees[bsp][cluster][otherBsp] = bits over otherBsp's clusters (null where absent).
 	public IReadOnlyList<IReadOnlyList<IReadOnlyList<uint[]>>> Sees { get; }
 
-	ZoneSetVisibility( TagView pvs )
+	ZoneSetVisibility( TagView pvs, int bspSize )
 	{
 		BspMask = pvs.U32( 0 );
 		var bsps = new List<IReadOnlyList<IReadOnlyList<uint[]>>>();
-		foreach ( var bsp in pvs.Block( 0x14, 0x54 ) )
+		foreach ( var bsp in pvs.Block( 0x14, bspSize ) )
 		{
 			var clusters = new List<IReadOnlyList<uint[]>>();
 			foreach ( var cluster in bsp.Block( 0x0, 0xC ) )
@@ -38,8 +38,9 @@ public sealed class ZoneSetVisibility
 	public static List<ZoneSetVisibility> Read( CacheFile cache )
 	{
 		var sets = new List<ZoneSetVisibility>();
-		foreach ( var pvs in cache.Scenario.Data.Block( cache.Game.Offsets.Scenario.PotentiallyVisibleSets, 0x2C ) )
-			sets.Add( new ZoneSetVisibility( pvs ) );
+		var at = cache.Game.Offsets.Scenario;
+		foreach ( var pvs in cache.Scenario.Data.Block( at.PotentiallyVisibleSets, 0x2C ) )
+			sets.Add( new ZoneSetVisibility( pvs, at.PotentiallyVisibleSetBspSize ) );
 		return sets;
 	}
 
