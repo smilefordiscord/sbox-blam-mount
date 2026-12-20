@@ -14,7 +14,7 @@ public sealed partial class HavokVehicleSimulation
 
 	const float NoAltitudeLock = -float.MaxValue;
 
-	float reachSpeedState, reachClimbAcceleration, reachLockAltitude = NoAltitudeLock;
+	float reachSpeedState, reachSpeedBlend, reachClimbAcceleration, reachLockAltitude = NoAltitudeLock;
 	bool reachLockLatched = true, reachVerticalHeld = true, reachGearGrounded;
 	int reachLandingTimer;
 	ReachVtolLanding reachLanding;
@@ -206,6 +206,9 @@ public sealed partial class HavokVehicleSimulation
 		Current.LeftLiftAngles = reachLeftRenderAngles;
 		Current.RightLiftAngles = reachRightRenderAngles;
 		Current.EngineFunction = MathF.Max( Current.LeftRotorPower, Current.RightRotorPower );
+		Current.FlightPower = power;
+		Current.SpeedBlend = reachSpeedBlend;
+		Current.LandingState = (int)reachLanding;
 	}
 
 	// The speed state climbs by the acceleration function of the throttle (capped by the forward speed's ceiling) and picks the hover/cruise blend.
@@ -222,7 +225,7 @@ public sealed partial class HavokVehicleSimulation
 		}
 		throttle = Math.Clamp( throttle, 0f, 1f );
 		reachSpeedState = Math.Clamp( reachSpeedState + reachSpeedAcceleration.Evaluate( throttle ) * Dt, 0f, 1f );
-		var t = Math.Clamp( reachBlend.Evaluate( reachSpeedState ), 0f, 1f );
+		var t = reachSpeedBlend = Math.Clamp( reachBlend.Evaluate( reachSpeedState ), 0f, 1f );
 		var a = p.Hover;
 		var b = p.Cruise;
 		float Mix( float x, float y ) => x * (1f - t) + y * t;

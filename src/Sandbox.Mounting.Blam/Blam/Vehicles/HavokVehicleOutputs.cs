@@ -91,6 +91,7 @@ public sealed class HavokVehicleOutputs
 	public float BoostFraction { get; internal set; }
 	public bool Boosting { get; internal set; }
 	public bool BoostHeld { get; internal set; }
+	// Halo 3's running trick (1 left roll, 2 right roll, 3 loop) or Reach's (its trick block index + 1), and how far through it is (0-1).
 	public int TrickType { get; internal set; }
 	public float TrickProgress { get; internal set; }
 
@@ -103,6 +104,11 @@ public sealed class HavokVehicleOutputs
 	// Each rotor's lift averaged over the last four ticks, as Halo 3 keeps it for engine_power_left/right.
 	public float LeftRotorPower { get; internal set; }
 	public float RightRotorPower { get; internal set; }
+
+	// Reach's vtol: flight power (1 flying, 0 landed), the hover/cruise blend and the landing state (0 flying, 1 landing, 2 landed, 3 taking off) its object functions read.
+	public float FlightPower { get; internal set; }
+	public float SpeedBlend { get; internal set; }
+	public int LandingState { get; internal set; }
 
 	// The speed the type's control law is seeking (fighter and plane speed state, scout stick target), forward and left (wu/s).
 	public float ForwardSpeedState { get; internal set; }
@@ -169,6 +175,9 @@ public sealed class HavokVehicleOutputs
 		RightLift = other.RightLift;
 		LeftRotorPower = other.LeftRotorPower;
 		RightRotorPower = other.RightRotorPower;
+		FlightPower = other.FlightPower;
+		SpeedBlend = other.SpeedBlend;
+		LandingState = other.LandingState;
 		ForwardSpeedState = other.ForwardSpeedState;
 		SlideSpeedState = other.SlideSpeedState;
 		ForwardSpeed = other.ForwardSpeed;

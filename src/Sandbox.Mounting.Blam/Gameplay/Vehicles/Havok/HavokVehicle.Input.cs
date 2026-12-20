@@ -40,11 +40,11 @@ public sealed partial class HavokVehicle
 		controls.Jump = VehicleInput.Down( input, map.Jump );
 		controls.Crouch = VehicleInput.Down( input, map.Crouch );
 		controls.Vertical = (VehicleInput.Down( input, map.Up ) ? 1 : 0) - (VehicleInput.Down( input, map.Down ) ? 1 : 0);
-		// Reach's Falcon climbs while held, sinks when let go, and its crouch button (MCC PC: Ctrl) toggles the altitude lock.
+		// Reach's Falcon climbs on jump and dives on duck (Reach's full descend wins over climb), and run toggles the altitude lock (docs/reach/vehicle-sim.md).
 		if ( def.ReachVtol is not null )
 		{
-			controls.Vertical = VehicleInput.Down( input, map.Up ) ? 1 : 0;
-			controls.AltitudeLock = VehicleInput.Down( input, map.Crouch );
+			controls.Vertical = VehicleInput.Down( input, map.Down ) ? -1 : VehicleInput.Down( input, map.Up ) ? 1 : 0;
+			controls.AltitudeLock = VehicleInput.Down( input, map.Boost );
 		}
 		controls.Trick = VehicleInput.Down( input, map.Trick );
 		var secondary = def.Kind is HavokVehicleKind.AlienScout or HavokVehicleKind.Chopper && VehicleInput.Down( input, SecondaryBoost );

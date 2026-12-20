@@ -41,7 +41,7 @@ public static partial class VehicleReader
 		var markers = ReadMarkers( render, activeVariant );
 		var (body, hull) = ReadRigidBody( hlmt, render, activeVariant );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
-		var u = vehicleTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? ReadReachUnit( vehicleTag, markers ) : ReadHalo3Unit( vehicleTag, markers );
+		var u = vehicleTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? ReadReachUnit( vehicleTag, markers, hlmt?.Animation ) : ReadHalo3Unit( vehicleTag, markers );
 
 		return new HavokVehicleDefinition
 		{
@@ -107,6 +107,7 @@ public static partial class VehicleReader
 			Markers = markers,
 			Attachments = ReadAttachments( vehicleTag.Data, vehicleTag.Cache.Game.Offsets.SoundPlacements ),
 			Suspensions = ReadSuspensions( render, hlmt?.Animation ),
+			Overlays = u.ReachVtol is not null ? ReadOverlays( render, hlmt?.Animation ) : [],
 			SuspensionSoundPath = u.SuspensionSoundPath,
 			CrashSoundPath = "",
 			SpecialEffectPath = u.SpecialEffectPath,
@@ -856,6 +857,37 @@ public static partial class VehicleReader
 			return new HavokSuspensionDefinition( animation?.Name ?? e.Label, e.Marker, e.Region, e.MassPointOffset, e.FullExtensionGroundDepth, e.FullCompressionGroundDepth,
 				e.DestroyedMassPointOffset, e.DestroyedFullExtensionGroundDepth, e.DestroyedFullCompressionGroundDepth, tracks );
 		} ).ToArray();
+	}
+
+	// The graph's object overlays, each moved node's frames as changes from the default pose (Reach's Falcon only for now).
+	static HavokOverlayDefinition[] ReadOverlays( RenderModelTag render, TagEntry graphTag )
+	{
+		if ( render is null || graphTag is not { Address: not 0 } || graphTag.Class != AnimationGraphTag.Class ) return [];
+		var set = ModelAnimationSet.For( render, new AnimationGraphTag( graphTag ) );
+		var defaults = set.DefaultPose();
+		var names = render.Nodes.Select( n => n.Name ?? "" ).ToArray();
+		var overlays = new List<HavokOverlayDefinition>();
+		foreach ( var o in set.Graph.ObjectOverlays )
+		{
+			var animation = set.Resolve( o.Animation );
+			if ( animation is null ) continue;
+			IReadOnlyList<HavokSuspensionTrack> tracks;
+			try
+			{
+				tracks = VehicleSuspensionTracks.Tracks( defaults, names, animation.Animation.FrameCount, f => set.LocalPose( animation, f ) );
+			}
+			catch ( Exception )
+			{
+				continue;
+			}
+			var deltas = tracks.Select( t => new HavokSuspensionTrack( t.NodeIndex, t.NodeName,
+				t.Translations.Select( v => v - defaults[t.NodeIndex].Translation ).ToArray(),
+				t.Rotations.Select( r => Quaternion.Normalize( Quaternion.Inverse( defaults[t.NodeIndex].Rotation ) * r ) ).ToArray() ) ).ToList();
+			overlays.Add( new HavokOverlayDefinition( o.Label, o.FunctionControls == 0 ? o.Function : "", o.PlaybackSpeedFunction ?? "",
+				o.BlendWeightFunction ?? (o.FunctionControls == 1 ? o.Function : ""),
+				animation.Animation.FrameCount, deltas ) );
+		}
+		return overlays.ToArray();
 	}
 
 	static Quaternion SafeNormalize( Quaternion q )

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Blam.Gen3.Tags;
+using AnimationFrameInfo = Blam.Halo1.Tags.AnimationFrameInfo;
 using Blam.Vehicles;
 
 namespace Blam.Gen3;
@@ -14,7 +16,7 @@ public enum Gen3Vehicles { Halo3, Reach }
 // Reach's vehi: the unit block moved and grew, physics types sit in fifteen blocks from +0x4D0, gears store torque as functions and boost is an energy pool.
 public static partial class VehicleReader
 {
-	static UnitFields ReadReachUnit( TagEntry vehicleTag, IReadOnlyList<HavokMarkerPose> markers )
+	static UnitFields ReadReachUnit( TagEntry vehicleTag, IReadOnlyList<HavokMarkerPose> markers, TagEntry graphTag )
 	{
 		var data = vehicleTag.Data;
 		var unitFlags = MapReachUnitFlags( data.U32( 0x168 ) );
@@ -67,7 +69,7 @@ public static partial class VehicleReader
 			ReachVtol = vtol,
 			Boost = new HavokBoostParams( Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0 || energy.PeakPower > 0f, PeakPower: energy.PeakPower, RisePower: 0f, PeakTime: 0f, FallPower: 0f, DeadTime: 0f ),
 			EnergyBoost = energy,
-			Tricks = ReadTricks( data ),
+			Tricks = ReadTricks( data, graphTag ),
 			AntiGravityPoints = ReadReachAntiGravityPoints( data, markers ),
 			FrictionPoints = frictionPoints,
 			Seats = ReadReachSeats( data, cameraMarkerName, defaultCameraTrack, defaultHudPath ),
@@ -154,15 +156,40 @@ public static partial class VehicleReader
 		PegsThrottle: (data.U32( 0x47C ) & 1) != 0,
 		TriggerFunction: data.Data( 0x498 ).ToArray() );
 
-	static List<HavokTrickDefinition> ReadTricks( TagView data ) =>
-		data.Block( 0x5D8, 0x20 ).Select( t => new HavokTrickDefinition(
-			AnimationName: t.StringId( 0x0 ) ?? "",
-			ActivationType: t.U8( 0x4 ),
-			VelocityPreservation: t.U8( 0x5 ),
-			Flags: t.U8( 0x6 ),
-			CameraInterpolationTime: t.F32( 0x8 ),
-			ExitTime: t.F32( 0xC ),
-			Cooldown: t.F32( 0x1C ) ) ).ToList();
+	static List<HavokTrickDefinition> ReadTricks( TagView data, TagEntry graphTag )
+	{
+		var graph = AnimationGraphTag.IsGraph( graphTag ) ? new AnimationGraphTag( graphTag ) : null;
+		return data.Block( 0x5D8, 0x20 ).Select( t =>
+		{
+			var name = t.StringId( 0x0 ) ?? "";
+			return new HavokTrickDefinition(
+				AnimationName: name,
+				ActivationType: t.U8( 0x4 ),
+				VelocityPreservation: t.U8( 0x5 ),
+				Flags: t.U8( 0x6 ),
+				CameraInterpolationTime: t.F32( 0x8 ),
+				ExitTime: t.F32( 0xC ),
+				Cooldown: t.F32( 0x1C ) ) { Movement = TrickMovement( graph, name ) };
+		} ).ToList();
+	}
+
+	// The root motion of the graph's animation a trick names (Reach looks it up by label, as "vehicle:roll_left" is labelled "roll_left").
+	static AnimationFrameInfo[] TrickMovement( AnimationGraphTag graph, string name )
+	{
+		var label = graph?.Labels.FirstOrDefault( l => !l.Overlay && !l.Animation.IsNone && string.Equals( l.Label, name, StringComparison.OrdinalIgnoreCase ) );
+		if ( label is null ) return [];
+		var owner = graph.GraphOf( label.Animation );
+		if ( owner is null || label.Animation.Animation >= owner.Animations.Count ) return [];
+		try
+		{
+			return owner.Animations[label.Animation.Animation].Decode().Movement;
+		}
+		catch ( InvalidDataException )
+		{
+			// m05's Banshee tricks sit in a resource group the map doesn't carry.
+			return [];
+		}
+	}
 
 	// Reach damps compression (+0x14) and extension (+0x18) separately; flag bit 1 keeps a point on water only.
 	// Every point acts on the vehicle body (node 0): the Ghost hangs its back point on the seat bone, which animation moves over the pedestal body.

@@ -66,8 +66,9 @@ public sealed partial class HavokVehicleSimulation
 	void FighterControl( ref Vector3 throttle )
 	{
 		var p = Definition.Fighter;
-		// Halo 3 starts tricks in the control update; Halo 2 in the physics update, from the throttle this update leaves.
-		if ( Rules.IsHalo3 )
+		// Halo 3 starts tricks in the control update; Halo 2 in the physics update, from the throttle this update leaves. Reach plays the trick block's animations instead.
+		if ( Rules.AnimatedTricks ) AnimatedTrickControl();
+		else if ( Rules.IsHalo3 )
 		{
 			trickTicks = Math.Min( trickTicks + 1, 254 );
 			StartTrick( throttle );
@@ -99,6 +100,16 @@ public sealed partial class HavokVehicleSimulation
 
 	void FighterPhysics( IVehiclePhysicsWorld world, Vector3 throttle )
 	{
+		// Reach skips the fighter's whole update while a trick animation plays.
+		if ( Rules.AnimatedTricks )
+		{
+			if ( AnimatedTrickPlaying )
+			{
+				AnimatedTrickPhysics();
+				return;
+			}
+			EndAnimatedTrick();
+		}
 		var p = Definition.Fighter;
 		var mass = Definition.Mass;
 		var running = TrickRunning( out var progress );
