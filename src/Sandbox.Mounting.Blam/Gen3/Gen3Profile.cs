@@ -189,7 +189,7 @@ sealed record Gen3Profile
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
 		Terminals = true,
-		// Every part has a Reach reader. Objects read through ReachTagLayouts; vehicles by VehicleReader.Reach.cs (the Falcon's rewritten vtol has no motor yet).
+		// Every part has a Reach reader, including ReachTagLayouts, vehicles, Falcon VTOL, planes and space fighters.
 		Pending = Gen3Parts.None,
 	};
 }

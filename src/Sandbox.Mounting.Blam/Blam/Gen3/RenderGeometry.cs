@@ -191,6 +191,8 @@ public sealed class RenderGeometry
 	// Whether a render model's (mode) geometry resource is live, without reading the geometry.
 	public static bool IsRenderModelLive( TagEntry mode )
 	{
+		if ( mode is null || mode.Address == 0 )
+			return false;
 		var o = mode.Cache.Game.Offsets.RenderGeometry;
 		return mode.Cache.Resources.Get( mode.Data.U32( o.RenderModelOffset + o.ResourceHandle ) ) is not null;
 	}

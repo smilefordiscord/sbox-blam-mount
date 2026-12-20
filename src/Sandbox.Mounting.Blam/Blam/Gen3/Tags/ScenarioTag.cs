@@ -359,6 +359,8 @@ public sealed class ScenarioTag
 	// The scenario's maximum sink depth (world units) for a soft-surface sink class (soft surfaces: one element of six floats), or 0 without one.
 	public static float SoftSurfaceMaximumSink( CacheFile cache, int sinkClass )
 	{
+		if ( cache is null || (uint)sinkClass >= 6 )
+			return 0f;
 		var block = cache.Scenario?.Data.Block( cache.Game.Offsets.Scenario.SoftSurfaces, 0x18 );
 		return block is { Count: > 0 } ? Math.Max( 0f, block[0].F32( sinkClass * 4 ) ) : 0f;
 	}

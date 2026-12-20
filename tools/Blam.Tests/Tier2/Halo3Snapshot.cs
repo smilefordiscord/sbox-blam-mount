@@ -62,7 +62,9 @@ public sealed class Halo3Snapshot : IGameSnapshot
 		return ([], ogg[28 + 7 + 4]);
 	}
 
-	public IReadOnlyList<string> MapPaths => System.IO.Directory.EnumerateFiles( _maps, "*.map" ).Order( StringComparer.OrdinalIgnoreCase ).ToList();
+	public IReadOnlyList<string> MapPaths => System.IO.Directory.EnumerateFiles( _maps, "*.map" )
+		.Where( p => !Path.GetFileName( p ).StartsWith( "forge_halo - ", StringComparison.OrdinalIgnoreCase ) )
+		.Order( StringComparer.OrdinalIgnoreCase ).ToList();
 
 	public MapSnapshot Take( string mapPath )
 	{
