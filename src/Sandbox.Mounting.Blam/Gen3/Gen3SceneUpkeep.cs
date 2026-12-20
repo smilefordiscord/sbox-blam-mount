@@ -43,6 +43,8 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	int _reachCloudIndex = -1;
 	bool _reachCloudDecodeSrgb;
 	System.Numerics.Vector3 _reachCloudSun;
+	// Reach's shared puddle noise boundary texture (rasterizer\rain\rain_noise_boundary) for wetness ripples.
+	Texture _reachWetNoise;
 	Gen3Distortion _distortion;
 	Gen3PatchyFog _patchyFog;
 	WaterVolumes _water;
@@ -142,7 +144,11 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		_weather?.Delete();
 		_shadowCasters.Clear( Scene );
 		if ( Scene.IsValid() )
+		{
 			Scene.RenderAttributes.Set( "Halo3ReachCloudTexture", -1f );
+			Scene.RenderAttributes.Set( "Halo3ReachWetness", Vector4.Zero );
+			Scene.RenderAttributes.Set( "Halo3ReachWetNoise", -1f );
+		}
 	}
 
 	// Every renderer that casts into the sun's shadow map (the level's are off), the nearest first.
@@ -212,7 +218,10 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_reachFogs = reach ? AtmosphereFogTag.Palette( cache ) : null;
 			_reachPatchy = reach ? AtmosphereFogTag.PatchyPalette( cache ) : null;
 			if ( reach )
+			{
 				LoadReachClouds( cache );
+				_reachWetNoise = Table( cache, "rasterizer\\rain\\rain_noise_boundary" );
+			}
 			var measure = cache.Game.Offsets.CameraFx;
 			_postFx.MeasureRule = new Vector2( float.IsFinite( measure.MeasureClamp ) ? measure.MeasureClamp : 1e9f, measure.MeasureStops );
 			Gen3ScreenEffects.Register( Scene, _screenEffects );
@@ -350,6 +359,15 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		catch ( Exception e )
 		{
 			Mount?.Logger.Warning( $"Couldn't update the {_cache.Game.Title} weather: {e.Message}" );
+		}
+
+		// Reach surface wetness and puddle noise boundary map for halo3_shader.
+		if ( _cache.Game.Look == Gen3Look.Reach )
+		{
+			_reachWetNoise?.MarkUsed( 65535 );
+			var wet = _weather.ReachWetness;
+			Scene.RenderAttributes.Set( "Halo3ReachWetness", new Vector4( wet, _weather.ReachRippleStrength, 1f / Halo3Mount.WorldScale, wet > 0.001f ? 1f : 0f ) );
+			Scene.RenderAttributes.Set( "Halo3ReachWetNoise", _reachWetNoise is not null ? (float)_reachWetNoise.Index : -1f );
 		}
 
 		if ( camera is not null )

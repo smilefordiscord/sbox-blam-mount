@@ -309,7 +309,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	internal static bool UsesDynamicCubemap( TagEntry shader ) => shader is not null && shader.Class != DecoratorSetClass && UsesDynamicCubemap( ShaderTag.Get( shader ) );
 
 	static bool UsesDynamicCubemap( ShaderTag tag ) => (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic"
-		|| (tag?.Tag.Cache.Game.Look == Gen3Look.Reach && tag.Option( "reflection" ) == "dynamic");
+		|| (tag?.Tag.Cache.Game.Look == Gen3Look.Reach && (tag.Option( "reflection" ) == "dynamic" || tag.Option( "wetness" ) is "ripples" or "flood"));
 
 	// The baked cube map a dynamic environment_mapping surface reflects, in the EnvMap slot as the per_pixel option's cube: MCC reads it as rgb * a * 256 at a level set by the roughness.
 	void SetDynamicCubemap( Material material, Gen3Cubemap cubemap )
@@ -406,7 +406,10 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		material.SetParam( "g_flEnvMode", (float)Gen3MaterialModes.EnvMode( Option( "environment_mapping" ) ) );
 		material.SetParam( "g_flSelfIllumMode", (float)Gen3MaterialModes.SelfIllumMode( Option( "self_illumination" ) ) );
 		SetSelfIllumWaves( material, tag );
-		material.SetParam( "g_flParallaxMode", Option( "parallax" ) is null or "off" ? 0f : 1f );
+		material.SetParam( "g_flParallaxMode", (float)Gen3MaterialModes.ParallaxMode( Option( "parallax" ) ) );
+		material.SetParam( "g_flDecalInteriorMode", (float)Gen3MaterialModes.DecalInteriorMode( Option( "interier" ) ) );
+		if ( tag.Tag.Cache.Game.Look == Gen3Look.Reach )
+			material.SetParam( "g_flWetnessMode", (float)Gen3MaterialModes.WetnessMode( tag.Kind, Option( "wetness" ) ) );
 		material.SetParam( "g_flOverlayMode", (float)Gen3MaterialModes.OverlayMode( Option( "overlay" ) ) );
 		material.SetParam( "g_flEdgeFade", Option( "edge_fade" ) is "simple" ? 1f : 0f );
 		if ( tag.Bool( "use_material_texture" ) == true )
@@ -537,6 +540,26 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 			if ( tag.Real( "self_illum_color_m_1" ) is { } c )
 				material.SetParam( "g_vSelfIllumColor", new Vector3( c.X, c.Y, c.Z ) );
 			material.SetParam( "g_flSelfIllumIntensity", tag.Scalar( "self_illum_intensity_m_1", 1 ) );
+		}
+		if ( tag.Tag.Cache.Game.Look == Gen3Look.Reach )
+		{
+			var wetMode = Gen3MaterialModes.WetnessMode( tag.Kind, tag.Option( "wetness" ) );
+			material.SetParam( "g_flWetnessMode", (float)wetMode );
+			if ( wetMode > 0 )
+			{
+				material.SetParam( "g_flWetDimCoeff", tag.Scalar( "wet_material_dim_coefficient", 1 ) );
+				var dimTint = tag.Vector( "wet_material_dim_tint", new System.Numerics.Vector4( 0.847f, 0.847f, 0.922f, 1 ) );
+				material.SetParam( "g_vWetDimTint", new Vector3( dimTint.X, dimTint.Y, dimTint.Z ) );
+				if ( wetMode == 2 )
+				{
+					material.SetParam( "g_flWetSheenContrib", tag.Scalar( "wet_sheen_reflection_contribution", 0 ) );
+					var sheenTint = tag.Vector( "wet_sheen_reflection_tint", System.Numerics.Vector4.One );
+					material.SetParam( "g_vWetSheenTint", new Vector3( sheenTint.X, sheenTint.Y, sheenTint.Z ) );
+					material.SetParam( "g_flWetSheenThickness", tag.Scalar( "wet_sheen_thickness", 0 ) );
+					material.SetParam( "g_flWetSpecMaskTweak", tag.Scalar( "specular_mask_tweak_weight", 0 ) );
+					material.SetParam( "g_flWetSurfaceTilt", tag.Scalar( "surface_tilt_tweak_weight", 0 ) );
+				}
+			}
 		}
 		return material;
 	}
@@ -762,6 +785,8 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		"opacity_texture" => "OpacityTexture",
 		"warp_map" => "WarpMap",
 		"material_map" => "MaterialMap",
+		"interier" => "InteriorMap",
+		"wall_map" => "WallMap",
 		_ => null,
 	};
 
@@ -865,6 +890,22 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		("fur_fix", "g_flFurFix", 1),
 		("warp_amount_x", "g_flWarpAmountX", 1),
 		("warp_amount_y", "g_flWarpAmountY", 1),
+		("wet_material_dim_coefficient", "g_flWetDimCoeff", 1),
+		("wet_material_dim_tint", "g_vWetDimTint", 3),
+		("wet_sheen_reflection_contribution", "g_flWetSheenContrib", 1),
+		("wet_sheen_reflection_tint", "g_vWetSheenTint", 3),
+		("wet_sheen_thickness", "g_flWetSheenThickness", 1),
+		("specular_mask_tweak_weight", "g_flWetSpecMaskTweak", 1),
+		("surface_tilt_tweak_weight", "g_flWetSurfaceTilt", 1),
+		("sphere_radius", "g_flSphereRadius", 1),
+		("sphere_height", "g_flSphereHeight", 1),
+		("mask_threshold", "g_flInteriorMaskThreshold", 1),
+		("thin_shell_height", "g_flThinShellHeight", 1),
+		("hole_radius", "g_flInteriorExtent", 1),
+		("box_size", "g_flInteriorExtent", 1),
+		("fog_factor", "g_flInteriorFogFactor", 1),
+		("fog_top_color", "g_vInteriorFogTop", 3),
+		("fog_bottom_color", "g_vInteriorFogBottom", 3),
 	];
 
 	static void SetReal( Material material, string parameter, int components, System.Numerics.Vector4 v )
