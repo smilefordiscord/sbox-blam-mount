@@ -466,14 +466,20 @@ static class BinaryRead
 	}
 }
 
-// A scenario trigger volume: oriented box from Position along Forward, Left (= Up x Forward) and Up by Extents (world units).
+// A scenario trigger volume: oriented box from Position along Forward, Left (= Up x Forward) and Up by Extents (world units), or a Reach Sector polygon volume.
 // Size and FromBytes are Halo 3's element (0x44); Read takes the game's layout.
 public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, int NodeIndex, string NodeName, Vector3 Forward, Vector3 Up, Vector3 Position, Vector3 Extents )
 {
 	public const int Size = 0x44;
 
+	public SectorVolume Sector { get; init; }
+	public bool IsSector => Sector is not null;
+
 	public bool Contains( Vector3 point )
 	{
+		if ( Sector is not null )
+			return Sector.Contains( point );
+
 		var forward = Forward.LengthSquared() > 1e-6f ? Vector3.Normalize( Forward ) : Vector3.UnitX;
 		var up = Up.LengthSquared() > 1e-6f ? Vector3.Normalize( Up ) : Vector3.UnitZ;
 		var left = Vector3.Cross( up, forward );
@@ -496,8 +502,16 @@ public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, in
 		var at = scenarioTag.Cache.Game.Offsets.Scenario;
 		var box = at.TriggerVolumeBox;
 		return scenarioTag.Data.Block( at.TriggerVolumes, at.TriggerVolumeSize )
-			.Select( e => new ScenarioTriggerVolume( e.StringId( 0x0 ) ?? "", e.I16( 0x4 ), e.I16( 0x6 ), e.StringId( 0x8 ) ?? "",
-				e.Vec3( box ), e.Vec3( box + 0xC ), e.Vec3( box + 0x18 ), e.Vec3( box + 0x24 ) ) )
+			.Select( e =>
+			{
+				var name = e.StringId( 0x0 ) ?? "";
+				var sector = at.TriggerVolumeHasType && e.U16( 0xC ) == 1 ? SectorVolume.Read( e, name, at.TriggerVolumePrismSize ) : null;
+				return new ScenarioTriggerVolume( name, e.I16( 0x4 ), e.I16( 0x6 ), e.StringId( 0x8 ) ?? "",
+					e.Vec3( box ), e.Vec3( box + 0xC ), e.Vec3( box + 0x18 ), e.Vec3( box + 0x24 ) )
+				{
+					Sector = sector,
+				};
+			} )
 			.ToList();
 	}
 
@@ -510,7 +524,7 @@ public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, in
 	}
 }
 
-// A scenario cutscene flag (0x1C each): name, world position, yaw and pitch in radians.
+// A scenario cutscene flag (0x1C in Halo 3/ODST, 0x20 in Reach): name, world position, yaw and pitch in radians.
 public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float Yaw, float Pitch )
 {
 	public const int Size = 0x1C;
@@ -539,8 +553,9 @@ public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float 
 	{
 		if ( scenarioTag is null || scenarioTag.Data.IsNull )
 			return Array.Empty<ScenarioCutsceneFlag>();
-		return scenarioTag.Data.Block( scenarioTag.Cache.Game.Offsets.Scenario.CutsceneFlags, Size )
-			.Select( e => new ScenarioCutsceneFlag( e.StringId( 0x0 ) ?? "", e.Vec3( 0x4 ), e.F32( 0x10 ), e.F32( 0x14 ) ) )
+		var at = scenarioTag.Cache.Game.Offsets.Scenario;
+		return scenarioTag.Data.Block( at.CutsceneFlags, at.CutsceneFlagSize )
+			.Select( e => new ScenarioCutsceneFlag( e.StringId( at.CutsceneFlagName ) ?? "", e.Vec3( at.CutsceneFlagPosition ), e.F32( at.CutsceneFlagYaw ), e.F32( at.CutsceneFlagPitch ) ) )
 			.ToList();
 	}
 

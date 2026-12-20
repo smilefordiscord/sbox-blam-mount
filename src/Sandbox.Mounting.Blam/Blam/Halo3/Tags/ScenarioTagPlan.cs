@@ -52,6 +52,7 @@ public sealed class ScenarioPlan
 		Sky = SkyFor( scenario, shownBsps );
 		_shownSky = Sky is null ? -1 : IndexOf( scenario.Skies, Sky );
 		var skyObjects = scenario.Skies.Select( s => s.Object ).Where( o => o is not null ).ToHashSet();
+		var at = scenario.Tag.Cache.Game.Offsets.Scenario;
 		var objects = new List<PlannedObject>();
 		var spawns = new List<PlannedSpawn>();
 		foreach ( var placement in scenario.Placements )
@@ -71,6 +72,10 @@ public sealed class ScenarioPlan
 				continue;
 			}
 
+			// Reach placements hidden unless Megalo requires them (Invasion gates, CTF stands, KOTH hills, etc.) are skipped in Sandbox scenes.
+			if ( placement.Multiplayer is { } placementMp && placementMp.HideUnlessMegaloRequired() )
+				continue;
+
 			// Goals of particular game types (hills, flags, territories...) only appear in those games, and a scene has none.
 			var marker = role is { EditorOnly: true } || role is { GameEngines: not GameEngines.None };
 			objects.Add( new PlannedObject( placement, objectTag, Model( objectTag.Model ), role, marker ) );
@@ -82,7 +87,7 @@ public sealed class ScenarioPlan
 		{
 			foreach ( var start in scenario.PlayerStartingLocations )
 			{
-				if ( start.Bsp < 0 || start.Bsp >= 16 || (shownBsps >> start.Bsp & 1) != 0 )
+				if ( at.PlayerStartingLocationIsInsertionPoint || start.Bsp < 0 || start.Bsp >= 16 || (shownBsps >> start.Bsp & 1) != 0 )
 					spawns.Add( new PlannedSpawn( start.Position, start.Facing, null, null, true ) );
 			}
 		}
