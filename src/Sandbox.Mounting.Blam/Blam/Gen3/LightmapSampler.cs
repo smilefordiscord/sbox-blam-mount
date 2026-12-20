@@ -907,6 +907,63 @@ public sealed class LightmapSampler
 		return atlas;
 	}
 
+	// log2 of the geometric mean luminance of a Reach map's lightmap irradiance (averaged over the six axis normals, as Halo 3's DC term averages over all of them), one texel per 4x4 block on a sparse grid, unused atlas space left out; null without readable lightmaps.
+	public static float? MeanLog2VmfIrradiance( CacheFile cache )
+	{
+		if ( cache?.Scenario is null )
+			return null;
+		ReadOnlySpan<Vector3> normals = [ Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ ];
+		var scene = new VmfScene( cache );
+		Span<Vector3> c = stackalloc Vector3[6];
+		double sum = 0;
+		long count = 0;
+		foreach ( var reference in new ScenarioStructureBsps( cache ).SceneBsps )
+		{
+			if ( reference.Lightmap is null )
+				continue;
+			VmfAtlas atlas;
+			try
+			{
+				atlas = ReadVmfAtlas( new LightmapBspSh( reference.Lightmap ) );
+			}
+			catch ( Exception )
+			{
+				continue;
+			}
+			if ( atlas is null )
+				continue;
+			var sky = scene.BspSky( reference.Index );
+			var sunDirection = Sun( sky );
+			var sunIntensity = Intensity( sky );
+			var blocksX = atlas.Width / 4;
+			var blocksY = atlas.Height / 4;
+			var step = Math.Max( 1, Math.Min( blocksX, blocksY ) / 64 );
+			for ( var by = 0; by < blocksY; by += step )
+			{
+				for ( var bx = 0; bx < blocksX; bx += step )
+				{
+					var uv = new Vector2( (bx * 4 + 0.5f) / atlas.Width, (by * 4 + 0.5f) / atlas.Height );
+					if ( DecodeVmf( atlas, uv ) is not { } texel )
+						continue;
+					c[0] = texel.Direction;
+					c[1] = texel.Lobe;
+					c[2] = texel.Ambient;
+					c[3] = new Vector3( texel.Visibility, texel.Bandwidth, 0 );
+					var irradiance = Vector3.Zero;
+					foreach ( var n in normals )
+						irradiance += ReachVmf.IrradianceToward( c, sunDirection, sunIntensity, n );
+					var luminance = Vector3.Dot( irradiance / normals.Length, new Vector3( 0.212656f, 0.715158f, 0.072186f ) );
+					// The atlas's unused space holds a constant light of 2^-13 or less.
+					if ( luminance < 1 / 4096f )
+						continue;
+					sum += Math.Log2( luminance );
+					count++;
+				}
+			}
+		}
+		return count == 0 ? null : (float)(sum / count);
+	}
+
 	// Reach's lightmap: the 2D BC5 direction map (in IntensityArray's place) and the 3-slice BC3 intensity array (in LightprobeArray's), level 0, and the compress constant; null when either is missing or another format.
 	static VmfAtlas ReadVmfAtlas( LightmapBspSh sh )
 	{

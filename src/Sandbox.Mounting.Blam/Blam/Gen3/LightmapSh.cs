@@ -120,7 +120,7 @@ public static class LightmapBrightness
 	public const float DefaultExposureStops = 1;
 
 	// A fixed exposure for a map: where its camera fx's auto exposure (the scenario's cfxs: target +0x18 and range +0x10, in stops) would settle for a frame of typical surfaces under its average lightmap light.
-	// MCC's settles where target = measured log2 luminance of the exposed frame, whose exposure is 2^stops / 1.4938 (the tone curve's white point).
+	// MCC's settles where target = measured log2 luminance of the exposed frame, whose exposure is 2^stops / 1.4938 (the tone curve's white point); Reach's measure reads CameraFxOffsets.MeasureStops more.
 	public static (float Stops, float Target, float Min, float Max, float? Log2Irradiance) Exposure( CacheFile cache )
 	{
 		var cfxs = cache?.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.CameraFx );
@@ -131,7 +131,7 @@ public static class LightmapBrightness
 		var data = cfxs.Data;
 		float target = data.F32( 0x18 ), min = data.F32( 0x10 ), max = data.F32( 0x14 );
 		var frame = (log2 ?? -2.8f) + MathF.Log2( TypicalAlbedo );
-		var stops = float.IsFinite( target ) ? target - frame + MathF.Log2( 1.4938016f ) : DefaultExposureStops;
+		var stops = float.IsFinite( target ) ? target - frame + MathF.Log2( 1.4938016f ) - cache.Game.Offsets.CameraFx.MeasureStops : DefaultExposureStops;
 		if ( float.IsFinite( min ) && float.IsFinite( max ) && min <= max )
 			stops = Math.Clamp( stops, min, max );
 		return (stops, target, min, max, log2);
@@ -139,6 +139,8 @@ public static class LightmapBrightness
 
 	static float? Measure( CacheFile cache )
 	{
+		if ( cache.Game.StaticLighting == Gen3StaticLighting.DualVmf )
+			return LightmapSampler.MeanLog2VmfIrradiance( cache );
 		var sldt = cache.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.Lightmap );
 		if ( sldt is null || sldt.Data.IsNull )
 			return null;
