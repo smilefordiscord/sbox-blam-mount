@@ -85,6 +85,8 @@ float3 g_vBloomThreshold < Attribute( "Halo3BloomThreshold" ); Default3( 1.2, 0.
 float g_flHdrRange < Attribute( "Halo3HdrRange" ); Default( 128.0 ); >;
 // Exposure measure: the share of log2( mean luminance ) (cfxs +0x24); 1 when Halo3PostWeights holds the weight bitmap.
 float g_flMeasureMix < Attribute( "Halo3ExposureMeasureMix" ); Default( 0.0 ); >;
+// The game's measure rule: x the frame value each tap stops at, y the stops the measure reads more (Halo 3: none; Reach: CameraFxOffsets).
+float2 g_vMeasureRule < Attribute( "Halo3ExposureMeasureRule" ); Default2( 1000000000.0, 0.0 ); >;
 float g_flHasWeights < Attribute( "Halo3HasExposureWeights" ); Default( 0.0 ); >;
 // Exposure: x = the stops to start from (and the fixed exposure), y = 1 for auto exposure, z = targets that must agree (1-60), w = rate per frame; range min, max, auto exposure target brightness.
 float4 g_vExposure < Attribute( "Halo3ExposureControl" ); Default4( 0.0, 1.0, 1.0, 0.01 ); >;
@@ -164,12 +166,12 @@ float4 MeasureExposure( float2 uv, float2 texel )
 		{
 			float2 at = uv + float2( x, y ) * texel;
 			float w = g_flHasWeights > 0.5 ? g_tWeights.SampleLevel( g_sLinear, at, 0 ).g : 1.0;
-			float l = g_tSource.SampleLevel( g_sLinear, at, 0 ).a;
+			float l = min( g_tSource.SampleLevel( g_sLinear, at, 0 ).a, g_vMeasureRule.x );
 			sum += w * float3( log2( l + 1e-5 ), l, 1 );
 		}
 	}
 	float2 mean = sum.xy / max( sum.z, 1e-6 );
-	return float4( g_flMeasureMix * log2( mean.y + 1e-5 ) + ( 1 - g_flMeasureMix ) * mean.x, mean.y, 0, 1 );
+	return float4( g_flMeasureMix * log2( mean.y + 1e-5 ) + ( 1 - g_flMeasureMix ) * mean.x + g_vMeasureRule.y, mean.y, 0, 1 );
 }
 
 // Exposure update: target = clamp( auto ? brightness + E_before - measure : fixed, min, max ); E moves by min( 0.05 |E - target|, rate ) of the way, only when the last n targets are all on the same side of it.

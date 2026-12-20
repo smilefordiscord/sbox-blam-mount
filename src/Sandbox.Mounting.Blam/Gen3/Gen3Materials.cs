@@ -974,7 +974,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	// The map's fixed exposure in stops (LightmapBrightness.Exposure: its camera fx's auto exposure target for its average lightmap light).
 	public float CameraExposure( CacheFile cache )
 	{
-		if ( cache is null || cache.Game.StaticLighting != Gen3StaticLighting.SphericalHarmonics )
+		if ( cache is null )
 			return LightmapBrightness.DefaultExposureStops;
 		lock ( Exposures )
 		{

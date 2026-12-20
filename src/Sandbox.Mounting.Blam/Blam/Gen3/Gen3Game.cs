@@ -658,6 +658,9 @@ public sealed record Gen3Game
 				HasAntiBloom = false,
 				Shifts = [(0x30, -0x8)],
 				DefaultPath = @"globals\defaults\default",
+				// Reach measures log2( 2 x exposed radiance ) with each block at most exposed luminance 1, where Halo 3 measures log2( exposed radiance / 1.4938 ) (docs/reach/exposure-patchy-fog.md).
+				MeasureStops = 1 + System.MathF.Log2( 1.4938016f ),
+				MeasureClamp = 1 / 1.4938016f,
 			},
 			// phmo: mass scale at +0x04 shifts every block +0x04, rigid bodies/shapes/phantoms widen, motion type and shape material shrink to 1 byte, and rigid constraint flag moves to bit 1 (docs/reach/physics-models.md).
 			PhysicsModel = Halo3.Offsets.PhysicsModel with

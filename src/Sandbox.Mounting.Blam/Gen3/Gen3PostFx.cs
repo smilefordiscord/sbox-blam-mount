@@ -31,6 +31,9 @@ sealed class Gen3PostFx
 
 	const int StateWidth = 64;
 
+	// The game's exposure measure rule for halo3_postfx: the frame value each tap stops at and the stops it reads more (CameraFxOffsets.MeasureClamp, MeasureStops).
+	public Vector2 MeasureRule { get; set; } = new( 1e9f, 0 );
+
 	// The command list for a camera, to run at Stage.BeforePostProcess; null if the shader can't be loaded. startStops: where auto exposure starts from when the state is new.
 	public CommandList Build( BloomSettings bloom, float startStops, Texture exposureWeights, Gen3Distortion distortion = null )
 	{
@@ -65,6 +68,7 @@ sealed class Gen3PostFx
 		commands.Attributes.Set( "Halo3ExposureControl", new Vector4( exposure.Auto ? Math.Clamp( startStops, exposure.Min, exposure.Max ) : exposure.Fixed, exposure.Auto ? 1 : 0, exposure.AgreeFrames, exposure.Rate ) );
 		commands.Attributes.Set( "Halo3ExposureRange", new Vector3( exposure.Min, exposure.Max, exposure.TargetBrightness ) );
 		commands.Attributes.Set( "Halo3ExposureMeasureMix", exposure.MeasureMix );
+		commands.Attributes.Set( "Halo3ExposureMeasureRule", MeasureRule );
 		commands.Attributes.Set( "Halo3HasExposureWeights", exposureWeights is not null ? 1f : 0f );
 		if ( exposureWeights is not null )
 			commands.Attributes.Set( "Halo3PostWeights", exposureWeights );

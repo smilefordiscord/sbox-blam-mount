@@ -13,6 +13,9 @@ public sealed record CameraFxOffsets
 	public bool HasAntiBloom { get; init; } = true;
 	public IReadOnlyList<(int From, int Shift)> Shifts { get; init; } = [];
 	public string DefaultPath { get; init; } = CameraFxTag.DefaultPath;
+	// How the exposure measure reads the frame value x (colour * 2^E / 1.4938): the stops it adds to Halo 3's log2 of x, and the x each measured block stops at.
+	public float MeasureStops { get; init; }
+	public float MeasureClamp { get; init; } = float.PositiveInfinity;
 
 	public int Move( int offset ) => Gen3Offsets.Shift( Shifts, offset );
 }

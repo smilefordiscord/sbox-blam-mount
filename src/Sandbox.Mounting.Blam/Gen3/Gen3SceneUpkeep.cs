@@ -36,6 +36,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg palette, one entry of which the camera's cluster picks.
 	ReachGrading? _reachGrading;
 	AtmosphereFogTag[] _reachFogs;
+	ReachPatchyFog[] _reachPatchy;
 	Gen3Distortion _distortion;
 	Gen3PatchyFog _patchyFog;
 	WaterVolumes _water;
@@ -195,6 +196,9 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_screenEffects = new Gen3ScreenEffects( reach ? null : ScreenEffectTag.ForScenario( cache ) );
 			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
 			_reachFogs = reach ? AtmosphereFogTag.Palette( cache ) : null;
+			_reachPatchy = reach ? AtmosphereFogTag.PatchyPalette( cache ) : null;
+			var measure = cache.Game.Offsets.CameraFx;
+			_postFx.MeasureRule = new Vector2( float.IsFinite( measure.MeasureClamp ) ? measure.MeasureClamp : 1e9f, measure.MeasureStops );
 			Gen3ScreenEffects.Register( Scene, _screenEffects );
 			_visr = Gen3Visr.For( cache, Scene, marker );
 			_distortion = new Gen3Distortion();
@@ -348,7 +352,10 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_postFx.Update( frame );
 			_visr?.KeepPass( Scene, camera, _postFx, _bloomSettings );
 			KeepUnderwater( camera, frame );
-			_patchyFog?.Update( camera, SettingOf( _cluster ), dt );
+			if ( _reachPatchy is not null )
+				_patchyFog?.Update( camera, AtmosphereFogTag.PatchyForCluster( _reachPatchy, _atmospherics.FogOf( _cluster ) ), dt );
+			else
+				_patchyFog?.Update( camera, SettingOf( _cluster ), dt );
 		}
 		ShareHdrWithSky();
 		// The map's fixed exposure for what draws without the post-processing (halo3_weather's fallback; halo3_shader takes it per renderer).
