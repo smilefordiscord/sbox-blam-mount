@@ -111,11 +111,11 @@ public static class LightmapBrightness
 	// Exposure in stops when nothing better is known.
 	public const float DefaultExposureStops = 1;
 
-	// A fixed exposure for a map: where its camera fx's auto exposure (scnr +0x660 cfxs: target +0x18 and range +0x10, in stops) would settle for a frame of typical surfaces under its average lightmap light.
+	// A fixed exposure for a map: where its camera fx's auto exposure (the scenario's cfxs: target +0x18 and range +0x10, in stops) would settle for a frame of typical surfaces under its average lightmap light.
 	// MCC's settles where target = measured log2 luminance of the exposed frame, whose exposure is 2^stops / 1.4938 (the tone curve's white point).
 	public static (float Stops, float Target, float Min, float Max, float? Log2Irradiance) Exposure( CacheFile cache )
 	{
-		var cfxs = cache?.Scenario?.Data.Reference( 0x660 );
+		var cfxs = cache?.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.CameraFx );
 		var log2 = MeanLog2Irradiance( cache );
 		if ( cfxs is null || cfxs.Data.IsNull )
 			return (DefaultExposureStops, float.NaN, float.NaN, float.NaN, log2);
@@ -131,7 +131,7 @@ public static class LightmapBrightness
 
 	static float? Measure( CacheFile cache )
 	{
-		var sldt = cache.Scenario?.Data.Reference( 0x6AC );
+		var sldt = cache.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.Lightmap );
 		if ( sldt is null || sldt.Data.IsNull )
 			return null;
 

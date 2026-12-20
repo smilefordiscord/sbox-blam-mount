@@ -15,7 +15,7 @@ public static class Mcc
 	// The MCC folder, or null when it isn't installed.
 	public static string Directory => Found.Value;
 
-	// A game's folder (halo1, halo2, halo3) when that game is installed, otherwise null.
+	// A game's folder (halo1, halo2, halo3, halo3odst) when that game is installed, otherwise null.
 	public static string Game( string game )
 	{
 		if ( Directory is null )
@@ -29,6 +29,7 @@ public static class Mcc
 		"halo1" => Path.Combine( Directory, "halo1", "maps" ),
 		"halo2" => Path.Combine( Directory, "halo2", "h2_maps_win64_dx11" ),
 		"halo3" => Path.Combine( Directory, "halo3", "maps" ),
+		"halo3odst" => Path.Combine( Directory, "halo3odst", "maps" ),
 		_ => throw new ArgumentException( game ),
 	};
 

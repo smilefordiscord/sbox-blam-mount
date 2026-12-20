@@ -35,20 +35,21 @@ public sealed record MachineTag(
 			return null;
 
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.Object;
 		return new MachineTag(
-			Type: (MachineType)d.I16( 0x190 ),
-			DeviceFlags: d.U32( 0xF8 ),
-			PositionRate: d.F32( 0x104 ),
-			Flags: d.U16( 0x192 ),
-			PowerRate: d.F32( 0xFC ),
-			DepoweredPositionRate: d.F32( 0x10C ),
-			DoorOpenTime: d.F32( 0x194 ),
-			DelayTime: d.F32( 0x178 ),
-			AutomaticActivationRadius: d.F32( 0x18C ),
+			Type: (MachineType)d.I16( at.Object( 0x190 ) ),
+			DeviceFlags: d.U32( at.Object( 0xF8 ) ),
+			PositionRate: d.F32( at.Object( 0x104 ) ),
+			Flags: d.U16( at.Object( 0x192 ) ),
+			PowerRate: d.F32( at.Object( 0xFC ) ),
+			DepoweredPositionRate: d.F32( at.Object( 0x10C ) ),
+			DoorOpenTime: d.F32( at.Object( 0x194 ) ),
+			DelayTime: d.F32( at.Object( 0x178 ) ),
+			AutomaticActivationRadius: d.F32( at.Object( 0x18C ) ),
 			BoundingRadius: d.F32( 0x04 ),
-			OpenEffect: d.Reference( 0x118 ),
-			CloseEffect: d.Reference( 0x128 ),
-			OpenedEffect: d.Reference( 0x138 ),
-			ClosedEffect: d.Reference( 0x148 ) );
+			OpenEffect: d.Reference( at.Object( 0x118 ) ),
+			CloseEffect: d.Reference( at.Object( 0x128 ) ),
+			OpenedEffect: d.Reference( at.Object( 0x138 ) ),
+			ClosedEffect: d.Reference( at.Object( 0x148 ) ) );
 	}
 }

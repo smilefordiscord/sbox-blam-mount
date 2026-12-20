@@ -141,17 +141,17 @@ public sealed record MapVariantPaletteEntry( TagEntry Object, string DisplayName
 // Rotation is a unit quaternion (x, y, z, w); dead entries (zero quaternion, scale 0) are left out.
 public sealed record ScenarioDecal( TagEntry Decal, int Bsp, Quaternion Rotation, Vector3 Position, float Scale );
 
-// The parts of a Halo 3 scenario (scnr) that place things: placements and their palettes, skies, zone sets, player starts, multiplayer palettes.
-public sealed class ScenarioTag
+// Where a game keeps the scenario (scnr) blocks the readers use; Halo 3's by default.
+public sealed record ScenarioOffsets
 {
-	// The scenario's maximum sink depth (world units) for a soft-surface sink class (soft surfaces +0x738: one element of six floats), or 0 without one.
-	public static float SoftSurfaceMaximumSink( CacheFile cache, int sinkClass )
-	{
-		var block = cache.Scenario?.Data.Block( 0x738, 0x18 );
-		return block is { Count: > 0 } ? Math.Max( 0f, block[0].F32( sinkClass * 4 ) ) : 0f;
-	}
+	public int Skies { get; init; } = 0x34;
+	public int PotentiallyVisibleSets { get; init; } = 0x40;
+	public int ZoneSets { get; init; } = 0x58;
+	public int ObjectNames { get; init; } = 0xA8;
+	public int DeviceGroups { get; init; } = 0x12C;
+	public int DeviceGroupSize { get; init; } = 0x28;
 
-	public static readonly IReadOnlyList<PlacementBlock> Blocks =
+	public IReadOnlyList<PlacementBlock> Placements { get; init; } =
 	[
 		new( PlacementKind.Scenery, "scenery", 0x0B4, 0xB4, 0x0C0, true, 0x80, ObjectType.Scenery, "scen" ),
 		new( PlacementKind.Biped, "biped", 0x0CC, 0x74, 0x0D8, true, -1, ObjectType.Biped, "bipd" ),
@@ -168,8 +168,53 @@ public sealed class ScenarioTag
 		new( PlacementKind.Crate, "crate", 0x5BC, 0xB0, 0x5C8, true, 0x7C, ObjectType.Crate, "bloc" ),
 	];
 
-	public static readonly IReadOnlyList<(string Name, int Block)> MapVariantPaletteBlocks =
+	public IReadOnlyList<(string Name, int Block)> MapVariantPalettes { get; init; } =
 		[("vehicle", 0x1E0), ("weapon", 0x1EC), ("equipment", 0x1F8), ("scenery", 0x204), ("teleporter", 0x210), ("goal", 0x21C), ("spawner", 0x228)];
+
+	public int PlayerStartingLocations { get; init; } = 0x24C;
+	public int PlayerStartingLocationSize { get; init; } = 0x18;
+
+	// Trigger volumes: the element, where its forward, up, position and extents start, and its kill trigger index.
+	public int TriggerVolumes { get; init; } = 0x258;
+	public int TriggerVolumeSize { get; init; } = 0x44;
+	public int TriggerVolumeBox { get; init; } = 0xC;
+	public int TriggerVolumeKillIndex { get; init; } = 0x40;
+
+	public int ZoneSetSwitchVolumes { get; init; } = 0x270;
+	public int ZoneSetSwitchVolumeSize { get; init; } = 0x8;
+	public int Decals { get; init; } = 0x348;
+	public int DecalPalette { get; init; } = 0x354;
+	public int ScriptStrings { get; init; } = 0x3D8;
+	public int Scripts { get; init; } = 0x3EC;
+	public int ScriptGlobals { get; init; } = 0x3F8;
+	public int CutsceneFlags { get; init; } = 0x428;
+	public int KillTriggers { get; init; } = 0x484;
+	public int SafeZoneTriggers { get; init; } = 0x490;
+	public int ScriptExpressions { get; init; } = 0x49C;
+	public int AtmospherePalette
+ { get; init; } = 0x4F0;
+	public int CameraFxPalette { get; init; } = 0x4FC;
+	public int ClusterData { get; init; } = 0x508;
+	public int CameraFx { get; init; } = 0x660;
+	public int ScreenEffect { get; init; } = 0x670;
+	public int SkyParameters { get; init; } = 0x680;
+	public int GlobalLighting { get; init; } = 0x690;
+	public int Lightmap { get; init; } = 0x6AC;
+	public int SoftSurfaces { get; init; } = 0x738;
+	public int Cubemaps { get; init; } = 0x744;
+
+	public PlacementBlock Placement( PlacementKind kind ) => Placements.First( b => b.Kind == kind );
+}
+
+// The parts of a Halo 3 scenario (scnr) that place things: placements and their palettes, skies, zone sets, player starts, multiplayer palettes.
+public sealed class ScenarioTag
+{
+	// The scenario's maximum sink depth (world units) for a soft-surface sink class (soft surfaces: one element of six floats), or 0 without one.
+	public static float SoftSurfaceMaximumSink( CacheFile cache, int sinkClass )
+	{
+		var block = cache.Scenario?.Data.Block( cache.Game.Offsets.Scenario.SoftSurfaces, 0x18 );
+		return block is { Count: > 0 } ? Math.Max( 0f, block[0].F32( sinkClass * 4 ) ) : 0f;
+	}
 
 	public TagEntry Tag { get; }
 
@@ -187,7 +232,7 @@ public sealed class ScenarioTag
 	public IReadOnlyList<ZoneSet> ZoneSets { get; }
 	public IReadOnlyList<string> ObjectNames { get; }
 
-	// Device groups' initial values (scnr +0x12C, 0x28: name, f32 initial value +0x20).
+	// Device groups' initial values (name, then the f32 initial value at +0x20).
 	public IReadOnlyList<float> DeviceGroupValues { get; }
 
 	// Per kind, the palette's tags (null for empty entries).
@@ -210,22 +255,25 @@ public sealed class ScenarioTag
 	{
 		Tag = tag;
 		var data = tag.Data;
-		Type = data.I16( 0 );
+		var at = tag.Cache.Game.Offsets.Scenario;
+
+		// ODST keeps a sub type in the second byte.
+		Type = data.U8( 0 );
 		CampaignId = data.I32( 8 );
 		MapId = data.I32( 0xC );
 		SandboxBudget = data.F32( 0x14 );
 
 		StructureBspCount = data.Count( 0x18 );
 		StructureBspDefaultSkies = data.Block( 0x18, 0x6C ).Select( e => (int)e.I16( 0x42 ) ).ToList();
-		Skies = data.Block( 0x34, 0x14 ).Select( e => new ScenarioSky( e.Reference( 0 ), e.I16( 0x10 ), e.U16( 0x12 ) ) ).ToList();
-		ZoneSets = data.Block( 0x58, 0x28 ).Select( e => new ZoneSet( e.StringId( 0 ), e.I32( 4 ), e.U32( 8 ), e.U32( 0xC ), e.U32( 0x10 ), e.U32( 0x14 ), e.U32( 0x18 ) ) ).ToList();
-		ObjectNames = data.Block( 0xA8, 0x24 ).Select( e => CString( e.Bytes( 0, 32 ) ) ).ToList();
+		Skies = data.Block( at.Skies, 0x14 ).Select( e => new ScenarioSky( e.Reference( 0 ), e.I16( 0x10 ), e.U16( 0x12 ) ) ).ToList();
+		ZoneSets = data.Block( at.ZoneSets, 0x28 ).Select( e => new ZoneSet( e.StringId( 0 ), e.I32( 4 ), e.U32( 8 ), e.U32( 0xC ), e.U32( 0x10 ), e.U32( 0x14 ), e.U32( 0x18 ) ) ).ToList();
+		ObjectNames = data.Block( at.ObjectNames, 0x24 ).Select( e => CString( e.Bytes( 0, 32 ) ) ).ToList();
 
-		DeviceGroupValues = data.Block( 0x12C, 0x28 ).Select( e => e.F32( 0x20 ) ).ToList();
+		DeviceGroupValues = data.Block( at.DeviceGroups, at.DeviceGroupSize ).Select( e => e.F32( 0x20 ) ).ToList();
 
 		var palettes = new Dictionary<PlacementKind, IReadOnlyList<TagEntry>>();
 		var placements = new List<ScenarioPlacement>();
-		foreach ( var block in Blocks )
+		foreach ( var block in at.Placements )
 		{
 			var palette = data.Block( block.Palette, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
 			palettes[block.Kind] = palette;
@@ -238,22 +286,22 @@ public sealed class ScenarioTag
 		Palettes = palettes;
 		Placements = Attach( placements );
 
-		PlayerStartingLocations = data.Block( 0x24C, 0x18 )
+		PlayerStartingLocations = data.Block( at.PlayerStartingLocations, at.PlayerStartingLocationSize )
 			.Select( e => new PlayerStartingLocation( e.Vec3( 0 ), e.F32( 0xC ), e.F32( 0x10 ), e.I16( 0x14 ), e.U16( 0x16 ) ) )
 			.ToList();
 
-		MapVariantPalettes = MapVariantPaletteBlocks.ToDictionary( b => b.Name, b => (IReadOnlyList<MapVariantPaletteEntry>)data.Block( b.Block, 0x1C )
+		MapVariantPalettes = at.MapVariantPalettes.ToDictionary( b => b.Name, b => (IReadOnlyList<MapVariantPaletteEntry>)data.Block( b.Block, 0x1C )
 			.Select( e => new MapVariantPaletteEntry( e.Reference( 0 ), e.StringId( 0x10 ), e.I32( 0x14 ), e.F32( 0x18 ) ) ).ToList() );
 
-		var decalPalette = data.Block( 0x354, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
-		Decals = data.Block( 0x348, 0x24 )
+		var decalPalette = data.Block( at.DecalPalette, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
+		Decals = data.Block( at.Decals, 0x24 )
 			.Where( e => e.F32( 0x20 ) != 0 || e.Vec4( 4 ) != Vector4.Zero )
 			.Select( e => new ScenarioDecal( At( decalPalette, e.I16( 0 ) ), e.I8( 2 ), new Quaternion( e.F32( 4 ), e.F32( 8 ), e.F32( 0xC ), e.F32( 0x10 ) ), e.Vec3( 0x14 ), e.F32( 0x20 ) ) )
 			.ToList();
 
-		SkyParameters = data.Reference( 0x680 );
-		GlobalLighting = data.Reference( 0x690 );
-		Lightmaps = data.Reference( 0x6AC );
+		SkyParameters = data.Reference( at.SkyParameters );
+		GlobalLighting = data.Reference( at.GlobalLighting );
+		Lightmaps = data.Reference( at.Lightmap );
 	}
 
 	ScenarioPlacement ReadPlacement( PlacementBlock block, int index, TagView e, IReadOnlyList<TagEntry> palette )

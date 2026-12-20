@@ -31,10 +31,30 @@ public sealed record StructureInstance( int Index, float Scale, Vector3 Forward,
 	public Vector3 TransformDirection( Vector3 d ) => d.X * Forward + d.Y * Left + d.Z * Up;
 }
 
-// An instanced geometry definition (0xC4, in the BSP's tag resources): its mesh in the lightmap BSP's geometry, its compression bounds, its own collision.
+// An instanced geometry definition (in the BSP's tag resources): its mesh in the lightmap BSP's geometry, its compression bounds, its own collision.
 public sealed record InstancedGeometryDefinition( int Index, int Mesh, int Compression, Vector3 BoundingOffset, float BoundingRadius, CollisionBsp Collision );
 
 public sealed record StructureCollisionMaterial( TagEntry Shader, int GlobalMaterial );
+
+// Where a game keeps the structure BSP (sbsp) blocks the readers use; Halo 3's by default.
+public sealed record StructureBspOffsets
+{
+	public int Portals { get; init; } = 0x7C;
+	public int WeatherPolyhedra { get; init; } = 0xAC;
+	public int Clusters { get; init; } = 0xC4;
+	public int Materials { get; init; } = 0xD0;
+	public int RuntimeDecals { get; init; } = 0x174;
+	public int Instances { get; init; } = 0x1C0;
+	public int DecoratorSets { get; init; } = 0x1CC;
+
+	// The structure_bsp_tag_resources handle: collision BSP and instanced geometry definitions.
+	public int TagResources { get; init; } = 0x38C;
+
+	// An instanced geometry definition in those resources: the element, and its mesh and compression indices.
+	public int InstancedDefinitionSize { get; init; } = 0xC4;
+	public int InstancedDefinitionMesh { get; init; } = 0xBC;
+	public int InstancedDefinitionCompression { get; init; } = 0xBE;
+}
 
 // A scenario_structure_bsp (sbsp) tag (geometry.md §2). Its own render geometry resource is dead: the vertices and indices are in the matching Lbsp's.
 public sealed class StructureBspTag
@@ -58,6 +78,7 @@ public sealed class StructureBspTag
 	{
 		Tag = tag;
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.StructureBsp;
 		Checksum = d.U32( 0 );
 		WorldMin = new Vector3( d.F32( 0x40 ), d.F32( 0x48 ), d.F32( 0x50 ) );
 		WorldMax = new Vector3( d.F32( 0x44 ), d.F32( 0x4C ), d.F32( 0x54 ) );
@@ -68,20 +89,20 @@ public sealed class StructureBspTag
 		CollisionMaterials = collisionMaterials;
 
 		var clusters = new List<StructureCluster>();
-		foreach ( var c in d.Block( 0xC4, 0x118 ) )
+		foreach ( var c in d.Block( at.Clusters, 0x118 ) )
 			clusters.Add( new StructureCluster( clusters.Count, c.I16( 0xD8 ), new Vector3( c.F32( 0 ), c.F32( 8 ), c.F32( 0x10 ) ), new Vector3( c.F32( 4 ), c.F32( 0xC ), c.F32( 0x14 ) ), c.U8( 0x18 ), Cubemaps( c, 0x10C ) ) );
 		Clusters = clusters;
 
 		LeafClusters = d.Block( 0x34, 1 ).Select( l => (int)l.I8( 0 ) ).ToList();
-		Portals = d.Block( 0x7C, 0x28 ).Select( p => ((int)p.I16( 0 ), (int)p.I16( 2 ), p.Block( 0x1C, 0xC ).Select( v => v.Vec3( 0 ) ).ToArray()) ).ToList();
+		Portals = d.Block( at.Portals, 0x28 ).Select( p => ((int)p.I16( 0 ), (int)p.I16( 2 ), p.Block( 0x1C, 0xC ).Select( v => v.Vec3( 0 ) ).ToArray()) ).ToList();
 
 		var materials = new List<TagEntry>();
-		foreach ( var m in d.Block( 0xD0, 0x24 ) )
+		foreach ( var m in d.Block( at.Materials, 0x24 ) )
 			materials.Add( m.Reference( 0 ) );
 		Materials = materials;
 
 		var instances = new List<StructureInstance>();
-		foreach ( var i in d.Block( 0x1C0, 0x78 ) )
+		foreach ( var i in d.Block( at.Instances, 0x78 ) )
 		{
 			instances.Add( new StructureInstance( instances.Count, i.F32( 0 ), i.Vec3( 4 ), i.Vec3( 0x10 ), i.Vec3( 0x1C ), i.Vec3( 0x28 ), i.I16( 0x34 ), i.U16( 0x36 ),
 				i.I16( 0x38 ), i.StringId( 0x54 ) ?? "", i.I16( 0x5A ), i.Vec3( 0x40 ), i.F32( 0x4C ), Cubemaps( i, 0x70 ) ) );
@@ -112,11 +133,10 @@ public sealed class StructureBspTag
 		return null;
 	}
 
-	public RenderGeometry Geometry => new( Tag.Data, RenderGeometry.StructureBspOffset );
+	public RenderGeometry Geometry => new( Tag.Data, Tag.Cache.Game.Offsets.RenderGeometry.StructureBspOffset );
 
 	// The structure_bsp_tag_resources resource handle: collision BSP and instanced geometry definitions.
-	public uint TagResourcesHandle => Tag.Data.U32( TagResourcesField );
-	const int TagResourcesField = 0x38C;
+	public uint TagResourcesHandle => Tag.Data.U32( Tag.Cache.Game.Offsets.StructureBsp.TagResources );
 
 	// Resources read once per tag: the level build, its decals, visibility and the lightmap sampler all ask for the same (immutable) collision and definitions.
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TagEntry, Lazy<StructureBspResources>> ResourcesCache = new();
@@ -141,19 +161,20 @@ public sealed class StructureBspTag
 
 	static StructureBspResources ReadResources( TagEntry tag )
 	{
-		var data = tag.Cache.Resources.Read( tag.Data.U32( TagResourcesField ) );
+		var at = tag.Cache.Game.Offsets.StructureBsp;
+		var data = tag.Cache.Resources.Read( tag.Data.U32( at.TagResources ) );
 		if ( data is null || !data.HasPrimary )
 			return null;
 
-		// Root: collision BSPs, large collision BSPs, instanced geometry definitions (0xC4), havok data.
+		// Root: collision BSPs, large collision BSPs, instanced geometry definitions, havok data.
 		var root = data.Root;
 		var format = CollisionBspFormat.Of( tag.Cache );
 		var collision = CollisionBsp.Structure( data, format );
 
 		var definitions = new List<InstancedGeometryDefinition>();
-		foreach ( var o in data.Block( root + 0x18, 0xC4 ) )
+		foreach ( var o in data.Block( root + 0x18, at.InstancedDefinitionSize ) )
 		{
-			definitions.Add( new InstancedGeometryDefinition( definitions.Count, data.I16( o + 0xBC ), data.I16( o + 0xBE ),
+			definitions.Add( new InstancedGeometryDefinition( definitions.Count, data.I16( o + at.InstancedDefinitionMesh ), data.I16( o + at.InstancedDefinitionCompression ),
 				new Vector3( data.F32( o + 4 ), data.F32( o + 8 ), data.F32( o + 0xC ) ), data.F32( o + 0x10 ), CollisionBsp.FromResource( data, o + 0x14, format, false ) ) );
 		}
 

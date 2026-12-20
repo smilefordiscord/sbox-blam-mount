@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Blam.Halo3.Tags;
 
 namespace Blam.Halo3;
 
@@ -112,6 +113,7 @@ public sealed record SoundPlacementsOffsets
 	public int AttachmentType { get; init; } = 0x0;
 	public int AttachmentMarker { get; init; } = 0x10;
 	public int AttachmentPrimaryScale { get; init; } = 0x18;
+	public int AttachmentSecondaryScale { get; init; } = 0x1C;
 	public bool AcousticsInBsp { get; init; }
 	public int AcousticsBlock { get; init; } = 0x4C0;
 	public int AcousticsSize { get; init; } = 0x54;
@@ -126,7 +128,7 @@ public sealed record SoundPlacementsOffsets
 // A looping sound an object (sound scenery, a machine) attaches.
 public sealed record ObjectSoundAttachment( TagEntry LoopingSound, string Marker, string PrimaryScale );
 
-// A placed sound scenery (scnr +0x180, 0x70): palette 0x0, placement flags 0x4, position 0x8, override distance bounds 0x5C.
+// A placed sound scenery (0x70): palette 0x0, placement flags 0x4, position 0x8, override distance bounds 0x5C.
 public sealed record SoundSceneryPlacement( int Index, TagEntry Object, uint Flags, Vector3 Position, float DistanceMin, float DistanceMax, IReadOnlyList<ObjectSoundAttachment> Sounds )
 {
 	// Placement flags bit 0 not automatically, 3 never placed.
@@ -157,10 +159,11 @@ public static class SoundPlacements
 			return [];
 
 		var data = scenario.Data;
-		var palette = data.Block( 0x18C, 0x10 ).Select( p => p.Reference( 0x0 ) ).ToList();
+		var soundScenery = scenario.Cache.Game.Offsets.Scenario.Placement( PlacementKind.SoundScenery );
+		var palette = data.Block( soundScenery.Palette, 0x10 ).Select( p => p.Reference( 0x0 ) ).ToList();
 		var attachments = new Dictionary<TagEntry, IReadOnlyList<ObjectSoundAttachment>>();
 		var placements = new List<SoundSceneryPlacement>();
-		var block = data.Block( 0x180, 0x70 );
+		var block = data.Block( soundScenery.Block, soundScenery.Size );
 		for ( var i = 0; i < block.Count; i++ )
 		{
 			var p = block[i];

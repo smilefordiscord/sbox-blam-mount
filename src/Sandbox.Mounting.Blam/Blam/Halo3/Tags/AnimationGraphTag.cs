@@ -46,6 +46,12 @@ public sealed record ObjectOverlay( string Label, AnimationReference Animation, 
 
 public sealed record BlendScreen( string Label, AimingScreenBounds Bounds );
 
+// Where a game keeps the Halo 3 jmad fields that moved: an animation's effect events are 0xC in ODST.
+public sealed record AnimationGraphOffsets
+{
+	public int EffectEventSize { get; init; } = 8;
+}
+
 // One animation of a Halo 3 graph (0x88 bytes): its header and, in a model_animation_tag_resource member, its data.
 // name 0x0, weight 0x4, loop frame 0x8, playback flags 0xA, blend screen 0xC (i8), node count 0xF, frame count 0x10, type 0x12, frame info type 0x13, production flags 0x14, internal flags 0x16 (2 world relative),
 // node list checksum 0x18, production checksum 0x1C (= its resource member's), parent 0x24, next 0x26, resource group 0x28, group member 0x2A, frame events 0x2C, sound events 0x38, effect events 0x44, object-space parent nodes 0x5C (0x1C), foot tracking 0x68.

@@ -75,18 +75,19 @@ public sealed class StaticAttachments
 			return (frame.Position + Vector3.Transform( local.Item1 * scale, frame.Rotation ), Quaternion.Normalize( frame.Rotation * local.Item2 ));
 		}
 
-		foreach ( var a in objectTag.Data.Block( 0xBC, 0x20 ) )
+		var o = objectTag.Cache.Game.Offsets.SoundPlacements;
+		foreach ( var a in objectTag.Data.Block( o.AttachmentsBlock, o.AttachmentSize ) )
 		{
-			var type = a.Reference( 0 );
+			var type = a.Reference( o.AttachmentType );
 			if ( type is null || type.Address == 0 )
 				continue;
-			if ( !levelObject && !string.IsNullOrEmpty( a.StringId( 0x18 ) ) )
+			if ( !levelObject && !string.IsNullOrEmpty( a.StringId( o.AttachmentPrimaryScale ) ) )
 			{
 				FunctionScaled++;
 				continue;
 			}
 
-			var marker = a.StringId( 0x10 );
+			var marker = a.StringId( o.AttachmentMarker );
 			AddAttachment( type, marker, At, scale, $"{objectTag.Path}@{marker}" );
 		}
 	}

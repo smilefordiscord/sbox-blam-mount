@@ -44,6 +44,14 @@ public sealed class RenderMethodDefinition
 	}
 }
 
+// Where a game keeps the render method fields that moved from Halo 3's: the postprocess texture element and its extern mode and transform constant index.
+public sealed record RenderMethodOffsets
+{
+	public int TextureSize { get; init; } = 0x1C;
+	public int TextureExternMode { get; init; } = 0x15;
+	public int TextureTransform { get; init; } = 0x16;
+}
+
 // A texture parameter: its bitmap, which image, sampler modes and its scale/offset transform (the real named <name>_xform, or identity).
 public sealed record ShaderTexture( string Name, TagEntry Bitmap, int BitmapIndex, int AddressMode, int FilterMode, int ExternMode, Vector4 Transform );
 
@@ -155,11 +163,12 @@ public sealed class ShaderTag
 
 		Overlays = ReadOverlays( pp, Template, realNames );
 
-		Textures = pp.Block( 0x10, 0x1C ).Select( ( t, i ) =>
+		var at = tag.Cache.Game.Offsets.RenderMethod;
+		Textures = pp.Block( 0x10, at.TextureSize ).Select( ( t, i ) =>
 		{
-			var xform = t.I8( 0x16 );
+			var xform = t.I8( at.TextureTransform );
 			var transform = xform >= 0 && xform < Reals.Count ? Reals[xform].Value : new Vector4( 1, 1, 0, 0 );
-			return new ShaderTexture( Name( textureNames, i, "texture" ), t.Reference( 0 ), t.I16( 0x10 ), t.I8( 0x12 ), t.I8( 0x13 ), t.I8( 0x15 ), transform );
+			return new ShaderTexture( Name( textureNames, i, "texture" ), t.Reference( 0 ), t.I16( 0x10 ), t.I8( 0x12 ), t.I8( 0x13 ), t.I8( at.TextureExternMode ), transform );
 		} ).ToArray();
 	}
 

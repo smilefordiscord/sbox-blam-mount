@@ -54,7 +54,7 @@ public static class ExplosiveBarrelReader
 		return results;
 	}
 
-	// Halo 3 hlmt layout (verified against Halo3MCC/hlmt.xml and MCC maps):
+	// hlmt layout at Halo 3's offsets, which ModelOffsets moves per game (verified against Halo3MCC/hlmt.xml and MCC maps):
 	// Variants +0x64 (0x30) -> Regions +0x14 (0x14) -> Permutations +0x8 (0x18) -> States +0xC (0x20: state 0x6, looping effect 0x8, marker 0x18)
 	// Materials +0x7C (0x14: name 0x0, damage section 0x6, global material name 0xC)
 	// New Damage Info +0x88 (0xA4: flags 0x0, indirect material 0x4, indirect section 0x8, max vitality 0xC, min stun 0x10, stun time 0x14, recharge fraction 0x1C, damage sections 0x68 (0x2C), health recharge velocity 0x88)
@@ -63,7 +63,8 @@ public static class ExplosiveBarrelReader
 	static ExplosiveBarrelDefinition TryReadModel( TagEntry hlmt, string modelPath )
 	{
 		var hd = hlmt.Data;
-		var dmgInfos = hd.Block( 0x88, 0xA4 );
+		var at = hlmt.Cache.Game.Offsets.Model;
+		var dmgInfos = hd.Block( at.DamageInfo, 0xA4 );
 		if ( dmgInfos.Count == 0 )
 			return null;
 
@@ -161,10 +162,10 @@ public static class ExplosiveBarrelReader
 			return null;
 
 		var materials = new List<BarrelMaterial>();
-		foreach ( var m in hd.Block( 0x7C, 0x14 ) )
+		foreach ( var m in hd.Block( at.Materials, 0x14 ) )
 			materials.Add( new BarrelMaterial( m.StringId( 0x0 ) ?? "", m.StringId( 0xC ) ?? "", m.I16( 0x6 ) ) );
 
-		var variantStates = ReadVariantStates( hd, effects );
+		var variantStates = ReadVariantStates( hd, at, effects );
 
 		return new ExplosiveBarrelDefinition(
 			hlmt.Cache.Game.Ident,
@@ -184,14 +185,14 @@ public static class ExplosiveBarrelReader
 			effects );
 	}
 
-	static List<BarrelVariantState> ReadVariantStates( TagView hd, Dictionary<string, BarrelEffectMeta> effects )
+	static List<BarrelVariantState> ReadVariantStates( TagView hd, ModelOffsets at, Dictionary<string, BarrelEffectMeta> effects )
 	{
 		var list = new List<BarrelVariantState>();
 		var seen = new HashSet<(string, int)>();
 
-		foreach ( var v in hd.Block( 0x64, 0x30 ) )
+		foreach ( var v in hd.Block( 0x64, at.VariantSize ) )
 		{
-			foreach ( var r in v.Block( 0x14, 0x14 ) )
+			foreach ( var r in v.Block( at.VariantRegions, 0x14 ) )
 			{
 				var rName = r.StringId( 0x0 ) ?? "";
 				foreach ( var p in r.Block( 0x8, 0x18 ) )

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Blam.Halo3;
 using Blam.Tests.Support;
 using Xunit;
 using Xunit.Abstractions;
@@ -13,7 +14,8 @@ public sealed class GoldenTests( ITestOutputHelper output )
 
 	[SkippableFact] public void Halo1() => Run( "halo1", dir => new Halo1Snapshot( dir ) );
 	[SkippableFact] public void Halo2() => Run( "halo2", dir => new Halo2Snapshot( dir ) );
-	[SkippableFact] public void Halo3() => Run( "halo3", dir => new Halo3Snapshot( dir ) );
+	[SkippableFact] public void Halo3() => Run( "halo3", dir => new Halo3Snapshot( dir, Gen3Game.Halo3 ) );
+	[SkippableFact] public void Halo3Odst() => Run( "halo3odst", dir => new Halo3Snapshot( dir, Gen3Game.Halo3Odst ) );
 
 	void Run<T>( string game, Func<string, T> open ) where T : IGameSnapshot
 	{

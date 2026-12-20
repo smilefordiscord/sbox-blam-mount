@@ -6,7 +6,7 @@ using Blam.Tests.Support;
 
 namespace Blam.Tests.Tier2;
 
-// Halo 3: every tag a typed reader handles, every bitmap image as it's uploaded, every sound's FMOD sample (as the Ogg stream handed to the decoder), the models' and BSPs' geometry, the scenario's scripts and the level's generated visibility.
+// Halo 3 and ODST: every tag a typed reader handles, every bitmap image as it's uploaded, every sound's FMOD sample (as the Ogg stream handed to the decoder), the models' and BSPs' geometry, the scenario's scripts and the level's generated visibility.
 public sealed class Halo3Snapshot : IGameSnapshot
 {
 	static readonly (string Class, Func<TagEntry, object> Read)[] Readers =
@@ -38,16 +38,18 @@ public sealed class Halo3Snapshot : IGameSnapshot
 	// The Ogg stream Fsb5Bank hands the Vorbis decoder, caught on the decoding thread: the tests have no Vorbis decoder, and what's ours ends at the stream.
 	[ThreadStatic] static ulong _ogg;
 
+	readonly Gen3Game _game;
 	readonly string _maps;
 	readonly SoundBanks _banks;
 	readonly ResourceStore _store = new();
 	readonly Memo<uint> _sounds = new();
 
-	public Halo3Snapshot( string gameDirectory )
+	public Halo3Snapshot( string gameDirectory, Gen3Game game )
 	{
+		_game = game;
 		_maps = Path.Combine( gameDirectory, "maps" );
 		var fmod = Path.Combine( gameDirectory, "fmod", "pc" );
-		var dll = Path.Combine( gameDirectory, Gen3Game.Halo3.DllName );
+		var dll = Path.Combine( gameDirectory, game.DllName );
 		var banks = new SoundBanks( fmod, dll );
 		_banks = banks.Exists && File.Exists( dll ) ? banks : null;
 		Fsb5Vorbis.OggDecoder ??= CaptureOgg;
@@ -64,8 +66,8 @@ public sealed class Halo3Snapshot : IGameSnapshot
 
 	public MapSnapshot Take( string mapPath )
 	{
-		var snapshot = new MapSnapshot( Gen3Game.Halo3.Ident, Path.GetFileNameWithoutExtension( mapPath ).ToLowerInvariant() );
-		using var cache = CacheFile.Open( mapPath, Gen3Game.Halo3, _store );
+		var snapshot = new MapSnapshot( _game.Ident, Path.GetFileNameWithoutExtension( mapPath ).ToLowerInvariant() );
+		using var cache = CacheFile.Open( mapPath, _game, _store );
 		if ( !cache.HasTags )
 			return snapshot;
 

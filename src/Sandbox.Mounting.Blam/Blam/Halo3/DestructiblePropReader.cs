@@ -59,7 +59,7 @@ public static class DestructiblePropReader
 		return results;
 	}
 
-	// Halo 3 hlmt layout (verified against Halo3MCC/hlmt.xml, ODST model_damage_info.h and MCC maps):
+	// hlmt layout at Halo 3's offsets, which ModelOffsets moves per game (verified against Halo3MCC/hlmt.xml, ODST model_damage_info.h and MCC maps):
 	// Variants +0x64 (0x30) -> Regions +0x14 (0x14) -> Permutations +0x8 (0x18) -> States +0xC (0x20: permutation 0x0, state 0x6, looping effect 0x8, marker 0x18)
 	// Materials +0x7C (0x14: name 0x0, damage section 0x6, global material name 0xC)
 	// New Damage Info +0x88 (0xA4: flags 0x0, indirect material 0x4, indirect section 0x8, max vitality 0xC, min stun 0x10, stun time 0x14, recharge fraction 0x1C, damage sections 0x68 (0x2C), health recharge velocity 0x88, damage constraints 0x98 (0x14))
@@ -73,7 +73,8 @@ public static class DestructiblePropReader
 	static DestructiblePropDefinition TryReadModel( TagEntry hlmt, string modelPath, bool filter = true )
 	{
 		var hd = hlmt.Data;
-		var dmgInfos = hd.Block( 0x88, 0xA4 );
+		var at = hlmt.Cache.Game.Offsets.Model;
+		var dmgInfos = hd.Block( at.DamageInfo, 0xA4 );
 		if ( dmgInfos.Count == 0 )
 			return null;
 
@@ -192,7 +193,7 @@ public static class DestructiblePropReader
 			return null;
 
 		var materials = new List<BarrelMaterial>();
-		foreach ( var m in hd.Block( 0x7C, 0x14 ) )
+		foreach ( var m in hd.Block( at.Materials, 0x14 ) )
 			materials.Add( new BarrelMaterial( m.StringId( 0x0 ) ?? "", m.StringId( 0xC ) ?? "", m.I16( 0x6 ) ) );
 
 		var damageConstraints = new List<DestructibleDamageConstraint>();
@@ -211,7 +212,7 @@ public static class DestructiblePropReader
 		if ( hasConstraintDamage || damageConstraints.Count > 0 || hasRegionStateTransition )
 			ReadPhysicsConstraintsAndRegions( hlmt, out physicsConstraints, out regionExclusiveBones );
 
-		var variantStates = ReadVariantStates( hd, effects );
+		var variantStates = ReadVariantStates( hd, at, effects );
 
 		return new DestructiblePropDefinition(
 			hlmt.Cache.Game.Ident,
@@ -366,14 +367,14 @@ public static class DestructiblePropReader
 		}
 	}
 
-	static List<DestructibleVariantState> ReadVariantStates( TagView hd, Dictionary<string, BarrelEffectMeta> effects )
+	static List<DestructibleVariantState> ReadVariantStates( TagView hd, ModelOffsets at, Dictionary<string, BarrelEffectMeta> effects )
 	{
 		var byKey = new Dictionary<(string Region, int State), DestructibleVariantState>();
 		var order = new List<(string Region, int State)>();
 
-		foreach ( var v in hd.Block( 0x64, 0x30 ) )
+		foreach ( var v in hd.Block( 0x64, at.VariantSize ) )
 		{
-			foreach ( var r in v.Block( 0x14, 0x14 ) )
+			foreach ( var r in v.Block( at.VariantRegions, 0x14 ) )
 			{
 				var rName = r.StringId( 0x0 ) ?? "";
 				if ( string.IsNullOrEmpty( rName ) )

@@ -104,17 +104,13 @@ public static class ConvexPlaneBounds
 }
 
 /// <summary>
-/// Engine-free reader for Halo 3 scenario kill trigger volumes (<c>scnr +0x484</c> indexing <c>scnr +0x258</c>),
-/// safe zone triggers (<c>scnr +0x490</c>), <c>sddt</c> soft-kill ceilings (<c>sddt +0x10, Type == 1</c>),
+/// Engine-free reader for Gen3 scenario kill trigger volumes (scenario kill triggers indexing its trigger volumes),
+/// safe zone triggers, <c>sddt</c> soft-kill ceilings (<c>sddt +0x10, Type == 1</c>),
 /// and fallback BSP cluster minimum-Z abyss threshold.
 /// </summary>
 public sealed class KillVolumes
 {
 	public const float AbyssMarginWu = 15f;
-	const int TriggerVolumesBlock = 0x258;
-	const int TriggerVolumeSize = 0x44;
-	const int KillTriggersBlock = 0x484;
-	const int SafeZoneTriggersBlock = 0x490;
 	const int StructureBspsBlock = 0x18;
 	const int StructureBspSize = 0x6C;
 	const int SoftCeilingsBlock = 0x10;
@@ -122,7 +118,6 @@ public sealed class KillVolumes
 	const int SoftCeilingTrianglesBlock = 0x8;
 	const int SoftCeilingTriangleSize = 0x44;
 	const int SoftKillType = 1;
-	const int ClustersBlock = 0xC4;
 	const int ClusterSize = 0x118;
 	const float MaxFiniteCoord = 1_000_000f;
 
@@ -162,23 +157,24 @@ public sealed class KillVolumes
 		if ( scenario.IsNull )
 			return new KillVolumes( [], [], [], null );
 
+		var at = cache.Game.Offsets.Scenario;
 		var allVolumes = new List<(KillVolumeBox Box, int KillIndex)>();
-		foreach ( var e in scenario.Block( TriggerVolumesBlock, TriggerVolumeSize ) )
+		foreach ( var e in scenario.Block( at.TriggerVolumes, at.TriggerVolumeSize ) )
 		{
 			var name = e.StringId( 0x00 ) ?? "";
 			var box = KillVolumeBox.Create(
 				name,
-				e.Vec3( 0x0C ),
-				e.Vec3( 0x18 ),
-				e.Vec3( 0x24 ),
-				e.Vec3( 0x30 ) );
-			var killIndex = e.I16( 0x40 );
+				e.Vec3( at.TriggerVolumeBox ),
+				e.Vec3( at.TriggerVolumeBox + 0xC ),
+				e.Vec3( at.TriggerVolumeBox + 0x18 ),
+				e.Vec3( at.TriggerVolumeBox + 0x24 ) );
+			var killIndex = e.I16( at.TriggerVolumeKillIndex );
 			allVolumes.Add( (box, killIndex) );
 		}
 
 		var addedKill = new HashSet<int>();
 		var volumes = new List<KillVolumeBox>();
-		foreach ( var e in scenario.Block( KillTriggersBlock, 2 ) )
+		foreach ( var e in scenario.Block( at.KillTriggers, 2 ) )
 		{
 			var index = (int)e.I16( 0 );
 			if ( index >= 0 && index < allVolumes.Count && addedKill.Add( index ) && allVolumes[index].Box.IsValid )
@@ -192,7 +188,7 @@ public sealed class KillVolumes
 
 		var addedSafe = new HashSet<int>();
 		var safeZones = new List<KillVolumeBox>();
-		foreach ( var e in scenario.Block( SafeZoneTriggersBlock, 2 ) )
+		foreach ( var e in scenario.Block( at.SafeZoneTriggers, 2 ) )
 		{
 			var index = (int)e.I16( 0 );
 			if ( index >= 0 && index < allVolumes.Count && addedSafe.Add( index ) && allVolumes[index].Box.IsValid )
@@ -214,7 +210,7 @@ public sealed class KillVolumes
 				if ( float.IsFinite( wzMin ) && float.IsFinite( wzMax ) && MathF.Abs( wzMin ) < MaxFiniteCoord && wzMin <= wzMax )
 					minWorldZ = MathF.Min( minWorldZ, wzMin );
 
-				foreach ( var cluster in d.Block( ClustersBlock, ClusterSize ) )
+				foreach ( var cluster in d.Block( cache.Game.Offsets.StructureBsp.Clusters, ClusterSize ) )
 				{
 					var zMin = cluster.F32( 0x10 );
 					var zMax = cluster.F32( 0x14 );

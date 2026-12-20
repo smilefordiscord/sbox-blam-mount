@@ -280,6 +280,22 @@ public sealed class TagStruct
 	public TagStruct PaletteReference( int offset, string name, int paletteOffset ) => Add( new( name, offset, FieldKind.PaletteReference, paletteOffset ) );
 	public TagStruct StringId( int offset, string name ) => Add( new( name, offset, FieldKind.StringId ) );
 
+	// A copy for a game that moved the fields: each offset through move, and blocks and structures named like one of replaced swapped for it.
+	public TagStruct Moved( int size, Func<int, int> move, params TagStruct[] replaced )
+	{
+		var moved = new TagStruct( Name, size ) { Extra = Extra, SlotNames = SlotNames };
+		foreach ( var field in _fields )
+		{
+			moved.Add( field with
+			{
+				Offset = move( field.Offset ),
+				Width = field.Kind == FieldKind.PaletteReference ? move( field.Width ) : field.Width,
+				Struct = field.Struct is null ? null : Array.Find( replaced, r => r.Name == field.Struct.Name ) ?? field.Struct,
+			} );
+		}
+		return moved;
+	}
+
 	/// <summary>
 	/// Adds fields with a helper, keeping the builder chain going.
 	/// </summary>

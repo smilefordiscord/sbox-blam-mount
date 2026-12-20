@@ -55,7 +55,7 @@ public enum BeamProfileShape : byte
 	NGon = 2,
 }
 
-// One beam of a beam system tag (beam block 0x0, element size 0x208; Halo3MCC beam.xml).
+// One beam of a beam system tag (beam block 0x0, element size 0x208 in Halo 3; Halo3MCC beam.xml).
 // Its embedded render method (shaders\beam) starts at +0x4 with ShaderTag's layout.
 public sealed class BeamSystem
 {
@@ -107,7 +107,7 @@ public sealed class BeamSystem
 		RenderMethod = ShaderTag.Get( tag, rm );
 		Definition = RenderMethodDefinition.Get( rm.Reference( 0 ) );
 		Options = rm.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
-		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm );
+		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm, tag.Cache.Game.Offsets.RenderMethod );
 
 		AppearanceFlags = e.U16( 0x44 );
 		ProfileShape = (BeamProfileShape)e.U8( 0x46 );
@@ -201,13 +201,13 @@ public sealed class BeamTag
 	public BeamTag( TagEntry tag )
 	{
 		Tag = tag;
-		Beams = tag.Data.Block( 0x0, BeamSystem.Size ).Select( e => new BeamSystem( tag, e ) ).ToList();
+		Beams = tag.Data.Block( 0x0, tag.Cache.Game.Offsets.Effect.BeamSize ).Select( e => new BeamSystem( tag, e ) ).ToList();
 	}
 
 	public static bool IsBeam( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;
 }
 
-// One contrail of a contrail system tag (cntl block 0x0, element size 0x26C; Halo3MCC cntl.xml).
+// One contrail of a contrail system tag (cntl block 0x0, element size 0x26C in Halo 3; Halo3MCC cntl.xml).
 // Its embedded render method (shaders\contrail) starts at +0x130 with ShaderTag's layout.
 public sealed class ContrailSystem
 {
@@ -300,7 +300,7 @@ public sealed class ContrailSystem
 		RenderMethod = ShaderTag.Get( tag, rm );
 		Definition = RenderMethodDefinition.Get( rm.Reference( 0 ) );
 		Options = rm.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToList();
-		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm );
+		(BaseMap, BaseMapIndex, Palette, PaletteIndex, AlphaMap, AlphaMapIndex) = EmbeddedRenderMethodTextures.Read( rm, tag.Cache.Game.Offsets.RenderMethod );
 
 		UvTiling = e.Vec2( 0x170 );
 		UvScrolling = e.Vec2( 0x178 );
@@ -400,7 +400,7 @@ public sealed class ContrailTag
 	public ContrailTag( TagEntry tag )
 	{
 		Tag = tag;
-		Contrails = tag.Data.Block( 0x0, ContrailSystem.Size ).Select( e => new ContrailSystem( tag, e ) ).ToList();
+		Contrails = tag.Data.Block( 0x0, tag.Cache.Game.Offsets.Effect.ContrailSize ).Select( e => new ContrailSystem( tag, e ) ).ToList();
 	}
 
 	public static bool IsContrail( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;
@@ -409,7 +409,7 @@ public sealed class ContrailTag
 // Extracts base_map, palette and alpha_map from an embedded render method's postprocess block (same layout as LightVolumeTag).
 static class EmbeddedRenderMethodTextures
 {
-	public static (TagEntry BaseMap, int BaseMapIndex, TagEntry Palette, int PaletteIndex, TagEntry AlphaMap, int AlphaMapIndex) Read( TagView rm )
+	public static (TagEntry BaseMap, int BaseMapIndex, TagEntry Palette, int PaletteIndex, TagEntry AlphaMap, int AlphaMapIndex) Read( TagView rm, RenderMethodOffsets at )
 	{
 		TagEntry baseMap = null, palette = null, alphaMap = null;
 		int baseIndex = 0, paletteIndex = 0, alphaIndex = 0;
@@ -421,7 +421,7 @@ static class EmbeddedRenderMethodTextures
 		var pp = postprocess[0];
 		var template = pp.Reference( 0 );
 		var names = template is null || template.Data.IsNull ? new List<string>() : template.Data.Block( 0x6C, 4 ).Select( s => s.StringId( 0 ) ).ToList();
-		var textures = pp.Block( 0x10, 0x1C );
+		var textures = pp.Block( 0x10, at.TextureSize );
 
 		void Find( string name, bool fallbackFirst, out TagEntry bitmap, out int index )
 		{
@@ -466,10 +466,10 @@ static class BinaryRead
 	}
 }
 
-// A Halo 3 scenario trigger volume (scnr +0x258, 0x44 each): oriented box from Position along Forward, Left (= Up x Forward) and Up by Extents (world units).
+// A scenario trigger volume: oriented box from Position along Forward, Left (= Up x Forward) and Up by Extents (world units).
+// Size and FromBytes are Halo 3's element (0x44); Read takes the game's layout.
 public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, int NodeIndex, string NodeName, Vector3 Forward, Vector3 Up, Vector3 Position, Vector3 Extents )
 {
-	public const int BlockOffset = 0x258;
 	public const int Size = 0x44;
 
 	public bool Contains( Vector3 point )
@@ -493,9 +493,11 @@ public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, in
 	{
 		if ( scenarioTag is null || scenarioTag.Data.IsNull )
 			return Array.Empty<ScenarioTriggerVolume>();
-		return scenarioTag.Data.Block( BlockOffset, Size )
+		var at = scenarioTag.Cache.Game.Offsets.Scenario;
+		var box = at.TriggerVolumeBox;
+		return scenarioTag.Data.Block( at.TriggerVolumes, at.TriggerVolumeSize )
 			.Select( e => new ScenarioTriggerVolume( e.StringId( 0x0 ) ?? "", e.I16( 0x4 ), e.I16( 0x6 ), e.StringId( 0x8 ) ?? "",
-				e.Vec3( 0xC ), e.Vec3( 0x18 ), e.Vec3( 0x24 ), e.Vec3( 0x30 ) ) )
+				e.Vec3( box ), e.Vec3( box + 0xC ), e.Vec3( box + 0x18 ), e.Vec3( box + 0x24 ) ) )
 			.ToList();
 	}
 
@@ -508,10 +510,9 @@ public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, in
 	}
 }
 
-// A Halo 3 scenario cutscene flag (scnr +0x428, 0x1C each): name, world position, yaw and pitch in radians.
+// A scenario cutscene flag (0x1C each): name, world position, yaw and pitch in radians.
 public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float Yaw, float Pitch )
 {
-	public const int BlockOffset = 0x428;
 	public const int Size = 0x1C;
 
 	public Vector3 Forward
@@ -538,7 +539,7 @@ public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float 
 	{
 		if ( scenarioTag is null || scenarioTag.Data.IsNull )
 			return Array.Empty<ScenarioCutsceneFlag>();
-		return scenarioTag.Data.Block( BlockOffset, Size )
+		return scenarioTag.Data.Block( scenarioTag.Cache.Game.Offsets.Scenario.CutsceneFlags, Size )
 			.Select( e => new ScenarioCutsceneFlag( e.StringId( 0x0 ) ?? "", e.Vec3( 0x4 ), e.F32( 0x10 ), e.F32( 0x14 ) ) )
 			.ToList();
 	}
@@ -551,10 +552,10 @@ public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float 
 	}
 }
 
-// A Halo 3 zone-set switch trigger volume (scnr +0x270, 0x8 each): links a trigger volume to a begin (preload) and/or commit zone set index.
+// A zone-set switch trigger volume: links a trigger volume to a begin (preload) and/or commit zone set index.
+// Size and FromBytes are Halo 3's element (0x8); Read takes the game's element size.
 public sealed record ZoneSetSwitchVolume( ushort Flags, int BeginZoneSet, int TriggerVolumeIndex, int CommitZoneSet, ScenarioTriggerVolume Volume )
 {
-	public const int BlockOffset = 0x270;
 	public const int Size = 0x8;
 
 	public static IReadOnlyList<ZoneSetSwitchVolume> Read( TagEntry scenarioTag, IReadOnlyList<ScenarioTriggerVolume> volumes = null )
@@ -563,7 +564,8 @@ public sealed record ZoneSetSwitchVolume( ushort Flags, int BeginZoneSet, int Tr
 			return Array.Empty<ZoneSetSwitchVolume>();
 		volumes ??= ScenarioTriggerVolume.Read( scenarioTag );
 		var result = new List<ZoneSetSwitchVolume>();
-		foreach ( var e in scenarioTag.Data.Block( BlockOffset, Size ) )
+		var at = scenarioTag.Cache.Game.Offsets.Scenario;
+		foreach ( var e in scenarioTag.Data.Block( at.ZoneSetSwitchVolumes, at.ZoneSetSwitchVolumeSize ) )
 		{
 			var volumeIndex = e.I16( 0x4 );
 			var volume = volumeIndex >= 0 && volumeIndex < volumes.Count ? volumes[volumeIndex] : null;

@@ -19,7 +19,7 @@ public sealed record AtmosphereCluster( int Bsp, int Cluster, Vector3 Min, Vecto
 // A skya atmosphere setting's name and weather effect ("particle systems from this effect follow the camera and wrap").
 public sealed record AtmosphereWeather( int Index, string Name, int Flags, TagEntry Effect );
 
-// A convex volume kept free of weather (sbsp +0xAC, 0x1C): bounding sphere and planes (normal, distance), inside = behind every plane.
+// A convex volume kept free of weather (an sbsp weather polyhedron, 0x1C): bounding sphere and planes (normal, distance), inside = behind every plane.
 public sealed record WeatherPolyhedron( Vector3 Center, float Radius, IReadOnlyList<Vector4> Planes )
 {
 	public bool Contains( Vector3 p )
@@ -50,15 +50,16 @@ public sealed class ClusterAtmospherics
 	public ClusterAtmospherics( CacheFile cache )
 	{
 		var scenario = cache.Scenario.Data;
-		AtmospherePalette = scenario.Block( 0x4F0, 8 ).Select( e => (e.StringId( 0 ), (int)e.I16( 4 )) ).ToArray();
+		var at = cache.Game.Offsets.Scenario;
+		AtmospherePalette = scenario.Block( at.AtmospherePalette, 8 ).Select( e => (e.StringId( 0 ), (int)e.I16( 4 )) ).ToArray();
 		CameraFxPalette = CameraFxPaletteEntry.Read( cache );
 
-		var skya = scenario.Reference( 0x680 );
+		var skya = scenario.Reference( at.SkyParameters );
 		Settings = skya is null || skya.Data.IsNull
 			? []
 			: skya.Data.Block( 0x34, 0xA4 ).Select( ( s, i ) => new AtmosphereWeather( i, s.StringId( 4 ), s.U16( 0 ), s.Reference( 0x8C ) ) ).ToArray();
 
-		var clusterData = scenario.Block( 0x508, 0x68 );
+		var clusterData = scenario.Block( at.ClusterData, 0x68 );
 		var clusters = new List<AtmosphereCluster>();
 		var polyhedra = new List<WeatherPolyhedron>();
 		foreach ( var bsp in new ScenarioStructureBsps( cache ).SceneBsps )
@@ -80,7 +81,7 @@ public sealed class ClusterAtmospherics
 			if ( atmosphere.Count != sbsp.Clusters.Count )
 				Mismatched++;
 
-			foreach ( var p in bsp.Bsp.Data.Block( 0xAC, 0x1C ) )
+			foreach ( var p in bsp.Bsp.Data.Block( cache.Game.Offsets.StructureBsp.WeatherPolyhedra, 0x1C ) )
 				polyhedra.Add( new WeatherPolyhedron( p.Vec3( 0 ), p.F32( 0xC ), p.Block( 0x10, 0x10 ).Select( q => q.Vec4( 0 ) ).ToArray() ) );
 		}
 		Clusters = clusters;
