@@ -29,6 +29,29 @@ public abstract class Gen3Mount : MccMount
 	internal Halo3Materials Materials { get; }
 	internal Halo3ParticleLibrary Particles { get; }
 	internal LevelEffects Effects { get; }
+	FontPackage _iconFont;
+	bool _iconFontLoaded;
+
+	// Reach's icon_x3 font package for PUA weapon silhouettes, loaded lazily once per mount.
+	internal FontPackage IconFont
+	{
+		get
+		{
+			if ( _iconFontLoaded || IsClosed ) return _iconFont;
+			lock ( _skeletons )
+			{
+				if ( _iconFontLoaded ) return _iconFont;
+				_iconFontLoaded = true;
+				var path = System.IO.Path.Combine( MapsDirectory, "fonts", "font_package_icon_x3.bin" );
+				if ( File.Exists( path ) )
+				{
+					try { _iconFont = new FontPackage( path ); }
+					catch ( Exception e ) { Log.Warning( e, $"{Title}: couldn't read {path}: {e.Message}" ); }
+				}
+				return _iconFont;
+			}
+		}
+	}
 
 	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
 	ResourceStore _store = new();
@@ -200,7 +223,10 @@ public abstract class Gen3Mount : MccMount
 				|| !RenderGeometry.IsRenderModelLive( renderModel ) )
 				continue;
 
-			var icon = WeaponGlyph.Find( tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph ) : null;
+			ResourceLoader<BaseGameMount> icon = WeaponGlyph.Find( tag ) is { } glyph
+				? new WeaponIconLoader( cache.FilePath, glyph )
+				: Game.Offsets.HudInterface.ReachHud && WeaponGlyph.FindReachCodePoint( tag ) is { } codePoint
+					? new ReachWeaponIconLoader( codePoint ) : null;
 			SandboxWeapons.Register<Halo3Weapon>( context, entry, ModelPath( model.Path ), icon, setup: weapon => weapon.GameIdent = Ident );
 			registered.Add( entry.Tag );
 		}
@@ -345,6 +371,8 @@ public abstract class Gen3Mount : MccMount
 	{
 		_caches.Close();
 		_vehicles = null;
+		_iconFont = null;
+		_iconFontLoaded = false;
 		_store.Dispose();
 	}
 }

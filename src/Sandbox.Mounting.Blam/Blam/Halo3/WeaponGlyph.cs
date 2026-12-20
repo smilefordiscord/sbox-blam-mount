@@ -7,7 +7,7 @@ namespace Blam.Halo3;
 // The outlined weapon schematic Halo 3's HUD draws: each weapon's chdt references a sequence in
 // ui\chud\bitmaps\weapon_scematics (already facing left). Sprites sit in uniform 224x66 cells, so
 // pistols are tight-cropped to their non-zero alpha bounds before framing to 512x256.
-// Where a game keeps a chdt's widgets and their bitmap widgets (bitmap and sprite index); Reach's widgets are a different structure the weapon HUD can't parse.
+// Where a game keeps a chdt's widgets and their bitmap/text widgets.
 public sealed record HudInterfaceOffsets
 {
 	public int WidgetSize { get; init; } = 0x50;
@@ -15,7 +15,12 @@ public sealed record HudInterfaceOffsets
 	public int BitmapWidgetSize { get; init; } = 0x54;
 	public int Bitmap { get; init; } = 0x40;
 	public int Sprite { get; init; } = 0x50;
+	public int TextWidgets { get; init; } = 0x44;
+	public int TextWidgetSize { get; init; } = 0x48;
+	public int TextFont { get; init; } = 0x40;
+	public int TextString { get; init; } = 0x44;
 	public bool WeaponHud { get; init; } = true;
+	public bool ReachHud { get; init; }
 }
 
 public static class WeaponGlyph
@@ -44,6 +49,43 @@ public static class WeaponGlyph
 				return new Source( bitmap.Id, sprite.Image, seq, sprite.Left, sprite.Top, sprite.Right, sprite.Bottom );
 			}
 		}
+		return null;
+	}
+
+	// Finds a Reach weapon's icon PUA code point in font_package_icon_x3.bin (font slot 6 -> font 3) from its chdt text widget,
+	// falling back to its item pickup message for objectives (flag, skull, bomb) whose shared chdt has no schematic widget.
+	public static int? FindReachCodePoint( TagEntry weapon )
+	{
+		if ( weapon is not { Address: not 0 } ) return null;
+		var cache = weapon.Cache;
+		var at = cache.Game.Offsets.HudInterface;
+		var hud = weapon.Data.Reference( cache.Layouts.Weapon.Offset( "hud interface" ) );
+		if ( hud is { Address: not 0 } )
+		{
+			foreach ( var group in hud.Data.Block( 0, at.WidgetSize ) )
+			{
+				foreach ( var tw in group.Block( at.TextWidgets, at.TextWidgetSize ) )
+				{
+					if ( tw.U16( at.TextFont ) != 6 ) continue;
+					var sid = tw.StringId( at.TextString );
+					if ( FirstPua( cache.GetLocaleString( sid ), 0xE000, 0xE200 ) is { } cp )
+						return cp;
+				}
+			}
+		}
+
+		if ( weapon.Path?.EndsWith( @"\unarmed", StringComparison.OrdinalIgnoreCase ) == true )
+			return null;
+
+		var pickupSid = weapon.Data.StringId( cache.Layouts.Item.Offset( "pickup message" ) );
+		return FirstPua( cache.GetLocaleString( pickupSid ), 0xE100, 0xE160 );
+	}
+
+	static int? FirstPua( string text, int min, int max )
+	{
+		if ( string.IsNullOrEmpty( text ) ) return null;
+		foreach ( var c in text )
+			if ( c >= min && c <= max ) return c;
 		return null;
 	}
 

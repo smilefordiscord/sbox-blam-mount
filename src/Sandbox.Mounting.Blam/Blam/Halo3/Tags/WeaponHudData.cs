@@ -9,6 +9,7 @@ public sealed class WeaponHudData
 {
 	readonly Dictionary<string, TagEntry> _tags = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, WeaponHud> _parsed = new( StringComparer.OrdinalIgnoreCase );
+	int _paletteBase = 14;
 	public TagEntry Digits { get; private set; }
 	public uint[] Palette { get; private set; }
 
@@ -16,41 +17,67 @@ public sealed class WeaponHudData
 	{
 		if ( !cache.Game.Offsets.HudInterface.WeaponHud )
 			return;
+		var reach = cache.Game.Offsets.HudInterface.ReachHud;
+		if ( reach ) _paletteBase = 18;
 		foreach ( var tag in cache.TagsOf( "chdt" ) )
 			if ( tag.Address != 0 && !string.IsNullOrEmpty( tag.Path ) )
 				_tags.TryAdd( tag.Path.Replace( '\\', '/' ) + ".chdt", tag );
-		Digits ??= cache.FindTag( @"objects\weapons\rifle\battle_rifle\bitmaps\numbers_plate", "bitm" );
+		Digits ??= cache.FindTag( @"objects\weapons\rifle\battle_rifle\bitmaps\numbers_plate", "bitm" )
+			?? cache.FindTag( @"objects\weapons\rifle\assault_rifle\bitmaps\numbers_plate", "bitm" );
 		if ( Palette is null && cache.FindTag( @"ui\chud\globals", "chgd" ) is { Address: not 0 } globals )
 		{
-			// First row of chgd block 0 is the Spartan HUD skin; 28 ARGB32 palette colours start at +4 (outputs 14..41).
-			var row = globals.Data.Element( 0, 0x74, 0 );
-			if ( !row.IsNull )
+			if ( reach )
 			{
-				var colors = new uint[28];
-				for ( var i = 0; i < colors.Length; i++ )
-					colors[i] = row.U32( 4 + i * 4 );
-				Palette = colors;
+				// Reach's chgd block 0 (stride 0x534) holds 32 linear float4 (a, r, g, b) palette colours at +4 (outputs 18..49).
+				var row = globals.Data.Element( 0, 0x534, 0 );
+				if ( !row.IsNull )
+				{
+					var colors = new uint[32];
+					for ( var i = 0; i < colors.Length; i++ )
+						colors[i] = PackLinearRgb( row.F32( 8 + i * 16 ), row.F32( 12 + i * 16 ), row.F32( 16 + i * 16 ) );
+					Palette = colors;
+				}
+			}
+			else
+			{
+				// First row of chgd block 0 is the Spartan HUD skin; 28 ARGB32 palette colours start at +4 (outputs 14..41).
+				var row = globals.Data.Element( 0, 0x74, 0 );
+				if ( !row.IsNull )
+				{
+					var colors = new uint[28];
+					for ( var i = 0; i < colors.Length; i++ )
+						colors[i] = row.U32( 4 + i * 4 );
+					Palette = colors;
+				}
 			}
 		}
 	}
 
-	// Resolves a chud_render_data color_input index to ARGB32 (chud_render_data_fetch_color_output).
-	public uint ResolveColor( int outputIndex, uint customA, uint customB, uint customC, uint customD ) => outputIndex switch
+	internal static uint PackLinearRgb( float r, float g, float b )
 	{
-		0 => customA,
-		1 => customB,
-		2 => customC,
-		3 => customD,
-		>= 14 when Palette is not null && outputIndex - 14 < Palette.Length => Palette[outputIndex - 14],
-		14 => 0x00031C38u,
-		15 => 0x00248BFFu,
-		16 => 0x005DA9FFu,
-		17 => 0x00F02525u,
-		18 => 0x003795FFu,
-		19 => 0x00F60606u,
-		20 => 0x0000FF00u,
-		_ => 0u,
-	};
+		static uint Byte( float v ) => (uint)Math.Clamp( (int)MathF.Round( v * 255f ), 0, 255 );
+		return (Byte( r ) << 16) | (Byte( g ) << 8) | Byte( b );
+	}
+
+	// Resolves a chud_render_data color_input index to ARGB32 (chud_render_data_fetch_color_output).
+	public uint ResolveColor( int outputIndex, uint customA, uint customB, uint customC, uint customD )
+	{
+		if ( outputIndex is >= 0 and <= 3 )
+			return outputIndex switch { 0 => customA, 1 => customB, 2 => customC, _ => customD };
+		if ( outputIndex >= _paletteBase && Palette is not null && outputIndex - _paletteBase < Palette.Length )
+			return Palette[outputIndex - _paletteBase];
+		return outputIndex switch
+		{
+			14 => 0x00031C38u,
+			15 => 0x00248BFFu,
+			16 => 0x005DA9FFu,
+			17 => 0x00F02525u,
+			18 => 0x003795FFu,
+			19 => 0x00F60606u,
+			20 => 0x0000FF00u,
+			_ => 0u,
+		};
+	}
 
 	public WeaponHud Get( string path )
 	{
@@ -61,8 +88,8 @@ public sealed class WeaponHudData
 }
 
 public enum HudAnchor { TopLeft, TopRight, Crosshair = 4, Frag = 6, Plasma, Spike, Fire, Parent = 12, Center }
-public enum HudInput { Loaded = 8, Reserve, Heat, Battery, GrenadeSelected = 14, GrenadeCount, Charge, Yaw = 28, Pitch = 29 }
-public enum HudShader { Simple, Meter, Text, Gradient = 4, Crosshair }
+public enum HudInput { Loaded = 8, Reserve, Heat, Battery, GrenadeSelected = 14, GrenadeCount, Charge, Yaw = 28, Pitch = 29, WeaponError = 55, WeaponError2 = 56, Autoaim = 57, RemoteDetonate = 69 }
+public enum HudShader { Simple, Meter, Text, Gradient = 4, Crosshair, SingleColorMeter = 9 }
 public enum HudTarget { Normal = 1, Enemy = 4, Headshot = 8, PlasmaTrack = 128 }
 
 // Active (slot 1) CHUD widget animation (.chad) keyframes sampled in Halo3WeaponHud.
@@ -73,6 +100,9 @@ public sealed record HudAnimation(
 	(float TimeMs, float Alpha)[] Alpha,
 	(float TimeMs, float Su, float Sv, float Tu, float Tv)[] Texture )
 {
+	public (float TimeMs, float X, float Y)[] Position { get; init; } = [];
+	public bool IsReach { get; init; }
+
 	public static HudAnimation Read( TagView widget )
 	{
 		var animData = widget.Element( 0x20, 0x78, 0 );
@@ -86,57 +116,121 @@ public sealed record HudAnimation(
 
 		var d = chad.Data;
 		var period = (float)d.U32( 0x58 );
-		var rot = ReadRot( d.Element( 0x10, 0x20, 0 ) );
-		var scl = ReadScale( d.Element( 0x1C, 0x20, 0 ) );
-		var alp = ReadAlpha( d.Element( 0x34, 0x20, 0 ) );
-		var tex = ReadTex( d.Element( 0x4C, 0x20, 0 ) );
+		var rot = ReadRot( d.Element( 0x10, 0x20, 0 ), false );
+		var scl = ReadScale( d.Element( 0x1C, 0x20, 0 ), false );
+		var alp = ReadAlpha( d.Element( 0x34, 0x20, 0 ), false );
+		var tex = ReadTex( d.Element( 0x4C, 0x20, 0 ), false );
 		if ( rot.Length == 0 && scl.Length == 0 && alp.Length == 0 && tex.Length == 0 )
 			return null;
 		return new HudAnimation( inputSlot, (flags & 1) != 0, period, rot, scl, alp, tex );
 	}
 
-	static (float, float)[] ReadRot( TagView ch )
+	public static HudAnimation ReadReach( TagView widget )
+	{
+		var animData = widget.Element( 0x54, 0x64, 0 );
+		if ( animData.IsNull ) return null;
+		// Slot 1 = active animation (entry stride 0x14 -> offset 0x14: u8 flags, u8 function, tagRef chad at +4).
+		var entry = animData.At( 0x14 );
+		var flags = entry.U8( 0 );
+		var inputSlot = entry.U8( 1 );
+		var chad = entry.Reference( 4 );
+		if ( chad is null || chad.Address == 0 ) return null;
+
+		var d = chad.Data;
+		var period = d.F32( 0x70 );
+		var pos = ReadPos( d.Element( 0x04, 0x20, 0 ), true );
+		var rot = ReadRot( d.Element( 0x10, 0x20, 0 ), true );
+		var scl = ReadScale( d.Element( 0x1C, 0x20, 0 ), true );
+		var alp = ReadAlpha( d.Element( 0x34, 0x20, 0 ), true );
+		var tex = ReadTex( d.Element( 0x4C, 0x20, 0 ), true );
+		if ( pos.Length == 0 && rot.Length == 0 && scl.Length == 0 && alp.Length == 0 && tex.Length == 0 )
+			return null;
+		return new HudAnimation( inputSlot, (flags & 1) != 0, period, rot, scl, alp, tex ) { Position = pos, IsReach = true };
+	}
+
+	static float KeyTime( TagView kf, bool reach ) => reach ? kf.F32( 0 ) : kf.U32( 0 );
+
+	static (float, float, float)[] ReadPos( TagView ch, bool reach )
+	{
+		if ( ch.IsNull ) return [];
+		var list = new List<(float, float, float)>();
+		foreach ( var kf in ch.Block( 0, 16 ) )
+			list.Add( (KeyTime( kf, reach ), kf.F32( 4 ), kf.F32( 8 )) );
+		return list.ToArray();
+	}
+
+	static (float, float)[] ReadRot( TagView ch, bool reach )
 	{
 		if ( ch.IsNull ) return [];
 		var list = new List<(float, float)>();
 		foreach ( var kf in ch.Block( 0, 16 ) )
-			list.Add( (kf.U32( 0 ), kf.F32( 4 )) );
+			list.Add( (KeyTime( kf, reach ), kf.F32( 4 )) );
 		return list.ToArray();
 	}
 
-	static (float, float, float)[] ReadScale( TagView ch )
+	static (float, float, float)[] ReadScale( TagView ch, bool reach )
 	{
 		if ( ch.IsNull ) return [];
 		var list = new List<(float, float, float)>();
 		foreach ( var kf in ch.Block( 0, 12 ) )
-			list.Add( (kf.U32( 0 ), kf.F32( 4 ), kf.F32( 8 )) );
+			list.Add( (KeyTime( kf, reach ), kf.F32( 4 ), kf.F32( 8 )) );
 		return list.ToArray();
 	}
 
-	static (float, float)[] ReadAlpha( TagView ch )
+	static (float, float)[] ReadAlpha( TagView ch, bool reach )
 	{
 		if ( ch.IsNull ) return [];
 		var list = new List<(float, float)>();
 		foreach ( var kf in ch.Block( 0, 8 ) )
-			list.Add( (kf.U32( 0 ), kf.F32( 4 )) );
+			list.Add( (KeyTime( kf, reach ), kf.F32( 4 )) );
 		return list.ToArray();
 	}
 
-	static (float, float, float, float, float)[] ReadTex( TagView ch )
+	static (float, float, float, float, float)[] ReadTex( TagView ch, bool reach )
 	{
 		if ( ch.IsNull ) return [];
 		var list = new List<(float, float, float, float, float)>();
 		foreach ( var kf in ch.Block( 0, 20 ) )
-			list.Add( (kf.U32( 0 ), kf.F32( 4 ), kf.F32( 8 ), kf.F32( 12 ), kf.F32( 16 )) );
+			list.Add( (KeyTime( kf, reach ), kf.F32( 4 ), kf.F32( 8 ), kf.F32( 12 ), kf.F32( 16 )) );
 		return list.ToArray();
 	}
 
 	// A time animation runs once from when its widget became active and holds its last key.
+	// Reach extern animations (slots 1/2) sample directly at rawInput * 1000 (milliradians for weapon error, 0..1000 for 0..1 inputs), and slot 3 holds 0.
 	public float SampleTimeMs( float input01, float activeMs )
 	{
+		if ( IsReach )
+		{
+			if ( InputSlot == 3 ) return 0f;
+			if ( InputSlot == 0 )
+			{
+				var t0 = PeriodMs > 0 ? Math.Clamp( activeMs / PeriodMs, 0f, 1f ) : 1f;
+				if ( Reverse ) t0 = 1f - t0;
+				return t0 * (PeriodMs > 0 ? PeriodMs : 1000f);
+			}
+			var v = Reverse ? 1f - input01 : input01;
+			return MathF.Max( 0f, v * 1000f );
+		}
 		var t = InputSlot == 0 ? (PeriodMs > 0 ? Math.Clamp( activeMs / PeriodMs, 0f, 1f ) : 1f) : Math.Clamp( input01, 0f, 1f );
 		if ( Reverse ) t = 1f - t;
 		return t * (PeriodMs > 0 ? PeriodMs : 1000f);
+	}
+
+	public (float X, float Y) SamplePosition( float timeMs )
+	{
+		if ( Position is not { Length: > 0 } ) return (0f, 0f);
+		if ( Position.Length == 1 || timeMs <= Position[0].TimeMs ) return (Position[0].X, Position[0].Y);
+		if ( timeMs >= Position[^1].TimeMs ) return (Position[^1].X, Position[^1].Y);
+		for ( var i = 0; i < Position.Length - 1; i++ )
+		{
+			if ( timeMs <= Position[i + 1].TimeMs )
+			{
+				var span = MathF.Max( 1e-4f, Position[i + 1].TimeMs - Position[i].TimeMs );
+				var frac = (timeMs - Position[i].TimeMs) / span;
+				return (Position[i].X + (Position[i + 1].X - Position[i].X) * frac, Position[i].Y + (Position[i + 1].Y - Position[i].Y) * frac);
+			}
+		}
+		return (Position[^1].X, Position[^1].Y);
 	}
 
 	public float SampleRotation( float timeMs )
@@ -218,7 +312,7 @@ public sealed record HudSprite( TagEntry Bitmap, int Image, int Width, int Heigh
 {
 	public int Sequence { get; init; }
 
-	public static HudSprite Read( TagEntry bitmap, int sequence )
+	public static HudSprite Read( TagEntry bitmap, int sequence, bool manualRect = false, int manualTop = 0, int manualLeft = 0, int manualBottom = 0, int manualRight = 0 )
 	{
 		if ( bitmap is null || bitmap.Address == 0 ) return null;
 		var data = bitmap.Data;
@@ -240,9 +334,39 @@ public sealed record HudSprite( TagEntry Bitmap, int Image, int Width, int Heigh
 			}
 		}
 		var image = data.Element( o.Images, 0x38, index );
-		if ( image.IsNull || !(right > left && bottom > top) ) return null;
-		return new( bitmap, index, (int)MathF.Round( (right - left) * image.U16( 4 + o.ImageEntryShift ) ),
-			(int)MathF.Round( (bottom - top) * image.U16( 6 + o.ImageEntryShift ) ), left, top, right, bottom )
+		if ( image.IsNull ) return null;
+		var imgW = image.U16( 4 + o.ImageEntryShift );
+		var imgH = image.U16( 6 + o.ImageEntryShift );
+		if ( imgW <= 0 || imgH <= 0 ) return null;
+
+		if ( o.ReachFormatEnum )
+		{
+			// Reach MCC upscaled HUD bitmaps in-place to 2x (more_flags bit 0) or 3x (bit 4); logical canvas size divides by D.
+			var moreFlags = image.U8( 9 + o.ImageEntryShift );
+			var divisor = (moreFlags & 0x10) != 0 ? 3f : (moreFlags & 0x01) != 0 ? 2f : 1f;
+			if ( manualRect )
+			{
+				if ( manualRight <= manualLeft || manualBottom <= manualTop ) return null;
+				left = manualLeft * divisor / imgW;
+				right = manualRight * divisor / imgW;
+				top = manualTop * divisor / imgH;
+				bottom = manualBottom * divisor / imgH;
+				return new( bitmap, index, manualRight - manualLeft, manualBottom - manualTop, left, top, right, bottom )
+				{
+					Sequence = sequence,
+				};
+			}
+			if ( !(right > left && bottom > top) ) return null;
+			return new( bitmap, index, (int)MathF.Round( (right - left) * imgW / divisor ),
+				(int)MathF.Round( (bottom - top) * imgH / divisor ), left, top, right, bottom )
+			{
+				Sequence = sequence,
+			};
+		}
+
+		if ( !(right > left && bottom > top) ) return null;
+		return new( bitmap, index, (int)MathF.Round( (right - left) * imgW ),
+			(int)MathF.Round( (bottom - top) * imgH ), left, top, right, bottom )
 		{
 			Sequence = sequence,
 		};
@@ -272,13 +396,19 @@ public sealed class WeaponHud
 		public uint CustomColorC { get; init; }
 		public uint CustomColorD { get; init; }
 		public float[] CustomScalars { get; init; }
-		// Where each of the shader's six scalars comes from: 0 and 1 the external inputs, 2 to 5 the custom scalars.
+		// Where each of the shader's six scalars comes from: 0 and 1 the external inputs, 2 to 5 the custom scalars, -2 constant one.
 		public int[] ScalarOutputs { get; init; }
 		public HudAnimation ActiveAnim { get; init; }
+		public bool IsReach { get; init; }
 
 		public bool ScalarIsInput( int output ) => ScalarOutputs[output] is 0 or 1;
 		public HudInput ScalarInput( int output ) => ScalarOutputs[output] == 1 ? Input2 : Input;
-		public float CustomScalar( int output ) => ScalarOutputs[output] is >= 2 and <= 5 and var i ? CustomScalars[i - 2] : 0f;
+		public float CustomScalar( int output ) => ScalarOutputs[output] switch
+		{
+			-2 => 1f,
+			>= 2 and <= 5 and var i => CustomScalars[i - 2],
+			_ => 0f,
+		};
 
 		public bool Visible( int zoom, bool left, HudTarget target = HudTarget.Normal ) =>
 			(ZoomMask & (1 << (zoom + 1))) != 0 && (HandMask & (left ? 2 : 1)) != 0 &&
@@ -293,6 +423,11 @@ public sealed class WeaponHud
 		LowBattery = data.I32( 0x14 );
 		var widgets = new List<Widget>();
 		Widgets = widgets;
+		if ( data.Cache.Game.Offsets.HudInterface.ReachHud )
+		{
+			ReadReach( data, widgets );
+			return;
+		}
 		foreach ( var group in data.Block( 0, 0x50 ) )
 		{
 			// Weapon stats, crosshair and the grenade collections of the Spartan HUD.
@@ -388,4 +523,309 @@ public sealed class WeaponHud
 			ActiveAnim = anim,
 		} );
 	}
+
+	struct ReachState
+	{
+		public int Zoom;
+		public int Hands;
+		public int Target;
+		public bool Binoculars;
+		public int GrenadeSelect;
+	}
+
+	static void ReadReach( TagView data, List<Widget> widgets )
+	{
+		foreach ( var group in data.Block( 0, 0xDC ) )
+		{
+			var cls = group.U8( 4 );
+			if ( cls is not (1 or 2 or 4) ) continue;
+			if ( group.StringId( 0 )?.EndsWith( "_halfscreen", StringComparison.OrdinalIgnoreCase ) == true ) continue;
+
+			var state = new ReachState { Zoom = 7, Hands = 3 };
+			if ( !ApplyReachState( group, ref state ) ) continue;
+
+			var parent = group.Element( 0x38, 0x1C, 0 );
+			var anchor = parent.IsNull ? HudAnchor.Crosshair : MapReachAnchor( parent.U8( 1 ) );
+
+			// Spartan grenades use one collection with a Datasource (stride 0x20, count at +0x6 = 2: Frag, Plasma) and flag bit 8 to index sprites.
+			if ( cls == 4 )
+			{
+				var ds = group.Element( 0x8C, 0x20, 0 );
+				var count = ds.IsNull ? 2 : Math.Clamp( ds.U16( 6 ) is > 0 and var n ? n : 2, 1, 2 );
+				float iconX = 0, iconY = 0;
+				var hasIconOrigin = false;
+				foreach ( var bw in group.Block( 0x98, 0x9C ) )
+				{
+					var ws = state;
+					if ( !ApplyReachState( bw, ref ws ) || ws.GrenadeSelect != 1 ) continue;
+					var pl = bw.Element( 0x38, 0x1C, 0 );
+					if ( !pl.IsNull )
+					{
+						iconX = pl.F32( 12 );
+						iconY = pl.F32( 16 );
+						hasIconOrigin = true;
+					}
+					for ( var g = 0; g < count; g++ )
+						AddReach( bw, false, default, HudAnchor.Frag + g, ws, widgets, grenadeOffset: g, overrideOffset: (0f, 0f) );
+				}
+				foreach ( var tw in group.Block( 0xA4, 0x84 ) )
+				{
+					var ws = state;
+					if ( !ApplyReachState( tw, ref ws ) || ws.GrenadeSelect != 1 ) continue;
+					var pl = tw.Element( 0x38, 0x1C, 0 );
+					var dx = hasIconOrigin && !pl.IsNull ? pl.F32( 12 ) - iconX : 24f;
+					var dy = hasIconOrigin && !pl.IsNull ? pl.F32( 16 ) - iconY : -16f;
+					for ( var g = 0; g < count; g++ )
+						AddReach( tw, true, default, HudAnchor.Frag + g, ws, widgets, grenadeOffset: g, overrideOffset: (dx, dy) );
+				}
+				continue;
+			}
+
+			if ( cls == 1 && !parent.IsNull && anchor is not (HudAnchor.TopRight or HudAnchor.TopLeft or HudAnchor.Crosshair) ) continue;
+			if ( cls == 2 && !parent.IsNull && !state.Binoculars && anchor is not (HudAnchor.Crosshair or HudAnchor.Center) ) continue;
+			foreach ( var bitmap in group.Block( 0x98, 0x9C ) ) AddReach( bitmap, false, parent, anchor, state, widgets );
+			foreach ( var text in group.Block( 0xA4, 0x84 ) ) AddReach( text, true, parent, anchor, state, widgets );
+		}
+	}
+
+	static void AddReach( TagView w, bool text, TagView parent, HudAnchor anchor, ReachState state, List<Widget> widgets,
+		int grenadeOffset = -1, (float X, float Y)? overrideOffset = null )
+	{
+		if ( !ApplyReachState( w, ref state ) ) return;
+		var placement = w.Element( 0x38, 0x1C, 0 );
+		var render = w.Element( 0x70, 0x78, 0 );
+		if ( placement.IsNull || render.IsNull ) return;
+
+		if ( state.Binoculars )
+		{
+			anchor = HudAnchor.Center;
+			state.Zoom &= 6;
+		}
+		if ( state.Zoom == 0 ) return;
+
+		var shader = MapReachShader( render.U8( 0 ) );
+		if ( (int)shader < 0 ) return;
+
+		var input = MapReachInput( w.U16( 8 ) );
+		var input2 = MapReachInput( w.U16( 10 ) );
+		var zoomLabel = 0;
+		if ( text && input is not (HudInput.Loaded or HudInput.Reserve or HudInput.Battery or HudInput.GrenadeCount) )
+		{
+			var label = w.StringId( 0x80 );
+			if ( label?.EndsWith( 'x' ) != true || !int.TryParse( label[..^1], out zoomLabel ) ) return;
+		}
+		if ( !text && shader is not (HudShader.Simple or HudShader.Crosshair or HudShader.Meter or HudShader.Gradient or HudShader.SingleColorMeter) ) return;
+		if ( !text && shader == HudShader.Meter && (input is not (HudInput.Loaded or HudInput.Battery or HudInput.Charge or HudInput.Heat) || w.StringId( 0 )?.StartsWith( "meter_border" ) == true) )
+			return;
+
+		var anim = text ? null : HudAnimation.ReadReach( w );
+		// Skip dormant flash overlays whose active animation holds alpha at 0.
+		if ( anim is { Alpha.Length: > 0 } && Array.TrueForAll( anim.Alpha, k => k.Alpha <= 0.001f ) )
+			return;
+
+		var flags = text ? 0u : w.U32( 0x7C );
+		HudSprite sprite = null;
+		if ( !text )
+		{
+			var seq = w.U8( 0x90 ) + (grenadeOffset >= 0 && (flags & 0x100) != 0 ? grenadeOffset : 0);
+			var manual = (flags & 0x800000) != 0;
+			sprite = HudSprite.Read( w.Reference( 0x80 ), seq, manual, w.I16( 0x94 ), w.I16( 0x96 ), w.I16( 0x98 ), w.I16( 0x9A ) );
+			if ( sprite is null ) return;
+		}
+
+		var x = overrideOffset?.X ?? placement.F32( 12 );
+		var y = overrideOffset?.Y ?? placement.F32( 16 );
+		var sx = placement.F32( 20 );
+		var sy = placement.F32( 24 );
+		var childAnchor = MapReachAnchor( placement.U8( 1 ) );
+		if ( grenadeOffset >= 0 )
+		{
+			// Grenade expansion passes the target Frag/Plasma anchor directly.
+		}
+		else if ( state.Binoculars )
+		{
+			// Reach's binoculars collection sits at Crosshair B with y=-120 to undo Reach's lowered crosshair; keep its scale centered on the screen.
+			if ( childAnchor == HudAnchor.Parent && !parent.IsNull )
+			{
+				x *= parent.F32( 20 );
+				y *= parent.F32( 24 );
+				sx *= parent.F32( 20 );
+				sy *= parent.F32( 24 );
+			}
+			anchor = HudAnchor.Center;
+		}
+		else if ( childAnchor == HudAnchor.Parent && !parent.IsNull )
+		{
+			x = parent.F32( 12 ) + x * parent.F32( 20 );
+			y = parent.F32( 16 ) + y * parent.F32( 24 );
+			sx *= parent.F32( 20 );
+			sy *= parent.F32( 24 );
+		}
+		else
+		{
+			anchor = childAnchor;
+		}
+		if ( (int)anchor < 0 ) return;
+
+		// Reach stores Origin in [0, 1] with (0.5, 0.5) centered; Halo 3 uses [-1, +1] with (0, 0) centered.
+		var originX = placement.F32( 4 ) * 2f - 1f;
+		var originY = placement.F32( 8 ) * 2f - 1f;
+		var customA = WeaponHudData.PackLinearRgb( render.F32( 0x08 ), render.F32( 0x0C ), render.F32( 0x10 ) );
+		var customB = WeaponHudData.PackLinearRgb( render.F32( 0x18 ), render.F32( 0x1C ), render.F32( 0x20 ) );
+		var customC = WeaponHudData.PackLinearRgb( render.F32( 0x28 ), render.F32( 0x2C ), render.F32( 0x30 ) );
+		var customD = WeaponHudData.PackLinearRgb( render.F32( 0x38 ), render.F32( 0x3C ), render.F32( 0x40 ) );
+
+		widgets.Add( new( anchor, state.Zoom, state.Hands, state.Target, shader, input, x, y, originX, originY, sx, sy,
+			(flags & 1) != 0, (flags & 2) != 0, (flags & 8) != 0, sprite )
+		{
+			ZoomLabel = zoomLabel,
+			Input2 = input2,
+			Wrap = (flags & 0x20) != 0,
+			ColorInputA = render.U16( 0x54 ),
+			ColorInputB = render.U16( 0x56 ),
+			ColorInputC = render.U16( 0x58 ),
+			ColorInputD = render.U16( 0x5A ),
+			CustomColorA = customA,
+			CustomColorB = customB,
+			CustomColorC = customC,
+			CustomColorD = customD,
+			CustomScalars = [render.F32( 0x44 ), render.F32( 0x48 ), render.F32( 0x4C ), render.F32( 0x50 )],
+			ScalarOutputs =
+			[
+				MapReachScalarOutput( render.U16( 0x60 ) ), MapReachScalarOutput( render.U16( 0x62 ) ),
+				MapReachScalarOutput( render.U16( 0x64 ) ), MapReachScalarOutput( render.U16( 0x66 ) ),
+				MapReachScalarOutput( render.U16( 0x68 ) ), MapReachScalarOutput( render.U16( 0x6A ) ),
+			],
+			ActiveAnim = anim,
+			IsReach = true,
+		} );
+	}
+
+	// Reach State Data (0x38): CNF Yes groups (+0x00) and forbidden No groups (+0x18); Flash (+0x0C) does not hide widgets.
+	static bool ApplyReachState( TagView widget, ref ReachState state )
+	{
+		var s = widget.Element( 0x1C, 0x38, 0 );
+		if ( s.IsNull ) return true;
+
+		foreach ( var group in s.Block( 0x00, 0x0C ) )
+		{
+			var triggers = group.Block( 0, 8 );
+			if ( triggers.Count == 0 ) continue;
+			var staticPass = false;
+			var zoomMask = 0;
+			var handMask = 0;
+			var targetMask = 0;
+			var binoculars = false;
+			var grenadeSelect = 0;
+
+			foreach ( var t in triggers )
+			{
+				var inverted = (t.U8( 0 ) & 1) != 0;
+				var id = t.I32( 4 );
+				switch ( id )
+				{
+					case 83: zoomMask |= inverted ? 1 : 6; break;
+					case 84: zoomMask |= inverted ? 6 : 1; break;
+					case 85: zoomMask |= inverted ? 5 : 2; break;
+					case 86: zoomMask |= inverted ? 3 : 4; break;
+					case 97: handMask |= inverted ? 2 : 1; break;
+					case 98: handMask |= inverted ? 1 : 2; break;
+					case 102: targetMask |= inverted ? (int)HudTarget.Normal : (int)(HudTarget.Enemy | HudTarget.Headshot); break;
+					case 103: targetMask |= inverted ? (int)(HudTarget.Normal | HudTarget.Enemy) : (int)HudTarget.Headshot; break;
+					case 106: if ( !inverted ) targetMask |= (int)HudTarget.PlasmaTrack; else staticPass = true; break;
+					case 49: if ( !inverted ) binoculars = true; else staticPass = true; break;
+					case 93: if ( !inverted ) grenadeSelect |= 1; else grenadeSelect |= 2; break;
+					case 94: if ( !inverted ) grenadeSelect |= 2; else grenadeSelect |= 1; break;
+					case 1:
+					case 67:
+						if ( !inverted ) staticPass = true;
+						break;
+					default:
+						if ( inverted ) staticPass = true;
+						break;
+				}
+			}
+
+			if ( staticPass ) continue;
+			if ( zoomMask != 0 ) { state.Zoom &= zoomMask; continue; }
+			if ( handMask != 0 ) { state.Hands &= handMask; continue; }
+			if ( targetMask != 0 ) { state.Target = state.Target == 0 ? targetMask : (state.Target & targetMask); continue; }
+			if ( binoculars ) { state.Binoculars = true; continue; }
+			if ( grenadeSelect != 0 ) { state.GrenadeSelect = grenadeSelect; continue; }
+			return false;
+		}
+
+		foreach ( var group in s.Block( 0x18, 0x0C ) )
+		{
+			foreach ( var t in group.Block( 0, 8 ) )
+			{
+				var inverted = (t.U8( 0 ) & 1) != 0;
+				var id = t.I32( 4 );
+				if ( inverted ) continue;
+				switch ( id )
+				{
+					case 83: state.Zoom &= ~6; break;
+					case 84: state.Zoom &= ~1; break;
+					case 85: state.Zoom &= ~2; break;
+					case 86: state.Zoom &= ~4; break;
+					case 97: state.Hands &= ~1; break;
+					case 98: state.Hands &= ~2; break;
+					case 1:
+					case 67:
+						return false;
+				}
+			}
+		}
+
+		return state.Zoom != 0 && state.Hands != 0;
+	}
+
+	static HudAnchor MapReachAnchor( int anchor ) => anchor switch
+	{
+		0 => HudAnchor.Parent,
+		1 => HudAnchor.TopLeft,
+		3 => HudAnchor.TopRight,
+		4 => HudAnchor.Center,
+		17 => HudAnchor.Crosshair,
+		_ => (HudAnchor)(-1),
+	};
+
+	static HudShader MapReachShader( int shader ) => shader switch
+	{
+		0 or 1 => HudShader.Simple,
+		2 => HudShader.Meter,
+		3 => HudShader.Text,
+		5 => HudShader.Gradient,
+		6 => HudShader.Crosshair,
+		10 => HudShader.SingleColorMeter,
+		_ => (HudShader)(-1),
+	};
+
+	static HudInput MapReachInput( int input ) => input switch
+	{
+		1 => (HudInput)1,
+		37 => HudInput.Yaw,
+		38 => HudInput.Pitch,
+		47 => HudInput.Loaded,
+		48 => HudInput.Reserve,
+		50 => HudInput.Heat,
+		52 => HudInput.Battery,
+		55 => HudInput.WeaponError,
+		56 => HudInput.WeaponError2,
+		57 => HudInput.Autoaim,
+		64 => HudInput.GrenadeCount,
+		66 => HudInput.Charge,
+		69 => HudInput.RemoteDetonate,
+		_ => 0,
+	};
+
+	// Reach scalar outputs shift +2 (0=Zero, 1=One, 2=InputA, 3=InputB, 4..7=CustomA..D) vs Halo 3 (0=InputA, 1=InputB, 2..5=CustomA..D).
+	static int MapReachScalarOutput( int output ) => output switch
+	{
+		1 => -2,
+		2 => 0,
+		3 => 1,
+		>= 4 and <= 7 => output - 2,
+		_ => -1,
+	};
 }
