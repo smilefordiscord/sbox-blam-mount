@@ -314,7 +314,7 @@ public static class DestructiblePropReader
 
 		// Map each phmo rigid body index to the phmo region names whose first permutation owns it.
 		var reader = PhysicsTagReader.FromTag( phmoTag.Data );
-		var phmoRegions = reader.Block( PhysicsModelPlan.RegionsBlockOffset, PhysicsModelPlan.RegionSize );
+		var phmoRegions = reader.Block( reader.Offsets.Regions, PhysicsModelPlan.RegionSize );
 		if ( phmoRegions.Count > 0 )
 		{
 			var regionsOfRb = new Dictionary<int, HashSet<string>>();

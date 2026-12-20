@@ -72,7 +72,7 @@ public enum PhysicsNodePose
 // How Halo poses a render model node while the physics model moves the object (a ragdoll); Body moves it, -1 for none.
 public sealed record PhysicsPlanNode( string Node, string Parent, PhysicsNodePose Pose, int Body, Vector3 Position, Quaternion Rotation );
 
-// Lightweight read view over a Halo 3 phmo struct, backed either by a CacheFile TagView or a synthetic byte buffer for unit tests.
+// Lightweight read view over a Gen3 phmo struct, backed either by a CacheFile TagView or a synthetic byte buffer for unit tests.
 public readonly struct PhysicsTagReader
 {
 	readonly TagView _tag;
@@ -80,8 +80,10 @@ public readonly struct PhysicsTagReader
 	readonly int _offset;
 	readonly Func<uint, int> _resolvePointer;
 	readonly Func<uint, string> _resolveString;
+	readonly PhysicsModelOffsets _offsets;
 
 	public bool IsNull => _tag.IsNull && _bytes is null;
+	internal PhysicsModelOffsets Offsets => _offsets ?? Gen3Game.Halo3.Offsets.PhysicsModel;
 
 	PhysicsTagReader( TagView tag )
 	{
@@ -90,21 +92,23 @@ public readonly struct PhysicsTagReader
 		_offset = 0;
 		_resolvePointer = null;
 		_resolveString = null;
+		_offsets = tag.Cache?.Game.Offsets.PhysicsModel;
 	}
 
-	PhysicsTagReader( byte[] bytes, int offset, Func<uint, int> resolvePointer, Func<uint, string> resolveString )
+	PhysicsTagReader( byte[] bytes, int offset, Func<uint, int> resolvePointer, Func<uint, string> resolveString, PhysicsModelOffsets offsets )
 	{
 		_tag = default;
 		_bytes = bytes;
 		_offset = offset;
 		_resolvePointer = resolvePointer;
 		_resolveString = resolveString;
+		_offsets = offsets;
 	}
 
 	public static PhysicsTagReader FromTag( TagView tag ) => new( tag );
 
-	public static PhysicsTagReader FromBytes( byte[] bytes, int offset = 0, Func<uint, int> resolvePointer = null, Func<uint, string> resolveString = null ) =>
-		new( bytes, offset, resolvePointer ?? (p => (int)p), resolveString ?? (_ => "") );
+	public static PhysicsTagReader FromBytes( byte[] bytes, int offset = 0, Func<uint, int> resolvePointer = null, Func<uint, string> resolveString = null, PhysicsModelOffsets offsets = null ) =>
+		new( bytes, offset, resolvePointer ?? (p => (int)p), resolveString ?? (_ => ""), offsets );
 
 	public short I16( int field ) => _bytes is null ? _tag.I16( field ) : BinaryPrimitives.ReadInt16LittleEndian( _bytes.AsSpan( _offset + field, 2 ) );
 	public ushort U16( int field ) => _bytes is null ? _tag.U16( field ) : BinaryPrimitives.ReadUInt16LittleEndian( _bytes.AsSpan( _offset + field, 2 ) );
@@ -141,7 +145,7 @@ public readonly struct PhysicsTagReader
 
 		var elements = new PhysicsTagReader[count];
 		for ( var i = 0; i < count; i++ )
-			elements[i] = new PhysicsTagReader( _bytes, first + i * elementSize, _resolvePointer, _resolveString );
+			elements[i] = new PhysicsTagReader( _bytes, first + i * elementSize, _resolvePointer, _resolveString, _offsets );
 		return elements;
 	}
 }
@@ -154,7 +158,7 @@ public sealed class PhysicsModelPlan
 	public const int NodeEdgesBlockOffset = 0x4C;
 	public const int NodeEdgeSize = 0x1C;
 	public const int NodeEdgeConstraintsOffset = 0x08;
-	public const int NodeEdgeConstraintSize = 0x0C;
+	public const int NodeEdgeConstraintSize = 0x24;
 
 	public const int RigidBodiesBlockOffset = 0x58;
 	public const int RigidBodySize = 0xC0;
@@ -377,10 +381,11 @@ public sealed class PhysicsModelPlan
 		IReadOnlyList<int> renderNodeParents = null, IReadOnlyList<(Vector3 Translation, Quaternion Rotation)> renderPose = null ) =>
 		new( null, physicsNodes, rigidBodies, constraints, [], null, renderNodeNames, renderNodeParents, renderPose );
 
-	// Decodes the rigid bodies from a Halo 3 phmo tag together with their shapes, inertia tensors, flags and default-permutation membership.
+	// Decodes the rigid bodies from a phmo tag together with their shapes, inertia tensors, flags and default-permutation membership.
 	static List<PhysicsModelBodyData> ReadRigidBodies( PhysicsModelTag physics, PhysicsTagReader data, IReadOnlyDictionary<string, string> permutations )
 	{
-		var rawBodies = data.Block( RigidBodiesBlockOffset, RigidBodySize );
+		var o = data.Offsets;
+		var rawBodies = data.Block( o.RigidBodies, o.RigidBodySize );
 		var defaults = ReadDefaultBodies( data, physics.RigidBodies, permutations );
 
 		// Map PhysicsModelTag.ReadBodyShapes() back to rigid body indices in order.
@@ -401,10 +406,10 @@ public sealed class PhysicsModelPlan
 			var hasRaw = i < rawBodies.Count;
 			var raw = hasRaw ? rawBodies[i] : default;
 			var flags = hasRaw ? raw.U16( 0x18 ) : 0;
-			var com = hasRaw ? raw.Vec3( 0x70 ) : Vector3.Zero;
-			var ix = hasRaw ? raw.Vec3( 0x80 ) : Vector3.UnitX;
-			var iy = hasRaw ? raw.Vec3( 0x90 ) : Vector3.UnitY;
-			var iz = hasRaw ? raw.Vec3( 0xA0 ) : Vector3.UnitZ;
+			var com = hasRaw ? raw.Vec3( o.RigidBodyCenterOfMass ) : Vector3.Zero;
+			var ix = hasRaw ? raw.Vec3( o.RigidBodyInertiaX ) : Vector3.UnitX;
+			var iy = hasRaw ? raw.Vec3( o.RigidBodyInertiaY ) : Vector3.UnitY;
+			var iz = hasRaw ? raw.Vec3( o.RigidBodyInertiaZ ) : Vector3.UnitZ;
 			var shapes = shapesByBody[i] ?? Array.Empty<PhysicsSolidShape>();
 			var isDefault = defaults is null || defaults.Contains( i );
 
@@ -417,7 +422,8 @@ public sealed class PhysicsModelPlan
 	// Rigid body indices in each region's chosen permutation (the one permutations names for the region, else its first), plus any body no permutation lists; null for all bodies.
 	public static HashSet<int> ReadDefaultBodies( PhysicsTagReader data, IReadOnlyList<PhysicsRigidBody> rigidBodies = null, IReadOnlyDictionary<string, string> permutations = null )
 	{
-		var regions = data.Block( RegionsBlockOffset, RegionSize );
+		var o = data.Offsets;
+		var regions = data.Block( o.Regions, RegionSize );
 		if ( regions.Count == 0 )
 			return null;
 
@@ -442,7 +448,7 @@ public sealed class PhysicsModelPlan
 			}
 		}
 
-		var total = rigidBodies?.Count ?? data.Count( RigidBodiesBlockOffset );
+		var total = rigidBodies?.Count ?? data.Count( o.RigidBodies );
 		for ( var i = 0; i < total; i++ )
 		{
 			if ( !listed.Contains( i ) )
@@ -452,19 +458,20 @@ public sealed class PhysicsModelPlan
 		return bodies;
 	}
 
-	// Decodes every Havok constraint block (hinge, limited hinge, ragdoll, stiff spring, ball-and-socket, prismatic) and node edge flags/friction from a Halo 3 phmo.
+	// Decodes every Havok constraint block (hinge, limited hinge, ragdoll, stiff spring, ball-and-socket, prismatic) and node edge flags/friction from a phmo.
 	public static List<PhysicsModelConstraint> ReadConstraints( PhysicsTagReader data )
 	{
+		var o = data.Offsets;
 		var rigid = new HashSet<(int Kind, int Index)>();
 		var edgeFriction = new Dictionary<(int Edge, int Kind, int Index), float>();
-		var edges = data.Block( NodeEdgesBlockOffset, NodeEdgeSize );
+		var edges = data.Block( o.NodeEdges, NodeEdgeSize );
 		for ( var edgeIndex = 0; edgeIndex < edges.Count; edgeIndex++ )
 		{
-			foreach ( var c in edges[edgeIndex].Block( NodeEdgeConstraintsOffset, NodeEdgeConstraintSize ) )
+			foreach ( var c in edges[edgeIndex].Block( NodeEdgeConstraintsOffset, o.NodeEdgeConstraintSize ) )
 			{
 				int kind = c.I16( 0x00 );
 				int index = c.I16( 0x02 );
-				if ( (c.U32( 0x04 ) & 1) != 0 )
+				if ( (c.U32( 0x04 ) & o.NodeEdgeConstraintRigidFlagMask) != 0 )
 					rigid.Add( (kind, index) );
 				edgeFriction.TryAdd( (edgeIndex, kind, index), c.F32( 0x08 ) );
 			}
@@ -492,10 +499,10 @@ public sealed class PhysicsModelPlan
 			}
 		}
 
-		Add( PhysicsModelConstraintKind.Hinge, HingeConstraintsBlockOffset, HingeConstraintSize );
-		Add( PhysicsModelConstraintKind.LimitedHinge, LimitedHingeConstraintsBlockOffset, LimitedHingeConstraintSize,
+		Add( PhysicsModelConstraintKind.Hinge, o.Hinges, HingeConstraintSize );
+		Add( PhysicsModelConstraintKind.LimitedHinge, o.LimitedHinges, LimitedHingeConstraintSize,
 			( c, edge, x ) => x with { Friction = edge != 0 ? edge : c.F32( 0x78 ), Limit = c.Vec2( 0x7C ) } );
-		Add( PhysicsModelConstraintKind.Ragdoll, RagdollConstraintsBlockOffset, RagdollConstraintSize,
+		Add( PhysicsModelConstraintKind.Ragdoll, o.Ragdolls, RagdollConstraintSize,
 			( c, edge, x ) => x with
 			{
 				Limit = c.Vec2( 0x78 ),
@@ -503,10 +510,10 @@ public sealed class PhysicsModelPlan
 				Plane = c.Vec2( 0x88 ),
 				Friction = edge != 0 ? edge : c.F32( 0x90 ),
 			} );
-		Add( PhysicsModelConstraintKind.StiffSpring, StiffSpringConstraintsBlockOffset, StiffSpringConstraintSize,
+		Add( PhysicsModelConstraintKind.StiffSpring, o.StiffSprings, StiffSpringConstraintSize,
 			( c, _, x ) => x with { SpringLength = c.F32( 0x78 ) } );
-		Add( PhysicsModelConstraintKind.BallAndSocket, BallAndSocketConstraintsBlockOffset, BallAndSocketConstraintSize );
-		Add( PhysicsModelConstraintKind.Prismatic, PrismaticConstraintsBlockOffset, PrismaticConstraintSize,
+		Add( PhysicsModelConstraintKind.BallAndSocket, o.BallAndSocket, BallAndSocketConstraintSize );
+		Add( PhysicsModelConstraintKind.Prismatic, o.Prismatics, PrismaticConstraintSize,
 			( c, _, x ) => x with { Limit = c.Vec2( 0x78 ), Friction = c.F32( 0x80 ) } );
 
 		return constraints;

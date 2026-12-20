@@ -7,6 +7,62 @@ namespace Blam.Halo3.Tags;
 using Quaternion = System.Numerics.Quaternion;
 using Vector3 = System.Numerics.Vector3;
 
+// Per-game tag block offsets, element sizes and field layouts for phmo; defaults are Halo 3 (and ODST).
+public sealed record PhysicsModelOffsets
+{
+	public int Mass { get; init; } = 0x04;
+	public int PhantomTypes { get; init; } = 0x34;
+	public int PhantomTypeSize { get; init; } = PhantomType.Size;
+	public int PhantomTypeMarker { get; init; } = 0x08;
+	public int PhantomTypeAlignmentMarker { get; init; } = 0x0C;
+	public int PhantomTypeFloats { get; init; } = 0x18;
+	public int NodeEdges { get; init; } = 0x4C;
+	public int NodeEdgeConstraintSize { get; init; } = 0x24;
+	public uint NodeEdgeConstraintRigidFlagMask { get; init; } = 1u;
+	public int RigidBodies { get; init; } = 0x58;
+	public int RigidBodySize { get; init; } = 0xC0;
+	public int RigidBodyMotionType { get; init; } = 0x1A;
+	public bool RigidBodyMotionTypeIsByte { get; init; }
+	public int RigidBodyLinearDamping { get; init; } = 0x24;
+	public int RigidBodyAngularDamping { get; init; } = 0x28;
+	public int RigidBodyShapeType { get; init; } = 0x58;
+	public int RigidBodyShapeIndex { get; init; } = 0x5A;
+	public int RigidBodyMass { get; init; } = 0x60;
+	public int RigidBodyCenterOfMass { get; init; } = 0x70;
+	public int RigidBodyInertiaX { get; init; } = 0x80;
+	public int RigidBodyInertiaY { get; init; } = 0x90;
+	public int RigidBodyInertiaZ { get; init; } = 0xA0;
+	public int Materials { get; init; } = 0x64;
+	public int MaterialSize { get; init; } = 0x0C;
+	public int MaterialGlobalName { get; init; } = 0x04;
+	public int MaterialPhantomType { get; init; } = 0x08;
+	public bool ShapeMaterialIndexIsByte { get; init; }
+	public int Spheres { get; init; } = 0x70;
+	public int SphereSize { get; init; } = 0xA0;
+	public int SphereTranslation { get; init; } = 0x90;
+	public int Pills { get; init; } = 0x88;
+	public int Boxes { get; init; } = 0x94;
+	public int Polyhedra { get; init; } = 0xAC;
+	public int PolyhedronSize { get; init; } = 0xA0;
+	public int FourVectors { get; init; } = 0xB8;
+	public int Lists { get; init; } = 0xDC;
+	public int ListSize { get; init; } = 0x60;
+	public int ListShapes { get; init; } = 0xE8;
+	public int Mopps { get; init; } = 0xF4;
+	public int MoppSize { get; init; } = 0x40;
+	public int MoppChildShapeType { get; init; } = 0x28;
+	public int MoppChildShapeIndex { get; init; } = 0x2A;
+	public int Hinges { get; init; } = 0x114;
+	public int Ragdolls { get; init; } = 0x120;
+	public int Regions { get; init; } = 0x12C;
+	public int Nodes { get; init; } = 0x138;
+	public int LimitedHinges { get; init; } = 0x15C;
+	public int BallAndSocket { get; init; } = 0x168;
+	public int StiffSprings { get; init; } = 0x174;
+	public int Prismatics { get; init; } = 0x180;
+	public int Phantoms { get; init; } = 0x18C;
+}
+
 // How Havok moves a rigid body (phmo rigid body +0x1A): the first four simulate, keyframed bodies follow animation, fixed ones never move.
 public enum PhysicsMotion
 {
@@ -80,21 +136,27 @@ public sealed class PhysicsModelTag
 	{
 		Tag = tag;
 		var data = tag.Data;
-		Mass = data.F32( 4 );
-		RigidBodies = data.Block( 0x58, 0xC0 ).Select( b => new PhysicsRigidBody(
-			b.I16( 0 ), b.I16( 2 ), b.I16( 4 ), (PhysicsMotion)b.U16( 0x1A ), b.F32( 0x60 ), b.F32( 0x24 ), b.F32( 0x28 ) ) ).ToList();
+		var o = tag.Cache.Game.Offsets.PhysicsModel;
+		Mass = data.F32( o.Mass );
+		RigidBodies = data.Block( o.RigidBodies, o.RigidBodySize ).Select( b => new PhysicsRigidBody(
+			b.I16( 0 ), b.I16( 2 ), b.I16( 4 ),
+			(PhysicsMotion)(o.RigidBodyMotionTypeIsByte ? b.U8( o.RigidBodyMotionType ) : b.U16( o.RigidBodyMotionType )),
+			b.F32( o.RigidBodyMass ), b.F32( o.RigidBodyLinearDamping ), b.F32( o.RigidBodyAngularDamping ) ) ).ToList();
 
-		PhantomTypes = data.Block( 0x34, PhantomType.Size ).Select( t => PhantomType.FromTag( t.U32( 0 ), true, t.StringId( 0x8 ), t.StringId( 0xC ),
-			Enumerable.Range( 0, 10 ).Select( k => t.F32( 0x18 + k * 4 ) ).ToArray() ) ).ToList();
-		Phantoms = PhantomTypes.Count == 0 ? [] : ReadPhantoms( data );
-		Nodes = data.Block( 0x138, 0xC ).Select( n => n.StringId( 0 ) ?? "" ).ToList();
+		PhantomTypes = data.Block( o.PhantomTypes, o.PhantomTypeSize ).Select( t => PhantomType.FromTag( t.U32( 0 ), true,
+			t.StringId( o.PhantomTypeMarker ), t.StringId( o.PhantomTypeAlignmentMarker ),
+			Enumerable.Range( 0, 10 ).Select( k => t.F32( o.PhantomTypeFloats + k * 4 ) ).ToArray() ) ).ToList();
+		Phantoms = PhantomTypes.Count == 0 ? [] : ReadPhantoms( data, o );
+		Nodes = data.Block( o.Nodes, 0xC ).Select( n => n.StringId( 0 ) ?? "" ).ToList();
 	}
 
-	List<PhysicsPhantom> ReadPhantoms( TagView data )
+	static int ShapeMaterialIndex( TagView shape, PhysicsModelOffsets o ) => o.ShapeMaterialIndexIsByte ? shape.I8( 0x4 ) : shape.I16( 0x4 );
+
+	List<PhysicsPhantom> ReadPhantoms( TagView data, PhysicsModelOffsets o )
 	{
 		// The node of the rigid body whose shapes hold each phantom.
-		var listStarts = Starts( data.Block( 0xDC, 0x60 ), 0x38 );
-		var listShapes = data.Block( 0xE8, 0x20 );
+		var listStarts = Starts( data.Block( o.Lists, o.ListSize ), 0x38 );
+		var listShapes = data.Block( o.ListShapes, 0x20 );
 		var nodeOf = new Dictionary<int, int>();
 		void Walk( ShapeType type, int index, int node, int depth )
 		{
@@ -105,27 +167,27 @@ public sealed class PhysicsModelTag
 				case ShapeType.Phantom:
 					nodeOf.TryAdd( index, node );
 					return;
-				case ShapeType.List when data.Element( 0xDC, 0x60, index ) is { IsNull: false } list:
+				case ShapeType.List when data.Element( o.Lists, o.ListSize, index ) is { IsNull: false } list:
 					for ( var i = 0; i < list.I32( 0x38 ) && listStarts[index] + i < listShapes.Count; i++ )
 						Walk( (ShapeType)listShapes[listStarts[index] + i].I16( 0 ), listShapes[listStarts[index] + i].I16( 2 ), node, depth + 1 );
 					return;
-				case ShapeType.Mopp when data.Element( 0xF4, 0x40, index ) is { IsNull: false } mopp:
-					Walk( (ShapeType)mopp.I16( 0x28 ), mopp.I16( 0x2A ), node, depth + 1 );
+				case ShapeType.Mopp when data.Element( o.Mopps, o.MoppSize, index ) is { IsNull: false } mopp:
+					Walk( (ShapeType)mopp.I16( o.MoppChildShapeType ), mopp.I16( o.MoppChildShapeIndex ), node, depth + 1 );
 					return;
 			}
 		}
-		foreach ( var body in data.Block( 0x58, 0xC0 ) )
-			Walk( (ShapeType)body.I16( 0x58 ), body.I16( 0x5A ), System.Math.Max( (int)body.I16( 0 ), 0 ), 0 );
+		foreach ( var body in data.Block( o.RigidBodies, o.RigidBodySize ) )
+			Walk( (ShapeType)body.I16( o.RigidBodyShapeType ), body.I16( o.RigidBodyShapeIndex ), System.Math.Max( (int)body.I16( 0 ), 0 ), 0 );
 
-		// The shape's material (+0x4) names its phantom type (+0x8 in the material); the shape's byte at 0x1E is the index of the phantom it is (Guardian's lift: phantom 0, the top, is of type 1, "out").
-		var materials = data.Block( 0x64, 0xC );
-		int PhantomTypeOf( TagView shape ) => shape.I16( 0x4 ) is var m && m >= 0 && m < materials.Count && materials[m].I16( 0x8 ) is var t && t >= 0 ? t : shape.I8( 0x1E );
+		// The shape's material (+0x4) names its phantom type in the material; the shape's byte at 0x1E is the index of the phantom it is (Guardian's lift: phantom 0, the top, is of type 1, "out").
+		var materials = data.Block( o.Materials, o.MaterialSize );
+		int PhantomTypeOf( TagView shape ) => ShapeMaterialIndex( shape, o ) is var m && m >= 0 && m < materials.Count && materials[m].I16( o.MaterialPhantomType ) is var t && t >= 0 ? t : shape.I8( 0x1E );
 
-		var fourStarts = Starts( data.Block( 0xAC, 0xA0 ), 0x78 );
-		var fourVectors = data.Block( 0xB8, 0x30 );
+		var fourStarts = Starts( data.Block( o.Polyhedra, o.PolyhedronSize ), 0x78 );
+		var fourVectors = data.Block( o.FourVectors, 0x30 );
 		var phantoms = new List<PhysicsPhantom>();
 		var p = 0;
-		foreach ( var phantom in data.Block( 0x18C, 0x58 ) )
+		foreach ( var phantom in data.Block( o.Phantoms, 0x58 ) )
 		{
 			var index = p++;
 			var shapeIndex = phantom.I16( 0x22 );
@@ -135,13 +197,13 @@ public sealed class PhysicsModelTag
 
 			switch ( (ShapeType)phantom.I16( 0x20 ) )
 			{
-				case ShapeType.Sphere when data.Element( 0x70, 0xA0, shapeIndex ) is { IsNull: false } s:
-					phantoms.Add( Common( s, PhysicsPhantomShapeKind.Sphere ) with { Center = s.Vec3( 0x90 ) } );
+				case ShapeType.Sphere when data.Element( o.Spheres, o.SphereSize, shapeIndex ) is { IsNull: false } s:
+					phantoms.Add( Common( s, PhysicsPhantomShapeKind.Sphere ) with { Center = s.Vec3( o.SphereTranslation ) } );
 					break;
-				case ShapeType.Pill when data.Element( 0x88, 0x70, shapeIndex ) is { IsNull: false } s:
+				case ShapeType.Pill when data.Element( o.Pills, 0x70, shapeIndex ) is { IsNull: false } s:
 					phantoms.Add( Common( s, PhysicsPhantomShapeKind.Pill ) with { Bottom = s.Vec3( 0x50 ), Top = s.Vec3( 0x60 ) } );
 					break;
-				case ShapeType.Box when data.Element( 0x94, 0xE0, shapeIndex ) is { IsNull: false } s:
+				case ShapeType.Box when data.Element( o.Boxes, 0xE0, shapeIndex ) is { IsNull: false } s:
 					// The rotation's rows are the box's axes, as Havok's transform keeps its columns.
 					var (i, j, k) = (s.Vec3( 0xA0 ), s.Vec3( 0xB0 ), s.Vec3( 0xC0 ));
 					var basis = new System.Numerics.Matrix4x4( i.X, i.Y, i.Z, 0, j.X, j.Y, j.Z, 0, k.X, k.Y, k.Z, 0, 0, 0, 0, 1 );
@@ -152,7 +214,7 @@ public sealed class PhysicsModelTag
 						Center = s.Vec3( 0xD0 ),
 					} );
 					break;
-				case ShapeType.Polyhedron when data.Element( 0xAC, 0xA0, shapeIndex ) is { IsNull: false } s:
+				case ShapeType.Polyhedron when data.Element( o.Polyhedra, o.PolyhedronSize, shapeIndex ) is { IsNull: false } s:
 					var points = new List<Vector3>();
 					var vertices = System.Math.Min( s.I32( 0x80 ), s.I32( 0x78 ) * 4 );
 					for ( var v = 0; v < vertices && fourStarts[shapeIndex] + v / 4 < fourVectors.Count; v++ )
@@ -171,37 +233,38 @@ public sealed class PhysicsModelTag
 	public IReadOnlyList<PhysicsBodyShapes> ReadBodyShapes()
 	{
 		var data = Tag.Data;
-		var rawBodies = data.Block( 0x58, 0xC0 );
+		var o = Tag.Cache.Game.Offsets.PhysicsModel;
+		var rawBodies = data.Block( o.RigidBodies, o.RigidBodySize );
 		if ( rawBodies.Count == 0 )
 			return [];
 
-		var materials = data.Block( 0x64, 0xC );
+		var materials = data.Block( o.Materials, o.MaterialSize );
 		string MaterialOf( TagView shape )
 		{
-			var m = shape.I16( 0x4 );
+			var m = ShapeMaterialIndex( shape, o );
 			if ( m < 0 || m >= materials.Count )
 				return "";
-			var global = materials[m].StringId( 0x4 );
+			var global = materials[m].StringId( o.MaterialGlobalName );
 			return !string.IsNullOrEmpty( global ) ? global : materials[m].StringId( 0x0 ) ?? "";
 		}
 
 		// Only a valid phantom type counts: the Warthog and Ghost hull materials say 0 in tags with no phantom types.
 		bool IsPhantomMaterial( TagView shape )
 		{
-			var m = shape.I16( 0x4 );
-			return m >= 0 && m < materials.Count && materials[m].I16( 0x8 ) is var t && t >= 0 && t < PhantomTypes.Count;
+			var m = ShapeMaterialIndex( shape, o );
+			return m >= 0 && m < materials.Count && materials[m].I16( o.MaterialPhantomType ) is var t && t >= 0 && t < PhantomTypes.Count;
 		}
 
 		static PhysicsSolidShape Surface( PhysicsSolidShape shape, TagView header ) =>
 			shape with { Friction = header.F32( 0xC ), Restitution = header.F32( 0x10 ) };
 
-		var lists = data.Block( 0xDC, 0x60 );
+		var lists = data.Block( o.Lists, o.ListSize );
 		var listStarts = Starts( lists, 0x38 );
-		var listShapes = data.Block( 0xE8, 0x20 );
-		var mopps = data.Block( 0xF4, 0x40 );
-		var polys = data.Block( 0xAC, 0xA0 );
+		var listShapes = data.Block( o.ListShapes, 0x20 );
+		var mopps = data.Block( o.Mopps, o.MoppSize );
+		var polys = data.Block( o.Polyhedra, o.PolyhedronSize );
 		var fourStarts = Starts( polys, 0x78 );
-		var fourVectors = data.Block( 0xB8, 0x30 );
+		var fourVectors = data.Block( o.FourVectors, 0x30 );
 
 		void Walk( ShapeType type, int index, List<PhysicsSolidShape> shapes, int depth )
 		{
@@ -220,18 +283,18 @@ public sealed class PhysicsModelTag
 					return;
 
 				case ShapeType.Mopp when index < mopps.Count:
-					Walk( (ShapeType)mopps[index].I16( 0x28 ), mopps[index].I16( 0x2A ), shapes, depth + 1 );
+					Walk( (ShapeType)mopps[index].I16( o.MoppChildShapeType ), mopps[index].I16( o.MoppChildShapeIndex ), shapes, depth + 1 );
 					return;
 
-				case ShapeType.Sphere when data.Element( 0x70, 0xA0, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
+				case ShapeType.Sphere when data.Element( o.Spheres, o.SphereSize, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
 				{
 					var r = s.F32( 0x40 );
 					if ( r > 0 )
-						shapes.Add( Surface( new PhysicsSolidShape( PhysicsPhantomShapeKind.Sphere, MaterialOf( s ), s.Vec3( 0x90 ), Quaternion.Identity, default, r, default, default, [] ), s ) );
+						shapes.Add( Surface( new PhysicsSolidShape( PhysicsPhantomShapeKind.Sphere, MaterialOf( s ), s.Vec3( o.SphereTranslation ), Quaternion.Identity, default, r, default, default, [] ), s ) );
 					return;
 				}
 
-				case ShapeType.Pill when data.Element( 0x88, 0x70, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
+				case ShapeType.Pill when data.Element( o.Pills, 0x70, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
 				{
 					var r = s.F32( 0x40 );
 					if ( r > 0 )
@@ -239,7 +302,7 @@ public sealed class PhysicsModelTag
 					return;
 				}
 
-				case ShapeType.Box when data.Element( 0x94, 0xE0, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
+				case ShapeType.Box when data.Element( o.Boxes, 0xE0, index ) is { IsNull: false } s && !IsPhantomMaterial( s ):
 				{
 					var half = s.Vec3( 0x50 );
 					var shell = System.Math.Max( s.F32( 0x40 ), 0 );
@@ -275,7 +338,7 @@ public sealed class PhysicsModelTag
 		{
 			var raw = rawBodies[i];
 			var shapes = new List<PhysicsSolidShape>();
-			Walk( (ShapeType)raw.I16( 0x58 ), raw.I16( 0x5A ), shapes, 0 );
+			Walk( (ShapeType)raw.I16( o.RigidBodyShapeType ), raw.I16( o.RigidBodyShapeIndex ), shapes, 0 );
 			if ( shapes.Count > 0 )
 				result.Add( new PhysicsBodyShapes( RigidBodies[i], shapes ) );
 		}
@@ -295,8 +358,12 @@ public sealed class PhysicsModelTag
 		return starts;
 	}
 
-	// Whether the physics model has phantom types and phantoms (+0x34, +0x18C), from two counts.
-	public static bool HasPhantoms( TagEntry tag ) => tag.Data.Count( 0x34 ) != 0 && tag.Data.Count( 0x18C ) != 0;
+	// Whether the physics model has phantom types and phantoms, from two counts.
+	public static bool HasPhantoms( TagEntry tag )
+	{
+		var o = tag.Cache.Game.Offsets.PhysicsModel;
+		return tag.Data.Count( o.PhantomTypes ) != 0 && tag.Data.Count( o.Phantoms ) != 0;
+	}
 
 	public static PhysicsModelTag For( TagEntry tag ) => tag is { Address: not 0 } && tag.Is( Class ) ? new PhysicsModelTag( tag ) : null;
 }
