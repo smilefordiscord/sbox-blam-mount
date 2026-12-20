@@ -34,7 +34,32 @@ public sealed record StructureInstance( int Index, float Scale, Vector3 Forward,
 // An instanced geometry definition (in the BSP's tag resources): its mesh in the lightmap BSP's geometry, its compression bounds, its own collision.
 public sealed record InstancedGeometryDefinition( int Index, int Mesh, int Compression, Vector3 BoundingOffset, float BoundingRadius, CollisionBsp Collision );
 
-public sealed record StructureCollisionMaterial( TagEntry Shader, int GlobalMaterial );
+// A structure collision material: its shader, global material and the structure seam its faces close (+0x14, -1 for none).
+public sealed record StructureCollisionMaterial( TagEntry Shader, int GlobalMaterial, int Seam )
+{
+	// Seam faces draw nothing: every seam material on the Halo 3 and ODST maps has no shader.
+	public bool ClosesSeam => Shader is null && Seam >= 0;
+}
+
+// Seams are where campaign BSPs meet: each side closes the opening with faces of a null-shader material naming the same seam.
+public static class StructureSeams
+{
+	// The seams at least two of the given BSPs close, which Halo walks through while both BSPs are loaded.
+	public static HashSet<int> Shared( IEnumerable<IEnumerable<int>> seamsPerBsp )
+	{
+		var seen = new HashSet<int>();
+		var shared = new HashSet<int>();
+		foreach ( var seams in seamsPerBsp )
+		{
+			foreach ( var seam in seams.Distinct() )
+			{
+				if ( seam >= 0 && !seen.Add( seam ) )
+					shared.Add( seam );
+			}
+		}
+		return shared;
+	}
+}
 
 // Where a game keeps the structure BSP (sbsp) blocks the readers use; Halo 3's by default.
 public sealed record StructureBspOffsets
@@ -64,6 +89,9 @@ public sealed class StructureBspTag
 	public Vector3 WorldMin { get; }
 	public Vector3 WorldMax { get; }
 	public IReadOnlyList<StructureCollisionMaterial> CollisionMaterials { get; }
+
+	// The structure seams this BSP closes (StructureSeams).
+	public IEnumerable<int> Seams => CollisionMaterials.Where( m => m.ClosesSeam ).Select( m => m.Seam ).Distinct();
 	public IReadOnlyList<StructureCluster> Clusters { get; }
 	public IReadOnlyList<TagEntry> Materials { get; }
 	public IReadOnlyList<StructureInstance> Instances { get; }
@@ -85,7 +113,7 @@ public sealed class StructureBspTag
 
 		var collisionMaterials = new List<StructureCollisionMaterial>();
 		foreach ( var m in d.Block( 0x28, 0x18 ) )
-			collisionMaterials.Add( new StructureCollisionMaterial( m.Reference( 0 ), m.I16( 0x10 ) ) );
+			collisionMaterials.Add( new StructureCollisionMaterial( m.Reference( 0 ), m.I16( 0x10 ), m.I16( 0x14 ) ) );
 		CollisionMaterials = collisionMaterials;
 
 		var clusters = new List<StructureCluster>();

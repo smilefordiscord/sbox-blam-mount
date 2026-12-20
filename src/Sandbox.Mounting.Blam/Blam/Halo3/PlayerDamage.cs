@@ -11,11 +11,16 @@ internal static class PlayerRepresentation
 	{
 		if ( cache.Globals is not { Address: not 0 } globals ) return default;
 		var players = cache.Layouts.Globals.Field( "player representation" );
+		var byModelAndClass = cache.Game.Offsets.Globals.PlayerRepresentationModelAndClass;
 		foreach ( var player in globals.Data.Block( players.Offset, players.Struct.Size ) )
-			if ( player.U8( 4 ) == 0 && player.U8( 5 ) == 1 ) // model Spartan, class multiplayer
+			if ( !byModelAndClass || (player.U8( 4 ) == 0 && player.U8( 5 ) == 1) ) // model Spartan, class multiplayer
 				return player;
 		return default;
 	}
+
+	// The multiplayer Spartan's first-person arms (a render model), or null.
+	public static TagEntry SpartanArms( CacheFile cache ) =>
+		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Game.Offsets.Globals.PlayerRepresentationFirstPersonHands ) : null;
 
 	// The multiplayer Spartan's biped, or null.
 	public static TagEntry SpartanUnit( CacheFile cache ) =>

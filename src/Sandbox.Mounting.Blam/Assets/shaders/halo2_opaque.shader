@@ -110,8 +110,8 @@ struct PixelInput
 	// How far level geometry has faded from its shader's LOD0 to its LOD1, 0 to 1 (see LevelLod).
 	nointerpolation float vHaloLod : TEXCOORD12;
 
-	// 1 where level geometry is in its BSP's planar fog (MCC draws the planar fog only there; objects get none here).
-	nointerpolation float vHaloInPlanarFog : TEXCOORD13;
+	// The planar fog level geometry's cluster is in (Halo2/PlanarFog.cs VertexValue, 0 for none; MCC draws the planar fog only there, objects get none here).
+	nointerpolation float vHaloPlanarFog : TEXCOORD13;
 
 	// Objects: the direction to the camera at each vertex in the vertex's tangent frame (tangent, binormal, normal),
 	// normalised there and interpolated without renormalising, as MCC's object vertex shaders pack it into COLOR0
@@ -158,7 +158,7 @@ float LevelLod( VertexInput v )
 	i.vPrtTransferB = v.vPrtTransferB;
 	i.vPrtTransferC = v.vPrtTransferC;
 	i.vHaloLod = LevelLod( v );
-	i.vHaloInPlanarFog = g_flHaloLevel > 0.5 ? v.vPrtTransferB.z : 0;
+	i.vHaloPlanarFog = g_flHaloLevel > 0.5 ? v.vPrtTransferB.z : 0;
 	float3 toEye = g_vCameraPositionWs - i.vPositionWs.xyz;
 	i.vObjectEyeTs = normalize( float3( dot( normalize( i.vTangentUWs ), toEye ), dot( normalize( i.vTangentVWs ), toEye ), dot( normalize( i.vNormalWs ), toEye ) ) );
 	return FinalizeVertex( i );
@@ -878,22 +878,23 @@ float3 PrtShading( PixelInput i, float4 base, float4 detail, float3 albedo, floa
 // atmospheric fog: u = view depth / opaque distance, v = depth below the plane / opaque depth, both world units;
 // the amount is the gradient bitmap's alpha at (u, v) (none above the plane) while the camera is above the plane,
 // blending toward its rgb (the smoothstep along u) as the camera sinks in, times the maximum density.
-// Plane (n, d), n·p = d on it, n up out of the fog; colour (gamma space) and maximum density (0: no planar fog);
-// opaque distance, opaque depth, world scale, 1 if it only draws with the camera below the plane.
-float4 g_vHaloPlanarFogPlane < Attribute( "HaloPlanarFogPlane" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
-float4 g_vHaloPlanarFogColor < Attribute( "HaloPlanarFogColor" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-float4 g_vHaloPlanarFogDepths < Attribute( "HaloPlanarFogDepths" ); Default4( 1.0, 1.0, 103.2258, 0.0 ); >;
+// Each BSP fog plane's volume, a row per BSP, three texels per plane: plane (n, d), n·p = d on it, n up out of the fog;
+// colour (gamma space) and maximum density (0: no planar fog); opaque distance, opaque depth, world scale, 1 if it
+// only draws with the camera below the plane. Table: planes per row and rows (0: no planar fog).
+Texture2D g_tHaloPlanarFogVolumes < Attribute( "HaloPlanarFogVolumes" ); SrgbRead( false ); >;
+float4 g_vHaloPlanarFogTable < Attribute( "HaloPlanarFogTable" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
 SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
 #include "halo/halo2_planar_fog.slangh"
 
-// None on the sky, or where the vertex shader found the point outside the fog.
-float HaloPlanarFogAmount( float3 positionWs, float inFog )
+// None on the sky, or where the vertex shader found the point outside any fog.
+float HaloPlanarFogAmount( float3 positionWs, float fog, out float3 fogColor )
 {
-	if ( g_flHaloSky > 0.5 || inFog < 0.5 )
+	fogColor = float3( 0, 0, 0 );
+	if ( g_flHaloSky > 0.5 || fog < 0.5 )
 		return 0;
-	return Halo2PlanarFogAmount( positionWs );
+	return Halo2PlanarFogAmount( positionWs, fog, fogColor );
 }
 
 // Halo 2's dynamic lights, added as its light passes add them after the self-illumination.
@@ -1540,7 +1541,9 @@ float4 H2DepthPs( PixelInput i )
 	}
 	else
 	{
-		color = lerp( color, g_vHaloPlanarFogColor.rgb, HaloPlanarFogAmount( positionWs, i.vHaloInPlanarFog ) );
+		float3 planarFogColor;
+		float planarFog = HaloPlanarFogAmount( positionWs, i.vHaloPlanarFog, planarFogColor );
+		color = lerp( color, planarFogColor, planarFog );
 		color = lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, g_flHaloSky > 0.5 ) );
 	}
 	#if HALO2_OPAQUE_CAMO

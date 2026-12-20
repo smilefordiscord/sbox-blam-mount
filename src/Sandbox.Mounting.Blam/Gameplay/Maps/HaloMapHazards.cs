@@ -162,6 +162,8 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					if ( mount?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo3.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
+						if ( kv.ScriptDisabled.Count > 0 )
+							Log.Info( $"HaloMapHazards: {key} leaves out {kv.ScriptDisabled.Count} kill volumes its campaign scripts turn off" );
 					}
 					break;
 				}

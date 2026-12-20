@@ -347,8 +347,74 @@ public sealed class DeviceTests
 		Assert.Equal( 0f, state.Machines[1].ActualPosition, 4 );
 	}
 
+	[Fact]
+	public void FromPlacementsLeavesOutDevicesOnlyScriptsCreate()
+	{
+		var data = DeviceMapData.FromPlacements( "halo3", "120_halo", true, [],
+			[MakeMachine( name: "placed" ), MakeMachine( name: "scripted", notAutomatically: true )],
+			[MakeControl(), MakeControl( notAutomatically: true )] );
+
+		Assert.True( data.Campaign );
+		Assert.Equal( "placed", Assert.Single( data.Machines ).Name );
+		Assert.Single( data.Controls );
+	}
+
+	[Fact]
+	public void DisabledMachineHoldsStillAndMakesNoSound()
+	{
+		var data = new DeviceMapData( "halo3", "120_halo", [], [MakeMachine( openSound: "s/open", openedSound: "s/opened" )], [] );
+		var state = new DeviceRuntimeState( data );
+		state.DisableMachine( 0 );
+
+		var events = new List<DeviceEvent>();
+		Vector3[] near = [new Vector3( 1f, 0f, 0f )];
+		state.Step( 2f, near, events );
+
+		Assert.Empty( events );
+		Assert.Equal( 0f, state.Machines[0].ActualPosition, 4 );
+		Assert.Equal( 0f, state.Machines[0].LocalDesiredPosition, 4 );
+	}
+
+	[Fact]
+	public void CampaignFallbackOpensOnlyScriptOnlyDoors()
+	{
+		var data = new DeviceMapData(
+			"halo2",
+			"06b_floodzone",
+			[new DeviceGroupDef( 0, "switched", 0f, DeviceGroupFlags.None )],
+			[
+				MakeMachine( name: "script_door", machineFlags: MachinePlacementFlags.DoesNotOperateAutomatically | MachinePlacementFlags.DoesNotCloseAutomatically ),
+				MakeMachine( machineFlags: MachinePlacementFlags.DoesNotOperateAutomatically ),
+				MakeMachine( name: "unpowered_door", deviceFlags: DevicePlacementFlags.InitiallyOff ),
+				MakeMachine( name: "switched_door", positionGroup: 0, machineFlags: MachinePlacementFlags.DoesNotOperateAutomatically ),
+				MakeMachine( name: "automatic_door" ),
+			],
+			[MakeControl( positionGroup: 0 )],
+			Campaign: true );
+
+		var state = new DeviceRuntimeState( data );
+		Assert.Equal( [true, false, true, false, false], state.Machines.Select( m => m.ScriptOnlyDoor ) );
+
+		Vector3[] near = [new Vector3( 1f, 0f, 0f )];
+		state.Step( 2f, near );
+		Assert.Equal( [0f, 0f, 0f, 0f, 1f], state.Machines.Select( m => m.ActualPosition ) );
+
+		state.CampaignFallback = true;
+		state.Step( 2f, near );
+		Assert.Equal( [1f, 0f, 1f, 0f, 1f], state.Machines.Select( m => m.ActualPosition ) );
+
+		// A script door that doesn't close by itself stays open once the player has left.
+		Vector3[] far = [new Vector3( 50f, 0f, 0f )];
+		for ( var i = 0; i < 10; i++ )
+			state.Step( 1f, far );
+		Assert.Equal( 1f, state.Machines[0].ActualPosition, 4 );
+		Assert.Equal( 0f, state.Machines[4].ActualPosition, 4 );
+	}
+
 	static MachineDef MakeMachine(
 		DeviceMachineType type = DeviceMachineType.Door,
+		string name = null,
+		bool notAutomatically = false,
 		Vector3 position = default,
 		Vector3? forward = null,
 		int powerGroup = -1,
@@ -365,7 +431,7 @@ public sealed class DeviceTests
 		string openedSound = null,
 		string closedSound = null ) => new(
 			PlacementIndex: 0,
-			Name: null,
+			Name: name,
 			TagPath: "devices/test_machine",
 			Position: position,
 			Forward: forward ?? Vector3.UnitX,
@@ -376,7 +442,7 @@ public sealed class DeviceTests
 			TagFlags: DeviceTagFlags.None,
 			MachineFlags: machineFlags,
 			MachineTagFlags: MachineTagFlags.None,
-			NotAutomatically: false,
+			NotAutomatically: notAutomatically,
 			PositionTransitionTime: positionTransitionTime,
 			PositionRate: positionRate,
 			PowerTransitionTime: 0f,
@@ -401,7 +467,8 @@ public sealed class DeviceTests
 		string actionString = null,
 		string onSound = null,
 		string offSound = null,
-		string denySound = null ) => new(
+		string denySound = null,
+		bool notAutomatically = false ) => new(
 			PlacementIndex: 0,
 			Name: null,
 			TagPath: "devices/test_control",
@@ -414,7 +481,7 @@ public sealed class DeviceTests
 			PositionGroup: positionGroup,
 			DeviceFlags: deviceFlags,
 			ControlFlags: controlFlags,
-			NotAutomatically: false,
+			NotAutomatically: notAutomatically,
 			PositionRate: 2f,
 			DelayTime: 0f,
 			ActionString: actionString,

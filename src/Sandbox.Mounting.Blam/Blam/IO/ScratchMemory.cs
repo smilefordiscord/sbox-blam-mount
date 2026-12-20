@@ -6,7 +6,7 @@ using System.IO.MemoryMappedFiles;
 
 namespace Blam.IO;
 
-// Memory off the managed heap, in memory-mapped temp files the OS writes out and drops under pressure; the files delete themselves when closed, even if the process dies.
+// Memory off the managed heap, in memory-mapped temp files the OS writes out and drops under pressure; no file outlives the process, even if it dies (Windows deletes them on close, elsewhere they're unlinked as soon as they're open).
 public sealed unsafe class ScratchMemory : IDisposable
 {
 	// Blocks share files of this size; a bigger block gets a file of its own.
@@ -89,9 +89,13 @@ public sealed unsafe class ScratchMemory : IDisposable
 		public Segment( string path, long capacity )
 		{
 			Capacity = capacity;
-			_file = new FileStream( path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose );
+			// Unix only unlinks a DeleteOnClose file on Dispose, so a crash would leave it behind; unlinked now, it lives only as long as its handle and mapping.
+			var unlink = !OperatingSystem.IsWindows();
+			_file = new FileStream( path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, unlink ? FileOptions.None : FileOptions.DeleteOnClose );
 			try
 			{
+				if ( unlink )
+					File.Delete( path );
 				_file.SetLength( capacity );
 				_map = MemoryMappedFile.CreateFromFile( _file, null, capacity, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: true );
 				_view = _map.CreateViewAccessor( 0, capacity, MemoryMappedFileAccess.ReadWrite );

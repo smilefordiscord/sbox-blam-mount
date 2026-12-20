@@ -56,7 +56,7 @@ public sealed class ScenarioPlan
 		var spawns = new List<PlannedSpawn>();
 		foreach ( var placement in scenario.Placements )
 		{
-			if ( !PlacedKinds.Contains( placement.Kind ) || placement.NotAutomatically || placement.NeverPlaced || !Shown( placement ) )
+			if ( !PlacedKinds.Contains( placement.Kind ) || !PlacedAtStart( placement ) || !Shown( placement ) )
 				continue;
 
 			// Skies are placed on their own (050_floodvoi also places its sky as scenery).
@@ -103,9 +103,14 @@ public sealed class ScenarioPlan
 
 	readonly int _shownSky;
 
+	// Placed when the level loads, not only by a script and not flagged never placed (DeviceReader runs the same devices the scene places).
+	public static bool PlacedAtStart( ScenarioPlacement placement ) => !placement.NotAutomatically && !placement.NeverPlaced;
+
+	// With one of the BSPs in a mask and not hung on nothing.
+	public static bool InBsps( ScenarioPlacement placement, ushort bsps ) => (placement.BspMask == 0 || (placement.BspMask & bsps) != 0) && !placement.Orphaned;
+
 	// With the shown BSPs, and not hung on a sky that isn't shown (050_floodvoi's ark over its other skies) or on nothing.
-	public bool Shown( ScenarioPlacement placement ) =>
-		(placement.BspMask == 0 || (placement.BspMask & ShownBsps) != 0) && (placement.Sky < 0 || placement.Sky == _shownSky) && !placement.Orphaned;
+	public bool Shown( ScenarioPlacement placement ) => InBsps( placement, ShownBsps ) && (placement.Sky < 0 || placement.Sky == _shownSky);
 
 	public ObjectTag Object( TagEntry tag ) => _objects.TryGetValue( tag, out var o ) ? o : _objects[tag] = new ObjectTag( tag );
 

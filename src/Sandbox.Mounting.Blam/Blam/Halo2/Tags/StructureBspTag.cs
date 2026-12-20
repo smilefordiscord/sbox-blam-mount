@@ -167,12 +167,21 @@ public sealed class StructureBspTag
 	/// <summary>
 	/// Each cluster's planar fog membership (cluster +0x70): the fog plane (<see cref="FogPlanes"/>) it lies in or
 	/// under, whose planar fog MCC draws on its geometry, or -1 for none (fog zones, whole clusters inside a palette
-	/// entry with no plane, count as none). The camera's cluster's own byte at +0x71 (the plane it sees) isn't read.
+	/// entry with no plane, count as none). <see cref="ClusterFogPlanes"/> also reads +0x71 (the plane it sees).
 	/// </summary>
 	public IReadOnlyList<int> ClusterPlanarFog { get; }
 
 	// Each cluster's fog zone (cluster +0x70 without the plane bit): the fog plane whose fog fills the whole cluster, -1 for none.
 	public IReadOnlyList<int> ClusterFogZone { get; }
+
+	// Each cluster's fog plane (FogPlanes index) whose planar fog its geometry gets, -1 for none: the plane it's in or under (+0x70 = 0x80|k), or for a fog zone (+0x70 = palette entry p) the plane it sees (+0x71) when that plane's fog is p, else the first plane of fog p.
+	public IReadOnlyList<int> ClusterFogPlanes { get; }
+
+	// Each cluster's instanced geometry instances (cluster +0x98, s16), the ones MCC draws when the cluster is visible.
+	public IReadOnlyList<IReadOnlyList<int>> ClusterInstances { get; }
+
+	// Each instance's fog plane: that of the first cluster listing it that has one, as MCC fogs an instance when any visible cluster listing it is in the fog; -1 for none.
+	public IReadOnlyList<int> InstanceFogPlanes { get; }
 
 	/// <summary>
 	/// Lighting worked out by the map's tools for particular placed objects (+0x22C, 0x5C each: the placement's
@@ -340,5 +349,42 @@ public sealed class StructureBspTag
 		FogPlanes = data.Elements( tag.Address + FogPlanesBlock, FogPlaneSize )
 			.Select( e => ((int)data.I16( e ), (int)data.I16( e + 2 ), data.Vec3( e + 4 ), data.F32( e + 0x10 )) )
 			.ToList();
+
+		ClusterFogPlanes = data.Elements( tag.Address + ClustersBlock, ClusterSize )
+			.Select( a => ClusterFogPlane( data.U8( a + 0x70 ), data.U8( a + 0x71 ), FogPlanes ) )
+			.ToList();
+		ClusterInstances = data.Elements( tag.Address + ClustersBlock, ClusterSize )
+			.Select( a => (IReadOnlyList<int>)data.Elements( a + 0x98, 2 ).Select( e => (int)data.I16( e ) ).ToList() )
+			.ToList();
+		var instanceFogPlanes = Enumerable.Repeat( -1, Instances.Count ).ToArray();
+		for ( var c = 0; c < ClusterInstances.Count; c++ )
+		{
+			if ( ClusterFogPlanes[c] < 0 )
+				continue;
+			foreach ( var i in ClusterInstances[c] )
+			{
+				if ( i >= 0 && i < instanceFogPlanes.Length && instanceFogPlanes[i] < 0 )
+					instanceFogPlanes[i] = ClusterFogPlanes[c];
+			}
+		}
+		InstanceFogPlanes = instanceFogPlanes;
+	}
+
+	// The fog plane of a cluster from its membership byte (+0x70) and the plane it sees (+0x71); see ClusterFogPlanes.
+	public static int ClusterFogPlane( byte membership, byte seen, IReadOnlyList<(int Palette, int Material, Vector3 Normal, float Distance)> planes )
+	{
+		if ( membership == 0xFF )
+			return -1;
+		if ( (membership & 0x80) != 0 )
+			return (membership & 0x7F) < planes.Count ? membership & 0x7F : -1;
+
+		if ( seen < planes.Count && planes[seen].Palette == membership )
+			return seen;
+		for ( var k = 0; k < planes.Count; k++ )
+		{
+			if ( planes[k].Palette == membership )
+				return k;
+		}
+		return -1;
 	}
 }
