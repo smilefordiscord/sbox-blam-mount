@@ -1,6 +1,8 @@
 using Blam;
 using Blam.Halo3;
 using Blam.Halo3.TagData;
+using Blam.Halo3.Tags;
+using GlobalsTag = Blam.Halo3.Tags.GlobalsTag;
 using Halo2.Combat;
 using Halo2.Data;
 using HaloShared;
@@ -41,41 +43,26 @@ sealed class Halo3DamageResponse : ICameraShakeTag {
 	public float[] TemporaryCameraImpulseJitter { get; init; }
 
 	public static Halo3DamageResponse Read( TagEntry tag ) {
-		if ( tag is null || tag.Address == 0 ) return null;
-		TagView chosen = default;
-		foreach ( var c in tag.Data.Block( 0x0, 0xC0 ) ) {
-			var type = c.I16( 0x0 );
-			if ( type == 2 ) { chosen = c; break; } // "all"
-			if ( chosen.IsNull || type == 0 ) chosen = c; // prefer "shielded" over "unshielded"
-		}
-		if ( chosen.IsNull ) return null;
+		if ( DamageResponseCamera.Read( tag ) is not { } c ) return null;
 
 		const float RadToDeg = 180f / MathF.PI;
 		static string Pick( string[] names, int index ) => (uint)index < (uint)names.Length ? names[index] : names[0];
 
-		var impDur = chosen.F32( 0x8C );
-		var impRot = chosen.F32( 0x94 ) * RadToDeg;
-		var impPush = chosen.F32( 0x98 );
-		var impJitLo = chosen.F32( 0x9C );
-		var impJitHi = chosen.F32( 0xA0 );
-		var shkDur = chosen.F32( 0xA4 );
-		var shkTrans = chosen.F32( 0xAC );
-		var shkRot = chosen.F32( 0xB0 ) * RadToDeg;
-		if ( impDur <= 0 && shkDur <= 0 ) return null;
+		if ( c.ImpulseDuration <= 0 && c.ShakeDuration <= 0 ) return null;
 
 		return new Halo3DamageResponse {
-			TemporaryCameraImpulseDuration = impDur,
-			TemporaryCameraImpulseFadeFunction = Pick( Transitions, chosen.I16( 0x90 ) ),
-			TemporaryCameraImpulseRotation = impRot,
-			TemporaryCameraImpulsePushback = impPush,
-			TemporaryCameraImpulseJitter = [impJitLo, impJitHi],
-			CameraShakingDuration = shkDur,
-			CameraShakingFalloffFunction = Pick( Transitions, chosen.I16( 0xA8 ) ),
-			CameraShakingRandomTranslation = shkTrans,
-			CameraShakingRandomRotation = shkRot,
-			CameraShakingWobbleFunction = Pick( Waves, chosen.I16( 0xB4 ) ),
-			CameraShakingWobblePeriod = chosen.F32( 0xB8 ),
-			CameraShakingWobbleWeight = chosen.F32( 0xBC ),
+			TemporaryCameraImpulseDuration = c.ImpulseDuration,
+			TemporaryCameraImpulseFadeFunction = Pick( Transitions, c.ImpulseFadeFunction ),
+			TemporaryCameraImpulseRotation = c.ImpulseRotation * RadToDeg,
+			TemporaryCameraImpulsePushback = c.ImpulsePushback,
+			TemporaryCameraImpulseJitter = [c.ImpulseJitter.X, c.ImpulseJitter.Y],
+			CameraShakingDuration = c.ShakeDuration,
+			CameraShakingFalloffFunction = Pick( Transitions, c.ShakeFalloffFunction ),
+			CameraShakingRandomTranslation = c.ShakeRandomTranslation,
+			CameraShakingRandomRotation = c.ShakeRandomRotation * RadToDeg,
+			CameraShakingWobbleFunction = Pick( Waves, c.ShakeWobbleFunction ),
+			CameraShakingWobblePeriod = c.ShakeWobblePeriod,
+			CameraShakingWobbleWeight = c.ShakeWobbleWeight,
 		};
 	}
 }
@@ -108,41 +95,30 @@ sealed class Halo3CombatData : ICombatData {
 		}
 		if ( Spartan is null ) {
 			Spartan = PlayerDamage.Read( cache );
-			var player = PlayerRepresentation.Spartan( cache );
-			if ( !player.IsNull && player.Reference( 0x28 ) is { Address: not 0 } unit )
-				GrenadeVelocity = unit.Data.F32( TagLayouts.Biped.Offset( "grenade velocity" ) );
+			if ( PlayerRepresentation.SpartanUnit( cache ) is { Address: not 0 } unit )
+				GrenadeVelocity = unit.Data.F32( cache.Layouts.Biped.Offset( "grenade velocity" ) );
 		}
-		if ( Player is null && cache.Globals is { Address: not 0 } globals ) {
-			// matg +0x434: player_information (0xC0) — run speed, FP idle timer, binoculars zoom & sounds.
-			var pi = globals.Data.Element( 0x434, 0xC0, 0 );
-			if ( !pi.IsNull ) {
-				static string RefPath( TagEntry t ) => t is { Address: not 0, Path.Length: > 0 } ? $"{t.Path.Replace( '\\', '/' )}.{t.Class}" : null;
+		if ( Player is null && cache.Globals is { Address: not 0 } ) {
+			// Run speed, first-person idle timer, binoculars zoom and sounds.
+			static string RefPath( TagEntry t ) => t is { Address: not 0, Path.Length: > 0 } ? $"{t.Path.Replace( '\\', '/' )}.{t.Class}" : null;
+			if ( GlobalsTag.PlayerInformation( cache ) is { } pi ) {
 				Player = new PlayerInformationTag {
-					RunForward = pi.F32( 0x4 ) is > 0 and var rf ? rf : 2.25f,
-					FirstPersonIdleTime = [pi.F32( 0x48 ), pi.F32( 0x4C )],
-					FirstPersonSkipFraction = pi.F32( 0x50 ),
-					BinocularsZoomCount = pi.I32( 0x84 ),
-					BinocularsZoomRange = [pi.F32( 0x88 ), pi.F32( 0x8C )],
-					BinocularsZoomInSound = RefPath( pi.Reference( 0x90 ) ),
-					BinocularsZoomOutSound = RefPath( pi.Reference( 0xA0 ) ),
+					RunForward = pi.RunForward is > 0 and var rf ? rf : 2.25f,
+					FirstPersonIdleTime = [pi.FirstPersonIdleTime.X, pi.FirstPersonIdleTime.Y],
+					FirstPersonSkipFraction = pi.FirstPersonSkipFraction,
+					BinocularsZoomCount = pi.BinocularsZoomCount,
+					BinocularsZoomRange = [pi.BinocularsZoomRange.X, pi.BinocularsZoomRange.Y],
+					BinocularsZoomInSound = RefPath( pi.BinocularsZoomInSound ),
+					BinocularsZoomOutSound = RefPath( pi.BinocularsZoomOutSound ),
 				};
 			}
-			// matg +0x41C: grenades (stride 0x34, +0x4 throwing_effect).
-			var grenades = globals.Data.Block( 0x41C, 0x34 );
-			if ( grenades.Count > 0 ) {
-				var list = new string[grenades.Count];
-				var i = 0;
-				foreach ( var g in grenades ) {
-					if ( g.Reference( 0x4 ) is { Address: not 0, Path.Length: > 0 } eff )
-						list[i] = $"{eff.Path.Replace( '\\', '/' )}.{eff.Class}";
-					i++;
-				}
-				GrenadeThrowingEffects = list;
-			}
+			var grenades = GlobalsTag.GrenadeThrowingEffects( cache );
+			if ( grenades.Count > 0 )
+				GrenadeThrowingEffects = grenades.Select( RefPath ).ToArray();
 		}
 		if ( _parents.Count == 0 )
-			foreach ( var material in cache.Globals?.Data.Block( 0x464, 0x170 ) ?? [] )
-				if ( material.StringId( 0 ) is { Length: > 0 } name ) _parents.TryAdd( name, material.StringId( 4 ) );
+			foreach ( var material in GlobalsTag.Materials( cache ) )
+				if ( material.Name is { Length: > 0 } name ) _parents.TryAdd( name, material.Parent );
 	}
 
 	public WeaponAttachmentDef[] WeaponAttachments( string path ) {
@@ -150,14 +126,12 @@ sealed class Halo3CombatData : ICombatData {
 		if ( _attachments.TryGetValue( path, out var cached ) ) return cached;
 		if ( !_tags.TryGetValue( path, out var tag ) ) return _attachments[path] = [];
 		var list = new List<WeaponAttachmentDef>();
-		foreach ( var a in tag.Data.Block( 0xBC, 0x20 ) ) {
-			var target = a.Reference( 0x0 );
+		foreach ( var a in ObjectAttachment.Read( tag ) ) {
+			var target = a.Type;
 			if ( target is not { Address: not 0, Path.Length: > 0 } ) continue;
 			var kind = target.Class.ToString();
 			if ( kind is not ("lsnd" or "effe" or "ligh") ) continue;
-			list.Add( new WeaponAttachmentDef(
-				$"{target.Path.Replace( '\\', '/' )}.{kind}", kind,
-				a.StringId( 0x10 ) ?? "", a.StringId( 0x18 ) ?? "", a.StringId( 0x1C ) ?? "" ) );
+			list.Add( new WeaponAttachmentDef( $"{target.Path.Replace( '\\', '/' )}.{kind}", kind, a.Marker, a.PrimaryScale, a.SecondaryScale ) );
 		}
 		return _attachments[path] = list.ToArray();
 	}
@@ -184,7 +158,7 @@ sealed class Halo3CombatData : ICombatData {
 		T data = null;
 		try {
 			var json = typeof( T ) == typeof( MaterialEffectsTag )
-				? TagJson.Write( w => new TagJsonWriter<TagEntry>( new CacheTagSource( tag.Cache ) ).WriteTag( w, tag, TagLayouts.MaterialEffects ) )
+				? TagJson.Write( w => new TagJsonWriter<TagEntry>( new CacheTagSource( tag.Cache ) ).WriteTag( w, tag, tag.Cache.Layouts.MaterialEffects ) )
 				: TagExport.Tag( tag );
 			data = JsonSerializer.Deserialize<T>( json );
 			// Halo 3's jpt! calls the damage flags Flags and the radial flags EffectFlags.
@@ -215,7 +189,7 @@ sealed class Halo3CombatData : ICombatData {
 			return drdf;
 		}
 		if ( _tags.TryGetValue( path, out var jpt ) && jpt.Class.ToString() == "jpt!" ) {
-			if ( jpt.Data.Reference( 0x84 ) is { Address: not 0, Path.Length: > 0 } drdfRef ) {
+			if ( jpt.Data.Reference( jpt.Cache.Layouts.DamageEffect.Offset( "damage response" ) ) is { Address: not 0, Path.Length: > 0 } drdfRef ) {
 				var drdfPath = $"{drdfRef.Path.Replace( '\\', '/' )}.{drdfRef.Class}";
 				if ( CameraResponse( drdfPath ) is { } response ) return response;
 			}
@@ -230,12 +204,9 @@ sealed class Halo3CombatData : ICombatData {
 	public ShotPart[] ShotParts( string path ) {
 		if ( string.IsNullOrEmpty( path ) || !_tags.TryGetValue( path, out var tag ) ) return [];
 		if ( !_parsed.TryGetValue( path, out var parts ) )
-			_parsed[path] = parts = tag.Data.Block( 0x2C, Blam.Halo3.Tags.EffectEvent.Size )
-				.Where( e => (e.I32( 4 ) & 1) == 0 )
-				.SelectMany( e => e.Block( 0x20, Blam.Halo3.Tags.EffectPart.Size )
-					.Select( Blam.Halo3.Tags.EffectPart.Read )
-					.Where( p => p.Type?.Path is not null && p.Type.Class.ToString() is "proj" or "jpt!" )
-					.Select( p => new ShotPart( p, HaloShared.WorldUnits.SecondsToTicks( e.F32( 0x10 ) ) ) ) ).ToArray();
+			_parsed[path] = parts = Blam.Halo3.Tags.EffectTag.EnabledParts( tag )
+				.Where( p => p.Part.Type?.Path is not null && p.Part.Type.Class.ToString() is "proj" or "jpt!" )
+				.Select( p => new ShotPart( p.Part, HaloShared.WorldUnits.SecondsToTicks( p.Delay ) ) ).ToArray();
 		return (ShotPart[])parts;
 	}
 

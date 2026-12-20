@@ -50,7 +50,7 @@ public sealed class FirstPersonWeapon
 	public static FirstPersonWeapon Find( TagEntry weapon, TagEntry arms )
 	{
 		if ( arms is not { Address: not 0 } || weapon is not { Address: not 0 } ) return null;
-		var views = TagLayouts.Weapon.Field( "first person" );
+		var views = weapon.Cache.Layouts.Weapon.Field( "first person" );
 		var view = weapon.Data.Element( views.Offset, views.Struct.Size, 0 );
 		if ( view.IsNull || view.Reference( views.Struct.Field( "first person model" ).Offset ) is not { Address: not 0 } model ) return null;
 		var animations = view.Reference( views.Struct.Field( "first person animations" ).Offset );

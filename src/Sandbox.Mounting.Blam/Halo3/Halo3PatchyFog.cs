@@ -69,15 +69,13 @@ sealed class Halo3PatchyFog
 		_object.RenderingEnabled = false;
 	}
 
-	// The scenario sky atmosphere's patchy fog (scnr +0x680 skya: +0x4 fog bitmap, +0x14 repeat, +0x18 sheet spacing, +0x1C depth fade, +0x2C sort distance), or null when it has no bitmap.
+	// The scenario sky atmosphere's patchy fog, or null when it has no bitmap.
 	public static Halo3PatchyFog For( CacheFile cache, SceneWorld world )
 	{
-		var skya = cache?.Scenario?.Data.Reference( 0x680 );
-		if ( skya is null || skya.Data.IsNull )
+		if ( global::Blam.Halo3.Tags.SkyAtmosphereTag.PatchyFog( cache ) is not { } fog )
 			return null;
-		var d = skya.Data;
-		var bitmap = d.Reference( 0x04 );
-		if ( bitmap is null || bitmap.Data.IsNull || d.F32( 0x18 ) <= 0 )
+		var bitmap = fog.Bitmap;
+		if ( bitmap is null || bitmap.Data.IsNull || fog.DistanceBetweenSheets <= 0 )
 			return null;
 		var texture = Texture.Load( Halo3Mount.TexturePath( bitmap.Path ) );
 		if ( texture is null || texture.IsError )
@@ -85,7 +83,7 @@ sealed class Halo3PatchyFog
 		// sRGB noise reads through the texture's sRGB view where it has one, else the shader decodes it.
 		var srgb = Halo3Textures.IsSrgb( bitmap );
 		var view = srgb && Borealis.HasSrgbView( texture );
-		return new Halo3PatchyFog( world, texture.Index + (view ? 1 : 0), d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ), d.F32( 0x2C ) > 0 ? d.F32( 0x2C ) : 100 ) { NoiseTexture = texture, NoiseSrgb = srgb && !view };
+		return new Halo3PatchyFog( world, texture.Index + (view ? 1 : 0), fog.TextureRepeatRate, fog.DistanceBetweenSheets, fog.DepthFadeFactor, fog.TransparentSortDistance > 0 ? fog.TransparentSortDistance : 100 ) { NoiseTexture = texture, NoiseSrgb = srgb && !view };
 	}
 
 	// The camera cluster's setting (null or not patchy: none) and the scene camera, a fallback for where the fog sorts until a view has drawn it.

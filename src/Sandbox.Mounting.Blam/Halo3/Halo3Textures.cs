@@ -20,8 +20,8 @@ static class Halo3Textures
 			if ( data.IsNull )
 				continue;
 
-			var imageCount = data.I32( 0x60 );
-			if ( imageCount <= 0 || data.U32( 0x64 ) == 0 )
+			var imageCount = global::Blam.Halo3.Tags.BitmapTag.ImageCount( data );
+			if ( imageCount <= 0 )
 				continue;
 
 			// Skip duplicate bitmaps before parsing BitmapTag or checking resource availability.

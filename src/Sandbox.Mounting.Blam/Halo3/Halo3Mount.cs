@@ -19,13 +19,19 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 	SandboxVehicles.HavokSources _vehicles;
 	internal Halo3CombatData Combat { get; private set; }
 
+	internal static Gen3Game Gen3 => Gen3Game.Halo3;
+
+	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
+	ResourceStore _store = new();
+
 	public Halo3Mount() => _caches = new( this );
 
 	internal string MapsDirectory => System.IO.Path.Combine( GameDirectory, "maps" );
 	internal string FmodDirectory => System.IO.Path.Combine( GameDirectory, "fmod", "pc" );
 	protected override Task MountGame( MountContext context )
 	{
-		ResourceFiles.Open();
+		if ( _store.IsClosed )
+			_store = new ResourceStore();
 
 		if ( !System.IO.Directory.Exists( MapsDirectory ) )
 		{
@@ -48,7 +54,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		{
 			try
 			{
-				var opened = CacheFile.Open( mapPath );
+				var opened = CacheFile.Open( mapPath, Gen3, _store );
 				var keepOpen = false;
 				try
 				{
@@ -128,7 +134,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 			var tag = cache.FindTag( SandboxWeapons.CachePath( entry.Tag ), "weap" );
 			if ( tag is null || !TagExport.CanExport( tag ) || new ObjectTag( tag ).Model is not { Address: not 0, Path.Length: > 0 } model
 				|| new ModelTag( model ).RenderModel is not { } renderModel
-				|| cache.Resources.Get( renderModel.Data.U32( RenderGeometry.RenderModelOffset + 0x7C ) ) is null )
+				|| !RenderGeometry.IsRenderModelLive( renderModel ) )
 				continue;
 
 			var icon = WeaponGlyph.Find( tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph ) : null;
@@ -173,7 +179,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 	internal static string TexturePath( string tagPath, int index = 0 ) => $"mount://halo3/{TextureName( tagPath, index )}.vtex";
 
 	// An opened cache file, kept open (memory-mapped) for loaders.
-	internal CacheFile GetCache( string mapPath ) => _caches.Get( mapPath, CacheFile.Open );
+	internal CacheFile GetCache( string mapPath ) => _caches.Get( mapPath, path => CacheFile.Open( path, Gen3, _store ) );
 
 	internal CacheFile GetMap( string name )
 	{
@@ -249,6 +255,6 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 	{
 		_caches.Close();
 		_vehicles = null;
-		ResourceFiles.Close();
+		_store.Dispose();
 	}
 }

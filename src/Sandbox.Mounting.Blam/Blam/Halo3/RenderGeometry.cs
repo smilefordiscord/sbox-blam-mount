@@ -118,6 +118,9 @@ public sealed class RenderGeometry
 	public IReadOnlyList<IndexBuffer> IndexBuffers { get; private set; }
 	public bool IsLoaded => VertexBuffers is not null;
 
+	// Whether a render model's (mode) geometry resource is live, without reading the geometry.
+	public static bool IsRenderModelLive( TagEntry mode ) => mode.Cache.Resources.Get( mode.Data.U32( RenderModelOffset + 0x7C ) ) is not null;
+
 	public RenderGeometry( TagView owner, int offset )
 	{
 		Cache = owner.Cache;

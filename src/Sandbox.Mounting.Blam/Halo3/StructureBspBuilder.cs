@@ -417,7 +417,7 @@ static class StructureBspBuilder
 
 		var model = new RenderModelTag( renderModel );
 		var geometry = model.Geometry();
-		var instanceMesh = renderModel.Data.I32( 0x1C );
+		var instanceMesh = model.InstanceMeshIndex();
 		if ( !geometry.Load() || instanceMesh < 0 || instanceMesh >= geometry.Meshes.Count )
 			return null;
 

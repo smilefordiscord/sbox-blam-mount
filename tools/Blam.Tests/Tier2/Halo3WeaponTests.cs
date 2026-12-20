@@ -16,9 +16,10 @@ public sealed class Halo3WeaponTests
 		Skip.If( Mcc.Game( "halo3" ) is null, "Halo 3 isn't installed" );
 
 		var tested = 0;
+		using var store = new ResourceStore();
 		foreach ( var path in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ), "*.map" ).Where( Tier2Settings.Includes ) )
 		{
-			using var map = CacheFile.Open( path );
+			using var map = CacheFile.Open( path, Gen3Game.Halo3, store );
 			if ( !map.HasTags || map.Type != CacheType.Multiplayer ) continue;
 			CheckSpartan( map );
 

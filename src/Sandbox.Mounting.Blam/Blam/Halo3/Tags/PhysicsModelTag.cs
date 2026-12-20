@@ -295,5 +295,8 @@ public sealed class PhysicsModelTag
 		return starts;
 	}
 
+	// Whether the physics model has phantom types and phantoms (+0x34, +0x18C), from two counts.
+	public static bool HasPhantoms( TagEntry tag ) => tag.Data.Count( 0x34 ) != 0 && tag.Data.Count( 0x18C ) != 0;
+
 	public static PhysicsModelTag For( TagEntry tag ) => tag is { Address: not 0 } && tag.Is( Class ) ? new PhysicsModelTag( tag ) : null;
 }

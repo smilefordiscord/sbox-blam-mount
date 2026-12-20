@@ -4,23 +4,23 @@ using static Blam.Halo3.TagData.TagLayouts.Options;
 
 // Objects: the shared object definition, items (weapons, equipment), projectiles and units (bipeds).
 // Each starts with its parent's fields at the same offsets.
-public static partial class TagLayouts
+public partial class TagLayouts
 {
-	static TagStruct ObjectEarlyMoverBox => field ??= new TagStruct( "object early mover box", 0x28 )
+	TagStruct ObjectEarlyMoverBox => field ??= new TagStruct( "object early mover box", 0x28 )
 		.StringId( 0x0, "node name" )
 		.FloatBounds( 0x4, "x" )
 		.FloatBounds( 0xC, "y" )
 		.FloatBounds( 0x14, "z" )
 		.Euler3( 0x1C, "angles" );
 
-	static TagStruct ObjectAiProperties => field ??= new TagStruct( "object ai properties", 0xC )
+	TagStruct ObjectAiProperties => field ??= new TagStruct( "object ai properties", 0xC )
 		.Flags32( 0x0, "flags", ["destroyable cover", "pathfinding ignore when dead", "dynamic cover", "non flight-blocking", "dynamic cover from centre", "has corner markers"] )
 		.StringId( 0x4, "ai type name" )
 		.Enum( 0x8, "ai size", ["default", "tiny", "small", "medium", "large", "huge", "immobile"] )
 		.Enum( 0xA, "leap jump speed", ["none", "down", "step", "crouch", "stand", "storey", "tower", "infinite"] );
 
 	// An object function: an input (its import name, or a function the object exports) through its mapping function.
-	static TagStruct ObjectFunction => field ??= new TagStruct( "object function", 0x2C )
+	TagStruct ObjectFunction => field ??= new TagStruct( "object function", 0x2C )
 		.Flags32( 0x0, "flags", ["invert", "mapping does not controls active", "always active", "random time offset", "always exports value", "turn off with uses magnitude"] )
 		.StringId( 0x4, "import name" )
 		.StringId( 0x8, "export name" )
@@ -29,36 +29,36 @@ public static partial class TagLayouts
 		.ByteData( 0x14, "default function" )
 		.StringId( 0x28, "scale by" );
 
-	static TagStruct ObjectAttachment => field ??= new TagStruct( "object attachment", 0x20 )
+	TagStruct ObjectAttachment => field ??= new TagStruct( "object attachment", 0x20 )
 		.Reference( 0x0, "type" )
 		.StringId( 0x10, "marker" )
 		.Enum( 0x14, "change color", ["none", "primary", "secondary", "tertiary", "quaternary"] )
 		.StringId( 0x18, "primary scale" )
 		.StringId( 0x1C, "secondary scale" );
 
-	static TagStruct ObjectWidget => field ??= new TagStruct( "object widget", 0x10 )
+	TagStruct ObjectWidget => field ??= new TagStruct( "object widget", 0x10 )
 		.Reference( 0x0, "type" );
 
-	static TagStruct ObjectChangeColorPermutation => field ??= new TagStruct( "object change color permutation", 0x20 )
+	TagStruct ObjectChangeColorPermutation => field ??= new TagStruct( "object change color permutation", 0x20 )
 		.Float( 0x0, "weight" )
 		.ColorRgb( 0x4, "color lower bound" )
 		.ColorRgb( 0x10, "color upper bound" )
 		.StringId( 0x1C, "variant name" );
 
-	static TagStruct ObjectChangeColorFunction => field ??= new TagStruct( "object change color function", 0x24 )
+	TagStruct ObjectChangeColorFunction => field ??= new TagStruct( "object change color function", 0x24 )
 		.Flags32( 0x0, "scale flags", ["blend in hsv", "more colors"] )
 		.ColorRgb( 0x4, "color lower bound" )
 		.ColorRgb( 0x10, "color upper bound" )
 		.StringId( 0x1C, "darken by" )
 		.StringId( 0x20, "scale by" );
 
-	static TagStruct ObjectChangeColor => field ??= new TagStruct( "object change color", 0x18 )
+	TagStruct ObjectChangeColor => field ??= new TagStruct( "object change color", 0x18 )
 		.Block( 0x0, "initial permutations", ObjectChangeColorPermutation )
 		.Block( 0xC, "functions", ObjectChangeColorFunction );
 
 	// What the object is to multiplayer: a weapon, a spawn point, a flag stand, a hill...
 	// Boundary is width or radius, box length, positive height, negative height.
-	static TagStruct ObjectMultiplayer => field ??= new TagStruct( "object multiplayer", 0xC4 )
+	TagStruct ObjectMultiplayer => field ??= new TagStruct( "object multiplayer", 0xC4 )
 		.Flags16( 0x0, "game engine flags", GameEngines )
 		.Enum8( 0x2, "type", ["ordinary", "weapon", "grenade", "projectile", "powerup", "equipment", "light land vehicle", "heavy land vehicle", "flying vehicle", "teleporter 2way", "teleporter sender", "teleporter receiver", "player spawn location", "player respawn zone", "oddball spawn location", "ctf flag spawn location", "target spawn location", "ctf flag return area", "koth hill area", "infection safe area", "territory area", "vip influence area", "vip destination zone", "juggernaut destination zone"] )
 		.Flags8( 0x3, "teleporter passability", ["disallow players", "light land vehicles", "heavy land vehicles", "flying vehicles", "projectiles"] )
@@ -79,11 +79,11 @@ public static partial class TagLayouts
 		.Reference( 0x30, "spawned object" )
 		.StringId( 0x40, "boundary material" );
 
-	static TagStruct ObjectHealthPack => field ??= new TagStruct( "object health pack", 0x10 )
+	TagStruct ObjectHealthPack => field ??= new TagStruct( "object health pack", 0x10 )
 		.Reference( 0x0, "health pack equipment" );
 
 	// The object definition every object tag starts with (0xF8 bytes). Predicted resources are left out.
-	public static TagStruct ObjectDefinition => field ??= new TagStruct( "object", 0xF8 )
+	public TagStruct ObjectDefinition => field ??= new TagStruct( "object", 0xF8 )
 		.Enum( 0x0, "object type", ObjectType )
 		.Flags16( 0x2, "flags", ["does not cast shadow", "search cardinal direction lightmaps on failure", "preserves initial damage owner", "not a pathfinding obstacle", "extension of parent", "does not cause collision damage", "early mover", "early mover localized physics", "object scales attachments", "non physical in map editor", "attach to clusters by dynamic sphere", "effects created by this object do not spawn objects in multiplayer", "does not collide with camera", "damage not blocked by obstructions"] )
 		.Float( 0x4, "bounding radius" )
@@ -114,7 +114,7 @@ public static partial class TagLayouts
 
 	// Weapons and equipment (0x18C bytes, then the item type's own fields).
 	// Messages are string ids of the HUD's message strings.
-	public static TagStruct Item => field ??= new TagStruct( "item", 0x18C, ObjectDefinition )
+	public TagStruct Item => field ??= new TagStruct( "item", 0x18C, ObjectDefinition )
 		.Flags32( 0xF8, "item flags", ["always maintains z up", "crate style collision filter"] )
 		.StringId( 0xFC, "pickup message" )
 		.StringId( 0x100, "swap message" )
@@ -141,7 +141,7 @@ public static partial class TagLayouts
 		.Float( 0x184, "grounded angular damping" )
 		.Float( 0x188, "grounded linear damping" );
 
-	static TagStruct EquipmentSuperShield => field ??= new TagStruct( "equipment super shield", 0x3C )
+	TagStruct EquipmentSuperShield => field ??= new TagStruct( "equipment super shield", 0x3C )
 		.Float( 0x0, "shield recharge delay scale" )
 		.Float( 0x4, "shield recharge rate scale" )
 		.Float( 0x8, "shield ceiling scale" )
@@ -149,10 +149,10 @@ public static partial class TagLayouts
 		.Reference( 0x1C, "overcharge effect" )
 		.Reference( 0x2C, "overcharge damage effect" );
 
-	static TagStruct EquipmentMultiplayerPowerup => field ??= new TagStruct( "equipment multiplayer powerup", 0x4 )
+	TagStruct EquipmentMultiplayerPowerup => field ??= new TagStruct( "equipment multiplayer powerup", 0x4 )
 		.Enum32( 0x0, "flavor", ["red powerup", "blue powerup", "yellow powerup"] );
 
-	static TagStruct EquipmentSpawner => field ??= new TagStruct( "equipment spawner", 0x34 )
+	TagStruct EquipmentSpawner => field ??= new TagStruct( "equipment spawner", 0x34 )
 		.Reference( 0x0, "spawned object" )
 		.Reference( 0x10, "spawned effect" )
 		.Float( 0x20, "spawn radius" )
@@ -161,7 +161,7 @@ public static partial class TagLayouts
 		.Float( 0x2C, "spawn velocity" )
 		.Enum( 0x30, "type", ["along aiming vector", "camera position z plane", "foot position z plane"] );
 
-	static TagStruct EquipmentProximityMine => field ??= new TagStruct( "equipment proximity mine", 0x30 )
+	TagStruct EquipmentProximityMine => field ??= new TagStruct( "equipment proximity mine", 0x30 )
 		.Reference( 0x0, "explosion effect" )
 		.Reference( 0x10, "explosion damage effect" )
 		.Float( 0x20, "arm time" )
@@ -169,13 +169,13 @@ public static partial class TagLayouts
 		.Float( 0x28, "trigger time" )
 		.Float( 0x2C, "trigger velocity" );
 
-	static TagStruct EquipmentMotionTrackerNoise => field ??= new TagStruct( "equipment motion tracker noise", 0x10 )
+	TagStruct EquipmentMotionTrackerNoise => field ??= new TagStruct( "equipment motion tracker noise", 0x10 )
 		.Float( 0x0, "arm time" )
 		.Float( 0x4, "noise radius" )
 		.Int32( 0x8, "noise count" )
 		.Float( 0xC, "flash radius" );
 
-	static TagStruct EquipmentInvincibility => field ??= new TagStruct( "equipment invincibility", 0x3C )
+	TagStruct EquipmentInvincibility => field ??= new TagStruct( "equipment invincibility", 0x3C )
 		.StringId( 0x0, "invincibility material" )
 		.Int16( 0x4, "invincibility material index" )
 		.Float( 0x8, "shield recharge time" )
@@ -183,12 +183,12 @@ public static partial class TagLayouts
 		.Reference( 0x1C, "active effect" )
 		.Reference( 0x2C, "deactivation effect" );
 
-	static TagStruct EquipmentHealthPack => field ??= new TagStruct( "equipment health pack", 0x8 )
+	TagStruct EquipmentHealthPack => field ??= new TagStruct( "equipment health pack", 0x8 )
 		.Float( 0x0, "health amount" )
 		.Float( 0x4, "shield amount" );
 
 	// Equipment: the deployables (bubble shield, regenerator, trip mine...), powerups and health packs. Each kind has a one-element block.
-	public static TagStruct Equipment => field ??= new TagStruct( "equipment", 0x26C, Item )
+	public TagStruct Equipment => field ??= new TagStruct( "equipment", 0x26C, Item )
 		.Float( 0x18C, "duration" )
 		.Float( 0x190, "phantom volume activation time" )
 		.Int16( 0x194, "charges" )
@@ -209,15 +209,15 @@ public static partial class TagLayouts
 		.Reference( 0x24C, "active effect" )
 		.Reference( 0x25C, "deactivation effect" );
 
-	static TagStruct WeaponFirstPerson => field ??= new TagStruct( "weapon first person", 0x20 )
+	TagStruct WeaponFirstPerson => field ??= new TagStruct( "weapon first person", 0x20 )
 		.Reference( 0x0, "first person model" )
 		.Reference( 0x10, "first person animations" );
 
-	static TagStruct WeaponMagazineEquipment => field ??= new TagStruct( "weapon magazine equipment", 0x14 )
+	TagStruct WeaponMagazineEquipment => field ??= new TagStruct( "weapon magazine equipment", 0x14 )
 		.Int16( 0x0, "rounds" )
 		.Reference( 0x4, "equipment" );
 
-	static TagStruct WeaponMagazine => field ??= new TagStruct( "weapon magazine", 0x80 )
+	TagStruct WeaponMagazine => field ??= new TagStruct( "weapon magazine", 0x80 )
 		.Flags32( 0x0, "flags", ["wastes rounds when reloaded", "every round must be chambered"] )
 		.Int16( 0x4, "rounds recharged" )
 		.Int16( 0x6, "rounds total initial" )
@@ -234,7 +234,7 @@ public static partial class TagLayouts
 		.Block( 0x74, "magazine equipment", WeaponMagazineEquipment );
 
 	// A trigger: what a button does (fire, charge, latch...) and which barrels it fires.
-	static TagStruct WeaponTrigger => field ??= new TagStruct( "weapon trigger", 0x90 )
+	TagStruct WeaponTrigger => field ??= new TagStruct( "weapon trigger", 0x90 )
 		.Flags32( 0x0, "flags", ["autofire single action only"] )
 		.Enum( 0x4, "input", ["right trigger", "left trigger", "melee attack"] )
 		.Enum( 0x6, "behavior", ["spew", "latch", "latch-autofire", "charge", "latch-zoom", "latch-rocketlauncher", "spew-charge", "sword-charge"] )
@@ -261,7 +261,7 @@ public static partial class TagLayouts
 		.Float( 0x88, "lock-on acquire time" )
 		.Float( 0x8C, "lock-on grace time" );
 
-	static TagStruct WeaponBarrelFiringEffect => field ??= new TagStruct( "weapon barrel firing effect", 0xC4 )
+	TagStruct WeaponBarrelFiringEffect => field ??= new TagStruct( "weapon barrel firing effect", 0xC4 )
 		.Int16( 0x0, "shot count lower bound" )
 		.Int16( 0x2, "shot count upper bound" )
 		.Reference( 0x4, "firing effect" )
@@ -277,12 +277,12 @@ public static partial class TagLayouts
 		.Reference( 0xA4, "empty rider damage" )
 		.Reference( 0xB4, "optional secondary firing rider damage" );
 
-	static TagStruct WeaponFirstPersonOffset => field ??= new TagStruct( "weapon first person offset", 0xC )
+	TagStruct WeaponFirstPersonOffset => field ??= new TagStruct( "weapon first person offset", 0xC )
 		.Point3( 0x0, "first person offset" );
 
 	// A barrel: what fires and how fast. The map build works out the rates from 0x108 on from the times above them.
 	// Halo 3 has three error groups: the barrel's (from 0x38), the dual wield one (from 0x54) and the one the projectiles take (from 0x7C).
-	static TagStruct WeaponBarrel => field ??= new TagStruct( "weapon barrel", 0x134 )
+	TagStruct WeaponBarrel => field ??= new TagStruct( "weapon barrel", 0x134 )
 		.Flags32( 0x0, "flags", ["tracks fired projectile", "random firing effects", "can fire with partial ammo", "projectiles use weapon origin", "ejects during chamber", "use error when unzoomed", "projectile vector cannot be adjusted", "projectiles have identical error", "projectiles fire parallel", "can't fire when others firing", "can't fire when others recovering", "don't clear fire bit after recovering", "stagger fire across multiple markers", "fires locked projectiles", "can fire at maximum age", "use 1 firing effect per burst", "ignore tracked object", "bit 17", "beam follows child marker"] )
 		.FloatBounds( 0x4, "rounds per second" )
 		.Float( 0xC, "acceleration time" )
@@ -344,7 +344,7 @@ public static partial class TagLayouts
 		.Float( 0x124, "error deceleration rate" )
 		.Block( 0x128, "firing effects", WeaponBarrelFiringEffect );
 
-	public static TagStruct Weapon => field ??= new TagStruct( "weapon", 0x4DC, Item )
+	public TagStruct Weapon => field ??= new TagStruct( "weapon", 0x4DC, Item )
 		.Flags32( 0x18C, "weapon flags", ["must be readied", "doesn't count toward maximum", "aim assists only when zoomed", "prevents grenade throwing", "prevents melee attack", "detonates when dropped", "cannot fire at maximum age", "secondary trigger overrides grenades", "support weapon", "ais use weapon melee damage", "forces no binoculars", "loop fp firing animation", "prevents crouching", "cannot fire while boosting", "use empty melee on empty", "uses 3rd person camera", "can be dual wielded", "can only be dual wielded", "melee only", "can't fire if parent dead", "weapon ages with each kill", "weapon uses old dual fire error code", "allows unaimed lunge", "cannot be used by player", "hold fp firing animation", "strict deviation angle"] )
 		.Flags32( 0x190, "secondary weapon flags", ["magnetizes only when zoomed", "force enable equipment tossing", "non-lunge melee dash disabled"] )
 		.Enum( 0x198, "secondary trigger mode", ["normal", "slaved to primary", "inhibits primary", "loads alternate ammunition", "loads multiple primary ammunition"] )
@@ -440,7 +440,7 @@ public static partial class TagLayouts
 		.StringId( 0x4D8, "unit stow anchor name" );
 
 	// What a projectile does when it hits a global material (by name; the default response when none matches).
-	static TagStruct ProjectileMaterialResponse => field ??= new TagStruct( "projectile material response", 0x40 )
+	TagStruct ProjectileMaterialResponse => field ??= new TagStruct( "projectile material response", 0x40 )
 		.Flags16( 0x0, "flags", ["cannot be overpenetrated"] )
 		.Enum( 0x2, "default response", ProjectileResponse )
 		.StringId( 0x4, "material name" )
@@ -457,7 +457,7 @@ public static partial class TagLayouts
 		.Float( 0x38, "parallel friction" )
 		.Float( 0x3C, "perpendicular friction" );
 
-	static TagStruct ProjectileBruteGrenade => field ??= new TagStruct( "projectile brute grenade", 0x30 )
+	TagStruct ProjectileBruteGrenade => field ??= new TagStruct( "projectile brute grenade", 0x30 )
 		.Angle( 0x0, "minimum angular velocity" )
 		.Angle( 0x4, "maximum angular velocity" )
 		.Angle( 0x8, "spin angular velocity" )
@@ -471,16 +471,16 @@ public static partial class TagLayouts
 		.Float( 0x28, "attach acceleration e" )
 		.Float( 0x2C, "attach acceleration damping" );
 
-	static TagStruct ProjectileFireBombGrenade => field ??= new TagStruct( "projectile fire bomb grenade", 0x4 )
+	TagStruct ProjectileFireBombGrenade => field ??= new TagStruct( "projectile fire bomb grenade", 0x4 )
 		.Float( 0x0, "projection offset" );
 
-	static TagStruct ProjectileConicalSpread => field ??= new TagStruct( "projectile conical spread", 0xC )
+	TagStruct ProjectileConicalSpread => field ??= new TagStruct( "projectile conical spread", 0xC )
 		.Int16( 0x0, "yaw count" )
 		.Int16( 0x2, "pitch count" )
 		.Float( 0x4, "distribution exponent" )
 		.Angle( 0x8, "spread" );
 
-	public static TagStruct Projectile => field ??= new TagStruct( "projectile", 0x2A0, ObjectDefinition )
+	public TagStruct Projectile => field ??= new TagStruct( "projectile", 0x2A0, ObjectDefinition )
 		.Flags32( 0xF8, "projectile flags", ["oriented along velocity", "ai must use ballistic aiming", "detonation maximum time if attached", "has super combining explosion", "damage scales based on distance", "travels instantaneously", "steering adjusts orientation", "don't noise up steering", "can track behind itself", "robotron steering", "affected by phantom volumes", "expensive chubby test", "notifies target units", "use ground detonation when attached", "ai minor tracking threat", "dangerous when inactive", "ai stimulus when attached", "overpenetration detonation", "no impact effects on bounce", "rc1 overpenetration fixes"] )
 		.Enum( 0xFC, "detonation timer starts", ["immediately", "after first bounce off floor", "when at rest", "after first bounce off any surface"] )
 		.Enum( 0xFE, "impact noise", Noise )
@@ -532,20 +532,20 @@ public static partial class TagLayouts
 		.Block( 0x288, "fire bomb grenade", ProjectileFireBombGrenade )
 		.Block( 0x294, "conical spread", ProjectileConicalSpread );
 
-	static TagStruct UnitCameraTrack => field ??= new TagStruct( "unit camera track", 0x10 )
+	TagStruct UnitCameraTrack => field ??= new TagStruct( "unit camera track", 0x10 )
 		.Reference( 0x0, "track" );
 
-	static TagStruct UnitHudInterface => field ??= new TagStruct( "unit hud interface", 0x10 )
+	TagStruct UnitHudInterface => field ??= new TagStruct( "unit hud interface", 0x10 )
 		.Reference( 0x0, "hud" );
 
-	static TagStruct UnitPoweredSeat => field ??= new TagStruct( "unit powered seat", 0x8 )
+	TagStruct UnitPoweredSeat => field ??= new TagStruct( "unit powered seat", 0x8 )
 		.Float( 0x0, "driver powerup time" )
 		.Float( 0x4, "driver powerdown time" );
 
-	static TagStruct UnitWeapon => field ??= new TagStruct( "unit weapon", 0x10 )
+	TagStruct UnitWeapon => field ??= new TagStruct( "unit weapon", 0x10 )
 		.Reference( 0x0, "weapon" );
 
-	static TagStruct UnitSeat => field ??= new TagStruct( "unit seat", 0xD4 )
+	TagStruct UnitSeat => field ??= new TagStruct( "unit seat", 0xD4 )
 		.Flags32( 0x0, "flags", ["invisible", "locked", "driver", "gunner", "third person camera", "allows weapons", "third person on enter", "first person camera slaved to gun", "allow vehicle communication animations", "not valid without driver", "allow ai noncombatants", "boarding seat", "ai firing disabled by max acceleration", "boarding enters seat", "boarding need any passenger", "controls open and close", "invalid for player", "invalid for non-player", "gunner (player only)", "invisible under major damage", "melee instant killable", "leader preference", "allows exit and detach", "blocks headshots", "exits to ground", "closes early, opens late", "forward from attachment", "disallow ai shooting", "closes early, opens early", "closes late, opens late", "prevents weapon stowing"] )
 		.StringId( 0x4, "seat animation" )
 		.StringId( 0x8, "seat marker name" )
@@ -589,7 +589,7 @@ public static partial class TagLayouts
 		.Int32( 0xD0, "invisible seat region index" );
 
 	// Bipeds and vehicles (0x2BC bytes, then the unit type's own fields).
-	public static TagStruct Unit => field ??= new TagStruct( "unit", 0x2BC, ObjectDefinition )
+	public TagStruct Unit => field ??= new TagStruct( "unit", 0x2BC, ObjectDefinition )
 		.Flags32( 0xF8, "unit flags", ["circular aiming", "destroyed after dying", "fires from camera", "doesn't show readied weapon", "causes passenger dialogue", "resists pings", "melee attack is fatal", "don't reface during pings", "has no aiming", "simple creature", "cannot open doors automatically", "not instantly killed by melee", "flashlight power doesnt transfer to weapon", "top level for aoe damage", "special cinematic unit", "ignored by autoaiming", "use velocity as acceleration", "acts as gunner for parent", "controlled by parent gunner", "parent's primary weapon", "unit has boost", "allow aim while opening or closing"] )
 		.Enum( 0xFC, "default team", Team )
 		.Enum( 0xFE, "constant sound volume", Noise )
@@ -646,7 +646,7 @@ public static partial class TagLayouts
 		.Reference( 0x2AC, "exit and detach weapon" );
 
 	// Bipeds: movement, landing, camera heights and the character physics (shapes left out).
-	public static TagStruct Biped => field ??= new TagStruct( "biped", 0x490, Unit )
+	public TagStruct Biped => field ??= new TagStruct( "biped", 0x490, Unit )
 		.Angle( 0x2BC, "moving turning speed" )
 		.Flags32( 0x2C0, "biped flags", ["turns without animating", "bit 1", "immune to falling damage", "bit 3", "bit 4", "bit 5", "random speed increase", "bit 7", "spawn death children on destroy", "stunned by emp damage", "dead physics when stunned", "always ragdoll when dead", "snaps turns"] )
 		.Angle( 0x2C4, "stationary turning threshold" )
@@ -701,7 +701,7 @@ public static partial class TagLayouts
 		.Angle( 0x3E4, "angular acceleration maximum" )
 		.Float( 0x3E8, "crouch velocity modifier" );
 
-	static TagStruct VehicleGear => field ??= new TagStruct( "vehicle gear", 0x44 )
+	TagStruct VehicleGear => field ??= new TagStruct( "vehicle gear", 0x44 )
 		.Float( 0x0, "loaded minimum torque" )
 		.Float( 0x4, "loaded maximum torque" )
 		.Float( 0x8, "loaded peak torque scale" )
@@ -720,7 +720,7 @@ public static partial class TagLayouts
 		.Float( 0x3C, "minimum time to downshift" )
 		.Float( 0x40, "engine downshift scale" );
 
-	static TagStruct VehicleHumanTank => field ??= new TagStruct( "vehicle human tank", 0x58 )
+	TagStruct VehicleHumanTank => field ??= new TagStruct( "vehicle human tank", 0x58 )
 		.Angle( 0x0, "forward arc" )
 		.Float( 0x4, "forward turn scale" )
 		.Float( 0x8, "reverse turn scale" )
@@ -739,7 +739,7 @@ public static partial class TagLayouts
 		.Float( 0x50, "wheel circumference" )
 		.Float( 0x54, "gravity adjust" );
 
-	static TagStruct VehicleHumanJeep => field ??= new TagStruct( "vehicle human jeep", 0x40 )
+	TagStruct VehicleHumanJeep => field ??= new TagStruct( "vehicle human jeep", 0x40 )
 		.Angle( 0x0, "overdampen cusp angle" )
 		.Float( 0x4, "overdampen exponent" )
 		.Angle( 0x8, "maximum left turn" )
@@ -752,7 +752,7 @@ public static partial class TagLayouts
 		.Float( 0x38, "wheel circumference" )
 		.Float( 0x3C, "gravity adjust" );
 
-	static TagStruct VehicleHumanPlane => field ??= new TagStruct( "vehicle human plane", 0x4C )
+	TagStruct VehicleHumanPlane => field ??= new TagStruct( "vehicle human plane", 0x4C )
 		.Float( 0x0, "maximum forward speed" )
 		.Float( 0x4, "maximum reverse speed" )
 		.Float( 0x8, "speed acceleration" )
@@ -773,7 +773,7 @@ public static partial class TagLayouts
 		.Float( 0x44, "interpolation scale" )
 		.Angle( 0x48, "maximum angle" );
 
-	static TagStruct VehicleAlienScout => field ??= new TagStruct( "vehicle alien scout", 0x70 )
+	TagStruct VehicleAlienScout => field ??= new TagStruct( "vehicle alien scout", 0x70 )
 		.Angle( 0x0, "overdampen cusp angle" )
 		.Float( 0x4, "overdampen exponent" )
 		.Float( 0x8, "maximum forward speed" )
@@ -801,7 +801,7 @@ public static partial class TagLayouts
 		.Float( 0x68, "interpolation scale" )
 		.Angle( 0x6C, "maximum angle" );
 
-	static TagStruct VehicleAlienFighter => field ??= new TagStruct( "vehicle alien fighter", 0x64 )
+	TagStruct VehicleAlienFighter => field ??= new TagStruct( "vehicle alien fighter", 0x64 )
 		.Angle( 0x0, "overdampen cusp angle" )
 		.Float( 0x4, "overdampen exponent" )
 		.Angle( 0x8, "maximum left turn" )
@@ -828,9 +828,9 @@ public static partial class TagLayouts
 		.Float( 0x5C, "cruising throttle" )
 		.Float( 0x60, "dive speed scale" );
 
-	static TagStruct VehicleTurret => field ??= new TagStruct( "vehicle turret", 0x4 );
+	TagStruct VehicleTurret => field ??= new TagStruct( "vehicle turret", 0x4 );
 
-	static TagStruct VehicleMantisLeg => field ??= new TagStruct( "vehicle mantis leg", 0xA0 )
+	TagStruct VehicleMantisLeg => field ??= new TagStruct( "vehicle mantis leg", 0xA0 )
 		.Enum8( 0x0, "leg group", ["primary", "secondary"] )
 		.Enum8( 0x1, "leg side", ["left", "right"] )
 		.Int8( 0x2, "leg side order" )
@@ -842,7 +842,7 @@ public static partial class TagLayouts
 		.StringId( 0x14, "foot marker name" )
 		.Flags32( 0x54, "flags", ["constrained plant"] );
 
-	static TagStruct VehicleMantis => field ??= new TagStruct( "vehicle mantis", 0xAC )
+	TagStruct VehicleMantis => field ??= new TagStruct( "vehicle mantis", 0xAC )
 		.Angle( 0x0, "overdampen cusp angle" )
 		.Float( 0x4, "overdampen exponent" )
 		.Angle( 0x8, "maximum left turn" )
@@ -881,7 +881,7 @@ public static partial class TagLayouts
 		.Float( 0xA4, "jump leg set distance" )
 		.Float( 0xA8, "jump leg distance" );
 
-	static TagStruct VehicleVtol => field ??= new TagStruct( "vehicle vtol", 0x74 )
+	TagStruct VehicleVtol => field ??= new TagStruct( "vehicle vtol", 0x74 )
 		.Angle( 0x0, "maximum left turn" )
 		.Angle( 0x4, "maximum right turn (negative)" )
 		.Angle( 0x8, "turn rate" )
@@ -909,7 +909,7 @@ public static partial class TagLayouts
 		.Angle( 0x68, "render lift angles acceleration" )
 		.FloatBounds( 0x6C, "propeller rotation speed" );
 
-	static TagStruct VehicleChopper => field ??= new TagStruct( "vehicle chopper", 0x70 )
+	TagStruct VehicleChopper => field ??= new TagStruct( "vehicle chopper", 0x70 )
 		.Angle( 0x0, "overdampen cusp angle" )
 		.Float( 0x4, "overdampen exponent" )
 		.Angle( 0x8, "maximum left turn" )
@@ -934,7 +934,7 @@ public static partial class TagLayouts
 		.Float( 0x68, "wheel acceleration" )
 		.Float( 0x6C, "gyroscopic damping" );
 
-	static TagStruct VehicleGuardian => field ??= new TagStruct( "vehicle guardian", 0x30 )
+	TagStruct VehicleGuardian => field ??= new TagStruct( "vehicle guardian", 0x30 )
 		.Angle( 0x0, "overdampen cusp angle" )
 		.Float( 0x4, "overdampen exponent" )
 		.Float( 0x8, "maximum forward speed" )
@@ -948,7 +948,7 @@ public static partial class TagLayouts
 		.Float( 0x28, "torque scale" )
 		.Float( 0x2C, "anti-gravity force z offset" );
 
-	static TagStruct VehicleAntiGravityPoint => field ??= new TagStruct( "vehicle anti gravity point", 0x4C )
+	TagStruct VehicleAntiGravityPoint => field ??= new TagStruct( "vehicle anti gravity point", 0x4C )
 		.StringId( 0x0, "marker name" )
 		.Flags32( 0x4, "flags", ["gets damage from region"] )
 		.Float( 0x8, "antigrav strength" )
@@ -966,7 +966,7 @@ public static partial class TagLayouts
 		.Float( 0x44, "major damage error" )
 		.Float( 0x48, "destroyed state error" );
 
-	static TagStruct VehicleFrictionPoint => field ??= new TagStruct( "vehicle friction point", 0x4C )
+	TagStruct VehicleFrictionPoint => field ??= new TagStruct( "vehicle friction point", 0x4C )
 		.StringId( 0x0, "marker name" )
 		.Flags32( 0x4, "flags", ["gets damage from region", "powered", "front turning", "rear turning", "attached to e-brake", "can be destroyed"] )
 		.Float( 0x8, "fraction of total mass" )
@@ -984,7 +984,7 @@ public static partial class TagLayouts
 		.Int32( 0x48, "region index" );
 
 	// Vehicles (0x3FC bytes): one of the physics type blocks selects the controller; runtime Havok phantom shapes are left out.
-	public static TagStruct Vehicle => field ??= new TagStruct( "vehicle", 0x3FC, Unit )
+	public TagStruct Vehicle => field ??= new TagStruct( "vehicle", 0x3FC, Unit )
 		.Flags32( 0x2BC, "vehicle flags", ["no friction with driver", "can trigger automatic opening doors", "autoaim when teamless", "ai weapon cannot rotate", "ai does not require driver", "ai driver enable", "ai driver flying", "ai driver can sidestep", "ai driver hovering", "noncombat vehicle", "causes collision damage", "huge vehicle physics group", "enable wheelie-popping hack", "ai auto turret"] )
 		.Block( 0x2C0, "human tank", VehicleHumanTank )
 		.Block( 0x2CC, "human jeep", VehicleHumanJeep )
@@ -1028,12 +1028,12 @@ public static partial class TagLayouts
 		.Reference( 0x3DC, "driver boost damage" )
 		.Reference( 0x3EC, "rider boost damage" );
 
-	static TagStruct CameraTrackControlPoint => field ??= new TagStruct( "camera track control point", 0x1C )
+	TagStruct CameraTrackControlPoint => field ??= new TagStruct( "camera track control point", 0x1C )
 		.Point3( 0x0, "position" )
 		.Quaternion( 0xC, "orientation" );
 
 	// Camera track (trak): third-person camera orbit control points from straight down to straight up.
-	public static TagStruct CameraTrack => field ??= new TagStruct( "camera track", 0x10 )
+	public TagStruct CameraTrack => field ??= new TagStruct( "camera track", 0x10 )
 		.Flags32( 0x0, "flags", ["bit 0"] )
 		.Block( 0x4, "control points", CameraTrackControlPoint );
 }

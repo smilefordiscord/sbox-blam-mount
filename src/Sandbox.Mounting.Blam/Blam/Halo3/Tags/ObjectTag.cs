@@ -113,7 +113,7 @@ public sealed class ObjectTag
 	{
 		Tag = tag;
 		var data = tag.Data;
-		var l = TagLayouts.ObjectDefinition;
+		var l = tag.Cache.Layouts.ObjectDefinition;
 		Type = (ObjectType)data.I16( l.Offset( "object type" ) );
 		Flags = data.U16( l.Offset( "flags" ) );
 		BoundingRadius = data.F32( l.Offset( "bounding radius" ) );

@@ -31,7 +31,7 @@ static class Halo3ObjectPhantoms
 	static PhantomVolumes.Volume[] Volumes( ModelTag model )
 	{
 		// Most models have no phantom types; that's two counts to read.
-		if ( model.PhysicsModel is not { } physicsTag || physicsTag.Data.Count( 0x34 ) == 0 || physicsTag.Data.Count( 0x18C ) == 0 )
+		if ( model.PhysicsModel is not { } physicsTag || !PhysicsModelTag.HasPhantoms( physicsTag ) )
 			return null;
 
 		var physics = new PhysicsModelTag( physicsTag );

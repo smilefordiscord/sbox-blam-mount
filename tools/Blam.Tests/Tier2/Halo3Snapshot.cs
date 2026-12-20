@@ -40,17 +40,17 @@ public sealed class Halo3Snapshot : IGameSnapshot
 
 	readonly string _maps;
 	readonly SoundBanks _banks;
+	readonly ResourceStore _store = new();
 	readonly Memo<uint> _sounds = new();
 
 	public Halo3Snapshot( string gameDirectory )
 	{
 		_maps = Path.Combine( gameDirectory, "maps" );
 		var fmod = Path.Combine( gameDirectory, "fmod", "pc" );
-		var dll = Path.Combine( gameDirectory, "halo3.dll" );
+		var dll = Path.Combine( gameDirectory, Gen3Game.Halo3.DllName );
 		var banks = new SoundBanks( fmod, dll );
 		_banks = banks.Exists && File.Exists( dll ) ? banks : null;
 		Fsb5Vorbis.OggDecoder ??= CaptureOgg;
-		ResourceFiles.Open();
 	}
 
 	static (short[] Pcm, int Channels) CaptureOgg( byte[] ogg )
@@ -64,8 +64,8 @@ public sealed class Halo3Snapshot : IGameSnapshot
 
 	public MapSnapshot Take( string mapPath )
 	{
-		var snapshot = new MapSnapshot( "halo3", Path.GetFileNameWithoutExtension( mapPath ).ToLowerInvariant() );
-		using var cache = CacheFile.Open( mapPath );
+		var snapshot = new MapSnapshot( Gen3Game.Halo3.Ident, Path.GetFileNameWithoutExtension( mapPath ).ToLowerInvariant() );
+		using var cache = CacheFile.Open( mapPath, Gen3Game.Halo3, _store );
 		if ( !cache.HasTags )
 			return snapshot;
 
@@ -202,6 +202,6 @@ public sealed class Halo3Snapshot : IGameSnapshot
 	public void Dispose()
 	{
 		_banks?.Dispose();
-		ResourceFiles.Close();
+		_store.Dispose();
 	}
 }

@@ -25,5 +25,21 @@ public sealed class ModelTag( TagEntry tag )
 		return result;
 	}
 
+	// The region states the first damage info's instant responses set (hlmt +0x88, 0xA4; damage sections +0x68, 0x2C; instant responses +0xC, 0x88: region +0x40 to state +0x44, secondary region +0x48 to state +0x4C), in tag order.
+	public IEnumerable<(string Region, int State)> RegionStateResponses()
+	{
+		var infos = Tag.Data.Block( 0x88, 0xA4 );
+		if ( infos.Count == 0 )
+			yield break;
+		foreach ( var section in infos[0].Block( 0x68, 0x2C ) )
+		{
+			foreach ( var response in section.Block( 0xC, 0x88 ) )
+			{
+				yield return (response.StringId( 0x40 ), response.I16( 0x44 ));
+				yield return (response.StringId( 0x48 ), response.I16( 0x4C ));
+			}
+		}
+	}
+
 	static TagEntry Live( TagEntry tag, string group ) => tag is { Address: not 0 } && tag.Class == new TagClass( group ) ? tag : null;
 }

@@ -360,6 +360,12 @@ public sealed class EffectTag
 
 	public static bool IsEffect( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;
 
+	// The parts of the effect's enabled events (effe +0x2C) with their event's delay (lower bound, seconds), without reading the rest of the events.
+	public static IEnumerable<(EffectPart Part, float Delay)> EnabledParts( TagEntry tag ) =>
+		tag.Data.Block( 0x2C, EffectEvent.Size )
+			.Where( e => (e.I32( 4 ) & 1) == 0 )
+			.SelectMany( e => e.Block( 0x20, EffectPart.Size ).Select( p => (EffectPart.Read( p ), e.F32( 0x10 )) ) );
+
 	public override string ToString() => Tag.ToString();
 }
 

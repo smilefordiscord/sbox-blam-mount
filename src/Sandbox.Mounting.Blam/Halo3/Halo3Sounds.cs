@@ -107,7 +107,7 @@ static class Halo3Sounds
 			if ( _missingBanks )
 				return false;
 
-			var dll = System.IO.Path.GetFullPath( System.IO.Path.Combine( mount.FmodDirectory, "..", "..", "halo3.dll" ) );
+			var dll = System.IO.Path.GetFullPath( System.IO.Path.Combine( mount.FmodDirectory, "..", "..", Halo3Mount.Gen3.DllName ) );
 			var banks = new SoundBanks( mount.FmodDirectory, dll, Language );
 			if ( !banks.Exists || !File.Exists( dll ) )
 			{
