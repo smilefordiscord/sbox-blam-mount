@@ -23,6 +23,8 @@ public sealed partial class HavokVehicle
 	int[] _screenFrames = [];
 	// Reach's vtol propeller phase (gear_position), 0..1.
 	float _gearPosition;
+	// Reach per-seat open state and target (1 open while empty, 0 closed while occupied).
+	float[] _seatOpen = [], _seatTarget = [];
 
 	void InitAnimation()
 	{
@@ -62,6 +64,13 @@ public sealed partial class HavokVehicle
 		_screenWeight = new float[def.BlendScreens.Count];
 		_screenBlend = new float[def.BlendScreens.Count * 3];
 		_screenFrames = new int[def.BlendScreens.Count * 3];
+		if ( def.IsReach && def.Seats.Count > 0 )
+		{
+			_seatOpen = new float[def.Seats.Count];
+			_seatTarget = new float[def.Seats.Count];
+			Array.Fill( _seatOpen, 1f );
+			Array.Fill( _seatTarget, 1f );
+		}
 		foreach ( var bone in bones )
 		{
 			var go = _renderer.GetBoneObject( bone );
@@ -99,6 +108,28 @@ public sealed partial class HavokVehicle
 
 			if ( _movingBones.Count == animated && suspension.Index >= 0 ) Animate( Motion.Suspension );
 			if ( _movingBones.Count == animated && overlays.Length + screens.Length > 0 ) Animate( Motion.Overlay );
+		}
+	}
+
+	// Advances each Reach seat's open/close ramp toward 0 while occupied and 1 while empty.
+	void UpdateSeatOpen( float dt )
+	{
+		if ( !Definition.IsReach || _seatOpen.Length == 0 ) return;
+		var seats = Definition.Seats;
+		for ( var i = 0; i < _seatOpen.Length; i++ )
+		{
+			var occupied = false;
+			for ( var j = 0; j < _seats.Count; j++ )
+			{
+				var s = _seats[j];
+				if ( s.IsValid() && s.Tag?.Index == i && s.GetOccupant().IsValid() )
+				{
+					occupied = true;
+					break;
+				}
+			}
+			_seatTarget[i] = occupied ? 0f : 1f;
+			_seatOpen[i] = HavokSeatOpen.Step( _seatOpen[i], _seatTarget[i], seats[i].OpenTime, seats[i].CloseTime, dt );
 		}
 	}
 
@@ -289,6 +320,7 @@ public sealed partial class HavokVehicle
 		var pitch = Rotation.FromPitch( -AimPitch.RadianToDegree() );
 		var spin = Definition.Vtol is not null ? MathF.Max( RotorPower.x, RotorPower.y ) : EngineRpm * EngineShiftDip;
 		_rotorAngle = (_rotorAngle + spin * Time.Delta * 1440f) % 360f;
+		UpdateSeatOpen( Time.Delta );
 		UpdateOverlays( Time.Delta );
 		UpdateBlendScreens();
 		UpdateGearPosition( Time.Delta );

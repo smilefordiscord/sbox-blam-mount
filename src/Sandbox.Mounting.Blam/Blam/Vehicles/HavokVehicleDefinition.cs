@@ -541,6 +541,13 @@ public sealed record HavokSeatDefinition(
 	float TurnoverTime,
 	string HudTagPath )
 {
+	// Reach seat-open animation ramp times (seconds) and exported object function names.
+	public float OpenTime { get; init; }
+	public float CloseTime { get; init; }
+	public string OpenFunctionName { get; init; } = "";
+	public string OpeningFunctionName { get; init; } = "";
+	public string ClosingFunctionName { get; init; } = "";
+
 	public bool IsDriver => (Flags & HavokSeatFlags.Driver) != 0;
 	public bool IsGunner => (Flags & (HavokSeatFlags.Gunner | HavokSeatFlags.GunnerPlayerOnly)) != 0;
 	public bool ThirdPersonCamera => (Flags & HavokSeatFlags.ThirdPersonCamera) != 0;
@@ -551,6 +558,33 @@ public sealed record HavokSeatDefinition(
 	public bool InvalidForPlayer => (Flags & HavokSeatFlags.InvalidForPlayer) != 0;
 	public bool NotValidWithoutDriver => (Flags & HavokSeatFlags.NotValidWithoutDriver) != 0;
 	public bool CanPlayerEnter => !IsBoarding && !IsLocked && !IsInvisible && !InvalidForPlayer;
+}
+
+// Reach per-seat open/close ramp and object function export (unoccupied seats start open at 1, close to 0 while occupied).
+public static class HavokSeatOpen
+{
+	public static float Step( float current, float target, float openTime, float closeTime, float dt )
+	{
+		var diff = target - current;
+		if ( diff == 0f ) return current;
+		var duration = diff > 0f ? openTime : closeTime;
+		if ( duration <= 0f ) return target;
+		if ( dt <= 0f ) return current;
+		return diff > 0f
+			? MathF.Min( target, current + dt / duration )
+			: MathF.Max( target, current - dt / duration );
+	}
+
+	public static float? Export( HavokSeatDefinition seat, float open, float target, string name )
+	{
+		if ( seat.OpenFunctionName.Length > 0 && string.Equals( seat.OpenFunctionName, name, StringComparison.OrdinalIgnoreCase ) )
+			return open;
+		if ( seat.OpeningFunctionName.Length > 0 && string.Equals( seat.OpeningFunctionName, name, StringComparison.OrdinalIgnoreCase ) )
+			return target > open ? open : 0f;
+		if ( seat.ClosingFunctionName.Length > 0 && string.Equals( seat.ClosingFunctionName, name, StringComparison.OrdinalIgnoreCase ) )
+			return open < target ? 0f : 1f - open;
+		return null;
+	}
 }
 
 // A child vehicle attached via the parent hlmt's variant objects (Warthog turret, Scorpion cannon, Wraith mortar, Reach truck trailer).

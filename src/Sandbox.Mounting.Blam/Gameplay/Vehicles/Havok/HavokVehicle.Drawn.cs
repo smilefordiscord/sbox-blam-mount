@@ -10,7 +10,7 @@ public sealed partial class HavokVehicle
 	sealed class Drawn
 	{
 		public float WheelTurns, RearWheelTurns, Steering, SteeringFraction, LeftTreadTurns, RightTreadTurns;
-		public float EngineRpm, ShiftDip = 1, EngineThrottle, Boost, Hover, TrickProgress, GroundSpeed;
+		public float EngineRpm, ShiftDip = 1, EngineThrottle, Boost, BoostEnergy = 1, Hover, TrickProgress, GroundSpeed;
 		public float EngineFunction, ContrailFunction, TreadGrind;
 		public float FlightPower, SpeedBlend, LandingState;
 		public Vector2 LiftLeft, LiftRight, RotorPower, SpeedState;
@@ -35,12 +35,14 @@ public sealed partial class HavokVehicle
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionC { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionD { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector2 SyncControlThrottle { get; set; }
+	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] float SyncBoostEnergy { get; set; } = 1f;
 
 	// Engine angular velocity over its maximum (Halo clamps it to 0.05..1.3), without the shift dip.
 	public float EngineRpm => _drawn.EngineRpm;
 	public float EngineShiftDip => _drawn.ShiftDip;
 	public float EngineThrottle => _drawn.EngineThrottle;
 	public float BoostFraction => _drawn.Boost;
+	public float BoostEnergy => _drawn.BoostEnergy;
 	public float Hover => _drawn.Hover;
 	public float TrickProgress => _drawn.TrickProgress;
 	public float GroundSpeed => _drawn.GroundSpeed;
@@ -90,6 +92,7 @@ public sealed partial class HavokVehicle
 		into.ShiftDip = Math.Clamp( Lerp( a.EngineShiftDip, b.EngineShiftDip, t ), 0, 1 );
 		into.EngineThrottle = Math.Clamp( Lerp( a.EngineThrottle, b.EngineThrottle, t ), 0, 1 );
 		into.Boost = Math.Clamp( Lerp( a.BoostFraction, b.BoostFraction, t ), 0, 1 );
+		into.BoostEnergy = Math.Clamp( Lerp( a.BoostEnergy, b.BoostEnergy, t ), 0, 1 );
 		into.Hover = Math.Clamp( Lerp( a.Hover, b.Hover, t ), 0, 1 );
 		into.TrickProgress = b.TrickType == a.TrickType ? Lerp( a.TrickProgress, b.TrickProgress, t ) : b.TrickProgress;
 		into.GroundSpeed = MathF.Max( 0, Lerp( GroundSpeedOf( a ), GroundSpeedOf( b ), t ) );
@@ -131,6 +134,7 @@ public sealed partial class HavokVehicle
 		SyncTreads = new Vector3( d.LeftTreadTurns, d.RightTreadTurns, d.SteeringFraction );
 		SyncEngine = new Vector3( d.EngineRpm, d.ShiftDip, d.EngineThrottle );
 		SyncHover = new Vector3( d.Boost, d.Hover, d.TrickProgress );
+		SyncBoostEnergy = d.BoostEnergy;
 		SyncLiftLeft = new Vector3( d.LiftLeft.x, d.LiftLeft.y, d.RotorPower.x );
 		SyncLiftRight = new Vector3( d.LiftRight.x, d.LiftRight.y, d.RotorPower.y );
 		SyncSpeed = new Vector3( d.SpeedState.x, d.SpeedState.y, d.GroundSpeed );
@@ -156,6 +160,7 @@ public sealed partial class HavokVehicle
 		(d.LeftTreadTurns, d.RightTreadTurns, d.SteeringFraction) = (SyncTreads.x, SyncTreads.y, SyncTreads.z);
 		(d.EngineRpm, d.ShiftDip, d.EngineThrottle) = (SyncEngine.x, SyncEngine.y, SyncEngine.z);
 		(d.Boost, d.Hover, d.TrickProgress) = (SyncHover.x, SyncHover.y, SyncHover.z);
+		d.BoostEnergy = SyncBoostEnergy;
 		d.LiftLeft = new Vector2( SyncLiftLeft.x, SyncLiftLeft.y );
 		d.LiftRight = new Vector2( SyncLiftRight.x, SyncLiftRight.y );
 		d.RotorPower = new Vector2( SyncLiftLeft.z, SyncLiftRight.z );

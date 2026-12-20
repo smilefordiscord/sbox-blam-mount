@@ -35,6 +35,8 @@ public sealed class HaloHudRenderer : Component {
 		Sweep = 3,
 		// Halo 3's gradient meter: lit up to its value in two colours mixed by the bitmap's green, faint past it.
 		Gradient = 4,
+		// Reach's shield meter: lit up to current value, damage lag band up to trailing value, unlit past it.
+		ShieldMeter = 5,
 	}
 
 	// Laid out as the HUD shader reads them.
