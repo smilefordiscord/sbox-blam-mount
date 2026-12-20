@@ -252,4 +252,110 @@ public sealed class HazardsAndWaterTests
 		Assert.Equal( 0x14, Gen3Game.HaloReach.Offsets.Scenario.WaterInstanceFogColor );
 		Assert.Equal( 0x20, Gen3Game.HaloReach.Offsets.Scenario.WaterInstanceFogMurkiness );
 	}
+
+	[Fact]
+	public void KillVolumesEvaluateDistinguishesHardSoftAndAbyss()
+	{
+		var hard = KillVolumeBox.Create( "kill_hard", Vector3.UnitX, Vector3.UnitZ, new Vector3( 0, 0, 0 ), new Vector3( 10, 10, 10 ) );
+		var soft = KillVolumeBox.Create( "kill_soft", Vector3.UnitX, Vector3.UnitZ, new Vector3( 5, 0, 0 ), new Vector3( 10, 10, 10 ) ) with { IsSoftKill = true };
+		var kv = new Blam.Gen3.KillVolumes( [soft, hard], [], [], abyssZ: -20f );
+
+		Assert.True( kv.HasSoftKillRules() );
+		Assert.Equal( KillHazard.None, kv.Evaluate( new Vector3( 20, 5, 5 ) ) );
+		Assert.Equal( KillHazard.SoftKill, kv.Evaluate( new Vector3( 12, 5, 5 ) ) );
+		// Hard kill overrides overlapping soft kill.
+		Assert.Equal( KillHazard.InstantKill, kv.Evaluate( new Vector3( 7, 5, 5 ) ) );
+		Assert.Equal( KillHazard.InstantKill, kv.Evaluate( new Vector3( 2, 5, 5 ) ) );
+		Assert.Equal( KillHazard.InstantKill, kv.Evaluate( new Vector3( 20, 5, -25 ) ) );
+	}
+
+	[Fact]
+	public void SafeZonesExemptInteriorAndApplySoftOrHardOutside()
+	{
+		var softSafe = KillVolumeBox.Create( "safe_soft", Vector3.UnitX, Vector3.UnitZ, new Vector3( 0, 0, 0 ), new Vector3( 20, 20, 20 ) ) with { IsSoftKill = true };
+		var hardSafe = KillVolumeBox.Create( "safe_hard", Vector3.UnitX, Vector3.UnitZ, new Vector3( 15, 0, 0 ), new Vector3( 20, 20, 20 ) );
+		var innerSoftKill = KillVolumeBox.Create( "kill_ledge", Vector3.UnitX, Vector3.UnitZ, new Vector3( 2, 2, 2 ), new Vector3( 4, 4, 4 ) ) with { IsSoftKill = true };
+		var innerHardKill = KillVolumeBox.Create( "kill_pit", Vector3.UnitX, Vector3.UnitZ, new Vector3( 10, 2, 2 ), new Vector3( 4, 4, 4 ) );
+
+		// Soft-safe map (e.g. Reach boneyard / forge_halo): outside safe zone starts soft-kill countdown; explicit kill triggers inside safe zone still fire.
+		var softMap = new Blam.Gen3.KillVolumes( [innerSoftKill, innerHardKill], [softSafe], [], abyssZ: -50f );
+		Assert.Equal( KillHazard.None, softMap.Evaluate( new Vector3( 1, 1, 1 ) ) );
+		Assert.Equal( KillHazard.SoftKill, softMap.Evaluate( new Vector3( 30, 5, 5 ) ) );
+		Assert.Equal( KillHazard.SoftKill, softMap.Evaluate( new Vector3( 3, 3, 3 ) ) );
+		Assert.Equal( KillHazard.InstantKill, softMap.Evaluate( new Vector3( 11, 3, 3 ) ) );
+		// Feet just below the safe-zone floor while chest is still inside stays safe.
+		Assert.Equal( KillHazard.None, softMap.Evaluate( new Vector3( 1, 1, -0.2f ), new Vector3( 1, 1, 1f ) ) );
+		// Halo 3 mode ignores safe zones completely.
+		Assert.Equal( KillHazard.None, softMap.Evaluate( new Vector3( 30, 5, 5 ), checkSafeZones: false ) );
+
+		// Hard-safe map (e.g. Reach 20_sword_slayer / 45_aftship): outside safe zone kills immediately.
+		var hardMap = new Blam.Gen3.KillVolumes( [innerSoftKill], [hardSafe], [], abyssZ: -50f );
+		Assert.Equal( KillHazard.None, hardMap.Evaluate( new Vector3( 25, 5, 5 ) ) );
+		Assert.Equal( KillHazard.InstantKill, hardMap.Evaluate( new Vector3( -5, 5, 5 ) ) );
+
+		// Mixed hard + soft safe zones (Reach dlc_invasion): inside either safe zone is safe; outside both is instant kill.
+		var mixedMap = new Blam.Gen3.KillVolumes( [], [softSafe, hardSafe], [], abyssZ: -50f );
+		Assert.Equal( KillHazard.None, mixedMap.Evaluate( new Vector3( 5, 5, 5 ) ) );
+		Assert.Equal( KillHazard.None, mixedMap.Evaluate( new Vector3( 30, 5, 5 ) ) );
+		Assert.Equal( KillHazard.InstantKill, mixedMap.Evaluate( new Vector3( 50, 5, 5 ) ) );
+	}
+
+	[Fact]
+	public void SoftKillTimerCountsDownPausesFiveSecondsAndRecharges()
+	{
+		var timer = SoftKillTimer.Create();
+		Assert.True( timer.IsFull );
+		Assert.False( timer.IsOutOfBounds );
+		Assert.Equal( 10, timer.DisplaySeconds );
+		Assert.Equal( 0f, timer.EffectStrength );
+
+		// Step out of bounds for 3.2 s: 6.8 s left, CHUD ceiling readout is 7, effect strength is 0.32.
+		Assert.False( timer.Step( outOfBounds: true, 3.2f ) );
+		Assert.True( timer.IsOutOfBounds );
+		Assert.Equal( 6.8f, timer.Remaining, 3 );
+		Assert.Equal( 7, timer.DisplaySeconds );
+		Assert.Equal( 0.32f, timer.EffectStrength, 3 );
+
+		// Leaving cancels the warning immediately and holds Remaining paused for 5 s.
+		Assert.False( timer.Step( outOfBounds: false, 2f ) );
+		Assert.False( timer.IsOutOfBounds );
+		Assert.Equal( 0f, timer.EffectStrength );
+		Assert.Equal( 6.8f, timer.Remaining, 3 );
+		Assert.Equal( 3f, timer.GraceRemaining, 3 );
+
+		// Re-entering before the 5 s grace ends resumes from 6.8 s (no reset to 10 s) and resets grace back to 5 s.
+		Assert.False( timer.Step( outOfBounds: true, 1.8f ) );
+		Assert.Equal( 5.0f, timer.Remaining, 3 );
+		Assert.Equal( 5, timer.DisplaySeconds );
+		Assert.Equal( 5f, timer.GraceRemaining, 3 );
+
+		// Leaving for 7 s burns the 5 s pause then recharges 2 s at 1x (5.0 -> 7.0).
+		Assert.False( timer.Step( outOfBounds: false, 7f ) );
+		Assert.Equal( 0f, timer.GraceRemaining, 3 );
+		Assert.Equal( 7.0f, timer.Remaining, 3 );
+		Assert.False( timer.IsFull );
+
+		// Another 4 s caps cleanly at 10 s.
+		Assert.False( timer.Step( outOfBounds: false, 4f ) );
+		Assert.Equal( 10f, timer.Remaining, 3 );
+		Assert.True( timer.IsFull );
+
+		// Full 10 s out of bounds expires and returns true.
+		Assert.False( timer.Step( outOfBounds: true, 9.5f ) );
+		Assert.Equal( 1, timer.DisplaySeconds );
+		Assert.True( timer.Step( outOfBounds: true, 0.5f ) );
+		Assert.True( timer.Expired );
+		Assert.Equal( 0, timer.DisplaySeconds );
+
+		timer.Reset();
+		Assert.True( timer.IsFull );
+	}
+
+	[Fact]
+	public void Gen3KillAndSafeTriggerSizesMatchEachGame()
+	{
+		Assert.Equal( (2, 2), (Gen3Game.Halo3.Offsets.Scenario.KillTriggerSize, Gen3Game.Halo3.Offsets.Scenario.SafeZoneTriggerSize) );
+		Assert.Equal( (2, 2), (Gen3Game.Halo3Odst.Offsets.Scenario.KillTriggerSize, Gen3Game.Halo3Odst.Offsets.Scenario.SafeZoneTriggerSize) );
+		Assert.Equal( (4, 4), (Gen3Game.HaloReach.Offsets.Scenario.KillTriggerSize, Gen3Game.HaloReach.Offsets.Scenario.SafeZoneTriggerSize) );
+	}
 }
