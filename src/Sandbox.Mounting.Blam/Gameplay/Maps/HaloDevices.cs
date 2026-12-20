@@ -23,13 +23,6 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 	const float NamedMatchToleranceInches = 48f;
 	const float FallbackToleranceInches = 16f;
 
-	static readonly (string Tag, string GameIdent, string NamePrefix)[] Markers =
-	[
-		("halo_map", "haloce", null),
-		("halo2_map", "halo2", "halo2 map: "),
-		("halo3_screen_effects", "halo3", "halo3 screen effects: "),
-	];
-
 	static readonly string[] ObjectGroups = ["objects", "multiplayer"];
 
 	internal sealed class ActiveMap
@@ -224,44 +217,17 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 
 	bool TryIdentifyMarker( GameObject marker, out string gameIdent, out string mapName )
 	{
-		gameIdent = null;
-		mapName = null;
-
-		for ( var i = 0; i < Markers.Length; i++ )
-		{
-			var (tag, ident, prefix) = Markers[i];
-			if ( !marker.Tags.Has( tag, false ) )
-				continue;
-
-			gameIdent = ident;
-			if ( ident == "haloce" )
-			{
-				const string cePrefix = "halo_map_";
-				mapName = marker.Tags.TryGetAll()
-					.FirstOrDefault( t => t.StartsWith( cePrefix, StringComparison.OrdinalIgnoreCase ) )?[cePrefix.Length..];
-			}
-			else if ( prefix is not null && marker.Name.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) )
-			{
-				mapName = marker.Name[prefix.Length..].Trim();
-			}
-
-			if ( string.IsNullOrWhiteSpace( mapName ) )
-			{
-				var src = Scene.Source?.ResourcePath;
-				if ( src is not null && src.Contains( "maps/", StringComparison.OrdinalIgnoreCase ) )
-					mapName = System.IO.Path.GetFileNameWithoutExtension( src );
-			}
-
-			return !string.IsNullOrWhiteSpace( mapName );
-		}
-
-		return false;
+		var found = HaloSceneMarkers.Read( marker );
+		gameIdent = found?.Game;
+		mapName = found?.Map;
+		return found is not null;
 	}
 
 	void BindSceneObjects( GameObject root, ActiveMap map )
 	{
-		var machineTag = map.GameIdent == "halo3" ? "halo3_machine" : "machine";
-		var controlTag = map.GameIdent == "halo3" ? "halo3_control" : "control";
+		var gen3 = HaloShared.HaloGames.IsGen3( map.GameIdent );
+		var machineTag = gen3 ? "halo3_machine" : "machine";
+		var controlTag = gen3 ? "halo3_control" : "control";
 
 		var machineObjects = new List<GameObject>();
 		var controlObjects = new List<GameObject>();

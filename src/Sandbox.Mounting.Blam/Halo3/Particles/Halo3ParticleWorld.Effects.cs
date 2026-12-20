@@ -445,7 +445,7 @@ sealed partial class Halo3ParticleWorld
 			var localSound = effect.Definition.FirstPerson
 				|| (effect.Root is not null && effect.Root.Tags.Has( Halo3ParticleEffects.LocalSoundTag, false ));
 			var source = Halo3ParticleEffects.GetSoundSource( effect.Root ) ?? (object)effect.Root ?? effect;
-			effect.LoopingSound = HaloWeapons.Halo3SoundPlayer.StartLoop( effect.Definition.LoopingSound, pos,
+			effect.LoopingSound = HaloWeapons.Halo3SoundPlayer.StartLoop( effect.Definition.Game, effect.Definition.LoopingSound, pos,
 				firstPerson: localSound, source: source, follow: effect.Root );
 		}
 		else
@@ -503,7 +503,7 @@ sealed partial class Halo3ParticleWorld
 
 				var pos = places[p].Frame.Position * Units;
 				var follow = !firstPerson && effect.Looping ? places[p].Object : null;
-				var handle = HaloWeapons.Halo3SoundPlayer.Play( sound.TagPath ?? sound.Event, pos,
+				var handle = HaloWeapons.Halo3SoundPlayer.Play( effect.Definition.Game, sound.TagPath ?? sound.Event, pos,
 					firstPerson: firstPerson, source: source, scale: Math.Clamp( effect.A, 0f, 1f ), dualPan: dualPan, follow: follow );
 				if ( handle is not null && handle.IsValid )
 					effect.Sounds[key] = handle;

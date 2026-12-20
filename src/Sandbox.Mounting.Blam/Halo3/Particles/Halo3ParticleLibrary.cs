@@ -125,6 +125,8 @@ sealed class Halo3EventDefinition
 
 sealed class Halo3EffectDefinition
 {
+	// The mount ident of the game the effect comes from, whose sounds it plays.
+	public string Game;
 	public bool FirstPerson;
 	public string Path;
 	public EffectTag Tag;
@@ -197,13 +199,25 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 			cache.Remove( key );
 	}
 
-	// An effect tag's token: halo3_fx_ and 32 bits of its path's hash.
-	public static string Token( string effectPath ) => $"halo3_fx_{Hash( effectPath ):x8}";
+	// An effect tag's token: <ident>_fx_ and 32 bits of its path's hash.
+	public static string Token( string game, string effectPath ) => $"{game}_fx_{Hash( effectPath ):x8}";
 
-	public static bool IsToken( string tag ) => tag.Length == 17 && tag.StartsWith( "halo3_fx_", StringComparison.Ordinal );
+	// The game a token names, or null for a tag that isn't one.
+	public static string GameOf( string tag )
+	{
+		foreach ( var game in Gen3Game.All )
+		{
+			var ident = game.Ident;
+			if ( tag.Length == ident.Length + 12 && tag.StartsWith( ident, StringComparison.Ordinal ) && string.CompareOrdinal( tag, ident.Length, "_fx_", 0, 4 ) == 0 )
+				return ident;
+		}
+		return null;
+	}
 
-	// The library of the mount a token's effect comes from; tokens don't carry their game yet, so Halo 3's.
-	public static Halo3ParticleLibrary Of( string token ) => Gen3Mount.Find( Gen3Game.Halo3.Ident )?.Particles;
+	public static bool IsToken( string tag ) => GameOf( tag ) is not null;
+
+	// The library of the mount a token's effect comes from.
+	public static Halo3ParticleLibrary Of( string token ) => Gen3Mount.Find( GameOf( token ) )?.Particles;
 
 	static uint Hash( string text )
 	{
@@ -224,7 +238,7 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 			return;
 
 		lock ( Tokens )
-			Tokens.TryAdd( Token( tag.Path ), (cache.FilePath, tag.Id) );
+			Tokens.TryAdd( Token( mount.Ident, tag.Path ), (cache.FilePath, tag.Id) );
 	}
 
 	// The effect a token names: the given map's copy of it when that map has one (a level's effects take its exposure), else the registering map's.
@@ -372,6 +386,7 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 
 		return new Halo3EffectDefinition
 		{
+			Game = tag.Cache.Game.Ident,
 			Path = tag.Path,
 			FirstPerson = firstPerson,
 			Tag = effect,
@@ -396,6 +411,7 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 		var always = new System.Numerics.Vector2( 1e9f, 1e9f );
 		return new Halo3EffectDefinition
 		{
+			Game = tag.Cache.Game.Ident,
 			Path = tag.Path,
 			Events = [new Halo3EventDefinition { Duration = always, Systems = [], Sounds = [], LightVolumes = [new Halo3LightVolumePart { Location = 0, Volumes = volumes }] }],
 			Locations = [""],

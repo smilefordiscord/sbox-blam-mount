@@ -5,7 +5,7 @@ using Sandbox.Mounting.Blam.Halo3;
 
 namespace HaloWeapons;
 
-// Retargets Halo 2 and Halo 3 seated Spartan animations onto Sandbox riders.
+// Retargets Halo 2 and Gen3 seated Spartan animations onto Sandbox riders.
 public static class HavokRiderPose
 {
 	sealed class RiderState
@@ -13,8 +13,8 @@ public static class HavokRiderPose
 		public HaloBodyPose Halo2Pose;
 		public bool Halo2Tried;
 		public int Halo2Generation;
-		public HaloBodyPose Halo3Pose;
-		public bool Halo3Tried;
+		public HaloBodyPose Gen3Pose;
+		public string Gen3Game;
 		public string ActiveGame;
 		public string ActiveSeatLabel;
 		public SkinnedModelRenderer PosedRenderer;
@@ -77,7 +77,7 @@ public static class HavokRiderPose
 		if ( state.PosedRenderer.IsValid() ) state.PosedRenderer.ClearPhysicsBones();
 		state.PosedRenderer = null;
 		state.Halo2Pose?.Reset();
-		state.Halo3Pose?.Reset();
+		state.Gen3Pose?.Reset();
 		state.ActiveGame = null;
 		state.ActiveSeatLabel = null;
 	}
@@ -101,14 +101,14 @@ public static class HavokRiderPose
 			return state.Halo2Pose;
 		}
 
-		if ( string.Equals( gameIdent, "halo3", StringComparison.OrdinalIgnoreCase ) )
+		if ( HaloShared.HaloGames.IsGen3( gameIdent ) )
 		{
-			if ( !state.Halo3Tried && Gen3Mount.Find( Halo3Game.Ident ) is not null )
+			if ( state.Gen3Game != gameIdent && Gen3Mount.Find( gameIdent ) is not null )
 			{
-				state.Halo3Tried = true;
-				state.Halo3Pose = HaloBodyPose.CreateHalo3();
+				state.Gen3Game = gameIdent;
+				state.Gen3Pose = HaloBodyPose.CreateGen3( gameIdent );
 			}
-			return state.Halo3Pose;
+			return state.Gen3Game == gameIdent ? state.Gen3Pose : null;
 		}
 
 		return null;

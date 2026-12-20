@@ -1,18 +1,21 @@
 using System.Collections.Concurrent;
 using Blam;
-using Sandbox.Mounting.Blam.Halo1;
-using Sandbox.Mounting.Blam.Halo2;
-using Sandbox.Mounting.Blam.Halo3;
 
 namespace Sandbox.Mounting.Blam;
 
-/// <summary>
-/// Thread-safe lazy cache of <see cref="DeviceMapData"/> keyed by <c>(gameIdent, mapName)</c>,
-/// loading directly from <see cref="HaloCeMount"/>, <see cref="Halo2Mount"/> and <see cref="Halo3Mount"/>.
-/// </summary>
+// Thread-safe lazy cache of DeviceMapData keyed by (gameIdent, mapName), read by the reader each mount registers for its ident.
 public static class DeviceCatalog
 {
 	static readonly ConcurrentDictionary<(string Game, string Map), DeviceMapData> Cache = new( KeyComparer.Instance );
+	static readonly ConcurrentDictionary<string, Func<string, DeviceMapData>> Readers = new( StringComparer.OrdinalIgnoreCase );
+
+	// How a mount reads a map's devices by map name; null when it can't (not mounted, no such map).
+	public static void RegisterReader( string gameIdent, Func<string, DeviceMapData> reader )
+	{
+		if ( string.IsNullOrEmpty( gameIdent ) || reader is null ) return;
+		Readers[gameIdent] = reader;
+		Clear( gameIdent );
+	}
 
 	sealed class KeyComparer : IEqualityComparer<(string Game, string Map)>
 	{
@@ -30,11 +33,7 @@ public static class DeviceCatalog
 
 	public static int Count => Cache.Count;
 
-	/// <summary>
-	/// Returns cached device data for <paramref name="mapName"/> in <paramref name="gameIdent"/>
-	/// (<c>"haloce"</c>, <c>"halo2"</c> or <c>"halo3"</c>), or reads and caches it on first request.
-	/// Returns null if the mount is not currently loaded or the map file cannot be found.
-	/// </summary>
+	// The cached device data of a game's map, read and cached on first request; null if the mount isn't loaded or has no such map.
 	public static DeviceMapData GetOrLoad( string gameIdent, string mapName )
 	{
 		if ( string.IsNullOrWhiteSpace( gameIdent ) || string.IsNullOrWhiteSpace( mapName ) )
@@ -61,80 +60,6 @@ public static class DeviceCatalog
 
 	public static void Clear() => Cache.Clear();
 
-	static DeviceMapData Load( string gameIdent, string mapName )
-	{
-		if ( string.Equals( gameIdent, "haloce", StringComparison.OrdinalIgnoreCase ) )
-			return LoadHaloCe( mapName );
-		if ( string.Equals( gameIdent, "halo2", StringComparison.OrdinalIgnoreCase ) )
-			return LoadHalo2( mapName );
-		if ( string.Equals( gameIdent, "halo3", StringComparison.OrdinalIgnoreCase ) )
-			return LoadHalo3( mapName );
-		return null;
-	}
-
-	static DeviceMapData LoadHaloCe( string mapName )
-	{
-		var mount = MccMount.Find<HaloCeMount>( "haloce" );
-		if ( mount is null || mount.IsClosed )
-			return null;
-
-		try
-		{
-			return mount.Read( () =>
-			{
-				if ( mount.Bitmaps?.FilePath is { } bitmapsPath )
-				{
-					var dir = System.IO.Path.GetDirectoryName( bitmapsPath );
-					var mapPath = dir is null ? null : System.IO.Path.Combine( dir, $"{mapName}.map" );
-					if ( mapPath is not null && File.Exists( mapPath ) )
-						return global::Blam.Halo1.DeviceReader.Read( mount.GetCache( mapPath ) );
-				}
-
-				if ( Halo1.MovingObjectLights.Level?.Cache is { } activeCache
-					&& string.Equals( activeCache.Name, mapName, StringComparison.OrdinalIgnoreCase ) )
-					return global::Blam.Halo1.DeviceReader.Read( activeCache );
-
-				return null;
-			} );
-		}
-		catch ( Exception e )
-		{
-			mount.Logger.Warning( e, $"DeviceCatalog: couldn't read Halo CE devices for {mapName}: {e.Message}" );
-			return null;
-		}
-	}
-
-	static DeviceMapData LoadHalo2( string mapName )
-	{
-		var mount = MccMount.Find<Halo2Mount>( "halo2" );
-		if ( mount is null || mount.IsClosed )
-			return null;
-
-		try
-		{
-			return mount.Read( () => mount.GetMap( mapName ) is { } cache ? global::Blam.Halo2.DeviceReader.Read( cache ) : null );
-		}
-		catch ( Exception e )
-		{
-			mount.Logger.Warning( e, $"DeviceCatalog: couldn't read Halo 2 devices for {mapName}: {e.Message}" );
-			return null;
-		}
-	}
-
-	static DeviceMapData LoadHalo3( string mapName )
-	{
-		var mount = Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident );
-		if ( mount is null || mount.IsClosed )
-			return null;
-
-		try
-		{
-			return mount.Read( () => mount.GetMap( mapName ) is { } cache ? global::Blam.Halo3.DeviceReader.Read( cache ) : null );
-		}
-		catch ( Exception e )
-		{
-			mount.Logger.Warning( e, $"DeviceCatalog: couldn't read Halo 3 devices for {mapName}: {e.Message}" );
-			return null;
-		}
-	}
+	static DeviceMapData Load( string gameIdent, string mapName ) =>
+		Readers.TryGetValue( gameIdent, out var reader ) ? reader( mapName ) : null;
 }

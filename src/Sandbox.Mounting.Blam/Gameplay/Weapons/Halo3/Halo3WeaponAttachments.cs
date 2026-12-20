@@ -141,7 +141,7 @@ internal sealed class Halo3WeaponAttachments
 				{
 					var pos = MarkerPos( visualRenderer, e.Def.Marker, fallbackPos );
 					if ( e.Loop is null || !e.Loop.IsActive )
-						e.Loop = Halo3SoundPlayer.StartLoop( e.Def.Tag, pos, _localSound, _soundSource, _dualPan, soundFollow );
+						e.Loop = Halo3SoundPlayer.StartLoop( _data.Game, e.Def.Tag, pos, _localSound, _soundSource, _dualPan, soundFollow );
 					e.Loop?.Update( pos, primary );
 				}
 				else if ( e.Loop is not null )
@@ -163,7 +163,7 @@ internal sealed class Halo3WeaponAttachments
 						if ( !e.WasActive )
 						{
 							if ( e.Effect.IsValid() ) e.Effect.Destroy();
-							e.Effect = Halo3Weapon.Play( e.Def.Tag, pos, fwd, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
+							e.Effect = Halo3Weapon.Play( _data.Game, e.Def.Tag, pos, fwd, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
 							e.Placed = false;
 							if ( e.Effect.IsValid() )
 							{
@@ -180,7 +180,7 @@ internal sealed class Halo3WeaponAttachments
 					{
 						if ( !e.Effect.IsValid() )
 						{
-							e.Effect = Halo3Weapon.Play( e.Def.Tag, pos, fwd, looping: true, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
+							e.Effect = Halo3Weapon.Play( _data.Game, e.Def.Tag, pos, fwd, looping: true, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
 							e.Controls = e.Effect.IsValid() ? EffectControls.Find( e.Effect, Halo3ParticleEffects.ControlsName ) : null;
 							e.Placed = false;
 							if ( e.Effect.IsValid() && !audioEnabled )

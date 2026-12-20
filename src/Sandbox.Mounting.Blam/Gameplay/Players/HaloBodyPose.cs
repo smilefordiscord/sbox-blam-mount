@@ -18,7 +18,7 @@ public sealed class HaloBodyPose {
 
 	readonly Link[] _links;
 
-	enum SkeletonKind { Halo1, Halo2, Halo3 }
+	enum SkeletonKind { Halo1, Halo2, Gen3 }
 
 	// Halo CE's Max biped, Halo 2's Spartan, and Halo 3's Spartan name their spines, arms and legs alike; their toes and fingers differ.
 	static Link[] BuildLinks( SkeletonKind kind ) {
@@ -36,7 +36,7 @@ public sealed class HaloBodyPose {
 			links.Add( new( $"arm_upper_{side}", $"{halo} upperarm", $"arm_lower_{side}", $"{halo} forearm" ) );
 			links.Add( new( $"arm_lower_{side}", $"{halo} forearm", $"hand_{side}", $"{halo} hand" ) );
 			links.Add( kind switch {
-				SkeletonKind.Halo3 => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index low" ),
+				SkeletonKind.Gen3 => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index low" ),
 				SkeletonKind.Halo2 => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index1" ),
 				_ => new( $"hand_{side}", $"{halo} hand", $"finger_middle_0_{side}", $"{halo} finger2" ),
 			} );
@@ -45,7 +45,7 @@ public sealed class HaloBodyPose {
 			links.Add( new( $"ankle_{side}", $"{halo} foot", $"ball_{side}", toe ) );
 			links.Add( new( $"ball_{side}", toe ) );
 
-			if ( kind == SkeletonKind.Halo3 ) {
+			if ( kind == SkeletonKind.Gen3 ) {
 				// Halo 3's Spartan has all five fingers with three segments each: low, mid, tip.
 				foreach ( var finger in new[] { "thumb", "index", "middle", "ring", "pinky" } ) {
 					links.Add( new( $"finger_{finger}_0_{side}", $"{halo} {finger} low", $"finger_{finger}_1_{side}", $"{halo} {finger} mid" ) );
@@ -164,15 +164,15 @@ public sealed class HaloBodyPose {
 		return new HaloBodyPose( HaloSkeleton.FromModel( model ), tag, null, animation, SkeletonKind.Halo2 );
 	}
 
-	// Halo 3's multiplayer Spartan and its graph, facing where the player's body does; null without Halo 3 mounted.
+	// A Gen3 game's multiplayer Spartan and its graph, facing where the player's body does; null without the game mounted.
 	// Reads only the skeleton and markers from the tag header instead of loading mp_masterchief.vmdl (which builds 42 armor
 	// permutations, 130 textures and 821 animations that headless posing never uses).
-	public static HaloBodyPose CreateHalo3() {
+	public static HaloBodyPose CreateGen3( string game ) {
 		const string tag = "objects/characters/masterchief/mp_masterchief/mp_masterchief.hlmt";
-		var skeleton = Sandbox.Mounting.Blam.Halo3.Gen3Mount.Find( Halo3Game.Ident )?.LoadSkeleton( tag );
-		if ( skeleton is null || Halo2.Combat.SpartanAnimation.Create( skeleton, tag, Halo3Game.Ident, MountData<Halo3Game>.ReadMount ) is not { } animation ) return null;
+		var skeleton = Sandbox.Mounting.Blam.Halo3.Gen3Mount.Find( game )?.LoadSkeleton( tag );
+		if ( skeleton is null || Halo2.Combat.SpartanAnimation.Create( skeleton, tag, game, path => MountData.ReadMount( game, path ) ) is not { } animation ) return null;
 		animation.FixedFacing = true;
-		return new HaloBodyPose( skeleton, tag, null, animation, SkeletonKind.Halo3 );
+		return new HaloBodyPose( skeleton, tag, null, animation, SkeletonKind.Gen3 );
 	}
 
 	// "bip01 l upperarm", "Bip01_L_UpperArm" and "l upperarm" are the same node.

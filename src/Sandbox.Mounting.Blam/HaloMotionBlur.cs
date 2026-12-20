@@ -196,7 +196,7 @@ sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRen
 	{
 		if ( _marker is null || !_marker.IsValid() )
 		{
-			if ( HasHalo3Map( Scene ) )
+			if ( HaloSceneMarkers.HasGen3Map( Scene ) )
 			{
 				GameObject.Destroy();
 				return;
@@ -213,7 +213,7 @@ sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRen
 		else if ( --_framesUntilHalo3Check <= 0 )
 		{
 			_framesUntilHalo3Check = 120;
-			if ( HasHalo3Map( Scene ) )
+			if ( HaloSceneMarkers.HasGen3Map( Scene ) )
 			{
 				GameObject.Destroy();
 				return;
@@ -254,8 +254,6 @@ sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRen
 		_tracker.Reset();
 	}
 
-	static bool HasHalo3Map( Scene scene ) => scene.FindAllWithTag( Halo3.Halo3SceneUpkeep.MarkerTag ).Any();
-
 	static GameObject FindMarker( Scene scene ) =>
 		scene.FindAllWithTag( Halo1.MovingObjectLights.MapTag ).FirstOrDefault( g => g.IsValid() )
 		?? scene.FindAllWithTag( Halo2.SceneUpkeep.MapTag ).FirstOrDefault( g => g.IsValid() );
@@ -263,7 +261,7 @@ sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRen
 	static readonly SceneFeature Feature = SceneFeature.Of<HaloMotionBlurScene>(
 		"halo motion blur",
 		null,
-		scene => !HasHalo3Map( scene ) && FindMarker( scene ) is not null,
+		scene => !HaloSceneMarkers.HasGen3Map( scene ) && FindMarker( scene ) is not null,
 		"Couldn't add Halo motion blur",
 		prefabScenes: false );
 

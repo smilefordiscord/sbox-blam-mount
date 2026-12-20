@@ -110,10 +110,12 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		{
 			Created.Clear();
 			Animated.Clear();
-			WeaponDisplay.Clear();
-			Halo3ShaderFunctions.Clear();
+			WeaponDisplay.Clear( mount.Ident );
+			Halo3ShaderFunctions.Clear( mount.Ident );
 		}
-		Halo3MaterialParams.Clear();
+		// The parameter table is shared by every Gen3 mount; the last one to go clears it.
+		if ( Gen3Mount.Active.All( m => m == mount ) )
+			Halo3MaterialParams.Clear();
 		lock ( Exposures )
 			Exposures.Clear();
 		lock ( Atmospheres )
@@ -331,7 +333,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		if ( tag.Real( "thinness_medium" ) is not null )
 			material.SetParam( "g_vPlasmaThinness", new Vector3( tag.Scalar( "thinness_medium", 1 ), tag.Scalar( "thinness_wide", 1 ), tag.Scalar( "thinness_sharp", 1 ) ) );
 
-		Halo3ShaderFunctions.Register( material, tag );
+		Halo3ShaderFunctions.Register( mount.Ident, material, tag );
 		return material;
 	}
 
@@ -690,7 +692,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			return;
 
 		// The AR compass's default is 9, outside its eight selectable frames.
-		if ( slot == "SelfIllumMap" && WeaponDisplay.Register( material, texture, tag ) )
+		if ( slot == "SelfIllumMap" && WeaponDisplay.Register( mount.Ident, material, texture, tag ) )
 			texture = texture with { BitmapIndex = 0 };
 		var loaded = Texture.Load( mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
 		if ( loaded is null || loaded.IsError )

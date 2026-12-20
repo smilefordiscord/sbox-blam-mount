@@ -83,11 +83,11 @@ static class SandboxWeapons
 	// A weapon outside the lists (a campaign weapon, the flag, the ball), for game code to spawn by its tag; not listed in spawn menus.
 	public static Entry Unlisted( string weaponTag ) => new( weaponTag, Name( weaponTag ).Replace( '_', ' ' ), 2, 99, 0 );
 
-	// The icon is Halo's own weapon glyph, registered beside the prefab; without one the weapon keeps its spawn menu thumbnail.
-	public static void Register<TWeapon>( MountContext context, Entry entry, string previewModel, ResourceLoader<BaseGameMount> icon = null, bool listed = true )
+	// The icon is Halo's own weapon glyph, registered beside the prefab; without one the weapon keeps its spawn menu thumbnail. Setup fills in anything else the game's component needs.
+	public static void Register<TWeapon>( MountContext context, Entry entry, string previewModel, ResourceLoader<BaseGameMount> icon = null, bool listed = true, Action<TWeapon> setup = null )
 		where TWeapon : HaloSandboxWeapon, new()
 	{
-		var loader = new WeaponPrefabLoader<TWeapon>( entry, previewModel );
+		var loader = new WeaponPrefabLoader<TWeapon>( entry, previewModel, setup );
 		if ( listed ) loader.Tags.Add( "weapon" );
 		context.Add( ResourceType.PrefabFile, PrefabPath( entry.Tag ), loader );
 		if ( icon is not null ) context.Add( ResourceType.Texture, IconName( entry.Tag ), icon );
@@ -107,7 +107,7 @@ static class SandboxWeapons
 }
 
 // One weapon's prefab: a networked object with the weapon component naming its tag; the component loads the rest from the mount's game data when it wakes.
-sealed class WeaponPrefabLoader<TWeapon>( SandboxWeapons.Entry entry, string previewModel ) : ResourceLoader<BaseGameMount>
+sealed class WeaponPrefabLoader<TWeapon>( SandboxWeapons.Entry entry, string previewModel, Action<TWeapon> setup ) : ResourceLoader<BaseGameMount>
 	where TWeapon : HaloSandboxWeapon, new()
 {
 	PrefabFile _prefab;
@@ -158,6 +158,7 @@ sealed class WeaponPrefabLoader<TWeapon>( SandboxWeapons.Entry entry, string pre
 			weapon.PreferredSlot = entry.Slot;
 			weapon.SlotOrder = entry.Order;
 			weapon.Value = entry.Value;
+			setup?.Invoke( weapon );
 		}
 		return _prefab = builder.Create();
 	}

@@ -9,7 +9,7 @@ namespace HaloWeapons;
 // Runs Halo CE, Halo 2 and Halo 3 multiplayer teleporters for loaded Halo scenes in play mode:
 // players, vehicles, projectiles/grenades (when Passability.Projectiles is set), and entry/exit sounds + effects.
 public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
-	enum TeleporterGame { Halo1, Halo2, Halo3 }
+	enum TeleporterGame { Halo1, Halo2, Gen3 }
 	enum BoundaryShape { Sphere = 1, Cylinder = 2, Box = 3 }
 
 	[Flags]
@@ -26,6 +26,8 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	sealed class Node {
 		public GameObject Object;
 		public TeleporterGame Game;
+		// The mount ident of the map it came with.
+		public string Ident;
 		public int Channel;
 		public bool IsSender;
 		public bool IsReceiver;
@@ -69,20 +71,16 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	const float ScanIntervalSeconds = 2.0f;
 
 	// Standard teleporter sound and visual effect tag paths per game (resolved lazily when mounted).
-	static readonly string[] SoundPaths = [
-		"mount://haloce/sound/sfx/ui/teleporter_activate.sound",
-		"mount://halo2/sound/game_sfx/multiplayer/teleporter_activate.sound",
-		"mount://halo3/sound/game_sfx/multiplayer/teleporter_activate.sound",
-	];
-	static readonly string[] GameIdents = ["haloce", "halo2", "halo3"];
+	static string SoundPath( string ident ) => ident == "haloce"
+		? "mount://haloce/sound/sfx/ui/teleporter_activate.sound"
+		: $"mount://{ident}/sound/game_sfx/multiplayer/teleporter_activate.sound";
 	const string Halo1EffectTag = "effects/coop teleport";
 	const string Halo2EffectTag = "effects/gameplay/coop_teleport";
-	const string Halo3EffectPrefabPath = "mount://halo3/objects/characters/masterchief/fx/coop_teleport.prefab";
+	static string Gen3EffectPrefabPath( string ident ) => $"mount://{ident}/objects/characters/masterchief/fx/coop_teleport.prefab";
 
-	static readonly SoundEvent[] CachedSounds = new SoundEvent[3];
-	static readonly bool[] SoundLookedUp = new bool[3];
-	static PrefabFile _halo3EffectPrefab;
-	static bool _halo3EffectLookedUp;
+	// Looked up once per game ident; null when that game's file isn't mounted.
+	static readonly Dictionary<string, SoundEvent> CachedSounds = new( StringComparer.OrdinalIgnoreCase );
+	static readonly Dictionary<string, PrefabFile> CachedEffects = new( StringComparer.OrdinalIgnoreCase );
 
 	readonly List<Node> _senders = new();
 	readonly List<Node> _receivers = new();
@@ -165,6 +163,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 				return new Node {
 					Object = go,
 					Game = TeleporterGame.Halo1,
+					Ident = "haloce",
 					Channel = channel,
 					IsSender = ceFrom,
 					IsReceiver = ceTo,
@@ -180,6 +179,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 				return new Node {
 					Object = go,
 					Game = TeleporterGame.Halo2,
+					Ident = "halo2",
 					Channel = id,
 					IsSender = h2Src,
 					IsReceiver = h2Dst,
@@ -197,6 +197,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			var sender = twoWay || go.Tags.Has( "halo3_mp_teleporter_sender", false );
 			var receiver = twoWay || go.Tags.Has( "halo3_mp_teleporter_receiver", false );
 			if ( !sender && !receiver ) return null;
+			if ( HaloSceneMarkers.GameAt( go ) is not { } ident ) return null;
 
 			var shape = go.Tags.Has( "shape_sphere", false ) ? BoundaryShape.Sphere
 				: go.Tags.Has( "shape_box", false ) ? BoundaryShape.Box
@@ -204,7 +205,8 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 
 			return new Node {
 				Object = go,
-				Game = TeleporterGame.Halo3,
+				Game = TeleporterGame.Gen3,
+				Ident = ident,
 				Channel = IntTag( go, "channel_" ) ?? 0,
 				IsSender = sender,
 				IsReceiver = receiver,
@@ -256,7 +258,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 				var s = _senders[i];
 				if ( s.Game == TeleporterGame.Halo1 ) continue;
 				if ( s.Game == TeleporterGame.Halo2 && s.ReadyAt > 0 ) continue;
-				if ( ContainsPlayer( s, player, expanded: s.Game == TeleporterGame.Halo3 ) ) {
+				if ( ContainsPlayer( s, player, expanded: s.Game == TeleporterGame.Gen3 ) ) {
 					inH2OrH3Zone = true;
 					break;
 				}
@@ -285,12 +287,12 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	void TeleportPlayer( Node sender, Node receiver, PlayerController player, PlayerState state ) {
 		var entryFxPos = player.WorldPosition + Vector3.Up * (player.CurrentHeight * 0.5f);
 		var exitPos = receiver.Object.WorldPosition;
-		var lift = sender.Game == TeleporterGame.Halo3
+		var lift = sender.Game == TeleporterGame.Gen3
 			? MathF.Max( PlayerExitLift, MathF.Abs( player.WorldPosition.z - sender.Object.WorldPosition.z ) )
 			: PlayerExitLift;
 		var destination = exitPos + Vector3.Up * lift;
 
-		var absoluteFacing = sender.Game == TeleporterGame.Halo3;
+		var absoluteFacing = sender.Game == TeleporterGame.Gen3;
 		Vector3 exitForward;
 		float yaw;
 		if ( absoluteFacing ) {
@@ -317,7 +319,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		if ( sender.RechargeSeconds > 0 ) sender.ReadyAt = sender.RechargeSeconds;
 
 		RelocatePlayer( player, destination, absoluteFacing, yaw, exitForward );
-		BroadcastTeleportEffect( (int)sender.Game, entryFxPos, destination + Vector3.Up * (player.CurrentHeight * 0.5f), isProjectile: false );
+		BroadcastTeleportEffect( (int)sender.Game, sender.Ident, entryFxPos, destination + Vector3.Up * (player.CurrentHeight * 0.5f), isProjectile: false );
 	}
 
 	GameObject FindCeSenderNear( Vector3 position ) {
@@ -399,7 +401,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			TurnSeatedRider( rider, exitYaw );
 		}
 
-		BroadcastTeleportEffect( (int)sender.Game, entryPos, destination, isProjectile: false );
+		BroadcastTeleportEffect( (int)sender.Game, sender.Ident, entryPos, destination, isProjectile: false );
 	}
 
 	void UpdateProjectiles() {
@@ -495,7 +497,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			_candidates.Add( r );
 		}
 		if ( _candidates.Count == 0 ) return null;
-		return sender.Game == TeleporterGame.Halo3 ? Game.Random.FromList( _candidates ) : _candidates[0];
+		return sender.Game == TeleporterGame.Gen3 ? Game.Random.FromList( _candidates ) : _candidates[0];
 	}
 
 	static (Vector3 Position, Vector3 Velocity) ComputeProjectileExit( Node sender, Node receiver, Vector3 entryPos, Vector3 velocity ) {
@@ -538,7 +540,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	void EmitProjectileEffect( Node sender, Vector3 entryPos, Vector3 exitPos ) {
 		if ( Time.Now - sender.LastProjectileFxAt < ProjectileFxThrottleSeconds ) return;
 		sender.LastProjectileFxAt = Time.Now;
-		BroadcastTeleportEffect( (int)sender.Game, entryPos, exitPos, isProjectile: true );
+		BroadcastTeleportEffect( (int)sender.Game, sender.Ident, entryPos, exitPos, isProjectile: true );
 	}
 
 	Node ChooseReceiver( Node sender, Passability? vehicleKind ) {
@@ -552,13 +554,13 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 
 		if ( _candidates.Count == 0 ) return null;
 		// CE and Halo 2 take the first matching destination in scenario order; Halo 3 picks randomly.
-		return sender.Game == TeleporterGame.Halo3 ? Game.Random.FromList( _candidates ) : _candidates[0];
+		return sender.Game == TeleporterGame.Gen3 ? Game.Random.FromList( _candidates ) : _candidates[0];
 	}
 
 	static bool ContainsPlayer( Node node, PlayerController player, bool expanded ) {
 		var feet = player.WorldPosition;
 		if ( ContainsPoint( node, feet, expanded ) ) return true;
-		return node.Game == TeleporterGame.Halo3
+		return node.Game == TeleporterGame.Gen3
 			&& ContainsPoint( node, feet + Vector3.Up * (player.CurrentHeight * 0.5f), expanded );
 	}
 
@@ -577,9 +579,9 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 
 	static bool ContainsPoint( Node node, Vector3 point, bool expanded ) {
 		var local = node.Object.WorldTransform.WithScale( 1 ).PointToLocal( point );
-		var growRadius = expanded && node.Game == TeleporterGame.Halo3 ? HalfWu : 0f;
-		var growBox = expanded && node.Game == TeleporterGame.Halo3 ? OneWu : 0f;
-		var growHeight = expanded && node.Game == TeleporterGame.Halo3 ? HalfWu : 0f;
+		var growRadius = expanded && node.Game == TeleporterGame.Gen3 ? HalfWu : 0f;
+		var growBox = expanded && node.Game == TeleporterGame.Gen3 ? OneWu : 0f;
+		var growHeight = expanded && node.Game == TeleporterGame.Gen3 ? HalfWu : 0f;
 
 		switch ( node.Shape ) {
 			case BoundaryShape.Sphere: {
@@ -724,10 +726,10 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastTeleportEffect( int gameId, Vector3 entryPos, Vector3 exitPos, bool isProjectile ) {
-		if ( gameId < 0 || gameId >= GameIdents.Length ) return;
+	static void BroadcastTeleportEffect( int gameId, string ident, Vector3 entryPos, Vector3 exitPos, bool isProjectile ) {
+		if ( gameId < 0 || gameId > (int)TeleporterGame.Gen3 || string.IsNullOrEmpty( ident ) ) return;
 
-		if ( GetTeleporterSound( gameId ) is { } sound ) {
+		if ( GetTeleporterSound( ident ) is { } sound ) {
 			var entryHandle = Sound.Play( sound, entryPos );
 			var exitHandle = Sound.Play( sound, exitPos );
 			if ( isProjectile ) {
@@ -736,21 +738,20 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			}
 		}
 
-		SpawnTeleporterVisual( (TeleporterGame)gameId, entryPos, isProjectile );
-		SpawnTeleporterVisual( (TeleporterGame)gameId, exitPos, isProjectile );
+		SpawnTeleporterVisual( (TeleporterGame)gameId, ident, entryPos, isProjectile );
+		SpawnTeleporterVisual( (TeleporterGame)gameId, ident, exitPos, isProjectile );
 	}
 
-	static SoundEvent GetTeleporterSound( int gameId ) {
-		if ( SoundLookedUp[gameId] ) return CachedSounds[gameId];
-		SoundLookedUp[gameId] = true;
+	static SoundEvent GetTeleporterSound( string ident ) {
+		if ( CachedSounds.TryGetValue( ident, out var cached ) ) return cached;
 
-		var path = SoundPaths[gameId];
-		if ( Sandbox.Mounting.Directory.Get( GameIdents[gameId] )?.GetByPath( path ) is not null )
-			CachedSounds[gameId] = GameResource.Load<SoundEvent>( path );
-		return CachedSounds[gameId];
+		var path = SoundPath( ident );
+		var sound = Sandbox.Mounting.Directory.Get( ident )?.GetByPath( path ) is not null ? GameResource.Load<SoundEvent>( path ) : null;
+		CachedSounds[ident] = sound;
+		return sound;
 	}
 
-	static void SpawnTeleporterVisual( TeleporterGame game, Vector3 position, bool isProjectile ) {
+	static void SpawnTeleporterVisual( TeleporterGame game, string ident, Vector3 position, bool isProjectile ) {
 		GameObject spawned = null;
 		switch ( game ) {
 			case TeleporterGame.Halo1:
@@ -759,8 +760,8 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			case TeleporterGame.Halo2:
 				spawned = global::Halo2.Combat.HaloEffects.SpawnEffect( Halo2EffectTag, position, Vector3.Up );
 				break;
-			case TeleporterGame.Halo3:
-				spawned = SpawnHalo3TeleporterEffect( position );
+			case TeleporterGame.Gen3:
+				spawned = SpawnGen3TeleporterEffect( ident, position );
 				break;
 		}
 
@@ -782,15 +783,15 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		go.AddComponent<global::Halo.Combat.TimedDestroy>().Seconds = isProjectile ? 0.12f : 0.22f;
 	}
 
-	static GameObject SpawnHalo3TeleporterEffect( Vector3 position ) {
-		if ( !_halo3EffectLookedUp ) {
-			_halo3EffectLookedUp = true;
-			if ( Sandbox.Mounting.Directory.Get( "halo3" )?.GetByPath( Halo3EffectPrefabPath ) is not null )
-				_halo3EffectPrefab = PrefabFile.Load( Halo3EffectPrefabPath );
+	static GameObject SpawnGen3TeleporterEffect( string ident, Vector3 position ) {
+		if ( !CachedEffects.TryGetValue( ident, out var prefab ) ) {
+			var path = Gen3EffectPrefabPath( ident );
+			prefab = Sandbox.Mounting.Directory.Get( ident )?.GetByPath( path ) is not null ? PrefabFile.Load( path ) : null;
+			CachedEffects[ident] = prefab;
 		}
-		if ( _halo3EffectPrefab is null || !_halo3EffectPrefab.IsValid ) return null;
+		if ( prefab is null || !prefab.IsValid ) return null;
 
-		var go = GameObject.Clone( _halo3EffectPrefab, new Transform( position, Rotation.Identity ), null, false );
+		var go = GameObject.Clone( prefab, new Transform( position, Rotation.Identity ), null, false );
 		if ( !go.IsValid() ) return null;
 		go.NetworkMode = NetworkMode.Never;
 		go.Tags.Add( LocalObjects.Tag );

@@ -16,13 +16,6 @@ public enum HaloPowerupKind {
 	FirebombGrenade = 6,
 }
 
-// Which Halo game's visuals and sounds a powerup prefers.
-public enum HaloPowerupGame {
-	HaloCe = 0,
-	Halo2 = 1,
-	Halo3 = 2,
-}
-
 // Reads and writes Sandbox's Player vitals (Health, MaxHealth, Armour, MaxArmour) through reflection,
 // matching SandboxPlayer.cs so the mount stays decoupled from Sandbox's game assembly.
 internal static class HaloPlayerVitals {
@@ -173,7 +166,7 @@ public sealed class HaloPowerupEffects : Component {
 	[Sync( SyncFlags.FromHost )] public float CamoRemaining { get; set; }
 	[Sync( SyncFlags.FromHost )] public float CamoElapsed { get; set; }
 	[Sync( SyncFlags.FromHost )] public float CamoFlicker { get; set; }
-	[Sync( SyncFlags.FromHost )] public int ActiveGame { get; set; }
+	[Sync( SyncFlags.FromHost )] public string ActiveGame { get; set; }
 
 	PlayerController _player;
 	float _trackedArmour;
@@ -224,12 +217,12 @@ public sealed class HaloPowerupEffects : Component {
 	}
 
 	// Host only: grants Overshield (ramping charge + Sandbox Armour damage absorption).
-	public void GrantOvershield( HaloPowerupGame game ) {
+	public void GrantOvershield( string game ) {
 		if ( !Networking.IsHost ) return;
 		_player ??= Components.Get<PlayerController>();
 		if ( !_player.IsValid() ) return;
 
-		ActiveGame = (int)game;
+		ActiveGame = game;
 		OvershieldCharge = OvershieldChargeMax;
 		OvershieldRamp = 0f;
 		_trackedArmour = HaloPlayerVitals.GetArmour( _player );
@@ -238,12 +231,12 @@ public sealed class HaloPowerupEffects : Component {
 	}
 
 	// Host only: grants Active Camouflage for the given duration (~30s).
-	public void GrantActiveCamo( HaloPowerupGame game, float duration = DefaultCamoDuration ) {
+	public void GrantActiveCamo( string game, float duration = DefaultCamoDuration ) {
 		if ( !Networking.IsHost ) return;
 		_player ??= Components.Get<PlayerController>();
 		if ( !_player.IsValid() ) return;
 
-		ActiveGame = (int)game;
+		ActiveGame = game;
 		if ( CamoRemaining <= 0f ) CamoElapsed = 0f;
 		CamoRemaining = MathF.Max( CamoRemaining, duration > 0f ? duration : DefaultCamoDuration );
 		CamoFlicker = 0f;
@@ -595,7 +588,8 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 	[Property] public HaloPowerupKind Kind { get; set; } = HaloPowerupKind.HealthPack;
 	int GrenadeType => Kind - HaloPowerupKind.FragGrenade;
 	bool IsGrenade => GrenadeType is >= 0 and < 4;
-	[Property] public HaloPowerupGame SourceGame { get; set; } = HaloPowerupGame.HaloCe;
+	/// <summary>The mount whose visuals and sounds the powerup prefers: haloce, halo2 or a Gen3 game.</summary>
+	[Property] public string GameIdent { get; set; } = "haloce";
 	[Property] public string ModelPath { get; set; } = "";
 	[Property] public float PickupRadius { get; set; } = DefaultPickupRadius;
 	// 0 = consumed/destroyed on pickup (Sandbox spawn menu / HaloMapItems handles map respawn). > 0 = hides and respawns itself.
@@ -632,7 +626,7 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 		var modelPath = ResolveModelPath();
 		Model model = null;
 		if ( !string.IsNullOrEmpty( modelPath ) ) {
-			if ( SourceGame == HaloPowerupGame.HaloCe && modelPath.StartsWith( "mount://haloce/", StringComparison.OrdinalIgnoreCase ) )
+			if ( GameIdent == "haloce" && modelPath.StartsWith( "mount://haloce/", StringComparison.OrdinalIgnoreCase ) )
 				model = Halo.HaloResources.SetMountedModelWithGlass( renderer, modelPath );
 			if ( model is null && HaloMountAssets.MountHas( modelPath ) ) {
 				var loaded = Model.Load( modelPath );
@@ -678,15 +672,16 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 
 	string ResolveModelPath() {
 		if ( !string.IsNullOrEmpty( ModelPath ) ) return ModelPath;
-		return (SourceGame, Kind) switch {
-			(HaloPowerupGame.HaloCe, HaloPowerupKind.HealthPack) => "mount://haloce/powerups/healthpack/healthpack.vmdl",
-			(HaloPowerupGame.HaloCe, HaloPowerupKind.Overshield) => "mount://haloce/powerups/over shield/over shield.vmdl",
-			(HaloPowerupGame.HaloCe, HaloPowerupKind.ActiveCamo) => "mount://haloce/powerups/active camoflage/active camoflage.vmdl",
-			(HaloPowerupGame.Halo2, HaloPowerupKind.Overshield) => "mount://halo2/objects/powerups/overshield/overshield.vmdl",
-			(HaloPowerupGame.Halo2, HaloPowerupKind.ActiveCamo) => "mount://halo2/objects/powerups/active_camouflage/active_camouflage.vmdl",
-			(HaloPowerupGame.Halo3, HaloPowerupKind.Overshield) => "mount://halo3/objects/multi/powerups/powerup_red/powerup_red.vmdl",
-			(HaloPowerupGame.Halo3, HaloPowerupKind.ActiveCamo) => "mount://halo3/objects/multi/powerups/powerup_blue/powerup_blue.vmdl",
-			(HaloPowerupGame.Halo3, HaloPowerupKind.HealthPack) => "mount://halo3/objects/multi/powerups/powerup_yellow/powerup_yellow.vmdl",
+		var gen3 = HaloGames.IsGen3( GameIdent );
+		return (GameIdent, Kind) switch {
+			("haloce", HaloPowerupKind.HealthPack) => "mount://haloce/powerups/healthpack/healthpack.vmdl",
+			("haloce", HaloPowerupKind.Overshield) => "mount://haloce/powerups/over shield/over shield.vmdl",
+			("haloce", HaloPowerupKind.ActiveCamo) => "mount://haloce/powerups/active camoflage/active camoflage.vmdl",
+			("halo2", HaloPowerupKind.Overshield) => "mount://halo2/objects/powerups/overshield/overshield.vmdl",
+			("halo2", HaloPowerupKind.ActiveCamo) => "mount://halo2/objects/powerups/active_camouflage/active_camouflage.vmdl",
+			(_, HaloPowerupKind.Overshield) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_red/powerup_red.vmdl",
+			(_, HaloPowerupKind.ActiveCamo) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl",
+			(_, HaloPowerupKind.HealthPack) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_yellow/powerup_yellow.vmdl",
 			_ => "mount://haloce/powerups/healthpack/healthpack.vmdl",
 		};
 	}
@@ -783,11 +778,11 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 				break;
 
 			case HaloPowerupKind.Overshield:
-				HaloPowerupEffects.Ensure( player )?.GrantOvershield( SourceGame );
+				HaloPowerupEffects.Ensure( player )?.GrantOvershield( GameIdent );
 				break;
 
 			case HaloPowerupKind.ActiveCamo:
-				HaloPowerupEffects.Ensure( player )?.GrantActiveCamo( SourceGame, CamoDuration );
+				HaloPowerupEffects.Ensure( player )?.GrantActiveCamo( GameIdent, CamoDuration );
 				break;
 			default:
 				if ( !IsGrenade || !HaloGrenades.Throwable || HaloGrenades.For( player ) is not { } grenades
@@ -797,7 +792,7 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 		}
 
 		var pickupPos = WorldPosition;
-		BroadcastPickupFeedback( player.GameObject, (int)Kind, (int)SourceGame, pickupPos );
+		BroadcastPickupFeedback( player.GameObject, (int)Kind, GameIdent, pickupPos );
 
 		if ( RespawnSeconds > 0f ) {
 			Available = false;
@@ -812,32 +807,33 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastPickupFeedback( GameObject recipient, int kindInt, int gameInt, Vector3 position ) {
+	static void BroadcastPickupFeedback( GameObject recipient, int kindInt, string game, Vector3 position ) {
 		var kind = (HaloPowerupKind)kindInt;
-		var game = (HaloPowerupGame)gameInt;
+		var gen3 = HaloGames.IsGen3( game );
 		var isLocal = recipient.IsValid() && !recipient.IsProxy;
 
-		string[] sounds = (kind, game) switch {
-			(>= HaloPowerupKind.FragGrenade, HaloPowerupGame.Halo3) => [ "mount://halo3/sound/weapons/equipment/equipment_pickup.sound" ],
-			(HaloPowerupKind.HealthPack, HaloPowerupGame.Halo3) => [
-				"mount://halo3/sound/game_sfx/multiplayer/pickup_health.sound",
+		// Other games fall back to Halo CE's and Halo 3's sounds.
+		string[] sounds = (kind, gen3) switch {
+			(>= HaloPowerupKind.FragGrenade, true) => [ $"mount://{game}/sound/weapons/equipment/equipment_pickup.sound" ],
+			(HaloPowerupKind.HealthPack, true) => [
+				$"mount://{game}/sound/game_sfx/multiplayer/pickup_health.sound",
 				"mount://haloce/sound/sfx/ui/pickup_health.sound",
 			],
 			(HaloPowerupKind.HealthPack, _) => [
 				"mount://haloce/sound/sfx/ui/pickup_health.sound",
 				"mount://halo3/sound/game_sfx/multiplayer/pickup_health.sound",
 			],
-			(HaloPowerupKind.Overshield, HaloPowerupGame.Halo3) => [
-				"mount://halo3/sound/weapons/equipment/equipment_pickup.sound",
+			(HaloPowerupKind.Overshield, true) => [
+				$"mount://{game}/sound/weapons/equipment/equipment_pickup.sound",
 				"mount://haloce/sound/sfx/ui/pickup_dbl_shield.sound",
 			],
 			(HaloPowerupKind.Overshield, _) => [
 				"mount://haloce/sound/sfx/ui/pickup_dbl_shield.sound",
 				"mount://halo3/sound/weapons/equipment/equipment_pickup.sound",
 			],
-			(HaloPowerupKind.ActiveCamo, HaloPowerupGame.Halo3) => [
-				"mount://halo3/sound/game_sfx/multiplayer/pickup_invis.sound",
-				"mount://halo3/sound/weapons/equipment/invisibility/invisibility_activate.sound",
+			(HaloPowerupKind.ActiveCamo, true) => [
+				$"mount://{game}/sound/game_sfx/multiplayer/pickup_invis.sound",
+				$"mount://{game}/sound/weapons/equipment/invisibility/invisibility_activate.sound",
 				"mount://haloce/sound/sfx/ui/pickup_invis.sound",
 			],
 			(HaloPowerupKind.ActiveCamo, _) => [
@@ -857,8 +853,8 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 		};
 		HaloMountAssets.FlashLight( Game.ActiveScene, position + Vector3.Up * 12f, flashColor, 130f, 0.25f );
 
-		// Halo 3 active camo pickup effect when mounted.
-		if ( kind == HaloPowerupKind.ActiveCamo && game == HaloPowerupGame.Halo3 )
-			HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", "objects/equipment/invisibility_equipment/fx/equipment", position, Rotation.Identity, looping: false, muteSounds: true, parent: null );
+		// The Gen3 active camo pickup effect when mounted.
+		if ( kind == HaloPowerupKind.ActiveCamo && gen3 )
+			HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/invisibility_equipment/fx/equipment", position, Rotation.Identity, looping: false, muteSounds: true, parent: null );
 	}
 }

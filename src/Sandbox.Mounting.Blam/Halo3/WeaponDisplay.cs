@@ -31,9 +31,10 @@ sealed class WeaponDisplay
 		}
 	}
 
-	static readonly Dictionary<Material, Selector> Selectors = new();
+	// Selectors by material, each with the game whose mount made the material.
+	static readonly Dictionary<Material, (string Game, Selector Selector)> Selectors = new();
 
-	public static bool Register( Material material, ShaderTexture texture, ShaderTag tag )
+	public static bool Register( string game, Material material, ShaderTexture texture, ShaderTag tag )
 	{
 		foreach ( var overlay in tag?.Overlays ?? [] )
 		{
@@ -41,15 +42,18 @@ sealed class WeaponDisplay
 				overlay.Input is not ("primary_ammunition_ones" or "primary_ammunition_tens" or "compass") ) continue;
 			var count = new BitmapTag( texture.Bitmap ).Images.Count;
 			if ( count == 0 ) continue;
-			lock ( Selectors ) Selectors[material] = new( overlay.Input, texture.Bitmap, count );
+			lock ( Selectors ) Selectors[material] = (game, new( overlay.Input, texture.Bitmap, count ));
 			return true;
 		}
 		return false;
 	}
 
-	public static void Clear()
+	// Forgets one game's selectors (its mount's shutdown).
+	public static void Clear( string game )
 	{
-		lock ( Selectors ) Selectors.Clear();
+		lock ( Selectors )
+			foreach ( var material in Selectors.Where( s => s.Value.Game == game ).Select( s => s.Key ).ToList() )
+				Selectors.Remove( material );
 	}
 
 	sealed class Binding( int slot, Material original, Selector selector )
@@ -75,7 +79,7 @@ sealed class WeaponDisplay
 			{
 				var original = renderer.Materials.GetOriginal( i );
 				if ( original is not null && Selectors.TryGetValue( original, out var selector ) )
-					_bindings.Add( new( i, original, selector ) );
+					_bindings.Add( new( i, original, selector.Selector ) );
 			}
 	}
 

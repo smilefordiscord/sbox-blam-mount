@@ -120,10 +120,43 @@ public sealed class HaloCeMount : MccMount
 		HaloWeapons.SandboxEquipment.RegisterHaloCe( context );
 		WeaponSkins?.RegisterList( context );
 		HaloMotionBlurScene.Watch();
+		DeviceCatalog.RegisterReader( Ident, ReadDevices );
 		ShowInSpawnMenus( objectModels );
 
 		IsMounted = true;
 		return Task.CompletedTask;
+	}
+
+	// A map's doors, switches, elevators and bridges (DeviceCatalog).
+	global::Blam.DeviceMapData ReadDevices( string mapName )
+	{
+		if ( !IsActive || IsClosed )
+			return null;
+
+		try
+		{
+			return Read( () =>
+			{
+				if ( Bitmaps?.FilePath is { } bitmapsPath )
+				{
+					var dir = System.IO.Path.GetDirectoryName( bitmapsPath );
+					var mapPath = dir is null ? null : System.IO.Path.Combine( dir, $"{mapName}.map" );
+					if ( mapPath is not null && File.Exists( mapPath ) )
+						return global::Blam.Halo1.DeviceReader.Read( GetCache( mapPath ) );
+				}
+
+				if ( MovingObjectLights.Level?.Cache is { } activeCache
+					&& string.Equals( activeCache.Name, mapName, StringComparison.OrdinalIgnoreCase ) )
+					return global::Blam.Halo1.DeviceReader.Read( activeCache );
+
+				return null;
+			} );
+		}
+		catch ( Exception e )
+		{
+			Logger.Warning( e, $"DeviceCatalog: couldn't read Halo CE devices for {mapName}: {e.Message}" );
+			return null;
+		}
 	}
 
 	void RegisterBitmaps( MountContext context, CacheFile cache, HashSet<string> registered )

@@ -156,6 +156,7 @@ public sealed class Halo2Mount : MccMount
 		tagData.Register( context, sharedPath, fontTable );
 		HaloWeapons.SandboxEquipment.RegisterHalo2( context );
 		HavokVehicleCatalog.RegisterReader( Ident, ReadVehicleDefinition );
+		DeviceCatalog.RegisterReader( Ident, ReadDevices );
 		_vehicles.Register( context, Ident, SandboxVehicles.Halo2 );
 		Halo2ParticleWorld.Watch();
 		HaloMotionBlurScene.Watch();
@@ -165,6 +166,23 @@ public sealed class Halo2Mount : MccMount
 
 		IsMounted = true;
 		return Task.CompletedTask;
+	}
+
+	// A map's doors, switches, elevators and bridges (DeviceCatalog).
+	global::Blam.DeviceMapData ReadDevices( string mapName )
+	{
+		if ( !IsActive || IsClosed )
+			return null;
+
+		try
+		{
+			return Read( () => GetMap( mapName ) is { } cache ? global::Blam.Halo2.DeviceReader.Read( cache ) : null );
+		}
+		catch ( Exception e )
+		{
+			Logger.Warning( e, $"DeviceCatalog: couldn't read Halo 2 devices for {mapName}: {e.Message}" );
+			return null;
+		}
 	}
 
 	static void RegisterBitmaps( MountContext context, CacheFile cache, HashSet<string> registered )
