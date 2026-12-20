@@ -91,7 +91,7 @@ public sealed class DecoratorSetTag( TagEntry tag )
 
 // The BSP's decorators: its decorator sets and every cluster's decorator groups, decoded from the decorator render geometry's instance buffers (format 20, 16 bytes).
 // Instance (MCC's DecoratorsVS reads it as u16 x4, unorm8 x4, unorm8 x4): u16 x3 position (group offset + u16 * group scale), u8 wind amount (/256), u8 type, unorm8 x4 quaternion (x2-1), unorm8 rgb light + exponent (checked against the ground on riverworld).
-// Reach's instance: u32 position as 11-11-10 bit fractions of the group's size from its offset, u8 x4 (byte 6 the wind amount as Halo 3's, byte 7 the type), snorm8 x4 quaternion stored z w x y (w never negative, x and y the small tilt), unorm8 rgb light + exponent.
+// Reach's instance (decorators-water.md §1.2): u32 position as 11-11-10 bit fractions of the group's size from its offset, u8 x4 (sun visibility, pad, wind weight, type), snorm8 x4 quaternion stored w z y x, unorm8 rgb light + exponent.
 // Its group sorts the instances by type and lists where each type but the last ends (geometry.md §5.2), which byte 7 matches on every group.
 public sealed class StructureBspDecorators
 {
@@ -144,7 +144,7 @@ public sealed class StructureBspDecorators
 						var e = data[(i * 16)..];
 						var packed = BinaryPrimitives.ReadUInt32LittleEndian( e );
 						var position = origin + new Vector3( (packed & 0x7FF) / 2047f, ((packed >> 11) & 0x7FF) / 2047f, (packed >> 22) / 1023f ) * scale;
-						var rotation = new Quaternion( Snorm8( e[10] ), Snorm8( e[11] ), Snorm8( e[8] ), Snorm8( e[9] ) );
+						var rotation = new Quaternion( Snorm8( e[11] ), Snorm8( e[10] ), Snorm8( e[9] ), Snorm8( e[8] ) );
 						var light = new Vector3( e[12], e[13], e[14] ) / 255f * MathF.Pow( 2, 63.75f * e[15] / 255f - 31.75f );
 						instances[i] = new DecoratorInstance( position, rotation, type, light, e[6] / 256f );
 					}

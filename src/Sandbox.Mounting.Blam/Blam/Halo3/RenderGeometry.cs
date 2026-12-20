@@ -638,6 +638,25 @@ public sealed class RenderGeometry
 		var floats = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>( buffer.Data.Span );
 		var result = new System.Numerics.Vector4[vertexCount];
 		var any = false;
+		if ( Cache.Game.Offsets.RenderGeometry.ReachVertexFormats )
+		{
+			// Reach keeps one record per triangle, its three corners' global texture coordinates and no depth or displacement scale (decorators-water.md §2.1), so water parts' vertices get those with a scale of 1.
+			foreach ( var part in mesh.Parts )
+			{
+				if ( !part.IsWater )
+					continue;
+				for ( var k = part.IndexStart; k < part.IndexStart + part.IndexCount && k < indices.Length; k++ )
+				{
+					var at = k / 3 * 6 + k % 3 * 2;
+					if ( indices[k] >= vertexCount || at + 1 >= floats.Length )
+						continue;
+					result[indices[k]] = new System.Numerics.Vector4( 0, floats[at], floats[at + 1], 1 );
+					any = true;
+				}
+			}
+			return any ? result : null;
+		}
+
 		for ( var k = 0; k < indices.Length && (k + 1) * 6 <= floats.Length; k++ )
 		{
 			var scale = floats[k * 6];
