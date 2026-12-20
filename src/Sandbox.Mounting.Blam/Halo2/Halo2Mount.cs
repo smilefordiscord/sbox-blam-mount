@@ -251,7 +251,7 @@ public sealed class Halo2Mount : MccMount
 	/// with the most variants provides it, the first of those.
 	/// </summary>
 	// Also notes each model's function slots (ShaderFunctions), where its shaders follow any, and the models with Halo's physics.
-	// Those are crates' models, and for their ragdolls the models of the bipeds in shared.map and the multiplayer maps.
+	// Those are crates' models, weapons' with a physics model, and for their ragdolls every biped's with one.
 	// Halo 2's multiplayer weapons as Sandbox weapons (HaloWeapons.SandboxWeapons), each from the first map that has it.
 	void RegisterSandboxWeapons( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
@@ -285,7 +285,6 @@ public sealed class Halo2Mount : MccMount
 	void FindModels( CacheFile cache, Dictionary<string, (string MapPath, uint Id, int Variants)> models, Dictionary<string, IReadOnlyList<string>> functions,
 		HashSet<string> physicsModels, HashSet<string> meshHullModels )
 	{
-		var bipeds = cache.Type is CacheType.Shared or CacheType.Multiplayer;
 		foreach ( var tag in cache.Tags )
 		{
 			if ( tag.Cache == cache && ObjectTag.IsObject( tag ) )
@@ -317,7 +316,10 @@ public sealed class Halo2Mount : MccMount
 						if ( !CollisionModelTag.IsCollisionModel( new ModelTag( objectModel ).CollisionModel ) )
 							meshHullModels.Add( modelPath );
 					}
-					else if ( tag.Class == CrateClass || (bipeds && tag.Class == BipedClass) )
+					else if ( tag.Class == CrateClass )
+						physicsModels.Add( modelPath );
+					// Bipeds ragdoll from their physics model, campaign-only characters included.
+					else if ( tag.Class == BipedClass && objectModel.Class == ModelTag.Class && PhysicsModelTag.IsPhysicsModel( new ModelTag( objectModel ).PhysicsModel ) )
 						physicsModels.Add( modelPath );
 					else if ( tag.Class == WeaponClass && objectModel.Class == ModelTag.Class )
 					{

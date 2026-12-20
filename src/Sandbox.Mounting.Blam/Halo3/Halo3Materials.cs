@@ -61,6 +61,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 	sealed record AnimatedTransform( Material Material, CacheFile Cache, string Parameter, Vector4 Base, List<(int Type, float Period, Halo3Function Function)> Overlays );
 
 	readonly List<AnimatedTransform> Animated = new();
+	Material _flat;
 	float _animatedAt = -1;
 
 	// Moves every animated transform to time t (Halo3SceneUpkeep, once per frame): Halo's function of frac( t / period ) per overlay, over the tag's transform; drops entries of maps no longer cached.
@@ -135,6 +136,9 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 	{
 		if ( shader is null )
 			return null;
+		// Without a render method reader for the game every surface is one flat grey material.
+		if ( !mount.Reads( Gen3Parts.Shaders ) )
+			return _flat ??= Material.Load( "materials/dev/reflectivity_30.vmat" );
 		lighting = StaticLighting( shader.Cache, lighting );
 		// A cube map only a dynamic environment map reads; any other surface is the same material whichever cluster it's in.
 		if ( cubemap is not null && !UsesDynamicCubemap( shader ) )

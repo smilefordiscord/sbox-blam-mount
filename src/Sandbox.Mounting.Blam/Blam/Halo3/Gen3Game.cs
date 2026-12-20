@@ -207,6 +207,12 @@ public sealed record Gen3Game
 				PixelParameterRegister = 0x8F,
 				ExtraGroups = ["rmgl", "rmss", "rmfu", "rmfs", "rmmx"],
 			},
+			// matg +0x474 (0x6C): the Spartan is player representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
+			Globals = Halo3.Offsets.Globals with
+			{
+				PlayerRepresentationModelAndClass = false,
+				PlayerRepresentationFirstPersonHands = 0x14,
+			},
 		},
 	};
 
