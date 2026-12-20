@@ -1,0 +1,84 @@
+// Reach's height fog (fogg, docs/reach/fog-composite.md): the fog table's texel function evaluated at a point's own (u, v), plus the fog light's lobe.
+// Reach renders the function into a 256x256 table each frame and samples it; evaluating it per point gives the same light without the table's quantisation.
+// The constants come from ReachFogConstants.Build for the camera's height, set on the scene each frame by Halo3SceneUpkeep; distances and heights are Halo world units.
+#ifndef REACH_FOG_SLANGH
+#define REACH_FOG_SLANGH
+
+float4 g_vReachFogAtm0 < Attribute( "Halo3ReachFogAtm0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vReachFogAtm1 < Attribute( "Halo3ReachFogAtm1" ); Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vReachFogAtm2 < Attribute( "Halo3ReachFogAtm2" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vReachFogAtm3 < Attribute( "Halo3ReachFogAtm3" ); Default4( 1.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vReachFogLight0 < Attribute( "Halo3ReachFogLight0" ); Default4( 0.0, 0.0, 1.0, 1.0 ); >;
+float4 g_vReachFogLight1 < Attribute( "Halo3ReachFogLight1" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vReachFogLight2 < Attribute( "Halo3ReachFogLight2" ); Default4( 1.0, 1.0, 0.0, 0.0 ); >;
+float4 g_vReachFogLut0 < Attribute( "Halo3ReachFogLut0" ); Default4( 10000.0, 0.0001, 0.0, 1.0 ); >;
+float4 g_vReachFogLut1 < Attribute( "Halo3ReachFogLut1" ); Default4( 1.0, 1.0, 0.0, 0.5 ); >;
+float4 g_vReachFogLut2 < Attribute( "Halo3ReachFogLut2" ); Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+// x = Halo world units per s&box unit, y = 1 while the scene has fog, z = 1 with a fog light.
+float4 g_vReachFogScale < Attribute( "Halo3ReachFogScale" ); Default4( 1.0, 0.0, 0.0, 0.0 ); >;
+
+// One table texel at (u, v) for a camera height: inscattered light (not square rooted) in rgb, transmittance in a.
+float4 ReachFogTexel( float u, float v, float cameraZ )
+{
+	float4 a0 = g_vReachFogAtm0, a1 = g_vReachFogAtm1, a2 = g_vReachFogAtm2, a3 = g_vReachFogAtm3;
+	float z = pow( v * g_vReachFogLut1.x, g_vReachFogLut1.y ) + g_vReachFogLut0.z;
+	float zHi = max( z, cameraZ ) + 0.001;
+	float zLo = min( z, cameraZ );
+	float dz = zHi - zLo;
+	float groundTop = a3.y + a3.x;
+
+	float skyLo = max( groundTop, zLo ) - a1.y;
+	float dzSky = min( zHi - a1.y, a1.x ) - skyLo;
+	float sky = saturate( ( a1.x - skyLo ) / a1.x );
+	float sigmaSky = sky * sky * a0.w;
+
+	float groundLo = zLo - a3.y;
+	float dzGround = min( min( groundTop, zHi ) - a3.y, a3.x ) - groundLo;
+	float ground = saturate( ( a3.x - groundLo ) / a3.x );
+	float sigmaGround = ground * ground * a2.w;
+
+	float distance = u * u * g_vReachFogLut0.x;
+	float skyRaw = max( distance * saturate( dzSky / dz ) + a1.w, 0 );
+	float groundRaw = max( distance * saturate( dzGround / dz ) + a1.w, 0 );
+	float dSky = min( skyRaw, a1.z );
+	float dSkyInGround = min( groundRaw, a1.z - dSky );
+	float dGround = min( groundRaw, a3.z );
+
+	float above = min( exp( -dSky * sigmaSky ), 1 );
+	float tauSkyGround = dSkyInGround * a0.w;
+	float tauGround = dGround * sigmaGround;
+	float lower = min( exp( -tauSkyGround ), 1 ) * min( exp( -tauGround ), 1 );
+
+	float3 inAbove = ( 1 - above ) * a0.rgb;
+	float3 inLower = ( 1 - lower ) * ( ( tauSkyGround * a0.rgb + tauGround * a2.rgb ) / max( tauSkyGround + tauGround, 1e-5 ) );
+	float3 groundFront = inAbove * lower + inLower;
+	float3 skyFront = inLower * above + inAbove;
+	float order = saturate( ( groundTop - cameraZ ) / a3.x * a2.w / max( a0.w, 1e-5 ) );
+	return float4( max( lerp( skyFront, groundFront, order ), 0 ), lower * above );
+}
+
+// The fog between the camera and a point (s&box world space): the inscattered light before exposure, the transmittance through out.
+float3 ReachFog( float3 positionWs, float3 cameraWs, out float3 extinction )
+{
+	extinction = 1;
+	if ( g_vReachFogScale.y < 0.5 )
+		return 0;
+	float3 p = positionWs * g_vReachFogScale.x;
+	float3 view = p - cameraWs * g_vReachFogScale.x;
+	float distance = length( view );
+	float zClamped = clamp( p.z, g_vReachFogLut0.z, g_vReachFogLut0.w );
+	float u = min( sqrt( distance * g_vReachFogLut0.y * ( abs( zClamped - g_vReachFogLut1.z ) + 1e-4 ) / ( abs( view.z ) + 1e-4 ) ), 1 );
+	float v = min( exp2( log2( max( p.z - g_vReachFogLut0.z, 1e-4 ) ) * g_vReachFogLut2.x - g_vReachFogLut2.y ), 1 );
+	float4 fog = ReachFogTexel( u, v, cameraWs.z * g_vReachFogScale.x );
+	float3 inscatter = fog.rgb;
+	if ( g_vReachFogScale.z > 0.5 && distance > 1e-6 )
+	{
+		float phase = saturate( dot( view / distance, g_vReachFogLight0.xyz ) * g_vReachFogLight0.w + g_vReachFogLight1.w );
+		float depth = saturate( ( 1 - fog.a - g_vReachFogLight2.z ) / ( 1 - g_vReachFogLight2.z ) );
+		inscatter += g_vReachFogLight1.rgb * pow( phase, g_vReachFogLight2.x ) * pow( depth, g_vReachFogLight2.y );
+	}
+	extinction = fog.a;
+	return inscatter;
+}
+
+#endif

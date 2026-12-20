@@ -10,6 +10,13 @@ public enum Gen3StaticLighting
 	DualVmf,
 }
 
+// How a Gen3 game fogs and grades its frame: Halo 3 and ODST with skya scattering and a tone curve, Reach with fogg height fog and a gamma 2 composite graded by its screen effects (docs/reach/fog-composite.md).
+public enum Gen3Look
+{
+	Halo3,
+	Reach,
+}
+
 // One game that stores its maps as MCC Gen3 caches: what its container header and tag layouts look like, and the names it goes by.
 // All three games say cache version 13, so the game comes from the mount folder, never from the file.
 public sealed record Gen3Game
@@ -42,6 +49,9 @@ public sealed record Gen3Game
 	// How the game bakes its static light, which picks the mount's lighting path.
 	public Gen3StaticLighting StaticLighting { get; init; } = Gen3StaticLighting.SphericalHarmonics;
 
+	// How the game fogs and grades its frame.
+	public Gen3Look Look { get; init; } = Gen3Look.Halo3;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -63,6 +73,7 @@ public sealed record Gen3Game
 		Layouts = new TagLayouts(),
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
 		StaticLighting = Gen3StaticLighting.DualVmf,
+		Look = Gen3Look.Reach,
 		Offsets = Halo3.Offsets with
 		{
 			SoundClasses = Halo3.Offsets.SoundClasses with
@@ -175,6 +186,8 @@ public sealed record Gen3Game
 				LightingRed = 0x124,
 				LightingGreen = 0x164,
 				LightingBlue = 0x1A4,
+				VmfProbe = 0x1E4,
+				VmfSun = 0x224,
 			},
 			Bitmap = Halo3.Offsets.Bitmap with
 			{
@@ -186,6 +199,7 @@ public sealed record Gen3Game
 				InteropSize = 72,
 				InteropDxgiFormat = 0x34,
 				InteropCurve = 0x39,
+				ReachFormatEnum = true,
 				// Reach's format enum moves up 5 from 0x1F (DXN is 38); its DXN mono alpha (44) is the unsigned lightmap direction.
 				SignedFormats = [22, 26, 29, 38],
 			},
@@ -442,6 +456,60 @@ public sealed record Gen3Game
 				Shifts = [(0x30, -0x8)],
 				DefaultPath = @"globals\defaults\default",
 			},
+			// phmo: mass scale at +0x04 shifts every block +0x04, rigid bodies/shapes/phantoms widen, motion type and shape material shrink to 1 byte, and rigid constraint flag moves to bit 1 (docs/reach/physics-models.md).
+			PhysicsModel = Halo3.Offsets.PhysicsModel with
+			{
+				Mass = 0x08,
+				PhantomTypes = 0x38,
+				PhantomTypeSize = 0x6C,
+				PhantomTypeMarker = 0x0C,
+				PhantomTypeAlignmentMarker = 0x10,
+				PhantomTypeFloats = 0x1C,
+				NodeEdges = 0x50,
+				NodeEdgeConstraintRigidFlagMask = 2u,
+				RigidBodies = 0x5C,
+				RigidBodySize = 0xD0,
+				RigidBodyMotionType = 0x1C,
+				RigidBodyMotionTypeIsByte = true,
+				RigidBodyLinearDamping = 0x30,
+				RigidBodyAngularDamping = 0x34,
+				RigidBodyShapeType = 0xA8,
+				RigidBodyShapeIndex = 0xAA,
+				RigidBodyMass = 0xB0,
+				RigidBodyCenterOfMass = 0x60,
+				RigidBodyInertiaX = 0x70,
+				RigidBodyInertiaY = 0x80,
+				RigidBodyInertiaZ = 0x90,
+				Materials = 0x68,
+				MaterialSize = 0x10,
+				MaterialGlobalName = 0x08,
+				MaterialPhantomType = 0x0C,
+				ShapeMaterialIndexIsByte = true,
+				Spheres = 0x74,
+				SphereSize = 0xB0,
+				SphereTranslation = 0xA0,
+				Pills = 0x8C,
+				Boxes = 0x98,
+				Polyhedra = 0xB0,
+				PolyhedronSize = 0xB0,
+				FourVectors = 0xBC,
+				Lists = 0xE0,
+				ListSize = 0x90,
+				ListShapes = 0xEC,
+				Mopps = 0xF8,
+				MoppSize = 0x80,
+				MoppChildShapeType = 0x58,
+				MoppChildShapeIndex = 0x5A,
+				Hinges = 0x118,
+				Ragdolls = 0x124,
+				Regions = 0x130,
+				Nodes = 0x13C,
+				LimitedHinges = 0x160,
+				BallAndSocket = 0x16C,
+				StiffSprings = 0x178,
+				Prismatics = 0x184,
+				Phantoms = 0x190,
+			},
 		},
 	};
 
@@ -639,6 +707,14 @@ public sealed record Gen3Game
 				ReflectionScaleX = -1,
 				ReflectionScaleY = -1,
 				ReflectionBrightness = 0x18,
+			},
+			// vmdx: ODST vision mode references on rasg and scnr.
+			VisionMode = h3.VisionMode with
+			{
+				RasterizerDefault = 0x88,
+				ScenarioEffect = 0x7B4,
+				ScenarioVisionMode = 0x7D4,
+				ScenarioScavengerHunt = 0x7F0,
 			},
 		};
 

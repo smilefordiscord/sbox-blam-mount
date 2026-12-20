@@ -131,7 +131,12 @@ public static class AnimationDataExport
 				json.WriteString( "FrameInfoType", FrameInfoName( animation.FrameInfoType ) );
 				json.WriteStartArray( "FrameInfo" );
 				foreach ( var info in data.Movement )
-					WriteArray( json, info.Translation.X * scale, info.Translation.Y * scale, info.Translation.Z * scale, info.Yaw );
+				{
+					if ( animation.FrameInfoType == AnimationFrameInfoType.DxDyDzDangleAxis )
+						WriteArray( json, info.Translation.X * scale, info.Translation.Y * scale, info.Translation.Z * scale, info.Rotation.X, info.Rotation.Y, info.Rotation.Z );
+					else
+						WriteArray( json, info.Translation.X * scale, info.Translation.Y * scale, info.Translation.Z * scale, info.Yaw );
+				}
 				json.WriteEndArray();
 			}
 
@@ -272,6 +277,10 @@ public static class AnimationDataExport
 				json.WriteString( "Animation", set.Resolve( overlay.Animation )?.Name );
 				json.WriteString( "Function", overlay.Function );
 				json.WriteNumber( "FunctionControls", overlay.FunctionControls );
+				if ( overlay.PlaybackSpeedFunction is not null )
+					json.WriteString( "PlaybackSpeedFunction", overlay.PlaybackSpeedFunction );
+				if ( overlay.BlendWeightFunction is not null )
+					json.WriteString( "BlendWeightFunction", overlay.BlendWeightFunction );
 				json.WriteEndObject();
 			}
 			json.WriteEndArray();
@@ -314,6 +323,7 @@ public static class AnimationDataExport
 		AnimationFrameInfoType.DxDy => "dx dy",
 		AnimationFrameInfoType.DxDyDyaw => "dx dy dyaw",
 		AnimationFrameInfoType.DxDyDzDyaw => "dx dy dz dyaw",
+		AnimationFrameInfoType.DxDyDzDangleAxis => "dx dy dz dangleaxis",
 		_ => "none",
 	};
 

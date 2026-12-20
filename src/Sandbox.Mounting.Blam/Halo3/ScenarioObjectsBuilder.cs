@@ -211,6 +211,8 @@ static class ScenarioObjectsBuilder
 					lighting?.Light( go, placement );
 				if ( placement.Kind != PlacementKind.Terminal || mount.Profile.Terminals )
 					go.Tags.Add( Halo3Tag( placement.Kind.ToString() ) );
+				else
+					go.Tags.Add( Halo3Visr.ObjectiveTag );
 				if ( planned.Role is not null )
 					ScenarioMultiplayer.TagObject( go, placement, planned.Role, teleporterRechargeTime );
 
@@ -438,11 +440,14 @@ static class ScenarioObjectsBuilder
 
 	public static string SkyScenePath( CacheFile cache ) => $"skies/{cache.Name}";
 
-	// The shown sky's model lighting, what MCC lights the sky and any object with no lightmap under it with (RenderModelTag.Lighting); null without a sky model.
-	public static LightProbe SkyLighting( ScenarioTag scenario ) => SkyLighting( new ScenarioPlan( scenario, ShownBspMask( scenario ) ) );
+	// The shown sky's model lighting, what MCC lights the sky and any object with no lightmap under it with (RenderModelTag.Lighting, Reach's vMF form with its sun); null without a sky model.
+	// spherical: the SH form whatever the game, for shaders that only read SH (Halo CE and Halo 2 models put on the map).
+	public static LightProbe SkyLighting( ScenarioTag scenario, bool spherical = false ) => SkyLighting( new ScenarioPlan( scenario, ShownBspMask( scenario ) ), spherical );
 
-	public static LightProbe SkyLighting( ScenarioPlan plan ) =>
-		plan.Sky is { } sky && plan.Model( plan.Object( sky.Object )?.Model )?.RenderModel is { } mode ? new RenderModelTag( mode ).Lighting : null;
+	public static LightProbe SkyLighting( ScenarioPlan plan, bool spherical = false ) =>
+		plan.Sky is { } sky && plan.Model( plan.Object( sky.Object )?.Model )?.RenderModel is { } mode ? SkyLighting( new RenderModelTag( mode ), spherical ) : null;
+
+	static LightProbe SkyLighting( RenderModelTag model, bool spherical ) => (spherical ? null : model.VmfLighting()) ?? model.Lighting;
 
 	static void BuildSky( Gen3Mount mount, CacheFile cache, ScenarioPlan plan )
 	{

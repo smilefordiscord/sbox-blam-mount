@@ -19,8 +19,17 @@ sealed class Halo3ScreenEffects
 
 	readonly ScreenEffectTag _global;
 	readonly List<Instance> _instances = new();
+	ScreenEffectTag _visionEffect;
+	float _visionIntensity;
 
 	public Halo3ScreenEffects( ScreenEffectTag global ) => _global = global;
+
+	// Sets the active ODST VISR screen effect and its 0..1 flashlight intensity ramp.
+	public void SetVisionEffect( ScreenEffectTag tag, float intensity )
+	{
+		_visionEffect = tag;
+		_visionIntensity = Math.Clamp( intensity, 0f, 1f );
+	}
 
 	// Each Halo 3 scene's (Halo3SceneUpkeep registers it), for the particle runtime's effect events.
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, Halo3ScreenEffects> Scenes = new();
@@ -88,6 +97,19 @@ sealed class Halo3ScreenEffects
 		var a = new Accumulator { Filter = Vector3.One };
 		if ( _global is { Effects.Count: > 0 } )
 			a.Add( _global.Effects[0], 1 );
+
+		if ( _visionEffect is not null && _visionIntensity > 0f )
+		{
+			foreach ( var e in _visionEffect.Effects )
+			{
+				if ( e.Disabled || !string.Equals( e.GetInputVariable(), "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) || !string.IsNullOrEmpty( e.GetRangeVariable() ) )
+					continue;
+				var falloff = e.GetObjectFalloff();
+				var w = falloff.IsEmpty ? _visionIntensity : Math.Clamp( falloff.Evaluate( _visionIntensity, 0f ), 0f, 1f );
+				if ( w > 0f )
+					a.Add( e, w );
+			}
+		}
 
 		foreach ( var instance in _instances )
 		{
