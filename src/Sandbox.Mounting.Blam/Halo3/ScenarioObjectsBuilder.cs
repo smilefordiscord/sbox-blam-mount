@@ -147,9 +147,9 @@ static class ScenarioObjectsBuilder
 						AddBitmap( cubemaps, i );
 				}
 
-				foreach ( var decal in BspDecals.Read( bsp, scenario ) )
+				foreach ( var system in BspDecals.Read( bsp, scenario ).Select( d => d.Decal ).Concat( PreplacedDecals.Systems( bsp ) ) )
 				{
-					if ( decal.Decal is { } system && system.Class == DecalSystemTag.Class && decalSystems.Add( system ) )
+					if ( system is not null && system.Class == DecalSystemTag.Class && decalSystems.Add( system ) )
 					{
 						foreach ( var entry in new DecalSystemTag( system ).Decals )
 							AddRenderMethod( entry.RenderMethod );
