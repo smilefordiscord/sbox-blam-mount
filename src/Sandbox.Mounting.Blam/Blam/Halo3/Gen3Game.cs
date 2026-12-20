@@ -372,6 +372,14 @@ public sealed record Gen3Game
 				ReflectionScaleY = -1,
 				ReflectionBrightness = 0x18,
 			},
+			// vmdx: ODST vision mode references on rasg and scnr.
+			VisionMode = h3.VisionMode with
+			{
+				RasterizerDefault = 0x88,
+				ScenarioEffect = 0x7B4,
+				ScenarioVisionMode = 0x7D4,
+				ScenarioScavengerHunt = 0x7F0,
+			},
 		};
 
 	}
