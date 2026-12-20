@@ -34,6 +34,7 @@ public sealed partial class HavokVehicle
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionB { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionC { get; set; }
 	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector3 SyncSuspensionD { get; set; }
+	[Sync( SyncFlags.FromHost | SyncFlags.Interpolate )] Vector2 SyncControlThrottle { get; set; }
 
 	// Engine angular velocity over its maximum (Halo clamps it to 0.05..1.3), without the shift dip.
 	public float EngineRpm => _drawn.EngineRpm;
@@ -57,6 +58,8 @@ public sealed partial class HavokVehicle
 	public Vector2 SpeedState => _drawn.SpeedState;
 	public Vector2 VtolLiftLeft => _drawn.LiftLeft;
 	public Vector2 VtolLiftRight => _drawn.LiftRight;
+	// The driver's raw stick (forward, left) the simulation last read, zero without a driver.
+	public Vector2 ControlThrottle => SyncControlThrottle;
 
 	public float WheelPosition => Wrap( _drawn.WheelTurns );
 	public float RearWheelPosition => Wrap( _drawn.RearWheelTurns );

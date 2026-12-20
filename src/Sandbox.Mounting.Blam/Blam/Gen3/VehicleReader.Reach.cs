@@ -117,7 +117,7 @@ public static partial class VehicleReader
 		return flags;
 	}
 
-	// Seats keep the unit's HUD: Reach's chud is another structure that isn't exported.
+	// Each seat's HUD is its own (seat +0xE8, the Warthog driver's v_driver), else the unit's (+0x400).
 	static List<HavokSeatDefinition> ReadReachSeats( TagView data, string unitCameraMarker, IReadOnlyList<Vector3> defaultTrack, string defaultHud )
 	{
 		var block = data.Block( 0x444, 0x12C );
@@ -127,6 +127,7 @@ public static partial class VehicleReader
 			var s = block[i];
 			var camMarker = s.StringId( 0x74 ) is { Length: > 0 } marker ? marker : unitCameraMarker;
 			var track = ReadCameraTrack( s.Block( 0x84, 0x20 ) );
+			var hud = ReadFirstRefPath( s.Block( 0xE8, 0x10 ) );
 			seats.Add( new HavokSeatDefinition(
 				Index: i,
 				Flags: MapReachSeatFlags( s.U32( 0x0 ) ),
@@ -145,7 +146,7 @@ public static partial class VehicleReader
 				EntryFacingAngle: s.F32( 0x108 ),
 				MaximumRelativeVelocity: s.F32( 0x10C ),
 				TurnoverTime: s.F32( 0x24 ),
-				HudTagPath: defaultHud ) );
+				HudTagPath: string.IsNullOrEmpty( hud ) ? defaultHud : hud ) );
 		}
 		return seats;
 	}

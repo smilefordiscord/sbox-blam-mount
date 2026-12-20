@@ -80,6 +80,11 @@ public sealed partial class HavokVehicle
 			"taking_off" when def.ReachVtol is not null => LandingState == 3 ? 1 : 0,
 			"engine_turbo" when def.ReachVtol is not null => SpeedBlend,
 			"gear_position" when def.ReachVtol is not null => _gearPosition,
+			// Reach's jeep and tank exports: wheel and tread turns (ground distance over the wheel circumference), which its wheel and tread overlays use as frame ratios.
+			"front_wheels_ground_speed_fraction" when def.IsReach => WheelPosition,
+			"rear_wheels_ground_speed_fraction" when def.IsReach => RearWheelPosition,
+			"left_tread_position" when def.IsReach => LeftTreadPosition,
+			"right_tread_position" when def.IsReach => RightTreadPosition,
 			_ => null,
 		};
 	}
