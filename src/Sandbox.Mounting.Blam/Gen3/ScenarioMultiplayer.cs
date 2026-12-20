@@ -32,6 +32,13 @@ static class ScenarioMultiplayer
 			var respawn = mp.SpawnTime > 0 ? mp.SpawnTime : role.DefaultSpawnTime;
 			if ( role.Type is >= MultiplayerObjectType.Weapon and <= MultiplayerObjectType.FlyingVehicle && respawn > 0 )
 				go.Tags.Add( $"respawn_{respawn}" );
+
+			if ( mp.MegaloLabel() is { Length: > 0 } label )
+			{
+				var megaloTag = $"megalo_{label.ToLowerInvariant()}";
+				if ( megaloTag.IsValidTag() )
+					go.Tags.Add( megaloTag );
+			}
 		}
 
 		var shape = mp is { BoundaryShape: > 0 } ? mp.BoundaryShape : role.BoundaryShape;
