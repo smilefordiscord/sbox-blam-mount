@@ -1,32 +1,48 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using Blam;
+using Blam.Gen3;
 using Halo.Vehicles;
 using HaloShared;
 using Sandbox.Mounting.Blam;
 using Sandbox.Mounting.Blam.Halo1;
 using Sandbox.Mounting.Blam.Halo2;
 using Sandbox.Mounting.Blam.Gen3;
+using Sandbox.UI;
 using WorldUnits = HaloShared.WorldUnits;
 
 namespace HaloWeapons;
 
-// Enforces Halo CE, Halo 2 and Gen3 scenario kill trigger volumes and abyss fall-death thresholds
-// on the host during play, and configures Snowbound's shield doors (airlock_field*) on every peer
-// so players pass through while bullets and projectiles are blocked.
+// Enforces Halo CE, Halo 2 and Gen3 scenario kill trigger volumes, Reach soft-kill countdowns and safe zones, and abyss fall-death thresholds on the host during play, and configures Snowbound's shield doors on every peer.
 public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	[ConVar( "halo_kill_volumes", ConVarFlags.Replicated | ConVarFlags.Saved, Help = "Kills players, NPCs and vehicles entering Halo map kill trigger volumes or falling below the map abyss floor." )]
 	public static bool KillVolumesEnabled { get; set; } = true;
 
-	sealed record MapHazards( IReadOnlyList<KillVolumeBox> Volumes, float? AbyssZ ) {
-		public bool HasAny => Volumes.Count > 0 || AbyssZ.HasValue;
+	sealed class MapHazards {
+		public global::Blam.Gen3.KillVolumes KillVolumes { get; }
+		public bool EnforceSafeZones { get; }
+		public bool HasSoftKill { get; }
+		public bool HasAny => KillVolumes.Volumes.Count > 0 || (EnforceSafeZones && KillVolumes.SafeZones.Count > 0) || KillVolumes.AbyssZ.HasValue;
 
-		public bool IsFatal( System.Numerics.Vector3 pointWu ) {
-			for ( var i = 0; i < Volumes.Count; i++ ) {
-				if ( Volumes[i].Contains( pointWu ) )
-					return true;
-			}
-			return AbyssZ is { } z && pointWu.Z < z;
+		public MapHazards( global::Blam.Gen3.KillVolumes killVolumes, bool enforceSafeZones ) {
+			KillVolumes = killVolumes;
+			EnforceSafeZones = enforceSafeZones;
+			HasSoftKill = killVolumes.HasSoftKillRules( enforceSafeZones );
 		}
+
+		public KillHazard Evaluate( System.Numerics.Vector3 pointWu ) =>
+			KillVolumes.Evaluate( pointWu, EnforceSafeZones );
+
+		public KillHazard Evaluate( System.Numerics.Vector3 pointWuA, System.Numerics.Vector3 pointWuB ) =>
+			KillVolumes.Evaluate( pointWuA, pointWuB, EnforceSafeZones );
+	}
+
+	sealed class PlayerSoftKill {
+		public SoftKillTimer Timer = SoftKillTimer.Create();
+		public bool LastSentActive;
+		public int LastSentSeconds = -1;
 	}
 
 	const float FatalDamage = 100_000f;
@@ -38,10 +54,13 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	static readonly Dictionary<string, MapHazards> Cache = new( StringComparer.OrdinalIgnoreCase );
 
 	readonly Dictionary<GameObject, float> _lastDamageAt = new();
+	readonly Dictionary<PlayerController, PlayerSoftKill> _softKills = new();
 	readonly List<PlayerController> _playerBuffer = new();
 	readonly List<Sandbox.Npcs.BaseNpc> _npcBuffer = new();
 	readonly List<HaloVehicle> _vehicleBuffer = new();
+	readonly List<HavokVehicle> _havokVehicleBuffer = new();
 	readonly List<GameObject> _pruneBuffer = new();
+	readonly List<PlayerController> _softKillPruneBuffer = new();
 	GameObject _marker;
 	string _game;
 	string _mapName;
@@ -50,8 +69,36 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	TimeUntil _nextMapScan;
 	TimeUntil _nextDoorScan;
 
+	// Local peer's soft-kill HUD state replicated from the host.
+	bool _localSoftKillActive;
+	float _localSoftKillRemaining;
+	float _localSoftKillSyncedAt;
+
 	public HaloMapHazards( Scene scene ) : base( scene ) {
 		Listen( Stage.FinishFixedUpdate, 10, Tick, "Halo.MapHazards" );
+	}
+
+	internal void ApplySoftKillSync( Guid playerId, bool active, float remainingSeconds ) {
+		var local = PlayerController.FindLocalPlayer();
+		if ( !local.IsValid() || local.GameObject.Id != playerId ) return;
+
+		_localSoftKillActive = active;
+		_localSoftKillRemaining = Math.Clamp( remainingSeconds, 0f, SoftKillTimer.CountdownSeconds );
+		_localSoftKillSyncedAt = Time.Now;
+		if ( active )
+			HaloSoftKillHud.Ensure( Scene );
+	}
+
+	internal bool TryGetLocalSoftKill( out float remaining ) {
+		remaining = 0f;
+		if ( !_localSoftKillActive || !KillVolumesEnabled ) return false;
+		var local = PlayerController.FindLocalPlayer();
+		if ( !local.IsValid() || !local.Active || local.Health <= 0 ) return false;
+		if ( local.Body.IsValid() && local.Body.Tags.Has( "noclip" ) ) return false;
+
+		var elapsed = MathF.Max( 0f, Time.Now - _localSoftKillSyncedAt );
+		remaining = Math.Clamp( _localSoftKillRemaining - elapsed, 0f, SoftKillTimer.CountdownSeconds );
+		return true;
 	}
 
 	void Tick() {
@@ -62,17 +109,21 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 			RefreshActiveMap();
 		}
 
-		// Snowbound shield doors are non-networked map placements, so tag them locally on every peer
-		// (host + clients) so client-side PlayerController prediction walks smoothly through them.
+		// Snowbound shield doors are non-networked map placements, so tag them locally on every peer so prediction walks smoothly through them.
 		if ( HaloGames.IsGen3( _game ) && !_shieldDoorsConfigured && _nextDoorScan <= 0 ) {
 			_nextDoorScan = ShieldDoorScanInterval;
 			ConfigureShieldDoors();
 		}
 
-		if ( !Networking.IsHost || !KillVolumesEnabled || _hazards is not { HasAny: true } )
+		if ( !Networking.IsHost ) return;
+
+		if ( !KillVolumesEnabled || _hazards is not { HasAny: true } ) {
+			ClearAllSoftKills();
 			return;
+		}
 
 		PruneDamageCooldowns();
+		PruneSoftKills();
 		CheckPlayers();
 		CheckNpcs();
 		CheckVehicles();
@@ -90,6 +141,9 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		_shieldDoorsConfigured = false;
 		_nextDoorScan = 0;
 		_lastDamageAt.Clear();
+		_localSoftKillActive = false;
+		if ( Networking.IsHost )
+			ClearAllSoftKills();
 	}
 
 	(GameObject Marker, string Game, string MapName) FindMapMarker() {
@@ -142,7 +196,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 						var mapPath = System.IO.Path.Combine( mapsDir, $"{mapName}.map" );
 						if ( System.IO.File.Exists( mapPath ) ) {
 							var kv = global::Blam.Halo1.KillVolumes.Read( mount.GetCache( mapPath ) );
-							loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
+							loaded = new MapHazards( new global::Blam.Gen3.KillVolumes( kv.Volumes, [], [], kv.AbyssZ ), enforceSafeZones: false );
 						}
 					}
 					break;
@@ -152,7 +206,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					mounted = mount is not null;
 					if ( mount?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo2.KillVolumes.Read( cache );
-						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
+						loaded = new MapHazards( new global::Blam.Gen3.KillVolumes( kv.Volumes, [], [], kv.AbyssZ ), enforceSafeZones: false );
 					}
 					break;
 				}
@@ -161,7 +215,9 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					mounted = mount is not null;
 					if ( mount?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Gen3.KillVolumes.Read( cache );
-						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
+						// Games with 4-byte trigger entries (Reach) carry per-trigger soft-kill flags and enforce scenario safe zones.
+						var enforceSafeZones = cache.Game.Offsets.Scenario.SafeZoneTriggerSize >= 4;
+						loaded = new MapHazards( kv, enforceSafeZones );
 						if ( kv.ScriptDisabled.Count > 0 )
 							Log.Info( $"HaloMapHazards: {key} leaves out {kv.ScriptDisabled.Count} kill volumes its campaign scripts turn off" );
 					}
@@ -177,15 +233,13 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		if ( !mounted )
 			return null;
 
-		loaded ??= new MapHazards( [], null );
+		loaded ??= new MapHazards( new global::Blam.Gen3.KillVolumes( [], [], [], null ), enforceSafeZones: false );
 		lock ( Cache )
 			Cache[key] = loaded;
 		return loaded;
 	}
 
-	// Snowbound's shield doors are placed crates (objects/levels/multi/snowbound/airlock_field*).
-	// Tagging them with "camera_entity" uses Sandbox's built-in collision rule (camera_entity vs player = Ignore)
-	// while keeping full collision against Sandbox bullets/projectiles and Halo CE/2 projectile traces.
+	// Snowbound's shield doors are placed crates tagged with camera_entity so players pass through while bullets and projectiles stay blocked.
 	void ConfigureShieldDoors() {
 		var found = 0;
 		foreach ( var renderer in Scene.GetAllComponents<ModelRenderer>() ) {
@@ -207,22 +261,103 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	}
 
 	void CheckPlayers() {
+		var checkSeated = _hazards.HasSoftKill || _hazards.EnforceSafeZones;
 		_playerBuffer.Clear();
 		foreach ( var player in Scene.GetAllComponents<PlayerController>() )
 			_playerBuffer.Add( player );
 		for ( var i = 0; i < _playerBuffer.Count; i++ ) {
 			var player = _playerBuffer[i];
-			if ( !player.IsValid() || !player.Active || player.IsSeated || player.Health <= 0 ) continue;
+			if ( !player.IsValid() || !player.Active || player.Health <= 0 ) {
+				ResetPlayerSoftKill( player );
+				continue;
+			}
 			// Let Sandbox players flying in noclip explore out of bounds safely.
-			if ( player.Body.IsValid() && player.Body.Tags.Has( "noclip" ) ) continue;
+			if ( player.Body.IsValid() && player.Body.Tags.Has( "noclip" ) ) {
+				ResetPlayerSoftKill( player );
+				continue;
+			}
+			if ( player.IsSeated && !checkSeated ) continue;
 
 			var feet = ToWorldUnits( player.WorldPosition );
 			var chest = ToWorldUnits( player.WorldPosition + Vector3.Up * (player.CurrentHeight * 0.5f) );
-			if ( !_hazards.IsFatal( feet ) && !_hazards.IsFatal( chest ) ) continue;
+			var hazard = _hazards.Evaluate( feet, chest );
 
-			ApplyFatalDamage( player.GameObject, player.WorldPosition );
+			if ( hazard == KillHazard.InstantKill ) {
+				ResetPlayerSoftKill( player );
+				KillPlayerAndVehicleIfEmpty( player, asExplosion: player.IsSeated );
+				continue;
+			}
+
+			if ( hazard == KillHazard.SoftKill ) {
+				if ( !_softKills.TryGetValue( player, out var state ) )
+					_softKills[player] = state = new PlayerSoftKill();
+
+				var expired = state.Timer.Step( outOfBounds: true, Time.Delta );
+				if ( expired ) {
+					ResetPlayerSoftKill( player );
+					KillPlayerAndVehicleIfEmpty( player, asExplosion: player.IsSeated );
+					continue;
+				}
+
+				var seconds = state.Timer.DisplaySeconds;
+				if ( !state.LastSentActive || state.LastSentSeconds != seconds ) {
+					state.LastSentActive = true;
+					state.LastSentSeconds = seconds;
+					HaloMapHazardsNet.SyncSoftKill( player.GameObject.Id, true, state.Timer.Remaining );
+				}
+				continue;
+			}
+
+			if ( _softKills.TryGetValue( player, out var safeState ) ) {
+				safeState.Timer.Step( outOfBounds: false, Time.Delta );
+				if ( safeState.LastSentActive ) {
+					safeState.LastSentActive = false;
+					safeState.LastSentSeconds = -1;
+					HaloMapHazardsNet.SyncSoftKill( player.GameObject.Id, false, 0f );
+				}
+				if ( safeState.Timer.IsFull )
+					_softKills.Remove( player );
+			}
 		}
 		_playerBuffer.Clear();
+	}
+
+	void KillPlayerAndVehicleIfEmpty( PlayerController player, bool asExplosion ) {
+		var havokVehicle = player.IsSeated ? RootHavokVehicle( player.GetComponentInParent<HavokSeat>( false )?.Vehicle ) : null;
+		var haloVehicle = player.IsSeated ? player.GetComponentInParent<HaloSeat>( false )?.Vehicle : null;
+
+		ApplyFatalDamage( player.GameObject, player.WorldPosition, asExplosion );
+
+		if ( havokVehicle.IsValid() && !HasAliveRider( havokVehicle ) )
+			havokVehicle.GameObject.Destroy();
+		if ( haloVehicle.IsValid() && !HasAliveRider( haloVehicle ) )
+			haloVehicle.GameObject.Destroy();
+	}
+
+	void ResetPlayerSoftKill( PlayerController player ) {
+		if ( player is null || !_softKills.TryGetValue( player, out var state ) ) return;
+		if ( state.LastSentActive && player.IsValid() )
+			HaloMapHazardsNet.SyncSoftKill( player.GameObject.Id, false, 0f );
+		_softKills.Remove( player );
+	}
+
+	void ClearAllSoftKills() {
+		if ( _softKills.Count == 0 ) return;
+		foreach ( var (player, state) in _softKills ) {
+			if ( state.LastSentActive && player.IsValid() )
+				HaloMapHazardsNet.SyncSoftKill( player.GameObject.Id, false, 0f );
+		}
+		_softKills.Clear();
+	}
+
+	void PruneSoftKills() {
+		if ( _softKills.Count == 0 ) return;
+		_softKillPruneBuffer.Clear();
+		foreach ( var player in _softKills.Keys ) {
+			if ( !player.IsValid() ) _softKillPruneBuffer.Add( player );
+		}
+		for ( var i = 0; i < _softKillPruneBuffer.Count; i++ ) _softKills.Remove( _softKillPruneBuffer[i] );
+		_softKillPruneBuffer.Clear();
 	}
 
 	void CheckNpcs() {
@@ -234,7 +369,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 			if ( !npc.IsValid() || !npc.Active || npc.Health <= 0 ) continue;
 
 			var center = ToWorldUnits( npc.WorldPosition + Vector3.Up * 32f );
-			if ( !_hazards.IsFatal( center ) ) continue;
+			if ( _hazards.Evaluate( center ) != KillHazard.InstantKill ) continue;
 
 			ApplyFatalDamage( npc.GameObject, npc.WorldPosition );
 		}
@@ -249,24 +384,98 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 			var vehicle = _vehicleBuffer[i];
 			if ( !vehicle.IsValid() || !vehicle.Active ) continue;
 
-			var posWu = ToWorldUnits( vehicle.WorldPosition );
-			if ( !_hazards.IsFatal( posWu ) ) continue;
+			var hazard = _hazards.Evaluate( ToWorldUnits( vehicle.WorldPosition ) );
+			if ( hazard == KillHazard.None ) continue;
+
+			if ( hazard == KillHazard.SoftKill ) {
+				// Occupied vehicles follow their riders' soft-kill countdowns; unoccupied ones are cleaned up immediately.
+				if ( !HasAliveRider( vehicle ) )
+					vehicle.GameObject.Destroy();
+				continue;
+			}
 
 			var anyAliveRider = false;
 			foreach ( var seat in vehicle.Seats ) {
 				if ( !seat.IsValid() || seat.GetOccupant() is not { IsValid: true } rider ) continue;
 				if ( rider.Health > 0 ) {
+					ResetPlayerSoftKill( rider );
 					ApplyFatalDamage( rider.GameObject, rider.WorldPosition, asExplosion: true );
 					if ( rider.Health > 0 ) anyAliveRider = true;
 				}
 			}
 
 			// Destroy unoccupied vehicles (or vehicles whose riders have died) so they don't fall forever.
-			if ( !anyAliveRider ) {
+			if ( !anyAliveRider )
 				vehicle.GameObject.Destroy();
-			}
 		}
 		_vehicleBuffer.Clear();
+
+		if ( !_hazards.HasSoftKill && !_hazards.EnforceSafeZones ) return;
+
+		_havokVehicleBuffer.Clear();
+		foreach ( var vehicle in Scene.GetAllComponents<HavokVehicle>() )
+			_havokVehicleBuffer.Add( vehicle );
+		for ( var i = 0; i < _havokVehicleBuffer.Count; i++ ) {
+			var vehicle = _havokVehicleBuffer[i];
+			if ( !vehicle.IsValid() || !vehicle.Active || vehicle.ParentVehicle.IsValid() ) continue;
+
+			var hazard = _hazards.Evaluate( ToWorldUnits( vehicle.WorldPosition ) );
+			if ( hazard == KillHazard.None ) continue;
+
+			if ( hazard == KillHazard.SoftKill ) {
+				if ( !HasAliveRider( vehicle ) )
+					vehicle.GameObject.Destroy();
+				continue;
+			}
+
+			var anyAliveRider = KillHavokRiders( vehicle );
+			if ( !anyAliveRider )
+				vehicle.GameObject.Destroy();
+		}
+		_havokVehicleBuffer.Clear();
+	}
+
+	bool KillHavokRiders( HavokVehicle vehicle ) {
+		var anyAlive = false;
+		foreach ( var seat in vehicle.Seats ) {
+			if ( !seat.IsValid() || seat.GetOccupant() is not { IsValid: true } rider ) continue;
+			if ( rider.Health > 0 ) {
+				ResetPlayerSoftKill( rider );
+				ApplyFatalDamage( rider.GameObject, rider.WorldPosition, asExplosion: true );
+				if ( rider.Health > 0 ) anyAlive = true;
+			}
+		}
+		foreach ( var child in vehicle.ChildTurrets ) {
+			if ( child.IsValid() && KillHavokRiders( child ) )
+				anyAlive = true;
+		}
+		return anyAlive;
+	}
+
+	static HavokVehicle RootHavokVehicle( HavokVehicle vehicle ) {
+		while ( vehicle.IsValid() && vehicle.ParentVehicle.IsValid() )
+			vehicle = vehicle.ParentVehicle;
+		return vehicle;
+	}
+
+	static bool HasAliveRider( HaloVehicle vehicle ) {
+		foreach ( var seat in vehicle.Seats ) {
+			if ( seat.IsValid() && seat.GetOccupant() is { IsValid: true, Health: > 0 } )
+				return true;
+		}
+		return false;
+	}
+
+	static bool HasAliveRider( HavokVehicle vehicle ) {
+		foreach ( var seat in vehicle.Seats ) {
+			if ( seat.IsValid() && seat.GetOccupant() is { IsValid: true, Health: > 0 } )
+				return true;
+		}
+		foreach ( var child in vehicle.ChildTurrets ) {
+			if ( child.IsValid() && HasAliveRider( child ) )
+				return true;
+		}
+		return false;
 	}
 
 	void ApplyFatalDamage( GameObject target, Vector3 position, bool asExplosion = false ) {
@@ -299,5 +508,119 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	static System.Numerics.Vector3 ToWorldUnits( Vector3 inches ) {
 		var s = WorldUnits.ToWorldUnits( 1f );
 		return new System.Numerics.Vector3( inches.x * s, inches.y * s, inches.z * s );
+	}
+}
+
+// Network RPCs replicating per-player soft-kill countdown state from the host to peers.
+public static class HaloMapHazardsNet {
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	public static void SyncSoftKill( Guid playerId, bool active, float remainingSeconds ) {
+		Game.ActiveScene?.GetSystem<HaloMapHazards>()?.ApplySoftKillSync( playerId, active, remainingSeconds );
+	}
+}
+
+// Local HUD overlay for Reach's return-to-battlefield soft-kill countdown and progressive red-darkening screen tint.
+public sealed class HaloSoftKillHud : PanelComponent {
+	static readonly ConditionalWeakTable<Scene, HaloSoftKillHud> _byScene = new();
+	Panel _tint;
+	Panel _banner;
+	Label _message;
+	Label _timer;
+
+	public static void Ensure( Scene scene ) {
+		if ( scene is null || Application.IsHeadless ) return;
+		if ( _byScene.TryGetValue( scene, out var cached ) && cached.IsValid() ) return;
+		var existing = scene.GetAllComponents<HaloSoftKillHud>().FirstOrDefault( o => o.IsValid() );
+		if ( existing.IsValid() ) {
+			_byScene.AddOrUpdate( scene, existing );
+			return;
+		}
+
+		var go = scene.CreateLocalObject( "halo_soft_kill_hud" );
+		go.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.Hidden;
+		go.AddComponent<ScreenPanel>();
+		_byScene.AddOrUpdate( scene, go.AddComponent<HaloSoftKillHud>() );
+	}
+
+	protected override void OnStart() {
+		base.OnStart();
+		EnsurePanels();
+	}
+
+	void EnsurePanels() {
+		if ( _tint is not null || Panel is null ) return;
+
+		Panel.Style.Position = PositionMode.Absolute;
+		Panel.Style.Left = 0;
+		Panel.Style.Top = 0;
+		Panel.Style.Width = Length.Percent( 100 );
+		Panel.Style.Height = Length.Percent( 100 );
+		Panel.Style.PointerEvents = PointerEvents.None;
+
+		_tint = Panel.Add.Panel( "halo_soft_kill_tint" );
+		_tint.Style.Position = PositionMode.Absolute;
+		_tint.Style.Left = 0;
+		_tint.Style.Top = 0;
+		_tint.Style.Width = Length.Percent( 100 );
+		_tint.Style.Height = Length.Percent( 100 );
+		_tint.Style.PointerEvents = PointerEvents.None;
+		_tint.Style.JustifyContent = Justify.Center;
+		_tint.Style.AlignItems = Align.FlexStart;
+		_tint.Style.Display = DisplayMode.None;
+
+		_banner = _tint.Add.Panel( "halo_soft_kill_banner" );
+		_banner.Style.Position = PositionMode.Absolute;
+		_banner.Style.Top = Length.Percent( 28 );
+		_banner.Style.FlexDirection = FlexDirection.Column;
+		_banner.Style.AlignItems = Align.Center;
+		_banner.Style.PaddingLeft = Length.Pixels( 26 );
+		_banner.Style.PaddingRight = Length.Pixels( 26 );
+		_banner.Style.PaddingTop = Length.Pixels( 12 );
+		_banner.Style.PaddingBottom = Length.Pixels( 12 );
+		_banner.Style.BackgroundColor = new Color( 0.08f, 0.02f, 0.02f, 0.62f );
+		var border = new Color( 0.96f, 0.24f, 0.18f, 0.72f );
+		_banner.Style.BorderLeftWidth = Length.Pixels( 1 );
+		_banner.Style.BorderRightWidth = Length.Pixels( 1 );
+		_banner.Style.BorderTopWidth = Length.Pixels( 2 );
+		_banner.Style.BorderBottomWidth = Length.Pixels( 2 );
+		_banner.Style.BorderLeftColor = border;
+		_banner.Style.BorderRightColor = border;
+		_banner.Style.BorderTopColor = border;
+		_banner.Style.BorderBottomColor = border;
+
+		_message = new Label { Text = "RETURN TO THE BATTLEFIELD", Classes = "halo_soft_kill_message" };
+		_message.Style.FontSize = Length.Pixels( 24 );
+		_message.Style.FontWeight = 700;
+		_message.Style.LetterSpacing = Length.Pixels( 2 );
+		_message.Style.MarginBottom = Length.Pixels( 4 );
+		_banner.AddChild( _message );
+
+		_timer = new Label { Text = "10", Classes = "halo_soft_kill_timer" };
+		_timer.Style.FontSize = Length.Pixels( 36 );
+		_timer.Style.FontWeight = 700;
+		_banner.AddChild( _timer );
+	}
+
+	protected override void OnUpdate() {
+		EnsurePanels();
+		if ( _tint is null ) return;
+
+		var hazards = Scene?.GetSystem<HaloMapHazards>();
+		if ( hazards is null || !hazards.TryGetLocalSoftKill( out var remaining ) ) {
+			_tint.Style.Display = DisplayMode.None;
+			return;
+		}
+
+		_tint.Style.Display = DisplayMode.Flex;
+		var progress = Math.Clamp( 1f - remaining / SoftKillTimer.CountdownSeconds, 0f, 1f );
+		var pulse = 0.5f + 0.5f * MathF.Sin( Time.Now * 6.2831853f );
+
+		// Mirrors Reach's out_of_bounds screen effect darkening and red tint ramp.
+		_tint.Style.BackgroundColor = new Color( 0.35f, 0.02f, 0.02f, 0.08f + 0.34f * progress );
+
+		var textColor = Color.Lerp( new Color( 1f, 0.96f, 0.94f, 0.98f ), new Color( 1f, 0.28f, 0.20f, 0.98f ), 0.35f + 0.65f * pulse );
+		_message.Style.FontColor = textColor;
+		_timer.Style.FontColor = textColor;
+		_timer.Text = SoftKillTimer.DisplaySecondsFor( remaining ).ToString();
 	}
 }

@@ -104,6 +104,71 @@ public static class ConvexPlaneBounds
 	}
 }
 
+// Classification of a world point against scenario kill triggers, safe zones and the abyss floor.
+public enum KillHazard
+{
+	None = 0,
+	SoftKill = 1,
+	InstantKill = 2,
+}
+
+// Per-player Reach soft-kill countdown timer: 10 s out-of-bounds countdown, 5 s safe-area pause before 1x recharge back to 10 s.
+public struct SoftKillTimer
+{
+	public const float CountdownSeconds = 10f;
+	public const float GraceSeconds = 5f;
+
+	public float Remaining { get; private set; }
+	public float GraceRemaining { get; private set; }
+	public bool IsOutOfBounds { get; private set; }
+	public bool Expired => Remaining <= 0f;
+	public bool IsFull => !IsOutOfBounds && GraceRemaining <= 0f && Remaining >= CountdownSeconds;
+	public int DisplaySeconds => DisplaySecondsFor( Remaining );
+	public float EffectStrength => IsOutOfBounds ? Math.Clamp( 1f - Remaining / CountdownSeconds, 0f, 1f ) : 0f;
+
+	public static SoftKillTimer Create() => new() { Remaining = CountdownSeconds };
+
+	// Matches Reach's ceiling-to-integer-seconds CHUD readout (10 down to 1, then 0 on expiry).
+	public static int DisplaySecondsFor( float remaining ) =>
+		remaining <= 0f ? 0 : Math.Clamp( (int)MathF.Ceiling( remaining ), 0, (int)CountdownSeconds );
+
+	// Advances the timer by dt seconds and returns true when the countdown expires.
+	public bool Step( bool outOfBounds, float dt )
+	{
+		if ( dt <= 0f )
+		{
+			IsOutOfBounds = outOfBounds;
+			return outOfBounds && Expired;
+		}
+
+		if ( outOfBounds )
+		{
+			IsOutOfBounds = true;
+			GraceRemaining = GraceSeconds;
+			Remaining = MathF.Max( 0f, Remaining - dt );
+			return Remaining <= 0f;
+		}
+
+		IsOutOfBounds = false;
+		if ( GraceRemaining > 0f )
+		{
+			var pause = MathF.Min( GraceRemaining, dt );
+			GraceRemaining -= pause;
+			dt -= pause;
+		}
+		if ( dt > 0f && Remaining < CountdownSeconds )
+			Remaining = MathF.Min( CountdownSeconds, Remaining + dt );
+		return false;
+	}
+
+	public void Reset()
+	{
+		Remaining = CountdownSeconds;
+		GraceRemaining = 0f;
+		IsOutOfBounds = false;
+	}
+}
+
 /// <summary>
 /// Engine-free reader for Gen3 scenario kill trigger volumes (scenario kill triggers indexing its trigger volumes),
 /// safe zone triggers, <c>sddt</c> soft-kill ceilings (<c>sddt +0x10, Type == 1</c>),
@@ -151,6 +216,74 @@ public sealed class KillVolumes
 
 	public bool IsFatal( Vector3 pointWu ) =>
 		ContainsVolume( pointWu ) || (AbyssZ is { } z && pointWu.Z < z);
+
+	// Evaluates hard kill, soft kill and safe-zone rules for one point (world units).
+	public KillHazard Evaluate( Vector3 pointWu, bool checkSafeZones = true ) =>
+		Evaluate( pointWu, pointWu, checkSafeZones );
+
+	// Evaluates hard kill, soft kill and safe-zone rules across two sample points (e.g. feet and chest).
+	public KillHazard Evaluate( Vector3 pointWuA, Vector3 pointWuB, bool checkSafeZones = true )
+	{
+		if ( AbyssZ is { } z && (pointWuA.Z < z || pointWuB.Z < z) )
+			return KillHazard.InstantKill;
+
+		var inSoftKill = false;
+		for ( var i = 0; i < Volumes.Count; i++ )
+		{
+			var v = Volumes[i];
+			if ( !v.Contains( pointWuA ) && !v.Contains( pointWuB ) )
+				continue;
+			if ( !v.IsSoftKill )
+				return KillHazard.InstantKill;
+			inSoftKill = true;
+		}
+
+		if ( checkSafeZones && SafeZones.Count > 0 )
+		{
+			var inAnySafe = false;
+			var hasHardSafe = false;
+			var hasSoftSafe = false;
+			for ( var i = 0; i < SafeZones.Count; i++ )
+			{
+				var s = SafeZones[i];
+				if ( s.IsSoftKill )
+					hasSoftSafe = true;
+				else
+					hasHardSafe = true;
+				if ( !inAnySafe && (s.Contains( pointWuA ) || s.Contains( pointWuB )) )
+					inAnySafe = true;
+			}
+
+			if ( !inAnySafe )
+			{
+				if ( hasHardSafe )
+					return KillHazard.InstantKill;
+				if ( hasSoftSafe )
+					inSoftKill = true;
+			}
+		}
+
+		return inSoftKill ? KillHazard.SoftKill : KillHazard.None;
+	}
+
+	// Returns true when any kill trigger or enforced safe zone can trigger a soft-kill countdown.
+	public bool HasSoftKillRules( bool checkSafeZones = true )
+	{
+		for ( var i = 0; i < Volumes.Count; i++ )
+		{
+			if ( Volumes[i].IsSoftKill )
+				return true;
+		}
+		if ( checkSafeZones )
+		{
+			for ( var i = 0; i < SafeZones.Count; i++ )
+			{
+				if ( SafeZones[i].IsSoftKill )
+					return true;
+			}
+		}
+		return false;
+	}
 
 	public static KillVolumes Read( CacheFile cache )
 	{
