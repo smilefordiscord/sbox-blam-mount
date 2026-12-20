@@ -26,6 +26,8 @@ public sealed record Gen3Game
 
 	public required TagLayouts Layouts { get; init; }
 
+	public Gen3Offsets Offsets { get; init; } = new();
+
 	// How the game lays out its jmad tags and their resource members (Reach's are a different structure, read by AnimationGraphTag.Reach.cs).
 	public Tags.Gen3AnimationGraph AnimationGraph { get; init; } = Tags.Gen3AnimationGraph.Halo3;
 
@@ -55,6 +57,83 @@ public sealed record Gen3Game
 		DllName = "haloreach.dll",
 		Layouts = new TagLayouts(),
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
+		Offsets = Halo3.Offsets with
+		{
+			SoundClasses = Halo3.Offsets.SoundClasses with
+			{
+				GlobalsSize = 0x6C,
+				ClassSize = 0xD4,
+				PreemptionTime = 0x08,
+				InternalFlags = 0x0C,
+				DontPlayDistance = 0x40,
+				AttackDistance = 0x44,
+				MinimumDistance = 0x48,
+				MaximumDistance = 0x54,
+				GainMin = 0x5C,
+				GainMax = 0x60,
+			},
+			SoundGestalt = Halo3.Offsets.SoundGestalt with
+			{
+				PlaybackSize = 0x54,
+				PlaybackSkipFraction = 0x04,
+				PlaybackMaximumBendPerSecond = 0x08,
+				PlaybackDontPlayDistance = 0x10,
+				PlaybackAttackDistance = 0x14,
+				PlaybackMinimumDistance = 0x18,
+				PlaybackMaximumDistance = 0x24,
+				PlaybackGainBase = 0x2C,
+				PlaybackGainVariance = 0x30,
+				PlaybackRandomPitchBounds = 0x34,
+				PitchRangeParametersBlock = 0x40,
+				PitchRangeParameterSize = 0x10,
+				PitchRangeParameterBendBounds = 0x04,
+				PitchRangeParameterMaxGainBounds = 0x08,
+				PitchRangesBlock = 0x4C,
+				PermutationsBlock = 0x58,
+				PermutationSize = 0x18,
+				PermutationHash = 0x14,
+			},
+			SoundTag = Halo3.Offsets.SoundTag with
+			{
+				PlaybackIndex = 0x0E,
+				ScaleIndex = 0x10,
+				ResourceHandle = 0x1C,
+				ZeroInheritsClassDistances = true,
+			},
+			LoopingSound = Halo3.Offsets.LoopingSound with
+			{
+				SoundClass = 0x18,
+				TracksBlock = 0x20,
+				TrackSize = 0xB0,
+				TrackFlagsIsU16 = true,
+				TrackStart = 0x0C,
+				TrackLoop = 0x1C,
+				TrackEnd = 0x2C,
+				TrackAlternateLoop = 0x3C,
+				TrackAlternateEnd = 0x4C,
+				TrackFadeInDuration = 0x7C,
+				TrackFadeOutDuration = 0x84,
+				DetailsBlock = 0x2C,
+				DetailSize = 0x48,
+				DetailPeriodBounds = 0x18,
+				DetailGain = 0x20,
+				DetailFlags = 0x2C,
+				DetailYawBounds = 0x30,
+				DetailPitchBounds = 0x38,
+				DetailDistanceBounds = 0x40,
+			},
+			SoundPlacements = Halo3.Offsets.SoundPlacements with
+			{
+				AttachmentsBlock = 0x104,
+				AcousticsInBsp = true,
+				AcousticsBlock = 0x18C,
+				AcousticsSize = 0x78,
+				AcousticsBackgroundSound = 0x20,
+				AcousticsInsideSound = 0x30,
+				BspClustersBlock = 0x138,
+				BspClusterSize = 0x8C,
+			},
+		},
 	};
 
 	// Halo 3, ODST or Reach by mount ident, or null.
