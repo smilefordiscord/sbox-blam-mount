@@ -113,6 +113,9 @@ static class StructureBspBuilder
 			mount.Logger.Warning( e, $"{cache.Name}: couldn't look for triangles BSPs share: {e.Message}" );
 		}
 
+		// The scene loads every BSP, so seams two of them close are open, as in Halo while both are loaded (120_halo's Warthog run door).
+		var openSeams = StructureSeams.Shared( loaded.Select( l => l.Bsp.Seams ) );
+
 		var gate = new SemaphoreSlim( Parallelism );
 		var bsps = new Task<PreparedBsp>[loaded.Count];
 		for ( var i = 0; i < loaded.Count; i++ )
@@ -124,7 +127,7 @@ static class StructureBspBuilder
 				await gate.WaitAsync( cancel ).ConfigureAwait( false );
 				try
 				{
-					return mount.Read( () => PrepareBsp( scenario, one, droppedHere, materialNames, sun ) );
+					return mount.Read( () => PrepareBsp( scenario, one, droppedHere, openSeams, materialNames, sun ) );
 				}
 				finally
 				{
@@ -200,7 +203,7 @@ static class StructureBspBuilder
 	internal sealed record CollisionLists( List<Vector3> Vertices, List<int> Indices, List<string> Materials, List<bool> Open, List<bool> WalkThrough );
 
 	// One BSP's CPU work: every cluster's and instance's groups, the collision and the decorators. Any thread.
-	static PreparedBsp PrepareBsp( ScenarioStructureBsps scenario, Loaded loaded, HashSet<SharedTriangles.Key> dropped, List<string> materialNames, DecoratorSun? sun )
+	static PreparedBsp PrepareBsp( ScenarioStructureBsps scenario, Loaded loaded, HashSet<SharedTriangles.Key> dropped, HashSet<int> openSeams, List<string> materialNames, DecoratorSun? sun )
 	{
 		var (reference, bsp, lightmapBsp, geometry, resources) = loaded;
 		var layout = new LevelLayout( bsp, geometry ) { Dropped = dropped };
@@ -235,7 +238,7 @@ static class StructureBspBuilder
 			}
 		}
 
-		var collision = Collision( bsp, resources, materialNames );
+		var collision = Collision( bsp, resources, openSeams, materialNames );
 		var decorators = BuildDecorators ? PrepareDecorators( bsp, sun ) : null;
 		return new PreparedBsp( reference, bsp, layout.Parts, collision, decorators );
 	}
@@ -497,7 +500,8 @@ static class StructureBspBuilder
 	}
 
 	// The structure collision BSP and every instance's own that isn't render only (placed by the instance), with each triangle's global material name, whether sound passes through it (AcousticCollision: the structure's surfaces without a material, the sky's, or flagged invisible; instances' are all solid) and whether it's an instance without the collidable flag (WalkThroughCollision).
-	static CollisionLists Collision( StructureBspTag bsp, StructureBspResources resources, List<string> materialNames )
+	// Structure faces closing an open seam are left out.
+	static CollisionLists Collision( StructureBspTag bsp, StructureBspResources resources, HashSet<int> openSeams, List<string> materialNames )
 	{
 		var vertices = new List<Vector3>();
 		var indices = new List<int>();
@@ -515,6 +519,9 @@ static class StructureBspBuilder
 			return global >= 0 && global < materialNames.Count ? materialNames[global] : null;
 		}
 
+		bool IsOpenSeam( int collisionMaterial ) =>
+			openSeams is { Count: > 0 } && collisionMaterial >= 0 && collisionMaterial < bsp.CollisionMaterials.Count && bsp.CollisionMaterials[collisionMaterial] is { ClosesSeam: true } material && openSeams.Contains( material.Seam );
+
 		void Add( CollisionBsp collision, StructureInstance instance )
 		{
 			var surfaces = new List<CollisionSurface>();
@@ -527,10 +534,12 @@ static class StructureBspBuilder
 			var mirrored = instance is { IsMirrored: true };
 			for ( var i = 0; i + 2 < triangles.Count; i += 3 )
 			{
+				var surface = surfaces[i / 3];
+				if ( instance is null && IsOpenSeam( surface.Material ) )
+					continue;
 				indices.Add( first + triangles[i] );
 				indices.Add( first + triangles[mirrored ? i + 2 : i + 1] );
 				indices.Add( first + triangles[mirrored ? i + 1 : i + 2] );
-				var surface = surfaces[i / 3];
 				materials.Add( MaterialName( surface.Material ) );
 				open.Add( instance is null && ((surface.Flags & AcousticCollision.InvisibleFlag) != 0 || surface.Material < 0 || surface.Material >= bsp.CollisionMaterials.Count) );
 				walkThrough.Add( instance is { Collidable: false } );
