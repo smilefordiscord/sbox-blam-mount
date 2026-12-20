@@ -90,6 +90,7 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 		public bool[] AmmunitionSetsPos;
 		public bool[] AmmunitionSetsScale;
 		public bool AmmunitionIsReplacement;
+		public bool AmmunitionIsNormalized;
 		public int[] WeaponBoneParents;
 	}
 
@@ -140,6 +141,7 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 				RightHandBone = view.HandNodeIndex( left: false ),
 				LeftHandBone = view.HandNodeIndex( left: true ),
 				AmmunitionIsReplacement = view.AmmunitionIsReplacement,
+				AmmunitionIsNormalized = view.AmmunitionIsNormalized,
 				WeaponBoneParents = view.Weapon.Nodes.Select( n => n.Parent ).ToArray(),
 			};
 			CollectActions( view.Actions, data.Single );
@@ -168,9 +170,8 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 
 		static ActionVariant BuildVariant( GraphAnimation clip, float weight )
 		{
-			// Frame event types 0, 1 and 4 are the primary key, second key and allow-interruption event.
-			var timing = new AnimationTiming( clip.FrameCount, FirstPersonWeapon.EventFrame( clip, 0 ),
-				FirstPersonWeapon.EventFrame( clip, 1 ), FirstPersonWeapon.EventFrame( clip, 4 ) );
+			var timing = new AnimationTiming( clip.FrameCount, FirstPersonWeapon.PrimaryKeyFrame( clip ),
+				FirstPersonWeapon.SecondaryKeyFrame( clip ), FirstPersonWeapon.AllowInterruptionFrame( clip ) );
 			var sounds = FirstPersonWeapon.Sounds( clip ).OrderBy( cue => cue.Frame ).ToArray();
 			var effects = FirstPersonWeapon.Effects( clip ).OrderBy( cue => cue.Frame ).ToArray();
 			return new ActionVariant( clip.Name, timing, clip.LoopFrame, FirstPersonWeapon.DisableOverlays( clip ), sounds, effects, weight );
@@ -195,8 +196,10 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 			var cache = Host.GetCache( map );
 			if ( FirstPersonWeapon.Find( cache.GetTag( weapon ), cache.GetTag( hands ) ) is not { } view ) return null;
 			var model = arms ? view.Arms : view.Weapon;
-			// Only the original Spartan arm and undersuit permutations are used in first person.
-			var prepared = RenderModelBuilder.Prepare( Path, model, null, Halo3Mount.WorldScale, maxChoicesPerRegion: arms ? 1 : 0 );
+			// Halo 3/ODST keep permutation 0 per region; Reach's fp arms have flair_forearm:jun at index 0, so pick only "default" permutations.
+			var isReach = cache.Game.AnimationGraph == Gen3AnimationGraph.Reach;
+			var prepared = RenderModelBuilder.Prepare( Path, model, null, Halo3Mount.WorldScale,
+				maxChoicesPerRegion: arms && !isReach ? 1 : 0, defaultPermutationsOnly: arms && isReach );
 			if ( prepared is not { Skinned: true } ) return null;
 
 			var singleClips = AllClips( view.Actions );
@@ -308,17 +311,19 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 			return new OverlayBank
 			{
 				Moving = BuildOverlay( view, set.Moving ),
-				Overlays = set.Overlays is { FrameCount: >= 9 } ? BuildOverlay( view, set.Overlays ) : null,
-				PitchAndTurn = set.PitchAndTurn is not null && set.PitchAndTurnBounds is not null ? BuildOverlay( view, set.PitchAndTurn ) : null,
+				Overlays = set.Overlays is not null && (set.OverlaysFrameMap is { Length: >= 9 } || set.Overlays.FrameCount >= 9)
+					? BuildOverlay( view, set.Overlays, set.OverlaysFrameMap ) : null,
+				PitchAndTurn = set.PitchAndTurn is not null && set.PitchAndTurnBounds is not null
+					? BuildOverlay( view, set.PitchAndTurn, set.PitchAndTurnFrameMap ) : null,
 				PitchAndTurnBounds = set.PitchAndTurnBounds,
 				OverchargedJitter = BuildOverlay( view, set.OverchargedJitter ),
 			};
 		}
 
-		static OverlayClipData BuildOverlay( FirstPersonWeapon view, GraphAnimation clip )
+		static OverlayClipData BuildOverlay( FirstPersonWeapon view, GraphAnimation clip, int[] frameMap = null )
 		{
 			if ( clip is null || !clip.HasData || clip.FrameCount <= 0 ) return null;
-			var frames = clip.FrameCount;
+			var frames = frameMap?.Length ?? clip.FrameCount;
 			var armsCount = view.Arms.Nodes.Count;
 			var weapCount = view.Weapon.Nodes.Count;
 			var armsDeltas = new (Rotation, Vector3)[frames][];
@@ -328,7 +333,8 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 
 			for ( var f = 0; f < frames; f++ )
 			{
-				var a = view.OverlayDelta( clip, f, arms: true );
+				var src = frameMap is not null ? frameMap[f] : f;
+				var a = view.OverlayDelta( clip, src, arms: true );
 				var aRow = new (Rotation, Vector3)[armsCount];
 				for ( var i = 0; i < armsCount; i++ )
 				{
@@ -339,7 +345,7 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 				}
 				armsDeltas[f] = aRow;
 
-				var w = view.OverlayDelta( clip, f, arms: false );
+				var w = view.OverlayDelta( clip, src, arms: false );
 				var wRow = new (Rotation, Vector3)[weapCount];
 				for ( var i = 0; i < weapCount; i++ )
 				{

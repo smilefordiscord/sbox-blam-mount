@@ -49,7 +49,7 @@ public sealed class HighResScopes
 	{
 		mappings ??= Halo3Mappings;
 		var scopes = new HighResScopes();
-		if ( string.IsNullOrEmpty( mccDirectory ) )
+		if ( mappings.Count == 0 || string.IsNullOrEmpty( mccDirectory ) )
 			return scopes;
 
 		var h2Maps = Path.Combine( mccDirectory, "halo2", "h2_maps_win64_dx11" );

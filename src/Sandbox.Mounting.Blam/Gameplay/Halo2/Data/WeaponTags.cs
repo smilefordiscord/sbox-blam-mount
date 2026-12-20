@@ -72,6 +72,8 @@ public sealed class WeaponTag {
 	// The first person model's offset from the camera: forward, left and up, world units.
 	public float[] FirstPersonWeaponOffset { get; set; }
 	public float[] FirstPersonWeaponOffsetOverride { get; set; }
+	public float[] LoweredFirstPersonWeaponOffset { get; set; }
+	public float[] CenteredFirstPersonWeaponOffset { get; set; }
 	// Third-person support weapon pitch bounds [min, max] in degrees (up positive), e.g. [-45, +65].
 	public float[] SupportThirdPersonCameraRange { get; set; }
 	// Fraction of the viewport width and height copied into the first person scope screen (sniper rifle).

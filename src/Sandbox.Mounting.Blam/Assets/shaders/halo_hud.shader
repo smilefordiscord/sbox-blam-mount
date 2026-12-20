@@ -205,11 +205,11 @@ float4 SweepTexel( int2 p )
 
 // Halo 3's gradient meter at uv, in gamma space with straight alpha.
 // A: the value and the leading edge's width as fractions of the meter, the edge's alpha scale, the unlit alpha scale.
-// B-E: the two lit colours, the edge colour and the unlit colour, linear; B.w and C.w: the sprite's first u and its width.
+// B-E: the two lit colours, the edge colour and the unlit colour, linear; B.w and C.w: the sprite's first u and its width; D.w > 0.5 reads map.b (Reach).
 float4 GradientMeter( float2 uv, float4 bounds )
 {
 	float4 map = g_tHud.SampleLevel( g_sHud, clamp( uv, bounds.xy, bounds.zw ), 0 );
-	float u = ( uv.x - g_vB.w ) / max( g_vC.w, 0.000001 );
+	float u = g_vD.w > 0.5 ? map.b : ( uv.x - g_vB.w ) / max( g_vC.w, 0.000001 );
 	float value = g_vA.x;
 	float lo = value - g_vA.y;
 	float hi = value;
