@@ -146,6 +146,8 @@ public sealed partial class HavokVehicle
 	{
 		// Halo 2 gates unit damage on its vehicle flag; Halo 3's flag of that name is set only on turrets, its hulls ram through their cddf.
 		if ( (!IsGen3 && !def.CausesCollisionDamage) || Dead ) return;
+		if ( ReachArmorAbilityController.HandleVehicleImpact( unit.GameObject, this, contact.Impulse ) )
+			return;
 		var impact = VehicleCollisionDamage.Impact( contact.Impulse, Point.Zero, (Point)(SimVelocity / WorldUnits.WorldScale), HitterDamage( def ), allies: false );
 		var amount = VehicleCollisionDamage.ImpactAmount( impact, def.PlayerCollisionDamage );
 		DamageUnit( unit, amount, contact.Point, Driver?.GameObject ?? GameObject );

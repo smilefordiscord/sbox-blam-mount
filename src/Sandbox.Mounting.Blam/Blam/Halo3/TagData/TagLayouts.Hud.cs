@@ -36,7 +36,7 @@ public partial class TagLayouts
 	static string[] ChudScalarOutput => field ??= ["external input a", "external input b", "custom scalar a", "custom scalar b", "custom scalar c", "custom scalar d", "flash animation", "scalar animation b"];
 
 	// When a widget shows: each group of flags must match the player's current state.
-	TagStruct ChudStateData => field ??= new TagStruct( "chud state data", 0x2C )
+	protected virtual TagStruct ChudStateData => field ??= new TagStruct( "chud state data", 0x2C )
 		.Flags32( 0x0, "game state", ["campaign solo", "campaign coop", "multiplayer free for all", "multiplayer team", "ctf", "slayer", "oddball", "king of the hill", "juggernaut", "territories", "assault", "vip", "infection", "sandbox", "film playback", "campaign survival", "gun game"] )
 		.Flags16( 0x4, "skin state", ["spartan", "elite", "monitor"] )
 		.Flags16( 0x6, "sandbox state", ["default crosshair", "active crosshair", "manipulation crosshair", "not-allowed crosshair", "budget available"] )
@@ -73,7 +73,7 @@ public partial class TagLayouts
 			.Reference( i * 0x14 + 0x4, $"animation {i}" ) ) );
 
 	// The chud shader a widget draws with, the inputs it reads and the colours and scalars it outputs.
-	TagStruct ChudRenderData => field ??= new TagStruct( "chud render data", 0x40 )
+	protected virtual TagStruct ChudRenderData => field ??= new TagStruct( "chud render data", 0x40 )
 		.Enum( 0x0, "shader type", ["simple", "meter", "text simple", "meter shield", "meter gradient", "crosshair", "directional damage", "solid", "sensor", "meter single color", "navpoints", "medal", "texture cam", "cortana screen", "cortana camera", "cortana offscreen", "cortana screen final", "meter chapter", "meter double gradient", "meter radial gradient", "distortion and blur", "emblem", "cortana composite", "directional damage apply", "really simple"] )
 		.Enum( 0x4, "external input a", ChudExternalInput )
 		.Enum( 0x6, "external input b", ChudExternalInput )

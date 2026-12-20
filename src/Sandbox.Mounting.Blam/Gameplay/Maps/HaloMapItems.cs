@@ -212,6 +212,24 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		if ( string.IsNullOrEmpty( nameOrTag ) ) return null;
 		var key = nameOrTag.ToLowerInvariant().Replace( '\\', '/' );
 
+		// Reach armor abilities before the generic camo powerup check so active_camouflage maps to the ability instead of powerup_blue.
+		if ( string.Equals( game, "haloreach", StringComparison.OrdinalIgnoreCase ) ) {
+			if ( key.Contains( "sprint" ) )
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Sprint );
+			if ( key.Contains( "jet_pack" ) || key.Contains( "jetpack" ) )
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Jetpack );
+			if ( key.Contains( "armor_lock" ) )
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.ArmorLock );
+			if ( key.Contains( "active_camouflage" ) || (key.Contains( "equipment" ) && key.Contains( "camo" )) )
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.ActiveCamo );
+			if ( key.Contains( "hologram" ) )
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Hologram );
+			if ( key.Contains( "drop_shield" ) && !key.Contains( "drop_shield_shield" ) )
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.DropShield );
+			if ( key.Contains( "evade" ) )
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Evade );
+		}
+
 		// Powerups (Health Pack, Overshield, Active Camouflage) across CE, Halo 2 and Halo 3.
 		// In Halo 3 multiplayer, powerup_red is Overshield and powerup_yellow is Custom Powerup.
 		if ( key.Contains( "health" ) || key.Contains( "powerup_yellow" ) )

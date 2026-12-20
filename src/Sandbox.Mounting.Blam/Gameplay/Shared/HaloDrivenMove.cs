@@ -13,8 +13,12 @@ public sealed class HaloDrivenMove : MoveMode {
 		set {
 			_velocity = value;
 			_sinceSet = 0;
+			if ( !value.HasValue ) PreserveGravity = false;
 		}
 	}
+
+	// Keeps normal gravity on Z while driving horizontal velocity (used by Reach Evade so rolling off a ledge still falls).
+	public bool PreserveGravity { get; set; }
 
 	Vector3? _velocity;
 	TimeSince _sinceSet;
@@ -33,18 +37,21 @@ public sealed class HaloDrivenMove : MoveMode {
 	}
 
 	public override bool AllowGrounding => true;
-	public override bool AllowFalling => false;
+	public override bool AllowFalling => PreserveGravity;
 
 	public override int Score( PlayerController controller ) => Velocity.HasValue ? 10000 : -10000;
 
 	public override void UpdateRigidBody( Rigidbody body ) {
-		body.Gravity = false;
+		body.Gravity = PreserveGravity;
 		body.LinearDamping = 0;
 		body.AngularDamping = 1;
 	}
 
 	public override void AddVelocity() {
-		if ( Velocity is { } velocity ) Controller.Body.Velocity = velocity;
+		if ( Velocity is not { } velocity ) return;
+		Controller.Body.Velocity = PreserveGravity
+			? new Vector3( velocity.x, velocity.y, Controller.Body.Velocity.z )
+			: velocity;
 	}
 
 	public override void PrePhysicsStep() {

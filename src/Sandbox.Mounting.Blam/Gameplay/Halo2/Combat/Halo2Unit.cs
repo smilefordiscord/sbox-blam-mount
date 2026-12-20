@@ -91,6 +91,7 @@ public sealed class Halo2Unit : IValid {
 		var model = game?.SpartanModel;
 		var info = model?.DamageInfo;
 		if ( tag is null || info is null || !IsAlive ) return default;
+		if ( HaloWeapons.ReachArmorAbilityController.IsInvulnerable( GameObject ) ) return default;
 
 		var shieldMaximum = MathF.Max( 0, info.MaximumShieldVitality );
 		var bodyMaximum = MathF.Max( 1, info.MaximumVitality );

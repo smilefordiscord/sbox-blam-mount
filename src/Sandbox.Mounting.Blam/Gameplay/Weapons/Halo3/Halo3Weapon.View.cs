@@ -644,7 +644,8 @@ public sealed partial class Halo3Weapon
 	protected override void PlaceViewModel( CameraComponent camera, in CameraView view )
 	{
 		SyncHands();
-		var visible = Magnification <= 1 && !SeenFromOutside( Owner?.Controller, Scene );
+		var visible = Magnification <= 1 && !SeenFromOutside( Owner?.Controller, Scene )
+			&& !ReachArmorAbilityController.HidesWeapon( Owner );
 
 		// Undo camera_control motion applied in ModifyCamera so the node doesn't feed back into itself.
 		var baseView = new Transform( view.Position, view.Rotation );

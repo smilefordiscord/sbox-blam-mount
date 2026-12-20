@@ -20,4 +20,18 @@ public sealed class OdstTagLayouts( TagLayouts halo3, Gen3Offsets offsets ) : Ta
 	public override TagStruct Biped => field ??= halo3.Biped.Moved( 0x4F8, offsets.Object.Biped, ObjectAttachment );
 	public override TagStruct Vehicle => field ??= halo3.Vehicle.Moved( 0x41C, offsets.Object.Unit, ObjectAttachment );
 	public override TagStruct Globals => field ??= halo3.Globals.Moved( halo3.Globals.Size, offsets.Globals.Move );
+
+	// chdt state data: skull, survival and PDA state before the unit and weapon masks, and a not hidden state after them.
+	protected override TagStruct ChudStateData => field ??= base.ChudStateData.Moved( offsets.Hud.StateSize, offsets.Hud.State )
+		.Flags32( 0x14, "skull state", [] )
+		.Flags8( 0x1C, "survival round state", [] )
+		.Flags8( 0x1D, "survival wave state", [] )
+		.Flags8( 0x1E, "survival lives state", [] )
+		.Flags8( 0x1F, "difficulty state", [] )
+		.Flags16( offsets.Hud.StatePda, "pda state", ["pda active", "pda inactive"] )
+		.Flags16( 0x3A, "not hidden state", ["pda active"] );
+
+	// chdt render data: texture coordinates at the end.
+	protected override TagStruct ChudRenderData => field ??= base.ChudRenderData.Moved( offsets.Hud.RenderSize, o => o )
+		.Rectangle2D( 0x40, "texture coordinates" );
 }

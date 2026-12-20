@@ -24,15 +24,15 @@ public readonly record struct ShProbe( Vector3 Direction, Vector3 Intensity, Vec
 	static float Half( ReadOnlySpan<byte> b, int i ) => (float)BitConverter.ToHalf( b.Slice( i * 2, 2 ) );
 }
 
-// One Lbsp's lightmap decode data and probes (scenario_lightmap_bsp_data, lighting.md §1.2).
+// One Lbsp's lightmap decode data and probes (scenario_lightmap_bsp_data, lighting.md §1.2); Reach's vMF lightmap in the same places (LightmapBspOffsets).
 public sealed class LightmapBspSh
 {
 	public TagEntry Tag { get; }
 
-	// The five decode scales of the SH pairs: c0, c1, c2, c3, dominant intensity (Lbsp +0x08, +0x20, +0x38, +0x50, +0x68).
+	// The five decode scales of the SH pairs: c0, c1, c2, c3, dominant intensity (Lbsp +0x08, +0x20, +0x38, +0x50, +0x68); Reach's compress constant, then 1s.
 	public float[] Scales { get; }
 
-	// The lightprobe texture array (8 DXT5 layers) and the dominant light intensity array (2 layers).
+	// The lightprobe texture array (8 DXT5 layers) and the dominant light intensity array (2 layers); Reach's 3-slice intensity array and 2D direction map.
 	public TagEntry LightprobeArray { get; }
 	public TagEntry IntensityArray { get; }
 
@@ -40,31 +40,39 @@ public sealed class LightmapBspSh
 	{
 		Tag = lbsp;
 		var data = lbsp.Data;
-		Scales = [data.F32( 0x08 ), data.F32( 0x20 ), data.F32( 0x38 ), data.F32( 0x50 ), data.F32( 0x68 )];
-		LightprobeArray = data.Reference( 0xE0 );
-		IntensityArray = data.Reference( 0xF0 );
+		var at = lbsp.Cache.Game.Offsets.LightmapBsp;
+		Scales = new float[5];
+		for ( var k = 0; k < Scales.Length; k++ )
+			Scales[k] = k < at.Scales.Length && at.Scales[k] >= 0 ? data.F32( at.Scales[k] ) : 1;
+		LightprobeArray = at.LightprobeArray >= 0 ? data.Reference( at.LightprobeArray ) : null;
+		IntensityArray = at.IntensityArray >= 0 ? data.Reference( at.IntensityArray ) : null;
 	}
 
-	// The per-instance probes (Lbsp +0x124, 0x48 each), indexed by an Lbsp instance's probe index (instances +0x118, i16 at +4).
-	public int ProbeCount => Tag.Data.Count( 0x124 );
+	// The per-instance probes (Lbsp +0x124, 0x48 each), indexed by an Lbsp instance's probe index (instances +0x118, i16 at +4); none where the game's probes aren't SH.
+	public int ProbeCount => Tag.Cache.Game.Offsets.LightmapBsp.Probes is var probes and >= 0 ? Tag.Data.Count( probes ) : 0;
 
 	public ShProbe Probe( int index )
 	{
-		var element = Tag.Data.Element( 0x124, 0x48, index );
+		var at = Tag.Cache.Game.Offsets.LightmapBsp;
+		var element = at.Probes >= 0 ? Tag.Data.Element( at.Probes, ShProbe.Size, index ) : default;
 		return element.IsNull ? default : ShProbe.Read( element, 0 );
 	}
 
 	// An instance's probe index (Lbsp +0x118 instances, 8 bytes: lightprobe texture index, per-vertex block index, probe index); -1 for none.
 	public int InstanceProbeIndex( int instance )
 	{
-		var element = Tag.Data.Element( 0x118, 8, instance );
+		var at = Tag.Cache.Game.Offsets.LightmapBsp;
+		var element = Tag.Data.Element( at.Instances, at.InstanceSize, instance );
 		return element.IsNull ? -1 : element.I16( 4 );
 	}
 
 	// A scenery placement's probe from this BSP's scenery probes (Lbsp +0x1C0, 0x50 each: u32 object unique id, ..., probe at +0x08), or null.
 	public ShProbe? SceneryProbe( uint objectId )
 	{
-		foreach ( var element in Tag.Data.Block( 0x1C0, 0x50 ) )
+		var at = Tag.Cache.Game.Offsets.LightmapBsp;
+		if ( at.SceneryProbes < 0 )
+			return null;
+		foreach ( var element in Tag.Data.Block( at.SceneryProbes, 0x50 ) )
 		{
 			if ( element.U32( 0 ) == objectId )
 				return ShProbe.Read( element, 0x08 );

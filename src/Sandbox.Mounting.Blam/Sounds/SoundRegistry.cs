@@ -1,5 +1,6 @@
 using global::Blam.Audio;
 using CeLoopingSoundDetail = global::Blam.Halo1.Tags.LoopingSoundDetail;
+using SoundDistances = global::Blam.Halo3.SoundDistances;
 
 namespace Sandbox.Mounting.Blam;
 
@@ -114,14 +115,22 @@ sealed class SoundRegistry( string ident )
 	public void AddSound( MountContext context, string tagPath, List<List<DecodedSoundLoader>> rangeFiles, List<List<float>> skipFractions, int playing, Func<float, Playing> at,
 		float classGain1, float skip, float minimumDistance, float maximumDistance, Func<int, (float MinRate, float MaxRate)> rangeRates, float dontPlayDistance = 0, float attackDistance = 0, LoopSoundPart part = null )
 	{
+		var fixedDistances = new SoundDistances( dontPlayDistance, attackDistance, minimumDistance, 0, 0, maximumDistance, 0 );
+		AddSound( context, tagPath, rangeFiles, skipFractions, playing, at, classGain1, skip, _ => fixedDistances, rangeRates, reachFalloff: false, part: part );
+	}
+
+	// Same as AddSound, with per-pitch-range distance envelopes and optional Reach piecewise falloff.
+	public void AddSound( MountContext context, string tagPath, List<List<DecodedSoundLoader>> rangeFiles, List<List<float>> skipFractions, int playing, Func<float, Playing> at,
+		float classGain1, float skip, Func<int, SoundDistances> rangeDistances, Func<int, (float MinRate, float MaxRate)> rangeRates, bool reachFalloff = false, LoopSoundPart part = null )
+	{
 		var basePath = MccMount.ResourcePath( tagPath );
 		var zero = at( 0 );
-		var soundEvent = new SoundEventLoader( rangeFiles[playing], skipFractions[playing], zero.MinRate, zero.MaxRate, minimumDistance, maximumDistance, zero.Gain, zero.MaxGain, dontPlayDistance, attackDistance );
+		var soundEvent = new SoundEventLoader( rangeFiles[playing], skipFractions[playing], zero.MinRate, zero.MaxRate, rangeDistances( playing ), zero.Gain, zero.MaxGain, reachFalloff );
 		context.Add( ResourceType.GameResource, $"{basePath}.sound", soundEvent );
 
 		var one = at( 1 );
-		var loopEvent = new SoundEventLoader( rangeFiles[one.Range], skipFractions[one.Range], one.MinRate, one.MaxRate, minimumDistance, maximumDistance, one.Gain, one.MaxGain, dontPlayDistance, attackDistance );
-		var ranges = rangeFiles.Select( ( files, r ) => files.Count == 0 ? null : new SoundEventLoader( files, skipFractions[r], 1, 1, minimumDistance, maximumDistance, 1, 0, dontPlayDistance, attackDistance ) ).ToList();
+		var loopEvent = new SoundEventLoader( rangeFiles[one.Range], skipFractions[one.Range], one.MinRate, one.MaxRate, rangeDistances( one.Range ), one.Gain, one.MaxGain, reachFalloff );
+		var ranges = rangeFiles.Select( ( files, r ) => files.Count == 0 ? null : new SoundEventLoader( files, skipFractions[r], 1, 1, rangeDistances( r ), 1, 0, reachFalloff ) ).ToList();
 		lock ( _lock )
 		{
 			_events[tagPath] = soundEvent;
@@ -137,7 +146,7 @@ sealed class SoundRegistry( string ident )
 				continue;
 
 			var (minRate, maxRate) = rangeRates( r );
-			context.Add( ResourceType.GameResource, $"{basePath}__pitch{r}.sound", new SoundEventLoader( rangeFiles[r], skipFractions[r], minRate, maxRate, minimumDistance, maximumDistance, zero.Gain, zero.MaxGain, dontPlayDistance, attackDistance ) );
+			context.Add( ResourceType.GameResource, $"{basePath}__pitch{r}.sound", new SoundEventLoader( rangeFiles[r], skipFractions[r], minRate, maxRate, rangeDistances( r ), zero.Gain, zero.MaxGain, reachFalloff ) );
 		}
 	}
 
@@ -151,7 +160,7 @@ sealed class SoundRegistry( string ident )
 				return false;
 		}
 
-		context.Add( ResourceType.GameResource, name, new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain, e.DontPlayDistance, e.AttackDistance ) );
+		context.Add( ResourceType.GameResource, name, new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.Distances, e.Gain, e.MaxGain, e.ReachFalloff ) );
 		return true;
 	}
 
@@ -167,7 +176,7 @@ sealed class SoundRegistry( string ident )
 
 		var e = sound.Event;
 		context.Add( ResourceType.GameResource, $"{MccMount.ResourcePath( tagPath )}__scale1.sound",
-			new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain, e.DontPlayDistance, e.AttackDistance ) );
+			new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.Distances, e.Gain, e.MaxGain, e.ReachFalloff ) );
 		return true;
 	}
 
@@ -202,7 +211,7 @@ sealed class SoundRegistry( string ident )
 				continue;
 
 			var gain = Decibels( MathF.Min( 0, track.GainDecibels + loop.ClassGain1 ) );
-			var trackEvent = new SoundEventLoader( [file], null, loop.TrackRate, loop.TrackRate, loop.Event.MinimumDistance, loop.Event.MaximumDistance, gain, 0, loop.Event.DontPlayDistance, loop.Event.AttackDistance );
+			var trackEvent = new SoundEventLoader( [file], null, loop.TrackRate, loop.TrackRate, loop.Event.Distances, gain, 0, loop.Event.ReachFalloff );
 			context.Add( ResourceType.GameResource, $"{basePath}__track{track.Index}.sound", trackEvent );
 
 			// Register the track's optional end ("out") tail sound with the track's gain plus the end sound's own class/scale gain.
@@ -210,7 +219,7 @@ sealed class SoundRegistry( string ident )
 			{
 				var endGain = Decibels( MathF.Min( 0, track.GainDecibels + end.ClassGain1 ) );
 				var endEvent = new SoundEventLoader( end.Event.Files, end.Event.SkipFractions, end.Event.MinRate, end.Event.MaxRate,
-					loop.Event.MinimumDistance, loop.Event.MaximumDistance, endGain, 0, loop.Event.DontPlayDistance, loop.Event.AttackDistance );
+					loop.Event.Distances, endGain, 0, loop.Event.ReachFalloff );
 				context.Add( ResourceType.GameResource, $"{basePath}__track{track.Index}_end.sound", endEvent );
 			}
 
@@ -227,7 +236,7 @@ sealed class SoundRegistry( string ident )
 				continue;
 
 			var e = sound.Event;
-			var detailEvent = new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.MinimumDistance, e.MaximumDistance, e.Gain, e.MaxGain, e.DontPlayDistance, e.AttackDistance );
+			var detailEvent = new SoundEventLoader( e.Files, e.SkipFractions, e.MinRate, e.MaxRate, e.Distances, e.Gain, e.MaxGain, e.ReachFalloff );
 			context.Add( ResourceType.GameResource, $"{basePath}__detail{detail.Index}.sound", detailEvent );
 
 			// Start to start, a random period within the bounds; the sound's length isn't added. A start the sound's skip fraction drops waits another period, which on average stretches the period by 1 / (1 - skip).
@@ -350,7 +359,7 @@ sealed class SoundRegistry( string ident )
 				_rangeLoops[(loopPath, range)] = file;
 		}
 
-		context.Add( ResourceType.GameResource, $"{name}.sound", new SoundEventLoader( [file], null, 1, 1, files.MinimumDistance, files.MaximumDistance, 1, 0, files.DontPlayDistance, files.AttackDistance ) );
+		context.Add( ResourceType.GameResource, $"{name}.sound", new SoundEventLoader( [file], null, 1, 1, files.Distances, 1, 0, files.ReachFalloff ) );
 		return EventPath( name );
 	}
 
@@ -365,7 +374,7 @@ sealed class SoundRegistry( string ident )
 		{
 			if ( sound.Ranges[r] is not { } e )
 				continue;
-			context.Add( ResourceType.GameResource, $"{name}{r}.sound", new SoundEventLoader( e.Files, e.SkipFractions, 1, 1, e.MinimumDistance, e.MaximumDistance, 1, 0, e.DontPlayDistance, e.AttackDistance ) );
+			context.Add( ResourceType.GameResource, $"{name}{r}.sound", new SoundEventLoader( e.Files, e.SkipFractions, 1, 1, e.Distances, 1, 0, e.ReachFalloff ) );
 			paths[r] = EventPath( name + r );
 		}
 		return paths;

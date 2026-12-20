@@ -110,7 +110,8 @@ public sealed class Halo3WeaponHud : Component
 		if ( rider is not null && weapon is not null && !string.Equals( rider.Game, GameIdent, StringComparison.OrdinalIgnoreCase ) )
 			rider = null;
 		var combat = Gen3Mount.Find( GameIdent )?.Combat;
-		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) )
+		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" )
+			|| ReachArmorAbilityController.HidesReticule( player ) )
 		{
 			_renderer?.Clear();
 			return;
@@ -156,7 +157,7 @@ public sealed class Halo3WeaponHud : Component
 						Draw( HudWeapon.Of( left ), _data.Get( left.Tag.HudInterface ), true, false );
 				}
 				if ( binoculars || (weapon.ZoomLevel < 0 && !weapon.DualWielding && !weapon.IsSupportWeapon && HaloGrenades.Throwable) )
-					Draw( held, _data.Get( "ui/chud/spartan.chdt" ), false, true );
+					Draw( held, _data.Get( _data.UnitHud ), false, true );
 			}
 
 			_inactive.Clear();
