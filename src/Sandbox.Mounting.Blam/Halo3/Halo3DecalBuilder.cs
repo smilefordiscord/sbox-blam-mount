@@ -49,6 +49,7 @@ static class Halo3DecalBuilder
 		var placed = new HashSet<(TagEntry, System.Numerics.Vector3)>();
 		var systems = new Dictionary<TagEntry, DecalSystemTag>();
 		var vmf = StructureBspBuilder.Vmf( cache, scenario );
+		var airProbes = vmf is null ? null : ScenarioLightmapProbes.For( scenario, vmf.Sky )?.AirProbes.Where( a => !a.Probe.IsZero ).ToList();
 		var prepared = new List<PreparedBsp>();
 		foreach ( var reference in bsps.SceneBsps )
 		{
@@ -58,7 +59,7 @@ static class Halo3DecalBuilder
 
 			try
 			{
-				if ( PrepareBsp( mount, scenario, bsps, reference, placed, systems, vmf ) is { } bsp )
+				if ( PrepareBsp( mount, scenario, bsps, reference, placed, systems, vmf, airProbes ) is { } bsp )
 					prepared.Add( bsp );
 			}
 			catch ( Exception e )
@@ -69,7 +70,7 @@ static class Halo3DecalBuilder
 		return prepared;
 	}
 
-	static PreparedBsp PrepareBsp( Gen3Mount mount, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems, VmfBake vmf )
+	static PreparedBsp PrepareBsp( Gen3Mount mount, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems, VmfBake vmf, List<AirProbe> airProbes )
 	{
 		var bsp = new StructureBspTag( reference.Bsp );
 		DecalSystemTag SystemOf( TagEntry tag )
@@ -81,7 +82,7 @@ static class Halo3DecalBuilder
 
 		var decals = BspDecals.Read( bsp, scenario );
 		if ( decals.Count == 0 )
-			return PreparePreplaced( mount, reference, bsp, SystemOf );
+			return PreparePreplaced( mount, reference, bsp, SystemOf, vmf, airProbes );
 		if ( reference.Lightmap is null )
 			return null;
 
@@ -183,12 +184,19 @@ static class Halo3DecalBuilder
 		return prepared.Count == 0 && albedo.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, albedo );
 	}
 
-	// Reach's preplaced decals: strips already projected onto the BSP in sbsp +0x328/+0x334/+0x340, clipped to their 0..1 texture rectangle and drawn through the same DecalBatches / CreateDecal path.
-	static PreparedBsp PreparePreplaced( Gen3Mount mount, ScenarioStructureBsp reference, StructureBspTag bsp, Func<TagEntry, DecalSystemTag> systemOf )
+	// Reach's preplaced decals: strips already projected onto the BSP in sbsp +0x328/+0x334/+0x340, clipped to their 0..1 texture rectangle, lit by the nearest vMF air probe (or the sky's probe), and drawn through the same DecalBatches / CreateDecal path.
+	static PreparedBsp PreparePreplaced( Gen3Mount mount, ScenarioStructureBsp reference, StructureBspTag bsp, Func<TagEntry, DecalSystemTag> systemOf, VmfBake vmf, List<AirProbe> airProbes )
 	{
 		var preplaced = PreplacedDecals.Read( bsp );
 		if ( preplaced.Count == 0 )
 			return null;
+
+		LightProbe ProbeAt( System.Numerics.Vector3 point )
+		{
+			if ( airProbes is { Count: > 0 } )
+				return airProbes.MinBy( a => System.Numerics.Vector3.DistanceSquared( a.Position, point ) ).Probe;
+			return vmf?.Sky;
+		}
 
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
 		var prepared = new List<PreparedDecal>();
@@ -207,15 +215,18 @@ static class Halo3DecalBuilder
 				continue;
 
 			var entry = system.Decals[decal.Definition];
-			var name = $"{mount.BuiltName( path )}/decals/{MccMount.ResourcePath( system.Tag.Path )}_{decal.Definition}_flat.vmat";
+			var probe = ProbeAt( decal.Center );
+			var lighting = probe is not null ? Halo3Lighting.PerVertex : Halo3Lighting.Flat;
+			var light = probe is not null ? ReachVmf.Vertex( probe ) : default;
+			var name = $"{mount.BuiltName( path )}/decals/{MccMount.ResourcePath( system.Tag.Path )}_{decal.Definition}_{lighting.ToString().ToLowerInvariant()}.vmat";
 			var vertices = new List<Halo3Vertex>( clipped.Count );
 			var (min, max) = (new System.Numerics.Vector3( float.MaxValue ), new System.Numerics.Vector3( float.MinValue ));
 			foreach ( var v in clipped )
 			{
-				vertices.Add( Vertex( v ) );
+				vertices.Add( Vertex( v with { Light = light } ) );
 				(min, max) = (System.Numerics.Vector3.Min( min, v.Position ), System.Numerics.Vector3.Max( max, v.Position ));
 			}
-			prepared.Add( new PreparedDecal( i, [new PreparedPiece( entry, Halo3Lighting.Flat, "", null, name, vertices, [(-1, min, max)] )] ) );
+			prepared.Add( new PreparedDecal( i, [new PreparedPiece( entry, lighting, "", null, name, vertices, [(-1, min, max)] )] ) );
 		}
 
 		return prepared.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, [] );
