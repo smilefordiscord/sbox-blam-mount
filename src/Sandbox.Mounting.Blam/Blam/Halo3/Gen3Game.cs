@@ -186,6 +186,7 @@ public sealed record Gen3Game
 				InteropSize = 72,
 				InteropDxgiFormat = 0x34,
 				InteropCurve = 0x39,
+				ReachFormatEnum = true,
 				// Reach's format enum moves up 5 from 0x1F (DXN is 38); its DXN mono alpha (44) is the unsigned lightmap direction.
 				SignedFormats = [22, 26, 29, 38],
 			},

@@ -101,9 +101,23 @@ public sealed partial class AnimationGraphTag
 		VehicleSuspension = d.Block( 0x110, 0x30 ).Select( s => new VehicleSuspensionEntry( s.StringId( 0 ) ?? "", Reference( s.At( 4 ) ), s.StringId( 0xC ) ?? "", s.F32( 0x14 ), s.F32( 0x18 ),
 			s.F32( 0x1C ), s.StringId( 0x20 ) ?? "", s.F32( 0x24 ), s.F32( 0x28 ), s.F32( 0x2C ) ) ).ToList();
 
-		// Function overlays as Halo 3's object overlays, then the new ones (0x18: name, frame ratio function 0x8, graph 0x14, animation 0x16), whose function picks the frame.
+		// Function overlays as Halo 3's object overlays, then Reach's new function overlays (0x18: name, flags 0x4, frame ratio 0x8, playback speed 0xC, blend weight 0x10, graph 0x14, animation 0x16).
 		ObjectOverlays = d.Block( 0x11C, 0x14 ).Select( o => new ObjectOverlay( o.StringId( 0 ) ?? "", Reference( o.At( 4 ) ), o.U16( 0xA ), o.StringId( 0xC ) ?? "" ) )
-			.Concat( d.Block( 0xAC, 0x18 ).Select( o => new ObjectOverlay( o.StringId( 0 ) ?? "", Reference( o.At( 0x14 ) ), 0, o.StringId( 0x8 ) ?? "" ) ) ).ToList();
+			.Concat( d.Block( 0xAC, 0x18 ).Select( o =>
+			{
+				var frameRatio = o.StringId( 0x8 ) ?? "";
+				var playbackSpeed = o.StringId( 0xC ) ?? "";
+				var blendWeight = o.StringId( 0x10 ) ?? "";
+				var (controls, function) = frameRatio.Length > 0 ? (0, frameRatio)
+					: blendWeight.Length > 0 ? (1, blendWeight)
+					: playbackSpeed.Length > 0 ? (2, playbackSpeed)
+					: (0, "");
+				return new ObjectOverlay( o.StringId( 0 ) ?? "", Reference( o.At( 0x14 ) ), controls, function )
+				{
+					PlaybackSpeedFunction = playbackSpeed.Length > 0 ? playbackSpeed : null,
+					BlendWeightFunction = blendWeight.Length > 0 ? blendWeight : null,
+				};
+			} ) ).ToList();
 
 		Inheritance = d.Block( 0x128, 0x2C ).Concat( d.Block( 0x134, 0x2C ) )
 			.Select( i => new InheritedGraph( i.Reference( 0 ), i.Block( 0x10, 2 ).Select( m => (int)m.I16( 0 ) ).ToList(), 1, i.I32( 0x28 ) ) ).ToList();
