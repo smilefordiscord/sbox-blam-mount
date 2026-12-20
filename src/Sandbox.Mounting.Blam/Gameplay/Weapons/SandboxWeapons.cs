@@ -82,6 +82,35 @@ static class SandboxWeapons
 			.Select( e => e with { Order = e.Order + 11 } ),
 	];
 
+	// Reach's Forge World palette: the human and Covenant weapons, the golf club, MCC's target designator and both detachable turrets.
+	public static readonly Entry[] HaloReach =
+	[
+		new( "objects/weapons/melee/energy_sword/energy_sword.weap", "Energy Sword", 0, 41, 30 ),
+		new( "objects/weapons/melee/gravity_hammer/gravity_hammer.weap", "Gravity Hammer", 0, 42, 30 ),
+		new( "objects/levels/shared/golf_club/golf_club.weap", "Golf Club", 0, 43, 5 ),
+		new( "objects/weapons/pistol/magnum/magnum.weap", "M6G Magnum", 1, 41, 10 ),
+		new( "objects/weapons/pistol/plasma_pistol/plasma_pistol.weap", "Plasma Pistol", 1, 42, 10 ),
+		new( "objects/weapons/pistol/needler/needler.weap", "Needler", 1, 43, 15 ),
+		new( "objects/weapons/pistol/target_laser/target_laser.weap", "Target Designator", 1, 44, 40 ),
+		new( "objects/weapons/rifle/assault_rifle/assault_rifle.weap", "MA37 Assault Rifle", 2, 41, 20 ),
+		new( "objects/weapons/rifle/dmr/dmr.weap", "M392 DMR", 2, 42, 20 ),
+		new( "objects/weapons/rifle/needle_rifle/needle_rifle.weap", "Needle Rifle", 2, 43, 20 ),
+		new( "objects/weapons/rifle/plasma_repeater/plasma_repeater.weap", "Plasma Repeater", 2, 44, 20 ),
+		new( "objects/weapons/rifle/plasma_rifle/plasma_rifle.weap", "Plasma Rifle", 2, 45, 20 ),
+		new( "objects/weapons/rifle/spike_rifle/spike_rifle.weap", "Spiker", 2, 46, 15 ),
+		new( "objects/weapons/rifle/shotgun/shotgun.weap", "M45 Shotgun", 3, 41, 25 ),
+		new( "objects/weapons/rifle/sniper_rifle/sniper_rifle.weap", "SRS99 Sniper Rifle", 3, 42, 30 ),
+		new( "objects/weapons/rifle/focus_rifle/focus_rifle.weap", "Focus Rifle", 3, 43, 30 ),
+		new( "objects/weapons/rifle/grenade_launcher/grenade_launcher.weap", "M319 Grenade Launcher", 4, 41, 30 ),
+		new( "objects/weapons/rifle/concussion_rifle/concussion_rifle.weap", "Concussion Rifle", 4, 42, 30 ),
+		new( "objects/weapons/support_high/rocket_launcher/rocket_launcher.weap", "M41 Rocket Launcher", 4, 43, 40 ),
+		new( "objects/weapons/support_high/spartan_laser/spartan_laser.weap", "Spartan Laser", 4, 44, 40 ),
+		new( "objects/weapons/support_high/plasma_launcher/plasma_launcher.weap", "Plasma Launcher", 4, 45, 40 ),
+		new( "objects/weapons/support_high/flak_cannon/flak_cannon.weap", "Fuel Rod Gun", 4, 46, 35 ),
+		new( "objects/vehicles/human/turrets/machinegun/weapon/machinegun_turret/machinegun_turret.weap", "Machine Gun Turret", 4, 47, 35 ),
+		new( "objects/vehicles/covenant/turrets/plasma_turret/weapon/plasma_turret/plasma_turret.weap", "Plasma Turret", 4, 48, 35 ),
+	];
+
 	// entities/weapons/<the weapon tag's name>.prefab
 	public static string PrefabPath( string weaponTag ) => $"entities/weapons/{Name( weaponTag )}.prefab";
 

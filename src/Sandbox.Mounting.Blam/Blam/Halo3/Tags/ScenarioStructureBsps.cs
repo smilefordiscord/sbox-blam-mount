@@ -16,8 +16,13 @@ public sealed class ScenarioStructureBsps
 	public IReadOnlyList<ScenarioStructureBsp> Bsps { get; }
 	public IReadOnlyList<ScenarioZoneSet> ZoneSets { get; }
 
-	// The scenario's cube map sample points (0x10: position, u16), what the BSPs' cluster and instance cube map indices name.
+	// The scenario's cube map sample points (0x10 in Halo 3, 0x20 in Reach), what the BSPs' cluster and instance cube map indices name.
 	public IReadOnlyList<System.Numerics.Vector3> CubemapPoints { get; }
+
+	readonly IReadOnlyList<TagEntry> _designs;
+
+	// Structure design (sddt) tags: top-level scnr +0x5C on Reach, or each BSP element's +0x10 reference on Halo 3 and ODST.
+	public IReadOnlyList<TagEntry> StructureDesigns() => _designs;
 
 	public ScenarioStructureBsps( CacheFile cache )
 	{
@@ -28,37 +33,49 @@ public sealed class ScenarioStructureBsps
 		var lightmaps = new List<TagEntry>();
 		if ( scenario.Reference( at.Lightmap ) is { Address: not 0 } scenarioLightmap )
 		{
-			foreach ( var e in scenarioLightmap.Data.Block( 0x4, 0x10 ) )
+			foreach ( var e in scenarioLightmap.Data.Block( 0x4, at.LightmapDataReferenceSize ) )
 			{
 				if ( e.Reference( 0 ) is { Address: not 0 } lightmap )
 					lightmaps.Add( lightmap );
+				else if ( at.LightmapBspsInOrder )
+					lightmaps.Add( null );
 			}
 		}
 
+		var bspBlock = scenario.Block( at.StructureBsps, at.StructureBspSize );
 		var bsps = new List<ScenarioStructureBsp>();
-		foreach ( var e in scenario.Block( 0x18, 0x6C ) )
+		foreach ( var e in bspBlock )
 		{
 			var index = bsps.Count;
 			var bsp = e.Reference( 0 ) is { Address: not 0 } b ? b : null;
 			TagEntry lightmap = null;
-			if ( bsp is not null )
+			// Reach's placeholder Lbsps of BSPs that keep their geometry in the sbsp carry no index or checksum.
+			if ( bsp is not null && at.LightmapBspsInOrder )
+				lightmap = index < lightmaps.Count ? lightmaps[index] : null;
+			else if ( bsp is not null )
 			{
-				var checksum = bsp.Data.U32( 0 );
+				var checksum = bsp.Data.U32( at.BspChecksumOffset );
 				bool Matches( TagEntry t ) => t.Data.I16( 2 ) == index && t.Data.U32( 4 ) == checksum;
 				lightmap = lightmaps.FirstOrDefault( Matches )
 					?? cache.TagsOf( "Lbsp" ).FirstOrDefault( t => t.Address != 0 && Matches( t ) )
 					?? lightmaps.FirstOrDefault( t => t.Data.I16( 2 ) == index );
 			}
 
-			bsps.Add( new ScenarioStructureBsp( index, bsp, lightmap, e.Reference( 0x48 ) is { Address: not 0 } cubemaps ? cubemaps : null ) );
+			bsps.Add( new ScenarioStructureBsp( index, bsp, lightmap, e.Reference( at.StructureBspCubemaps ) is { Address: not 0 } cubemaps ? cubemaps : null ) );
 		}
 		Bsps = bsps;
 
-		CubemapPoints = scenario.Block( at.Cubemaps, 0x10 ).Select( p => p.Vec3( 0 ) ).ToArray();
+		_designs = at.StructureDesigns >= 0
+			? scenario.Block( at.StructureDesigns, at.StructureDesignSize ).Select( e => e.Reference( 0 ) is { Address: not 0 } d ? d : null ).ToArray()
+			: at.StructureBspDesign >= 0
+				? bspBlock.Select( e => e.Reference( at.StructureBspDesign ) is { Address: not 0 } d ? d : null ).ToArray()
+				: [];
+
+		CubemapPoints = scenario.Block( at.Cubemaps, at.CubemapSize ).Select( p => p.Vec3( at.CubemapPosition ) ).ToArray();
 
 		var zoneSets = new List<ScenarioZoneSet>();
-		foreach ( var z in scenario.Block( at.ZoneSets, 0x28 ) )
-			zoneSets.Add( new ScenarioZoneSet( zoneSets.Count, z.StringId( 0 ) ?? "", z.U32( 0xC ) ) );
+		foreach ( var z in scenario.Block( at.ZoneSets, at.ZoneSetSize ) )
+			zoneSets.Add( new ScenarioZoneSet( zoneSets.Count, z.StringId( 0 ) ?? "", z.U32( at.ZoneSetBspMask ) ) );
 		ZoneSets = zoneSets;
 	}
 
@@ -97,9 +114,9 @@ public sealed class ScenarioStructureBsps
 		var spots = new HashSet<(int, int, int)>();
 		if ( bsp is null )
 			return spots;
-		foreach ( var i in bsp.Data.Block( bsp.Cache.Game.Offsets.StructureBsp.Instances, 0x78 ) )
+		foreach ( var i in new StructureBspTag( bsp ).Instances )
 		{
-			var p = i.Vec3( 0x28 );
+			var p = i.Position;
 			spots.Add( ((int)MathF.Round( p.X * 100 ), (int)MathF.Round( p.Y * 100 ), (int)MathF.Round( p.Z * 100 )) );
 		}
 		return spots;

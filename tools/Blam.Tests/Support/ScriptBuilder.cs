@@ -55,6 +55,9 @@ public sealed class ScriptBuilder
 	// A scenario-named thing (object, trigger volume, ai...) of the given type, or a script's name.
 	public uint Named( int type, string name ) => Add( new Node( 0, type, PrimitiveFlag, ScenarioScripts.None, name, 0 ) );
 
+	// A scenario-named thing whose value holds its index, as Halo 3's compiler stores trigger volumes (0xFFFF0000 | index).
+	public uint NamedAt( int type, string name, int index ) => Add( new Node( 0, type, PrimitiveFlag, ScenarioScripts.None, name, 0xFFFF0000u | (uint)index ) );
+
 	// A scenario global by index, or an engine global (index with the high bit set).
 	public uint Variable( int type, string name, int index ) => Add( new Node( 0, type, PrimitiveFlag | VariableFlag, ScenarioScripts.None, name, (uint)index ) );
 

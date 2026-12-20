@@ -157,6 +157,7 @@ sealed partial class Halo3ParticleWorld
 		}
 
 		SnapshotLightVolumes( frame );
+		SnapshotCheapParticles( fraction, frame );
 		SnapshotLights();
 		Batch( frame );
 
@@ -232,7 +233,7 @@ sealed partial class Halo3ParticleWorld
 			// As of between the last two ticks, like its position.
 			var age = Math.Clamp( p.Age - (1 - fraction) * Tick * p.InvLifespan, 0, 1 );
 			var turns = p.PreviousRotation + (p.Rotation - p.PreviousRotation) * fraction;
-			ParticleInputs( p, age, turns );
+			ParticleInputs( system, p, age, turns );
 
 			var size = MathF.Max( Evaluate( emitter.ParticleSize, 0.1f ), 0 ) * MathF.Max( Evaluate( emitter.Scale, 1 ), 0 );
 			if ( size <= 0 )
@@ -693,7 +694,7 @@ sealed partial class Halo3ParticleWorld
 	static void AddSprites( DrawFrame frame, in SystemDraw system, Vertex[] vertices, ushort[] indices, ref int quads, Material material, Vector3 camera, Rotation rotation )
 	{
 		var render = system.Render;
-		var billboard = render.Particle.Tag?.BillboardStyle ?? 0;
+		var billboard = render.Particle.Tag?.BillboardStyle ?? render.Particle.DefaultBillboard;
 		var rect = render.Particle.SpriteRect;
 		var forward = rotation.Forward;
 		var fades = !render.FirstPerson && (render.NearFadeRange > 0 || render.NearFadeCutoff > 0);
@@ -824,6 +825,10 @@ sealed partial class Halo3ParticleWorld
 				return (x, Vector3.Up.Cross( x ), false);
 			}
 
+			case 10:
+				// Reach local billboard: flat in the location's right-up plane.
+				return (item.Frame.Right, item.Frame.Up, true);
+
 			default:
 				// Screen facing: the view's own axes.
 				return (camera.Right, camera.Up, true);
@@ -883,7 +888,7 @@ sealed partial class Halo3ParticleWorld
 						continue;
 					look.Source?.MarkUsed( 65535 );
 
-					var billboard = render.Particle.Tag?.BillboardStyle ?? 0;
+					var billboard = render.Particle.Tag?.BillboardStyle ?? render.Particle.DefaultBillboard;
 					var rect = render.Particle.SpriteRect;
 					var end = system.Start + system.Count;
 					for ( var i = system.Start; i < end && quads < Halo3Distortion.MaximumQuads; i++ )

@@ -56,6 +56,9 @@ public abstract class Gen3Mount : MccMount
 	// The first active Gen3 mount, whose logger reports for what the games share (particles, the scene upkeep).
 	internal static Gen3Mount First => Active.FirstOrDefault();
 
+	// Whether this game's readers cover a part of the pipeline (Gen3Profile.Pending).
+	internal bool Reads( Gen3Parts part ) => (Profile.Pending & part) == 0;
+
 	internal string MapsDirectory => System.IO.Path.Combine( GameDirectory, "maps" );
 	internal string FmodDirectory => System.IO.Path.Combine( GameDirectory, "fmod", "pc" );
 	protected override Task MountGame( MountContext context )
@@ -104,25 +107,48 @@ public abstract class Gen3Mount : MccMount
 							cache = kept;
 					}
 
-					Halo3Textures.Register( context, cache, registered );
-					models.Find( cache );
-					FindVehicles( cache, sandboxSource );
-					playerModels.Find( cache );
-					animationData.Collect( cache );
-					tagData.Collect( cache );
-					Sounds.Register( context, cache, registered );
-					Surfaces.Register( context, cache, registered );
-					Halo3Effects.Register( this, context, cache, registered ); // h3-effects
-					ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: sandboxSource );
-					DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: sandboxSource );
+					// Each part reads its own tags, so one that fails only loses that part of the map.
+					void Step( string what, MountContext context, Action<MountContext> read )
+					{
+						try
+						{
+							read( context );
+						}
+						catch ( Exception e )
+						{
+							Log.Warning( e, $"{cache.Name}: skipping {what}: {e.Message}" );
+						}
+					}
+
+					var objects = Reads( Gen3Parts.Objects );
+					Step( "textures", context, c => Halo3Textures.Register( c, cache, registered ) );
+					Step( "models", context, _ => models.Find( cache ) );
+					if ( objects )
+					{
+						Step( "vehicles", context, _ => FindVehicles( cache, sandboxSource ) );
+						Step( "player models", context, _ => playerModels.Find( cache ) );
+					}
+					Step( "animations", context, _ => animationData.Collect( cache ) );
+					if ( objects )
+						Step( "tag data", context, _ => tagData.Collect( cache ) );
+					Step( "sounds", context, c => Sounds.Register( c, cache, registered ) );
+					if ( objects )
+						Step( "surfaces", context, c => Surfaces.Register( c, cache, registered ) );
+					if ( Reads( Gen3Parts.Effects ) )
+						Step( "effects", context, c => Halo3Effects.Register( this, c, cache, registered ) ); // h3-effects
+					if ( objects )
+					{
+						Step( "barrels", context, _ => ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: sandboxSource ) );
+						Step( "props", context, _ => DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: sandboxSource ) );
+					}
 					context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath, Profile.Maps ) );
 					// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
 					context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, Profile.Maps, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
-					if ( sandboxSource )
+					if ( sandboxSource && objects )
 					{
-						firstPerson.Collect( cache );
-						RegisterSandboxWeapons( context, cache, sandboxWeapons );
-						Combat.Collect( cache );
+						Step( "first-person views", context, _ => firstPerson.Collect( cache ) );
+						Step( "sandbox weapons", context, c => RegisterSandboxWeapons( c, cache, sandboxWeapons ) );
+						Step( "combat data", context, _ => Combat.Collect( cache ) );
 					}
 				}
 				finally
@@ -141,14 +167,22 @@ public abstract class Gen3Mount : MccMount
 
 		models.Register( context );
 		_models = models;
-		playerModels.Register( context, Ident );
-		firstPerson.Register( context );
+		if ( Reads( Gen3Parts.Objects ) )
+		{
+			playerModels.Register( context, Ident );
+			firstPerson.Register( context );
+		}
 		animationData.Register( context );
-		tagData.Register( context );
-		Profile.RegisterEquipment( context, Ident );
-		HavokVehicleCatalog.RegisterReader( Ident, ReadVehicleDefinition );
-		DeviceCatalog.RegisterReader( Ident, ReadDevices );
-		_vehicles.Register( context, Ident, Profile.Vehicles, unlisted: new( Profile.UnlistedVehicles, StringComparer.OrdinalIgnoreCase ) );
+		if ( Reads( Gen3Parts.Objects ) )
+		{
+			tagData.Register( context );
+			Profile.RegisterEquipment( context, Ident );
+			HavokVehicleCatalog.RegisterReader( Ident, ReadVehicleDefinition );
+			DeviceCatalog.RegisterReader( Ident, ReadDevices );
+			_vehicles.Register( context, Ident, Profile.Vehicles, unlisted: new( Profile.UnlistedVehicles, StringComparer.OrdinalIgnoreCase ) );
+		}
+		if ( Profile.Pending != Gen3Parts.None )
+			Log.Info( $"{Title}: no readers yet for {Profile.Pending}; every map skips those parts until they land" );
 		ShowInSpawnMenus( models.Paths );
 		IsMounted = true;
 		return Task.CompletedTask;

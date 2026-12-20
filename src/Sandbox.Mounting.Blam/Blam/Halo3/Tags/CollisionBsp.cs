@@ -116,7 +116,7 @@ public sealed class CollisionBsp
 			for ( var k = 0; k < 15; k++ )
 			{
 				var normal = ((axes >> (2 * k)) & 3) switch { 0 => Vector3.UnitX, 1 => Vector3.UnitY, _ => Vector3.UnitZ };
-				_nodes[s * 15 + k] = (new CollisionPlane( normal, F32( node, 4 * k ) ), SupernodeChild( node, s, 2 * k + 1, supernodeCount, first ), SupernodeChild( node, s, 2 * k + 2, supernodeCount, first ));
+				_nodes[s * 15 + k] = (new CollisionPlane( normal, F32( node, 4 * k ) ), SupernodeChild( node, s, 2 * k + 1, supernodeCount, first, _stored.Length ), SupernodeChild( node, s, 2 * k + 2, supernodeCount, first, _stored.Length ));
 			}
 		}
 
@@ -248,7 +248,7 @@ public sealed class CollisionBsp
 	// A surface's outward plane.
 	public CollisionPlane SurfacePlane( CollisionSurface surface )
 	{
-		var (normal, distance) = surface.Plane < Planes.Count ? Planes[surface.Plane] : (Vector3.UnitZ, 0f);
+		var (normal, distance) = (uint)surface.Plane < (uint)Planes.Count ? Planes[surface.Plane] : (Vector3.UnitZ, 0f);
 		return surface.PlaneFlipped ? new( -normal, -distance ) : new( normal, distance );
 	}
 
@@ -272,7 +272,7 @@ public sealed class CollisionBsp
 	}
 
 	// Child k of supernode s, a 4-level KD tree in heap order (below the plane goes to 2k + 1, else 2k + 2), as a node of the tree: 15..30 are its 16 children, each -1 for solid, bit 31 a leaf, bit 30 a 3D node, else a supernode.
-	static int SupernodeChild( ReadOnlySpan<byte> node, int s, int k, int supernodeCount, int first )
+	static int SupernodeChild( ReadOnlySpan<byte> node, int s, int k, int supernodeCount, int first, int storedCount )
 	{
 		if ( k < 15 )
 			return s * 15 + k;
@@ -280,8 +280,11 @@ public sealed class CollisionBsp
 		if ( (u & 0x80000000) != 0 )
 			return (int)u;
 		if ( (u & 0x40000000) != 0 )
-			return first + (int)(u & 0x3FFFFFFF);
-		return u < supernodeCount ? (int)u * 15 : int.MaxValue;
+		{
+			var index = u & 0x3FFFFFFF;
+			return index < (uint)storedCount ? first + (int)index : int.MaxValue;
+		}
+		return u < (uint)supernodeCount ? (int)u * 15 : int.MaxValue;
 	}
 
 	// A small node's child: leaves move from bit 23 to bit 31.

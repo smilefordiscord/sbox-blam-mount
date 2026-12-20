@@ -39,6 +39,7 @@ public static class DeviceReader
 		}
 
 		// Resolved placements from ScenarioTag already handle parent-attached transforms and object names.
+		var bsps = ScenarioPlan.AllBsps( scenario );
 		var resolvedMachines = scenario.PlacementsOf( PlacementKind.Machine ).ToDictionary( p => p.Index );
 		var resolvedControls = scenario.PlacementsOf( PlacementKind.Control ).ToDictionary( p => p.Index );
 
@@ -47,7 +48,7 @@ public static class DeviceReader
 		var machineElements = sd.Block( machineBlock.Block, machineBlock.Size );
 		for ( var i = 0; i < machineElements.Count; i++ )
 		{
-			if ( !resolvedMachines.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || placement.NeverPlaced || placement.Sky >= 0 )
+			if ( !resolvedMachines.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || !PlacedInWorld( placement, bsps ) )
 				continue;
 
 			var e = machineElements[i];
@@ -93,7 +94,7 @@ public static class DeviceReader
 		var controlElements = sd.Block( controlBlock.Block, controlBlock.Size );
 		for ( var i = 0; i < controlElements.Count; i++ )
 		{
-			if ( !resolvedControls.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || placement.NeverPlaced || placement.Sky >= 0 )
+			if ( !resolvedControls.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || !PlacedInWorld( placement, bsps ) )
 				continue;
 
 			var e = controlElements[i];
@@ -134,8 +135,12 @@ public static class DeviceReader
 				DenySound: isControl ? ResolveSound( td.Reference( objects.Object( 0x1BC ) ) ) : null ) );
 		}
 
-		return new DeviceMapData( cache.Game.Ident, cache.Name, groups, machines, controls );
+		return DeviceMapData.FromPlacements( cache.Game.Ident, cache.Name, scenario.Type == 0, groups, machines, controls );
 	}
+
+	// What ScenarioPlan puts with the world: the scene places objects with every BSP (ScenarioObjectsBuilder.ShownBspMask), and a sky's objects go with the sky.
+	static bool PlacedInWorld( ScenarioPlacement placement, ushort bsps ) =>
+		ScenarioPlan.PlacedAtStart( placement ) && ScenarioPlan.InBsps( placement, bsps ) && placement.Sky < 0 && ObjectTag.IsObject( placement.Object );
 
 	static string ResolveSound( TagEntry tag )
 	{

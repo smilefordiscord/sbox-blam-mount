@@ -22,10 +22,11 @@ CheckMaps( args.FirstOrDefault() ?? "halo3" );
 static void CheckMaps( string ident )
 {
 	var maps = 0;
-	var profile = ident switch { "halo3" => Gen3Profile.Halo3, "halo3odst" => Gen3Profile.Halo3Odst, _ => throw new ArgumentException( $"No sandbox profile for {ident}." ) };
+	var profile = ident switch { "halo3" => Gen3Profile.Halo3, "halo3odst" => Gen3Profile.Halo3Odst, "haloreach" => Gen3Profile.HaloReach, _ => throw new ArgumentException( $"No sandbox profile for {ident}." ) };
 	using var store = new ResourceStore();
 	foreach ( var file in Directory.EnumerateFiles( Mcc.Directory is { } mcc ? Path.Combine( mcc, profile.GameFolder, "maps" ) : throw new Exception( "Set BLAM_MCC_DIR to the MCC install." ), "*.map" ) )
 	{
+		if ( !profile.MapFile( file ) ) continue;
 		using var map = CacheFile.Open( file, profile.Game, store );
 		if ( !map.HasTags || !profile.SandboxSource( map ) ) continue;
 		var views = new FirstPersonViews( profile.Ident, profile.Weapons );

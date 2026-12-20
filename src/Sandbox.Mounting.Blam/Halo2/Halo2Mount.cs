@@ -96,7 +96,7 @@ public sealed class Halo2Mount : MccMount
 		Sounds?.Register( context, shared, Log );
 		Halo2Surfaces.Register( context, shared, Sounds );
 		var registeredEffects = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
-		Halo2Effects.Register( context, shared, Sounds, registeredEffects );
+		Halo2Effects.Register( this, context, shared, registeredEffects );
 		LightVolumeModels.Register( context, shared, registeredEffects );
 		LensFlareModels.Register( context, shared, registeredEffects );
 		ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( shared ), preferred: true );
@@ -121,7 +121,7 @@ public sealed class Halo2Mount : MccMount
 				firstPersonBodies.Collect( cache );
 				tagData.Collect( cache );
 				Sounds?.Register( context, cache, Log );
-				Halo2Effects.Register( context, cache, Sounds, registeredEffects );
+				Halo2Effects.Register( this, context, cache, registeredEffects );
 				LightVolumeModels.Register( context, cache, registeredEffects );
 				LensFlareModels.Register( context, cache, registeredEffects );
 				ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
@@ -251,7 +251,7 @@ public sealed class Halo2Mount : MccMount
 	/// with the most variants provides it, the first of those.
 	/// </summary>
 	// Also notes each model's function slots (ShaderFunctions), where its shaders follow any, and the models with Halo's physics.
-	// Those are crates' models, and for their ragdolls the models of the bipeds in shared.map and the multiplayer maps.
+	// Those are crates' models, weapons' with a physics model, and for their ragdolls every biped's with one.
 	// Halo 2's multiplayer weapons as Sandbox weapons (HaloWeapons.SandboxWeapons), each from the first map that has it.
 	void RegisterSandboxWeapons( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
@@ -285,7 +285,6 @@ public sealed class Halo2Mount : MccMount
 	void FindModels( CacheFile cache, Dictionary<string, (string MapPath, uint Id, int Variants)> models, Dictionary<string, IReadOnlyList<string>> functions,
 		HashSet<string> physicsModels, HashSet<string> meshHullModels )
 	{
-		var bipeds = cache.Type is CacheType.Shared or CacheType.Multiplayer;
 		foreach ( var tag in cache.Tags )
 		{
 			if ( tag.Cache == cache && ObjectTag.IsObject( tag ) )
@@ -317,7 +316,10 @@ public sealed class Halo2Mount : MccMount
 						if ( !CollisionModelTag.IsCollisionModel( new ModelTag( objectModel ).CollisionModel ) )
 							meshHullModels.Add( modelPath );
 					}
-					else if ( tag.Class == CrateClass || (bipeds && tag.Class == BipedClass) )
+					else if ( tag.Class == CrateClass )
+						physicsModels.Add( modelPath );
+					// Bipeds ragdoll from their physics model, campaign-only characters included.
+					else if ( tag.Class == BipedClass && objectModel.Class == ModelTag.Class && PhysicsModelTag.IsPhysicsModel( new ModelTag( objectModel ).PhysicsModel ) )
 						physicsModels.Add( modelPath );
 					else if ( tag.Class == WeaponClass && objectModel.Class == ModelTag.Class )
 					{

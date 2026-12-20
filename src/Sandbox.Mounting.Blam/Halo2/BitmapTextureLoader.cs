@@ -17,16 +17,18 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 		return TextureUploads.Create( upload ?? BitmapUpload.Create( bitmap, textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize ) ), Path, host );
 	}
 
-	static byte[] ReadPixels( BitmapData bitmap ) => MccMount.Find<Halo2Mount>( "halo2" ).Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
+	// A bitmap's pixels from textures.dat, read as a load so shutdown waits for it before closing the file.
+	internal static byte[] ReadPixels( Halo2Mount mount, BitmapData bitmap ) =>
+		mount.Read( () => (mount.Textures ?? throw new ObjectDisposedException( nameof( Halo2Mount ) )).Read( bitmap.PixelDataOffset, bitmap.PixelDataSize ) );
 
 	// Same sized 2D bitmaps (the emblems' images, Emblems) as one atlas (see BitmapUpload.Flipbook), or null.
-	public static Texture LoadFlipbook( string name, IReadOnlyList<BitmapData> frames, int columns = 0 ) =>
-		TextureUploads.Create( BitmapUpload.Flipbook( frames, ReadPixels, columns ), name );
+	public static Texture LoadFlipbook( Halo2Mount mount, string name, IReadOnlyList<BitmapData> frames, int columns = 0 ) =>
+		TextureUploads.Create( BitmapUpload.Flipbook( frames, b => ReadPixels( mount, b ), columns ), name );
 
 	// A water bump flipbook's frames as one texture array (see BitmapUpload.FlipbookArray), or null.
-	public static Texture LoadFlipbookArray( string name, IReadOnlyList<BitmapData> frames ) =>
-		TextureUploads.Create( BitmapUpload.FlipbookArray( frames, ReadPixels ), name );
+	public static Texture LoadFlipbookArray( Halo2Mount mount, string name, IReadOnlyList<BitmapData> frames ) =>
+		TextureUploads.Create( BitmapUpload.FlipbookArray( frames, b => ReadPixels( mount, b ) ), name );
 
 	// The full size image of a 2D bitmap as RGBA8888.
-	public static byte[] TopLevelRgba( BitmapData bitmap ) => BitmapUpload.TopLevelRgba( bitmap, ReadPixels( bitmap ) );
+	public static byte[] TopLevelRgba( Halo2Mount mount, BitmapData bitmap ) => BitmapUpload.TopLevelRgba( bitmap, ReadPixels( mount, bitmap ) );
 }

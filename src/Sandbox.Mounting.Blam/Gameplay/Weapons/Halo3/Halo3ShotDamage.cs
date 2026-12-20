@@ -81,7 +81,12 @@ public sealed partial class Halo3Shots
 				? spartan.ShieldMaterial : spartan.BodyMaterial;
 		}
 		if ( hit.Surface?.ResourceName is not { Length: > 0 } name ) return null;
-		if ( name.StartsWith( "halo3_", StringComparison.OrdinalIgnoreCase ) ) return name[6..];
+		foreach ( var game in global::Blam.Halo3.Gen3Game.All )
+		{
+			// Each Gen3 game's surfaces are <ident>_<material> (Halo3Surfaces).
+			if ( name.Length > game.Ident.Length && name[game.Ident.Length] == '_' && name.StartsWith( game.Ident, StringComparison.OrdinalIgnoreCase ) )
+				return name[(game.Ident.Length + 1)..];
+		}
 		var lower = name.ToLowerInvariant();
 		if ( lower.Contains( "concrete" ) || lower.Contains( "rock" ) || lower.Contains( "stone" ) || lower.Contains( "brick" ) || lower.Contains( "asphalt" ) || lower.Contains( "tile" ) || lower.Contains( "plaster" ) )
 			return "hard_terrain_concrete";

@@ -65,21 +65,52 @@ public abstract class MccMount : BaseGameMount
 	{
 		Interlocked.Increment( ref _generation );
 		Volatile.Write( ref _closed, 0 );
-		Volatile.Write( ref _active, 1 );
+		_mounted = false;
 		SceneWatcher.Hold( this );
 		MovingGeometry.Watch();
-		return MountGame( context );
+		var mounting = MountGame( context );
+		if ( !mounting.IsCompleted )
+			return ActivateAfter( mounting );
+		if ( mounting.IsCompletedSuccessfully )
+			Activate();
+		return mounting;
+	}
+
+	async Task ActivateAfter( Task mounting )
+	{
+		await mounting;
+		Activate();
+	}
+
+	// Runtime code finds the mount only once its index is complete, never half-built or failed.
+	void Activate()
+	{
+		if ( _mounted && !IsClosed )
+			Volatile.Write( ref _active, 1 );
 	}
 
 	protected abstract Task MountGame( MountContext context );
 
+	bool _mounted;
+
+	// The engine's IsMounted reads true for the whole of indexing, so MountGame's success is noted here too.
+	public new bool IsMounted
+	{
+		get => base.IsMounted;
+		protected set
+		{
+			base.IsMounted = value;
+			_mounted = value;
+		}
+	}
+
 	int _active;
 
-	// True from mounting until its loads are done at shutdown, the window in which the game's runtime code uses the mount.
+	// True from a successful mount until its shutdown is over, the window in which the game's runtime code uses the mount.
 	internal bool IsActive => Volatile.Read( ref _active ) != 0;
 
-	// The active mount registered under ident, for runtime code that knows only which game it serves.
-	internal static T Find<T>( string ident ) where T : MccMount => Directory.Get( ident ) is T { IsActive: true } mount ? mount : null;
+	// The active mount registered under ident, for runtime code that knows only which game it serves; null once shutdown starts, so loaders reach their mount through Host.
+	internal static T Find<T>( string ident ) where T : MccMount => Directory.Get( ident ) is T { IsActive: true, IsClosed: false } mount ? mount : null;
 
 	// Runs a read of the game's files (a resource load); shutdown waits for these before closing the files.
 	internal T Read<T>( Func<T> read )
@@ -128,12 +159,17 @@ public abstract class MccMount : BaseGameMount
 	protected sealed override void Shutdown()
 	{
 		Interlocked.Exchange( ref _closed, 1 );
-		SceneWatcher.Release( this );
-		ShutdownGame();
+		try
+		{
+			SceneWatcher.Release( this );
+			ShutdownGame();
+		}
+		catch ( Exception e )
+		{
+			Log.Warning( e, $"{Title}: couldn't stop everything at shutdown: {e.Message}" );
+		}
 
 		var readersDone = SpinWait.SpinUntil( () => Volatile.Read( ref _readers ) == 0, 10_000 );
-
-		// Runtime code finds the mount only while it's active, so it stops being so once the loads are done or given up on.
 		Volatile.Write( ref _active, 0 );
 
 		if ( !readersDone )
@@ -148,10 +184,14 @@ public abstract class MccMount : BaseGameMount
 	// Scene loaders currently holding code-built models, so shutdown can let go of them all.
 	readonly HashSet<ISceneModels> _sceneModels = new();
 
+	// A loader that builds after shutdown started isn't kept, since ForgetSceneModels may already have run.
 	internal void KeepSceneModels( ISceneModels loader )
 	{
 		lock ( _sceneModels )
-			_sceneModels.Add( loader );
+		{
+			if ( !IsClosed )
+				_sceneModels.Add( loader );
+		}
 	}
 
 	internal void DropSceneModels( ISceneModels loader )
@@ -170,7 +210,19 @@ public abstract class MccMount : BaseGameMount
 			_sceneModels.Clear();
 		}
 		foreach ( var loader in loaders )
+			Release( loader );
+	}
+
+	void Release( ISceneModels loader )
+	{
+		try
+		{
 			loader.Release();
+		}
+		catch ( Exception e )
+		{
+			Log.Warning( e, $"{Title}: couldn't release a scene's models: {e.Message}" );
+		}
 	}
 
 	// Stops what the game runs (effect libraries, sounds, scene caches) without closing its files.

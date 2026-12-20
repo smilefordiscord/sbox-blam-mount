@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using Blam.Halo3;
 using Blam.Halo3.Tags;
 using Xunit;
 
@@ -159,6 +160,89 @@ public sealed class Halo3PhysicsConstraintTests
 		Assert.Contains( 1, defaults );
 		Assert.DoesNotContain( 2, defaults );
 		Assert.Contains( 3, defaults );
+	}
+
+	[Fact]
+	public void ReachOffsetsShiftConstraintsUseBit1ForRigidAndDecodeMultiConstraintEdges()
+	{
+		var o = Gen3Game.HaloReach.Offsets.PhysicsModel;
+		var strings = new Dictionary<uint, string>
+		{
+			[1] = "physical_child_hinge",
+			[2] = "rigid_hinge",
+			[3] = "ragdoll_joint",
+		};
+
+		var buf = new SyntheticPhmoBuffer( 0x200 );
+
+		// One edge with two 0x24-byte constraints: bit 0 is Is Physical Child (not rigid in Reach), bit 1 is Is Rigid.
+		var edgeConstraints = buf.Alloc( 2 * o.NodeEdgeConstraintSize );
+		buf.WriteI16( edgeConstraints + 0x00, (short)PhysicsModelConstraintKind.LimitedHinge );
+		buf.WriteI16( edgeConstraints + 0x02, 0 );
+		buf.WriteU32( edgeConstraints + 0x04, 1 ); // bit 0: Is Physical Child
+		buf.WriteF32( edgeConstraints + 0x08, 1.5f );
+
+		var c1 = edgeConstraints + o.NodeEdgeConstraintSize;
+		buf.WriteI16( c1 + 0x00, (short)PhysicsModelConstraintKind.LimitedHinge );
+		buf.WriteI16( c1 + 0x02, 1 );
+		buf.WriteU32( c1 + 0x04, 2 ); // bit 1: Is Rigid
+		buf.WriteF32( c1 + 0x08, 3.5f );
+
+		var edges = buf.Alloc( PhysicsModelPlan.NodeEdgeSize );
+		buf.WriteI16( edges + 0x04, 0 );
+		buf.WriteI16( edges + 0x06, 1 );
+		buf.WriteBlock( edges + PhysicsModelPlan.NodeEdgeConstraintsOffset, 2, edgeConstraints );
+		buf.WriteBlock( o.NodeEdges, 1, edges );
+
+		var limHinges = buf.Alloc( 2 * PhysicsModelPlan.LimitedHingeConstraintSize );
+		WriteConstraintBase( buf, limHinges, nameId: 1, nodeA: 0, nodeB: -1, posA: Vector3.Zero, posB: Vector3.Zero, edgeIndex: 0 );
+		buf.WriteVec2( limHinges + 0x7C, new( -30f, 30f ) );
+		var lim1 = limHinges + PhysicsModelPlan.LimitedHingeConstraintSize;
+		WriteConstraintBase( buf, lim1, nameId: 2, nodeA: 0, nodeB: 1, posA: Vector3.Zero, posB: Vector3.Zero, edgeIndex: 0 );
+		buf.WriteVec2( lim1 + 0x7C, new( -10f, 10f ) );
+		buf.WriteBlock( o.LimitedHinges, 2, limHinges );
+
+		var ragdoll = buf.Alloc( PhysicsModelPlan.RagdollConstraintSize );
+		WriteConstraintBase( buf, ragdoll, nameId: 3, nodeA: 1, nodeB: 2, posA: Vector3.UnitX, posB: Vector3.UnitY, edgeIndex: -1 );
+		buf.WriteVec2( ragdoll + 0x78, new( -15f, 15f ) );
+		buf.WriteF32( ragdoll + 0x90, 2.0f );
+		buf.WriteBlock( o.Ragdolls, 1, ragdoll );
+
+		// Regions (+0x130) and RigidBodies (+0x5C, 0xD0) for Reach default-body lookup.
+		var dummyBodies = buf.Alloc( 3 * o.RigidBodySize );
+		buf.WriteBlock( o.RigidBodies, 3, dummyBodies );
+		var p0Bodies = buf.Alloc( 2 );
+		buf.WriteI16( p0Bodies, 0 );
+		var p1Bodies = buf.Alloc( 2 );
+		buf.WriteI16( p1Bodies, 1 );
+		var perms = buf.Alloc( 2 * PhysicsModelPlan.PermutationSize );
+		buf.WriteBlock( perms + 0x04, 1, p0Bodies );
+		buf.WriteBlock( perms + PhysicsModelPlan.PermutationSize + 0x04, 1, p1Bodies );
+		var regions = buf.Alloc( PhysicsModelPlan.RegionSize );
+		buf.WriteBlock( regions + 0x04, 2, perms );
+		buf.WriteBlock( o.Regions, 1, regions );
+
+		var reader = PhysicsTagReader.FromBytes( buf.ToArray(), 0, p => (int)p, id => strings.GetValueOrDefault( id, "" ), o );
+		var constraints = PhysicsModelPlan.ReadConstraints( reader );
+
+		Assert.Equal( 3, constraints.Count );
+		var child = Assert.Single( constraints, c => c.Name == "physical_child_hinge" );
+		Assert.False( child.Rigid );
+		Assert.Equal( 1.5f, child.Friction );
+
+		var rigid = Assert.Single( constraints, c => c.Name == "rigid_hinge" );
+		Assert.True( rigid.Rigid );
+		Assert.Equal( 3.5f, rigid.Friction );
+
+		var rag = Assert.Single( constraints, c => c.Name == "ragdoll_joint" );
+		Assert.False( rag.Rigid );
+		Assert.Equal( 2.0f, rag.Friction );
+
+		var defaults = PhysicsModelPlan.ReadDefaultBodies( reader );
+		Assert.NotNull( defaults );
+		Assert.Contains( 0, defaults );
+		Assert.DoesNotContain( 1, defaults );
+		Assert.Contains( 2, defaults );
 	}
 
 	[Fact]

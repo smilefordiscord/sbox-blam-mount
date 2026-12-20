@@ -104,8 +104,11 @@ public sealed class Halo3WeaponHud : Component
 		var seated = HavokRiderHud.For( player );
 		if ( weapon?.Tag is null || (seated is null ? !weapon.IsSupportWeapon && HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) : !seated.AllowsWeapons) ) weapon = null;
 		var rider = seated is { IsGen3: true } ? seated : null;
-		if ( (rider?.Game ?? weapon?.GameIdent) is { } game )
+		// A held weapon's HUD comes from its own game; a seat of another game's vehicle then draws nothing of its own.
+		if ( (weapon?.GameIdent ?? rider?.Game) is { } game )
 			GameIdent = game;
+		if ( rider is not null && weapon is not null && !string.Equals( rider.Game, GameIdent, StringComparison.OrdinalIgnoreCase ) )
+			rider = null;
 		var combat = Gen3Mount.Find( GameIdent )?.Combat;
 		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) )
 		{
@@ -468,7 +471,7 @@ public sealed class Halo3WeaponHud : Component
 		if ( string.IsNullOrEmpty( path ) ) return null;
 		var key = (path, sprite.Sequence);
 		if ( _highResScopes.TryGetValue( key, out var cached ) ) return cached;
-		if ( _scopeGame != GameIdent )
+		if ( _scopeSource is null || _scopeGame != GameIdent )
 		{
 			_scopeGame = GameIdent;
 			_scopeSource = Gen3Mount.Find( GameIdent ) is { } scopeMount ? HighResScopes.LoadFromMcc( scopeMount.MccDirectory, scopeMount.Profile.HighResScopes ) : HighResScopes.LoadFromMcc( null );
@@ -589,6 +592,7 @@ public sealed class Halo3WeaponHud : Component
 			texture?.Dispose();
 		_highResScopes.Clear();
 		_scopeSource = null;
+		_scopeGame = null;
 	}
 
 	protected override void OnDisabled() => _renderer?.Clear();
