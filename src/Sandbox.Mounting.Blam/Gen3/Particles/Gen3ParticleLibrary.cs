@@ -212,11 +212,12 @@ sealed class Gen3LightVolumePart
 	public Rotation Orientation = Rotation.Identity;
 }
 
-// A dynamic light (ligh) an event keeps on at a location through its duration (Gen3ParticleWorld.Lights).
+// A dynamic light (ligh or Reach gldf) an event keeps on at a location through its duration (Gen3ParticleWorld.Lights).
 sealed class Gen3EffectLight
 {
 	public int Location;
 	public LightTag Light;
+	public CheapLightTag CheapLight;
 	public Vector3 Offset;
 	public Rotation Orientation = Rotation.Identity;
 }
@@ -505,11 +506,21 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 			var lights = new List<Gen3EffectLight>();
 			foreach ( var part in ev.Parts )
 			{
-				if ( !ev.Disabled && EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) && LightTag.IsLight( part.Type ) )
+				if ( ev.Disabled || !EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) )
+					continue;
+				if ( LightTag.IsLight( part.Type ) )
 					lights.Add( new Gen3EffectLight
 					{
 						Location = part.Location,
 						Light = new LightTag( part.Type ),
+						Offset = new Vector3( part.RelativeOffset.X, part.RelativeOffset.Y, part.RelativeOffset.Z ),
+						Orientation = Rotation.From( -part.RelativeOrientation.Y.RadianToDegree(), part.RelativeOrientation.X.RadianToDegree(), 0 ),
+					} );
+				else if ( CheapLightTag.IsCheapLight( part.Type ) )
+					lights.Add( new Gen3EffectLight
+					{
+						Location = part.Location,
+						CheapLight = new CheapLightTag( part.Type ),
 						Offset = new Vector3( part.RelativeOffset.X, part.RelativeOffset.Y, part.RelativeOffset.Z ),
 						Orientation = Rotation.From( -part.RelativeOrientation.Y.RadianToDegree(), part.RelativeOrientation.X.RadianToDegree(), 0 ),
 					} );
@@ -525,7 +536,7 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 					if ( CompileCheapEmitter( part ) is { } cheap )
 						cheapEmitters.Add( cheap );
 				}
-				else if ( part.Type.Class.ToString() is "gldf" or "rwrd" or "shit" )
+				else if ( part.Type.Class.ToString() is "rwrd" or "shit" )
 				{
 					var cls = part.Type.Class.ToString();
 					lock ( LoggedUnsupportedParts )

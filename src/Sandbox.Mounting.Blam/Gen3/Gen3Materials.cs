@@ -51,13 +51,13 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	public const string WaterShaderPath = "shaders/halo3_water.shader";
 
 	// Materials made, per map (cache) for the two maps used last: older maps' materials are dropped so they and their textures can go once their scenes do.
-	readonly List<(CacheFile Cache, Dictionary<(TagEntry Shader, Gen3Lighting Lighting, Gen3Lightmap Lightmap, float SkyScale, Gen3Cubemap Cubemap, TagEntry Surface, TagEntry AlbedoDecal), Material> Materials)> Created = new();
+	readonly List<(CacheFile Cache, Dictionary<(TagEntry Shader, Gen3Lighting Lighting, Gen3Lightmap Lightmap, float SkyScale, Gen3Cubemap Cubemap, TagEntry Surface, TagEntry AlbedoDecal, AnalyticLight? AnalyticLight), Material> Materials)> Created = new();
 	const int MapsKept = 2;
 
-	Dictionary<(TagEntry, Gen3Lighting, Gen3Lightmap, float, Gen3Cubemap, TagEntry, TagEntry), Material> CreatedFor( CacheFile cache )
+	Dictionary<(TagEntry, Gen3Lighting, Gen3Lightmap, float, Gen3Cubemap, TagEntry, TagEntry, AnalyticLight?), Material> CreatedFor( CacheFile cache )
 	{
 		var index = Created.FindIndex( c => c.Cache == cache );
-		var entry = index >= 0 ? Created[index] : (cache, new Dictionary<(TagEntry, Gen3Lighting, Gen3Lightmap, float, Gen3Cubemap, TagEntry, TagEntry), Material>());
+		var entry = index >= 0 ? Created[index] : (cache, new Dictionary<(TagEntry, Gen3Lighting, Gen3Lightmap, float, Gen3Cubemap, TagEntry, TagEntry, AnalyticLight?), Material>());
 		if ( index >= 0 )
 			Created.RemoveAt( index );
 		Created.Insert( 0, entry );
@@ -143,7 +143,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	// cubemap: the BSP's baked cube map the surface reflects when its environment_mapping option is dynamic (MCC binds the cluster's; a cubemap per material since BSP meshes can't carry attributes).
 	// surface: for a pre-lighting decal, the shader of the surface under it, whose lighting terms it takes (LightLike).
 	// albedoDecal: a render model's multiply decal drawn in this surface's albedo (AddModelDecalAlbedo), its own material rather than a copy, which a model resolved by name to the surface's.
-	public Material Create( string name, TagEntry shader, Gen3Lighting lighting, Gen3Lightmap lightmap = null, float skyScale = 0, Gen3Cubemap cubemap = null, TagEntry surface = null, TagEntry albedoDecal = null )
+	public Material Create( string name, TagEntry shader, Gen3Lighting lighting, Gen3Lightmap lightmap = null, float skyScale = 0, Gen3Cubemap cubemap = null, TagEntry surface = null, TagEntry albedoDecal = null, AnalyticLight? analyticLight = null )
 	{
 		if ( shader is null )
 			return null;
@@ -157,7 +157,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		// A cube map only a dynamic environment map reads; any other surface is the same material whichever cluster it's in.
 		if ( cubemap is not null && !UsesDynamicCubemap( shader ) )
 			cubemap = null;
-		var key = (shader, lighting, lighting is Gen3Lighting.PerPixel or Gen3Lighting.VmfPerPixel ? lightmap : null, skyScale, cubemap, surface, albedoDecal);
+		var key = (shader, lighting, lighting is Gen3Lighting.PerPixel or Gen3Lighting.VmfPerPixel ? lightmap : null, skyScale, cubemap, surface, albedoDecal, analyticLight);
 		lock ( Created )
 		{
 			if ( CreatedFor( shader.Cache ).TryGetValue( key, out var existing ) )
@@ -204,7 +204,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		if ( albedoDecal is not null && ShaderTag.Get( albedoDecal ) is { } decalTag )
 			AddModelDecalAlbedo( material, decalTag );
 		SetLighting( material, lighting, lightmap );
-		SetLook( material, shader.Cache );
+		SetLook( material, shader.Cache, analyticLight );
 		material.SetParam( "g_flExposureStops", CameraExposure( shader.Cache ) );
 		if ( cubemap is not null && UsesDynamicCubemap( tag ) )
 			SetDynamicCubemap( material, cubemap );
@@ -259,14 +259,19 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		_ => lighting,
 	};
 
-	// Reach's materials: its fog and composite (Gen3Look.Reach), and for its vMF light the sky's sun as the analytic light and the area specular table.
-	void SetLook( Material material, CacheFile cache )
+	// Reach's materials: its fog and composite (Gen3Look.Reach), and for its vMF light the sky's sun (or resolved stli scenario light) as the analytic light and the area specular table.
+	void SetLook( Material material, CacheFile cache, AnalyticLight? analyticOverride = null )
 	{
 		if ( cache.Game.Look == Gen3Look.Reach )
 			material.SetParam( "g_flReachLook", 1f );
 		if ( cache.Game.StaticLighting != Gen3StaticLighting.DualVmf || VmfLightFor( cache ) is not { } vmf )
 			return;
-		if ( vmf.Sun is { } sun )
+		if ( analyticOverride is { } al )
+		{
+			material.SetParam( "g_vVmfSun", new Vector4( al.Direction.X, al.Direction.Y, al.Direction.Z, 1 ) );
+			material.SetParam( "g_vVmfSunColor", new Vector3( al.Intensity.X, al.Intensity.Y, al.Intensity.Z ) );
+		}
+		else if ( vmf.Sun is { } sun )
 		{
 			material.SetParam( "g_vVmfSun", new Vector4( sun.DominantDirection.X, sun.DominantDirection.Y, sun.DominantDirection.Z, 1 ) );
 			material.SetParam( "g_vVmfSunColor", new Vector3( sun.DominantIntensity.X, sun.DominantIntensity.Y, sun.DominantIntensity.Z ) );

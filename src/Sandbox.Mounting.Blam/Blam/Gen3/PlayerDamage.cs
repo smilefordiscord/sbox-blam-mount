@@ -23,6 +23,16 @@ internal static class PlayerRepresentation
 	public static TagEntry SpartanArms( CacheFile cache ) =>
 		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Game.Offsets.Globals.PlayerRepresentationFirstPersonHands ) : null;
 
+	// Reach's second player representation's first-person arms (Elite hands), or null on Halo 3 and ODST.
+	public static TagEntry EliteArms( CacheFile cache )
+	{
+		if ( cache.Globals is not { Address: not 0 } globals || cache.Game.Offsets.Globals.PlayerRepresentationModelAndClass )
+			return null;
+		var players = cache.Layouts.Globals.Field( "player representation" );
+		var elite = globals.Data.Element( players.Offset, players.Struct.Size, 1 );
+		return elite.IsNull ? null : elite.Reference( cache.Game.Offsets.Globals.PlayerRepresentationFirstPersonHands );
+	}
+
 	// The multiplayer Spartan's biped, or null.
 	public static TagEntry SpartanUnit( CacheFile cache ) =>
 		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Layouts.Globals.Field( "player representation" ).Struct.Offset( "third person unit" ) ) : null;
