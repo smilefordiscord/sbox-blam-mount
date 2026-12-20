@@ -23,7 +23,7 @@ public sealed class Gen3CameraShake : CameraShaker<Halo3Game> {
 	Gen3CameraShake() { }
 }
 
-// Halo 3 damage_response_definition (drdf): camera impulse and camera shake parsed from classes[+0x00, stride 0xC0].
+// Gen3 damage_response_definition (drdf) and Reach camera_shake (csdt) camera impulse and shake.
 // Camera impulse/shake fade enums use Halo's TransitionFunction order ("very early" at index 4 = t^4), matching HaloFunctions.Fade.
 sealed class Gen3DamageResponse : ICameraShakeTag {
 	static readonly string[] Transitions = TagLayouts.Options.TransitionFunction;
@@ -70,7 +70,7 @@ sealed class Gen3DamageResponse : ICameraShakeTag {
 // Per mount, so identical paths on the Halo 2 and Halo 3 mounts never share a tag or an animation.
 // Keep the multiplayer tags in game.json order and deserialize only the documents actually used.
 sealed class Gen3CombatData( FirstPersonViews views, string ident ) : ICombatData {
-	static readonly HashSet<TagClass> Classes = [new( "weap" ), new( "proj" ), new( "jpt!" ), new( "drdf" ), new( "foot" ), new( "effe" ), new( "ligh" )];
+	static readonly HashSet<TagClass> Classes = [new( "weap" ), new( "proj" ), new( "jpt!" ), new( "drdf" ), new( "csdt" ), new( "foot" ), new( "effe" ), new( "ligh" )];
 	public readonly record struct WeaponAttachmentDef( string Tag, string Kind, string Marker, string PrimaryScale, string SecondaryScale );
 
 	readonly Dictionary<string, TagEntry> _tags = new( StringComparer.OrdinalIgnoreCase );
@@ -206,7 +206,7 @@ sealed class Gen3CombatData( FirstPersonViews views, string ident ) : ICombatDat
 	// or a jpt! tag (which references a drdf at +0x84 in Halo 3, falling back to inline jpt! fields).
 	public ICameraShakeTag CameraResponse( string path ) {
 		if ( string.IsNullOrEmpty( path ) ) return null;
-		if ( path.EndsWith( ".drdf", StringComparison.OrdinalIgnoreCase ) ) {
+		if ( path.EndsWith( ".drdf", StringComparison.OrdinalIgnoreCase ) || path.EndsWith( ".csdt", StringComparison.OrdinalIgnoreCase ) ) {
 			if ( _parsed.TryGetValue( path, out var cached ) ) return cached as ICameraShakeTag;
 			var drdf = _tags.TryGetValue( path, out var tag ) ? Gen3DamageResponse.Read( tag ) : null;
 			_parsed[path] = drdf;
