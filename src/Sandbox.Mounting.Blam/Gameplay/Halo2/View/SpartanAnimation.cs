@@ -9,10 +9,26 @@ namespace Halo2.Combat;
 // play over it, then the arm offsets, the aiming grid and the grips; changes cross-fade the whole pose.
 // Rendering blends the last two ticks' poses.
 public sealed class SpartanAnimation {
+	// Third-person Reach armor ability animation mode passed into SpartanAnimation.Input.
+	public enum AbilityAnimationKind { None, Sprint, Jetpack, Evade, ClipSequence }
+
+	public readonly record struct AbilityInput(
+		AbilityAnimationKind Kind,
+		int ActivationId = 0,
+		string Mode = null,
+		string EnterLabel = null,
+		string ActiveLabel = null,
+		string ExitLabel = null,
+		bool Entering = false,
+		bool Active = false,
+		bool Exiting = false,
+		float ElapsedSeconds = 0f,
+		bool FullBody = false );
+
 	// One tick's state: throttle x forward and y left, velocity relative to the ground in wu/s.
 	// Crouching is the unit's crouch bit; Weapon is the right hand's and LeftWeapon the left's while dual wielding, else null.
 	public readonly record struct Input( Vector2 Throttle, Angles Eyes, Vector3 Velocity, bool Airborne, bool Crouching,
-		WeaponTag Weapon, bool Overheated, WeaponTag LeftWeapon, bool LeftOverheated );
+		WeaponTag Weapon, bool Overheated, WeaponTag LeftWeapon, bool LeftOverheated, AbilityInput Ability = default );
 
 	// A playing animation and its frame, advanced by its rate each tick; an action's chain head and its ticks before it shows.
 	sealed class Channel {
@@ -112,9 +128,16 @@ public sealed class SpartanAnimation {
 	bool _wasOverheated, _wasLeftOverheated;
 
 	// While dual wielding each hand has its arm offsets and grip, limited to its arm.
-	UnitClip _aimUp, _aimDown, _grip, _leftGrip, _armOffsets, _leftArmOffsets;
+	UnitClip _aimUp, _aimDown, _throttleOverlay, _grip, _leftGrip, _armOffsets, _leftArmOffsets;
 	Fader _aimFader, _gripFader;
 	float _aimYaw, _aimPitch;
+	Vector2 _flightThrottle;
+
+	// Active third-person ability animation tracking (Reach armor abilities; unused on Halo 2 / Halo 3).
+	AbilityAnimationKind _abilityKind;
+	int _abilityActivationId = -1;
+	int _abilityStage; // 0 = none, 1 = enter/takeoff, 2 = active/loop, 3 = exit
+	bool _abilityLoop;
 
 	// Each action frame shown, for its sounds and effects, with the hand whose weapon the action is.
 	public Action<AnimationEntry, int, Hand> ActionFrame { get; set; }
@@ -212,9 +235,14 @@ public sealed class SpartanAnimation {
 		_interpolationCount = 0;
 		_pending.Clear();
 		_wasOverheated = _wasLeftOverheated = false;
-		_aimUp = _aimDown = _grip = _leftGrip = _armOffsets = _leftArmOffsets = null;
+		_aimUp = _aimDown = _throttleOverlay = _grip = _leftGrip = _armOffsets = _leftArmOffsets = null;
 		_aimFader = default;
 		_gripFader = default;
+		_flightThrottle = Vector2.Zero;
+		_abilityKind = AbilityAnimationKind.None;
+		_abilityActivationId = -1;
+		_abilityStage = 0;
+		_abilityLoop = false;
 	}
 
 	// Weapon actions from the hands' weapons' events, started on the next tick so a new weapon's class is in place.
@@ -242,6 +270,20 @@ public sealed class SpartanAnimation {
 
 	// One 30 Hz tick: facing, base state, actions, then the pose.
 	public void Tick( in Input input ) {
+		if ( input.Ability.Kind != AbilityAnimationKind.None ) {
+			TickAbility( input );
+			return;
+		}
+		if ( _abilityKind != AbilityAnimationKind.None ) {
+			_abilityKind = AbilityAnimationKind.None;
+			_abilityStage = 0;
+			_abilityLoop = false;
+			_throttleOverlay = null;
+			_flightThrottle = Vector2.Zero;
+			// Force base re-entry after a full-body ability finishes.
+			_mode = null;
+			_label = null;
+		}
 
 		if ( !_hasPose || FixedFacing ) _bodyYaw = FixedFacing ? 0 : input.Eyes.yaw;
 		var (facing, throttle) = FixedFacing ? (0, input.Throttle )
@@ -575,7 +617,10 @@ public sealed class SpartanAnimation {
 
 	// A new base state cross-fades in; a move keeps its stride into the same move, mirrors it into the opposite one.
 	void ChangeBase( string mode, string label, float blend, bool restart ) {
-		if ( _graph.Clip( mode, _class, _type, label, false ) is not { } clip ) {
+		var clip = _graph.Clip( mode, _class, _type, label, false );
+		if ( clip is null && label == "move_front" )
+			clip = _graph.Clip( mode, _class, _type, "move_front_fast", false );
+		if ( clip is null ) {
 			// A graph without the label keeps what it plays, as Halo 2 does.
 			if ( _run is not null ) return;
 			clip = _graph.Clip( mode, _class, _type, "idle", false );
@@ -587,7 +632,10 @@ public sealed class SpartanAnimation {
 		if ( !restart && _run is not null && label == _label ) frame = Phase( _run ) * (clip.FrameCount - 0.0001f);
 		else if ( !restart && _run is not null && label == Opposite( _label ) ) frame = (1 - Phase( _run )) * (clip.FrameCount - 0.0001f);
 
-		var walk = Walk( label ) is { } walkLabel ? _graph.Clip( mode, _class, _type, walkLabel, false ) : null;
+		var walk = Walk( label ) is { } walkLabel
+			? (_graph.Clip( mode, _class, _type, walkLabel, false )
+				?? (walkLabel == "walk_front" ? _graph.Clip( mode, _class, _type, "walk_front_fast", false ) : null))
+			: null;
 		if ( walk?.Animation != _walk?.Clip.Animation ) _walkWeight = 0;
 
 		// A new mode looks both hands' actions up again.
@@ -614,6 +662,11 @@ public sealed class SpartanAnimation {
 		};
 		_aimUp = aim is null ? null : _graph.Clip( mode, _class, _type, $"{aim}_up", true );
 		_aimDown = aim is null ? null : _graph.Clip( mode, _class, _type, $"{aim}_down", true );
+		if ( _aimUp is null && IsMove( label ) ) {
+			_aimUp = _graph.Clip( mode, _class, _type, $"aim_{label}_up", true );
+			_aimDown ??= _graph.Clip( mode, _class, _type, $"aim_{label}_down", true );
+		}
+		_throttleOverlay = null;
 		_grip = _graph.Clip( mode, _class, _type, "grip", true );
 		var dual = _class == UnitGraph.DualClass;
 		_leftGrip = dual ? _graph.Clip( mode, UnitGraph.DualClass, _leftType, "grip", true ) : null;
@@ -724,6 +777,7 @@ public sealed class SpartanAnimation {
 		var aimWeight = _aimFader.Value;
 		var aimUp = _aimUp?.Tracks( bones );
 		var aimDown = _aimDown?.Tracks( bones );
+		var throttleTracks = _throttleOverlay?.Tracks( bones );
 		var grip = _grip?.Tracks( bones );
 		var leftGrip = _leftGrip?.Tracks( bones );
 		// A single weapon's grip moves the whole body while the left hand holds on, else only the right arm.
@@ -749,6 +803,11 @@ public sealed class SpartanAnimation {
 			else if ( aimUp is not null ) local = AimingGrid( local, _aimUp, aimUp[i], aimWeight );
 			else if ( aimDown is not null ) local = AimingGrid( local, _aimDown, aimDown[i], aimWeight );
 
+			if ( throttleTracks?[i] is { } tt && _throttleOverlay.Frames.PoseOverlay is { } tpo ) {
+				const float MaxTiltRad = MathF.PI / 3f;
+				local = PoseOverlayGrid( local, _throttleOverlay, tt, tpo, -_flightThrottle.y * MaxTiltRad, _flightThrottle.x * MaxTiltRad, 1f );
+			}
+
 			if ( grip?[i] is not null && (wholeGrip || _rightArm[i]) ) local = _grip.Frames.Replace( local, bones[i], 0, 0, 0 );
 			if ( leftGrip?[i] is not null && _leftArm[i] ) local = _leftGrip.Frames.Replace( local, bones[i], 0, 0, 0 );
 
@@ -770,7 +829,12 @@ public sealed class SpartanAnimation {
 	// The aiming grid's cell for the view: columns step through yaw from full right, rows through pitch from full down.
 	// Along a row the two frames are blended, then the two rows. A centred aim at full weight changes nothing.
 	Transform AimingGrid( Transform local, UnitClip clip, AnimationClip.Track track, float weight ) {
-		if ( track is null || clip.Screen is not { } s || weight < 0.0001f ) return local;
+		if ( track is null || weight < 0.0001f ) return local;
+		if ( clip.Screen is not { } s ) {
+			return clip.Frames.PoseOverlay is { } po
+				? PoseOverlayGrid( local, clip, track, po, _aimYaw, _aimPitch, weight )
+				: local;
+		}
 		if ( weight >= 0.9999f && MathF.Abs( _aimYaw ) < 0.0001f && MathF.Abs( _aimPitch ) < 0.0001f ) return local;
 
 		var width = s.RightFrames + s.LeftFrames + 1;
@@ -791,6 +855,44 @@ public sealed class SpartanAnimation {
 		else if ( t >= 0.0001f ) (rotation, position) = RowSample( track, width * r1 + column, frames );
 
 		return ApplyOverlay( local, rotation, position, weight );
+	}
+
+	// Evaluates a Reach extra-slot-2 triangulated pose overlay at (yaw, pitch) radians.
+	static Transform PoseOverlayGrid( Transform local, UnitClip clip, AnimationClip.Track track, AnimationClip.PoseOverlayGrid grid, float yaw, float pitch, float weight ) {
+		if ( track is null || weight < 0.0001f ) return local;
+		var count = grid.Sample( yaw, pitch, out var f0, out var f1, out var f2, out var w0, out var w1, out var w2 );
+		if ( count <= 0 ) return local;
+		var maxFrame = clip.FrameCount - 1;
+		f0 = Math.Clamp( f0, 0, maxFrame );
+		f1 = Math.Clamp( f1, 0, maxFrame );
+		f2 = Math.Clamp( f2, 0, maxFrame );
+
+		var r0 = track.Rotation[f0];
+		var r1 = track.Rotation[f1];
+		var p0 = track.Position[f0];
+		var p1 = track.Position[f1];
+
+		Rotation rot;
+		Vector3 pos;
+		if ( count == 2 || w2 < 1e-5f ) {
+			var t = w0 + w1 > 1e-5f ? w1 / (w0 + w1) : 0f;
+			rot = HaloRotation.Nlerp( r0, r1, t );
+			pos = p0.LerpTo( p1, t );
+		}
+		else {
+			var r2 = track.Rotation[f2];
+			var p2 = track.Position[f2];
+			var w01 = w0 + w1;
+			if ( w01 > 1e-5f ) {
+				var r01 = HaloRotation.Nlerp( r0, r1, w1 / w01 );
+				rot = HaloRotation.Nlerp( r01, r2, w2 );
+			}
+			else {
+				rot = r2;
+			}
+			pos = p0 * w0 + p1 * w1 + p2 * w2;
+		}
+		return ApplyOverlay( local, rot, pos, weight );
 	}
 
 	static float Steps( float angle, float perFrame ) => perFrame < 0.0001f ? 0 : angle / perFrame;
@@ -1068,5 +1170,249 @@ public sealed class SpartanAnimation {
 
 		if ( _interpolationCount > 0 && ++_interpolationIndex > _interpolationCount ) _interpolationCount = 0;
 		ComputePose();
+	}
+
+	// Third-person Reach armor ability animations: Armor Lock, Drop Shield, Evade, Sprint and Jetpack.
+	void TickAbility( in Input input ) {
+		var ability = input.Ability;
+		if ( _hasPose ) Array.Copy( _current, _previous, _current.Length );
+		_previousBodyYaw = _bodyYaw = FixedFacing ? 0f : input.Eyes.yaw;
+
+		var weaponChanged = Arm( input );
+		var fresh = _abilityKind != ability.Kind || _abilityActivationId != ability.ActivationId;
+		_abilityKind = ability.Kind;
+		_abilityActivationId = ability.ActivationId;
+
+		switch ( ability.Kind ) {
+			case AbilityAnimationKind.ClipSequence:
+				TickAbilityClipSequence( ability, fresh, weaponChanged );
+				break;
+			case AbilityAnimationKind.Evade:
+				TickAbilityEvade( input, ability, fresh );
+				break;
+			case AbilityAnimationKind.Jetpack:
+				TickAbilityJetpack( input, ability, fresh, weaponChanged );
+				break;
+			case AbilityAnimationKind.Sprint:
+				TickAbilitySprint( input, ability, fresh, weaponChanged );
+				break;
+		}
+
+		_wasAirborne = input.Airborne;
+		if ( _interpolationCount > 0 && ++_interpolationIndex > _interpolationCount ) _interpolationCount = 0;
+		ComputePose();
+	}
+
+	void TickAbilityClipSequence( in AbilityInput ability, bool fresh, bool weaponChanged ) {
+		_walk = null;
+		_walkWeight = 0f;
+		_action = _leftAction = null;
+		_pending.Clear();
+		_aimUp = _aimDown = _throttleOverlay = _grip = _leftGrip = _armOffsets = _leftArmOffsets = null;
+
+		if ( fresh ) _abilityStage = 0;
+
+		if ( ability.Exiting ) {
+			if ( _abilityStage != 3 || weaponChanged ) {
+				var clip = FindAbilityClip( "combat", ability.ExitLabel );
+				if ( clip is not null ) StartAbilityClip( "combat", ability.ExitLabel, clip, ShortBlend, loop: false );
+				_abilityStage = 3;
+			}
+		}
+		else if ( _abilityStage == 0 ) {
+			var enter = FindAbilityClip( "combat", ability.EnterLabel );
+			if ( enter is not null ) {
+				StartAbilityClip( "combat", ability.EnterLabel, enter, ShortBlend, loop: false );
+				_abilityStage = 1;
+			}
+			else if ( FindAbilityClip( "combat", ability.ActiveLabel ) is { } active ) {
+				StartAbilityClip( "combat", ability.ActiveLabel, active, ShortBlend, loop: true );
+				_abilityStage = 2;
+			}
+		}
+		else if ( _abilityStage == 2 && weaponChanged ) {
+			if ( FindAbilityClip( "combat", ability.ActiveLabel ) is { } active )
+				StartAbilityClip( "combat", ability.ActiveLabel, active, ShortBlend, loop: true );
+		}
+
+		if ( AdvanceAbilityChannel() && _abilityStage == 1 && !ability.Exiting ) {
+			if ( FindAbilityClip( "combat", ability.ActiveLabel ) is { } active ) {
+				StartAbilityClip( "combat", ability.ActiveLabel, active, ShortBlend, loop: true );
+				_abilityStage = 2;
+			}
+		}
+	}
+
+	void TickAbilityEvade( in Input input, in AbilityInput ability, bool fresh ) {
+		_walk = null;
+		_walkWeight = 0f;
+		_action = _leftAction = null;
+		_pending.Clear();
+		_aimUp = _aimDown = _throttleOverlay = _grip = _leftGrip = _armOffsets = _leftArmOffsets = null;
+
+		if ( fresh || _run is null ) {
+			var mode = input.Crouching ? "crouch" : "combat";
+			var label = ability.ActiveLabel ?? "dive_front";
+			var clip = FindAbilityClip( mode, label ) ?? FindAbilityClip( "combat", label );
+			if ( clip is not null ) {
+				StartAbilityClip( mode, label, clip, FlashBlend, loop: false );
+				if ( ability.ElapsedSeconds > 0.05f )
+					_run.Frame = Math.Clamp( ability.ElapsedSeconds * HaloUnits.TicksPerSecond, 0f, MathF.Max( 0f, clip.FrameCount - 1f ) );
+			}
+			_abilityStage = 2;
+		}
+		else {
+			AdvanceAbilityChannel();
+		}
+	}
+
+	void TickAbilityJetpack( in Input input, in AbilityInput ability, bool fresh, bool weaponChanged ) {
+		var mode = input.Crouching ? "flight_crouch" : "flight";
+		var startedFromGround = fresh && (!input.Airborne || ability.Entering);
+		if ( fresh ) _abilityStage = 0;
+
+		var modeChanged = _mode != mode;
+		if ( startedFromGround ) {
+			var takeoff = FindFlightClip( "flight", "takeoff" );
+			if ( takeoff is not null ) {
+				StartAbilityClip( "flight", "takeoff", takeoff, ShortBlend, loop: false );
+				_abilityStage = 1;
+				SetFlightOverlays( mode );
+			}
+		}
+
+		if ( _abilityStage == 0 || (_abilityStage == 2 && (modeChanged || weaponChanged || _run is null)) ) {
+			var idle = FindFlightClip( mode, "idle" ) ?? FindFlightClip( "flight", "idle" );
+			if ( idle is not null ) {
+				StartAbilityClip( mode, "idle", idle, fresh ? ShortBlend : LongBlend, loop: true );
+				SetFlightOverlays( mode );
+			}
+			_abilityStage = 2;
+		}
+		else if ( AdvanceAbilityChannel() && _abilityStage == 1 ) {
+			var idle = FindFlightClip( mode, "idle" ) ?? FindFlightClip( "flight", "idle" );
+			if ( idle is not null ) {
+				StartAbilityClip( mode, "idle", idle, ShortBlend, loop: true );
+				SetFlightOverlays( mode );
+			}
+			_abilityStage = 2;
+		}
+
+		_walk = null;
+		_walkWeight = 0f;
+		ChannelTick( ref _action, Hand.Right, input, _wasOverheated );
+		ChannelTick( ref _leftAction, Hand.Left, input, _wasLeftOverheated );
+		StartPending( input );
+		_wasOverheated = input.Overheated;
+		_wasLeftOverheated = input.LeftOverheated;
+
+		var holding = _action is null || _action.Label.StartsWith( "fire" ) || _action.Label.StartsWith( "chamber" ) || _action.Label.StartsWith( "melee" );
+		_gripFader.Set( holding, holding ? LongBlend : FlashBlend );
+		_gripFader.Tick();
+		_aimFader.Set( true, ShortBlend );
+		_aimFader.Tick();
+
+		_aimYaw = MathX.DegreeToRadian( Angles.NormalizeAngle( input.Eyes.yaw - _bodyYaw ) );
+		_aimPitch = MathX.DegreeToRadian( -input.Eyes.pitch );
+		var targetThrottle = new Vector2( Math.Clamp( input.Throttle.x, -1f, 1f ), Math.Clamp( input.Throttle.y, -1f, 1f ) );
+		_flightThrottle = _flightThrottle.LerpTo( targetThrottle, 0.25f );
+	}
+
+	void TickAbilitySprint( in Input input, in AbilityInput ability, bool fresh, bool weaponChanged ) {
+		var mode = !string.IsNullOrEmpty( ability.Mode ) ? ability.Mode : "sprint";
+		if ( fresh || weaponChanged || _mode != mode || _run is null ) {
+			var clip = _graph.Clip( mode, _class, _type, "move_front_fast", false )
+				?? _graph.Clip( mode, _class, _type, "move_front", false )
+				?? _graph.Clip( "combat", _class, _type, "sprint_front", false )
+				?? _graph.Clip( mode, "rifle", "any", "move_front_fast", false )
+				?? _graph.Clip( mode, "rifle", "any", "move_front", false );
+			if ( clip is not null ) {
+				StartAbilityClip( mode, "move_front_fast", clip, ShortBlend, loop: true );
+				_aimUp = _graph.Clip( mode, _class, _type, "aim_move_front_up", true )
+					?? _graph.Clip( mode, "rifle", "any", "aim_move_front_up", true );
+				_aimDown = null;
+				_throttleOverlay = null;
+				_grip = _graph.Clip( mode, _class, _type, "grip", true )
+					?? _graph.Clip( "combat", _class, _type, "grip", true );
+				_leftGrip = _armOffsets = _leftArmOffsets = null;
+			}
+			_abilityStage = 2;
+		}
+		else {
+			AdvanceAbilityChannel();
+		}
+
+		_walk = null;
+		_walkWeight = 0f;
+		ChannelTick( ref _action, Hand.Right, input, _wasOverheated );
+		ChannelTick( ref _leftAction, Hand.Left, input, _wasLeftOverheated );
+		StartPending( input );
+		_wasOverheated = input.Overheated;
+		_wasLeftOverheated = input.LeftOverheated;
+
+		var holding = _action is null || _action.Label.StartsWith( "fire" ) || _action.Label.StartsWith( "chamber" ) || _action.Label.StartsWith( "melee" );
+		_gripFader.Set( holding, holding ? LongBlend : FlashBlend );
+		_gripFader.Tick();
+		_aimFader.Set( true, ShortBlend );
+		_aimFader.Tick();
+
+		_aimYaw = MathX.DegreeToRadian( Angles.NormalizeAngle( input.Eyes.yaw - _bodyYaw ) );
+		_aimPitch = MathX.DegreeToRadian( -input.Eyes.pitch );
+	}
+
+	UnitClip FindAbilityClip( string mode, string label ) {
+		if ( string.IsNullOrEmpty( label ) ) return null;
+		return _graph.Clip( mode, _class, _type, label, false )
+			?? _graph.Clip( mode, "rifle", "any", label, false )
+			?? _graph.Clip( "combat", "any", "any", label, false );
+	}
+
+	UnitClip FindFlightClip( string mode, string label ) =>
+		_graph.Clip( mode, _class, _type, label, false )
+			?? _graph.Clip( mode, "rifle", "any", label, false )
+			?? _graph.Clip( mode, "pistol", "any", label, false )
+			?? _graph.Clip( mode, "sword", "any", label, false );
+
+	void SetFlightOverlays( string mode ) {
+		_aimUp = _graph.Clip( mode, _class, _type, "aim_still_up", true )
+			?? _graph.Clip( "flight", _class, _type, "aim_still_up", true )
+			?? _graph.Clip( "flight", "rifle", "any", "aim_still_up", true );
+		_aimDown = _graph.Clip( mode, _class, _type, "aim_still_down", true )
+			?? _graph.Clip( "flight", _class, _type, "aim_still_down", true );
+		_throttleOverlay = _graph.Clip( mode, _class, _type, "throttle_still_up", true )
+			?? _graph.Clip( "flight", _class, _type, "throttle_still_up", true )
+			?? _graph.Clip( "flight", "rifle", "any", "throttle_still_up", true );
+		_grip = _graph.Clip( mode, _class, _type, "grip", true )
+			?? _graph.Clip( "flight", _class, _type, "grip", true )
+			?? _graph.Clip( "combat", _class, _type, "grip", true );
+		_leftGrip = _armOffsets = _leftArmOffsets = null;
+	}
+
+	void StartAbilityClip( string mode, string label, UnitClip clip, float blend, bool loop ) {
+		_mode = mode;
+		_label = label;
+		_abilityLoop = loop;
+		_run = new Channel { Clip = clip, Label = label, Frame = 0f };
+		StartInterpolation( blend );
+	}
+
+	bool AdvanceAbilityChannel() {
+		if ( _run is null ) return true;
+		if ( _run.Clip.FrameCount <= 1 ) {
+			_run.Frame = 0f;
+			return !_abilityLoop;
+		}
+		_run.Frame += _run.Rate;
+		var end = _abilityLoop ? _run.Clip.FrameCount - 0.0001f : _run.Clip.FrameCount - 1f;
+		if ( _run.Frame >= end ) {
+			if ( _abilityLoop ) {
+				var loop = Math.Clamp( _run.Clip.Animation.LoopFrame, 0, _run.Clip.FrameCount - 1 );
+				_run.Frame = loop + (_run.Frame - end);
+				return false;
+			}
+			_run.Frame = end;
+			return true;
+		}
+		return false;
 	}
 }
