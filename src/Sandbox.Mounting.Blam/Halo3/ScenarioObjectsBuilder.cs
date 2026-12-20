@@ -14,7 +14,7 @@ static class ScenarioObjectsBuilder
 	}
 
 	// Collects the mounted model paths that Build (or BuildSkyScene) loads for this scenario's placed objects and attachments.
-	public static List<string> CollectModelPaths( CacheFile cache, bool sky = false, ScenarioPlan plan = null )
+	public static List<string> CollectModelPaths( Gen3Mount mount, CacheFile cache, bool sky = false, ScenarioPlan plan = null )
 	{
 		var paths = new List<string>();
 		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
@@ -24,7 +24,7 @@ static class ScenarioObjectsBuilder
 			if ( hlmtTag is null )
 				return;
 
-			var path = Halo3Mount.ModelPath( hlmtTag.Path );
+			var path = mount.ModelPath( hlmtTag.Path );
 			if ( seen.Add( path ) )
 				paths.Add( path );
 		}
@@ -90,7 +90,7 @@ static class ScenarioObjectsBuilder
 	}
 
 	// The textures (mount paths) the scene's level, decals and objects load, lightmap arrays first, for prewarming on workers: the level's lightmaps and shaders, its baked cube maps, its decals' render methods and these render models' shaders. Any thread.
-	public static List<string> CollectTexturePaths( CacheFile cache, IReadOnlyList<TagEntry> renderModels )
+	public static List<string> CollectTexturePaths( Gen3Mount mount, CacheFile cache, IReadOnlyList<TagEntry> renderModels )
 	{
 		var paths = new List<string>();
 		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
@@ -105,7 +105,7 @@ static class ScenarioObjectsBuilder
 		void AddBitmap( TagEntry bitmap, int index )
 		{
 			if ( bitmap is { Address: not 0 } )
-				AddPath( Halo3Mount.TexturePath( bitmap.Path, Math.Max( 0, index ) ) );
+				AddPath( mount.TexturePath( bitmap.Path, Math.Max( 0, index ) ) );
 		}
 
 		void AddRenderMethod( ShaderTag tag )
@@ -170,7 +170,7 @@ static class ScenarioObjectsBuilder
 		return paths;
 	}
 
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models, ScenarioPlan plan = null )
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models, ScenarioPlan plan = null )
 	{
 		try
 		{
@@ -200,7 +200,7 @@ static class ScenarioObjectsBuilder
 			try
 			{
 				var parent = planned.Role is null ? root : multiplayerRoot ??= new GameObject( true, "multiplayer" );
-				var go = planned.Marker ? Marker( placement, parent ) : Place( planned, parent, scripted: !string.IsNullOrEmpty( placement.Name ) && scripted.Contains( placement.Name ) );
+				var go = planned.Marker ? Marker( placement, parent ) : Place( mount, planned, parent, scripted: !string.IsNullOrEmpty( placement.Name ) && scripted.Contains( placement.Name ) );
 				if ( go is null )
 				{
 					missing++;
@@ -209,7 +209,8 @@ static class ScenarioObjectsBuilder
 
 				if ( !planned.Marker )
 					lighting?.Light( go, placement );
-				go.Tags.Add( Halo3Tag( placement.Kind.ToString() ) );
+				if ( placement.Kind != PlacementKind.Terminal || mount.Profile.Terminals )
+					go.Tags.Add( Halo3Tag( placement.Kind.ToString() ) );
 				if ( planned.Role is not null )
 					ScenarioMultiplayer.TagObject( go, placement, planned.Role, teleporterRechargeTime );
 
@@ -234,11 +235,11 @@ static class ScenarioObjectsBuilder
 	internal static ushort ShownBspMask( ScenarioTag scenario ) => ScenarioPlan.AllBsps( scenario );
 
 	// scripted: the level's script plays animations on it (Halo3LevelScript).
-	static GameObject Place( PlannedObject planned, GameObject parent, bool collide = true, bool scripted = false )
+	static GameObject Place( Gen3Mount mount, PlannedObject planned, GameObject parent, bool collide = true, bool scripted = false )
 	{
 		var placement = planned.Placement;
 		var variant = placement.Variant ?? planned.Object.DefaultVariant;
-		var go = PlaceObject( planned.Model, variant, placement.Random, parent, Name( placement ), planned.Object, placement.DevicePosition, scripted );
+		var go = PlaceObject( mount, planned.Model, variant, placement.Random, parent, Name( placement ), planned.Object, placement.DevicePosition, scripted );
 		if ( go is null )
 			return null;
 
@@ -267,7 +268,7 @@ static class ScenarioObjectsBuilder
 		foreach ( var attached in AttachedObjects.For( placement.Object, frame, placement.Variant ?? planned.Object.DefaultVariant ) )
 		{
 			var childTag = new ObjectTag( attached.Object );
-			var child = PlaceObject( childTag.Model is null ? null : new ObjectModel( childTag.Model ), attached.Variant ?? childTag.DefaultVariant, salt => 0, go,
+			var child = PlaceObject( mount, childTag.Model is null ? null : new ObjectModel( childTag.Model ), attached.Variant ?? childTag.DefaultVariant, salt => 0, go,
 				System.IO.Path.GetFileName( attached.Object.Path ), childTag );
 			if ( child is null )
 				continue;
@@ -285,12 +286,12 @@ static class ScenarioObjectsBuilder
 	}
 
 	// The model at the origin, showing a variant: each region's permutation through the model's body groups (Halo3Models: a body group per render model region, choice = permutation index). Null when there's no model.
-	static GameObject PlaceObject( ObjectModel hlmt, string variant, Func<int, float> random, GameObject parent, string name, ObjectTag objectTag = null, float devicePosition = -1, bool scripted = false )
+	static GameObject PlaceObject( Gen3Mount mount, ObjectModel hlmt, string variant, Func<int, float> random, GameObject parent, string name, ObjectTag objectTag = null, float devicePosition = -1, bool scripted = false )
 	{
 		if ( hlmt is null )
 			return null;
 
-		var model = Model.Load( Halo3Mount.ModelPath( hlmt.Tag.Path ) );
+		var model = Model.Load( mount.ModelPath( hlmt.Tag.Path ) );
 		if ( model is null || model.IsError )
 			return null;
 
@@ -443,7 +444,7 @@ static class ScenarioObjectsBuilder
 	public static LightProbe SkyLighting( ScenarioPlan plan ) =>
 		plan.Sky is { } sky && plan.Model( plan.Object( sky.Object )?.Model )?.RenderModel is { } mode ? new RenderModelTag( mode ).Lighting : null;
 
-	static void BuildSky( Halo3Mount mount, CacheFile cache, ScenarioPlan plan )
+	static void BuildSky( Gen3Mount mount, CacheFile cache, ScenarioPlan plan )
 	{
 		if ( plan.Sky is null )
 			return;
@@ -462,7 +463,7 @@ static class ScenarioObjectsBuilder
 	}
 
 	// The sky scene's contents: the sky model at 1 / SkyboxScale, lit by its vertex colours.
-	public static void BuildSkyScene( Halo3Mount mount, CacheFile cache, List<Model> models )
+	public static void BuildSkyScene( Gen3Mount mount, CacheFile cache, List<Model> models )
 	{
 		ScenarioPlan plan;
 		try
@@ -490,7 +491,7 @@ static class ScenarioObjectsBuilder
 
 			// The opaque sky in one model, each translucent layer in its own (RenderModelBuilder.SkyLayer: s&box sorts objects, not meshes).
 			var layers = new List<Model>();
-			var model = RenderModelBuilder.Build( $"halo3/{cache.Name}/{Halo3Mount.ResourcePath( hlmt.Tag.Path )}__skybox.vmdl", new RenderModelTag( renderModel ), new ModelTag( hlmt.Tag ), Halo3Mount.WorldScale / SkyboxScale, SkyboxScale, layers );
+			var model = RenderModelBuilder.Build( mount.BuiltName( $"{cache.Name}/{MccMount.ResourcePath( hlmt.Tag.Path )}__skybox.vmdl" ), new RenderModelTag( renderModel ), new ModelTag( hlmt.Tag ), Halo3Mount.WorldScale / SkyboxScale, SkyboxScale, layers );
 			var root = new GameObject( true, System.IO.Path.GetFileName( sky.Object.Path ) );
 			root.Tags.Add( "sky" );
 			foreach ( var part in layers.Prepend( model ).Where( m => m is not null ) )
@@ -514,7 +515,7 @@ static class ScenarioObjectsBuilder
 	public const string SkyObjectTag = "halo3_sky_object";
 
 	// The objects hung on the sky's markers (Standoff's dishes, Midship's capital ships), hundreds of world units out: in the sky scene, so the skybox draws them with the sky (lit by its probe, fogged and animated by Halo3SceneUpkeep.ShareHdrWithSky).
-	static void BuildSkyObjects( Halo3Mount mount, CacheFile cache, ScenarioPlan plan )
+	static void BuildSkyObjects( Gen3Mount mount, CacheFile cache, ScenarioPlan plan )
 	{
 		GameObject root = null;
 		foreach ( var planned in plan.Objects )
@@ -525,7 +526,7 @@ static class ScenarioObjectsBuilder
 			try
 			{
 				root ??= new GameObject( true, "sky objects" );
-				if ( Place( planned, root, collide: false ) is { } go )
+				if ( Place( mount, planned, root, collide: false ) is { } go )
 				{
 					go.Tags.Add( "sky" );
 					go.Tags.Add( SkyObjectTag );

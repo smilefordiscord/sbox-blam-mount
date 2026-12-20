@@ -29,7 +29,8 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	};
 	public float ChargeLevel { get; private set; }
 
-	static Halo3CombatData Data => Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" )?.Combat;
+	static Halo3CombatData Data => Gen3Mount.Find( Halo3Game.Ident )?.Combat;
+	static FirstPersonViews Views => Gen3Mount.Find( Halo3Game.Ident )?.FirstPerson;
 	public WeaponTag Tag => Data?.Weapon( WeaponTag );
 	protected override Model HaloModel => MountResources<Halo3Game>.LoadModel( Tag?.Model );
 	protected override bool HasTag => Tag is not null;

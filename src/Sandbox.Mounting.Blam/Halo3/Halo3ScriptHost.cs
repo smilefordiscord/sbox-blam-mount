@@ -75,7 +75,7 @@ sealed class Halo3ScriptHost : IHaloScriptHost
 	void LogOnce( string key, string message )
 	{
 		if ( _logged.Add( key ) )
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Info( $"{_cache.Name}: {message}" );
+			Gen3Mount.Of( _cache )?.Logger.Info( $"{_cache.Name}: {message}" );
 	}
 
 	// Binds the objects the scripts animate; false while one isn't ready to be measured yet.
@@ -382,7 +382,7 @@ sealed class Halo3ScriptHost : IHaloScriptHost
 	{
 	}
 
-	public void ThreadFailed( string thread, Exception e ) => MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"{_cache.Name}: script {thread} stopped: {e.Message}" );
+	public void ThreadFailed( string thread, Exception e ) => Gen3Mount.Of( _cache )?.Logger.Warning( e, $"{_cache.Name}: script {thread} stopped: {e.Message}" );
 
 	public void Call( string function, params object[] args )
 	{
@@ -570,7 +570,9 @@ sealed class Halo3ScriptHost : IHaloScriptHost
 		var rotation = Rotation.LookAt( (Vector3)csFlag.Forward, (Vector3)csFlag.Up );
 		var transform = new Transform( position, rotation );
 
-		var prefabPath = Halo3Effects.PrefabPath( effect, looping: false );
+		if ( Gen3Mount.Of( _cache ) is not { } mount )
+			return;
+		var prefabPath = mount.EffectPrefabPath( effect, looping: false );
 		if ( !_effectPrefabs.TryGetValue( prefabPath, out var prefab ) )
 			_effectPrefabs[prefabPath] = prefab = PrefabFile.Load( prefabPath );
 
@@ -604,7 +606,9 @@ sealed class Halo3ScriptHost : IHaloScriptHost
 		if ( ++_tickSounds > MaxSoundsPerTick )
 			return;
 
-		var eventPath = Halo3Sounds.EventPath( sound );
+		if ( Gen3Mount.Of( _cache ) is not { } mount )
+			return;
+		var eventPath = mount.SoundPath( sound );
 		if ( !_soundEvents.TryGetValue( eventPath, out var soundEvent ) )
 			_soundEvents[eventPath] = soundEvent = GameResource.Load<SoundEvent>( eventPath );
 		if ( soundEvent is null )

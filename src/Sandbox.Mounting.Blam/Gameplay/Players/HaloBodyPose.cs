@@ -169,7 +169,7 @@ public sealed class HaloBodyPose {
 	// permutations, 130 textures and 821 animations that headless posing never uses).
 	public static HaloBodyPose CreateHalo3() {
 		const string tag = "objects/characters/masterchief/mp_masterchief/mp_masterchief.hlmt";
-		var skeleton = Sandbox.Mounting.Blam.MccMount.Find<Sandbox.Mounting.Blam.Halo3.Halo3Mount>( "halo3" )?.LoadSkeleton( tag );
+		var skeleton = Sandbox.Mounting.Blam.Halo3.Gen3Mount.Find( Halo3Game.Ident )?.LoadSkeleton( tag );
 		if ( skeleton is null || Halo2.Combat.SpartanAnimation.Create( skeleton, tag, Halo3Game.Ident, MountData<Halo3Game>.ReadMount ) is not { } animation ) return null;
 		animation.FixedFacing = true;
 		return new HaloBodyPose( skeleton, tag, null, animation, SkeletonKind.Halo3 );

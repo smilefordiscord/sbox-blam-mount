@@ -5,7 +5,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 
 // Every model tag's animations as JSON text resources with their decoded frames (AnimationDataExport), as Halo2AnimationData: mount://halo3/anims/<hlmt path>.json and mount://halo3/anims/<hlmt path>/<animation name, ':' as '/'>.json.
 // A model tag's documents come from the copy its .vmdl is built from (Halo3Models' order: live geometry, most variants, map order).
-sealed class Halo3AnimationData : AnimationDocuments<Halo3Mount, Halo3AnimationData.Source>
+sealed class Halo3AnimationData : AnimationDocuments<Gen3Mount, Halo3AnimationData.Source>
 {
 	// A model tag and its animations.
 	public sealed record Source( TagEntry Tag, ModelAnimationSet Set );
@@ -29,7 +29,7 @@ sealed class Halo3AnimationData : AnimationDocuments<Halo3Mount, Halo3AnimationD
 		}
 	}
 
-	protected override Source Read( Halo3Mount mount, string mapPath, uint id )
+	protected override Source Read( Gen3Mount mount, string mapPath, uint id )
 	{
 		var tag = mount.GetCache( mapPath ).GetTag( id );
 		var hlmt = new ModelTag( tag );

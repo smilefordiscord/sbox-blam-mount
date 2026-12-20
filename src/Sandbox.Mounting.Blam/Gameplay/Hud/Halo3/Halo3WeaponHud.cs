@@ -93,7 +93,7 @@ public sealed class Halo3WeaponHud : Component
 	{
 		var player = PlayerController.FindLocalPlayer();
 		var weapon = player?.GetComponent<BaseInventoryComponent>()?.ActiveItem as Halo3Weapon;
-		var combat = Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" )?.Combat;
+		var combat = Gen3Mount.Find( Halo3Game.Ident )?.Combat;
 		var camera = Scene.Camera;
 		// A passenger's weapon keeps its HUD in the seat's third person camera; a driver's or gunner's is put away.
 		var seated = HavokRiderHud.For( player );
@@ -460,7 +460,7 @@ public sealed class Halo3WeaponHud : Component
 		if ( string.IsNullOrEmpty( path ) ) return null;
 		var key = (path, sprite.Sequence);
 		if ( _highResScopes.TryGetValue( key, out var cached ) ) return cached;
-		_scopeSource ??= HighResScopes.LoadFromMcc( Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" )?.MccDirectory );
+		_scopeSource ??= Gen3Mount.Find( Halo3Game.Ident ) is { } scopeMount ? HighResScopes.LoadFromMcc( scopeMount.MccDirectory, scopeMount.Profile.HighResScopes ) : HighResScopes.LoadFromMcc( null );
 		Texture texture = null;
 		if ( _scopeSource.TryGet( path, sprite.Sequence, out var pixels ) )
 		{

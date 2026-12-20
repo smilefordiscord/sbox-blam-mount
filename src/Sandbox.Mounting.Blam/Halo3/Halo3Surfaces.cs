@@ -3,11 +3,11 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Halo 3's global materials (matg +0x464) as s&box physics surfaces, mount://halo3/surfaces/halo3_<material>.surface, named like Halo 2's (hard_metal_thick_hum_warthog...), so traces say what they hit.
-static class Halo3Surfaces
+// A Gen3 game's global materials (matg +0x464) as s&box physics surfaces, mount://<ident>/surfaces/<ident>_<material>.surface, named like Halo 2's (hard_metal_thick_hum_warthog...), so traces say what they hit.
+sealed class Halo3Surfaces( Gen3Mount mount )
 {
 	// Physical properties and kind by material name prefix, the first match; as Halo2Surfaces.
-	static readonly MaterialSurfaces<Halo3Mount> Surfaces = new( "halo3", "Halo 3", "halo3",
+	static readonly MaterialSurfaces<Gen3Mount>.Kind[] Kinds =
 	[
 		new( "liquid", 0.1f, 0.00f, 1000, AudioSurface.Water, "water" ),
 		new( "soft_organic_flesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh" ),
@@ -41,9 +41,11 @@ static class Halo3Surfaces
 		new( "brittle", 0.5f, 0.30f, 2700, AudioSurface.Metal, "metal" ),
 		new( "energy", 0.2f, 0.30f, 1000, AudioSurface.Generic, "shield" ),
 		new( "bounds", 0.6f, 0.20f, 1000, AudioSurface.Generic, "bounds" ),
-	] );
+	];
 
-	public static string ResourceName( string material ) => Surfaces.ResourceName( material );
+	readonly MaterialSurfaces<Gen3Mount> Surfaces = new( mount.Ident, mount.Title, mount.Ident, Kinds );
+
+	public string ResourceName( string material ) => Surfaces.ResourceName( material );
 
 	// The global materials' names by index.
 	public static List<string> MaterialNames( CacheFile cache ) =>
@@ -63,9 +65,9 @@ static class Halo3Surfaces
 	}
 
 	// Forgets the last mount's footsteps; the first map with a player's footsteps sets them again.
-	public static void Clear() => Surfaces.Footsteps.Clear();
+	public void Clear() => Surfaces.Footsteps.Clear();
 
-	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
+	public void Register( MountContext context, CacheFile cache, HashSet<string> registered )
 	{
 		foreach ( var material in GlobalsTag.Materials( cache ) )
 			Surfaces.SetFriction( material.Name, material.Friction );
@@ -79,15 +81,15 @@ static class Halo3Surfaces
 		if ( !Surfaces.Footsteps.IsSet && global::Blam.Halo3.TagData.TagExport.PlayerFootsteps( cache ) is { } footsteps )
 		{
 			foreach ( var tag in SurfaceFootsteps.UsedTags( footsteps ) )
-				Halo3Sounds.RegisterScaleOne( context, tag );
+				mount.Sounds.RegisterScaleOne( context, tag );
 
-			Surfaces.Footsteps.Set( footsteps, MaterialParents( cache ), Halo3Sounds.ScaleOneEventPath );
+			Surfaces.Footsteps.Set( footsteps, MaterialParents( cache ), mount.Sounds.ScaleOneEventPath );
 		}
 	}
 
 	// The surface of a global material, or null (the default surface) for none. Main thread only.
-	public static Surface Get( string material ) => Surfaces.Get( material );
+	public Surface Get( string material ) => Surfaces.Get( material );
 
 	// Adds the surfaces these triangles are made of to a model and returns each triangle's index into them, for AddCollisionMesh. Main thread only.
-	public static List<byte> AddSurfaces( ModelBuilder builder, IEnumerable<string> triangleMaterials ) => Surfaces.AddSurfaces( builder, triangleMaterials );
+	public List<byte> AddSurfaces( ModelBuilder builder, IEnumerable<string> triangleMaterials ) => Surfaces.AddSurfaces( builder, triangleMaterials );
 }

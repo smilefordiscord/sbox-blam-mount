@@ -77,7 +77,7 @@ sealed class Halo3PatchyFog
 		var bitmap = fog.Bitmap;
 		if ( bitmap is null || bitmap.Data.IsNull || fog.DistanceBetweenSheets <= 0 )
 			return null;
-		var texture = Texture.Load( Halo3Mount.TexturePath( bitmap.Path ) );
+		var texture = Gen3Mount.Of( cache ) is { } mount ? Texture.Load( mount.TexturePath( bitmap.Path ) ) : null;
 		if ( texture is null || texture.IsError )
 			return null;
 		// sRGB noise reads through the texture's sRGB view where it has one, else the shader decodes it.

@@ -5,7 +5,7 @@ using Blam.Halo3.Tags;
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // Builds the scene of a Halo 3 map: its structure BSPs (geometry, instances, collision), the scenario's objects and spawns, and the sky; or (sky) the map's sky scene, which its 3D skybox draws.
-sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneLoader<Halo3Mount>( mapPath, MccMaps.Halo3 )
+sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false ) : MccSceneLoader<Gen3Mount>( mapPath, maps )
 {
 	public override string Title => sky ? null : base.Title;
 
@@ -27,7 +27,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 			// The engine turns a navmesh on for every mounted scene; nothing walks in the sky scene.
 			Game.ActiveScene.NavMesh.IsEnabled = false;
 			KeepModels();
-			var skyPrewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache, sky: true ) );
+			var skyPrewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( Host, cache, sky: true ) );
 			try
 			{
 				ScenarioObjectsBuilder.BuildSkyScene( Host, cache, Models );
@@ -54,7 +54,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		}
 
 		// Decode placed objects' models and the scene's textures on workers while BSP geometry and decals build.
-		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( cache, plan: plan ) );
+		var prewarm = StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( Host, cache, plan: plan ) );
 		var textures = StartTexturePrewarm( cache, ScenarioObjectsBuilder.CollectRenderModels( plan ) );
 
 		// The level's and the decals' CPU work starts on workers now; their builds below make the materials, models and objects on this thread.
@@ -94,7 +94,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 
 			// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			LevelEffects.Build( Host, cache, Models );
+			Host.Effects.Build( cache, Models );
 			var effectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
@@ -107,7 +107,7 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 			var visibilityMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			AddProbes( probes, Halo3ProbeVolume.ObjectName, $"halo3/{cache.Name}/light_probes", cache.Name );
+			AddProbes( probes, Halo3ProbeVolume.ObjectName, Host.BuiltName( $"{cache.Name}/light_probes" ), cache.Name );
 			var probesMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;
@@ -145,14 +145,14 @@ sealed class ScenarioSceneLoader( string mapPath, bool sky = false ) : MccSceneL
 		if ( host is null )
 			return Task.FromResult<ModelPrewarm>( null );
 		var mount = host.RegisteredMount;
-		return Task.Run( () => host.Read( () => ModelPrewarm.Start( mount, ScenarioObjectsBuilder.CollectTexturePaths( cache, renderModels ), ModelPrewarm.TextureConcurrency ) ) );
+		return Task.Run( () => host.Read( () => ModelPrewarm.Start( mount, ScenarioObjectsBuilder.CollectTexturePaths( host, cache, renderModels ), ModelPrewarm.TextureConcurrency ) ) );
 	}
 
 	string BuildVisibility( CacheFile cache )
 	{
 		var scenario = new ScenarioStructureBsps( cache );
 		var references = scenario.SceneBsps.Where( b => b.Bsp is not null && b.Lightmap is not null ).ToList();
-		return PackageVisibility( $"halo3_{cache.Name.ToLowerInvariant()}", references.Select( r => r.Index ), () =>
+		return PackageVisibility( $"{Host.Ident}_{cache.Name.ToLowerInvariant()}", references.Select( r => r.Index ), () =>
 		{
 			var bsps = references.Select( r =>
 			{

@@ -70,8 +70,10 @@ internal static class Halo3SoundPlayer
 		return true;
 	}
 
+	static Gen3Mount Mount => Gen3Mount.Find( Halo3Game.Ident );
+
 	public static float MaximumDistance( string tagPath ) =>
-		Halo3Sounds.GetMeta( tagPath )?.MaximumDistance ?? 0f;
+		Mount?.Sounds.GetMeta( tagPath )?.MaximumDistance ?? 0f;
 
 	// Plays a Halo 3 snd! tag (either "sound/..." or "sound\...\x.snd!").
 	// dualPan: -1 for dual-wield left hand, +1 for dual-wield right hand, 0 for single-wield centered.
@@ -80,9 +82,9 @@ internal static class Halo3SoundPlayer
 	{
 		if ( Application.IsHeadless || string.IsNullOrEmpty( tagPath ) ) return null;
 		var key = Halo3Sounds.NormalizeTagKey( tagPath );
-		if ( string.IsNullOrEmpty( key ) ) return null;
+		if ( string.IsNullOrEmpty( key ) || Mount is not { } mount ) return null;
 
-		var meta = Halo3Sounds.GetMeta( key );
+		var meta = mount.Sounds.GetMeta( key );
 		if ( meta is not null )
 		{
 			// Halo 3's 4-point distance envelope: completely silent inside dont_play_distance.
@@ -96,13 +98,13 @@ internal static class Halo3SoundPlayer
 			if ( !ComputeScale( meta, scale, out var scaleVol, out var scalePitch ) ) return null;
 			volume *= scaleVol;
 			var local = firstPerson && !meta.AlwaysSpatialize;
-			var eventPath = Halo3Sounds.EventPath( key );
+			var eventPath = mount.SoundPath( key );
 			return Begin( eventPath, key, meta, position, volume, scalePitch, local, dualPan, source, follow );
 		}
 
 		// Fallback if tag wasn't in metadata map (e.g. direct path).
 		var fallbackPath = tagPath.StartsWith( "mount://", StringComparison.OrdinalIgnoreCase )
-			? tagPath : Halo3Sounds.EventPath( key );
+			? tagPath : mount.SoundPath( key );
 		return Begin( fallbackPath, key, null, position, volume, 1f, firstPerson, dualPan, source, follow );
 	}
 
@@ -187,7 +189,7 @@ internal static class Halo3SoundPlayer
 		public bool Admit( string loopTag, object source, IChannelSound sound )
 		{
 			var key = Halo3Sounds.NormalizeTagKey( loopTag );
-			var limits = LimitsOf( Halo3Sounds.GetMeta( key ) );
+			var limits = LimitsOf( Mount?.Sounds.GetMeta( key ) );
 			var channel = Channels.Admit( key, limits, source, RealTime.Now );
 			if ( channel < 0 ) return false;
 			Channels.Assign( channel, key, limits, source, RealTime.Now, sound );
@@ -219,7 +221,7 @@ internal static class Halo3SoundPlayer
 	// A looping sound as LoopingSoundPlayer plays it, or null for a tag the mount doesn't play.
 	internal static LoopingSoundPlayer CreateLoop( string lsndTag, object source, bool firstPerson = false, int dualPan = 0, GameObject follow = null )
 	{
-		if ( Application.IsHeadless || Halo3Sounds.GetPlayable( lsndTag ) is not { } asset ) return null;
+		if ( Application.IsHeadless || Mount?.Sounds.GetPlayable( lsndTag ) is not { } asset ) return null;
 		return new LoopingSoundPlayer( LoopingGame.Instance, asset, source ) { Local = firstPerson, DualPan = dualPan, Follow = follow };
 	}
 
@@ -237,7 +239,7 @@ internal static class Halo3SoundPlayer
 	// Preloads a weapon's sounds (FP animation cues, firing effects, zoom/pickup/dryfire, lsnd attachments) off-thread.
 	public static void PreloadWeapon( Halo3CombatData data, string weaponTag )
 	{
-		if ( Application.IsHeadless || data is null || string.IsNullOrEmpty( weaponTag ) ) return;
+		if ( Application.IsHeadless || data is null || string.IsNullOrEmpty( weaponTag ) || Mount is not { } mount ) return;
 		var tag = data.Weapon( weaponTag );
 		if ( tag is null ) return;
 
@@ -248,7 +250,7 @@ internal static class Halo3SoundPlayer
 			var key = Halo3Sounds.NormalizeTagKey( path );
 			if ( path.EndsWith( ".lsnd", StringComparison.OrdinalIgnoreCase ) )
 			{
-				if ( Halo3Sounds.GetPlayable( key ) is { } asset )
+				if ( mount.Sounds.GetPlayable( key ) is { } asset )
 				{
 					foreach ( var list in asset.Loops.Concat( asset.Starts ).Concat( asset.Ends ) )
 						events.UnionWith( list.Where( x => x is not null ) );
@@ -258,7 +260,7 @@ internal static class Halo3SoundPlayer
 			if ( path.EndsWith( ".effe", StringComparison.OrdinalIgnoreCase ) )
 			{
 				var token = Halo3ParticleLibrary.Token( key );
-				if ( Halo3ParticleLibrary.Get( token, firstPerson: true ) is { } def )
+				if ( Halo3ParticleLibrary.Of( token )?.Get( token, firstPerson: true ) is { } def )
 				{
 					foreach ( var ev in def.Events )
 						foreach ( var s in ev.Sounds )
@@ -267,8 +269,8 @@ internal static class Halo3SoundPlayer
 				}
 				return;
 			}
-			if ( Halo3Sounds.GetMeta( key ) is not null )
-				events.Add( Halo3Sounds.EventPath( key ) );
+			if ( mount.Sounds.GetMeta( key ) is not null )
+				events.Add( mount.SoundPath( key ) );
 		}
 
 		AddTag( tag.PickupSound );
@@ -295,7 +297,7 @@ internal static class Halo3SoundPlayer
 		}
 		foreach ( var att in data.WeaponAttachments( weaponTag ) )
 			AddTag( att.Tag );
-		foreach ( var soundPath in FirstPersonViews.AllSoundPaths( weaponTag ) )
+		foreach ( var soundPath in mount.FirstPerson?.AllSoundPaths( weaponTag ) ?? [] )
 			AddTag( soundPath );
 
 		foreach ( var ev in events )

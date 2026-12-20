@@ -30,7 +30,7 @@ sealed class Halo3LevelScript : IDisposable
 			}
 			catch ( Exception e )
 			{
-				MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"{cache.Name}: couldn't read the scenario's scripts: {e.Message}" );
+				Gen3Mount.Of( cache )?.Logger.Warning( e, $"{cache.Name}: couldn't read the scenario's scripts: {e.Message}" );
 				names = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 			}
 			Animated.AddOrUpdate( cache, names );
@@ -98,7 +98,7 @@ sealed class Halo3LevelScript : IDisposable
 			var result = _build.GetAwaiter().GetResult();
 			_context = result.Context;
 			_level = (LevelScript)Activator.CreateInstance( result.Type, _host, _seed );
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Info( result.Cached
+			Gen3Mount.Of( _cache )?.Logger.Info( result.Cached
 				? $"{_cache.Name}: scripts loaded from the cache ({result.Key}, {result.LoadMs:0} ms)"
 				: $"{_cache.Name}: scripts translated ({result.Stats.Threads} threads, {result.Stats.Statics} static scripts, {result.TranslateMs:0} ms) and compiled ({result.CompileMs:0} ms) into {result.Key}" );
 			return true;
@@ -106,7 +106,7 @@ sealed class Halo3LevelScript : IDisposable
 		catch ( Exception e )
 		{
 			_failed = true;
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"{_cache.Name}: the level's scripts won't run: {e.Message}" );
+			Gen3Mount.Of( _cache )?.Logger.Warning( $"{_cache.Name}: the level's scripts won't run: {e.Message}" );
 			Dispose();
 			return false;
 		}

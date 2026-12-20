@@ -129,7 +129,7 @@ sealed class Halo3Weather
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't draw the Halo 3 weather: {e.Message}" );
+			Gen3Mount.Of( _cache )?.Logger.Warning( $"Couldn't draw the Halo 3 weather: {e.Message}" );
 		}
 	}
 
@@ -159,7 +159,7 @@ sealed class Halo3Weather
 			}
 			catch ( Exception e )
 			{
-				MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the Halo 3 weather {tag.Path}: {e.Message}" );
+				Gen3Mount.Of( tag.Cache )?.Logger.Warning( e, $"Couldn't read the Halo 3 weather {tag.Path}: {e.Message}" );
 				return null;
 			}
 		}
@@ -247,7 +247,7 @@ sealed class Halo3Weather
 			if ( count == 0 )
 				return null;
 
-			var sprite = Texture.Load( Halo3Mount.TexturePath( bitmap.Path, map.BitmapIndex ) );
+			var sprite = Gen3Mount.Of( bitmap.Cache ) is { } mount ? Texture.Load( mount.TexturePath( bitmap.Path, map.BitmapIndex ) ) : null;
 			var srgb = ShaderBitmaps.IsSrgb( bitmap, map.BitmapIndex );
 			var blend = shader.Option( "blend_mode" ) ?? "";
 			var additive = blend.StartsWith( "add", StringComparison.Ordinal );

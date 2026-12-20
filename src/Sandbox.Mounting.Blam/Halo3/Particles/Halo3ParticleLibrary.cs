@@ -143,22 +143,27 @@ sealed class Halo3EffectDefinition
 	public float LongestLife;
 }
 
-// Halo 3's effects, compiled on first use from the token their prefab roots carry (Halo3ParticleEffects).
-static class Halo3ParticleLibrary
+// A Gen3 game's effects, compiled on first use from the token their prefab roots carry (Halo3ParticleEffects).
+sealed class Halo3ParticleLibrary( Gen3Mount mount )
 {
 	public const string ShaderPath = "shaders/halo3_particle.shader";
 
-	static readonly Dictionary<string, (string Map, uint Id)> Tokens = new();
-	static readonly Dictionary<(string Map, string Path), Halo3EffectDefinition> Effects = new();
-	static readonly Dictionary<(string Map, string Path), Halo3EffectDefinition> ViewEffects = new();
-	static readonly Dictionary<(string Map, string Path), Halo3ParticleDefinition> Particles = new();
+	readonly Dictionary<string, (string Map, uint Id)> Tokens = new();
+	readonly Dictionary<(string Map, string Path), Halo3EffectDefinition> Effects = new();
+	readonly Dictionary<(string Map, string Path), Halo3EffectDefinition> ViewEffects = new();
+	readonly Dictionary<(string Map, string Path), Halo3ParticleDefinition> Particles = new();
 
 	// Each map compiles its own particles (materials, textures): only the most recently used maps' stay (as Halo3Materials keeps materials), live worlds hold what they use themselves.
 	const int MapsKept = 2;
-	static readonly List<string> UsedMaps = new();
+	readonly List<string> UsedMaps = new();
+
+	// Beams, contrails and light gels the particle worlds compiled from this game's tags (Halo3ParticleWorld).
+	internal readonly Dictionary<(string Map, string Path), Halo3ParticleWorld.CompiledBeam[]> Beams = new();
+	internal readonly Dictionary<(string Map, string Path), Halo3ParticleWorld.CompiledContrail[]> Contrails = new();
+	internal readonly Dictionary<string, Texture> Gels = new();
 
 	// Marks a map as just used; forgets what the maps past the last MapsKept compiled.
-	static void Touch( string map )
+	void Touch( string map )
 	{
 		string[] dropped;
 		lock ( UsedMaps )
@@ -197,6 +202,9 @@ static class Halo3ParticleLibrary
 
 	public static bool IsToken( string tag ) => tag.Length == 17 && tag.StartsWith( "halo3_fx_", StringComparison.Ordinal );
 
+	// The library of the mount a token's effect comes from; tokens don't carry their game yet, so Halo 3's.
+	public static Halo3ParticleLibrary Of( string token ) => Gen3Mount.Find( Gen3Game.Halo3.Ident )?.Particles;
+
 	static uint Hash( string text )
 	{
 		var hash = 2166136261u;
@@ -210,7 +218,7 @@ static class Halo3ParticleLibrary
 	}
 
 	// Makes an effect known by its token, unless an earlier map has.
-	public static void Register( CacheFile cache, TagEntry tag )
+	public void Register( CacheFile cache, TagEntry tag )
 	{
 		if ( !(EffectTag.IsEffect( tag ) || LightVolumeTag.IsLightVolume( tag )) || string.IsNullOrEmpty( tag.Path ) )
 			return;
@@ -220,7 +228,7 @@ static class Halo3ParticleLibrary
 	}
 
 	// The effect a token names: the given map's copy of it when that map has one (a level's effects take its exposure), else the registering map's.
-	public static Halo3EffectDefinition Get( string token, string mapName = null, bool firstPerson = false )
+	public Halo3EffectDefinition Get( string token, string mapName = null, bool firstPerson = false )
 	{
 		(string Map, uint Id) source;
 		lock ( Tokens )
@@ -229,8 +237,8 @@ static class Halo3ParticleLibrary
 				return null;
 		}
 
-		var registered = MccMount.Find<Halo3Mount>( "halo3" )?.GetCache( source.Map )?.GetTag( source.Id );
-		if ( registered is not null && mapName is not null && MccMount.Find<Halo3Mount>( "halo3" )?.GetMap( mapName ) is { } map && map != registered.Cache
+		var registered = mount.GetCache( source.Map )?.GetTag( source.Id );
+		if ( registered is not null && mapName is not null && mount.GetMap( mapName ) is { } map && map != registered.Cache
 			&& map.FindTag( registered.Path, registered.Class.ToString() ) is { } own )
 			return Effect( own, firstPerson );
 
@@ -238,7 +246,7 @@ static class Halo3ParticleLibrary
 	}
 
 	// An effect tag compiled once per map and path (its materials take that map's exposure); null if it isn't one or can't be read.
-	public static Halo3EffectDefinition Effect( TagEntry tag, bool firstPerson = false )
+	public Halo3EffectDefinition Effect( TagEntry tag, bool firstPerson = false )
 	{
 		if ( !(EffectTag.IsEffect( tag ) || LightVolumeTag.IsLightVolume( tag )) || string.IsNullOrEmpty( tag.Path ) )
 			return null;
@@ -259,7 +267,7 @@ static class Halo3ParticleLibrary
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the effect {tag.Path}: {e.Message}" );
+			mount.Logger.Warning( e, $"Couldn't read the effect {tag.Path}: {e.Message}" );
 		}
 
 		lock ( Effects )
@@ -267,7 +275,7 @@ static class Halo3ParticleLibrary
 		return result;
 	}
 
-	public static void Clear()
+	public void Clear()
 	{
 		lock ( Effects )
 		{
@@ -278,10 +286,12 @@ static class Halo3ParticleLibrary
 		lock ( Volumes ) Volumes.Clear();
 		lock ( Tokens ) Tokens.Clear();
 		lock ( UsedMaps ) UsedMaps.Clear();
-		Halo3ParticleWorld.ClearBeamCache();
+		lock ( Beams ) Beams.Clear();
+		lock ( Contrails ) Contrails.Clear();
+		lock ( Gels ) Gels.Clear();
 	}
 
-	static Halo3EffectDefinition Compile( TagEntry tag, bool firstPerson )
+	Halo3EffectDefinition Compile( TagEntry tag, bool firstPerson )
 	{
 		var effect = new EffectTag( tag );
 		var events = new List<Halo3EventDefinition>();
@@ -307,8 +317,8 @@ static class Halo3ParticleLibrary
 			{
 				foreach ( var part in ev.Parts )
 				{
-					if ( EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) && part.Type is { Address: not 0 } sound && sound.Class.ToString() == "snd!" && Halo3Sounds.GetSound( sound.Path ) is not null )
-						sounds.Add( new Halo3EffectSound { Location = part.Location, TagPath = sound.Path, Event = Halo3Sounds.EventPath( sound.Path ) } );
+					if ( EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) && part.Type is { Address: not 0 } sound && sound.Class.ToString() == "snd!" && mount.Sounds.GetSound( sound.Path ) is not null )
+						sounds.Add( new Halo3EffectSound { Location = part.Location, TagPath = sound.Path, Event = mount.SoundPath( sound.Path ) } );
 				}
 			}
 
@@ -378,7 +388,7 @@ static class Halo3ParticleLibrary
 	}
 
 	// A light volume system an object carries by itself, as an effect of one event that shows it for ever at the root.
-	static Halo3EffectDefinition CompileLightVolumeEffect( TagEntry tag )
+	Halo3EffectDefinition CompileLightVolumeEffect( TagEntry tag )
 	{
 		if ( LightVolumes( tag ) is not { Length: > 0 } volumes )
 			return null;
@@ -393,7 +403,7 @@ static class Halo3ParticleLibrary
 	}
 
 	// The caller has already selected the effect's camera variant.
-	static Halo3SystemDefinition CompileSystem( EffectParticleSystem system )
+	Halo3SystemDefinition CompileSystem( EffectParticleSystem system )
 	{
 		if ( system.Disabled || system.NotRendered || Particle( system.Particle ) is not { } particle )
 			return null;
@@ -442,7 +452,7 @@ static class Halo3ParticleLibrary
 
 	static readonly string[] BlendModes = ["opaque", "additive", "multiply", "alpha_blend", "double_multiply", "maximum", "multiply_add", "add_src_times_dstalpha", "add_src_times_srcalpha", "inv_alpha_blend", "pre_multiplied_alpha"];
 
-	public static Halo3ParticleDefinition Particle( TagEntry tag )
+	public Halo3ParticleDefinition Particle( TagEntry tag )
 	{
 		if ( !ParticleTag.IsParticle( tag ) || string.IsNullOrEmpty( tag.Path ) )
 			return null;
@@ -462,7 +472,7 @@ static class Halo3ParticleLibrary
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the particle {tag.Path}: {e.Message}" );
+			mount.Logger.Warning( e, $"Couldn't read the particle {tag.Path}: {e.Message}" );
 		}
 
 		lock ( Particles )
@@ -470,10 +480,10 @@ static class Halo3ParticleLibrary
 		return result;
 	}
 
-	static readonly Dictionary<(string Map, string Path), Halo3LightVolumeDefinition[]> Volumes = new();
+	readonly Dictionary<(string Map, string Path), Halo3LightVolumeDefinition[]> Volumes = new();
 
 	// A light volume system's volumes that can be drawn (a base map), compiled once per map and path.
-	static Halo3LightVolumeDefinition[] LightVolumes( TagEntry tag )
+	Halo3LightVolumeDefinition[] LightVolumes( TagEntry tag )
 	{
 		if ( !LightVolumeTag.IsLightVolume( tag ) || string.IsNullOrEmpty( tag.Path ) )
 			return null;
@@ -501,12 +511,12 @@ static class Halo3ParticleLibrary
 
 				material.SetFeature( "F_BLEND_MODE", blend < 0 ? 1 : blend );
 				material.Set( "g_flAlbedoMode", 0f );
-				material.Set( "g_flExposureStops", Halo3Materials.CameraExposure( tag.Cache ) );
+				material.Set( "g_flExposureStops", mount.Materials.CameraExposure( tag.Cache ) );
 
 				// MCC's light volume VS exposes the colour by g_alt_exposure.y (the self-illumination exposure) for every blend mode but multiply.
 				material.Set( "g_flAltExposure", 1f );
 				SetFog( material, volume.Option( "fog" ) == "on", tag.Cache );
-				var texture = Texture.Load( Halo3Mount.TexturePath( volume.BaseMap.Path, Math.Max( 0, volume.BaseMapIndex ) ) );
+				var texture = Texture.Load( mount.TexturePath( volume.BaseMap.Path, Math.Max( 0, volume.BaseMapIndex ) ) );
 				if ( texture is null || texture.IsError )
 					continue;
 				material.Set( "g_tBaseMap", texture );
@@ -521,7 +531,7 @@ static class Halo3ParticleLibrary
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the light volume {tag.Path}: {e.Message}" );
+			mount.Logger.Warning( e, $"Couldn't read the light volume {tag.Path}: {e.Message}" );
 		}
 
 		var array = result.ToArray();
@@ -531,11 +541,11 @@ static class Halo3ParticleLibrary
 	}
 
 	// specialized_rendering distortion (and _expensive; the _diffuse kinds aren't used by any map): the offset map and the template's distortion_scale and depth_fade_range.
-	static Halo3ParticleDefinition CompileDistortion( ParticleTag particle, ShaderTag shader, string special )
+	Halo3ParticleDefinition CompileDistortion( ParticleTag particle, ShaderTag shader, string special )
 	{
 		if ( shader.Texture( "base_map" ) is not { Bitmap: not null } map )
 			return null;
-		var texture = Texture.Load( Halo3Mount.TexturePath( map.Bitmap.Path, Math.Max( 0, map.BitmapIndex ) ) );
+		var texture = Texture.Load( mount.TexturePath( map.Bitmap.Path, Math.Max( 0, map.BitmapIndex ) ) );
 		if ( texture is null || texture.IsError )
 			return null;
 
@@ -557,14 +567,14 @@ static class Halo3ParticleLibrary
 	}
 
 	// Render methods with fog on take the map's atmosphere fog, as halo3_shader's materials do.
-	static void SetFog( Material material, bool fog, CacheFile cache )
+	void SetFog( Material material, bool fog, CacheFile cache )
 	{
 		material.Set( "g_flFog", fog ? 1f : 0f );
-		if ( fog && Halo3Materials.Atmosphere( cache ) is { } atmosphere )
+		if ( fog && mount.Materials.Atmosphere( cache ) is { } atmosphere )
 			atmosphere.Apply( material );
 	}
 
-	static Halo3ParticleDefinition CompileParticle( TagEntry tag )
+	Halo3ParticleDefinition CompileParticle( TagEntry tag )
 	{
 		var particle = new ParticleTag( tag );
 		var shader = ShaderTag.Get( tag );
@@ -590,7 +600,7 @@ static class Halo3ParticleLibrary
 		material.Set( "g_flDepthFadeRange", shader.Option( "depth_fade" ) == "on" ? shader.Scalar( "depth_fade_range", 0.25f ) * Halo3Mount.WorldScale : 0f );
 		var selfIllum = shader.Option( "self_illumination" ) == "constant_color" ? shader.Vector( "self_illum_color", System.Numerics.Vector4.Zero ) : System.Numerics.Vector4.Zero;
 		material.Set( "g_vSelfIllumColor", new Vector3( selfIllum.X, selfIllum.Y, selfIllum.Z ) * selfIllum.W );
-		material.Set( "g_flExposureStops", Halo3Materials.CameraExposure( tag.Cache ) );
+		material.Set( "g_flExposureStops", mount.Materials.CameraExposure( tag.Cache ) );
 		material.Set( "g_flAltExposure", 1f );
 
 		// render_targets ldr_only: MCC writes these only to its 8-bit LDR target, never the HDR one bloom is built from.
@@ -603,7 +613,7 @@ static class Halo3ParticleLibrary
 			if ( shader.Texture( name ) is not { Bitmap: not null } texture )
 				continue;
 
-			var loaded = Texture.Load( Halo3Mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
+			var loaded = Texture.Load( mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) );
 			if ( loaded is null || loaded.IsError )
 				continue;
 

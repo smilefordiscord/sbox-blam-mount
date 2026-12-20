@@ -103,7 +103,7 @@ public static class HavokRiderPose
 
 		if ( string.Equals( gameIdent, "halo3", StringComparison.OrdinalIgnoreCase ) )
 		{
-			if ( !state.Halo3Tried && Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" ) is not null )
+			if ( !state.Halo3Tried && Gen3Mount.Find( Halo3Game.Ident ) is not null )
 			{
 				state.Halo3Tried = true;
 				state.Halo3Pose = HaloBodyPose.CreateHalo3();
