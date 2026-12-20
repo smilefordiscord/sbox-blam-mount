@@ -85,8 +85,8 @@ sealed partial class Halo3ParticleWorld
 		// The sounds its parts are playing, by event, sound and place, so a looping effect doesn't stack copies.
 		public readonly Dictionary<(int Event, int Sound, int Place), SoundHandle> Sounds = new();
 
-		// The effect's own attached looping sound (effe +0x38), if any.
-		public HaloWeapons.Halo3SoundPlayer.ActiveLoop LoopingSound;
+		// The effect's attached looping sounds (one in Halo 3 and ODST, a block in Reach).
+		public HaloWeapons.Halo3SoundPlayer.ActiveLoop[] LoopingSounds;
 	}
 
 	readonly List<EffectInstance> _effects = new();
@@ -314,7 +314,7 @@ sealed partial class Halo3ParticleWorld
 			{
 				foreach ( var location in system.Locations )
 					Array.Clear( location.Started );
-				(system.Random, system.Correlation1, system.Correlation2) = (_random.Next(), _random.Next(), _random.Next());
+				(system.Random, system.Correlation1, system.Correlation2, system.Correlation3, system.Correlation4) = (_random.Next(), _random.Next(), _random.Next(), _random.Next(), _random.Next());
 			}
 		}
 	}
@@ -354,6 +354,8 @@ sealed partial class Halo3ParticleWorld
 			ShowLightVolumes( effect, run, age );
 		if ( ev.Lights.Length > 0 )
 			ShowLights( effect, run );
+		if ( ev.CheapEmitters.Length > 0 )
+			EmitCheapEmitters( effect, run, age, step );
 
 		for ( var s = 0; s < ev.Systems.Length; s++ )
 		{
@@ -429,28 +431,33 @@ sealed partial class Halo3ParticleWorld
 
 	static void StopLoopingSound( EffectInstance effect )
 	{
-		if ( effect.LoopingSound is null ) return;
+		if ( effect.LoopingSounds is null ) return;
 		var pos = effect.Root.IsValid() ? effect.Root.WorldPosition : effect.Fixed.Position * Units;
-		effect.LoopingSound.Stop( pos );
-		effect.LoopingSound = null;
+		for ( var i = 0; i < effect.LoopingSounds.Length; i++ )
+		{
+			effect.LoopingSounds[i]?.Stop( pos );
+			effect.LoopingSounds[i] = null;
+		}
 	}
 
 	static void UpdateLoopingSound( EffectInstance effect )
 	{
-		if ( string.IsNullOrEmpty( effect.Definition.LoopingSound ) ) return;
+		var paths = effect.Definition.LoopingSounds;
+		if ( paths is null || paths.Length == 0 ) return;
 		if ( effect.Root is not null && effect.Root.Tags.Has( Halo3ParticleEffects.MuteSoundsTag, false ) ) return;
 		var pos = effect.Root.IsValid() ? effect.Root.WorldPosition : effect.Fixed.Position * Units;
-		if ( effect.LoopingSound is null )
+		effect.LoopingSounds ??= new HaloWeapons.Halo3SoundPlayer.ActiveLoop[paths.Length];
+		var localSound = effect.Definition.FirstPerson
+			|| (effect.Root is not null && effect.Root.Tags.Has( Halo3ParticleEffects.LocalSoundTag, false ));
+		var source = Halo3ParticleEffects.GetSoundSource( effect.Root ) ?? (object)effect.Root ?? effect;
+		for ( var i = 0; i < paths.Length; i++ )
 		{
-			var localSound = effect.Definition.FirstPerson
-				|| (effect.Root is not null && effect.Root.Tags.Has( Halo3ParticleEffects.LocalSoundTag, false ));
-			var source = Halo3ParticleEffects.GetSoundSource( effect.Root ) ?? (object)effect.Root ?? effect;
-			effect.LoopingSound = HaloWeapons.Halo3SoundPlayer.StartLoop( effect.Definition.Game, effect.Definition.LoopingSound, pos,
-				firstPerson: localSound, source: source, follow: effect.Root );
-		}
-		else
-		{
-			effect.LoopingSound.Update( pos, effect.A );
+			if ( string.IsNullOrEmpty( paths[i] ) ) continue;
+			if ( effect.LoopingSounds[i] is null )
+				effect.LoopingSounds[i] = HaloWeapons.Halo3SoundPlayer.StartLoop( effect.Definition.Game, paths[i], pos,
+					firstPerson: localSound, source: source, follow: effect.Root );
+			else
+				effect.LoopingSounds[i].Update( pos, effect.A );
 		}
 	}
 

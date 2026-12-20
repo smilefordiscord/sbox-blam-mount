@@ -44,9 +44,17 @@ public sealed class RenderMethodDefinition
 	}
 }
 
-// Where a game keeps the render method fields that moved from Halo 3's: the postprocess texture element and its extern mode and transform constant index.
+// Where a game keeps the render method fields that moved from Halo 3's: the options and postprocess blocks, header fields, prt3 embed offset and postprocess texture element.
 public sealed record RenderMethodOffsets
 {
+	public int Options { get; init; } = 0x10;
+	public int Postprocess { get; init; } = 0x28;
+	public int PostprocessSize { get; init; } = 0x8C;
+	public int Flags { get; init; } = 0x34;
+	public int SortLayer { get; init; } = 0x36;
+	public int CustomFog { get; init; } = 0x38;
+	public int GlobalMaterial { get; init; } = 0x40;
+	public int ParticleOffset { get; init; } = 0x3C;
 	public int TextureSize { get; init; } = 0x1C;
 	public int TextureExternMode { get; init; } = 0x15;
 	public int TextureTransform { get; init; } = 0x16;
@@ -134,15 +142,16 @@ public sealed class ShaderTag
 	{
 		Tag = tag;
 		Group = tag.Class.ToString().PadRight( 4 );
+		var at = tag.Cache.Game.Offsets.RenderMethod;
 		Definition = RenderMethodDefinition.Get( data.Reference( 0 ) );
-		Options = data.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToArray();
-		Flags = data.U16( 0x34 );
-		CustomFog = data.I32( 0x38 );
-		SortLayer = data.U8( 0x36 );
+		Options = data.Block( at.Options, 2 ).Select( o => (int)o.I16( 0 ) ).ToArray();
+		Flags = data.U16( at.Flags );
+		CustomFog = data.I32( at.CustomFog );
+		SortLayer = data.U8( at.SortLayer );
 		if ( tag.Class == new TagClass( "rmsh" ) )
-			GlobalMaterial = data.StringId( 0x40 );
+			GlobalMaterial = data.StringId( at.GlobalMaterial );
 
-		var postprocess = data.Block( 0x28, PostprocessSize );
+		var postprocess = data.Block( at.Postprocess, at.PostprocessSize );
 		if ( postprocess.Count == 0 )
 			return;
 
@@ -163,7 +172,6 @@ public sealed class ShaderTag
 
 		Overlays = ReadOverlays( pp, Template, realNames );
 
-		var at = tag.Cache.Game.Offsets.RenderMethod;
 		Textures = pp.Block( 0x10, at.TextureSize ).Select( ( t, i ) =>
 		{
 			var xform = t.I8( at.TextureTransform );
@@ -230,7 +238,7 @@ public sealed class ShaderTag
 		var group = tag.Class.ToString().PadRight( 4 );
 		if ( !Groups.Contains( group ) )
 			return null;
-		return Cache.GetValue( tag, static t => new ShaderTag( t, t.Data.At( t.Class.ToString().PadRight( 4 ) == "prt3" ? 0x3C : 0 ) ) );
+		return Cache.GetValue( tag, static t => new ShaderTag( t, t.Data.At( t.Class.ToString().PadRight( 4 ) == "prt3" ? t.Cache.Game.Offsets.RenderMethod.ParticleOffset : 0 ) ) );
 	}
 
 	// A render method embedded in another tag (e.g. each decal of a decal system, decs element +0x8).

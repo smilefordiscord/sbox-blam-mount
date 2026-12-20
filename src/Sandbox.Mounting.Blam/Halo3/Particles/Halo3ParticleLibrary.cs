@@ -9,6 +9,7 @@ sealed class Halo3ParticleDefinition
 	public ParticleTag Tag;
 	public Material Material;
 	public bool Adds;
+	public int DefaultBillboard;
 
 	// Texture rectangles (u, v, width, height) of its frames; one whole-texture frame when the tag has none.
 	public Vector4[] Frames;
@@ -37,7 +38,97 @@ sealed class Halo3DistortionLook
 	public bool Expensive;
 }
 
-// What an emitter's movement does: physics (gravity scale, air friction, rotational friction) and a collider (friction, elasticity), each a property of the particle.
+// A decoded 2D vector field from a Reach turbulence or cheap-particle texture, sampled with bilinear wrap on CPU.
+sealed class Halo3VectorField
+{
+	public readonly int Width;
+	public readonly int Height;
+	public readonly Vector3[] Samples;
+
+	Halo3VectorField( int width, int height, Vector3[] samples )
+	{
+		Width = width;
+		Height = height;
+		Samples = samples;
+	}
+
+	// Samples the field at wrapped UV coordinates (returns RGB in [0, 1] or signed values for float textures).
+	public Vector3 Sample( float u, float v )
+	{
+		u -= MathF.Floor( u );
+		v -= MathF.Floor( v );
+		var fx = u * Width - 0.5f;
+		var fy = v * Height - 0.5f;
+		var x0 = (int)MathF.Floor( fx );
+		var y0 = (int)MathF.Floor( fy );
+		var tx = fx - x0;
+		var ty = fy - y0;
+		x0 = ((x0 % Width) + Width) % Width;
+		y0 = ((y0 % Height) + Height) % Height;
+		var x1 = (x0 + 1) % Width;
+		var y1 = (y0 + 1) % Height;
+
+		var a = Samples[y0 * Width + x0];
+		var b = Samples[y0 * Width + x1];
+		var c = Samples[y1 * Width + x0];
+		var d = Samples[y1 * Width + x1];
+		return Vector3.Lerp( Vector3.Lerp( a, b, tx ), Vector3.Lerp( c, d, tx ), ty );
+	}
+
+	public static Halo3VectorField Load( TagEntry bitmapTag )
+	{
+		if ( bitmapTag is null || bitmapTag.Address == 0 || bitmapTag.Class != BitmapTag.Class )
+			return null;
+		try
+		{
+			var bm = new BitmapTag( bitmapTag );
+			if ( bm.Images.Count == 0 )
+				return null;
+			var pixels = BitmapPixels.Read( bm.Images[0] );
+			var upload = BitmapUpload.Texture2D( pixels, 0 );
+			if ( upload.Width <= 0 || upload.Height <= 0 )
+				return null;
+			var count = upload.Width * upload.Height;
+			if ( upload.Format == UploadFormat.Rgba8888 )
+			{
+				var bytes = count * 4;
+				if ( upload.Data.Length < bytes )
+					return null;
+				var start = upload.Data.Length - bytes;
+				var samples = new Vector3[count];
+				for ( var i = 0; i < count; i++ )
+				{
+					var o = start + i * 4;
+					samples[i] = new Vector3( upload.Data[o] / 255f, upload.Data[o + 1] / 255f, upload.Data[o + 2] / 255f );
+				}
+				return new Halo3VectorField( upload.Width, upload.Height, samples );
+			}
+			if ( upload.Format == UploadFormat.Rgba16F )
+			{
+				var bytes = count * 8;
+				if ( upload.Data.Length < bytes )
+					return null;
+				var start = upload.Data.Length - bytes;
+				var samples = new Vector3[count];
+				for ( var i = 0; i < count; i++ )
+				{
+					var o = start + i * 8;
+					samples[i] = new Vector3(
+						(float)BitConverter.ToHalf( upload.Data, o ),
+						(float)BitConverter.ToHalf( upload.Data, o + 2 ),
+						(float)BitConverter.ToHalf( upload.Data, o + 4 ) );
+				}
+				return new Halo3VectorField( upload.Width, upload.Height, samples );
+			}
+		}
+		catch
+		{
+		}
+		return null;
+	}
+}
+
+// What an emitter's movement does: physics (gravity scale, air friction, rotational friction), a collider (friction, elasticity), and Reach turbulence (amplitude, scroll, 2D texture), each a property of the particle.
 sealed class Halo3Movement
 {
 	public ParticleProperty Gravity = ParticleProperty.None;
@@ -45,17 +136,44 @@ sealed class Halo3Movement
 	public ParticleProperty AngularDrag = ParticleProperty.None;
 	public ParticleProperty Friction = ParticleProperty.None;
 	public ParticleProperty Elasticity = ParticleProperty.None;
+	public ParticleProperty TurbulenceAmplitude = ParticleProperty.None;
+	public ParticleProperty TurbulenceScroll = ParticleProperty.None;
+	public Halo3VectorField TurbulenceField;
 	public bool Physics;
 	public bool Collides;
+	public bool Turbulence;
 }
 
 sealed class Halo3EmitterDefinition
 {
 	public EffectEmitter Emitter;
 	public Halo3Movement Movement;
+	public CustomEmitterPoint[] CustomPoints;
 
 	// Whether size, tint and alpha are the same for every particle of the emitter at a time.
 	public bool SharedLook;
+}
+
+// A compiled Reach cheap_particle_type_library (cptl): its types and per-type materials in halo3_particle.shader.
+sealed class Halo3CheapLibraryDefinition
+{
+	public CheapParticleTypeLibraryTag Tag;
+	public Halo3ParticleDefinition[] Looks;
+	public Halo3VectorField TurbulenceField;
+}
+
+// A Reach cheap_particle_emitter (cpem) part of an effect event.
+sealed class Halo3CheapEmitterPart
+{
+	public int Location;
+	public CheapParticleEmitterTag Emitter;
+	public Halo3CheapLibraryDefinition Library;
+	public (int TypeIndex, float Weight)[] WeightedTypes;
+	public float TotalWeight;
+	public Halo3VectorField PositionField;
+	public Halo3VectorField VelocityField;
+	public Vector3 Offset;
+	public Rotation Orientation = Rotation.Identity;
 }
 
 sealed class Halo3SystemDefinition
@@ -121,6 +239,7 @@ sealed class Halo3EventDefinition
 	public Halo3EffectScreenEffect[] ScreenEffects;
 	public Halo3LightVolumePart[] LightVolumes;
 	public Halo3EffectLight[] Lights = [];
+	public Halo3CheapEmitterPart[] CheapEmitters = [];
 }
 
 sealed class Halo3EffectDefinition
@@ -133,6 +252,7 @@ sealed class Halo3EffectDefinition
 	public Halo3EventDefinition[] Events;
 	public IReadOnlyList<string> Locations;
 	public string LoopingSound;
+	public string[] LoopingSounds = [];
 	public int LoopStartEvent;
 	public bool Parallel;
 	public bool DeletedWhenDeactivated;
@@ -163,6 +283,9 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 	internal readonly Dictionary<(string Map, string Path), Halo3ParticleWorld.CompiledBeam[]> Beams = new();
 	internal readonly Dictionary<(string Map, string Path), Halo3ParticleWorld.CompiledContrail[]> Contrails = new();
 	internal readonly Dictionary<string, Texture> Gels = new();
+	readonly Dictionary<(string Map, string Path), Halo3CheapLibraryDefinition> CheapLibraries = new();
+	readonly Dictionary<(string Map, string Path), Halo3VectorField> VectorFields = new();
+	static readonly HashSet<string> LoggedUnsupportedParts = new( StringComparer.Ordinal );
 
 	// Marks a map as just used; forgets what the maps past the last MapsKept compiled.
 	void Touch( string map )
@@ -191,6 +314,10 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 			Forget( Particles, dropped );
 		lock ( Volumes )
 			Forget( Volumes, dropped );
+		lock ( CheapLibraries )
+			Forget( CheapLibraries, dropped );
+		lock ( VectorFields )
+			Forget( VectorFields, dropped );
 	}
 
 	static void Forget<T>( Dictionary<(string Map, string Path), T> cache, string[] maps )
@@ -303,6 +430,8 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 		lock ( Beams ) Beams.Clear();
 		lock ( Contrails ) Contrails.Clear();
 		lock ( Gels ) Gels.Clear();
+		lock ( CheapLibraries ) CheapLibraries.Clear();
+		lock ( VectorFields ) VectorFields.Clear();
 	}
 
 	Halo3EffectDefinition Compile( TagEntry tag, bool firstPerson )
@@ -369,6 +498,27 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 					} );
 			}
 
+			var cheapEmitters = new List<Halo3CheapEmitterPart>();
+			foreach ( var part in ev.Parts )
+			{
+				if ( ev.Disabled || !EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) || part.Type is null || part.Type.Address == 0 )
+					continue;
+				if ( CheapParticleEmitterTag.IsCheapParticleEmitter( part.Type ) )
+				{
+					if ( CompileCheapEmitter( part ) is { } cheap )
+						cheapEmitters.Add( cheap );
+				}
+				else if ( part.Type.Class.ToString() is "gldf" or "rwrd" or "shit" )
+				{
+					var cls = part.Type.Class.ToString();
+					lock ( LoggedUnsupportedParts )
+					{
+						if ( LoggedUnsupportedParts.Add( cls ) )
+							mount.Logger.Info( $"Skipping unsupported Reach effect part class '{cls}' (first seen on {tag.Path})" );
+					}
+				}
+			}
+
 			events.Add( new Halo3EventDefinition
 			{
 				Event = ev,
@@ -381,8 +531,15 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 				ScreenEffects = screenEffects.ToArray(),
 				LightVolumes = volumes.ToArray(),
 				Lights = lights.ToArray(),
+				CheapEmitters = cheapEmitters.ToArray(),
 			} );
 		}
+
+		var loopingSounds = effect.GetLoopingSounds()
+			.Where( l => l.Sound is { Address: not 0 } && !string.IsNullOrEmpty( l.Sound.Path ) )
+			.Select( l => l.Sound.Path )
+			.Distinct()
+			.ToArray();
 
 		return new Halo3EffectDefinition
 		{
@@ -392,7 +549,8 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 			Tag = effect,
 			Events = events.ToArray(),
 			Locations = effect.Locations,
-			LoopingSound = effect.LoopingSound is { Address: not 0 } lsnd ? lsnd.Path : null,
+			LoopingSound = loopingSounds.Length > 0 ? loopingSounds[0] : null,
+			LoopingSounds = loopingSounds,
 			LoopStartEvent = effect.LoopStartEvent,
 			Parallel = effect.RunsEventsInParallel,
 			DeletedWhenDeactivated = effect.DeletedWhenAttachmentDeactivates,
@@ -428,6 +586,9 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 		{
 			Emitter = e,
 			Movement = Movement( e ),
+			CustomPoints = e.Shape == EmissionShape.CustomPoints && ParticleEmitterCustomPointsTag.IsCustomPoints( e.GetCustomShape() )
+				? new ParticleEmitterCustomPointsTag( e.GetCustomShape() ).Points.ToArray()
+				: null,
 			SharedLook = !PerParticle( e.ParticleSize ) && !PerParticle( e.Scale ) && !PerParticle( e.Tint ) && !PerParticle( e.Alpha ),
 		} ).ToArray();
 
@@ -438,22 +599,159 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 	[
 		ParticleInput.ParticleAge, ParticleInput.ParticleRandom, ParticleInput.ParticleCorrelation1, ParticleInput.ParticleCorrelation2,
 		ParticleInput.ParticleCorrelation3, ParticleInput.ParticleCorrelation4, ParticleInput.ParticleEmissionTime, ParticleInput.ParticleRotation,
-		ParticleInput.DistanceFromEmitter, ParticleInput.ParticleCorrelation5, ParticleInput.ParticleCorrelation6, ParticleInput.ParticleCorrelation7, ParticleInput.ParticleCorrelation8,
+		ParticleInput.DistanceFromEmitter, ParticleInput.Invalid, ParticleInput.ParticleCorrelation5, ParticleInput.ParticleCorrelation6,
+		ParticleInput.ParticleCorrelation7, ParticleInput.ParticleCorrelation8, ParticleInput.ReachCorrelation8,
 	];
 
 	public static bool PerParticle( ParticleProperty p ) => ParticleInputs.Any( p.Uses );
 
-	// The emitter's own copy of its movement (the template's, copied in by the tools).
-	static Halo3Movement Movement( EffectEmitter e ) => new()
+	Halo3VectorField VectorField( TagEntry bitmapTag )
 	{
-		Gravity = e.MovementParameter( 0, 0 ),
-		Drag = e.MovementParameter( 0, 1 ),
-		AngularDrag = e.MovementParameter( 0, 2 ),
-		Friction = e.MovementParameter( 1, 0 ),
-		Elasticity = e.MovementParameter( 1, 1 ),
-		Physics = e.HasPhysics && e.Movements.Any( m => m.Type == 0 ),
-		Collides = e.CollidesWithStructure && e.Movements.Any( m => m.Type == 1 ),
-	};
+		if ( bitmapTag is null || bitmapTag.Address == 0 || string.IsNullOrEmpty( bitmapTag.Path ) )
+			return null;
+		var key = (bitmapTag.Cache.FilePath, bitmapTag.Path);
+		lock ( VectorFields )
+		{
+			if ( VectorFields.TryGetValue( key, out var cached ) )
+				return cached;
+		}
+		var loaded = Halo3VectorField.Load( bitmapTag );
+		lock ( VectorFields )
+			VectorFields[key] = loaded;
+		return loaded;
+	}
+
+	// The emitter's own copy of its movement (the template's, copied in by the tools).
+	Halo3Movement Movement( EffectEmitter e )
+	{
+		var hasTurbulence = e.Movements.Any( m => m.Type == 4 );
+		return new()
+		{
+			Gravity = e.MovementParameter( 0, 0 ),
+			Drag = e.MovementParameter( 0, 1 ),
+			AngularDrag = e.MovementParameter( 0, 2 ),
+			Friction = e.MovementParameter( 1, 0 ),
+			Elasticity = e.MovementParameter( 1, 1 ),
+			TurbulenceAmplitude = e.MovementParameter( 4, 0 ),
+			TurbulenceScroll = e.MovementParameter( 4, 1 ),
+			TurbulenceField = hasTurbulence ? VectorField( e.GetTurbulenceTexture() ) : null,
+			Physics = e.HasPhysics && e.Movements.Any( m => m.Type == 0 ),
+			Collides = e.CollidesWithStructure && e.Movements.Any( m => m.Type == 1 ),
+			Turbulence = hasTurbulence,
+		};
+	}
+
+	Halo3CheapLibraryDefinition CheapLibrary( TagEntry tag )
+	{
+		if ( !CheapParticleTypeLibraryTag.IsTypeLibrary( tag ) || string.IsNullOrEmpty( tag.Path ) )
+			return null;
+		var key = (tag.Cache.FilePath, tag.Path);
+		Touch( key.FilePath );
+		lock ( CheapLibraries )
+		{
+			if ( CheapLibraries.TryGetValue( key, out var cached ) )
+				return cached;
+		}
+
+		Halo3CheapLibraryDefinition compiled = null;
+		try
+		{
+			var library = new CheapParticleTypeLibraryTag( tag );
+			var looks = new Halo3ParticleDefinition[library.Types.Count];
+			var materials = new Dictionary<(int Bitmap, bool Additive), Material>();
+			for ( var i = 0; i < library.Types.Count; i++ )
+			{
+				var type = library.Types[i];
+				if ( type.TextureIndex < 0 || type.TextureIndex >= library.Bitmaps.Count )
+					continue;
+				var bitmap = library.Bitmaps[type.TextureIndex];
+				if ( bitmap is null || bitmap.Address == 0 || string.IsNullOrEmpty( bitmap.Path ) )
+					continue;
+
+				var matKey = (type.TextureIndex, type.Additive);
+				if ( !materials.TryGetValue( matKey, out var material ) )
+				{
+					var texture = Texture.Load( mount.TexturePath( bitmap.Path, 0 ) );
+					if ( texture is not null && !texture.IsError )
+					{
+						material = Material.Create( $"halo3 cheap particle {bitmap.Path} {(type.Additive ? "add" : "alpha")}", ShaderPath, anonymous: true ).AsTranslucent();
+						if ( material is not null )
+						{
+							material.SetFeature( "F_BLEND_MODE", type.Additive ? 1 : 3 );
+							material.Set( "g_flAlbedoMode", 0f );
+							material.Set( "g_flExposureStops", mount.Materials.CameraExposure( tag.Cache ) );
+							material.Set( "g_flAltExposure", 1f );
+							material.Set( "g_tBaseMap", texture );
+							material.Set( "g_flBaseMapSrgb", ShaderBitmaps.IsSrgb( bitmap, 0 ) ? 1f : 0f );
+						}
+					}
+					materials[matKey] = material;
+				}
+
+				if ( material is not null )
+				{
+					looks[i] = new Halo3ParticleDefinition
+					{
+						Material = material,
+						Adds = type.Additive,
+						DefaultBillboard = type.ScreenFacing ? 0 : 2,
+						Frames = [new Vector4( 0, 0, 1, 1 )],
+						SpriteRect = new Vector4( -0.5f, -0.5f, 1, 1 ),
+					};
+				}
+			}
+
+			compiled = new Halo3CheapLibraryDefinition
+			{
+				Tag = library,
+				Looks = looks,
+				TurbulenceField = VectorField( library.TurbulenceTexture ),
+			};
+		}
+		catch ( Exception e )
+		{
+			mount.Logger.Warning( e, $"Couldn't read the cheap particle library {tag.Path}: {e.Message}" );
+		}
+
+		lock ( CheapLibraries )
+			CheapLibraries[key] = compiled;
+		return compiled;
+	}
+
+	Halo3CheapEmitterPart CompileCheapEmitter( EffectPart part )
+	{
+		var emitter = new CheapParticleEmitterTag( part.Type );
+		var library = CheapLibrary( emitter.TypeLibrary );
+		if ( library is null )
+			return null;
+
+		var weighted = new List<(int TypeIndex, float Weight)>( 4 );
+		var total = 0f;
+		foreach ( var tw in emitter.Types )
+		{
+			var idx = library.Tag.FindTypeIndex( tw.Name );
+			if ( idx >= 0 && library.Looks[idx] is not null )
+			{
+				weighted.Add( (idx, tw.Weight) );
+				total += tw.Weight;
+			}
+		}
+		if ( weighted.Count == 0 || total <= 0 )
+			return null;
+
+		return new Halo3CheapEmitterPart
+		{
+			Location = part.Location,
+			Emitter = emitter,
+			Library = library,
+			WeightedTypes = weighted.ToArray(),
+			TotalWeight = total,
+			PositionField = VectorField( emitter.PositionTexture ),
+			VelocityField = VectorField( emitter.VelocityTexture ),
+			Offset = new Vector3( part.RelativeOffset.X, part.RelativeOffset.Y, part.RelativeOffset.Z ),
+			Orientation = Rotation.From( -part.RelativeOrientation.Y.RadianToDegree(), part.RelativeOrientation.X.RadianToDegree(), 0 ),
+		};
+	}
 
 	// halo3_particle.shader's albedo modes, by shaders\particle's albedo option.
 	static int AlbedoMode( string option ) => option switch
@@ -624,6 +922,7 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 		SetFog( material, shader.Option( "fog" ) == "on", tag.Cache );
 
 		var hasBase = false;
+		var hasPalette = false;
 		foreach ( var (name, slot) in new[] { ("base_map", "BaseMap"), ("palette", "Palette"), ("alpha_map", "AlphaMap") } )
 		{
 			if ( shader.Texture( name ) is not { Bitmap: not null } texture )
@@ -636,6 +935,18 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 			material.Set( $"g_t{slot}", loaded );
 			material.Set( $"g_fl{slot}Srgb", ShaderBitmaps.IsSrgb( texture.Bitmap, texture.BitmapIndex ) ? 1f : 0f );
 			hasBase |= slot == "BaseMap";
+			hasPalette |= slot == "Palette";
+		}
+
+		// Reach stores some particle palettes directly on prt3 +0xC8 instead of inside the render method.
+		if ( !hasPalette && particle.GetPalette() is { Address: not 0 } paletteTag && !string.IsNullOrEmpty( paletteTag.Path ) )
+		{
+			var loaded = Texture.Load( mount.TexturePath( paletteTag.Path, 0 ) );
+			if ( loaded is not null && !loaded.IsError )
+			{
+				material.Set( "g_tPalette", loaded );
+				material.Set( "g_flPaletteSrgb", ShaderBitmaps.IsSrgb( paletteTag, 0 ) ? 1f : 0f );
+			}
 		}
 
 		if ( !hasBase )

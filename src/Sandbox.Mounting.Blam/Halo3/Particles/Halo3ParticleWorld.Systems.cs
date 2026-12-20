@@ -69,10 +69,11 @@ sealed partial class Halo3ParticleWorld
 		// Its effect's drawing group, kept once the effect is over.
 		public object Group;
 		public bool FirstPerson;
+		public bool IsReach;
 		public bool KillAll;
 
 		public float Age;
-		public float Random, Correlation1, Correlation2;
+		public float Random, Correlation1, Correlation2, Correlation3, Correlation4;
 
 		// The effect's scales A and B as of its last tick, for particles left once it's over.
 		public float A = 1, B = 1;
@@ -97,8 +98,10 @@ sealed partial class Halo3ParticleWorld
 	const float FloorNormal = 0.8f;
 	const float RestSpeed = 0.25f;
 
-	// Halo's inputs (ParticleInput), filled for each evaluation.
-	readonly float[] _inputs = new float[25];
+	// Halo's inputs (ParticleInput, 28 entries in Reach), filled for each evaluation.
+	readonly float[] _inputs = new float[28];
+
+	static bool _loggedBoatHull;
 
 	SystemInstance NewSystem( Halo3SystemDefinition definition, EffectInstance effect )
 	{
@@ -108,9 +111,12 @@ sealed partial class Halo3ParticleWorld
 			Effect = effect,
 			Group = effect?.Group,
 			FirstPerson = effect?.Definition?.FirstPerson == true,
+			IsReach = effect?.Definition?.Game == global::Blam.Halo3.Gen3Game.HaloReach.Ident,
 			Random = _random.Next(),
 			Correlation1 = _random.Next(),
 			Correlation2 = _random.Next(),
+			Correlation3 = _random.Next(),
+			Correlation4 = _random.Next(),
 		};
 
 		_systems.Add( system );
@@ -187,9 +193,14 @@ sealed partial class Halo3ParticleWorld
 		v[(int)ParticleInput.EffectAScale] = system.A;
 		v[(int)ParticleInput.EffectBScale] = system.B;
 		v[(int)ParticleInput.LocationRandom] = location.Random;
+		if ( system.IsReach )
+		{
+			v[(int)ParticleInput.ReachSystemCorrelation3] = system.Correlation3;
+			v[(int)ParticleInput.ReachSystemCorrelation4] = system.Correlation4;
+		}
 	}
 
-	void ParticleInputs( in Particle p, float age, float rotation )
+	void ParticleInputs( SystemInstance system, in Particle p, float age, float rotation )
 	{
 		var v = _inputs;
 		v[(int)ParticleInput.ParticleAge] = age;
@@ -198,10 +209,23 @@ sealed partial class Halo3ParticleWorld
 		v[(int)ParticleInput.ParticleCorrelation2] = p.C2;
 		v[(int)ParticleInput.ParticleCorrelation3] = p.C3;
 		v[(int)ParticleInput.ParticleCorrelation4] = p.C4;
-		v[(int)ParticleInput.ParticleCorrelation5] = p.C5;
-		v[(int)ParticleInput.ParticleCorrelation6] = p.C6;
-		v[(int)ParticleInput.ParticleCorrelation7] = p.C7;
-		v[(int)ParticleInput.ParticleCorrelation8] = p.C8;
+		if ( system.IsReach )
+		{
+			// Reach particle_update_0_dx: input 20 is |velocity| * 0.1, 21 is invalid (0), 22-25 are rnd2.xyzw.
+			v[20] = p.Velocity.Length * 0.1f;
+			v[21] = 0;
+			v[22] = p.C5;
+			v[23] = p.C6;
+			v[24] = p.C7;
+			v[25] = p.C8;
+		}
+		else
+		{
+			v[(int)ParticleInput.ParticleCorrelation5] = p.C5;
+			v[(int)ParticleInput.ParticleCorrelation6] = p.C6;
+			v[(int)ParticleInput.ParticleCorrelation7] = p.C7;
+			v[(int)ParticleInput.ParticleCorrelation8] = p.C8;
+		}
 		v[(int)ParticleInput.ParticleEmissionTime] = p.EmitTime;
 		v[(int)ParticleInput.ParticleRotation] = rotation - MathF.Floor( rotation );
 	}
@@ -223,13 +247,27 @@ sealed partial class Halo3ParticleWorld
 		var o = emitter.Offset.IsEmpty ? 0 : Math.Clamp( Evaluate( emitter.Offset, 0 ), 0, 1 );
 		var offset = System.Numerics.Vector3.Lerp( emitter.OffsetFrom, emitter.OffsetTo, o );
 		var d = emitter.Direction.IsEmpty ? 0 : Math.Clamp( Evaluate( emitter.Direction, 0 ), 0, 1 );
-		var side = System.Numerics.Vector2.Lerp( emitter.DirectionFrom, emitter.DirectionTo, d );
-		var direction = new Vector3( MathF.Sqrt( MathF.Max( 1 - side.X * side.X - side.Y * side.Y, 0 ) ), side.X, side.Y );
 		var turn = Rotation.Identity;
-		if ( direction.LengthSquared > 1e-12f )
+		var (isVec, dirFrom, dirTo) = emitter.GetDirectionVectors();
+		if ( isVec )
 		{
-			direction = direction.Normal;
-			turn = Rotation.LookAt( direction, MathF.Abs( direction.z ) > 0.999f ? Vector3.Forward : Vector3.Up );
+			var v = System.Numerics.Vector3.Lerp( dirFrom, dirTo, d );
+			var dir = new Vector3( v.X, v.Y, v.Z );
+			if ( dir.LengthSquared > 1e-6f )
+			{
+				dir = dir.Normal;
+				turn = Rotation.LookAt( dir, MathF.Abs( dir.z ) > 0.999f ? Vector3.Forward : Vector3.Up );
+			}
+		}
+		else
+		{
+			var side = System.Numerics.Vector2.Lerp( emitter.DirectionFrom, emitter.DirectionTo, d );
+			var direction = new Vector3( MathF.Sqrt( MathF.Max( 1 - side.X * side.X - side.Y * side.Y, 0 ) ), side.X, side.Y );
+			if ( direction.LengthSquared > 1e-12f )
+			{
+				direction = direction.Normal;
+				turn = Rotation.LookAt( direction, MathF.Abs( direction.z ) > 0.999f ? Vector3.Forward : Vector3.Up );
+			}
 		}
 
 		var localOffset = turn * new Vector3( offset.X, offset.Y, offset.Z );
@@ -314,7 +352,7 @@ sealed partial class Halo3ParticleWorld
 		};
 
 		SystemInputs( system, location );
-		ParticleInputs( p, 0, 0 );
+		ParticleInputs( system, p, 0, 0 );
 		var radius = Evaluate( emitter.EmissionRadius, 0 );
 		var angle = Evaluate( emitter.EmissionAngle, 0 ).DegreeToRadian();
 		var speed = Evaluate( emitter.InitialVelocity, 0 );
@@ -324,7 +362,11 @@ sealed partial class Halo3ParticleWorld
 		if ( particle.RandomStartingRotation )
 			p.Rotation = _random.Next();
 
-		var (position, direction) = Shape( emitter.Shape, radius, angle );
+		var (position, direction) = Shape( definition.Emitters[emitterIndex], radius, angle );
+		var axisScale = emitter.GetAxisScale();
+		if ( axisScale != System.Numerics.Vector3.One )
+			position = new Vector3( position.x * axisScale.X, position.y * axisScale.Y, position.z * axisScale.Z );
+
 		var local = definition.Local;
 		var (origin, turn) = EmitterFrame( emitter, location, local );
 
@@ -346,6 +388,16 @@ sealed partial class Halo3ParticleWorld
 				p.Velocity = Vector3.Zero;
 				p.Flags |= AtRest;
 			}
+			else if ( emitter.Shape == EmissionShape.Jetwash && Trace( origin, Vector3.Down * 4f, out _, out var washHit, out var washNormal ) )
+			{
+				var washTheta = _random.Next() * MathF.PI * 2;
+				var (ws, wc) = MathF.SinCos( washTheta );
+				var tangent = washNormal.Cross( MathF.Abs( washNormal.z ) > 0.99f ? Vector3.Forward : Vector3.Up ).Normal;
+				var bitangent = washNormal.Cross( tangent );
+				var radial = tangent * wc + bitangent * ws;
+				p.Position = washHit + washNormal * 0.02f + radial * (MathF.Max( radius, 0.2f ) * _random.Next());
+				p.Velocity = (radial + washNormal * 0.15f).Normal * speed;
+			}
 		}
 
 		p.Previous = p.Position;
@@ -358,9 +410,10 @@ sealed partial class Halo3ParticleWorld
 		_particleCount++;
 	}
 
-	// An emission shape's position and direction in the emitter's frame (x its forward, y left, z up): Halo 2's shapes, which Halo 3's match; the axis angle only sets an oriented billboard's axis, never the direction.
-	(Vector3 Position, Vector3 Direction) Shape( EmissionShape shape, float radius, float angle )
+	// An emission shape's position and direction in the emitter's frame (x its forward, y left, z up): Halo 2's shapes, Halo 3's and Reach's 11-17.
+	(Vector3 Position, Vector3 Direction) Shape( Halo3EmitterDefinition emitterDef, float radius, float angle )
 	{
+		var shape = emitterDef.Emitter.Shape;
 		var theta = _random.Next() * MathF.PI * 2;
 		var (sinTheta, cosTheta) = MathF.SinCos( theta );
 		Vector3 position, direction;
@@ -411,9 +464,61 @@ sealed partial class Halo3ParticleWorld
 			}
 
 			case EmissionShape.Line:
+			case EmissionShape.UnweightedLine:
 				position = new Vector3( 0, _random.Range( -radius, radius ), 0 );
 				direction = Cone( angle );
 				break;
+
+			case EmissionShape.CustomPoints:
+			{
+				var points = emitterDef.CustomPoints;
+				if ( points is { Length: > 0 } )
+				{
+					var pt = points[(int)(_random.Next() * points.Length) % points.Length];
+					position = new Vector3( pt.Position.X, pt.Position.Y, pt.Position.Z );
+					var n = new Vector3( pt.Normal.X, pt.Normal.Y, pt.Normal.Z );
+					direction = n.LengthSquared > 1e-6f ? n : Cone( angle );
+				}
+				else
+				{
+					position = Vector3.Zero;
+					direction = Cone( angle );
+				}
+				break;
+			}
+
+			case EmissionShape.BoatHullSurface:
+				if ( !_loggedBoatHull )
+				{
+					_loggedBoatHull = true;
+					Gen3Mount.First?.Logger.Info( "Reach BoatHullSurface emitter shape is unimplemented; falling back to Sprayer" );
+				}
+				position = Vector3.Zero;
+				direction = Cone( angle );
+				break;
+
+			case EmissionShape.Cube:
+				position = new Vector3( _random.Range( -radius, radius ), _random.Range( -radius, radius ), _random.Range( -radius, radius ) );
+				direction = Cone( angle );
+				break;
+
+			case EmissionShape.Cylinder:
+				position = new Vector3( _random.Range( -radius, radius ), radius * sinTheta, radius * cosTheta );
+				direction = Cone( angle );
+				break;
+
+			case EmissionShape.Plane:
+				position = new Vector3( 0, _random.Range( -radius, radius ), _random.Range( -radius, radius ) );
+				direction = Cone( angle );
+				break;
+
+			case EmissionShape.Jetwash:
+			{
+				var r = _random.Next() * radius;
+				position = new Vector3( 0, r * sinTheta, r * cosTheta );
+				direction = Cone( angle );
+				break;
+			}
 
 			default:
 				// The sprayer (and breakable surface) from the point.
@@ -522,7 +627,23 @@ sealed partial class Halo3ParticleWorld
 		p.Rotation += p.AngularVelocity * dt;
 
 		SystemInputs( system, location );
-		ParticleInputs( p, p.Age, p.Rotation );
+		ParticleInputs( system, p, p.Age, p.Rotation );
+
+		// Reach turbulence (movement type 4): sample 2D turbulence texture at (emitTime + scroll, rnd2.x), remap [0,1] -> [-0.5,0.5], scale by amplitude and add to position (particle_update_0_dx).
+		if ( movement.Turbulence )
+		{
+			var amplitude = Evaluate( movement.TurbulenceAmplitude, 0 );
+			if ( MathF.Abs( amplitude ) > 1e-6f )
+			{
+				var scroll = Evaluate( movement.TurbulenceScroll, 0 );
+				var u = p.EmitTime + scroll;
+				var v = p.C5;
+				var sample = movement.TurbulenceField is not null
+					? movement.TurbulenceField.Sample( u, v ) - new Vector3( 0.5f )
+					: FallbackTurbulence( u, v );
+				p.Position += sample * (amplitude * dt);
+			}
+		}
 
 		// Self acceleration between its interpolants, in the location's frame.
 		if ( !emitter.SelfAcceleration.IsEmpty && (emitter.AccelerationFrom != System.Numerics.Vector3.Zero || emitter.AccelerationTo != System.Numerics.Vector3.Zero) )
@@ -593,6 +714,17 @@ sealed partial class Halo3ParticleWorld
 		}
 
 		return true;
+	}
+
+	// Smooth deterministic [-0.5, 0.5] vector noise when a turbulence bitmap isn't loaded on CPU.
+	static Vector3 FallbackTurbulence( float u, float v )
+	{
+		var a = u * MathF.PI * 2;
+		var b = v * MathF.PI * 2;
+		return new Vector3(
+			MathF.Sin( a * 3.1f + b * 2.3f ) * 0.5f,
+			MathF.Cos( a * 2.7f - b * 3.7f ) * 0.5f,
+			MathF.Sin( a * 4.3f + b * 1.9f ) * 0.5f );
 	}
 
 	// Particles collide with anything solid (the level's and objects' colliders; Halo 3's BSP objects carry no tag of their own).

@@ -101,6 +101,12 @@ sealed partial class Halo3ParticleWorld
 			origin += rotation * placed.Offset;
 			rotation *= placed.Orientation;
 		}
+		var lod = _views.Cameras.Count == 0 ? 1f : 0f;
+		foreach ( var camera in _views.Cameras )
+			lod = MathF.Max( lod, volume.LodAt( origin.Distance( camera ) ) );
+		if ( lod <= 0 )
+			return;
+		v[(int)LightVolumeInput.Lod] = lod;
 		var axis = rotation.Forward;
 		var length = MathF.Max( volume.Length.Evaluate( v, 0 ), 0 );
 		var offset = volume.Offset.Evaluate( v, 0 );
