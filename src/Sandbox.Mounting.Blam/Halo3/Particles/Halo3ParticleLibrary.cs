@@ -283,10 +283,26 @@ sealed class Halo3ParticleLibrary( Gen3Mount mount )
 	// Beams, contrails and light gels the particle worlds compiled from this game's tags (Halo3ParticleWorld).
 	internal readonly Dictionary<(string Map, string Path), Halo3ParticleWorld.CompiledBeam[]> Beams = new();
 	internal readonly Dictionary<(string Map, string Path), Halo3ParticleWorld.CompiledContrail[]> Contrails = new();
-	internal readonly Dictionary<string, Texture> Gels = new();
+	readonly Dictionary<string, Texture> Gels = new();
 	readonly Dictionary<(string Map, string Path), Halo3CheapLibraryDefinition> CheapLibraries = new();
 	readonly Dictionary<(string Map, string Path), Halo3VectorField> VectorFields = new();
 	static readonly HashSet<string> LoggedUnsupportedParts = new( StringComparer.Ordinal );
+
+	// A light's gel bitmap as its cookie texture, loaded once; null if it doesn't load.
+	internal Texture Gel( TagEntry gel )
+	{
+		lock ( Gels )
+		{
+			if ( Gels.TryGetValue( gel.Path, out var cached ) )
+				return cached;
+		}
+
+		var texture = Texture.Load( mount.TexturePath( gel.Path ) );
+		var cookie = texture is null || texture.IsError ? null : texture;
+		lock ( Gels )
+			Gels[gel.Path] = cookie;
+		return cookie;
+	}
 
 	// Marks a map as just used; forgets what the maps past the last MapsKept compiled.
 	void Touch( string map )

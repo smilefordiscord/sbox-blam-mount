@@ -156,13 +156,7 @@ sealed partial class Halo3ParticleWorld
 			spot.LinearAttenuation = HaloLightCode( smoothness, tag.PercentSpherical );
 			if ( tag.Gel is { Address: not 0 } gel && gel.Class == BitmapTag.Class )
 			{
-				Texture cookie = null;
-				if ( Gen3Mount.Of( gel.Cache ) is { } mount && !mount.Particles.Gels.TryGetValue( gel.Path, out cookie ) )
-				{
-					var texture = Texture.Load( mount.TexturePath( gel.Path ) );
-					mount.Particles.Gels[gel.Path] = cookie = texture is null || texture.IsError ? null : texture;
-				}
-				if ( cookie is not null )
+				if ( Gen3Mount.Of( gel.Cache )?.Particles.Gel( gel ) is { } cookie )
 					spot.LightCookie = cookie;
 			}
 			light = spot;
