@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Blam.Halo3.Tags;
 
 namespace Blam.Halo3;
@@ -14,4 +15,24 @@ public sealed record Gen3Offsets
 	// Readers whose fields ODST moved (docs/odst/README.md).
 	public ScenarioOffsets Scenario { get; init; } = new();
 	public StructureBspOffsets StructureBsp { get; init; } = new();
+	public ModelOffsets Model { get; init; } = new();
+	public ObjectOffsets Object { get; init; } = new();
+	public GlobalsOffsets Globals { get; init; } = new();
+	public RenderMethodOffsets RenderMethod { get; init; } = new();
+	public EffectOffsets Effect { get; init; } = new();
+	public ScreenEffectOffsets ScreenEffect { get; init; } = new();
+	public CameraFxOffsets CameraFx { get; init; } = new();
+	public LensFlareOffsets LensFlare { get; init; } = new();
+
+	// A Halo 3 offset moved by a list of (from which Halo 3 offset, how many bytes later) shifts in order.
+	public static int Shift( IReadOnlyList<(int From, int Shift)> shifts, int offset )
+	{
+		var shift = 0;
+		foreach ( var (from, by) in shifts )
+		{
+			if ( offset >= from )
+				shift = by;
+		}
+		return offset + shift;
+	}
 }

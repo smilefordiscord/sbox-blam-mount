@@ -6,10 +6,26 @@ namespace Blam.Halo3.Tags;
 // Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
 using Vector2 = System.Numerics.Vector2;
 
-// A global material (matg +0x464, 0x170 each): its name, its parent's name and its friction.
+// Where a game moved the globals' (matg) fields from Halo 3's.
+public sealed record GlobalsOffsets
+{
+	// From which Halo 3 offset on a field sits how many bytes later.
+	public IReadOnlyList<(int From, int Shift)> Shifts { get; init; } = [];
+
+	// The player information: the element, and where its binoculars zoom count, zoom range and two sounds start.
+	public int PlayerInformationSize { get; init; } = 0xC0;
+	public int PlayerInformationBinoculars { get; init; } = 0x84;
+
+	public int MaterialSize { get; init; } = 0x170;
+
+	// A Halo 3 offset in this game's globals.
+	public int Move( int offset ) => Gen3Offsets.Shift( Shifts, offset );
+}
+
+// A global material (matg +0x464 in Halo 3): its name, its parent's name and its friction.
 public sealed record GlobalMaterial( string Name, string Parent, float Friction );
 
-// The player information (matg +0x434, 0xC0, first element): run speed, first-person idle timer and binoculars.
+// The player information (matg +0x434 in Halo 3, first element): run speed, first-person idle timer and binoculars.
 public sealed record PlayerInformation( float RunForward, Vector2 FirstPersonIdleTime, float FirstPersonSkipFraction, int BinocularsZoomCount, Vector2 BinocularsZoomRange,
 	TagEntry BinocularsZoomInSound, TagEntry BinocularsZoomOutSound );
 
@@ -17,20 +33,25 @@ public sealed record PlayerInformation( float RunForward, Vector2 FirstPersonIdl
 public static class GlobalsTag
 {
 	// Every global material in order (names may be null), or none without globals.
-	public static IReadOnlyList<GlobalMaterial> Materials( CacheFile cache ) =>
-		cache.Globals?.Data.Block( 0x464, 0x170 ).Select( m => new GlobalMaterial( m.StringId( 0 ), m.StringId( 4 ), m.F32( 0x18 ) ) ).ToList() ?? [];
+	public static IReadOnlyList<GlobalMaterial> Materials( CacheFile cache )
+	{
+		var at = cache.Game.Offsets.Globals;
+		return cache.Globals?.Data.Block( at.Move( 0x464 ), at.MaterialSize ).Select( m => new GlobalMaterial( m.StringId( 0 ), m.StringId( 4 ), m.F32( 0x18 ) ) ).ToList() ?? [];
+	}
 
 	public static PlayerInformation PlayerInformation( CacheFile cache )
 	{
 		if ( cache.Globals is not { Address: not 0 } globals )
 			return null;
-		var pi = globals.Data.Element( 0x434, 0xC0, 0 );
-		return pi.IsNull ? null : new PlayerInformation( pi.F32( 0x4 ), pi.Vec2( 0x48 ), pi.F32( 0x50 ), pi.I32( 0x84 ), pi.Vec2( 0x88 ), pi.Reference( 0x90 ), pi.Reference( 0xA0 ) );
+		var at = cache.Game.Offsets.Globals;
+		var pi = globals.Data.Element( at.Move( 0x434 ), at.PlayerInformationSize, 0 );
+		var binoculars = at.PlayerInformationBinoculars;
+		return pi.IsNull ? null : new PlayerInformation( pi.F32( 0x4 ), pi.Vec2( 0x48 ), pi.F32( 0x50 ), pi.I32( binoculars ), pi.Vec2( binoculars + 0x4 ), pi.Reference( binoculars + 0xC ), pi.Reference( binoculars + 0x1C ) );
 	}
 
-	// Each grenade type's throwing effect (matg +0x41C grenades, 0x34 each, +0x4), null where it has none; empty without globals.
+	// Each grenade type's throwing effect (matg grenades, 0x34 each, +0x4), null where it has none; empty without globals.
 	public static IReadOnlyList<TagEntry> GrenadeThrowingEffects( CacheFile cache ) =>
-		cache.Globals is { Address: not 0 } globals ? globals.Data.Block( 0x41C, 0x34 ).Select( g => g.Reference( 0x4 ) ).ToList() : [];
+		cache.Globals is { Address: not 0 } globals ? globals.Data.Block( cache.Game.Offsets.Globals.Move( 0x41C ), 0x34 ).Select( g => g.Reference( 0x4 ) ).ToList() : [];
 }
 
 // The motion blur the rasterizer globals (globals\rasterizer_globals) set: taps, maximum blur and blur scale (screen fractions), centre falloff and the frame time it's tuned for.

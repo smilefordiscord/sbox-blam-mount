@@ -6,6 +6,12 @@ namespace Blam.Halo3.Tags;
 // Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
 using Vector3 = System.Numerics.Vector3;
 
+// How big a game's camera fx settings tag is: Halo 3 MCC's 0x170 has SSAO, colour grading and lightshafts after 0xE4.
+public sealed record CameraFxOffsets
+{
+	public int Size { get; init; } = 0x170;
+}
+
 // A camera_fx_settings (cfxs, 0x170) tag's exposure, bloom and colour grading; a setting flagged "use default" (bit 0 of its flags) takes the next tag's in its chain (a cluster's: the scenario's, then globals\default's).
 public sealed class CameraFxTag
 {
@@ -103,6 +109,15 @@ public sealed class CameraFxTag
 		SelfIllumPreferredExposure = Scalar( 0xC4, 0xC8 );
 		SelfIllumExposureChange = Scalar( 0xD4, 0xD8 );
 
+		// ODST's camera fx end before the SSAO, colour grading and lightshafts.
+		if ( tag.Cache.Game.Offsets.CameraFx.Size <= 0xE4 )
+		{
+			ColorGradingCounts = [0, 0, 0, 0, 0, 0];
+			BrightnessContrast = [];
+			HueSaturation = [];
+			return;
+		}
+
 		SsaoFlags = d.U32( 0xE4 );
 		var grading = Source( 0xF4 );
 		ColorGradingFlags = grading.U32( 0xF4 );
@@ -173,7 +188,6 @@ public sealed record CameraFxPaletteEntry( string Name, TagEntry CameraFx, int F
 		if ( scenario.IsNull )
 			return list;
 		foreach ( var e in scenario.Block( cache.Game.Offsets.Scenario.CameraFxPalette, 0x30 ) )
-
 			list.Add( new CameraFxPaletteEntry( e.StringId( 0 ), e.Reference( 4 ), e.U8( 0x14 ), e.F32( 0x18 ), e.F32( 0x18 ), e.F32( 0x20 ), e.F32( 0x24 ), e.F32( 0x28 ), e.F32( 0x2C ) ) );
 		return list;
 	}

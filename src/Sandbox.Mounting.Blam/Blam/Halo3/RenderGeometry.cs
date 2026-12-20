@@ -334,6 +334,10 @@ public sealed class RenderGeometry
 				}
 				break;
 
+			// ODST's PDA map models (8 byte vertices) only draw in the PDA's map screen, which the mount doesn't have.
+			case 30:
+				throw new NotSupportedException( $"Vertex format 30 (stride {stride}) is ODST's PDA map geometry, which isn't decoded" );
+
 			default:
 				throw new NotSupportedException( $"Vertex format {buffer.Format} (stride {stride}) isn't a main vertex format" );
 		}

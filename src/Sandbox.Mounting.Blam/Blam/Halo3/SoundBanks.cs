@@ -25,11 +25,14 @@ public sealed class SoundBanks : IDisposable
 {
 	const int InfoRecordSize = 0x118;
 
-	// FMOD's two Vorbis setup headers, found in halo3.dll with 2 bytes changed each: id = CRC32, length, the bytes to restore.
+	// FMOD's Vorbis setup headers, found in the game's DLL (the first two with 2 bytes changed each): id = CRC32, length, the bytes to restore.
 	static readonly (uint Id, int Length, (int Offset, byte Value)[] Patches)[] KnownSetups =
 	[
 		(0x632B1FAC, 3006, [(2934, 0x00), (2962, 0x05)]),
 		(0xAD11D38D, 3484, [(3405, 0x58), (3435, 0x0B)]),
+		// ODST's banks also use these two.
+		(0xB62AD8DF, 4038, []),
+		(0x6D39BF3E, 3908, []),
 	];
 
 	readonly string _directory;

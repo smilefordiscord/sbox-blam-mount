@@ -58,7 +58,6 @@ public sealed class ScenarioStructureBsps
 
 		var zoneSets = new List<ScenarioZoneSet>();
 		foreach ( var z in scenario.Block( at.ZoneSets, 0x28 ) )
-
 			zoneSets.Add( new ScenarioZoneSet( zoneSets.Count, z.StringId( 0 ) ?? "", z.U32( 0xC ) ) );
 		ZoneSets = zoneSets;
 	}
@@ -99,7 +98,6 @@ public sealed class ScenarioStructureBsps
 		if ( bsp is null )
 			return spots;
 		foreach ( var i in bsp.Data.Block( bsp.Cache.Game.Offsets.StructureBsp.Instances, 0x78 ) )
-
 		{
 			var p = i.Vec3( 0x28 );
 			spots.Add( ((int)MathF.Round( p.X * 100 ), (int)MathF.Round( p.Y * 100 ), (int)MathF.Round( p.Z * 100 )) );

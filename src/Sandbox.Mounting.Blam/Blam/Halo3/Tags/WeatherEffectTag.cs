@@ -34,16 +34,16 @@ public readonly record struct WeatherProperty( int Input, int Range, int Type, b
 	public override string ToString() => IsConstant ? (Ranged ? $"{Min:0.####}..{Max:0.####}" : $"{Min:0.####}") : $"curve{Type} {Min:0.####}..{Max:0.####}";
 }
 
-// One effect particle system emitter (0x2F0, Assembly Halo3 effe layout; verified on the weather effects of all 38 maps).
+// One effect particle system emitter (0x2F0 in Halo 3, Assembly Halo3 effe layout; verified on the weather effects of all 38 maps).
 public sealed record WeatherEmitter( string Name, int Shape, WeatherProperty EmissionRadius, WeatherProperty EmissionAngle, WeatherProperty MaximumCount, WeatherProperty Rate, WeatherProperty Lifespan,
 	WeatherProperty SelfAcceleration, Vector3 AccelerationFrom, Vector3 AccelerationTo, WeatherProperty InitialVelocity, WeatherProperty RotationRate, WeatherProperty Size, WeatherProperty Scale, WeatherProperty Alpha,
 	uint MovementFlags, float Gravity, float Drag )
 {
-	public static WeatherEmitter Read( TagView e )
+	public static WeatherEmitter Read( TagView e, EffectOffsets at )
 	{
 		// Physics movement (type 0) parameters by id: 0 gravity scale, 1 drag per 30 Hz tick (read from the weather tags' values, not documented).
 		float gravity = 0, drag = 0;
-		foreach ( var movement in e.Block( 0x17C, 0x18 ) )
+		foreach ( var movement in e.Block( at.Emitter( 0x17C ), 0x18 ) )
 		{
 			if ( movement.U16( 0 ) != 0 )
 				continue;
@@ -58,10 +58,10 @@ public sealed record WeatherEmitter( string Name, int Shape, WeatherProperty Emi
 		}
 
 		return new WeatherEmitter( e.StringId( 0 ), e.U8( 4 ),
-			WeatherProperty.Read( e, 0x88 ), WeatherProperty.Read( e, 0xA8 ), WeatherProperty.Read( e, 0x108 ), WeatherProperty.Read( e, 0x128 ), WeatherProperty.Read( e, 0x148 ),
-			WeatherProperty.Read( e, 0x188 ), e.Vec3( 0x1A8 ), e.Vec3( 0x1B4 ), WeatherProperty.Read( e, 0x1C0 ), WeatherProperty.Read( e, 0x200 ),
-			WeatherProperty.Read( e, 0x220 ), WeatherProperty.Read( e, 0x240 ), WeatherProperty.Read( e, 0x280 ),
-			e.U32( 0x178 ), gravity, drag );
+			WeatherProperty.Read( e, at.Emitter( 0x88 ) ), WeatherProperty.Read( e, at.Emitter( 0xA8 ) ), WeatherProperty.Read( e, at.Emitter( 0x108 ) ), WeatherProperty.Read( e, at.Emitter( 0x128 ) ), WeatherProperty.Read( e, at.Emitter( 0x148 ) ),
+			WeatherProperty.Read( e, at.Emitter( 0x188 ) ), e.Vec3( at.Emitter( 0x1A8 ) ), e.Vec3( at.Emitter( 0x1B4 ) ), WeatherProperty.Read( e, at.Emitter( 0x1C0 ) ), WeatherProperty.Read( e, at.Emitter( 0x200 ) ),
+			WeatherProperty.Read( e, at.Emitter( 0x220 ) ), WeatherProperty.Read( e, at.Emitter( 0x240 ) ), WeatherProperty.Read( e, at.Emitter( 0x280 ) ),
+			e.U32( at.Emitter( 0x178 ) ), gravity, drag );
 	}
 }
 
@@ -82,13 +82,14 @@ public sealed class WeatherEffectTag
 	{
 		Tag = tag;
 		var systems = new List<WeatherParticleSystem>();
+		var at = tag.Cache.Game.Offsets.Effect;
 		foreach ( var ev in tag.Data.Block( 0x2C, 0x44 ) )
 		{
 			foreach ( var ps in ev.Block( 0x38, 0x5C ) )
 			{
 				var particle = ps.Reference( 4 );
 				var prt3 = particle is null ? default : particle.Data;
-				var emitters = ps.Block( 0x4C, 0x2F0 ).Select( WeatherEmitter.Read ).ToArray();
+				var emitters = ps.Block( 0x4C, at.EmitterSize ).Select( e => WeatherEmitter.Read( e, at ) ).ToArray();
 				systems.Add( new WeatherParticleSystem( particle, ps.U16( 0x22 ), ps.F32( 0x28 ), ps.F32( 0x2C ),
 					prt3.IsNull ? 1 : prt3.U16( 0x14 ), prt3.IsNull ? 0 : prt3.U32( 0x10 ), prt3.IsNull ? 0 : prt3.F32( 0x38 ), emitters ) );
 			}

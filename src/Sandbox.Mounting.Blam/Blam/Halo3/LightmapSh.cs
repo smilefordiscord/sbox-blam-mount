@@ -132,7 +132,6 @@ public static class LightmapBrightness
 	static float? Measure( CacheFile cache )
 	{
 		var sldt = cache.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.Lightmap );
-
 		if ( sldt is null || sldt.Data.IsNull )
 			return null;
 

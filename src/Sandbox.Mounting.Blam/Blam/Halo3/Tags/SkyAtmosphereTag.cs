@@ -52,7 +52,6 @@ public static class SkyAtmosphereTag
 
 		var uses = new Dictionary<int, int>();
 		foreach ( var bsp in scenario.Block( at.ClusterData, 0x68 ) )
-
 		{
 			foreach ( var cluster in bsp.Block( 0x50, 4 ) )
 			{

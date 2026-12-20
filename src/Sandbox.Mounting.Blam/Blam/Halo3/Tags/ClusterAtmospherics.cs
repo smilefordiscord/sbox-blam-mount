@@ -60,7 +60,6 @@ public sealed class ClusterAtmospherics
 			: skya.Data.Block( 0x34, 0xA4 ).Select( ( s, i ) => new AtmosphereWeather( i, s.StringId( 4 ), s.U16( 0 ), s.Reference( 0x8C ) ) ).ToArray();
 
 		var clusterData = scenario.Block( at.ClusterData, 0x68 );
-
 		var clusters = new List<AtmosphereCluster>();
 		var polyhedra = new List<WeatherPolyhedron>();
 		foreach ( var bsp in new ScenarioStructureBsps( cache ).SceneBsps )
@@ -83,7 +82,6 @@ public sealed class ClusterAtmospherics
 				Mismatched++;
 
 			foreach ( var p in bsp.Bsp.Data.Block( cache.Game.Offsets.StructureBsp.WeatherPolyhedra, 0x1C ) )
-
 				polyhedra.Add( new WeatherPolyhedron( p.Vec3( 0 ), p.F32( 0xC ), p.Block( 0x10, 0x10 ).Select( q => q.Vec4( 0 ) ).ToArray() ) );
 		}
 		Clusters = clusters;

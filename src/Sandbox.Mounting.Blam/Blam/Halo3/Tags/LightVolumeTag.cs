@@ -17,7 +17,7 @@ public enum LightVolumeInput : byte
 	EffectBScale = 8,
 }
 
-// One light volume of a light volume system tag (ltvl block 0x0, 0x17C): a row of profiles (sprites) along its forward, as MCC's light_volume_update compute shader lays them out: count from length x density, each at offset + i x spacing, sized, coloured and faded by functions of its profile position (0-1 along the row).
+// One light volume of a light volume system tag (ltvl block 0x0, 0x17C in Halo 3): a row of profiles (sprites) along its forward, as MCC's light_volume_update compute shader lays them out: count from length x density, each at offset + i x spacing, sized, coloured and faded by functions of its profile position (0-1 along the row).
 // Its render method (shaders\light_volume: albedo, blend_mode, fog) starts at +0x4 with the layout of ShaderTag's.
 public sealed class LightVolume
 {
@@ -55,7 +55,7 @@ public sealed class LightVolume
 			var pp = postprocess[0];
 			var template = pp.Reference( 0 );
 			var names = template is null || template.Data.IsNull ? [] : template.Data.Block( 0x6C, 4 ).Select( s => s.StringId( 0 ) ).ToList();
-			var textures = pp.Block( 0x10, 0x1C );
+			var textures = pp.Block( 0x10, tag.Cache.Game.Offsets.RenderMethod.TextureSize );
 			var slot = names.IndexOf( "base_map" );
 			if ( slot < 0 && textures.Count > 0 )
 				slot = 0;
@@ -103,7 +103,7 @@ public sealed class LightVolumeTag
 	public LightVolumeTag( TagEntry tag )
 	{
 		Tag = tag;
-		Volumes = tag.Data.Block( 0x0, LightVolume.Size ).Select( e => new LightVolume( tag, e ) ).ToList();
+		Volumes = tag.Data.Block( 0x0, tag.Cache.Game.Offsets.Effect.LightVolumeSize ).Select( e => new LightVolume( tag, e ) ).ToList();
 	}
 
 	public static bool IsLightVolume( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;

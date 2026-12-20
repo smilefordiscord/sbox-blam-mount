@@ -39,7 +39,6 @@ public sealed class ZoneSetVisibility
 	{
 		var sets = new List<ZoneSetVisibility>();
 		foreach ( var pvs in cache.Scenario.Data.Block( cache.Game.Offsets.Scenario.PotentiallyVisibleSets, 0x2C ) )
-
 			sets.Add( new ZoneSetVisibility( pvs ) );
 		return sets;
 	}

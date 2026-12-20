@@ -185,6 +185,26 @@ public sealed class ObjectTag
 
 public sealed record ChangeColorPermutation( float Weight, Vector3 Lower, Vector3 Upper, string Variant );
 
+// Where a game moved the object tags' fields from Halo 3's: per tag kind, from which Halo 3 offset on a field sits how many bytes later.
+public sealed record ObjectOffsets
+{
+	// Every object tag's own fields from the first child field (0xF8) on; scenery, devices, items, projectiles and the rest.
+	public IReadOnlyList<(int From, int Shift)> ObjectShifts { get; init; } = [];
+	public IReadOnlyList<(int From, int Shift)> WeaponShifts { get; init; } = [];
+
+	// Units and vehicles; bipeds add their own.
+	public IReadOnlyList<(int From, int Shift)> UnitShifts { get; init; } = [];
+	public IReadOnlyList<(int From, int Shift)> BipedShifts { get; init; } = [];
+
+	// A Halo 3 offset in this game's tag of that kind.
+	public int Object( int offset ) => Gen3Offsets.Shift( ObjectShifts, offset );
+	public int Weapon( int offset ) => Gen3Offsets.Shift( WeaponShifts, offset );
+	public int Unit( int offset ) => Gen3Offsets.Shift( UnitShifts, offset );
+	public int Biped( int offset ) => Gen3Offsets.Shift( BipedShifts, offset );
+}
+
+
+
 // A model tag (hlmt): its render, collision, animation and physics models and its variants, whose region and permutation indices into the render model are stored precomputed.
 public sealed class ObjectModel
 {
@@ -219,12 +239,13 @@ public sealed class ObjectModel
 		PhysicsModel = data.Reference( 0x30 );
 		LodRenderModel = data.Reference( 0x54 );
 
-		Variants = data.Block( 0x64, 0x30 ).Select( v => new Variant(
+		var at = tag.Cache.Game.Offsets.Model;
+		Variants = data.Block( 0x64, at.VariantSize ).Select( v => new Variant(
 			v.StringId( 0 ),
-			v.Block( 0x14, 0x14 ).Select( r => new Region( r.StringId( 0 ), r.I8( 4 ), r.U8( 5 ), r.I16( 6 ),
+			v.Block( at.VariantRegions, 0x14 ).Select( r => new Region( r.StringId( 0 ), r.I8( 4 ), r.U8( 5 ), r.I16( 6 ),
 				r.Block( 8, 0x18 ).Select( p => new Permutation( p.StringId( 0 ), p.I8( 4 ), p.U8( 5 ), p.F32( 8 ) ) ).ToList() ) ).ToList(),
-			v.Block( 0x20, 0x1C ).Select( o => new Attachment( o.StringId( 0 ), o.StringId( 4 ), o.StringId( 8 ), o.Reference( 0xC ) ) ).ToList(),
-			v.I32( 0x2C ) ) ).ToList();
+			v.Block( at.VariantObjects, 0x1C ).Select( o => new Attachment( o.StringId( 0 ), o.StringId( 4 ), o.StringId( 8 ), o.Reference( 0xC ) ) ).ToList(),
+			v.I32( at.VariantInstanceGroup ) ) ).ToList();
 	}
 
 	// The variant by name; the first one when the name is empty or stale (020_base shelves ask for variants their model doesn't have), null for a model without variants.

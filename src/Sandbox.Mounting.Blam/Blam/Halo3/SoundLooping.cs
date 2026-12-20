@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Blam.Halo3.Tags;
 
 namespace Blam.Halo3;
 
@@ -112,6 +113,7 @@ public sealed record SoundPlacementsOffsets
 	public int AttachmentType { get; init; } = 0x0;
 	public int AttachmentMarker { get; init; } = 0x10;
 	public int AttachmentPrimaryScale { get; init; } = 0x18;
+	public int AttachmentSecondaryScale { get; init; } = 0x1C;
 	public bool AcousticsInBsp { get; init; }
 	public int AcousticsBlock { get; init; } = 0x4C0;
 	public int AcousticsSize { get; init; } = 0x54;

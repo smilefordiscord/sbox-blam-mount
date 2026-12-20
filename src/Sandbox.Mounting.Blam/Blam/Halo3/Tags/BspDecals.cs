@@ -15,7 +15,6 @@ public static class BspDecals
 	{
 		var palette = scenario.Tag.Data.Block( scenario.Tag.Cache.Game.Offsets.Scenario.DecalPalette, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
 		return bsp.Tag.Data.Block( bsp.Tag.Cache.Game.Offsets.StructureBsp.RuntimeDecals, 0x24 )
-
 			.Where( e => e.F32( 0x20 ) != 0 || e.Vec4( 4 ) != System.Numerics.Vector4.Zero )
 			.Select( e =>
 			{

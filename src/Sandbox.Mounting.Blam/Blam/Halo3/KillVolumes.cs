@@ -211,7 +211,6 @@ public sealed class KillVolumes
 					minWorldZ = MathF.Min( minWorldZ, wzMin );
 
 				foreach ( var cluster in d.Block( cache.Game.Offsets.StructureBsp.Clusters, ClusterSize ) )
-
 				{
 					var zMin = cluster.F32( 0x10 );
 					var zMax = cluster.F32( 0x14 );

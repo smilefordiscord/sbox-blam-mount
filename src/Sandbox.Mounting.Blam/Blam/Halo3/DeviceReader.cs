@@ -91,7 +91,6 @@ public static class DeviceReader
 		var controls = new List<ControlDef>();
 		var controlBlock = at.Placement( PlacementKind.Control );
 		var controlElements = sd.Block( controlBlock.Block, controlBlock.Size );
-
 		for ( var i = 0; i < controlElements.Count; i++ )
 		{
 			if ( !resolvedControls.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || placement.NeverPlaced || placement.Sky >= 0 )
@@ -104,13 +103,14 @@ public static class DeviceReader
 			var controlFlags = (ControlPlacementFlags)e.U32( 0x74 );
 
 			var td = tag.Data;
+			var objects = tag.Cache.Game.Offsets.Object;
 			var isControl = tag.Class == MachineTag.ControlClass;
-			var controlType = isControl ? (DeviceControlType)(ushort)td.I16( 0x190 ) : DeviceControlType.ToggleSwitch;
-			var triggersWhen = isControl ? (DeviceControlTrigger)(ushort)td.I16( 0x192 ) : DeviceControlTrigger.TouchedByPlayer;
-			var callValue = isControl ? td.F32( 0x194 ) : 0f;
-			var actionString = isControl ? NullIfEmpty( td.StringId( 0x198 ) ) : null;
-			var posRate = td.F32( 0x104 );
-			var delayTime = td.F32( 0x178 );
+			var controlType = isControl ? (DeviceControlType)(ushort)td.I16( objects.Object( 0x190 ) ) : DeviceControlType.ToggleSwitch;
+			var triggersWhen = isControl ? (DeviceControlTrigger)(ushort)td.I16( objects.Object( 0x192 ) ) : DeviceControlTrigger.TouchedByPlayer;
+			var callValue = isControl ? td.F32( objects.Object( 0x194 ) ) : 0f;
+			var actionString = isControl ? NullIfEmpty( td.StringId( objects.Object( 0x198 ) ) ) : null;
+			var posRate = td.F32( objects.Object( 0x104 ) );
+			var delayTime = td.F32( objects.Object( 0x178 ) );
 
 			controls.Add( new ControlDef(
 				PlacementIndex: i,
@@ -129,9 +129,9 @@ public static class DeviceReader
 				PositionRate: posRate,
 				DelayTime: delayTime,
 				ActionString: actionString,
-				OnSound: isControl ? ResolveSound( td.Reference( 0x19C ) ) : null,
-				OffSound: isControl ? ResolveSound( td.Reference( 0x1AC ) ) : null,
-				DenySound: isControl ? ResolveSound( td.Reference( 0x1BC ) ) : null ) );
+				OnSound: isControl ? ResolveSound( td.Reference( objects.Object( 0x19C ) ) ) : null,
+				OffSound: isControl ? ResolveSound( td.Reference( objects.Object( 0x1AC ) ) ) : null,
+				DenySound: isControl ? ResolveSound( td.Reference( objects.Object( 0x1BC ) ) ) : null ) );
 		}
 
 		return new DeviceMapData( cache.Game.Ident, cache.Name, groups, machines, controls );

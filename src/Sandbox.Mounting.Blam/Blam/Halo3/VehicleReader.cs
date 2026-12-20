@@ -43,40 +43,41 @@ public static class VehicleReader
 		var (body, hull) = ReadRigidBody( hlmt, render, activeVariant );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
 
-		var unitFlags = MapUnitFlags( data.U32( 0xF8 ) );
-		var vehFlags = data.U32( 0x2BC );
+		var at = vehicleTag.Cache.Game.Offsets.Object;
+		var unitFlags = MapUnitFlags( data.U32( at.Unit( 0xF8 ) ) );
+		var vehFlags = data.U32( at.Unit( 0x2BC ) );
 		var noFrictionWithDriver = (vehFlags & (1u << 0)) != 0;
 		var causesCollisionDamage = (vehFlags & (1u << 10)) != 0;
 
-		var cameraMarkerName = data.StringId( 0x114 ) ?? "";
-		var defaultCameraTrack = ReadCameraTrack( data.Block( 0x128, 0x10 ) );
-		var defaultHudPath = ReadFirstRefPath( data.Block( 0x22C, 0x10 ) );
+		var cameraMarkerName = data.StringId( at.Unit( 0x114 ) ) ?? "";
+		var defaultCameraTrack = ReadCameraTrack( data.Block( at.Unit( 0x128 ), 0x10 ) );
+		var defaultHudPath = ReadFirstRefPath( data.Block( at.Unit( 0x22C ), 0x10 ) );
 
-		var (driverUp, driverDown, gunnerUp, gunnerDown) = ReadPoweredSeats( data );
-		var weapons = ReadWeapons( data );
-		var seats = ReadSeats( data, cameraMarkerName, defaultCameraTrack, defaultHudPath );
-		var attachments = ReadAttachments( data );
+		var (driverUp, driverDown, gunnerUp, gunnerDown) = ReadPoweredSeats( data, at );
+		var weapons = ReadWeapons( data, at );
+		var seats = ReadSeats( data, at, cameraMarkerName, defaultCameraTrack, defaultHudPath );
+		var attachments = ReadAttachments( data, vehicleTag.Cache.Game.Offsets.SoundPlacements );
 
-		var boostPeakPower = data.F32( 0x288 );
+		var boostPeakPower = data.F32( at.Unit( 0x288 ) );
 		var boost = new HavokBoostParams(
 			Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0 || boostPeakPower > 0f,
 			PeakPower: boostPeakPower,
-			RisePower: data.F32( 0x28C ),
-			PeakTime: data.F32( 0x290 ),
-			FallPower: data.F32( 0x294 ),
-			DeadTime: data.F32( 0x298 ) );
+			RisePower: data.F32( at.Unit( 0x28C ) ),
+			PeakTime: data.F32( at.Unit( 0x290 ) ),
+			FallPower: data.F32( at.Unit( 0x294 ) ),
+			DeadTime: data.F32( at.Unit( 0x298 ) ) );
 
-		var antiGravityPoints = ReadAntiGravityPoints( data, markers );
-		var frictionPoints = ReadFrictionPoints( data, markers );
+		var antiGravityPoints = ReadAntiGravityPoints( data, at, markers );
+		var frictionPoints = ReadFrictionPoints( data, at, markers );
 		var hasEBrake = frictionPoints.Any( p => (p.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0 );
 
-		var (kind, jeep, tank, scout, fighter, chopper, vtol, plane) = ReadPhysicsType( data, markers, hasEBrake );
+		var (kind, jeep, tank, scout, fighter, chopper, vtol, plane) = ReadPhysicsType( data, at, markers, hasEBrake );
 
-		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( 0x34C ), data.F32( 0x350 ) );
-		var gravityScale = data.F32( 0x360 );
+		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( at.Unit( 0x34C ) ), data.F32( at.Unit( 0x350 ) ) );
+		var gravityScale = data.F32( at.Unit( 0x360 ) );
 		var accelScale = data.F32( 0x14 );
-		var aimingVelMax = data.F32( 0x188 );
-		var aimingAccelMax = data.F32( 0x18C );
+		var aimingVelMax = data.F32( at.Unit( 0x188 ) );
+		var aimingAccelMax = data.F32( at.Unit( 0x18C ) );
 		var collision = ReadCollisionDamage( vehicleTag, data );
 
 		return new HavokVehicleDefinition
@@ -101,21 +102,21 @@ public static class VehicleReader
 			HullShapes = hull,
 			BoundingRadius = obj.BoundingRadius > 0f ? obj.BoundingRadius : 2f,
 			AccelerationScale = accelScale > 0f ? accelScale : 1f,
-			GroundFriction = data.F32( 0x33C ),
-			GroundDepth = data.F32( 0x340 ),
-			GroundDampFactor = data.F32( 0x344 ),
-			GroundMovingFriction = data.F32( 0x348 ),
+			GroundFriction = data.F32( at.Unit( 0x33C ) ),
+			GroundDepth = data.F32( at.Unit( 0x340 ) ),
+			GroundDampFactor = data.F32( at.Unit( 0x344 ) ),
+			GroundMovingFriction = data.F32( at.Unit( 0x348 ) ),
 			MinimumSlopeK = minSlopeK,
 			MaximumSlopeK = maxSlopeK,
-			MaximumFrictionAcceleration = data.F32( 0x354 ),
-			MaximumUpdatePeriod = data.F32( 0x36C ),
-			MaximumRemoteUpdatePeriod = data.F32( 0x370 ),
-			AntiGravityBankLift = data.F32( 0x358 ),
-			SteeringBankReactionScale = data.F32( 0x35C ),
+			MaximumFrictionAcceleration = data.F32( at.Unit( 0x354 ) ),
+			MaximumUpdatePeriod = data.F32( at.Unit( 0x36C ) ),
+			MaximumRemoteUpdatePeriod = data.F32( at.Unit( 0x370 ) ),
+			AntiGravityBankLift = data.F32( at.Unit( 0x358 ) ),
+			SteeringBankReactionScale = data.F32( at.Unit( 0x35C ) ),
 			GravityScale = gravityScale > 0f ? gravityScale : 1f,
-			PhysicsRadius = data.F32( 0x364 ),
-			MinFlipAngularVelocity = data.F32( 0x39C ),
-			MaxFlipAngularVelocity = data.F32( 0x3A0 ),
+			PhysicsRadius = data.F32( at.Unit( 0x364 ) ),
+			MinFlipAngularVelocity = data.F32( at.Unit( 0x39C ) ),
+			MaxFlipAngularVelocity = data.F32( at.Unit( 0x3A0 ) ),
 			DriverPowerupTime = driverUp,
 			DriverPowerdownTime = driverDown,
 			GunnerPowerupTime = gunnerUp,
@@ -140,9 +141,9 @@ public static class VehicleReader
 			Markers = markers,
 			Attachments = attachments,
 			Suspensions = ReadSuspensions( render, hlmt?.Animation ),
-			SuspensionSoundPath = TagPath( data.Reference( 0x3BC ) ),
+			SuspensionSoundPath = TagPath( data.Reference( at.Unit( 0x3BC ) ) ),
 			CrashSoundPath = "",
-			SpecialEffectPath = TagPath( data.Reference( 0x3CC ) ),
+			SpecialEffectPath = TagPath( data.Reference( at.Unit( 0x3CC ) ) ),
 			CollisionDamage = collision.Own,
 			BoostCollisionDamage = collision.Boost,
 			PlayerCollisionDamage = collision.Player,
@@ -155,17 +156,18 @@ public static class VehicleReader
 		};
 	}
 
-	// The object's cddf (+0x54) and boost cddf (+0x278), and the multiplayer biped's, each resolved against the globals' default cddf (+0x4FC); the globals' collision damage effect (+0x4EC) gives the upper bound.
+	// The object's cddf (+0x54) and boost cddf (+0x278), and the multiplayer biped's, each resolved against the globals' default cddf (+0x4FC); the globals' collision damage effect (+0x4EC) gives the upper bound. Offsets are Halo 3's.
 	static (CollisionDamageDefinition Own, CollisionDamageDefinition? Boost, CollisionDamageDefinition Player, CollisionDamageDefinition Default, float UpperBound) ReadCollisionDamage( TagEntry vehicleTag, TagView data )
 	{
 		var matg = vehicleTag.Cache.Tags.FirstOrDefault( t => t.Address != 0 && t.Class == GlobalsClass );
 		var globals = matg?.Data ?? default;
-		var defaults = matg is null ? default : Cddf( globals.Reference( 0x4FC ) ) ?? default;
-		var effect = matg is null ? null : globals.Reference( 0x4EC );
+		var g = vehicleTag.Cache.Game.Offsets.Globals;
+		var defaults = matg is null ? default : Cddf( globals.Reference( g.Move( 0x4FC ) ) ) ?? default;
+		var effect = matg is null ? null : globals.Reference( g.Move( 0x4EC ) );
 		var upper = effect is { Address: not 0 } ? MathF.Max( effect.Data.F32( 0x20 ), effect.Data.F32( 0x24 ) ) : 100f;
-		var biped = matg is null ? null : globals.Block( 0x440, 0x5C ).Select( r => r.Reference( 0x28 ) ).FirstOrDefault( u => u is { Address: not 0 } );
+		var biped = matg is null ? null : globals.Block( g.Move( 0x440 ), 0x5C ).Select( r => r.Reference( 0x28 ) ).FirstOrDefault( u => u is { Address: not 0 } );
 		var player = (biped is not null ? Cddf( biped.Data.Reference( 0x54 ) ) : null) ?? default;
-		return ((Cddf( data.Reference( 0x54 ) ) ?? default).Resolve( defaults ), Cddf( data.Reference( 0x278 ) )?.Resolve( defaults ), player.Resolve( defaults ), defaults, upper);
+		return ((Cddf( data.Reference( 0x54 ) ) ?? default).Resolve( defaults ), Cddf( data.Reference( vehicleTag.Cache.Game.Offsets.Object.Unit( 0x278 ) ) )?.Resolve( defaults ), player.Resolve( defaults ), defaults, upper);
 	}
 
 	static CollisionDamageDefinition? Cddf( TagEntry tag )
@@ -350,9 +352,9 @@ public static class VehicleReader
 		return result;
 	}
 
-	static (float DriverUp, float DriverDown, float GunnerUp, float GunnerDown) ReadPoweredSeats( TagView data )
+	static (float DriverUp, float DriverDown, float GunnerUp, float GunnerDown) ReadPoweredSeats( TagView data, ObjectOffsets at )
 	{
-		var block = data.Block( 0x240, 0x8 );
+		var block = data.Block( at.Unit( 0x240 ), 0x8 );
 		var driverUp = block.Count > 0 ? block[0].F32( 0x0 ) : 0.5f;
 		var driverDown = block.Count > 0 ? block[0].F32( 0x4 ) : 0.5f;
 		var gunnerUp = block.Count > 1 ? block[1].F32( 0x0 ) : 0.5f;
@@ -360,10 +362,10 @@ public static class VehicleReader
 		return (driverUp, driverDown, gunnerUp, gunnerDown);
 	}
 
-	static List<string> ReadWeapons( TagView data )
+	static List<string> ReadWeapons( TagView data, ObjectOffsets at )
 	{
 		var list = new List<string>();
-		foreach ( var w in data.Block( 0x24C, 0x10 ) )
+		foreach ( var w in data.Block( at.Unit( 0x24C ), 0x10 ) )
 		{
 			var path = TagPath( w.Reference( 0x0 ) );
 			if ( !string.IsNullOrEmpty( path ) )
@@ -372,9 +374,9 @@ public static class VehicleReader
 		return list;
 	}
 
-	static List<HavokSeatDefinition> ReadSeats( TagView data, string unitCameraMarker, IReadOnlyList<Vector3> defaultTrack, string defaultHud )
+	static List<HavokSeatDefinition> ReadSeats( TagView data, ObjectOffsets at, string unitCameraMarker, IReadOnlyList<Vector3> defaultTrack, string defaultHud )
 	{
-		var block = data.Block( 0x258, 0xD4 );
+		var block = data.Block( at.Unit( 0x258 ), 0xD4 );
 		var seats = new List<HavokSeatDefinition>( block.Count );
 		for ( var i = 0; i < block.Count; i++ )
 		{
@@ -434,28 +436,28 @@ public static class VehicleReader
 		return Array.Empty<Vector3>();
 	}
 
-	static List<HavokVehicleAttachmentDefinition> ReadAttachments( TagView data )
+	static List<HavokVehicleAttachmentDefinition> ReadAttachments( TagView data, SoundPlacementsOffsets o )
 	{
 		var result = new List<HavokVehicleAttachmentDefinition>();
-		foreach ( var a in data.Block( 0xBC, 0x20 ) )
+		foreach ( var a in data.Block( o.AttachmentsBlock, o.AttachmentSize ) )
 		{
-			var typeTag = a.Reference( 0x0 );
+			var typeTag = a.Reference( o.AttachmentType );
 			if ( typeTag is not { Address: not 0 } || string.IsNullOrEmpty( typeTag.Path ) )
 				continue;
 
 			result.Add( new HavokVehicleAttachmentDefinition(
 				TagPath: TagPath( typeTag ),
 				Kind: typeTag.Class.ToString().TrimEnd(),
-				MarkerName: a.StringId( 0x10 ) ?? "",
-				PrimaryScale: a.StringId( 0x18 ) ?? "",
-				SecondaryScale: a.StringId( 0x1C ) ?? "" ) );
+				MarkerName: a.StringId( o.AttachmentMarker ) ?? "",
+				PrimaryScale: a.StringId( o.AttachmentPrimaryScale ) ?? "",
+				SecondaryScale: a.StringId( o.AttachmentSecondaryScale ) ?? "" ) );
 		}
 		return result;
 	}
 
-	static List<HavokAntiGravityPointDefinition> ReadAntiGravityPoints( TagView data, IReadOnlyList<HavokMarkerPose> markers )
+	static List<HavokAntiGravityPointDefinition> ReadAntiGravityPoints( TagView data, ObjectOffsets at, IReadOnlyList<HavokMarkerPose> markers )
 	{
-		var block = data.Block( 0x374, 0x4C );
+		var block = data.Block( at.Unit( 0x374 ), 0x4C );
 		var result = new List<HavokAntiGravityPointDefinition>( block.Count );
 		foreach ( var p in block )
 		{
@@ -480,9 +482,9 @@ public static class VehicleReader
 	}
 
 	// Halo multiplies friction by the raw fraction of total mass (7/7/6/6 on the Warthog), so it is kept as stored.
-	static List<HavokFrictionPointDefinition> ReadFrictionPoints( TagView data, IReadOnlyList<HavokMarkerPose> markers )
+	static List<HavokFrictionPointDefinition> ReadFrictionPoints( TagView data, ObjectOffsets at, IReadOnlyList<HavokMarkerPose> markers )
 	{
-		var block = data.Block( 0x380, 0x4C );
+		var block = data.Block( at.Unit( 0x380 ), 0x4C );
 		var result = new List<HavokFrictionPointDefinition>( block.Count );
 		foreach ( var p in block )
 		{
@@ -509,9 +511,9 @@ public static class VehicleReader
 
 	static (HavokVehicleKind Kind, HumanJeepParams Jeep, HumanTankParams Tank, AlienScoutParams Scout,
 		AlienFighterParams Fighter, ChopperParams Chopper, VtolParams Vtol, HumanPlaneParams Plane) ReadPhysicsType(
-			TagView data, IReadOnlyList<HavokMarkerPose> markers, bool hasEBrake )
+			TagView data, ObjectOffsets at, IReadOnlyList<HavokMarkerPose> markers, bool hasEBrake )
 	{
-		if ( data.Block( 0x2CC, 0x40 ) is { Count: > 0 } jeepBlock )
+		if ( data.Block( at.Unit( 0x2CC ), 0x40 ) is { Count: > 0 } jeepBlock )
 		{
 			var b = jeepBlock[0];
 			var jeep = new HumanJeepParams(
@@ -524,7 +526,7 @@ public static class VehicleReader
 			return (HavokVehicleKind.HumanJeep, jeep, null, null, null, null, null, null);
 		}
 
-		if ( data.Block( 0x2C0, 0x58 ) is { Count: > 0 } tankBlock )
+		if ( data.Block( at.Unit( 0x2C0 ), 0x58 ) is { Count: > 0 } tankBlock )
 		{
 			var b = tankBlock[0];
 			var tank = new HumanTankParams(
@@ -545,7 +547,7 @@ public static class VehicleReader
 			return (HavokVehicleKind.HumanTank, null, tank, null, null, null, null, null);
 		}
 
-		if ( data.Block( 0x2E4, 0x70 ) is { Count: > 0 } scoutBlock )
+		if ( data.Block( at.Unit( 0x2E4 ), 0x70 ) is { Count: > 0 } scoutBlock )
 		{
 			var b = scoutBlock[0];
 			var scout = new AlienScoutParams(
@@ -573,7 +575,7 @@ public static class VehicleReader
 			return (HavokVehicleKind.AlienScout, null, null, scout, null, null, null, null);
 		}
 
-		if ( data.Block( 0x2F0, 0x64 ) is { Count: > 0 } fighterBlock )
+		if ( data.Block( at.Unit( 0x2F0 ), 0x64 ) is { Count: > 0 } fighterBlock )
 		{
 			var b = fighterBlock[0];
 			var flyingTorque = b.F32( 0x34 );
@@ -603,7 +605,7 @@ public static class VehicleReader
 			return (HavokVehicleKind.AlienFighter, null, null, null, fighter, null, null, null);
 		}
 
-		if ( data.Block( 0x320, 0x70 ) is { Count: > 0 } chopperBlock )
+		if ( data.Block( at.Unit( 0x320 ), 0x70 ) is { Count: > 0 } chopperBlock )
 		{
 			var b = chopperBlock[0];
 			var chopper = new ChopperParams(
@@ -627,7 +629,7 @@ public static class VehicleReader
 			return (HavokVehicleKind.Chopper, null, null, null, null, chopper, null, null);
 		}
 
-		if ( data.Block( 0x314, 0x74 ) is { Count: > 0 } vtolBlock )
+		if ( data.Block( at.Unit( 0x314 ), 0x74 ) is { Count: > 0 } vtolBlock )
 		{
 			var b = vtolBlock[0];
 			var leftMarker = b.StringId( 0xC ) ?? "";
@@ -668,7 +670,7 @@ public static class VehicleReader
 			return (HavokVehicleKind.Vtol, null, null, null, null, null, vtol, null);
 		}
 
-		if ( data.Block( 0x2D8, 0x4C ) is { Count: > 0 } planeBlock )
+		if ( data.Block( at.Unit( 0x2D8 ), 0x4C ) is { Count: > 0 } planeBlock )
 		{
 			var b = planeBlock[0];
 			VariableSpeedDefinition Speed( int at ) => new( b.F32( at ), b.F32( at + 4 ), b.F32( at + 8 ), b.F32( at + 0xC ) );

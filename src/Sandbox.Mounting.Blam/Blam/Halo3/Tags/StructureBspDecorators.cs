@@ -107,7 +107,6 @@ public sealed class StructureBspDecorators
 
 		var groups = new List<DecoratorGroup>();
 		var clusters = d.Block( at.Clusters, 0x118 );
-
 		for ( var c = 0; c < clusters.Count; c++ )
 		{
 			foreach ( var g in clusters[c].Block( 0xE8, 0x3C ) )

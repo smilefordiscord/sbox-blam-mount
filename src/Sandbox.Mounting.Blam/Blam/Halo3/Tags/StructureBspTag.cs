@@ -31,8 +31,7 @@ public sealed record StructureInstance( int Index, float Scale, Vector3 Forward,
 	public Vector3 TransformDirection( Vector3 d ) => d.X * Forward + d.Y * Left + d.Z * Up;
 }
 
-// An instanced geometry definition (in the BSP's tag resources): its mesh
- in the lightmap BSP's geometry, its compression bounds, its own collision.
+// An instanced geometry definition (in the BSP's tag resources): its mesh in the lightmap BSP's geometry, its compression bounds, its own collision.
 public sealed record InstancedGeometryDefinition( int Index, int Mesh, int Compression, Vector3 BoundingOffset, float BoundingRadius, CollisionBsp Collision );
 
 public sealed record StructureCollisionMaterial( TagEntry Shader, int GlobalMaterial );
@@ -166,7 +165,6 @@ public sealed class StructureBspTag
 	{
 		var at = tag.Cache.Game.Offsets.StructureBsp;
 		var data = tag.Cache.Resources.Read( tag.Data.U32( at.TagResources ) );
-
 		if ( data is null || !data.HasPrimary )
 			return null;
 

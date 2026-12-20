@@ -72,7 +72,7 @@ public sealed class PlayerDamage
 	{
 		if ( PlayerRepresentation.SpartanUnit( cache ) is not { Address: not 0 } unit ) return null;
 		if ( unit.Data.Reference( cache.Layouts.ObjectDefinition.Offset( "model" ) ) is not { Address: not 0 } model ) return null;
-		var info = model.Data.Element( 0x88, 0xA4, 0 ); // hlmt new damage info
+		var info = model.Data.Element( cache.Game.Offsets.Model.DamageInfo, 0xA4, 0 ); // hlmt new damage info
 		if ( info.IsNull || !(info.F32( 0xC ) > 0) ) return null;
 		return new PlayerDamage( cache.Globals.Data, unit.Data, info );
 	}
@@ -91,9 +91,10 @@ public sealed class PlayerDamage
 		HealthRechargeVelocity = info.F32( 0x88 );
 
 		// matg damage table 0 is the normal one. The second is for the Tilt skull.
-		var table = globals.Element( 0x3EC, 0xC, 0 );
+		var at = globals.Cache.Game.Offsets.Globals;
+		var table = globals.Element( at.Move( 0x3EC ), 0xC, 0 );
 		if ( table.IsNull ) return;
-		foreach ( var material in globals.Block( 0x464, 0x170 ) )
+		foreach ( var material in globals.Block( at.Move( 0x464 ), at.MaterialSize ) )
 		{
 			var name = material.StringId( 0 );
 			if ( name != BodyMaterial && name != ShieldMaterial ) continue;
