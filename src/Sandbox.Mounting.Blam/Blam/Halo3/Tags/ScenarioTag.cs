@@ -268,6 +268,8 @@ public sealed record ScenarioOffsets
 	public int PlayerStartingLocations { get; init; } = 0x24C;
 	public int PlayerStartingLocationSize { get; init; } = 0x18;
 	public bool PlayerStartingLocationIsInsertionPoint { get; init; }
+	// ODST stores 0 for campaign and 1 for Firefight at +0x16.
+	public bool PlayerStartingLocationHasSurvivalType { get; init; }
 
 	// Trigger volumes: the element, where its forward, up, position and extents start, its kill trigger index, and sector prism element size (0x50 ODST, 0x70 Reach).
 	public int TriggerVolumes { get; init; } = 0x258;

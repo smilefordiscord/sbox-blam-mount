@@ -732,6 +732,8 @@ public sealed record Gen3Game
 			MapVariantPalettes = [.. h3.Scenario.MapVariantPalettes.Select( p => (p.Name, Scenario( p.Block )) )],
 			PlayerStartingLocations = 0x280,
 			PlayerStartingLocationSize = 0x1C,
+			PlayerStartingLocationIsInsertionPoint = true,
+			PlayerStartingLocationHasSurvivalType = true,
 			TriggerVolumes = 0x28C,
 			TriggerVolumeSize = 0x7C,
 			TriggerVolumeBox = 0x10,

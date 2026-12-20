@@ -44,7 +44,7 @@ public sealed class ScenarioPlan
 	public static ushort AllBsps( ScenarioTag scenario ) =>
 		scenario.StructureBspCount >= 16 ? ushort.MaxValue : (ushort)((1 << scenario.StructureBspCount) - 1);
 
-	public ScenarioPlan( ScenarioTag scenario, ushort shownBsps )
+	public ScenarioPlan( ScenarioTag scenario, ushort shownBsps, ZoneSetScene zoneSet = null )
 	{
 		Scenario = scenario;
 		ShownBsps = shownBsps;
@@ -52,7 +52,6 @@ public sealed class ScenarioPlan
 		Sky = SkyFor( scenario, shownBsps );
 		_shownSky = Sky is null ? -1 : IndexOf( scenario.Skies, Sky );
 		var skyObjects = scenario.Skies.Select( s => s.Object ).Where( o => o is not null ).ToHashSet();
-		var at = scenario.Tag.Cache.Game.Offsets.Scenario;
 		var objects = new List<PlannedObject>();
 		var spawns = new List<PlannedSpawn>();
 		foreach ( var placement in scenario.Placements )
@@ -84,16 +83,65 @@ public sealed class ScenarioPlan
 		// Initial spawns first, so the map preview looks out from one.
 		spawns = spawns.OrderBy( s => s.Initial ? 0 : 1 ).ToList();
 		if ( spawns.Count == 0 )
-		{
-			foreach ( var start in scenario.PlayerStartingLocations )
-			{
-				if ( at.PlayerStartingLocationIsInsertionPoint || start.Bsp < 0 || start.Bsp >= 16 || (shownBsps >> start.Bsp & 1) != 0 )
-					spawns.Add( new PlannedSpawn( start.Position, start.Facing, null, null, true ) );
-			}
-		}
+			spawns.AddRange( PlayerStarts( scenario, shownBsps, zoneSet ) );
 
 		Objects = objects;
 		Spawns = spawns;
+	}
+
+	// Player starting locations filtered for a scene (Halo 3 BSP index, ODST insertion point + survival flag, Reach Firefight Spartan/Elite flags).
+	public static List<PlannedSpawn> PlayerStarts( ScenarioTag scenario, ushort shownBsps, ZoneSetScene zoneSet = null )
+	{
+		var at = scenario.Tag.Cache.Game.Offsets.Scenario;
+		return FilterPlayerStarts( scenario.PlayerStartingLocations, shownBsps, zoneSet, at.PlayerStartingLocationIsInsertionPoint, at.PlayerStartingLocationHasSurvivalType, scenario.IsSurvival() );
+	}
+
+	// Engine-free start selection helper, also callable directly from synthetic tests.
+	public static List<PlannedSpawn> FilterPlayerStarts( IReadOnlyList<PlayerStartingLocation> starts, ushort shownBsps, ZoneSetScene zoneSet,
+		bool isInsertionPoint, bool hasSurvivalType, bool isSurvivalScenario )
+	{
+		var spawns = new List<PlannedSpawn>();
+		if ( zoneSet is not null && isInsertionPoint )
+		{
+			foreach ( var start in starts )
+			{
+				if ( start.Bsp == zoneSet.InsertionPoint && (!zoneSet.SurvivalOnly || !hasSurvivalType || start.CampaignPlayerType == 1) )
+					spawns.Add( new PlannedSpawn( start.Position, start.Facing, null, null, true ) );
+			}
+			return spawns;
+		}
+
+		if ( hasSurvivalType )
+		{
+			foreach ( var start in starts )
+			{
+				if ( start.CampaignPlayerType == 0 )
+					spawns.Add( new PlannedSpawn( start.Position, start.Facing, null, null, true ) );
+			}
+			if ( spawns.Count > 0 )
+				return spawns;
+		}
+
+		if ( isSurvivalScenario && isInsertionPoint )
+		{
+			// Reach Firefight stores Spartan (bit 0) and Elite (bit 1) flags at +0x16; skip dummy flags==0 starts (ff_unearthed[0]) and put Spartans first.
+			var survivalStarts = starts.Where( s => (s.CampaignPlayerType & 3) != 0 )
+				.OrderBy( s => (s.CampaignPlayerType & 1) != 0 ? 0 : 1 )
+				.ToList();
+			if ( survivalStarts.Count > 0 )
+			{
+				foreach ( var start in survivalStarts )
+					spawns.Add( new PlannedSpawn( start.Position, start.Facing, null, null, (start.CampaignPlayerType & 1) != 0 ) );
+				return spawns;
+			}
+		}
+
+		foreach ( var start in starts )
+		{
+			if ( isInsertionPoint || start.Bsp < 0 || start.Bsp >= 16 || (shownBsps >> start.Bsp & 1) != 0 )
+				spawns.Add( new PlannedSpawn( start.Position, start.Facing, null, null, true ) );
+		}
+		return spawns;
 	}
 
 	static int IndexOf( IReadOnlyList<ScenarioSky> skies, ScenarioSky sky )

@@ -12,8 +12,8 @@ static class Halo3DecalBuilder
 	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models ) => Build( mount, cache, models, Start( mount, cache ) );
 
 	// Starts projecting every BSP's decals on a worker, inside the mount's Read so shutdown waits for it.
-	public static Task<List<PreparedBsp>> Start( Gen3Mount mount, CacheFile cache, CancellationToken cancel = default ) =>
-		Task.Run( () => mount.Read( () => Prepare( mount, cache, cancel ) ), cancel );
+	public static Task<List<PreparedBsp>> Start( Gen3Mount mount, CacheFile cache, CancellationToken cancel = default, uint? bspMask = null ) =>
+		Task.Run( () => mount.Read( () => Prepare( mount, cache, bspMask, cancel ) ), cancel );
 
 	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models, Task<List<PreparedBsp>> prepared )
 	{
@@ -42,7 +42,7 @@ static class Halo3DecalBuilder
 
 	internal sealed record PreparedBsp( ScenarioStructureBsp Reference, StructureBspTag Bsp, List<PreparedDecal> Decals, List<AlbedoRegion> Albedo );
 
-	static List<PreparedBsp> Prepare( Gen3Mount mount, CacheFile cache, CancellationToken cancel )
+	static List<PreparedBsp> Prepare( Gen3Mount mount, CacheFile cache, uint? bspMask, CancellationToken cancel )
 	{
 		var scenario = new ScenarioTag( cache.Scenario );
 		var bsps = new ScenarioStructureBsps( cache );
@@ -51,7 +51,7 @@ static class Halo3DecalBuilder
 		var vmf = StructureBspBuilder.Vmf( cache, scenario );
 		var airProbes = vmf is null ? null : ScenarioLightmapProbes.For( scenario, vmf.Sky )?.AirProbes.Where( a => !a.Probe.IsZero ).ToList();
 		var prepared = new List<PreparedBsp>();
-		foreach ( var reference in bsps.SceneBsps )
+		foreach ( var reference in bspMask is { } mask ? bsps.BspsInMask( mask ) : bsps.SceneBsps )
 		{
 			cancel.ThrowIfCancellationRequested();
 			if ( reference.Bsp is null )

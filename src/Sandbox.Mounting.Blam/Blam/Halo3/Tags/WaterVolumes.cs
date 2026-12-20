@@ -15,7 +15,7 @@ public sealed class WaterVolumes
 
 	public IReadOnlyList<Volume> Volumes { get; }
 
-	public WaterVolumes( CacheFile cache )
+	public WaterVolumes( CacheFile cache, uint? bspMask = null, uint? designMask = null )
 	{
 		var volumes = new List<Volume>();
 		var scenario = cache?.Scenario?.Data ?? default;
@@ -71,13 +71,23 @@ public sealed class WaterVolumes
 
 			if ( at.StructureDesigns >= 0 )
 			{
-				foreach ( var d in scenario.Block( at.StructureDesigns, at.StructureDesignSize ) )
-					ReadDesign( d.Reference( 0 ) );
+				var designs = scenario.Block( at.StructureDesigns, at.StructureDesignSize );
+				for ( var i = 0; i < designs.Count; i++ )
+				{
+					if ( designMask is { } mask && (i >= 32 || (mask & 1u << i) == 0) )
+						continue;
+					ReadDesign( designs[i].Reference( 0 ) );
+				}
 			}
 			else if ( at.StructureBspDesign >= 0 )
 			{
-				foreach ( var bsp in scenario.Block( at.StructureBsps, at.StructureBspSize ) )
-					ReadDesign( bsp.Reference( at.StructureBspDesign ) );
+				var bsps = scenario.Block( at.StructureBsps, at.StructureBspSize );
+				for ( var i = 0; i < bsps.Count; i++ )
+				{
+					if ( bspMask is { } mask && (i >= 32 || (mask & 1u << i) == 0) )
+						continue;
+					ReadDesign( bsps[i].Reference( at.StructureBspDesign ) );
+				}
 			}
 		}
 		Volumes = volumes;

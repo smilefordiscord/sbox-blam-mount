@@ -165,6 +165,11 @@ public abstract class Gen3Mount : MccMount
 						Step( "props", context, _ => DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: sandboxSource ) );
 					}
 					context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath, Profile.Maps ) );
+					foreach ( var sub in Profile.ZoneSetScenes )
+					{
+						if ( sub.Matches( cache.Name ) )
+							context.Add( ResourceType.Scene, $"maps/{sub.SceneKey}", new ScenarioSceneLoader( mapPath, Profile.Maps, zoneSet: sub ) );
+					}
 					// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
 					context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, Profile.Maps, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
 					if ( sandboxSource && objects )
