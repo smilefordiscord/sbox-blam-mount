@@ -1244,7 +1244,7 @@ halo3/005_intro tag:phmo 67 0 572A347E4DC86152
 halo3/005_intro tag:pmov 14 0 24092758DD822B06
 halo3/005_intro tag:prt3 469 0 0D251AF8214569AD
 halo3/005_intro tag:rm 288 0 B7361BD328926B54
-halo3/005_intro tag:sbsp 3 0 E0F042D5DD85C28F
+halo3/005_intro tag:sbsp 3 0 8FE7C2901CD0E17B
 halo3/005_intro tag:scnr 1 0 1EA59CA750AE34F3
 halo3/005_intro tag:sefc 21 0 D102CB911F9E6AFB
 halo3/005_intro visibility 1 0 D8392C7C92CC5D38
@@ -1282,7 +1282,7 @@ halo3/010_jungle tag:phmo 219 0 B5C3A093FFB91AED
 halo3/010_jungle tag:pmov 17 0 931F7B0B62D08087
 halo3/010_jungle tag:prt3 555 0 041322382C7B1B65
 halo3/010_jungle tag:rm 551 0 0BFB16A6A430087A
-halo3/010_jungle tag:sbsp 13 0 6BAD0757279B0AC1
+halo3/010_jungle tag:sbsp 13 0 A59D3F5F834F2816
 halo3/010_jungle tag:scnr 1 0 01B978498DCD9A8F
 halo3/010_jungle tag:sefc 21 0 7FCC625A73DAAF08
 halo3/010_jungle visibility 1 0 7E66594CB4C3D5F3
@@ -1320,7 +1320,7 @@ halo3/020_base tag:phmo 271 0 06FCD20D52B01592
 halo3/020_base tag:pmov 17 0 931F7B0B62D08087
 halo3/020_base tag:prt3 558 0 84ACEB5E0654A05F
 halo3/020_base tag:rm 753 0 FAC2C5E0F72540E5
-halo3/020_base tag:sbsp 10 0 95663CFC31E793AA
+halo3/020_base tag:sbsp 10 0 618DE203993A2E56
 halo3/020_base tag:scnr 1 0 465627AB67C8B73C
 halo3/020_base tag:sefc 23 0 64EE5877C8FB42B6
 halo3/020_base visibility 1 0 DDACC3744C5EBA2F
@@ -1358,7 +1358,7 @@ halo3/030_outskirts tag:phmo 249 0 152B64BED4DEFC34
 halo3/030_outskirts tag:pmov 18 0 EF9B50BF437F6DC4
 halo3/030_outskirts tag:prt3 505 0 333C6FAEE116B3D0
 halo3/030_outskirts tag:rm 719 0 7666F093637582CA
-halo3/030_outskirts tag:sbsp 6 0 748D4AD2417D210A
+halo3/030_outskirts tag:sbsp 6 0 C2C632BF3DE138D9
 halo3/030_outskirts tag:scnr 1 0 FF9CEA514999743A
 halo3/030_outskirts tag:sefc 19 0 2B2EB641D1DDEB96
 halo3/030_outskirts visibility 1 0 BD9969DD9EA7B6F3
@@ -1396,7 +1396,7 @@ halo3/040_voi tag:phmo 346 0 C1BDD404E0A95134
 halo3/040_voi tag:pmov 19 0 AE25D2DB9831B898
 halo3/040_voi tag:prt3 662 0 CF31AB225AB85F9F
 halo3/040_voi tag:rm 858 0 9DF333EC3A0F279E
-halo3/040_voi tag:sbsp 9 0 A9D22A3D94518224
+halo3/040_voi tag:sbsp 9 0 5FBAB30554D57A01
 halo3/040_voi tag:scnr 1 0 E32CFEFDB995A278
 halo3/040_voi tag:sefc 30 0 0791611FCD75846D
 halo3/040_voi visibility 1 0 93144B8F66DF50E6
@@ -1434,7 +1434,7 @@ halo3/050_floodvoi tag:phmo 344 0 057DEB097E21709A
 halo3/050_floodvoi tag:pmov 17 0 B793C8F28D9AF574
 halo3/050_floodvoi tag:prt3 584 0 F0EA53118F3EC964
 halo3/050_floodvoi tag:rm 893 0 D6DA068F3F1B8422
-halo3/050_floodvoi tag:sbsp 9 0 83C48F54BEE31A0E
+halo3/050_floodvoi tag:sbsp 9 0 A2E2F4EE3712E80E
 halo3/050_floodvoi tag:scnr 1 0 3C10B9D6E0AD2B97
 halo3/050_floodvoi tag:sefc 21 0 E852DE2822154226
 halo3/050_floodvoi visibility 1 0 57C54E9FF1B4F7B1
@@ -1472,7 +1472,7 @@ halo3/070_waste tag:phmo 341 0 3A25358E054DC72D
 halo3/070_waste tag:pmov 17 0 931F7B0B62D08087
 halo3/070_waste tag:prt3 637 0 535206BB12715DDA
 halo3/070_waste tag:rm 877 0 B40A84BC73D21054
-halo3/070_waste tag:sbsp 13 0 B3B97965B729D35F
+halo3/070_waste tag:sbsp 13 0 ACF056A6BD6360E8
 halo3/070_waste tag:scnr 1 0 C463F9AB430BE088
 halo3/070_waste tag:sefc 25 0 5E681BCD4C621B6B
 halo3/070_waste visibility 1 0 FC7B2BEB302D1747
@@ -1510,7 +1510,7 @@ halo3/100_citadel tag:phmo 329 0 E182B40FC98474BA
 halo3/100_citadel tag:pmov 17 0 931F7B0B62D08087
 halo3/100_citadel tag:prt3 672 0 BE8282722C5C19C9
 halo3/100_citadel tag:rm 839 0 CE1F39609A51BACC
-halo3/100_citadel tag:sbsp 16 0 BAFAA98B4B91CD06
+halo3/100_citadel tag:sbsp 16 0 5C5EBF0C07F10BCC
 halo3/100_citadel tag:scnr 1 0 F9534B5A2EEAC80A
 halo3/100_citadel tag:sefc 24 0 8B3D8A936C7540ED
 halo3/100_citadel visibility 1 0 EF58D04FC80F73C4
@@ -1548,7 +1548,7 @@ halo3/110_hc tag:phmo 153 0 B214D78FCD4580AF
 halo3/110_hc tag:pmov 16 0 C7A360D7C152CC92
 halo3/110_hc tag:prt3 555 0 F7BA53CB881C0EFE
 halo3/110_hc tag:rm 516 0 144888D04D2593E9
-halo3/110_hc tag:sbsp 8 0 DEE25B9F43F30C84
+halo3/110_hc tag:sbsp 8 0 D35A0ECA2642210C
 halo3/110_hc tag:scnr 1 0 52F75891EE5B141C
 halo3/110_hc tag:sefc 23 0 4913091285FB9748
 halo3/110_hc visibility 1 0 5A69222E8857B4F6
@@ -1586,7 +1586,7 @@ halo3/120_halo tag:phmo 303 0 C2A14B5427A74C74
 halo3/120_halo tag:pmov 17 0 048D996A2B9C9D29
 halo3/120_halo tag:prt3 626 0 34889EB62D22D635
 halo3/120_halo tag:rm 686 0 47D04C842145090D
-halo3/120_halo tag:sbsp 11 0 D98006AB10888B55
+halo3/120_halo tag:sbsp 11 0 801CA6C7465F4D12
 halo3/120_halo tag:scnr 1 0 2C76A2A4E5B972E3
 halo3/120_halo tag:sefc 27 0 FB5BAA752E29172F
 halo3/120_halo visibility 1 0 A44C73C5CFBD1483
@@ -1624,7 +1624,7 @@ halo3/130_epilogue tag:phmo 62 0 BD77C99F20D16B2A
 halo3/130_epilogue tag:pmov 14 0 BED1280ED6B9714C
 halo3/130_epilogue tag:prt3 378 0 DA459D81CE24BCA9
 halo3/130_epilogue tag:rm 322 0 FE936EBCF2E457FF
-halo3/130_epilogue tag:sbsp 4 0 FFE5DE613C4ABCE6
+halo3/130_epilogue tag:sbsp 4 0 505303EA72A582C3
 halo3/130_epilogue tag:scnr 1 0 FBDD6ECF4DDFAD79
 halo3/130_epilogue tag:sefc 20 0 74AFADDB28ED922B
 halo3/130_epilogue visibility 1 0 42E29219D446F07B
@@ -1661,7 +1661,7 @@ halo3/armory tag:phmo 210 0 D88A66E786C35F1B
 halo3/armory tag:pmov 16 0 69E8F6C70D315528
 halo3/armory tag:prt3 569 0 1214DAC5685A909C
 halo3/armory tag:rm 1056 0 497D15730EF4E912
-halo3/armory tag:sbsp 1 0 B0600AAAD4164C94
+halo3/armory tag:sbsp 1 0 F36728120E94BAB7
 halo3/armory tag:scnr 1 0 8061CACBF7B47AFD
 halo3/armory tag:sefc 21 0 9CCE4287C241D478
 halo3/armory visibility 1 0 87E676B2E5A21E8C
@@ -1699,7 +1699,7 @@ halo3/bunkerworld tag:phmo 243 0 0EBE703E8923D1C9
 halo3/bunkerworld tag:pmov 15 0 CF1454701C908DC8
 halo3/bunkerworld tag:prt3 570 0 169250A6F5FF52C0
 halo3/bunkerworld tag:rm 1050 0 280AE5F08AAA9DE0
-halo3/bunkerworld tag:sbsp 1 0 A275B6F178B4C6C0
+halo3/bunkerworld tag:sbsp 1 0 7833F93678CA69A3
 halo3/bunkerworld tag:scnr 1 0 A38B2176D8D0DB1C
 halo3/bunkerworld tag:sefc 20 0 41E2E9EFBC0D5ECE
 halo3/bunkerworld visibility 1 0 65B9B1A0CB34D539
@@ -1735,7 +1735,7 @@ halo3/chill tag:phmo 174 0 E0B47EBB5B5B5550
 halo3/chill tag:pmov 15 0 CF1454701C908DC8
 halo3/chill tag:prt3 561 0 D2115CA690E72F5E
 halo3/chill tag:rm 948 0 76A41241E01EE0FA
-halo3/chill tag:sbsp 1 0 7EA6B4388353FDDF
+halo3/chill tag:sbsp 1 0 F595DE661934B2D5
 halo3/chill tag:scnr 1 0 F04AE25FFCE4D977
 halo3/chill tag:sefc 19 0 66678ACEBDA011DC
 halo3/chill visibility 1 0 D5616BC05690BB3C
@@ -1772,7 +1772,7 @@ halo3/chillout tag:phmo 131 0 E738149BB6DD7D94
 halo3/chillout tag:pmov 17 0 048D996A2B9C9D29
 halo3/chillout tag:prt3 549 0 B7FD14933F2CA331
 halo3/chillout tag:rm 910 0 38699B3E00C86A38
-halo3/chillout tag:sbsp 1 0 2902E74726599F2E
+halo3/chillout tag:sbsp 1 0 1CC6A87C31D26729
 halo3/chillout tag:scnr 1 0 55B6F754A52862C5
 halo3/chillout tag:sefc 28 0 80F67C6F1EDBFE43
 halo3/chillout visibility 1 0 F2078F99D33F7435
@@ -1808,7 +1808,7 @@ halo3/construct tag:phmo 166 0 1FDAE740EEBB22AA
 halo3/construct tag:pmov 15 0 CF1454701C908DC8
 halo3/construct tag:prt3 551 0 C61589C993C39550
 halo3/construct tag:rm 941 0 1021D945043F553C
-halo3/construct tag:sbsp 1 0 A2BAFDD717BF63F9
+halo3/construct tag:sbsp 1 0 2D569599D80A0665
 halo3/construct tag:scnr 1 0 69F0DE533D094196
 halo3/construct tag:sefc 19 0 66678ACEBDA011DC
 halo3/construct visibility 1 0 D2322EBA9D104602
@@ -1846,7 +1846,7 @@ halo3/cyberdyne tag:phmo 226 0 16694EA83A33BE1D
 halo3/cyberdyne tag:pmov 15 0 CF1454701C908DC8
 halo3/cyberdyne tag:prt3 548 0 E24C243C1317B146
 halo3/cyberdyne tag:rm 1023 0 9F44E268BB5E6128
-halo3/cyberdyne tag:sbsp 1 0 0CC32B4D6D59A40A
+halo3/cyberdyne tag:sbsp 1 0 0312B46F230A4719
 halo3/cyberdyne tag:scnr 1 0 C1E83AF0A22E6F6F
 halo3/cyberdyne tag:sefc 19 0 66678ACEBDA011DC
 halo3/cyberdyne visibility 1 0 5DD7164E5614BEEC
@@ -1884,7 +1884,7 @@ halo3/deadlock tag:phmo 263 0 5821A42B49545297
 halo3/deadlock tag:pmov 16 0 87FC429504490BE8
 halo3/deadlock tag:prt3 575 0 0D441FDC534E3A4F
 halo3/deadlock tag:rm 1012 0 81DA208E67CACB54
-halo3/deadlock tag:sbsp 1 0 BE2357F736EEA526
+halo3/deadlock tag:sbsp 1 0 86A5C6D2EEF90D22
 halo3/deadlock tag:scnr 1 0 A820A3F66F93B160
 halo3/deadlock tag:sefc 20 0 6191DEA287BD0CC9
 halo3/deadlock visibility 1 0 15634888989F1630
@@ -1920,7 +1920,7 @@ halo3/descent tag:phmo 139 0 A204A7A9B7793DE8
 halo3/descent tag:pmov 17 0 048D996A2B9C9D29
 halo3/descent tag:prt3 555 0 E6C83A925B208D89
 halo3/descent tag:rm 992 0 75AB98B5A812D41B
-halo3/descent tag:sbsp 1 0 683BB7F14CF23F54
+halo3/descent tag:sbsp 1 0 F91BDB35BC18A1EB
 halo3/descent tag:scnr 1 0 556580CDCD439665
 halo3/descent tag:sefc 29 0 4615B56C979C59E2
 halo3/descent visibility 1 0 C9A0A1506350D7C3
@@ -1958,7 +1958,7 @@ halo3/docks tag:phmo 174 0 6B376020245189E5
 halo3/docks tag:pmov 16 0 69E8F6C70D315528
 halo3/docks tag:prt3 551 0 BFDC4365C5D7DA09
 halo3/docks tag:rm 1070 0 522B0D911E87B2B2
-halo3/docks tag:sbsp 1 0 3461F81CCE651699
+halo3/docks tag:sbsp 1 0 5F4FE64670F339E2
 halo3/docks tag:scnr 1 0 EFCA27320C826FAD
 halo3/docks tag:sefc 28 0 110B8B17E296E112
 halo3/docks visibility 1 0 1577AAAD5B822392
@@ -1994,7 +1994,7 @@ halo3/fortress tag:phmo 131 0 9E3163961FD004BE
 halo3/fortress tag:pmov 15 0 CF1454701C908DC8
 halo3/fortress tag:prt3 543 0 044EB1C1B868B1AD
 halo3/fortress tag:rm 891 0 9CD095D1F3B19BC0
-halo3/fortress tag:sbsp 1 0 1FBB632A2184CBC2
+halo3/fortress tag:sbsp 1 0 816902BBCB466702
 halo3/fortress tag:scnr 1 0 0406B78B99FDE653
 halo3/fortress tag:sefc 28 0 41A8DB03780B78EF
 halo3/fortress visibility 1 0 4BE0E16F3A7669D7
@@ -2031,7 +2031,7 @@ halo3/ghosttown tag:phmo 150 0 A875F41B83735711
 halo3/ghosttown tag:pmov 15 0 CF1454701C908DC8
 halo3/ghosttown tag:prt3 542 0 70D6CA27A413E7CD
 halo3/ghosttown tag:rm 925 0 C59BE207209287AF
-halo3/ghosttown tag:sbsp 1 0 32BAD2A1201C0579
+halo3/ghosttown tag:sbsp 1 0 0486B9FD7DAB8FAB
 halo3/ghosttown tag:scnr 1 0 E196F9F367BE71A9
 halo3/ghosttown tag:sefc 27 0 C27B4D99D7AB4BF0
 halo3/ghosttown visibility 1 0 277AE5F99D140F09
@@ -2068,7 +2068,7 @@ halo3/guardian tag:phmo 154 0 E995F94B537C1DC6
 halo3/guardian tag:pmov 15 0 CF1454701C908DC8
 halo3/guardian tag:prt3 539 0 57179FD8D16BE385
 halo3/guardian tag:rm 948 0 C284EF86337F273B
-halo3/guardian tag:sbsp 1 0 A87629BEC9CB4C41
+halo3/guardian tag:sbsp 1 0 44A8C77116CCB986
 halo3/guardian tag:scnr 1 0 696E6E5B7AF75BCF
 halo3/guardian tag:sefc 19 0 66678ACEBDA011DC
 halo3/guardian visibility 1 0 CE7D6E23190BD39C
@@ -2106,7 +2106,7 @@ halo3/isolation tag:phmo 185 0 221AC01C2AF4B448
 halo3/isolation tag:pmov 15 0 CF1454701C908DC8
 halo3/isolation tag:prt3 563 0 87A6AE878FC20183
 halo3/isolation tag:rm 955 0 241F5AD708294819
-halo3/isolation tag:sbsp 1 0 43CFFC9343597C42
+halo3/isolation tag:sbsp 1 0 4D6255B76B428FAB
 halo3/isolation tag:scnr 1 0 FD81792D22664B0C
 halo3/isolation tag:sefc 19 0 66678ACEBDA011DC
 halo3/isolation visibility 1 0 3830974FC531787C
@@ -2143,7 +2143,7 @@ halo3/lockout tag:phmo 173 0 13F1F4F7CB6FA13F
 halo3/lockout tag:pmov 16 0 69E8F6C70D315528
 halo3/lockout tag:prt3 548 0 EBD40A5C08A420C9
 halo3/lockout tag:rm 971 0 3C24A89A06F83A23
-halo3/lockout tag:sbsp 1 0 55158906390C0021
+halo3/lockout tag:sbsp 1 0 A2AAAEAC7EE002A5
 halo3/lockout tag:scnr 1 0 7A5625A0888D747B
 halo3/lockout tag:sefc 28 0 1774B3773D12E242
 halo3/lockout visibility 1 0 C3736E170D5105F1
@@ -2179,7 +2179,7 @@ halo3/midship tag:phmo 135 0 82A853DCB4B60651
 halo3/midship tag:pmov 15 0 CF1454701C908DC8
 halo3/midship tag:prt3 544 0 3C58C85B68E614F5
 halo3/midship tag:rm 963 0 863A344D0A5F5F17
-halo3/midship tag:sbsp 1 0 C50116CD8C2336FC
+halo3/midship tag:sbsp 1 0 566FE48338DFBD6A
 halo3/midship tag:scnr 1 0 1013C420BC1252D3
 halo3/midship tag:sefc 28 0 7D02602FCF228DDB
 halo3/midship visibility 1 0 148BB73B4331E22F
@@ -2216,7 +2216,7 @@ halo3/riverworld tag:phmo 233 0 47F3E891C4381EBF
 halo3/riverworld tag:pmov 15 0 CF1454701C908DC8
 halo3/riverworld tag:prt3 584 0 C96D82B24753FEBA
 halo3/riverworld tag:rm 988 0 FFE0861D623AF647
-halo3/riverworld tag:sbsp 1 0 A2F32F485C44977F
+halo3/riverworld tag:sbsp 1 0 211D032B739198DA
 halo3/riverworld tag:scnr 1 0 CFC70501B9FCF81A
 halo3/riverworld tag:sefc 20 0 6191DEA287BD0CC9
 halo3/riverworld visibility 1 0 76EA2ADCC67BB53D
@@ -2253,7 +2253,7 @@ halo3/s3d_edge tag:phmo 176 0 ADC83685B9CB23C0
 halo3/s3d_edge tag:pmov 16 0 69E8F6C70D315528
 halo3/s3d_edge tag:prt3 559 0 E188D6C856ACF03A
 halo3/s3d_edge tag:rm 991 0 E651BAD54FF588E3
-halo3/s3d_edge tag:sbsp 1 0 B93A09B23A7DCB6A
+halo3/s3d_edge tag:sbsp 1 0 9D6FE821EEC1CEF3
 halo3/s3d_edge tag:scnr 1 0 80A5B6D1DC66CC5B
 halo3/s3d_edge tag:sefc 27 0 7B73274A6BC398AC
 halo3/s3d_edge visibility 1 0 59F355614B163414
@@ -2291,7 +2291,7 @@ halo3/s3d_turf tag:phmo 254 0 2395F67D225CD136
 halo3/s3d_turf tag:pmov 16 0 69E8F6C70D315528
 halo3/s3d_turf tag:prt3 559 0 C625968DCB862252
 halo3/s3d_turf tag:rm 1141 0 A1D458304566A5A8
-halo3/s3d_turf tag:sbsp 1 0 8F30E2055EED9F37
+halo3/s3d_turf tag:sbsp 1 0 E5486E2C885F1402
 halo3/s3d_turf tag:scnr 1 0 FB655ABD9B60D6AB
 halo3/s3d_turf tag:sefc 28 0 23695236749986A4
 halo3/s3d_turf visibility 1 0 89F3CD878D068446
@@ -2328,7 +2328,7 @@ halo3/s3d_waterfall tag:phmo 202 0 CC63DC4C79E8D5EB
 halo3/s3d_waterfall tag:pmov 15 0 CF1454701C908DC8
 halo3/s3d_waterfall tag:prt3 569 0 AACA1D95A45D78FA
 halo3/s3d_waterfall tag:rm 1209 0 D701433AB6BECB57
-halo3/s3d_waterfall tag:sbsp 1 0 C24F80E76834F313
+halo3/s3d_waterfall tag:sbsp 1 0 B0B296D0B1EB4945
 halo3/s3d_waterfall tag:scnr 1 0 3F8E56AB8BBBC493
 halo3/s3d_waterfall tag:sefc 27 0 61B9461AC12EDD49
 halo3/s3d_waterfall visibility 1 0 8576436AF778C199
@@ -2364,7 +2364,7 @@ halo3/salvation tag:phmo 166 0 F7DF4304DB37BE79
 halo3/salvation tag:pmov 15 0 CF1454701C908DC8
 halo3/salvation tag:prt3 535 0 6C9C88974895CC38
 halo3/salvation tag:rm 896 0 15F4B910463FDDDC
-halo3/salvation tag:sbsp 1 0 CCEE9FB51843B498
+halo3/salvation tag:sbsp 1 0 4B46317E4707F453
 halo3/salvation tag:scnr 1 0 8E2FE22A5AF4AC8E
 halo3/salvation tag:sefc 19 0 66678ACEBDA011DC
 halo3/salvation visibility 1 0 A396DFD1B0ED7460
@@ -2401,7 +2401,7 @@ halo3/sandbox tag:phmo 318 0 826445174BA44E37
 halo3/sandbox tag:pmov 15 0 CF1454701C908DC8
 halo3/sandbox tag:prt3 588 0 B87C20D971FCD141
 halo3/sandbox tag:rm 1085 0 971AD8B68763A618
-halo3/sandbox tag:sbsp 1 0 DA103F0CC713130A
+halo3/sandbox tag:sbsp 1 0 F18DFBD9DB103CDF
 halo3/sandbox tag:scnr 1 0 C4FFA9F02A882E52
 halo3/sandbox tag:sefc 31 0 E80746C6E1A72966
 halo3/sandbox visibility 1 0 D2602A631B2B38D3
@@ -2439,7 +2439,7 @@ halo3/shrine tag:phmo 269 0 55CD1413A53DF4DA
 halo3/shrine tag:pmov 15 0 CF1454701C908DC8
 halo3/shrine tag:prt3 585 0 A934A65EAACE7121
 halo3/shrine tag:rm 1032 0 BEDEC60723EA6BD1
-halo3/shrine tag:sbsp 1 0 5ED93995EA3C40BB
+halo3/shrine tag:sbsp 1 0 967DB1345412C54D
 halo3/shrine tag:scnr 1 0 6724852BB9584A3E
 halo3/shrine tag:sefc 20 0 6191DEA287BD0CC9
 halo3/shrine visibility 1 0 50EFB30732246A3F
@@ -2476,7 +2476,7 @@ halo3/sidewinder tag:phmo 305 0 2C4135426AF017BC
 halo3/sidewinder tag:pmov 16 0 69E8F6C70D315528
 halo3/sidewinder tag:prt3 592 0 CFE86156C6FA95EC
 halo3/sidewinder tag:rm 1185 0 DE6CA95F42198A15
-halo3/sidewinder tag:sbsp 1 0 1DE0EE1C6E27DD7E
+halo3/sidewinder tag:sbsp 1 0 CE872F5DDB38E689
 halo3/sidewinder tag:scnr 1 0 50B1D113BFB6372A
 halo3/sidewinder tag:sefc 30 0 033A00341837FC7F
 halo3/sidewinder visibility 1 0 22F8EC8288D928C5
@@ -2513,7 +2513,7 @@ halo3/snowbound tag:phmo 192 0 65EC686E53672A60
 halo3/snowbound tag:pmov 16 0 B8A332458CDDA752
 halo3/snowbound tag:prt3 569 0 BEDF20BBB65C6CB0
 halo3/snowbound tag:rm 967 0 A995B3FA7617B56F
-halo3/snowbound tag:sbsp 1 0 5248CF0342CC8F5F
+halo3/snowbound tag:sbsp 1 0 AF5F06E53BF02069
 halo3/snowbound tag:scnr 1 0 938CB4DCC32A5ABB
 halo3/snowbound tag:sefc 19 0 66678ACEBDA011DC
 halo3/snowbound visibility 1 0 8A54DC3F95C06E41
@@ -2551,7 +2551,7 @@ halo3/spacecamp tag:phmo 142 0 A3C0AF9197344A72
 halo3/spacecamp tag:pmov 17 0 DAA4E9315A1E4A56
 halo3/spacecamp tag:prt3 550 0 5600237C08DCF799
 halo3/spacecamp tag:rm 975 0 6B51C7F65DB80F62
-halo3/spacecamp tag:sbsp 1 0 090B86B5B4C8EE12
+halo3/spacecamp tag:sbsp 1 0 280FC8CD88F7B3DB
 halo3/spacecamp tag:scnr 1 0 11E8CC51136BE243
 halo3/spacecamp tag:sefc 28 0 D20068F32DA148ED
 halo3/spacecamp visibility 1 0 0AE0595DAE433BB8
@@ -2589,7 +2589,7 @@ halo3/warehouse tag:phmo 281 0 AFE94FB13309A627
 halo3/warehouse tag:pmov 15 0 CF1454701C908DC8
 halo3/warehouse tag:prt3 577 0 AB91F3BDF1CFA0D9
 halo3/warehouse tag:rm 1086 0 88DB8FC4E6722BB1
-halo3/warehouse tag:sbsp 1 0 3368DA5CF151CAB4
+halo3/warehouse tag:sbsp 1 0 6A76E1F9A29139C3
 halo3/warehouse tag:scnr 1 0 9AC6F96D19313235
 halo3/warehouse tag:sefc 29 0 9A76658754C4CB37
 halo3/warehouse visibility 1 0 2FC59542F8820DB6
@@ -2627,7 +2627,7 @@ halo3/zanzibar tag:phmo 210 0 F44CEC3416E109BB
 halo3/zanzibar tag:pmov 15 0 CF1454701C908DC8
 halo3/zanzibar tag:prt3 557 0 A7C9DDCA2BD8EEEB
 halo3/zanzibar tag:rm 1020 0 1C2276CA62B32600
-halo3/zanzibar tag:sbsp 1 0 3B8CF87E724EB362
+halo3/zanzibar tag:sbsp 1 0 ADA72ABE55DF6574
 halo3/zanzibar tag:scnr 1 0 B85247EB6DB00E5E
 halo3/zanzibar tag:sefc 20 0 6191DEA287BD0CC9
 halo3/zanzibar visibility 1 0 302B58C469B9CF90
@@ -2663,7 +2663,7 @@ halo3odst/c100 tag:phmo 22 0 6CF70EFF22456AC4
 halo3odst/c100 tag:pmov 9 0 24ED2275C5276F69
 halo3odst/c100 tag:prt3 255 0 3EF9BAB54F994934
 halo3odst/c100 tag:rm 314 0 08BD51CCD5805ADD
-halo3odst/c100 tag:sbsp 2 0 AAFC86860DE8DEF6
+halo3odst/c100 tag:sbsp 2 0 3E86DEE7A608E4CE
 halo3odst/c100 tag:scnr 1 0 1F5DE47EE4BCB901
 halo3odst/c100 tag:sefc 13 0 112C84C4E02E4066
 halo3odst/c100 visibility 1 0 AF4CBB80CFC4C8F0
@@ -2701,7 +2701,7 @@ halo3odst/c200 tag:phmo 72 0 ED3D06CB08DFFD51
 halo3odst/c200 tag:pmov 15 0 A49E64BB75F2F759
 halo3odst/c200 tag:prt3 315 0 D74DB2DB80607FA8
 halo3odst/c200 tag:rm 437 0 44BF064FE108DE67
-halo3odst/c200 tag:sbsp 3 0 E746D1EF7ED46501
+halo3odst/c200 tag:sbsp 3 0 A217EF46D17F0015
 halo3odst/c200 tag:scnr 1 0 D815444B2AD39C2A
 halo3odst/c200 tag:sefc 20 0 F125F5DF4BC5AA3E
 halo3odst/c200 visibility 1 0 028642129679962B
@@ -2739,7 +2739,7 @@ halo3odst/h100 tag:phmo 442 0 E8EB15B5CDA162EC
 halo3odst/h100 tag:pmov 17 0 415AB033A5D233E8
 halo3odst/h100 tag:prt3 643 0 5AC6CFE774234270
 halo3odst/h100 tag:rm 1178 0 54852738F2897EF5
-halo3odst/h100 tag:sbsp 11 0 AB73E3DE0E977048
+halo3odst/h100 tag:sbsp 11 0 BE941416CD103339
 halo3odst/h100 tag:scnr 1 0 F2AC5550A7276E29
 halo3odst/h100 tag:sefc 50 0 E9FA1364098BC6E7
 halo3odst/h100 visibility 1 0 290ECE08E97E2AEA
@@ -2777,7 +2777,7 @@ halo3odst/l200 tag:phmo 362 0 7E156E513A6B1AF7
 halo3odst/l200 tag:pmov 16 0 D96D49BB5E7B1C93
 halo3odst/l200 tag:prt3 636 0 5161ECFFB33128F8
 halo3odst/l200 tag:rm 969 0 AA46ED2AB35177E2
-halo3odst/l200 tag:sbsp 9 0 5C21709CE707EEF5
+halo3odst/l200 tag:sbsp 9 0 BB9EF204E14DD6D7
 halo3odst/l200 tag:scnr 1 0 77A5E34E1859671E
 halo3odst/l200 tag:sefc 34 0 D3B1BA8E0903B5B9
 halo3odst/l200 visibility 1 0 0694B53D883B1036
@@ -2815,7 +2815,7 @@ halo3odst/l300 tag:phmo 413 0 DB8FF7C80E65AE66
 halo3odst/l300 tag:pmov 17 0 415AB033A5D233E8
 halo3odst/l300 tag:prt3 664 0 EC4ABB9A77FF6819
 halo3odst/l300 tag:rm 1104 0 9BDD7C7734D08C61
-halo3odst/l300 tag:sbsp 8 0 805D691C1363DA07
+halo3odst/l300 tag:sbsp 8 0 AA4872DEAFE31620
 halo3odst/l300 tag:scnr 1 0 D864F020E2CE560E
 halo3odst/l300 tag:sefc 30 0 5203879DFB32CE77
 halo3odst/l300 visibility 1 0 383D215FB9B0ACE0
@@ -2853,7 +2853,7 @@ halo3odst/sc100 tag:phmo 414 0 2C96A4806896B7F3
 halo3odst/sc100 tag:pmov 17 0 415AB033A5D233E8
 halo3odst/sc100 tag:prt3 627 0 442493244C7AA2E3
 halo3odst/sc100 tag:rm 1017 0 B68D6FE0AC4C3AD6
-halo3odst/sc100 tag:sbsp 4 0 CA7664F62A83B8E5
+halo3odst/sc100 tag:sbsp 4 0 D7C71D32FA8A9EB9
 halo3odst/sc100 tag:scnr 1 0 5F3676F52573B4D0
 halo3odst/sc100 tag:sefc 31 0 187AE7BE08079EB7
 halo3odst/sc100 visibility 1 0 828E96BDFA069157
@@ -2891,7 +2891,7 @@ halo3odst/sc110 tag:phmo 349 0 FAC5E496F0D81690
 halo3odst/sc110 tag:pmov 16 0 D96D49BB5E7B1C93
 halo3odst/sc110 tag:prt3 647 0 9FA19FC3F8F57511
 halo3odst/sc110 tag:rm 1007 0 A8759B62AB307ABB
-halo3odst/sc110 tag:sbsp 8 0 BFD38111837C4BEA
+halo3odst/sc110 tag:sbsp 8 0 F0C72ACDB449B5FC
 halo3odst/sc110 tag:scnr 1 0 2EB23C8E1210C56B
 halo3odst/sc110 tag:sefc 31 0 8569415BF08620EC
 halo3odst/sc110 visibility 1 0 73A28EB37DB282D3
@@ -2929,7 +2929,7 @@ halo3odst/sc120 tag:phmo 404 0 D20704E240176127
 halo3odst/sc120 tag:pmov 16 0 D96D49BB5E7B1C93
 halo3odst/sc120 tag:prt3 604 0 2E18643FDEDE0A8C
 halo3odst/sc120 tag:rm 930 0 BB3E6C0597F4988E
-halo3odst/sc120 tag:sbsp 4 0 61E9F754115C9276
+halo3odst/sc120 tag:sbsp 4 0 BB85EC631DC63A67
 halo3odst/sc120 tag:scnr 1 0 AA03C4E1E4AE4B1C
 halo3odst/sc120 tag:sefc 29 0 BE476E150B275746
 halo3odst/sc120 visibility 1 0 DC314ABC2B2D07A6
@@ -2967,7 +2967,7 @@ halo3odst/sc130 tag:phmo 340 0 3220D4D01E5EE68C
 halo3odst/sc130 tag:pmov 16 0 D96D49BB5E7B1C93
 halo3odst/sc130 tag:prt3 653 0 507E1A9CECA27C46
 halo3odst/sc130 tag:rm 939 0 3FEAAEA2E8977E40
-halo3odst/sc130 tag:sbsp 4 0 5E6E4F0A98F48BF1
+halo3odst/sc130 tag:sbsp 4 0 64F332A12F1CBA7F
 halo3odst/sc130 tag:scnr 1 0 6B8BE50E7E3657CC
 halo3odst/sc130 tag:sefc 32 0 AF0369EAC7D56009
 halo3odst/sc130 visibility 1 0 CAC61A2458169FEA
@@ -3005,7 +3005,7 @@ halo3odst/sc140 tag:phmo 344 0 A8C3B880DD82148F
 halo3odst/sc140 tag:pmov 17 0 415AB033A5D233E8
 halo3odst/sc140 tag:prt3 627 0 E64F7E68CB1D845F
 halo3odst/sc140 tag:rm 894 0 D5FFA76AEFA82AC8
-halo3odst/sc140 tag:sbsp 4 0 9C621A32A115E8B9
+halo3odst/sc140 tag:sbsp 4 0 9E26DEC6AB99A1B1
 halo3odst/sc140 tag:scnr 1 0 662B669650958443
 halo3odst/sc140 tag:sefc 28 0 E98BB304A13A1764
 halo3odst/sc140 visibility 1 0 F793E990DC8FC1E5
@@ -3043,7 +3043,7 @@ halo3odst/sc150 tag:phmo 201 0 B644942EC13BF993
 halo3odst/sc150 tag:pmov 16 0 D96D49BB5E7B1C93
 halo3odst/sc150 tag:prt3 538 0 9DC952292714E2A5
 halo3odst/sc150 tag:rm 764 0 F1A80048B6ADCE7D
-halo3odst/sc150 tag:sbsp 5 0 4227184A8E99277D
+halo3odst/sc150 tag:sbsp 5 0 AD5A851EEE37EC39
 halo3odst/sc150 tag:scnr 1 0 F1E7196B925FD1AE
 halo3odst/sc150 tag:sefc 30 0 7E2A5EF91B531E16
 halo3odst/sc150 visibility 1 0 76C877E41219FEEB

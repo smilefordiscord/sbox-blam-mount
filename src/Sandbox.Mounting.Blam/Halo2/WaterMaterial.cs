@@ -178,10 +178,13 @@ static class WaterMaterial
 				_flipbookMount = mount;
 			}
 
+			if ( mount is null )
+				return null;
+
 			if ( !Flipbooks.TryGetValue( tag.Path, out var texture ) )
 			{
 				var name = $"{Halo2Mount.ResourcePath( tag.Path )}_flipbook";
-				Flipbooks[tag.Path] = texture = BitmapTextureLoader.LoadFlipbookArray( name, frames );
+				Flipbooks[tag.Path] = texture = BitmapTextureLoader.LoadFlipbookArray( mount, name, frames );
 			}
 
 			return texture;

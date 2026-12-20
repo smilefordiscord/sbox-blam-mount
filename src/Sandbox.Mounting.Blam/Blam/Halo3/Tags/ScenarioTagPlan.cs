@@ -52,11 +52,12 @@ public sealed class ScenarioPlan
 		Sky = SkyFor( scenario, shownBsps );
 		_shownSky = Sky is null ? -1 : IndexOf( scenario.Skies, Sky );
 		var skyObjects = scenario.Skies.Select( s => s.Object ).Where( o => o is not null ).ToHashSet();
+		var at = scenario.Tag.Cache.Game.Offsets.Scenario;
 		var objects = new List<PlannedObject>();
 		var spawns = new List<PlannedSpawn>();
 		foreach ( var placement in scenario.Placements )
 		{
-			if ( !PlacedKinds.Contains( placement.Kind ) || placement.NotAutomatically || placement.NeverPlaced || !Shown( placement ) )
+			if ( !PlacedKinds.Contains( placement.Kind ) || !PlacedAtStart( placement ) || !Shown( placement ) )
 				continue;
 
 			// Skies are placed on their own (050_floodvoi also places its sky as scenery).
@@ -71,6 +72,10 @@ public sealed class ScenarioPlan
 				continue;
 			}
 
+			// Reach placements hidden unless Megalo requires them (Invasion gates, CTF stands, KOTH hills, etc.) are skipped in Sandbox scenes.
+			if ( placement.Multiplayer is { } placementMp && placementMp.HideUnlessMegaloRequired() )
+				continue;
+
 			// Goals of particular game types (hills, flags, territories...) only appear in those games, and a scene has none.
 			var marker = role is { EditorOnly: true } || role is { GameEngines: not GameEngines.None };
 			objects.Add( new PlannedObject( placement, objectTag, Model( objectTag.Model ), role, marker ) );
@@ -82,7 +87,7 @@ public sealed class ScenarioPlan
 		{
 			foreach ( var start in scenario.PlayerStartingLocations )
 			{
-				if ( start.Bsp < 0 || start.Bsp >= 16 || (shownBsps >> start.Bsp & 1) != 0 )
+				if ( at.PlayerStartingLocationIsInsertionPoint || start.Bsp < 0 || start.Bsp >= 16 || (shownBsps >> start.Bsp & 1) != 0 )
 					spawns.Add( new PlannedSpawn( start.Position, start.Facing, null, null, true ) );
 			}
 		}
@@ -103,9 +108,14 @@ public sealed class ScenarioPlan
 
 	readonly int _shownSky;
 
+	// Placed when the level loads, not only by a script and not flagged never placed (DeviceReader runs the same devices the scene places).
+	public static bool PlacedAtStart( ScenarioPlacement placement ) => !placement.NotAutomatically && !placement.NeverPlaced;
+
+	// With one of the BSPs in a mask and not hung on nothing.
+	public static bool InBsps( ScenarioPlacement placement, ushort bsps ) => (placement.BspMask == 0 || (placement.BspMask & bsps) != 0) && !placement.Orphaned;
+
 	// With the shown BSPs, and not hung on a sky that isn't shown (050_floodvoi's ark over its other skies) or on nothing.
-	public bool Shown( ScenarioPlacement placement ) =>
-		(placement.BspMask == 0 || (placement.BspMask & ShownBsps) != 0) && (placement.Sky < 0 || placement.Sky == _shownSky) && !placement.Orphaned;
+	public bool Shown( ScenarioPlacement placement ) => InBsps( placement, ShownBsps ) && (placement.Sky < 0 || placement.Sky == _shownSky);
 
 	public ObjectTag Object( TagEntry tag ) => _objects.TryGetValue( tag, out var o ) ? o : _objects[tag] = new ObjectTag( tag );
 

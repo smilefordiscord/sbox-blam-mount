@@ -33,7 +33,9 @@ struct DecoratorShaderVertex
 	[VertexLayout.Tangent] public Vector4 Tangent;
 	[VertexLayout.TexCoord( 0 )] public Vector2 TexCoord;
 	[VertexLayout.TexCoord( 4 )] public Vector3 Anchor;
-	[VertexLayout.TexCoord( 5 )] public Vector3 Color;
+
+	// Colour (gamma) and the planar fog its cluster is in (w: PlanarFog.VertexValue, 0 for none).
+	[VertexLayout.TexCoord( 5 )] public Vector4 Color;
 
 	/// <summary>
 	/// Fade k per s&amp;box unit, kind (0 model, 1 card), card side and up offsets (s&amp;box units).
@@ -210,7 +212,8 @@ static class DecalModels
 	/// The BSP's decorator models and grass cards: per-material aggregate models, each decorator cache block a GPU-culled fragment.
 	/// </summary>
 	/// <param name="name">The BSP model's name (the decorators are named after it).</param>
-	public static List<(Model Model, List<AggregateFragmentInfo> Fragments)> BuildDecorators( string name, StructureDecorators decorators )
+	/// <param name="bspIndex">The BSP's index in its scenario, which picks its planar fogs (PlanarFog.VertexValue).</param>
+	public static List<(Model Model, List<AggregateFragmentInfo> Fragments)> BuildDecorators( string name, StructureBspTag bsp, StructureDecorators decorators, int bspIndex )
 	{
 		var baseName = System.IO.Path.ChangeExtension( name, null );
 		var materials = new Dictionary<TagEntry, Material>();
@@ -257,10 +260,12 @@ static class DecalModels
 					meshes[material] = vertices = new List<DecoratorShaderVertex>();
 
 				var k = FadeK[group.Fade] / Halo2Mount.WorldScale;
+				// Fogged by the planar fog of the cluster the group is in, as level geometry is.
+				var fog = PlanarFog.VertexValue( bspIndex, group.Cluster >= 0 && group.Cluster < bsp.ClusterFogPlanes.Count ? bsp.ClusterFogPlanes[group.Cluster] : -1 );
 				if ( group.Type == DecoratorType.Model )
-					AddModels( vertices, group, k );
+					AddModels( vertices, group, k, fog );
 				else
-					AddCards( vertices, group, k );
+					AddCards( vertices, group, k, fog );
 			}
 
 			foreach ( var (material, vertices) in meshes )
@@ -302,7 +307,7 @@ static class DecalModels
 	/// Each placement's model (a triangle list of the set's), placed by its axes, coloured by its colour times the light
 	/// on each normal as MCC's decorator vertex shader lights it: colour ((1 - w) + w max( N · -L, 0 )).
 	/// </summary>
-	static void AddModels( List<DecoratorShaderVertex> vertices, DecoratorGroup group, float fadeK )
+	static void AddModels( List<DecoratorShaderVertex> vertices, DecoratorGroup group, float fadeK, float fog )
 	{
 		var set = group.Set;
 		foreach ( var placement in group.Placements )
@@ -332,7 +337,7 @@ static class DecalModels
 					Tangent = new Vector4( 1, 0, 0, 1 ),
 					TexCoord = v.TexCoord,
 					Anchor = anchor,
-					Color = (Vector3)(placement.Color * light),
+					Color = new Vector4( (Vector3)(placement.Color * light), fog ),
 					Decorator = new Vector4( fadeK, 0, 0, 0 ),
 				} );
 			}
@@ -342,7 +347,7 @@ static class DecalModels
 	/// <summary>
 	/// Grass cards: the tool's quads, each corner's offset from the placement along the card's side and up.
 	/// </summary>
-	static void AddCards( List<DecoratorShaderVertex> vertices, DecoratorGroup group, float fadeK )
+	static void AddCards( List<DecoratorShaderVertex> vertices, DecoratorGroup group, float fadeK, float fog )
 	{
 		foreach ( var index in group.Indices )
 		{
@@ -357,7 +362,7 @@ static class DecalModels
 				Tangent = new Vector4( 1, 0, 0, 1 ),
 				TexCoord = v.TexCoord,
 				Anchor = anchor,
-				Color = (Vector3)v.Color,
+				Color = new Vector4( (Vector3)v.Color, fog ),
 				Decorator = new Vector4( fadeK, 1, side, up ),
 			} );
 		}

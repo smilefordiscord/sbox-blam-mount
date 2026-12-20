@@ -66,6 +66,8 @@ public sealed class CacheFile : IDisposable
 		File = file;
 		Game = game;
 		Store = store;
+		if ( file.Length < game.HeaderSize )
+			throw new InvalidDataException( $"'{file.Path}' is too small for a {game.Title} cache file" );
 		if ( file.U32( 0 ) != HeadMagic )
 			throw new InvalidDataException( $"'{file.Path}' is not a {game.Title} cache file" );
 
@@ -74,7 +76,7 @@ public sealed class CacheFile : IDisposable
 			throw new InvalidDataException( $"'{file.Path}' has cache version {version}, only {game.Title} from MCC ({MccCacheVersion}) is supported" );
 
 		// The version is the same in all three games; the header's size is not.
-		if ( file.Length < game.HeaderSize || file.U32( game.HeaderSize - 4 ) != FootMagic )
+		if ( file.U32( game.HeaderSize - 4 ) != FootMagic )
 			throw new InvalidDataException( $"'{file.Path}' has no {game.Title} header (no 'foot' at 0x{game.HeaderSize - 4:X})" );
 
 		Type = (CacheType)file.I16( 0x18 );

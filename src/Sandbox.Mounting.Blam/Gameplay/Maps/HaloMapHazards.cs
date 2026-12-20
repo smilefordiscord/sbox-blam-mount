@@ -80,7 +80,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 
 	void RefreshActiveMap() {
 		var (marker, game, mapName) = FindMapMarker();
-		if ( marker == _marker && game == _game && string.Equals( mapName, _mapName, StringComparison.OrdinalIgnoreCase ) )
+		if ( marker == _marker && game == _game && string.Equals( mapName, _mapName, StringComparison.OrdinalIgnoreCase ) && (_hazards is not null || marker is null) )
 			return;
 
 		_marker = marker;
@@ -131,12 +131,14 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		}
 
 		MapHazards loaded = null;
+		var mounted = false;
 		try {
 			switch ( game ) {
 				case "haloce": {
 					var mount = Sandbox.Mounting.Blam.MccMount.Find<HaloCeMount>( "haloce" );
 					var mapsDir = System.IO.Path.GetDirectoryName( mount?.Bitmaps?.FilePath );
 					if ( mount is not null && !string.IsNullOrEmpty( mapsDir ) ) {
+						mounted = true;
 						var mapPath = System.IO.Path.Combine( mapsDir, $"{mapName}.map" );
 						if ( System.IO.File.Exists( mapPath ) ) {
 							var kv = global::Blam.Halo1.KillVolumes.Read( mount.GetCache( mapPath ) );
@@ -146,16 +148,22 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					break;
 				}
 				case "halo2": {
-					if ( Sandbox.Mounting.Blam.MccMount.Find<Halo2Mount>( "halo2" )?.GetMap( mapName ) is { } cache ) {
+					var mount = Sandbox.Mounting.Blam.MccMount.Find<Halo2Mount>( "halo2" );
+					mounted = mount is not null;
+					if ( mount?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo2.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
 					}
 					break;
 				}
 				default: {
-					if ( Gen3Mount.Find( game )?.GetMap( mapName ) is { } cache ) {
+					var mount = Gen3Mount.Find( game );
+					mounted = mount is not null;
+					if ( mount?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo3.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
+						if ( kv.ScriptDisabled.Count > 0 )
+							Log.Info( $"HaloMapHazards: {key} leaves out {kv.ScriptDisabled.Count} kill volumes its campaign scripts turn off" );
 					}
 					break;
 				}
@@ -164,6 +172,10 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		catch ( Exception e ) {
 			Log.Warning( $"HaloMapHazards: couldn't read kill volumes for {key}: {e.Message}" );
 		}
+
+		// A game that isn't mounted yet is asked again on the next scan.
+		if ( !mounted )
+			return null;
 
 		loaded ??= new MapHazards( [], null );
 		lock ( Cache )

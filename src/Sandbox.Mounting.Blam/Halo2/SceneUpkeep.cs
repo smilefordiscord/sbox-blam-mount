@@ -229,12 +229,13 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		if ( _weatherLooked )
 			return _weather;
 
+		// Looked up again until the mount is up.
+		if ( _map is null || MccMount.Find<Halo2Mount>( "halo2" ) is not { } mount )
+			return null;
+
 		_weatherLooked = true;
 		try
 		{
-			if ( _map is null || MccMount.Find<Halo2Mount>( "halo2" ) is not { } mount )
-				return null;
-
 			if ( mount.GetMap( _map ) is { } cache )
 			{
 				_weather = Weather.Build( cache );
@@ -244,7 +245,7 @@ sealed class SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubsc
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( e, $"Couldn't read the Halo 2 weather: {e.Message}" );
+			mount.Logger.Warning( e, $"Couldn't read the Halo 2 weather: {e.Message}" );
 		}
 
 		return _weather;

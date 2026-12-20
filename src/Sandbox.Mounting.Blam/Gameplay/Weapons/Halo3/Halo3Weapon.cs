@@ -292,7 +292,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	[Rpc.Broadcast( NetFlags.Unreliable )]
 	void FireRemote( bool left, int barrel, int shotCount, Vector3 direction, int seed, float error, float dual, Guid target, int effectIndex )
 	{
-		if ( RemoteOwner && (!left || (DualWielding && Tag?.CanDualWield == true && LeftWeapon?.Tag?.CanDualWield == true))
+		if ( RemoteOwner && (!left || (DualWielding && Tag?.CanDualWield == true && LeftWeapon?.Tag?.CanDualWield == true && SameGame( LeftWeapon )))
 			&& direction.LengthSquared is > 0.99f and < 1.01f && error is >= -1 and <= 1 && dual is >= 0 and <= 1 )
 			Shoot( left ? Hand.Left : Hand.Right, barrel, shotCount, direction.Normal, seed, error, dual, target, effectIndex );
 	}

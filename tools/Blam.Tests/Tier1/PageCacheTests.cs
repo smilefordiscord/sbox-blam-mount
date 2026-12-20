@@ -76,6 +76,30 @@ public sealed class PageCacheTests : IDisposable
 	}
 
 	[Fact]
+	public void PagesAreKeyedWithoutCaseAndRefusedAfterDispose()
+	{
+		var page = Pattern( 20_000, 11 );
+		var path = Path.Combine( _directory, "L200.bin" );
+		using ( var file = File.Create( path ) )
+		using ( var deflate = new DeflateStream( file, CompressionLevel.Fastest ) )
+			deflate.Write( page );
+
+		using var upper = new MappedFile( path );
+		using var lower = new MappedFile( Path.Combine( _directory, "l200.bin" ) );
+		var store = new ResourceStore();
+		var a = store.Page( upper, 0, (int)upper.Length, page.Length );
+		var b = store.Page( lower, 0, (int)lower.Length, page.Length );
+		Assert.True( MemoryMarshal.TryGetMemoryManager( a, out ScratchMemory.Block first ) );
+		Assert.True( MemoryMarshal.TryGetMemoryManager( b, out ScratchMemory.Block second ) );
+		Assert.Same( first, second );
+
+		store.Dispose();
+		Assert.Throws<ObjectDisposedException>( () => store.Page( upper, 0, (int)upper.Length, page.Length ) );
+		store.ClearPages();
+		Assert.Throws<ObjectDisposedException>( () => store.Page( upper, 0, (int)upper.Length, page.Length ) );
+	}
+
+	[Fact]
 	public void ScratchFilesGoWhenDisposed()
 	{
 		var scratch = new ScratchMemory( _directory );
@@ -90,7 +114,8 @@ public sealed class PageCacheTests : IDisposable
 		Assert.All( other.Memory.Span.ToArray(), b => Assert.Equal( 2, b ) );
 		Assert.Equal( 0, big.Memory.Span[0] );
 		Assert.Equal( 3, big.Memory.Span[^1] );
-		Assert.Equal( 2, Directory.GetFiles( _directory ).Length );
+		// Off Windows the files are unlinked as soon as they're open, so a crash leaves none behind.
+		Assert.Equal( OperatingSystem.IsWindows() ? 2 : 0, Directory.GetFiles( _directory ).Length );
 		Assert.Equal( 2 * ScratchMemory.SegmentSize + 4096, scratch.FileBytes );
 
 		scratch.Dispose();
