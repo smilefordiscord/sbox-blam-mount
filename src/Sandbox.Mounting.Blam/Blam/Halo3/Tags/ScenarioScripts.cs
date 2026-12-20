@@ -61,6 +61,38 @@ public sealed class ScenarioScripts
 	// The function a call names, or null for a primitive.
 	public string FunctionName( Node call ) => call.IsPrimitive ? null : Get( call.Value )?.Text;
 
+	// The trigger volumes the scripts pass to a function anywhere, as indices: an argument's value holds its volume's index, else its name finds the first volume so named.
+	public HashSet<int> TriggerVolumeArguments( string function, IReadOnlyList<string> volumeNames )
+	{
+		var found = new HashSet<int>();
+		foreach ( var node in _nodes )
+		{
+			if ( FunctionName( node ) != function )
+				continue;
+			foreach ( var argument in Arguments( node ) )
+			{
+				if ( Get( argument ) is not { IsPrimitive: true, Text.Length: > 0 } volume )
+					continue;
+				var index = (int)(volume.Value & 0xFFFF);
+				if ( index >= volumeNames.Count || volumeNames[index] != volume.Text )
+					index = IndexOf( volumeNames, volume.Text );
+				if ( index >= 0 )
+					found.Add( index );
+			}
+		}
+		return found;
+	}
+
+	static int IndexOf( IReadOnlyList<string> names, string name )
+	{
+		for ( var i = 0; i < names.Count; i++ )
+		{
+			if ( names[i] == name )
+				return i;
+		}
+		return -1;
+	}
+
 	// The names of the objects the scripts start scenery animations on (they need an animatable renderer from the start).
 	public HashSet<string> AnimatedObjects()
 	{
