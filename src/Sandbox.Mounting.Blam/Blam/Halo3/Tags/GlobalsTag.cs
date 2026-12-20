@@ -54,7 +54,30 @@ public static class GlobalsTag
 		cache.Globals is { Address: not 0 } globals ? globals.Data.Block( cache.Game.Offsets.Globals.Move( 0x41C ), 0x34 ).Select( g => g.Reference( 0x4 ) ).ToList() : [];
 }
 
-// The motion blur the rasterizer globals (globals\rasterizer_globals) set: taps, maximum blur and blur scale (screen fractions), centre falloff and the frame time it's tuned for.
+// Where a game keeps the rasterizer globals' motion blur: Halo 3 has taps and x/y maximum blur and scale; ODST and Reach put a reference at 0x88 and keep one maximum blur and one scale, with x/y centre falloff (the reader takes x).
+public sealed record RasterizerGlobalsOffsets
+{
+	// Negative: the game stores no tap count.
+	public int MotionBlurTaps { get; init; } = 0x88;
+	public int MotionBlurMaximum { get; init; } = 0x8C;
+	public int MotionBlurScale { get; init; } = 0x94;
+	public bool MotionBlurSingleMaximumAndScale { get; init; }
+	public int MotionBlurCenterFalloff { get; init; } = 0x9C;
+	public int MotionBlurExpectedDt { get; init; } = 0xA0;
+
+	// ODST's default vision mode and Reach's material library reference sit where Halo 3's taps were (checked on h100 and 20_sword_slayer).
+	public static RasterizerGlobalsOffsets OdstAndReach { get; } = new()
+	{
+		MotionBlurTaps = -1,
+		MotionBlurMaximum = 0x98,
+		MotionBlurScale = 0x9C,
+		MotionBlurSingleMaximumAndScale = true,
+		MotionBlurCenterFalloff = 0xA0,
+		MotionBlurExpectedDt = 0xA8,
+	};
+}
+
+// The motion blur the rasterizer globals (globals\rasterizer_globals) set: taps (0 where the game stores none), maximum blur and blur scale (screen fractions), centre falloff and the frame time it's tuned for.
 public sealed record RasterizerMotionBlur( int Taps, Vector2 MaximumBlur, Vector2 BlurScale, float CenterFalloff, float ExpectedDt )
 {
 	public static RasterizerMotionBlur Read( CacheFile cache )
@@ -63,7 +86,10 @@ public sealed record RasterizerMotionBlur( int Taps, Vector2 MaximumBlur, Vector
 		if ( rasg is null || rasg.Data.IsNull )
 			return null;
 		var d = rasg.Data;
-		return new RasterizerMotionBlur( d.I32( 0x88 ), d.Vec2( 0x8C ), d.Vec2( 0x94 ), d.F32( 0x9C ), d.F32( 0xA0 ) );
+		var at = cache.Game.Offsets.RasterizerGlobals;
+		Vector2 Pair( int field ) => at.MotionBlurSingleMaximumAndScale ? new Vector2( d.F32( field ) ) : d.Vec2( field );
+		return new RasterizerMotionBlur( at.MotionBlurTaps < 0 ? 0 : d.I32( at.MotionBlurTaps ), Pair( at.MotionBlurMaximum ), Pair( at.MotionBlurScale ),
+			d.F32( at.MotionBlurCenterFalloff ), d.F32( at.MotionBlurExpectedDt ) );
 	}
 }
 

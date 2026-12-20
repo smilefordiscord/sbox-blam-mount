@@ -492,7 +492,7 @@ public sealed class ParticleMovementTag
 	}
 }
 
-// An effect or other tag an object carries at a marker (obje attachments +0xBC, 0x20: type 0x0, marker 0x10, change colour 0x14, primary scale 0x18, secondary scale 0x1C).
+// An effect or other tag an object carries at a marker (obje attachments, laid out per game by SoundPlacementsOffsets).
 public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeColor, string PrimaryScale, string SecondaryScale )
 {
 	public static IReadOnlyList<ObjectAttachment> Read( TagEntry objectTag )
@@ -500,8 +500,14 @@ public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeC
 		if ( !ObjectTag.IsObject( objectTag ) )
 			return [];
 
-		return objectTag.Data.Block( 0xBC, 0x20 )
-			.Select( a => new ObjectAttachment( a.Reference( 0x0 ), a.StringId( 0x10 ) ?? "", a.U16( 0x14 ), a.StringId( 0x18 ) ?? "", a.StringId( 0x1C ) ?? "" ) )
+		var o = objectTag.Cache.Game.Offsets.SoundPlacements;
+		return objectTag.Data.Block( o.AttachmentsBlock, o.AttachmentSize )
+			.Select( a => new ObjectAttachment(
+				a.Reference( o.AttachmentType ),
+				a.StringId( o.AttachmentMarker ) ?? "",
+				o.AttachmentChangeColorIsByte ? a.U8( o.AttachmentChangeColor ) : a.U16( o.AttachmentChangeColor ),
+				a.StringId( o.AttachmentPrimaryScale ) ?? "",
+				a.StringId( o.AttachmentSecondaryScale ) ?? "" ) )
 			.Where( a => a.Type is not null && a.Type.Address != 0 )
 			.ToList();
 	}

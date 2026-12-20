@@ -112,6 +112,8 @@ public sealed record SoundPlacementsOffsets
 	public int AttachmentSize { get; init; } = 0x20;
 	public int AttachmentType { get; init; } = 0x0;
 	public int AttachmentMarker { get; init; } = 0x10;
+	public int AttachmentChangeColor { get; init; } = 0x14;
+	public bool AttachmentChangeColorIsByte { get; init; }
 	public int AttachmentPrimaryScale { get; init; } = 0x18;
 	public int AttachmentSecondaryScale { get; init; } = 0x1C;
 	public bool AcousticsInBsp { get; init; }
