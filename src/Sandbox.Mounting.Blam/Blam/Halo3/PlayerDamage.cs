@@ -4,6 +4,15 @@ using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
 
+// How to find the multiplayer Spartan among matg's player representations; defaults are Halo 3's.
+public sealed record PlayerRepresentationOffsets
+{
+	// Halo 3 and ODST tag each representation's model (+0x04, 0 Spartan) and class (+0x05, 1 multiplayer); Reach has neither and lists its Spartan first.
+	public bool ModelAndClass { get; init; } = true;
+
+	public int FirstPersonHands { get; init; } = 0x08;
+}
+
 internal static class PlayerRepresentation
 {
 	// matg player representations include the campaign Chief and Forge monitor too.
@@ -11,11 +20,16 @@ internal static class PlayerRepresentation
 	{
 		if ( cache.Globals is not { Address: not 0 } globals ) return default;
 		var players = cache.Layouts.Globals.Field( "player representation" );
+		var rule = cache.Game.Offsets.PlayerRepresentation;
 		foreach ( var player in globals.Data.Block( players.Offset, players.Struct.Size ) )
-			if ( player.U8( 4 ) == 0 && player.U8( 5 ) == 1 ) // model Spartan, class multiplayer
+			if ( !rule.ModelAndClass || (player.U8( 4 ) == 0 && player.U8( 5 ) == 1) ) // model Spartan, class multiplayer
 				return player;
 		return default;
 	}
+
+	// The multiplayer Spartan's first-person arms (a render model), or null.
+	public static TagEntry SpartanArms( CacheFile cache ) =>
+		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Game.Offsets.PlayerRepresentation.FirstPersonHands ) : null;
 
 	// The multiplayer Spartan's biped, or null.
 	public static TagEntry SpartanUnit( CacheFile cache ) =>

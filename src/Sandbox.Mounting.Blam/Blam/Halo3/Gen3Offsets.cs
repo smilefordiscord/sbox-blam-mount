@@ -14,4 +14,7 @@ public sealed record Gen3Offsets
 	public RenderGeometryOffsets RenderGeometry { get; init; } = new();
 	public RenderModelOffsets RenderModel { get; init; } = new();
 	public BitmapOffsets Bitmap { get; init; } = new();
+
+	// The multiplayer Spartan in matg (PlayerRepresentation).
+	public PlayerRepresentationOffsets PlayerRepresentation { get; init; } = new();
 }

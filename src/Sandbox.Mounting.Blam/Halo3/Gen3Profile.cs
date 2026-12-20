@@ -3,6 +3,28 @@ using HaloWeapons;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
+// Parts of the Gen3 pipeline that need per-game readers.
+[Flags]
+enum Gen3Parts
+{
+	None = 0,
+
+	// The scenario: placements, zone sets, decals, volumes, sounds and scripts.
+	Scenario = 1 << 0,
+
+	// Structure BSPs: level geometry, instances, collision, visibility and probes.
+	StructureBsp = 1 << 1,
+
+	// Object tags (obje, weap, vehi, bipd, eqip, proj), hlmt variants, physics models, matg and the tag JSON: sandbox weapons, vehicles, player models and equipment.
+	Objects = 1 << 2,
+
+	// Effects and particles.
+	Effects = 1 << 3,
+
+	// Render methods; without them surfaces get a flat placeholder material.
+	Shaders = 1 << 4,
+}
+
 // What sets one Gen3 game's mount apart: its identity, its maps and what it adds to the sandbox.
 sealed record Gen3Profile
 {
@@ -40,6 +62,9 @@ sealed record Gen3Profile
 
 	// Whether placed terminals become interactive (Halo 3's Forerunner terminals).
 	public bool Terminals { get; init; }
+
+	// Parts of the pipeline whose readers don't cover this game yet; the mount skips them per map and logs it.
+	public Gen3Parts Pending { get; init; }
 
 	// Snow variants, the DLC hornet and detachable turrets: indexed for gameplay, not listed.
 	static readonly string[] UnlistedVehicleNames =
@@ -113,5 +138,56 @@ sealed record Gen3Profile
 		},
 		// ODST ships Halo 3's scope bitmaps unchanged.
 		HighResScopes = global::Blam.Halo3.HighResScopes.Halo3,
+	};
+
+	// Readable names for Reach's bipeds, by render model name.
+	static readonly Dictionary<string, string> ReachPlayerModels = new( StringComparer.OrdinalIgnoreCase )
+	{
+		["spartans"] = "Spartan",
+		["spartans_ai"] = "Spartan (AI)",
+		["spartans_female_ai"] = "Spartan (Female AI)",
+		["spartan_jorge"] = "Jorge",
+		["elite"] = "Elite",
+		["elite_ai"] = "Elite (AI)",
+		["marine"] = "Trooper",
+		["marine_female"] = "Trooper (Female)",
+		["civilian_male"] = "Civilian",
+		["civilian_female"] = "Civilian (Female)",
+		["halsey"] = "Dr. Halsey",
+		["keyes"] = "Captain Keyes",
+		["cortana"] = "Cortana",
+		["sara"] = "Sara",
+		["brute"] = "Brute",
+		["brute_chieftain"] = "Brute Chieftain",
+		["grunt"] = "Grunt",
+		["jackal"] = "Jackal",
+		["hunter"] = "Hunter",
+		["bugger"] = "Drone",
+		["engineer"] = "Engineer",
+	};
+
+	public static Gen3Profile HaloReach { get; } = new()
+	{
+		Game = Gen3Game.HaloReach,
+		GameFolder = "haloreach",
+		Maps = MccMaps.HaloReach,
+		// forge_halo - *.map are the user's own Forge World backups, never Reach's maps.
+		MapFile = path => !System.IO.Path.GetFileName( path ).StartsWith( "forge_halo - ", StringComparison.OrdinalIgnoreCase ),
+		// Forge World holds every multiplayer weapon (the target designator too), vehicle, grenade and armor ability, and matg's Spartan with its first-person arms.
+		SandboxSource = cache => string.Equals( cache.Name, "forge_halo", StringComparison.OrdinalIgnoreCase ),
+		Weapons = SandboxWeapons.HaloReach,
+		Vehicles = SandboxVehicles.HaloReach,
+		// Warthog and Falcon turrets, the Sabre, Seraph and the flyable Pelican and Phantom: indexed for gameplay, not listed.
+		UnlistedVehicles = new HashSet<string>( StringComparer.OrdinalIgnoreCase )
+		{
+			"warthog_chaingun", "warthog_gauss", "warthog_rocket", "warthog_troop", "sabre", "seraph", "pelican", "phantom_mp",
+			"machinegun", "plasma_turret_mounted", "shade_plasma_cannon", "shade_flak_cannon", "shade_anti_air_cannon",
+		},
+		RegisterEquipment = SandboxEquipment.RegisterReach,
+		PlayerModelTitles = ReachPlayerModels,
+		// Reach's scope bitmaps have no Halo 2 originals.
+		HighResScopes = [],
+		// TODO: drop each part from Pending as its Reach reader lands. Objects needs Reach TagLayouts too, with matg's player representations at +0x474 (0x6C, third person unit +0x34) for PlayerRepresentation.
+		Pending = Gen3Parts.Scenario | Gen3Parts.StructureBsp | Gen3Parts.Objects | Gen3Parts.Effects | Gen3Parts.Shaders,
 	};
 }
