@@ -18,32 +18,51 @@ public sealed class HaloBodyPose {
 
 	readonly Link[] _links;
 
-	enum SkeletonKind { Halo1, Halo2, Gen3 }
+	enum SkeletonKind { Halo1, Halo2, Gen3, Reach }
 
-	// Halo CE's Max biped, Halo 2's Spartan, and Halo 3's Spartan name their spines, arms and legs alike; their toes and fingers differ.
+	// Halo CE's Max biped, Halo 2's Spartan, Halo 3's Spartan and Reach's Spartan/Elite skeletons mapped onto s&box's human bones.
 	static Link[] BuildLinks( SkeletonKind kind ) {
-		var links = new List<Link> {
-			new( "pelvis", "pelvis", "spine_0", "spine" ),
-			new( "spine_0", "spine", "neck_0", "neck" ),
-			new( "spine_1", "spine", "neck_0", "neck", "spine1", 0.5f ),
-			new( "spine_2", "spine1", "neck_0", "neck" ),
-			new( "neck_0", "neck", "head", "head" ),
-			new( "head", "head" ),
-		};
+		var links = kind == SkeletonKind.Reach
+			? new List<Link> {
+				new( "pelvis", "pelvis", "spine_0", "spine1" ),
+				new( "spine_0", "spine1", "spine_1", "spine2" ),
+				new( "spine_1", "spine2", "spine_2", "spine3" ),
+				new( "spine_2", "spine3", "neck_0", "neck0" ),
+				new( "neck_0", "neck0", "head", "head" ),
+				new( "head", "head" ),
+			}
+			: new List<Link> {
+				new( "pelvis", "pelvis", "spine_0", "spine" ),
+				new( "spine_0", "spine", "neck_0", "neck" ),
+				new( "spine_1", "spine", "neck_0", "neck", "spine1", 0.5f ),
+				new( "spine_2", "spine1", "neck_0", "neck" ),
+				new( "neck_0", "neck", "head", "head" ),
+				new( "head", "head" ),
+			};
 		foreach ( var (side, halo) in new[] { ("L", "l"), ("R", "r") } ) {
 			var toe = kind == SkeletonKind.Halo1 ? $"{halo} toe0" : $"{halo} toe";
-			links.Add( new( $"clavicle_{side}", $"{halo} clavicle", $"arm_upper_{side}", $"{halo} upperarm" ) );
+			var clav = kind == SkeletonKind.Reach ? $"{halo} clav" : $"{halo} clavicle";
+			links.Add( new( $"clavicle_{side}", clav, $"arm_upper_{side}", $"{halo} upperarm" ) );
 			links.Add( new( $"arm_upper_{side}", $"{halo} upperarm", $"arm_lower_{side}", $"{halo} forearm" ) );
 			links.Add( new( $"arm_lower_{side}", $"{halo} forearm", $"hand_{side}", $"{halo} hand" ) );
 			links.Add( kind switch {
 				SkeletonKind.Gen3 => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index low" ),
-				SkeletonKind.Halo2 => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index1" ),
+				SkeletonKind.Halo2 or SkeletonKind.Reach => new( $"hand_{side}", $"{halo} hand", $"finger_index_0_{side}", $"{halo} index1" ),
 				_ => new( $"hand_{side}", $"{halo} hand", $"finger_middle_0_{side}", $"{halo} finger2" ),
 			} );
 			links.Add( new( $"leg_upper_{side}", $"{halo} thigh", $"leg_lower_{side}", $"{halo} calf" ) );
 			links.Add( new( $"leg_lower_{side}", $"{halo} calf", $"ankle_{side}", $"{halo} foot" ) );
 			links.Add( new( $"ankle_{side}", $"{halo} foot", $"ball_{side}", toe ) );
 			links.Add( new( $"ball_{side}", toe ) );
+
+			if ( kind == SkeletonKind.Reach ) {
+				foreach ( var finger in new[] { "thumb", "index", "middle", "ring", "pinky" } ) {
+					links.Add( new( $"finger_{finger}_0_{side}", $"{halo} {finger}1", $"finger_{finger}_1_{side}", $"{halo} {finger}2" ) );
+					links.Add( new( $"finger_{finger}_1_{side}", $"{halo} {finger}2", $"finger_{finger}_2_{side}", $"{halo} {finger}3" ) );
+					links.Add( new( $"finger_{finger}_2_{side}", $"{halo} {finger}3" ) );
+				}
+				continue;
+			}
 
 			if ( kind == SkeletonKind.Gen3 ) {
 				// Halo 3's Spartan has all five fingers with three segments each: low, mid, tip.
@@ -164,21 +183,28 @@ public sealed class HaloBodyPose {
 		return new HaloBodyPose( HaloSkeleton.FromModel( model ), tag, null, animation, SkeletonKind.Halo2 );
 	}
 
-	// A Gen3 game's multiplayer Spartan and its graph, facing where the player's body does; null without the game mounted.
-	// Reads only the skeleton and markers from the tag header instead of loading mp_masterchief.vmdl (which builds 42 armor
-	// permutations, 130 textures and 821 animations that headless posing never uses).
-	public static HaloBodyPose CreateGen3( string game ) {
-		const string tag = "objects/characters/masterchief/mp_masterchief/mp_masterchief.hlmt";
+	// True when the player's model is an Elite player model, so Reach picks elite.jmad instead of spartans.jmad.
+	public static bool IsEliteModel( Model model ) =>
+		model?.ResourcePath is { Length: > 0 } path && path.Contains( "elite", StringComparison.OrdinalIgnoreCase );
+
+	// A Gen3 game's multiplayer biped and its graph, facing where the player's body does; null without the game mounted.
+	public static HaloBodyPose CreateGen3( string game, Model playerModel = null ) {
+		var isReach = string.Equals( game, "haloreach", StringComparison.OrdinalIgnoreCase );
+		var tag = isReach
+			? (IsEliteModel( playerModel ) ? "objects/characters/elite/elite.hlmt" : "objects/characters/spartans/spartans.hlmt")
+			: "objects/characters/masterchief/mp_masterchief/mp_masterchief.hlmt";
 		var skeleton = Sandbox.Mounting.Blam.Gen3.Gen3Mount.Find( game )?.LoadSkeleton( tag );
 		if ( skeleton is null || Halo2.Combat.SpartanAnimation.Create( skeleton, tag, game, path => MountData.ReadMount( game, path ) ) is not { } animation ) return null;
 		animation.FixedFacing = true;
-		return new HaloBodyPose( skeleton, tag, null, animation, SkeletonKind.Gen3 );
+		return new HaloBodyPose( skeleton, tag, null, animation, isReach ? SkeletonKind.Reach : SkeletonKind.Gen3 );
 	}
 
-	// "bip01 l upperarm", "Bip01_L_UpperArm" and "l upperarm" are the same node.
+	// "bip01 l upperarm", "Bip01_L_UpperArm", "b_l_upperarm" and "l upperarm" are the same node.
 	static string Normalize( string name ) {
 		var n = name.Replace( '_', ' ' ).Trim().ToLowerInvariant();
-		return n.StartsWith( "bip01 " ) ? n[6..] : n;
+		if ( n.StartsWith( "bip01 " ) ) return n[6..];
+		if ( n.StartsWith( "b " ) ) return n[2..];
+		return n;
 	}
 
 	int HaloNode( string name ) => name is not null && _haloNodes.TryGetValue( Normalize( name ), out var i ) ? i : -1;
@@ -223,13 +249,14 @@ public sealed class HaloBodyPose {
 		return Retarget( renderer, rig, _animation.WorldPose );
 	}
 
-	// Halo 2's: steps the Spartan's animation by this frame's Halo 2 ticks and poses the player's upper body, root at the player's feet.
-	// The input's eyes and throttle are relative to the player's body.
-	public bool Apply( SkinnedModelRenderer renderer, Transform root, in Halo2.Combat.SpartanAnimation.Input input ) {
+	// Steps the Gen3/Halo 2 animation by this frame's ticks and poses the player's upper or full body, root at the player's feet.
+	public bool Apply( SkinnedModelRenderer renderer, Transform root, in Halo2.Combat.SpartanAnimation.Input input, bool upperBody = true ) {
 		_posed = null;
-		if ( _halo2 is null || RigFor( renderer, true ) is not { } rig ) return false;
+		if ( _halo2 is null || RigFor( renderer, upperBody ) is not { } rig ) return false;
 
-		for ( var i = 0; i < HaloTick.Advanced; i++ ) _halo2.Tick( input );
+		var ticks = HaloTick.Advanced;
+		if ( ticks == 0 && _halo2.DrawnWorld.IsEmpty ) ticks = 1;
+		for ( var i = 0; i < ticks; i++ ) _halo2.Tick( input );
 		_halo2.Draw();
 		var drawn = _halo2.DrawnWorld;
 		if ( drawn.Length != _haloRest.Length ) return false;
@@ -237,7 +264,7 @@ public sealed class HaloBodyPose {
 		if ( _halo2World.Length != drawn.Length ) _halo2World = new Transform[drawn.Length];
 		for ( var i = 0; i < drawn.Length; i++ ) _halo2World[i] = _root.ToWorld( drawn[i] );
 		Settle( input.Throttle );
-		return Retarget( renderer, rig, _halo2World );
+		return Retarget( renderer, rig, _halo2World, scaleLimbs: !upperBody );
 	}
 
 	// Halo 2 / Halo 3 seated rider pose: whole body retargeted onto seat root with limb IK.
@@ -289,7 +316,7 @@ public sealed class HaloBodyPose {
 		_halo2 is not null ? _halo2.Marker( name ) is { } m ? _root.ToWorld( m ) : null : _animation.Marker( name );
 
 	// Carries Halo's posed skeleton (world transforms by node) onto the player's model.
-	bool Retarget( SkinnedModelRenderer renderer, Rig rig, IReadOnlyList<Transform> halo ) {
+	bool Retarget( SkinnedModelRenderer renderer, Rig rig, IReadOnlyList<Transform> halo, bool scaleLimbs = false ) {
 		if ( halo.Count != _haloRest.Length ) return false;
 		_halosPose = halo;
 
@@ -318,8 +345,12 @@ public sealed class HaloBodyPose {
 		// own shoulders and arms put it elsewhere (Halo 2's shotgun reload swung out to the side instead of up by the head); the left hand then
 		// reaches for where Halo's grips the weapon, relative to the right hand that holds it.
 		if ( !rig.UpperBody ) {
-			foreach ( var limb in rig.Limbs )
-				Reach( rotations, limb.Upper, limb.Lower, limb.End, halo[limb.Source].Position );
+			foreach ( var limb in rig.Limbs ) {
+				var target = scaleLimbs
+					? _root.PointToWorld( _root.PointToLocal( halo[limb.Source].Position ) * rig.Scale )
+					: halo[limb.Source].Position;
+				Reach( rotations, limb.Upper, limb.Lower, limb.End, target );
+			}
 			Place( renderer, rig, rotations, pelvis );
 		}
 		else if ( rig.HandR >= 0 && rig.HandL >= 0 && rig.ArmUpperL >= 0 && rig.ArmLowerL >= 0 && rig.Source[rig.HandR] >= 0 && rig.Source[rig.HandL] >= 0 ) {

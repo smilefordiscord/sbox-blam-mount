@@ -144,8 +144,29 @@ public sealed partial class AnimationGraphTag
 		var members = new List<AnimationResourceMember>();
 		foreach ( var m in resource.Block( resource.Root, 0x64 ) )
 		{
+			var staticSize = resource.I32( m + 0xC );
+			var compressedSize = resource.I32( m + 0x10 );
+			var staticFlagsSize = resource.I32( m + 0x14 );
+			var animatedFlagsSize = resource.I32( m + 0x18 );
+			var movementSize = resource.I32( m + 0x1C );
+			var extra0 = resource.I32( m + 0x20 );
+			var extra1 = resource.I32( m + 0x24 );
+			var extra2 = resource.I32( m + 0x28 );
+			var data = resource.DataReference( m + 0x50 );
+
+			ReadOnlyMemory<byte> poseOverlay = default;
+			if ( extra2 >= 12 )
+			{
+				var poseOffset = staticSize + compressedSize + staticFlagsSize + animatedFlagsSize + movementSize + extra0 + extra1;
+				if ( poseOffset >= 0 && poseOffset + extra2 <= data.Length )
+					poseOverlay = data.Slice( poseOffset, extra2 );
+			}
+
 			members.Add( new AnimationResourceMember( resource.U32( m + 0x4 ), (ushort)resource.I16( m + 0x8 ), resource.U8( m + 0xA ), (sbyte)resource.U8( m + 0xB ),
-				resource.I32( m + 0x14 ), resource.I32( m + 0x18 ), resource.I32( m + 0x1C ), 0, resource.I32( m + 0xC ), 0, resource.I32( m + 0x10 ), resource.DataReference( m + 0x50 ) ) );
+				staticFlagsSize, animatedFlagsSize, movementSize, 0, staticSize, 0, compressedSize, data )
+			{
+				PoseOverlayData = poseOverlay,
+			} );
 		}
 		return members.ToArray();
 	}

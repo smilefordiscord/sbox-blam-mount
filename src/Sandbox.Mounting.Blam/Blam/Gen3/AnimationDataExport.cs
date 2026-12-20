@@ -140,6 +140,21 @@ public static class AnimationDataExport
 				json.WriteEndArray();
 			}
 
+			if ( data.PoseOverlay is { Points.Length: > 0, Indices.Length: > 0 } po )
+			{
+				json.WriteStartObject( "PoseOverlay" );
+				json.WriteNumber( "Type", po.Type );
+				json.WriteStartArray( "Points" );
+				foreach ( var (yaw, pitch) in po.Points )
+					WriteArray( json, yaw, pitch );
+				json.WriteEndArray();
+				json.WriteStartArray( "Indices" );
+				foreach ( var idx in po.Indices )
+					json.WriteNumberValue( idx );
+				json.WriteEndArray();
+				json.WriteEndObject();
+			}
+
 			json.WriteStartArray( "Frames" );
 			for ( var f = 0; f < animation.FrameCount; f++ )
 			{
