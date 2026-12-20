@@ -85,7 +85,7 @@ static class LightVolumeModels
 		return _glow = Texture.Create( size, size, ImageFormat.RGBA8888 ).WithData( pixels ).Finish();
 	}
 
-	public static Model Build( string name, LightVolumeTag tag )
+	public static Model Build( Halo2Mount mount, string name, LightVolumeTag tag )
 	{
 		var scale = Halo2Mount.WorldScale;
 		var builder = Model.Builder.WithName( name );
@@ -99,7 +99,7 @@ static class LightVolumeModels
 			var material = Material.Create( $"{name}/volume{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 			{
-				MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{name}: couldn't create its material" );
+				mount.Logger.Warning( $"{name}: couldn't create its material" );
 				continue;
 			}
 
@@ -183,7 +183,7 @@ sealed class LightVolumeModelLoader( string mapPath, uint tagId ) : Halo2Loader
 		try
 		{
 			var tag = Host.GetCache( mapPath ).GetTag( tagId );
-			_model = LightVolumeTag.IsLightVolume( tag ) ? LightVolumeModels.Build( Path, new LightVolumeTag( tag ) ) : null;
+			_model = LightVolumeTag.IsLightVolume( tag ) ? LightVolumeModels.Build( Host, Path, new LightVolumeTag( tag ) ) : null;
 			if ( _model is null )
 				Host.Logger.Warning( $"{Path}: no light volume model (main thread {ThreadSafe.IsMainThread})" );
 			return _model;

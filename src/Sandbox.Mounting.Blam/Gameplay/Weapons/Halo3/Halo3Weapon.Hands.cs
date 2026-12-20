@@ -31,7 +31,8 @@ public sealed partial class Halo3Weapon
 		if ( (buttons & ~_state.Buttons & HaloButtons.Use) != 0 && Tag.CanDualWield && !_state.Throwing && !_state.Meleeing )
 		{
 			if ( DualWielding ) Unpair();
-			else if ( Inventory?.Items.OfType<Halo3Weapon>().FirstOrDefault( w => w != this && w.Loaded >= 0 && w.Tag?.CanDualWield == true ) is { } other )
+			// Both hands read this weapon's game data, so only a weapon of the same game pairs with it.
+			else if ( Inventory?.Items.OfType<Halo3Weapon>().FirstOrDefault( w => w != this && w.Loaded >= 0 && w.Tag?.CanDualWield == true && SameGame( w ) ) is { } other )
 			{
 				LeftWeapon = other;
 				_state.Slot1 = other.NewSlot();
@@ -42,6 +43,8 @@ public sealed partial class Halo3Weapon
 		if ( DualWielding && (buttons & HaloButtons.Zoom) != 0 )
 			buttons = (ushort)((buttons & ~HaloButtons.Zoom) | CombatButtons.FireLeft);
 	}
+
+	bool SameGame( Halo3Weapon other ) => string.Equals( other.GameIdent, GameIdent, StringComparison.OrdinalIgnoreCase );
 
 	void Unpair()
 	{

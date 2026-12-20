@@ -27,7 +27,7 @@ sealed class Halo2SpriteSheet
 
 	public static Halo2SpriteSheet Get( TagEntry bitmap )
 	{
-		if ( bitmap is null || bitmap.Address == 0 || bitmap.Class != BitmapTag.Class )
+		if ( bitmap is null || bitmap.Address == 0 || bitmap.Class != BitmapTag.Class || MccMount.Find<Halo2Mount>( "halo2" ) is not { } mount )
 			return null;
 
 		var key = (bitmap.Cache.FilePath, bitmap.Id);
@@ -44,7 +44,7 @@ sealed class Halo2SpriteSheet
 			if ( index < 0 || index >= tag.Bitmaps.Count )
 				return null;
 			if ( !pages.TryGetValue( index, out var page ) )
-				pages[index] = page = Halo2ParticleSpriteLoader.Decode( tag.Bitmaps[index] );
+				pages[index] = page = Halo2ParticleSpriteLoader.Decode( mount, tag.Bitmaps[index] );
 			return page;
 		}
 
