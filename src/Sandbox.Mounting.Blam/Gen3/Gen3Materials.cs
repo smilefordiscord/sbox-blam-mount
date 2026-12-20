@@ -296,7 +296,8 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	// Whether a shader's environment map is the dynamic one, the only one that reflects a BSP's baked cube map (decorator sets have none).
 	internal static bool UsesDynamicCubemap( TagEntry shader ) => shader is not null && shader.Class != DecoratorSetClass && UsesDynamicCubemap( ShaderTag.Get( shader ) );
 
-	static bool UsesDynamicCubemap( ShaderTag tag ) => (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic";
+	static bool UsesDynamicCubemap( ShaderTag tag ) => (tag?.Option( "environment_mapping" ) ?? tag?.Option( "environment_map" )) == "dynamic"
+		|| (tag?.Tag.Cache.Game.Look == Gen3Look.Reach && tag.Option( "reflection" ) == "dynamic");
 
 	// The baked cube map a dynamic environment_mapping surface reflects, in the EnvMap slot as the per_pixel option's cube: MCC reads it as rgb * a * 256 at a level set by the roughness.
 	void SetDynamicCubemap( Material material, Gen3Cubemap cubemap )
@@ -537,6 +538,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		if ( material is null )
 			return null;
 
+		var reach = tag.Tag.Cache.Game.Look == Gen3Look.Reach;
 		FrameCopyReaders.Register( material );
 		material.SetFeature( "F_BLEND_MODE", 4 );
 		material.SetFeature( "F_TRANSLUCENT", 1 );
@@ -550,15 +552,20 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 			SetTexture( material, "BaseMap", watercolor, tag );
 			material.SetParam( "g_flWaterColorTexture", 1f );
 		}
-		// bankalpha paint: MCC's water PS fades the banks by watercolor_texture's alpha, whatever the water colour (Zanzibar's pure water over the beach).
-		if ( tag.Option( "bankalpha" ) == "paint" && tag.Texture( "watercolor_texture" ) is { } bankPaint )
+		// bankalpha paint fades banks by watercolor_texture's alpha; Reach also supports from_shape_texture_alpha (global_shape_texture's alpha).
+		var bankOption = tag.Option( "bankalpha" );
+		if ( bankOption == "paint" && tag.Texture( "watercolor_texture" ) is { } bankPaint )
 		{
 			if ( tag.Option( "watercolor" ) != "texture" )
 				SetTexture( material, "BaseMap", bankPaint, tag );
 			material.SetParam( "g_flWaterBankPaint", 1f );
 		}
+		else if ( reach && bankOption == "from_shape_texture_alpha" )
+			material.SetParam( "g_flWaterBankPaint", 2f );
 		if ( tag.Texture( "bump_map" ) is { } bump )
 			SetTexture( material, "BumpMap", bump, tag );
+		if ( reach && tag.Texture( "bump_detail_map" ) is { } bumpDetail )
+			SetTexture( material, "BumpDetailMap", bumpDetail, tag );
 
 		// The wave slope array: its layers are the animation's frames, the time warp overlays' periods its speeds.
 		if ( tag.Texture( "wave_slope_array" ) is { Bitmap: not null } slopes )
@@ -568,8 +575,9 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 			{
 				SetBindless( material, "g_flWaveSlopeArray", waves );
 				SetTransform( material, "g_vWaveSlope", slopes, tag );
+				var detailSteepness = reach && tag.Option( "detail" ) != "repeat" ? 0 : tag.Scalar( "detail_slope_steepness", 0.5f );
 				material.SetParam( "g_vWaterWave", new Vector4( tag.Scalar( "slope_range_x", 0.5f ), tag.Scalar( "slope_range_y", 0.5f ), waves.Depth, WarpPeriod( tag, "time_warp", 1 ) ) );
-				material.SetParam( "g_vWaterDetail", new Vector4( tag.Scalar( "detail_slope_scale_x", 4 ), tag.Scalar( "detail_slope_scale_y", 4 ), tag.Scalar( "detail_slope_steepness", 0.5f ), WarpPeriod( tag, "time_warp_aux", 1.3f ) ) );
+				material.SetParam( "g_vWaterDetail", new Vector4( tag.Scalar( "detail_slope_scale_x", 4 ), tag.Scalar( "detail_slope_scale_y", 4 ), detailSteepness, WarpPeriod( tag, "time_warp_aux", 1.3f ) ) );
 				material.SetParam( "g_flWaterDamping", tag.Scalar( "wave_visual_damping_distance", 8 ) );
 				var displacementTexture = tag.Texture( "wave_displacement_array" );
 				var displacement = displacementTexture?.Transform ?? new System.Numerics.Vector4( 1, 1, 0, 0 );
@@ -582,7 +590,10 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 					material.SetParam( "g_vDisplacementRange", new Vector4( tag.Scalar( "displacement_range_x", 0 ), tag.Scalar( "displacement_range_y", 0 ), tag.Scalar( "displacement_range_z", 0 ), 0 ) );
 					material.SetParam( "g_vChoppiness", new Vector4( tag.Scalar( "choppiness_forward", 1 ), tag.Scalar( "choppiness_backward", 1 ), tag.Scalar( "choppiness_side", 1 ), 0 ) );
 				}
-				material.SetParam( "g_vWaveDisplacementXform", new Vector4( displacement.X, displacement.Y, displacement.Z, displacement.W ) );
+				if ( reach && displacementTexture is not null )
+					SetTransform( material, "g_vWaveDisplacement", displacementTexture, tag );
+				else
+					material.SetParam( "g_vWaveDisplacementXform", new Vector4( displacement.X, displacement.Y, displacement.Z, displacement.W ) );
 				material.SetParam( "g_vWaterHeights", new Vector4( tag.Scalar( "wave_height", 0.5f ), tag.Scalar( "wave_height_aux", 0.5f ), tag.Scalar( "detail_slope_scale_z", 1 ), tag.Option( "waveshape" ) == "default" ? 1 : 0 ) );
 			}
 		}
@@ -590,30 +601,40 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		var color = tag.Vector( "water_color_pure", new System.Numerics.Vector4( 0.03f, 0.06f, 0.07f, 1 ) );
 		material.SetParam( "g_vWaterColor", new Vector4( color.X, color.Y, color.Z, Math.Max( tag.Scalar( "water_murkiness", 3 ), 0.05f ) ) );
 		var waterDiffuse = tag.Vector( "water_diffuse", System.Numerics.Vector4.Zero );
-		material.SetParam( "g_vWaterDiffuse", new Vector4( waterDiffuse.X, waterDiffuse.Y, waterDiffuse.Z, tag.Scalar( "watercolor_coefficient", 1 ) ) );
+		var colorCoeff = reach && tag.Option( "watercolor" ) != "texture" ? 1 : tag.Scalar( "watercolor_coefficient", 1 );
+		material.SetParam( "g_vWaterDiffuse", new Vector4( waterDiffuse.X, waterDiffuse.Y, waterDiffuse.Z, colorCoeff ) );
 		material.SetParam( "g_vWaterRefraction", new Vector2( tag.Scalar( "refraction_depth_dominant_ratio", 0.95f ), tag.Scalar( "refraction_extinct_distance", 1000 ) ) );
-		var bank = tag.Option( "bankalpha" ) == "depth" ? tag.Scalar( "bankalpha_infuence_depth", 0.2f ) : 0;
+		var bank = bankOption == "depth" ? tag.Scalar( "bankalpha_infuence_depth", 0.2f ) : 0;
 
 		// The global shape (how strong the waves are where): painted in global_shape_texture's red at the water's per-vertex global texture coordinate, or the depth over globalshape_infuence_depth.
 		var globalShape = tag.Option( "global_shape" ) switch { "paint" => 1f, "depth" => 2f, _ => 0f };
 		material.SetParam( "g_vGlobalShape", new Vector2( globalShape, tag.Scalar( "globalshape_infuence_depth", 1 ) ) );
-		// Foam (foam_texture in DetailMap, foam_texture_detail in DetailMap2): from the wave height (auto), painted in the global shape texture's blue (paint), or both.
+		// Foam (foam_texture in DetailMap, foam_texture_detail in DetailMap2): from the wave height or slope crest (auto), painted in the global shape texture's blue (paint), or both.
 		var foam = tag.Option( "foam" ) switch { "auto" => 1f, "paint" => 2f, "both" => 3f, _ => 0f };
 		if ( foam > 0 && tag.Texture( "foam_texture" ) is { } foamTexture )
 			SetTexture( material, "DetailMap", foamTexture, tag );
 		if ( foam > 0 && tag.Texture( "foam_texture_detail" ) is { } foamDetail )
 			SetTexture( material, "DetailMap2", foamDetail, tag );
-		material.SetParam( "g_vWaterFoam", new Vector4( tag.Scalar( "foam_height", 0.5f ), tag.Scalar( "foam_pow", 1 ), foam, 0 ) );
+		material.SetParam( "g_vWaterFoam", new Vector4( reach ? tag.Scalar( "foam_cut", 1 ) : tag.Scalar( "foam_height", 0.5f ), tag.Scalar( "foam_pow", 1 ), foam, 0 ) );
 
 		// Dynamic refraction reads the scene behind from a copy of the frame, bent by the waves.
 		material.SetParam( "g_vWaterRefract", new Vector4( tag.Scalar( "refraction_texcoord_shift", 0 ), tag.Scalar( "minimal_wave_disturbance", 1 ), tag.Option( "refraction" ) == "dynamic" ? 1 : 0, 0 ) );
 
-		var shapeTexture = (globalShape == 1 || foam >= 2) && tag.Texture( "global_shape_texture" ) is { Bitmap: not null } shape ? Texture.Load( mount.TexturePath( shape.Bitmap.Path, Math.Max( 0, shape.BitmapIndex ) ) ) : null;
+		var needsShape = globalShape == 1 || foam >= 2 || (reach && bankOption == "from_shape_texture_alpha");
+		var shapeTexture = needsShape && tag.Texture( "global_shape_texture" ) is { Bitmap: not null } shape ? Texture.Load( mount.TexturePath( shape.Bitmap.Path, Math.Max( 0, shape.BitmapIndex ) ) ) : null;
 		material.SetSrgbTexture( "g_flGlobalShapeTexture", "g_flGlobalShapeSrgb", shapeTexture is { IsError: false } ? shapeTexture : null,
 			tag.Texture( "global_shape_texture" ) is { Bitmap: not null } s && ShaderBitmaps.IsSrgb( s.Bitmap, s.BitmapIndex ) );
 		// The reflection as MCC's water PS scales it (reflection_coefficient, Valhalla's 600, against a sunspot_cut of 0.01); the sun's glint comes from the cube's alpha, not an analytic term.
-		material.SetParam( "g_vWaterFresnel", new Vector4( Math.Clamp( tag.Scalar( "fresnel_coefficient", 0.1f ), 0, 1 ), tag.Scalar( "reflection_coefficient", 1 ), bank, 0 ) );
+		var fresnel = reach ? Math.Max( tag.Scalar( "fresnel_coefficient", 0.1f ), 0 ) : Math.Clamp( tag.Scalar( "fresnel_coefficient", 0.1f ), 0, 1 );
+		material.SetParam( "g_vWaterFresnel", new Vector4( fresnel, tag.Scalar( "reflection_coefficient", 1 ), bank, 0 ) );
 		material.SetParam( "g_vWaterReflection", new Vector2( tag.Scalar( "sunspot_cut", 1 ), tag.Scalar( "shadow_intensity_mark", 0 ) ) );
+
+		if ( reach )
+		{
+			var reflMode = tag.Option( "reflection" ) switch { "none" => 0f, "dynamic" => 2f, _ => 1f };
+			material.SetParam( "g_vWaterReach", new Vector4( 1, tag.Scalar( "slope_scaler", 1 ), reflMode, tag.Scalar( "foam_coefficient", 1 ) ) );
+			material.SetParam( "g_vWaterReachFresnel", new Vector3( tag.Scalar( "fresnel_dark_spot", 1 ), tag.Scalar( "normal_variation_tweak", 1 ), 0 ) );
+		}
 		return material;
 	}
 
@@ -625,9 +646,11 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	{
 		if ( ShaderTag.Get( shader ) is not { } tag || tag.Option( "waveshape" ) != "default" || tag.Texture( "wave_displacement_array" ) is not { } displacement )
 			return 0;
-		var range = Math.Max( Math.Abs( tag.Scalar( "displacement_range_x", 0 ) ), Math.Max( Math.Abs( tag.Scalar( "displacement_range_y", 0 ) ), Math.Abs( tag.Scalar( "displacement_range_z", 0 ) ) ) );
 		var heights = Math.Abs( tag.Scalar( "wave_height", 0.5f ) ) + Math.Abs( tag.Scalar( "wave_height_aux", 0.5f ) );
 		var chop = Math.Max( 1, Math.Max( Math.Abs( tag.Scalar( "choppiness_forward", 1 ) ), Math.Max( Math.Abs( tag.Scalar( "choppiness_backward", 1 ) ), Math.Abs( tag.Scalar( "choppiness_side", 1 ) ) ) ) );
+		if ( shader.Cache.Game.Look == Gen3Look.Reach )
+			return 0.5f * heights * chop;
+		var range = Math.Max( Math.Abs( tag.Scalar( "displacement_range_x", 0 ) ), Math.Max( Math.Abs( tag.Scalar( "displacement_range_y", 0 ) ), Math.Abs( tag.Scalar( "displacement_range_z", 0 ) ) ) );
 		var area = MathF.Sqrt( Math.Max( Math.Abs( displacement.Transform.X * displacement.Transform.Y ), 1e-6f ) );
 		return range * 0.5f * heights * chop / area;
 	}
