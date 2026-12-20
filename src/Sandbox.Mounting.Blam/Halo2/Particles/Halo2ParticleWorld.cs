@@ -71,7 +71,7 @@ sealed partial class Halo2ParticleWorld : Component, Component.ExecuteInEditor, 
 		}
 		catch ( Exception e )
 		{
-			Halo2Mount.Current?.Logger.Warning( e, $"Halo 2 particles: {e.Message}" );
+			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( e, $"Halo 2 particles: {e.Message}" );
 		}
 	}
 

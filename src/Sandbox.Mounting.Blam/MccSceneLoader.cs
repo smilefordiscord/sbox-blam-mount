@@ -3,9 +3,10 @@ using System.Threading;
 namespace Sandbox.Mounting.Blam;
 
 // Base for every mount's map scene loaders: the map's name and picture from MCC's menus, the code-built models owned by each scene loader, the level's Source visibility and its player starts.
-abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoader<BaseGameMount> where TMount : MccMount<TMount>
+abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoader<BaseGameMount>, ISceneModels where TMount : MccMount
 {
-	public new TMount Host => MccMount<TMount>.Current;
+	// The mount that registered this loader, set by the engine in MountContext.Add.
+	public new TMount Host => (TMount)base.Host;
 
 	protected string MapPath => mapPath;
 
@@ -34,9 +35,6 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 		}
 	}
 
-	// Loaders currently holding code-built models so mount shutdown can clear them all.
-	static readonly HashSet<MccSceneLoader<TMount>> Loaded = new();
-
 	// The code-built models and probe volume textures of this scene, kept alive while its SceneFile registration lives.
 	protected List<Model> Models { get; private set; } = new();
 	readonly HashSet<Texture> _probeTextures = new();
@@ -46,8 +44,7 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 	{
 		OnSceneUnloaded();
 		Models = new List<Model>();
-		lock ( Loaded )
-			Loaded.Add( this );
+		Host?.KeepSceneModels( this );
 	}
 
 	// Releases this scene's code-built models and probe textures once its SceneFile registration is destroyed or fails to build.
@@ -63,9 +60,10 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 			}
 			_probeTextures.Clear();
 		}
-		lock ( Loaded )
-			Loaded.Remove( this );
+		Host?.DropSceneModels( this );
 	}
+
+	void ISceneModels.Release() => OnSceneUnloaded();
 
 	bool UsesProbeTexture( LightProbeVolume volume ) =>
 		_probeTextures.Contains( volume.Texture ) || _probeTextures.Contains( volume.IndicesTexture ) || _probeTextures.Contains( volume.ScalarsTexture );
@@ -82,7 +80,7 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 	// Starts light probe CPU sampling on a worker under the mount's read guard so shutdown waits for it.
 	protected ProbeBuild StartProbes( Func<CancellationToken, LightProbeGrid.Prepared> prepare )
 	{
-		if ( Application.IsHeadless || Host is not { } host )
+		if ( Application.IsHeadless || Host is not { IsClosed: false } host )
 			return null;
 		var cancel = new CancellationTokenSource();
 		var token = cancel.Token;
@@ -136,19 +134,6 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 			_ = task.Exception;
 			((CancellationTokenSource)state).Dispose();
 		}, build.CancelSource, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default );
-	}
-
-	// Lets go of every loader's kept models when the mount shuts down.
-	internal static void ForgetModels()
-	{
-		MccSceneLoader<TMount>[] loaders;
-		lock ( Loaded )
-		{
-			loaders = Loaded.ToArray();
-			Loaded.Clear();
-		}
-		foreach ( var loader in loaders )
-			loader.OnSceneUnloaded();
 	}
 
 	// The map path of the level's Source visibility (see SourceVisibility), built once per version of the map file and set of BSPs; null if it can't be built.
@@ -209,6 +194,12 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoa
 
 		go.Enabled = true;
 	}
+}
+
+// A scene loader holding code-built models, which its mount lets go of when it shuts down.
+interface ISceneModels
+{
+	void Release();
 }
 
 // Where players start in a level, for every mount.

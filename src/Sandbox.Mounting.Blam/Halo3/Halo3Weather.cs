@@ -129,7 +129,7 @@ sealed class Halo3Weather
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( $"Couldn't draw the Halo 3 weather: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't draw the Halo 3 weather: {e.Message}" );
 		}
 	}
 
@@ -159,7 +159,7 @@ sealed class Halo3Weather
 			}
 			catch ( Exception e )
 			{
-				Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read the Halo 3 weather {tag.Path}: {e.Message}" );
+				MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the Halo 3 weather {tag.Path}: {e.Message}" );
 				return null;
 			}
 		}

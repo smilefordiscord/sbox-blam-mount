@@ -194,7 +194,7 @@ sealed class Halo2Sounds : IDisposable
 	/// </summary>
 	sealed class Halo2SoundFileLoader( Halo2Sounds sounds, string tagPath, SoundSamples samples, string fileName, SoundCompression compression, int channels, int sampleRate, SoundPermutation permutation ) : PermutationFileLoader
 	{
-		protected internal override MccMount Reader => Halo2Mount.Current;
+		protected internal override MccMount Reader => Host as MccMount;
 		public override double Seconds => channels > 0 && sampleRate > 0 ? (double)permutation.PcmBytes / (2 * channels) / sampleRate : 0;
 
 		public override PcmClip DecodeClip()

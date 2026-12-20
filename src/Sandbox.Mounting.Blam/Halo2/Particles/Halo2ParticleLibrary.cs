@@ -260,7 +260,7 @@ static class Halo2ParticleLibrary
 				return null;
 		}
 
-		var tag = Halo2Mount.Current?.GetCache( source.Map )?.GetTag( source.Id );
+		var tag = MccMount.Find<Halo2Mount>( "halo2" )?.GetCache( source.Map )?.GetTag( source.Id );
 		return Effect( tag );
 	}
 
@@ -283,7 +283,7 @@ static class Halo2ParticleLibrary
 		}
 		catch ( Exception e )
 		{
-			Halo2Mount.Current?.Logger.Warning( e, $"Couldn't read the effect {tag.Path}: {e.Message}" );
+			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( e, $"Couldn't read the effect {tag.Path}: {e.Message}" );
 		}
 
 		lock ( Effects )

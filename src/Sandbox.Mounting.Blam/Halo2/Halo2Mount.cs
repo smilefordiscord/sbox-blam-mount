@@ -8,7 +8,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// <summary>
 /// Halo 2 (classic graphics), from <c>halo2/h2_maps_win64_dx11</c> in MCC.
 /// </summary>
-public sealed class Halo2Mount : MccMount<Halo2Mount>
+public sealed class Halo2Mount : MccMount
 {
 	public override string Ident => "halo2";
 	public override string Title => "Halo 2";
@@ -96,7 +96,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		Sounds?.Register( context, shared, Log );
 		Halo2Surfaces.Register( context, shared, Sounds );
 		var registeredEffects = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
-		Halo2Effects.Register( context, shared, registeredEffects );
+		Halo2Effects.Register( context, shared, Sounds, registeredEffects );
 		LightVolumeModels.Register( context, shared, registeredEffects );
 		LensFlareModels.Register( context, shared, registeredEffects );
 		ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( shared ), preferred: true );
@@ -121,7 +121,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 				firstPersonBodies.Collect( cache );
 				tagData.Collect( cache );
 				Sounds?.Register( context, cache, Log );
-				Halo2Effects.Register( context, cache, registeredEffects );
+				Halo2Effects.Register( context, cache, Sounds, registeredEffects );
 				LightVolumeModels.Register( context, cache, registeredEffects );
 				LensFlareModels.Register( context, cache, registeredEffects );
 				ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
@@ -367,7 +367,7 @@ public sealed class Halo2Mount : MccMount<Halo2Mount>
 		DestructiblePropCatalog.Clear( Ident );
 		DeviceCatalog.Clear( Ident );
 		Halo2ParticleLibrary.Clear();
-		ScenarioSceneLoader.ForgetModels();
+		ForgetSceneModels();
 	}
 
 	protected override void CloseFiles()

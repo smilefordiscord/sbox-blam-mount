@@ -99,7 +99,7 @@ static class LightVolumeModels
 			var material = Material.Create( $"{name}/volume{index}.vmat", ShaderPath ).AsTranslucent();
 			if ( material is null )
 			{
-				Halo2Mount.Current?.Logger.Warning( $"{name}: couldn't create its material" );
+				MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{name}: couldn't create its material" );
 				continue;
 			}
 

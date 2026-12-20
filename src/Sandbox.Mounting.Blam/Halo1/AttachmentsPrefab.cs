@@ -164,7 +164,7 @@ sealed class AttachmentsPrefabLoader( string mapPath, uint objectTagId, bool wit
 			}
 			catch ( Exception e )
 			{
-				HaloCeMount.Current?.Logger.Warning( $"{tag}: couldn't build attachment {type}: {e.Message}" );
+				MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"{tag}: couldn't build attachment {type}: {e.Message}" );
 			}
 		}
 
@@ -174,7 +174,7 @@ sealed class AttachmentsPrefabLoader( string mapPath, uint objectTagId, bool wit
 
 	static void AddLoopingSound( TagEntry type, GameObject go )
 	{
-		var resources = HaloCeMount.Current?.Sounds?.GetLoopingSound( type.Path );
+		var resources = MccMount.Find<HaloCeMount>( "haloce" )?.Sounds?.GetLoopingSound( type.Path );
 		if ( resources is null )
 			return;
 

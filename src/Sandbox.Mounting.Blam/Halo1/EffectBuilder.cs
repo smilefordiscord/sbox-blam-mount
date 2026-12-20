@@ -83,7 +83,7 @@ static class EffectBuilder
 			}
 			catch ( Exception e )
 			{
-				HaloCeMount.Current?.Logger.Warning( $"{plan.Tag}: couldn't build {item.Tag}: {e.Message}" );
+				MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"{plan.Tag}: couldn't build {item.Tag}: {e.Message}" );
 			}
 		}
 	}

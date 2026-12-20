@@ -65,7 +65,7 @@ public abstract class MccMount : BaseGameMount
 	{
 		Interlocked.Increment( ref _generation );
 		Volatile.Write( ref _closed, 0 );
-		SetCurrent( true );
+		Volatile.Write( ref _active, 1 );
 		SceneWatcher.Hold( this );
 		MovingGeometry.Watch();
 		return MountGame( context );
@@ -73,8 +73,13 @@ public abstract class MccMount : BaseGameMount
 
 	protected abstract Task MountGame( MountContext context );
 
-	// Makes this the mounted instance of its game, or stops being it.
-	private protected abstract void SetCurrent( bool current );
+	int _active;
+
+	// True from mounting until its loads are done at shutdown, the window in which the game's runtime code uses the mount.
+	internal bool IsActive => Volatile.Read( ref _active ) != 0;
+
+	// The active mount registered under ident, for runtime code that knows only which game it serves.
+	internal static T Find<T>( string ident ) where T : MccMount => Directory.Get( ident ) is T { IsActive: true } mount ? mount : null;
 
 	// Runs a read of the game's files (a resource load); shutdown waits for these before closing the files.
 	internal T Read<T>( Func<T> read )
@@ -128,8 +133,8 @@ public abstract class MccMount : BaseGameMount
 
 		var readersDone = SpinWait.SpinUntil( () => Volatile.Read( ref _readers ) == 0, 10_000 );
 
-		// Loaders reach the mount through Current, so it goes only once they're done or given up on.
-		SetCurrent( false );
+		// Runtime code finds the mount only while it's active, so it stops being so once the loads are done or given up on.
+		Volatile.Write( ref _active, 0 );
 
 		if ( !readersDone )
 		{
@@ -138,6 +143,34 @@ public abstract class MccMount : BaseGameMount
 		}
 
 		CloseFiles();
+	}
+
+	// Scene loaders currently holding code-built models, so shutdown can let go of them all.
+	readonly HashSet<ISceneModels> _sceneModels = new();
+
+	internal void KeepSceneModels( ISceneModels loader )
+	{
+		lock ( _sceneModels )
+			_sceneModels.Add( loader );
+	}
+
+	internal void DropSceneModels( ISceneModels loader )
+	{
+		lock ( _sceneModels )
+			_sceneModels.Remove( loader );
+	}
+
+	// Lets go of every scene loader's kept models when the mount shuts down.
+	protected void ForgetSceneModels()
+	{
+		ISceneModels[] loaders;
+		lock ( _sceneModels )
+		{
+			loaders = _sceneModels.ToArray();
+			_sceneModels.Clear();
+		}
+		foreach ( var loader in loaders )
+			loader.Release();
 	}
 
 	// Stops what the game runs (effect libraries, sounds, scene caches) without closing its files.
@@ -200,21 +233,6 @@ public abstract class MccMount : BaseGameMount
 			if ( !shown.Contains( model.Path ) )
 				model.Flags |= ResourceFlags.DeveloperOnly;
 		}
-	}
-}
-
-// A game's mount, which its loaders reach through Current: ResourceLoader.Host is the development reload stub during development.
-public abstract class MccMount<TSelf> : MccMount where TSelf : MccMount<TSelf>
-{
-	// The mounted instance, set from mounting until its loads are done at shutdown.
-	internal static TSelf Current { get; private set; }
-
-	private protected sealed override void SetCurrent( bool current )
-	{
-		if ( current )
-			Current = (TSelf)this;
-		else if ( Current == this )
-			Current = null;
 	}
 }
 
@@ -400,8 +418,8 @@ sealed class ModelPrewarm : IDisposable
 	public void Dispose() => Finish();
 }
 
-// Base for every mount's resource loaders: Host is the mounted game, and each load counts as a read of its files, which shutdown waits for.
-abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount>, IPreparedLoader where TMount : MccMount<TMount>
+// Base for every mount's resource loaders: Host is the mount that registered the loader (the engine sets it in MountContext.Add), and each load counts as a read of its files, which shutdown waits for.
+abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount>, IPreparedLoader where TMount : MccMount
 {
 	readonly object _prepareLock = new();
 	Task<object> _prepared;
@@ -409,7 +427,7 @@ abstract class MccLoader<TMount> : ResourceLoader<BaseGameMount>, IPreparedLoade
 	int _building;
 	int _shutdown;
 
-	public new TMount Host => MccMount<TMount>.Current;
+	public new TMount Host => (TMount)base.Host;
 
 	// Loaders building scene objects (models, prefabs) build on the main thread; a prepared loader whose Build is safe anywhere (textures) builds on the thread that loads it.
 	protected virtual bool BuildsOnMainThread => PreparesOffMainThread;

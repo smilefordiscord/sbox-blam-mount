@@ -223,7 +223,7 @@ sealed class Weather
 		}
 		catch ( Exception e )
 		{
-			Halo2Mount.Current?.Logger.Warning( $"Couldn't draw the Halo 2 weather: {e.Message}" );
+			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"Couldn't draw the Halo 2 weather: {e.Message}" );
 		}
 	}
 

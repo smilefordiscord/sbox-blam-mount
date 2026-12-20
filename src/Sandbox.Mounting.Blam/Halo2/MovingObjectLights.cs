@@ -584,7 +584,7 @@ sealed class MovingObjectLights
 		// Built once a map's cache is open; a map that fails stays unlit.
 		public static Level Of( string map )
 		{
-			if ( map is null || Halo2Mount.Current is not { } mount || mount.GetMap( map ) is not { } cache )
+			if ( map is null || MccMount.Find<Halo2Mount>( "halo2" ) is not { } mount || mount.GetMap( map ) is not { } cache )
 				return null;
 
 			return Of( mount, cache, map );

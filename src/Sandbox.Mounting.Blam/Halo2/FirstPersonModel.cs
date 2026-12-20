@@ -182,13 +182,13 @@ sealed class FirstPersonViews
 	}
 
 	// A weapon's skeleton and animations for its documents, read once.
-	(FirstPersonSkeleton Skeleton, ModelAnimationSet Set) Get( string mapPath, uint id )
+	(FirstPersonSkeleton Skeleton, ModelAnimationSet Set) Get( Halo2Mount mount, string mapPath, uint id )
 	{
 		lock ( _sets )
 		{
 			if ( !_sets.TryGetValue( (mapPath, id), out var found ) )
 			{
-				var skeleton = Skeleton( mapPath, id );
+				var skeleton = Skeleton( mount, mapPath, id );
 				_sets[(mapPath, id)] = found = (skeleton, skeleton?.Animations());
 			}
 
@@ -196,14 +196,14 @@ sealed class FirstPersonViews
 		}
 	}
 
-	public static FirstPersonSkeleton Skeleton( string mapPath, uint id ) =>
-		FirstPersonWeapon.Find( Halo2Mount.Current.GetCache( mapPath ).GetTag( id ) ) is { } weapon ? FirstPersonSkeleton.Create( weapon ) : null;
+	public static FirstPersonSkeleton Skeleton( Halo2Mount mount, string mapPath, uint id ) =>
+		FirstPersonWeapon.Find( mount.GetCache( mapPath ).GetTag( id ) ) is { } weapon ? FirstPersonSkeleton.Create( weapon ) : null;
 
 	sealed class GraphJsonLoader( FirstPersonViews views, string mapPath, uint id ) : Halo2Loader
 	{
 		protected override object Load()
 		{
-			var (skeleton, set) = views.Get( mapPath, id );
+			var (skeleton, set) = views.Get( Host, mapPath, id );
 			if ( skeleton is null )
 				return null;
 
@@ -216,7 +216,7 @@ sealed class FirstPersonViews
 	{
 		protected override object Load()
 		{
-			var (skeleton, set) = views.Get( mapPath, id );
+			var (skeleton, set) = views.Get( Host, mapPath, id );
 			if ( skeleton is null || index >= set.Animations.Count )
 				return null;
 
@@ -243,7 +243,7 @@ sealed class FirstPersonModelLoader( string mapPath, uint weaponId, bool camoufl
 	{
 		try
 		{
-			var skeleton = FirstPersonViews.Skeleton( mapPath, weaponId );
+			var skeleton = FirstPersonViews.Skeleton( Host, mapPath, weaponId );
 			return skeleton is null ? null : FirstPersonModel.Prepare( Path, skeleton, Halo2Mount.WorldScale, camouflaged );
 		}
 		catch ( Exception e )

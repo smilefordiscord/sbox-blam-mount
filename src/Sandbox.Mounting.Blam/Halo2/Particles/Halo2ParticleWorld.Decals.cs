@@ -370,7 +370,7 @@ sealed partial class Halo2ParticleWorld
 			return _decalLevel;
 
 		_decalLevelLooked = true;
-		if ( map is null || Halo2Mount.Current?.GetMap( map ) is not { } cache )
+		if ( map is null || MccMount.Find<Halo2Mount>( "halo2" )?.GetMap( map ) is not { } cache )
 			return null;
 
 		var scenario = new ScenarioTag( cache.Scenario );
