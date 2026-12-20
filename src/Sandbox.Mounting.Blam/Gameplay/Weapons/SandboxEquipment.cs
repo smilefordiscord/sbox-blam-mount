@@ -91,10 +91,12 @@ public static class SandboxEquipment {
 		RegisterGen3Equipment( context, ident );
 	}
 
-	// Reach: frag and plasma grenades, overshield and camo powerups, and the seven armor abilities.
+	// Reach: frag and plasma grenades, health pack, overshield and camo powerups, and the seven armor abilities.
 	public static void RegisterReach( MountContext context, string ident ) {
 		// Reach has only the first two of Halo 3's grenade types.
 		RegisterGen3Grenades( context, ident, 2 );
+		RegisterPowerup( context, HealthPackPath, "Health Pack", HaloPowerupKind.HealthPack, ident,
+			$"mount://{ident}/objects/equipment/health_pack/health_pack.vmdl" );
 		RegisterPowerup( context, OvershieldPath, "Overshield", HaloPowerupKind.Overshield, ident,
 			$"mount://{ident}/objects/multi/powerups/powerup_red/powerup_red.vmdl" );
 		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, ident,

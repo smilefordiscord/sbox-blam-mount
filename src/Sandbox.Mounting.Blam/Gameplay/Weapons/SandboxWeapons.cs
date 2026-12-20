@@ -109,6 +109,7 @@ static class SandboxWeapons
 		new( "objects/weapons/support_high/flak_cannon/flak_cannon.weap", "Fuel Rod Gun", 4, 46, 35 ),
 		new( "objects/vehicles/human/turrets/machinegun/weapon/machinegun_turret/machinegun_turret.weap", "Machine Gun Turret", 4, 47, 35 ),
 		new( "objects/vehicles/covenant/turrets/plasma_turret/weapon/plasma_turret/plasma_turret.weap", "Plasma Turret", 4, 48, 35 ),
+		new( "objects/weapons/turret/machinegun_turret_jorge/machinegun_turret_jorge.weap", "Jorge's Machine Gun Turret", 4, 49, 40 ),
 	];
 
 	// entities/weapons/<the weapon tag's name>.prefab

@@ -244,8 +244,10 @@ public sealed record ScenarioOffsets
 	public int PlacementActiveChangeColors { get; init; } = 0x58;
 	public bool PlacementActiveChangeColorsIsByte { get; init; }
 	public int PlacementChangeColors { get; init; } = 0x5C;
+	public int PlacementDevicePowerGroup { get; init; } = 0x6C;
 	public int PlacementDevicePositionGroup { get; init; } = 0x6E;
 	public int PlacementDeviceFlags { get; init; } = 0x70;
+	public int PlacementDeviceSpecificFlags { get; init; } = 0x74;
 	public bool PlacementMultiplayerIsReach { get; init; }
 
 	public IReadOnlyList<PlacementBlock> Placements { get; init; } =

@@ -189,14 +189,23 @@ public sealed class HaloBodyPose {
 
 	// A Gen3 game's multiplayer biped and its graph, facing where the player's body does; null without the game mounted.
 	public static HaloBodyPose CreateGen3( string game, Model playerModel = null ) {
-		var isReach = string.Equals( game, "haloreach", StringComparison.OrdinalIgnoreCase );
-		var tag = isReach
-			? (IsEliteModel( playerModel ) ? "objects/characters/elite/elite.hlmt" : "objects/characters/spartans/spartans.hlmt")
-			: "objects/characters/masterchief/mp_masterchief/mp_masterchief.hlmt";
-		var skeleton = Sandbox.Mounting.Blam.Gen3.Gen3Mount.Find( game )?.LoadSkeleton( tag );
+		var mount = Sandbox.Mounting.Blam.Gen3.Gen3Mount.Find( game );
+		var tag = mount?.BodyModelPath( IsEliteModel( playerModel ) );
+		if ( string.IsNullOrEmpty( tag ) ) return null;
+		var skeleton = mount.LoadSkeleton( tag );
 		if ( skeleton is null || Halo2.Combat.SpartanAnimation.Create( skeleton, tag, game, path => MountData.ReadMount( game, path ) ) is not { } animation ) return null;
 		animation.FixedFacing = true;
-		return new HaloBodyPose( skeleton, tag, null, animation, isReach ? SkeletonKind.Reach : SkeletonKind.Gen3 );
+		return new HaloBodyPose( skeleton, tag, null, animation, Gen3SkeletonKind( skeleton ) );
+	}
+
+	// Reach skeletons have spine2/spine3; Halo 3's Spartan has low/mid/tip fingers; ODST's Marine skeleton uses Halo 2's 1/2 fingers.
+	static SkeletonKind Gen3SkeletonKind( HaloSkeleton skeleton ) {
+		foreach ( var bone in skeleton.Bones ) {
+			var name = Normalize( bone.Name );
+			if ( name == "spine2" ) return SkeletonKind.Reach;
+			if ( name == "l index low" ) return SkeletonKind.Gen3;
+		}
+		return SkeletonKind.Halo2;
 	}
 
 	// "bip01 l upperarm", "Bip01_L_UpperArm", "b_l_upperarm" and "l upperarm" are the same node.

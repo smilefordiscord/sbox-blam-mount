@@ -26,6 +26,22 @@ internal static class PlayerRepresentation
 	// The multiplayer Spartan's biped, or null.
 	public static TagEntry SpartanUnit( CacheFile cache ) =>
 		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Layouts.Globals.Field( "player representation" ).Struct.Offset( "third person unit" ) ) : null;
+
+	// The multiplayer Spartan's third-person model (hlmt), or null.
+	public static TagEntry SpartanModel( CacheFile cache ) => ModelOf( SpartanUnit( cache ) );
+
+	// Reach's second player representation is the multiplayer Elite; Halo 3 and ODST keep their single player skeleton.
+	public static TagEntry EliteModel( CacheFile cache )
+	{
+		if ( cache.Globals is not { Address: not 0 } globals || cache.Game.Offsets.Globals.PlayerRepresentationModelAndClass )
+			return null;
+		var players = cache.Layouts.Globals.Field( "player representation" );
+		var elite = globals.Data.Element( players.Offset, players.Struct.Size, 1 );
+		return elite.IsNull ? null : ModelOf( elite.Reference( players.Struct.Offset( "third person unit" ) ) );
+	}
+
+	static TagEntry ModelOf( TagEntry unit ) =>
+		unit is { Address: not 0 } ? unit.Data.Reference( unit.Cache.Layouts.ObjectDefinition.Offset( "model" ) ) : null;
 }
 
 // The multiplayer Spartan's vitality and the two columns of the damage table that affect it.

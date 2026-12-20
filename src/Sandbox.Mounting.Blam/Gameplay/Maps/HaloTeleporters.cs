@@ -76,7 +76,9 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		: $"mount://{ident}/sound/game_sfx/multiplayer/teleporter_activate.sound";
 	const string Halo1EffectTag = "effects/coop teleport";
 	const string Halo2EffectTag = "effects/gameplay/coop_teleport";
-	static string Gen3EffectPrefabPath( string ident ) => $"mount://{ident}/objects/characters/masterchief/fx/coop_teleport.prefab";
+	static string Gen3EffectPrefabPath( string ident ) => string.Equals( ident, "haloreach", StringComparison.OrdinalIgnoreCase )
+		? $"mount://{ident}/objects/characters/spartans/fx/coop_teleport/coop_teleport.prefab"
+		: $"mount://{ident}/objects/characters/masterchief/fx/coop_teleport.prefab";
 
 	// Looked up once per game ident; null when that game's file isn't mounted.
 	static readonly Dictionary<string, SoundEvent> CachedSounds = new( StringComparer.OrdinalIgnoreCase );
@@ -795,6 +797,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		if ( !go.IsValid() ) return null;
 		go.NetworkMode = NetworkMode.Never;
 		go.Tags.Add( LocalObjects.Tag );
+		go.Tags.Add( Sandbox.Mounting.Blam.Gen3.Gen3ParticleEffects.MuteSoundsTag );
 		go.Enabled = true;
 		return go;
 	}

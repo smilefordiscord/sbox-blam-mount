@@ -15,6 +15,7 @@ public static class HavokRiderPose
 		public int Halo2Generation;
 		public HaloBodyPose Gen3Pose;
 		public string Gen3Game;
+		public bool Gen3Elite;
 		public string ActiveGame;
 		public string ActiveSeatLabel;
 		public SkinnedModelRenderer PosedRenderer;
@@ -34,7 +35,7 @@ public static class HavokRiderPose
 			state.PosedRenderer = null;
 		}
 
-		var pose = PoseFor( state, gameIdent );
+		var pose = PoseFor( state, gameIdent, renderer.Model );
 		if ( pose is null ) return false;
 
 		var resolvedLabel = ResolveSeatLabel( pose, seatLabel );
@@ -67,7 +68,7 @@ public static class HavokRiderPose
 	public static (Vector3 Pelvis, Vector3 Feet)? SeatExit( string gameIdent, string seatLabel, PlayerController controller, Transform seatRoot )
 	{
 		if ( string.IsNullOrEmpty( gameIdent ) || string.IsNullOrEmpty( seatLabel ) || !controller.IsValid() ) return null;
-		var pose = PoseFor( States.GetOrCreateValue( controller ), gameIdent );
+		var pose = PoseFor( States.GetOrCreateValue( controller ), gameIdent, controller.Renderer?.Model );
 		return pose is not null && ResolveSeatLabel( pose, seatLabel ) is { } label ? pose.SeatExit( label, seatRoot ) : null;
 	}
 
@@ -82,7 +83,7 @@ public static class HavokRiderPose
 		state.ActiveSeatLabel = null;
 	}
 
-	static HaloBodyPose PoseFor( RiderState state, string gameIdent )
+	static HaloBodyPose PoseFor( RiderState state, string gameIdent, Model playerModel )
 	{
 		if ( string.Equals( gameIdent, "halo2", StringComparison.OrdinalIgnoreCase ) )
 		{
@@ -103,10 +104,12 @@ public static class HavokRiderPose
 
 		if ( HaloShared.HaloGames.IsGen3( gameIdent ) )
 		{
-			if ( state.Gen3Game != gameIdent && Gen3Mount.Find( gameIdent ) is not null )
+			var elite = string.Equals( gameIdent, "haloreach", StringComparison.OrdinalIgnoreCase ) && HaloBodyPose.IsEliteModel( playerModel );
+			if ( (state.Gen3Game != gameIdent || state.Gen3Elite != elite) && Gen3Mount.Find( gameIdent ) is not null )
 			{
 				state.Gen3Game = gameIdent;
-				state.Gen3Pose = HaloBodyPose.CreateGen3( gameIdent );
+				state.Gen3Elite = elite;
+				state.Gen3Pose = HaloBodyPose.CreateGen3( gameIdent, playerModel );
 			}
 			return state.Gen3Game == gameIdent ? state.Gen3Pose : null;
 		}
