@@ -28,6 +28,9 @@ public static class AnimationDataExport
 		+ "local position = base position + Position (parent space), scale = base scale * Scale. Aiming grids are the identity at their centre frame. "
 		+ "The .vmdl bakes these onto the default pose.";
 
+	const string ObjectSpaceForm = "Reach: the ObjectSpace nodes' frames are model-space deltas. Apply each over the node's model-space pose before the overlay (rotation = base rotation * Rotation, position = base position + Position), "
+		+ "then take it back to the parent's model-space pose after the overlay, so the node keeps its aim whatever the overlay does to its parents.";
+
 	const string ReplacementForm = "raw replacement pose, as stored: each frame lists only the nodes the replacement sets and only the components it sets "
 		+ "(missing = keep the pose underneath). Present values replace the corresponding local component directly.";
 
@@ -77,9 +80,12 @@ public static class AnimationDataExport
 		var model = set.Model;
 		var names = UniqueBoneNames.Of( model.Nodes.Select( n => n.Name ) );
 
+		// Reach overlay nodes set in model space (extra slot 3), by animation node.
+		var objectSpace = overlay ? data.ObjectSpace.Where( t => t.Node < entry.NodeOfAnimationNode.Length && entry.NodeOfAnimationNode[t.Node] >= 0 ).GroupBy( t => t.Node ).ToDictionary( g => g.Key, g => g.Last() ) : [];
+
 		// The animation nodes on bones, in bone order: an overlay's or replacement's only where it sets something.
 		var driven = Enumerable.Range( 0, Math.Min( data.NodeCount, entry.NodeOfAnimationNode.Length ) )
-			.Where( n => entry.NodeOfAnimationNode[n] >= 0 && (!partial || data.SetsRotation( n ) || data.SetsTranslation( n ) || data.SetsScale( n )) )
+			.Where( n => entry.NodeOfAnimationNode[n] >= 0 && (!partial || data.SetsRotation( n ) || data.SetsTranslation( n ) || data.SetsScale( n ) || objectSpace.ContainsKey( n )) )
 			.OrderBy( n => entry.NodeOfAnimationNode[n] )
 			.ToArray();
 
@@ -140,6 +146,15 @@ public static class AnimationDataExport
 				json.WriteEndArray();
 			}
 
+			if ( objectSpace.Count > 0 )
+			{
+				json.WriteStartArray( "ObjectSpace" );
+				foreach ( var n in driven.Where( objectSpace.ContainsKey ) )
+					json.WriteNumberValue( entry.NodeOfAnimationNode[n] );
+				json.WriteEndArray();
+				json.WriteString( "ObjectSpaceForm", ObjectSpaceForm );
+			}
+
 			if ( data.PoseOverlay is { Points.Length: > 0, Indices.Length: > 0 } po )
 			{
 				json.WriteStartObject( "PoseOverlay" );
@@ -166,8 +181,8 @@ public static class AnimationDataExport
 					var bone = entry.NodeOfAnimationNode[n];
 					json.WriteStartObject();
 					json.WriteNumber( "Node", bone );
-					var rotation = partial ? data.Rotation( n, f ) : pose[bone].Rotation;
-					var translation = partial ? data.Translation( n, f ) : pose[bone].Translation;
+					var rotation = objectSpace.TryGetValue( n, out var os ) ? os.Rotations[f] : partial ? data.Rotation( n, f ) : pose[bone].Rotation;
+					var translation = os is not null ? os.Translations[f] : partial ? data.Translation( n, f ) : pose[bone].Translation;
 					var nodeScale = partial ? data.Scale( n, f ) : pose[bone].Scale;
 					if ( replacement && bone == 0 && translation is { } root && entry.RootZScale != 1 )
 						translation = root with { Z = root.Z * entry.RootZScale };

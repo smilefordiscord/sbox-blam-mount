@@ -149,7 +149,7 @@ public sealed partial class AnimationGraphTag
 	};
 
 	// A Reach resource member (0x64): checksum 0x4, frame count 0x8, node count 0xA, movement type 0xB, i32 static, animated, static flags, animated flags and movement sizes 0xC..0x1C, twelve i32 extra data sizes 0x20..0x4C, data reference 0x50.
-	// The data is static | animated | static node flags | animated node flags | movement | extra data, so it fills Halo 3's record with no uncompressed or pill part; the extra data (IK and facial tracks) is not read.
+	// The data is static | animated | static node flags | animated node flags | movement | extra data, so it fills Halo 3's record with no uncompressed or pill part; of the extra data only slot 2 (pose overlay meshes) and slot 3 (object-space nodes) are read.
 	static AnimationResourceMember[] ReachMembers( ResourceData resource )
 	{
 		var members = new List<AnimationResourceMember>();
@@ -163,20 +163,24 @@ public sealed partial class AnimationGraphTag
 			var extra0 = resource.I32( m + 0x20 );
 			var extra1 = resource.I32( m + 0x24 );
 			var extra2 = resource.I32( m + 0x28 );
+			var extra3 = resource.I32( m + 0x2C );
 			var data = resource.DataReference( m + 0x50 );
 
 			ReadOnlyMemory<byte> poseOverlay = default;
-			if ( extra2 >= 12 )
-			{
-				var poseOffset = staticSize + compressedSize + staticFlagsSize + animatedFlagsSize + movementSize + extra0 + extra1;
-				if ( poseOffset >= 0 && poseOffset + extra2 <= data.Length )
-					poseOverlay = data.Slice( poseOffset, extra2 );
-			}
+			var poseOffset = staticSize + compressedSize + staticFlagsSize + animatedFlagsSize + movementSize + extra0 + extra1;
+			if ( extra2 >= 12 && poseOffset >= 0 && poseOffset + extra2 <= data.Length )
+				poseOverlay = data.Slice( poseOffset, extra2 );
+
+			ReadOnlyMemory<byte> objectSpace = default;
+			var objectSpaceOffset = poseOffset + extra2;
+			if ( extra3 >= 12 && extra2 >= 0 && objectSpaceOffset >= 0 && objectSpaceOffset + extra3 <= data.Length )
+				objectSpace = data.Slice( objectSpaceOffset, extra3 );
 
 			members.Add( new AnimationResourceMember( resource.U32( m + 0x4 ), (ushort)resource.I16( m + 0x8 ), resource.U8( m + 0xA ), (sbyte)resource.U8( m + 0xB ),
 				staticFlagsSize, animatedFlagsSize, movementSize, 0, staticSize, 0, compressedSize, data )
 			{
 				PoseOverlayData = poseOverlay,
+				ObjectSpaceData = objectSpace,
 			} );
 		}
 		return members.ToArray();
