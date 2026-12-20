@@ -20,41 +20,51 @@ public enum Gen3MaterialMatch
 // How Gen3 render method options land on the mount's material shaders (halo3_shader and its terrain and water variants), by option name, shared by the materials and the headless surveys.
 public static class Gen3MaterialModes
 {
-	// The builder a definition's render methods go to: standard, terrain or water; effect and screen for those drawn by the particle and screen effect paths; stencil for Reach's fur stencil, whose template has no pixel shaders (a stencil mask, not drawn); null for an unknown definition.
+	// The builder a definition's render methods go to: standard (Reach's glass, fur and mux with modes of their own), terrain or water; effect and screen for those drawn by the particle and screen effect paths; stencil for Reach's fur stencil, whose template only clips by its mask and writes no colour (docs/reach/shader-groups.md), so it isn't drawn; null for an unknown definition.
 	public static string Builder( string kind ) => kind switch
 	{
-		"shader" or "foliage" or "halogram" or "custom" or "cortana" or "decal" => "standard",
+		"shader" or "foliage" or "halogram" or "custom" or "cortana" or "decal" or "glass" or "fur" or "mux" => "standard",
 		"terrain" => "terrain",
 		"water" => "water",
-		_ when StandIn( kind ) is not null => "standard",
 		"particle" or "contrail" or "beam" or "light_volume" => "effect",
 		"screen" => "screen",
 		"fur_stencil" => "stencil",
 		_ => null,
 	};
 
-	// The definition a Reach-only one is drawn as: glass, fur and mux as shaders\shader.
-	public static string StandIn( string kind ) => kind is "glass" or "fur" or "mux" ? "shader" : null;
-
-	// A category's option as the material path reads it: stand-in definitions' categories under their shaders\shader names, and glass blended as it is in Reach.
+	// A category's option as the material path reads it: mux's bump and materials under their shaders\shader names, and glass blended as Reach draws it (its postprocess blend mode is alpha blend on every glass tag).
 	public static string Option( ShaderTag tag, string category )
 	{
 		if ( tag is null )
 			return null;
 		var option = tag.Option( category );
-		if ( option is not null || StandIn( tag.Kind ) is null )
+		if ( option is not null )
 			return option;
 		return (tag.Kind, category) switch
 		{
-			("mux", "bump_mapping") => tag.Option( "bump" ) switch { "base_only" => "standard", "base_and_detail" => "detail", _ => null },
+			("mux", "bump_mapping") => tag.Option( "bump" ) switch { "base_only" or "base_and_detail" => "mux", _ => null },
 			("mux", "material_model") => tag.Option( "materials" ),
 			("glass", "blend_mode") => "alpha_blend",
 			_ => null,
 		};
 	}
 
+	// halo3_shader's g_flAlphaBlendSource for Reach glass: 1 the albedo's alpha, 2 that joined by the opacity fresnel, 3 the opacity texture's alpha joined by it, 4 its colour, 5 it times the albedo's alpha; 0 for every other definition.
+	public static int AlphaBlendSource( ShaderTag tag ) => tag?.Kind != "glass" ? 0 : tag.Option( "alpha_blend_source" ) switch
+	{
+		"from_albedo_alpha_without_fresnel" => 1,
+		"from_albedo_alpha" => 2,
+		"from_opacity_map_alpha" => 3,
+		"from_opacity_map_rgb" => 4,
+		"from_opacity_map_alpha_and_albedo_alpha" => 5,
+		_ => 1,
+	};
+
 	// halo3_shader's g_flAlbedoMode.
 	public static int AlbedoMode( string option ) => option is not null && Albedo.TryGetValue( option, out var m ) ? m.Mode : 0;
+
+	// A definition's albedo mode: mux's options pick a layer of its texture arrays per pixel (13).
+	public static int AlbedoMode( ShaderTag tag, string option ) => tag?.Kind == "mux" ? 13 : AlbedoMode( option );
 
 	static readonly Dictionary<string, (int Mode, Gen3MaterialMatch Match)> Albedo = new()
 	{
@@ -78,10 +88,10 @@ public static class Gen3MaterialModes
 		["chameleon"] = (11, Gen3MaterialMatch.Native),
 		["chameleon_masked"] = (11, Gen3MaterialMatch.Native),
 		["chameleon_albedo_masked"] = (11, Gen3MaterialMatch.Native),
-		["map"] = (0, Gen3MaterialMatch.Closest),
+		["map"] = (0, Gen3MaterialMatch.Native),
 		["base_only"] = (0, Gen3MaterialMatch.Closest),
 		["base_and_detail"] = (0, Gen3MaterialMatch.Native),
-		["fur_multilayer"] = (0, Gen3MaterialMatch.Closest),
+		["fur_multilayer"] = (12, Gen3MaterialMatch.Native),
 	};
 
 	// Decal albedo options the decal compositor (DecalAlbedo) and the standard path draw.
@@ -99,9 +109,10 @@ public static class Gen3MaterialModes
 		["patchy_emblem"] = Gen3MaterialMatch.Closest,
 	};
 
-	// halo3_shader's g_flBumpMode: 0 off, 1 standard, 2 detail, 3 detail masked, 4 detail blend, 5 three detail blend.
+	// halo3_shader's g_flBumpMode: 0 off, 1 standard, 2 detail, 3 detail masked, 4 detail blend, 5 three detail blend, 6 mux's bump array layer.
 	public static int BumpMode( string option ) => option switch
 	{
+		"mux" => 6,
 		"standard" or "standard_mask" => 1,
 		"detail" or "detail_unorm" => 2,
 		"detail_masked" or "detail_plus_detail_masked" => 3,
@@ -122,11 +133,16 @@ public static class Gen3MaterialModes
 		_ => 0,
 	};
 
-	// halo3_shader's g_flMaterialModel: 0 diffuse only, 1 cook_torrance family, 2 two lobe phong, 3 single lobe phong, 4 foliage, 5 none (unlit), 6 glass, 7 organism.
+	// halo3_shader's g_flMaterialModel: 0 diffuse only, 1 cook_torrance family, 2 two lobe phong, 3 single lobe phong, 4 foliage, 5 none (unlit), 6 glass, 7 organism, 8 Reach fur, 9 Reach glass.
 	public static int MaterialModel( string kind, string option )
 	{
 		if ( kind == "foliage" )
 			return 4;
+		// Reach's fur and glass definitions light their own way whatever their material_model says (docs/reach/shader-groups.md).
+		if ( kind == "fur" )
+			return 8;
+		if ( kind == "glass" )
+			return 9;
 		// Halograms have no material model: MCC's halogram templates draw their self-illumination, overlay and edge fade only, no albedo lit by the level (Sandtrap's god ray sheets).
 		if ( kind == "halogram" )
 			return 5;
@@ -201,7 +217,6 @@ public static class Gen3MaterialModes
 		if ( tag?.Definition is null )
 			yield break;
 		var builder = Builder( tag.Kind );
-		var standIn = StandIn( tag.Kind ) is not null;
 		foreach ( var category in tag.Definition.Categories )
 		{
 			var option = tag.Option( category.Name );
@@ -212,8 +227,6 @@ public static class Gen3MaterialModes
 				"water" => Water( category.Name, option ),
 				_ => Gen3MaterialMatch.Unmapped,
 			};
-			if ( standIn && match == Gen3MaterialMatch.Native )
-				match = Gen3MaterialMatch.Closest;
 			yield return (category.Name, option, match);
 		}
 	}
@@ -221,6 +234,14 @@ public static class Gen3MaterialModes
 	static Gen3MaterialMatch Standard( string kind, string category, string option ) => category switch
 	{
 		"albedo" when kind == "decal" => option is not null && DecalAlbedo.TryGetValue( option, out var d ) ? d : Gen3MaterialMatch.Unmapped,
+		"albedo" when kind == "mux" => option is "base_only" or "base_and_detail" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
+		// mux's base_and_detail bump has no detail layer here (no map uses it).
+		"bump" when kind == "mux" => option switch
+		{
+			"base_only" => Gen3MaterialMatch.Native,
+			"base_and_detail" => Gen3MaterialMatch.Closest,
+			_ => Gen3MaterialMatch.Unmapped,
+		},
 		"albedo" => option is not null && Albedo.TryGetValue( option, out var a ) ? a.Match : Gen3MaterialMatch.Unmapped,
 		"bump_mapping" or "bump" => option switch
 		{
@@ -259,6 +280,12 @@ public static class Gen3MaterialModes
 		"overlay" => option is "none" or "additive" or "additive_detail" or "multiply" or "multiply_and_additive_detail" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"edge_fade" => option is "none" or "simple" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"misc" => option is "default" or "first_person_never" or "first_person_sometimes" or "first_person_always" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
+		"alpha_blend_source" when kind == "glass" => option switch
+		{
+			"from_albedo_alpha_without_fresnel" or "from_albedo_alpha" or "from_opacity_map_alpha" => Gen3MaterialMatch.Native,
+			"from_opacity_map_rgb" or "from_opacity_map_alpha_and_albedo_alpha" => Gen3MaterialMatch.Closest,
+			_ => Gen3MaterialMatch.Unmapped,
+		},
 		"alpha_blend_source" => option switch
 		{
 			"from_albedo_alpha_without_fresnel" => Gen3MaterialMatch.Native,
@@ -268,6 +295,9 @@ public static class Gen3MaterialModes
 		"render_pass" or "tinting" => Gen3MaterialMatch.Native,
 		"specular" => option == "leave" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"blending" => option == "standard" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
+		"warp" when kind == "fur" => option is "none" or "from_texture" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
+		// Glass's lightest wetness (no definition's wetness is drawn).
+		"wetness" when kind == "glass" && option == "simple" => Gen3MaterialMatch.Closest,
 		_ => Off( option ),
 	};
 
