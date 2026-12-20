@@ -77,7 +77,7 @@ public sealed class DecoratorSetTag( TagEntry tag )
 	}
 }
 
-// The BSP's decorators: its decorator sets (sbsp +0x1CC) and every cluster's decorator groups, decoded from the decorator render geometry's instance buffers (format 20, 16 bytes).
+// The BSP's decorators: its decorator sets and every cluster's decorator groups, decoded from the decorator render geometry's instance buffers (format 20, 16 bytes).
 // Instance (MCC's DecoratorsVS reads it as u16 x4, unorm8 x4, unorm8 x4): u16 x3 position (group offset + u16 * group scale), u8 wind amount (/256), u8 type, unorm8 x4 quaternion (x2-1), unorm8 rgb light + exponent (checked against the ground on riverworld).
 public sealed class StructureBspDecorators
 {
@@ -94,18 +94,20 @@ public sealed class StructureBspDecorators
 	public static StructureBspDecorators Load( StructureBspTag bsp )
 	{
 		var d = bsp.Tag.Data;
+		var at = bsp.Tag.Cache.Game.Offsets.StructureBsp;
 		var sets = new List<TagEntry>();
-		foreach ( var s in d.Block( 0x1CC, 0x10 ) )
+		foreach ( var s in d.Block( at.DecoratorSets, 0x10 ) )
 			sets.Add( s.Reference( 0 ) is { Address: not 0 } set ? set : null );
 		if ( sets.Count == 0 )
 			return null;
 
-		var geometry = new RenderGeometry( d, RenderGeometry.StructureBspDecoratorOffset );
+		var geometry = new RenderGeometry( d, at.DecoratorGeometry );
 		if ( !geometry.Load() )
 			return null;
 
 		var groups = new List<DecoratorGroup>();
-		var clusters = d.Block( 0xC4, 0x118 );
+		var clusters = d.Block( at.Clusters, 0x118 );
+
 		for ( var c = 0; c < clusters.Count; c++ )
 		{
 			foreach ( var g in clusters[c].Block( 0xE8, 0x3C ) )

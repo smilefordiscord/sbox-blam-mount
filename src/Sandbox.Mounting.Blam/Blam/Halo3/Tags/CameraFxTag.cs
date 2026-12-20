@@ -146,17 +146,17 @@ public sealed class CameraFxTag
 		return new CameraFxTag( tag, parent.Defaults, [tag.Data, .. parent._chain] );
 	}
 
-	// The scenario's camera fx (scnr +0x660), or globals\default's when it has none.
+	// The scenario's camera fx, or globals\default's when it has none.
 	public static CameraFxTag ForScenario( CacheFile cache )
 	{
 		var scenario = cache?.Scenario?.Data ?? default;
 		if ( scenario.IsNull )
 			return null;
-		return Get( scenario.Reference( 0x660 ) ) ?? Get( cache.FindTag( DefaultPath, "cfxs" ) );
+		return Get( scenario.Reference( cache.Game.Offsets.Scenario.CameraFx ) ) ?? Get( cache.FindTag( DefaultPath, "cfxs" ) );
 	}
 }
 
-// One scenario camera fx palette entry (scnr +0x4FC, 0x30): a cluster's cfxs (null: the scenario's) and the values it forces.
+// One scenario camera fx palette entry (0x30): a cluster's cfxs (null: the scenario's) and the values it forces.
 // Halo 3 reads one value at +0x18 for both a forced exposure (flag 1, auto exposure off) and a forced auto exposure target (flag 2, on), and flag 8 for both the inherent bloom and the intensity; +0x1C and flag 0x10 aren't read.
 public sealed record CameraFxPaletteEntry( string Name, TagEntry CameraFx, int Flags, float ForcedExposure, float ForcedAutoExposureBrightness, float ExposureMin, float ExposureMax, float InherentBloom, float BloomIntensity )
 {
@@ -172,7 +172,8 @@ public sealed record CameraFxPaletteEntry( string Name, TagEntry CameraFx, int F
 		var scenario = cache?.Scenario?.Data ?? default;
 		if ( scenario.IsNull )
 			return list;
-		foreach ( var e in scenario.Block( 0x4FC, 0x30 ) )
+		foreach ( var e in scenario.Block( cache.Game.Offsets.Scenario.CameraFxPalette, 0x30 ) )
+
 			list.Add( new CameraFxPaletteEntry( e.StringId( 0 ), e.Reference( 4 ), e.U8( 0x14 ), e.F32( 0x18 ), e.F32( 0x18 ), e.F32( 0x20 ), e.F32( 0x24 ), e.F32( 0x28 ), e.F32( 0x2C ) ) );
 		return list;
 	}

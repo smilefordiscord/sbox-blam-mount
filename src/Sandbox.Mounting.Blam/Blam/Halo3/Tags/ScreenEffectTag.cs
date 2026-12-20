@@ -44,13 +44,14 @@ public sealed class ScreenEffectTag
 
 	public static bool IsScreenEffect( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;
 
-	// The scenario's global screen effect (scnr +0x670): always on, its falloffs ignored.
+	// The scenario's global screen effect: always on, its falloffs ignored.
 	public static ScreenEffectTag ForScenario( CacheFile cache )
 	{
 		var scenario = cache?.Scenario?.Data ?? default;
 		if ( scenario.IsNull )
 			return null;
-		var tag = scenario.Reference( 0x670 );
+		var tag = scenario.Reference( cache.Game.Offsets.Scenario.ScreenEffect );
+
 		return IsScreenEffect( tag ) ? new ScreenEffectTag( tag ) : null;
 	}
 }

@@ -1,3 +1,4 @@
+using System.Linq;
 using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
@@ -26,6 +27,9 @@ public sealed record Gen3Game
 
 	public required TagLayouts Layouts { get; init; }
 
+	// Where the shared readers find fields that moved in this game.
+	public Gen3Offsets Offsets { get; init; } = new();
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -40,6 +44,7 @@ public sealed record Gen3Game
 		Title = "Halo 3: ODST",
 		DllName = "halo3odst.dll",
 		Layouts = new TagLayouts(),
+		Offsets = OdstOffsets(),
 	};
 
 	public static Gen3Game HaloReach { get; } = new()
@@ -52,6 +57,78 @@ public sealed record Gen3Game
 		DllName = "haloreach.dll",
 		Layouts = new TagLayouts(),
 	};
+
+	// ODST's tags are Halo 3's from one branch earlier plus its own additions: the same fields, shifted at a few places per tag (docs/odst/README.md).
+	static Gen3Offsets OdstOffsets()
+	{
+		var h3 = Halo3.Offsets;
+
+		// scnr: +0x1C after the PDA reference at 0x24, +0x34 after the alternate reality devices (H3 controls on), +0x40 after the AI block before mission scenes.
+		static int Scenario( int h3Offset ) => h3Offset < 0x24 ? h3Offset : h3Offset < 0x168 ? h3Offset + 0x1C : h3Offset < 0x39C ? h3Offset + 0x34 : h3Offset + 0x40;
+		var scenario = h3.Scenario with
+		{
+			Skies = 0x50,
+			PotentiallyVisibleSets = 0x5C,
+			ZoneSets = 0x74,
+			ObjectNames = 0xC4,
+			DeviceGroups = 0x148,
+			DeviceGroupSize = 0x2C,
+			Placements = [.. h3.Scenario.Placements.Select( b => b with { Block = Scenario( b.Block ), Palette = Scenario( b.Palette ) } )],
+			MapVariantPalettes = [.. h3.Scenario.MapVariantPalettes.Select( p => (p.Name, Scenario( p.Block )) )],
+			PlayerStartingLocations = 0x280,
+			PlayerStartingLocationSize = 0x1C,
+			TriggerVolumes = 0x28C,
+			TriggerVolumeSize = 0x7C,
+			TriggerVolumeBox = 0x10,
+			TriggerVolumeKillIndex = 0x78,
+			ZoneSetSwitchVolumes = 0x2A4,
+			ZoneSetSwitchVolumeSize = 0xC,
+			Decals = 0x37C,
+			DecalPalette = 0x388,
+			ScriptStrings = 0x418,
+			Scripts = 0x42C,
+			ScriptGlobals = 0x438,
+			CutsceneFlags = 0x468,
+			KillTriggers = 0x4C4,
+			SafeZoneTriggers = 0x4D0,
+			ScriptExpressions = 0x4DC,
+			AcousticsPalette = 0x500,
+			AcousticsPaletteSize = 0x58,
+			AcousticsBackgroundSound = 0x20,
+			AcousticsInsideClusterSound = 0x30,
+			AtmospherePalette = 0x530,
+			CameraFxPalette = 0x53C,
+			ClusterData = 0x548,
+			CameraFx = 0x6A0,
+			ScreenEffect = 0x6B0,
+			SkyParameters = 0x6C0,
+			GlobalLighting = 0x6D0,
+			Lightmap = 0x6EC,
+			SoftSurfaces = 0x778,
+			Cubemaps = 0x784,
+		};
+
+		// sbsp: Halo 3 MCC added a block at 0x64 (large structure surfaces), so everything from 0x70 sits 0xC earlier in ODST.
+		var bsp = h3.StructureBsp with
+		{
+			Portals = 0x70,
+			WeatherPolyhedra = 0xA0,
+			Clusters = 0xB8,
+			Materials = 0xC4,
+			RuntimeDecals = 0x168,
+			Instances = 0x1B4,
+			DecoratorSets = 0x1C0,
+			DecoratorGeometry = 0x1CC,
+			Geometry = 0x2E4,
+			TagResources = 0x380,
+		};
+
+		return h3 with
+		{
+			Scenario = scenario,
+			StructureBsp = bsp,
+		};
+	}
 
 	// Halo 3, ODST or Reach by mount ident, or null.
 	public static Gen3Game For( string ident ) => ident switch

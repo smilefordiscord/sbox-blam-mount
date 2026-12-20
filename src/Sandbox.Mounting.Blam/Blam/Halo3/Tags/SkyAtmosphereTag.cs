@@ -25,7 +25,7 @@ public sealed record PatchyFogSheets( TagEntry Bitmap, float TextureRepeatRate, 
 public static class SkyAtmosphereTag
 {
 	// The scenario's skya, or null.
-	public static TagEntry Of( CacheFile cache ) => cache?.Scenario?.Data.Reference( 0x680 ) is { Data.IsNull: false } skya ? skya : null;
+	public static TagEntry Of( CacheFile cache ) => cache?.Scenario?.Data.Reference( cache.Game.Offsets.Scenario.SkyParameters ) is { Data.IsNull: false } skya ? skya : null;
 
 	// A setting of the scenario's sky atmosphere, or null.
 	public static AtmosphereSetting Setting( CacheFile cache, int index ) => Of( cache ) is { } skya && index >= 0 ? Setting( skya, index ) : null;
@@ -36,21 +36,23 @@ public static class SkyAtmosphereTag
 		return setting.IsNull ? null : AtmosphereSetting.Read( setting );
 	}
 
-	// The setting most of the scenario's clusters use, through scnr +0x4F0 atmosphere palette (sid, i16 setting) and scnr +0x508 cluster data (+0x50: a 4-byte element per cluster, i16 palette index first); the first setting when no cluster names one.
+	// The setting most of the scenario's clusters use, through the scenario's atmosphere palette (sid, i16 setting) and cluster data (+0x50: a 4-byte element per cluster, i16 palette index first); the first setting when no cluster names one.
 	public static AtmosphereSetting Dominant( CacheFile cache )
 	{
 		var scenario = cache.Scenario?.Data ?? default;
 		if ( scenario.IsNull )
 			return null;
-		var skya = scenario.Reference( 0x680 );
-		var palette = scenario.Block( 0x4F0, 8 );
+		var at = cache.Game.Offsets.Scenario;
+		var skya = scenario.Reference( at.SkyParameters );
+		var palette = scenario.Block( at.AtmospherePalette, 8 );
 		if ( skya is null || skya.Data.IsNull )
 			return null;
 		if ( palette.Count == 0 )
 			return Setting( skya, 0 );
 
 		var uses = new Dictionary<int, int>();
-		foreach ( var bsp in scenario.Block( 0x508, 0x68 ) )
+		foreach ( var bsp in scenario.Block( at.ClusterData, 0x68 ) )
+
 		{
 			foreach ( var cluster in bsp.Block( 0x50, 4 ) )
 			{

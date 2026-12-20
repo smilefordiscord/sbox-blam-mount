@@ -22,7 +22,8 @@ public sealed class WaterVolumes
 		if ( !scenario.IsNull )
 		{
 			var settings = new Dictionary<string, (float Murkiness, Vector3 Color)>();
-			var skya = scenario.Reference( 0x680 );
+			var skya = scenario.Reference( cache.Game.Offsets.Scenario.SkyParameters );
+
 			if ( skya is not null && !skya.Data.IsNull )
 			{
 				foreach ( var u in skya.Data.Block( 0x40, 0x14 ) )

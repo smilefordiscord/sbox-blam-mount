@@ -5,7 +5,7 @@ namespace Blam.Halo3.Tags;
 
 using Quaternion = System.Numerics.Quaternion;
 
-// A structure BSP's runtime decals (sbsp +0x174, 0x24 each): the scenario's decals that sit in this BSP, with the palette index into the scenario's decal palette (scnr +0x354).
+// A structure BSP's runtime decals (0x24 each): the scenario's decals that sit in this BSP, with the palette index into the scenario's decal palette.
 // They're stored RuntimeOffset off the surface along their normal (rotation's z); Read moves them back onto it, where the scenario has them.
 public static class BspDecals
 {
@@ -13,8 +13,9 @@ public static class BspDecals
 
 	public static List<ScenarioDecal> Read( StructureBspTag bsp, ScenarioTag scenario )
 	{
-		var palette = scenario.Tag.Data.Block( 0x354, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
-		return bsp.Tag.Data.Block( 0x174, 0x24 )
+		var palette = scenario.Tag.Data.Block( scenario.Tag.Cache.Game.Offsets.Scenario.DecalPalette, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
+		return bsp.Tag.Data.Block( bsp.Tag.Cache.Game.Offsets.StructureBsp.RuntimeDecals, 0x24 )
+
 			.Where( e => e.F32( 0x20 ) != 0 || e.Vec4( 4 ) != System.Numerics.Vector4.Zero )
 			.Select( e =>
 			{

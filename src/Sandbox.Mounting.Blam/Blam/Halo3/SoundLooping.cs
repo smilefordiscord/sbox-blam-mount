@@ -112,10 +112,11 @@ public static class SoundPlacements
 			return [];
 
 		var data = scenario.Data;
-		var palette = data.Block( 0x18C, 0x10 ).Select( p => p.Reference( 0x0 ) ).ToList();
+		var soundScenery = scenario.Cache.Game.Offsets.Scenario.Placement( PlacementKind.SoundScenery );
+		var palette = data.Block( soundScenery.Palette, 0x10 ).Select( p => p.Reference( 0x0 ) ).ToList();
 		var attachments = new Dictionary<TagEntry, IReadOnlyList<ObjectSoundAttachment>>();
 		var placements = new List<SoundSceneryPlacement>();
-		var block = data.Block( 0x180, 0x70 );
+		var block = data.Block( soundScenery.Block, soundScenery.Size );
 		for ( var i = 0; i < block.Count; i++ )
 		{
 			var p = block[i];
@@ -147,8 +148,9 @@ public static class SoundPlacements
 		if ( scenario is null || bsp is null || bsp.Address == 0 )
 			return [];
 
-		var acoustics = scenario.Data.Block( 0x4C0, 0x54 );
-		var clusters = bsp.Data.Block( 0xC4, 0x118 );
+		var at = scenario.Cache.Game.Offsets.Scenario;
+		var acoustics = scenario.Data.Block( at.AcousticsPalette, at.AcousticsPaletteSize );
+		var clusters = bsp.Data.Block( bsp.Cache.Game.Offsets.StructureBsp.Clusters, 0x118 );
 		var sounds = new List<ClusterSound>();
 		for ( var c = 0; c < clusters.Count; c++ )
 		{
@@ -160,7 +162,8 @@ public static class SoundPlacements
 			var entry = acoustics[index];
 			var min = new Vector3( cluster.F32( 0x0 ), cluster.F32( 0x8 ), cluster.F32( 0x10 ) );
 			var max = new Vector3( cluster.F32( 0x4 ), cluster.F32( 0xC ), cluster.F32( 0x14 ) );
-			sounds.Add( new ClusterSound( c, min, max, Live( entry.Reference( 0x1C ), LoopingSoundTag.Class ), Live( entry.Reference( 0x2C ), LoopingSoundTag.Class ),
+			sounds.Add( new ClusterSound( c, min, max, Live( entry.Reference( at.AcousticsBackgroundSound ), LoopingSoundTag.Class ), Live( entry.Reference( at.AcousticsInsideClusterSound ), LoopingSoundTag.Class ),
+
 				Live( entry.Reference( 0x4 ), new TagClass( "snde" ) ) ) );
 		}
 

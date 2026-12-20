@@ -38,7 +38,8 @@ public sealed class ZoneSetVisibility
 	public static List<ZoneSetVisibility> Read( CacheFile cache )
 	{
 		var sets = new List<ZoneSetVisibility>();
-		foreach ( var pvs in cache.Scenario.Data.Block( 0x40, 0x2C ) )
+		foreach ( var pvs in cache.Scenario.Data.Block( cache.Game.Offsets.Scenario.PotentiallyVisibleSets, 0x2C ) )
+
 			sets.Add( new ZoneSetVisibility( pvs ) );
 		return sets;
 	}

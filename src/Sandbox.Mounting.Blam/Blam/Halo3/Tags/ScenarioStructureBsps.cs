@@ -16,16 +16,17 @@ public sealed class ScenarioStructureBsps
 	public IReadOnlyList<ScenarioStructureBsp> Bsps { get; }
 	public IReadOnlyList<ScenarioZoneSet> ZoneSets { get; }
 
-	// The scenario's cube map sample points (scnr +0x744, 0x10: position, u16), what the BSPs' cluster and instance cube map indices name.
+	// The scenario's cube map sample points (0x10: position, u16), what the BSPs' cluster and instance cube map indices name.
 	public IReadOnlyList<System.Numerics.Vector3> CubemapPoints { get; }
 
 	public ScenarioStructureBsps( CacheFile cache )
 	{
 		var scenario = cache.Scenario.Data;
+		var at = cache.Game.Offsets.Scenario;
 
-		// The scenario lightmap (sLdT, scnr +0x6AC) lists the Lbsp tags; each names its BSP index and the BSP's checksum (130_epilogue lists them out of order).
+		// The scenario lightmap (sLdT) lists the Lbsp tags; each names its BSP index and the BSP's checksum (130_epilogue lists them out of order).
 		var lightmaps = new List<TagEntry>();
-		if ( scenario.Reference( 0x6AC ) is { Address: not 0 } scenarioLightmap )
+		if ( scenario.Reference( at.Lightmap ) is { Address: not 0 } scenarioLightmap )
 		{
 			foreach ( var e in scenarioLightmap.Data.Block( 0x4, 0x10 ) )
 			{
@@ -53,10 +54,11 @@ public sealed class ScenarioStructureBsps
 		}
 		Bsps = bsps;
 
-		CubemapPoints = scenario.Block( 0x744, 0x10 ).Select( p => p.Vec3( 0 ) ).ToArray();
+		CubemapPoints = scenario.Block( at.Cubemaps, 0x10 ).Select( p => p.Vec3( 0 ) ).ToArray();
 
 		var zoneSets = new List<ScenarioZoneSet>();
-		foreach ( var z in scenario.Block( 0x58, 0x28 ) )
+		foreach ( var z in scenario.Block( at.ZoneSets, 0x28 ) )
+
 			zoneSets.Add( new ScenarioZoneSet( zoneSets.Count, z.StringId( 0 ) ?? "", z.U32( 0xC ) ) );
 		ZoneSets = zoneSets;
 	}
@@ -96,7 +98,8 @@ public sealed class ScenarioStructureBsps
 		var spots = new HashSet<(int, int, int)>();
 		if ( bsp is null )
 			return spots;
-		foreach ( var i in bsp.Data.Block( 0x1C0, 0x78 ) )
+		foreach ( var i in bsp.Data.Block( bsp.Cache.Game.Offsets.StructureBsp.Instances, 0x78 ) )
+
 		{
 			var p = i.Vec3( 0x28 );
 			spots.Add( ((int)MathF.Round( p.X * 100 ), (int)MathF.Round( p.Y * 100 ), (int)MathF.Round( p.Z * 100 )) );

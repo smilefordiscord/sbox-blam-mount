@@ -466,10 +466,10 @@ static class BinaryRead
 	}
 }
 
-// A Halo 3 scenario trigger volume (scnr +0x258, 0x44 each): oriented box from Position along Forward, Left (= Up x Forward) and Up by Extents (world units).
+// A scenario trigger volume: oriented box from Position along Forward, Left (= Up x Forward) and Up by Extents (world units).
+// Size and FromBytes are Halo 3's element (0x44); Read takes the game's layout.
 public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, int NodeIndex, string NodeName, Vector3 Forward, Vector3 Up, Vector3 Position, Vector3 Extents )
 {
-	public const int BlockOffset = 0x258;
 	public const int Size = 0x44;
 
 	public bool Contains( Vector3 point )
@@ -493,9 +493,11 @@ public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, in
 	{
 		if ( scenarioTag is null || scenarioTag.Data.IsNull )
 			return Array.Empty<ScenarioTriggerVolume>();
-		return scenarioTag.Data.Block( BlockOffset, Size )
+		var at = scenarioTag.Cache.Game.Offsets.Scenario;
+		var box = at.TriggerVolumeBox;
+		return scenarioTag.Data.Block( at.TriggerVolumes, at.TriggerVolumeSize )
 			.Select( e => new ScenarioTriggerVolume( e.StringId( 0x0 ) ?? "", e.I16( 0x4 ), e.I16( 0x6 ), e.StringId( 0x8 ) ?? "",
-				e.Vec3( 0xC ), e.Vec3( 0x18 ), e.Vec3( 0x24 ), e.Vec3( 0x30 ) ) )
+				e.Vec3( box ), e.Vec3( box + 0xC ), e.Vec3( box + 0x18 ), e.Vec3( box + 0x24 ) ) )
 			.ToList();
 	}
 
@@ -508,10 +510,9 @@ public sealed record ScenarioTriggerVolume( string Name, int ObjectNameIndex, in
 	}
 }
 
-// A Halo 3 scenario cutscene flag (scnr +0x428, 0x1C each): name, world position, yaw and pitch in radians.
+// A scenario cutscene flag (0x1C each): name, world position, yaw and pitch in radians.
 public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float Yaw, float Pitch )
 {
-	public const int BlockOffset = 0x428;
 	public const int Size = 0x1C;
 
 	public Vector3 Forward
@@ -538,7 +539,7 @@ public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float 
 	{
 		if ( scenarioTag is null || scenarioTag.Data.IsNull )
 			return Array.Empty<ScenarioCutsceneFlag>();
-		return scenarioTag.Data.Block( BlockOffset, Size )
+		return scenarioTag.Data.Block( scenarioTag.Cache.Game.Offsets.Scenario.CutsceneFlags, Size )
 			.Select( e => new ScenarioCutsceneFlag( e.StringId( 0x0 ) ?? "", e.Vec3( 0x4 ), e.F32( 0x10 ), e.F32( 0x14 ) ) )
 			.ToList();
 	}
@@ -551,10 +552,10 @@ public sealed record ScenarioCutsceneFlag( string Name, Vector3 Position, float 
 	}
 }
 
-// A Halo 3 zone-set switch trigger volume (scnr +0x270, 0x8 each): links a trigger volume to a begin (preload) and/or commit zone set index.
+// A zone-set switch trigger volume: links a trigger volume to a begin (preload) and/or commit zone set index.
+// Size and FromBytes are Halo 3's element (0x8); Read takes the game's element size.
 public sealed record ZoneSetSwitchVolume( ushort Flags, int BeginZoneSet, int TriggerVolumeIndex, int CommitZoneSet, ScenarioTriggerVolume Volume )
 {
-	public const int BlockOffset = 0x270;
 	public const int Size = 0x8;
 
 	public static IReadOnlyList<ZoneSetSwitchVolume> Read( TagEntry scenarioTag, IReadOnlyList<ScenarioTriggerVolume> volumes = null )
@@ -563,7 +564,9 @@ public sealed record ZoneSetSwitchVolume( ushort Flags, int BeginZoneSet, int Tr
 			return Array.Empty<ZoneSetSwitchVolume>();
 		volumes ??= ScenarioTriggerVolume.Read( scenarioTag );
 		var result = new List<ZoneSetSwitchVolume>();
-		foreach ( var e in scenarioTag.Data.Block( BlockOffset, Size ) )
+		var at = scenarioTag.Cache.Game.Offsets.Scenario;
+		foreach ( var e in scenarioTag.Data.Block( at.ZoneSetSwitchVolumes, at.ZoneSetSwitchVolumeSize ) )
+
 		{
 			var volumeIndex = e.I16( 0x4 );
 			var volume = volumeIndex >= 0 && volumeIndex < volumes.Count ? volumes[volumeIndex] : null;

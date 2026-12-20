@@ -26,7 +26,8 @@ public static class DeviceReader
 		var sd = scenarioEntry.Data;
 
 		var groups = new List<DeviceGroupDef>();
-		var groupElements = sd.Block( 0x12C, 0x28 );
+		var at = cache.Game.Offsets.Scenario;
+		var groupElements = sd.Block( at.DeviceGroups, at.DeviceGroupSize );
 		for ( var i = 0; i < groupElements.Count; i++ )
 		{
 			var e = groupElements[i];
@@ -42,7 +43,8 @@ public static class DeviceReader
 		var resolvedControls = scenario.PlacementsOf( PlacementKind.Control ).ToDictionary( p => p.Index );
 
 		var machines = new List<MachineDef>();
-		var machineElements = sd.Block( 0x138, 0x88 );
+		var machineBlock = at.Placement( PlacementKind.Machine );
+		var machineElements = sd.Block( machineBlock.Block, machineBlock.Size );
 		for ( var i = 0; i < machineElements.Count; i++ )
 		{
 			if ( !resolvedMachines.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || placement.NeverPlaced || placement.Sky >= 0 )
@@ -87,7 +89,9 @@ public static class DeviceReader
 		}
 
 		var controls = new List<ControlDef>();
-		var controlElements = sd.Block( 0x168, 0x78 );
+		var controlBlock = at.Placement( PlacementKind.Control );
+		var controlElements = sd.Block( controlBlock.Block, controlBlock.Size );
+
 		for ( var i = 0; i < controlElements.Count; i++ )
 		{
 			if ( !resolvedControls.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || placement.NeverPlaced || placement.Sky >= 0 )
