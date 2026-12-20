@@ -174,7 +174,39 @@ public sealed class LightmapSampler
 		public List<int> Indices = new();
 		public List<int> Materials = new();
 		public IReadOnlyList<TagEntry> Shaders;
-		public Dictionary<(int, int), List<int>> Cells = new();
+		// The XY bins as flat arrays (sorted cell keys, each key's start in CellTriangles), built once by Freeze from the binned pairs; a list per cell came to ~20M objects on forge_halo.
+		public List<(long Key, int Triangle)> Binned = new();
+		public long[] CellKeys = [];
+		public int[] CellStarts = [0];
+		public int[] CellTriangles = [];
+
+		public void Freeze()
+		{
+			// Triangles were binned in order, so sorting by key then triangle keeps each cell's triangles in their original order.
+			Binned.Sort();
+			var keys = new List<long>();
+			var starts = new List<int>();
+			CellTriangles = new int[Binned.Count];
+			for ( var i = 0; i < Binned.Count; i++ )
+			{
+				if ( keys.Count == 0 || keys[^1] != Binned[i].Key )
+				{
+					keys.Add( Binned[i].Key );
+					starts.Add( i );
+				}
+				CellTriangles[i] = Binned[i].Triangle;
+			}
+			starts.Add( Binned.Count );
+			CellKeys = keys.ToArray();
+			CellStarts = starts.ToArray();
+			Binned = null;
+		}
+
+		public ReadOnlySpan<int> TrianglesIn( (int X, int Y) cell )
+		{
+			var i = Array.BinarySearch( CellKeys, CellKey( cell.X, cell.Y ) );
+			return i < 0 ? ReadOnlySpan<int>.Empty : CellTriangles.AsSpan( CellStarts[i], CellStarts[i + 1] - CellStarts[i] );
+		}
 		public Vector3 Min = new( float.MaxValue ), Max = new( float.MinValue );
 
 		// Reach: the lightmap, each triangle's surface (index into Surfaces) and each vertex's per-vertex light.
@@ -213,7 +245,10 @@ public sealed class LightmapSampler
 			try
 			{
 				if ( (vmf is null ? Build( cache, reference ) : BuildVmf( reference, vmf )) is { } bsp )
+				{
+					bsp.Freeze();
 					_bsps.Add( bsp );
+				}
 			}
 			catch ( Exception )
 			{
@@ -436,13 +471,13 @@ public sealed class LightmapSampler
 		for ( var y = y0; y <= y1; y++ )
 		for ( var x = x0; x <= x1; x++ )
 		{
-			if ( !bsp.Cells.TryGetValue( (x, y), out var list ) )
-				bsp.Cells[(x, y)] = list = new List<int>();
-			list.Add( triangle );
+			bsp.Binned.Add( (CellKey( x, y ), triangle) );
 		}
 	}
 
 	static int Cell( float v ) => (int)MathF.Floor( v / CellSize );
+
+	static long CellKey( int x, int y ) => (long)x << 32 | (uint)y;
 
 	// What Halo 3 samples for an object without a baked probe: one ray straight down from the top of its bounding sphere (centre, radius at least 0.05), 10 x max(radius, 0.4) long.
 	public LightmapSample? SampleObject( Vector3 center, float radius )
@@ -468,9 +503,8 @@ public sealed class LightmapSampler
 		{
 			if ( position.X < bsp.Min.X || position.X > bsp.Max.X || position.Y < bsp.Min.Y || position.Y > bsp.Max.Y )
 				continue;
-			if ( !bsp.Cells.TryGetValue( cell, out var triangles ) )
-				continue;
-			for ( var k = 0; k < triangles.Count; k++ )
+			var triangles = bsp.TrianglesIn( cell );
+			for ( var k = 0; k < triangles.Length; k++ )
 			{
 				var t = triangles[k];
 				int ia = bsp.Indices[t * 3], ib = bsp.Indices[t * 3 + 1], ic = bsp.Indices[t * 3 + 2];
@@ -507,9 +541,8 @@ public sealed class LightmapSampler
 		{
 			if ( position.X < bsp.Min.X || position.X > bsp.Max.X || position.Y < bsp.Min.Y || position.Y > bsp.Max.Y )
 				continue;
-			if ( !bsp.Cells.TryGetValue( cell, out var triangles ) )
-				continue;
-			for ( var k = 0; k < triangles.Count; k++ )
+			var triangles = bsp.TrianglesIn( cell );
+			for ( var k = 0; k < triangles.Length; k++ )
 			{
 				var t = triangles[k];
 				int ia = bsp.Indices[t * 3], ib = bsp.Indices[t * 3 + 1], ic = bsp.Indices[t * 3 + 2];
@@ -553,9 +586,8 @@ public sealed class LightmapSampler
 		{
 			if ( x < bsp.Min.X || x > bsp.Max.X || y < bsp.Min.Y || y > bsp.Max.Y )
 				continue;
-			if ( !bsp.Cells.TryGetValue( cell, out var triangles ) )
-				continue;
-			for ( var k = 0; k < triangles.Count; k++ )
+			var triangles = bsp.TrianglesIn( cell );
+			for ( var k = 0; k < triangles.Length; k++ )
 			{
 				var t = triangles[k];
 				int ia = bsp.Indices[t * 3], ib = bsp.Indices[t * 3 + 1], ic = bsp.Indices[t * 3 + 2];
