@@ -1,3 +1,4 @@
+using System.Linq;
 using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
@@ -39,13 +40,7 @@ public sealed record Gen3Game
 		Layouts = new TagLayouts(),
 	};
 
-	public static Gen3Game Halo3Odst { get; } = Halo3 with
-	{
-		Ident = "halo3odst",
-		Title = "Halo 3: ODST",
-		DllName = "halo3odst.dll",
-		Layouts = new TagLayouts(),
-	};
+	public static Gen3Game Halo3Odst { get; } = Odst( OdstOffsets() );
 
 	public static Gen3Game HaloReach { get; } = new()
 	{
@@ -181,14 +176,211 @@ public sealed record Gen3Game
 				InteropDxgiFormat = 0x34,
 				InteropCurve = 0x39,
 			},
-			// matg +0x474 (0x6C): the Spartan is representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
-			PlayerRepresentation = Halo3.Offsets.PlayerRepresentation with
+			// matg +0x474 (0x6C): the Spartan is player representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
+			Globals = Halo3.Offsets.Globals with
 			{
-				ModelAndClass = false,
-				FirstPersonHands = 0x14,
+				PlayerRepresentationModelAndClass = false,
+				PlayerRepresentationFirstPersonHands = 0x14,
 			},
 		},
 	};
+
+	// ODST's tags are Halo 3's from one branch earlier plus its own additions: the same fields, shifted at a few places per tag (docs/odst/README.md).
+	static Gen3Game Odst( Gen3Offsets offsets ) => Halo3 with
+	{
+		Ident = "halo3odst",
+		Title = "Halo 3: ODST",
+		DllName = "halo3odst.dll",
+		Layouts = new OdstTagLayouts( Halo3.Layouts, offsets ),
+		Offsets = offsets,
+	};
+
+	static Gen3Offsets OdstOffsets()
+	{
+		var h3 = Halo3.Offsets;
+
+		// scnr: +0x1C after the PDA reference at 0x24, +0x34 after the alternate reality devices (H3 controls on), +0x40 after the AI block before mission scenes.
+		static int Scenario( int h3Offset ) => h3Offset < 0x24 ? h3Offset : h3Offset < 0x168 ? h3Offset + 0x1C : h3Offset < 0x39C ? h3Offset + 0x34 : h3Offset + 0x40;
+		var scenario = h3.Scenario with
+		{
+			Skies = 0x50,
+			PotentiallyVisibleSets = 0x5C,
+			ZoneSets = 0x74,
+			ObjectNames = 0xC4,
+			DeviceGroups = 0x148,
+			DeviceGroupSize = 0x2C,
+			Placements = [.. h3.Scenario.Placements.Select( b => b with { Block = Scenario( b.Block ), Palette = Scenario( b.Palette ) } )],
+			MapVariantPalettes = [.. h3.Scenario.MapVariantPalettes.Select( p => (p.Name, Scenario( p.Block )) )],
+			PlayerStartingLocations = 0x280,
+			PlayerStartingLocationSize = 0x1C,
+			TriggerVolumes = 0x28C,
+			TriggerVolumeSize = 0x7C,
+			TriggerVolumeBox = 0x10,
+			TriggerVolumeKillIndex = 0x78,
+			ZoneSetSwitchVolumes = 0x2A4,
+			ZoneSetSwitchVolumeSize = 0xC,
+			Decals = 0x37C,
+			DecalPalette = 0x388,
+			ScriptStrings = 0x418,
+			Scripts = 0x42C,
+			ScriptGlobals = 0x438,
+			CutsceneFlags = 0x468,
+			KillTriggers = 0x4C4,
+			SafeZoneTriggers = 0x4D0,
+			ScriptExpressions = 0x4DC,
+			AtmospherePalette = 0x530,
+			CameraFxPalette = 0x53C,
+			ClusterData = 0x548,
+			CameraFx = 0x6A0,
+			ScreenEffect = 0x6B0,
+			SkyParameters = 0x6C0,
+			GlobalLighting = 0x6D0,
+			Lightmap = 0x6EC,
+			SoftSurfaces = 0x778,
+			Cubemaps = 0x784,
+		};
+
+		// sbsp: Halo 3 MCC added a block at 0x64 (large structure surfaces), so everything from 0x70 sits 0xC earlier in ODST.
+		var bsp = h3.StructureBsp with
+		{
+			Portals = 0x70,
+			WeatherPolyhedra = 0xA0,
+			Clusters = 0xB8,
+			Materials = 0xC4,
+			RuntimeDecals = 0x168,
+			Instances = 0x1B4,
+			DecoratorSets = 0x1C0,
+			TagResources = 0x380,
+			InstancedDefinitionSize = 0xB8,
+			InstancedDefinitionMesh = 0xB0,
+			InstancedDefinitionCompression = 0xB2,
+		};
+
+		return h3 with
+		{
+			Scenario = scenario,
+			StructureBsp = bsp,
+			// The sbsp's render and decorator geometry sit 0xC earlier like the rest of it.
+			RenderGeometry = h3.RenderGeometry with { StructureBspOffset = 0x2E4, StructureBspDecoratorOffset = 0x1CC },
+
+			// ugh!: a pitch range distances block at 0x34 moves the rest +0xC; pitch range parameters gain a distance index before the bounds.
+			SoundGestalt = h3.SoundGestalt with
+			{
+				PitchRangeParametersBlock = 0x40,
+				PitchRangeParameterSize = 0x10,
+				PitchRangeParameterBendBounds = 0x04,
+				PitchRangeParameterMaxGainBounds = 0x08,
+				PitchRangesBlock = 0x4C,
+				PermutationsBlock = 0x58,
+			},
+
+			// lsnd tracks: fade modes after the fade in and fade out durations.
+			LoopingSound = h3.LoopingSound with
+			{
+				TrackSize = 0xA0,
+				TrackFadeOutDuration = 0x14,
+				TrackStart = 0x1C,
+				TrackLoop = 0x2C,
+				TrackEnd = 0x3C,
+				TrackAlternateLoop = 0x4C,
+				TrackAlternateEnd = 0x5C,
+			},
+
+			// Object attachments gain a flags field at the start; the scnr structure acoustics palette and sbsp clusters move with their tags.
+			SoundPlacements = h3.SoundPlacements with
+			{
+				AttachmentSize = 0x24,
+				AttachmentType = 0x4,
+				AttachmentMarker = 0x14,
+				AttachmentPrimaryScale = 0x1C,
+				AttachmentSecondaryScale = 0x20,
+				AcousticsBlock = 0x500,
+				AcousticsSize = 0x58,
+				AcousticsBackgroundSound = 0x20,
+				AcousticsInsideSound = 0x30,
+				BspClustersBlock = 0xB8,
+			},
+
+			// hlmt: variants gained a dialogue reference and character filter before their regions; a region sort block at 0x70 moves the rest +0xC, unknown targets at 0xAC another +0xC.
+			Model = h3.Model with
+			{
+				VariantSize = 0x48,
+				VariantRegions = 0x2C,
+				VariantObjects = 0x38,
+				VariantInstanceGroup = 0x44,
+				Materials = 0x88,
+				DamageInfo = 0x94,
+			},
+
+			// Objects gained a simulation interpolation reference at 0xF8; units grenade aiming fields before the grenade velocity; bipeds ragdoll, camera height, movement gate and aim offset fields; weapons a ready animation scale before the stow anchor.
+			Object = h3.Object with
+			{
+				ObjectShifts = [(0xF8, 0x10)],
+				WeaponShifts = [(0xF8, 0x10), (0x4D8, 0x14)],
+				UnitShifts = [(0xF8, 0x10), (0x238, 0x20)],
+				BipedShifts = [(0xF8, 0x10), (0x238, 0x20), (0x2C8, 0x28), (0x2EC, 0x2C), (0x2F0, 0x30), (0x324, 0x34), (0x328, 0x38), (0x33C, 0x68)],
+			},
+
+			// matg: the AI globals became a reference after a deprecated block (+0x10), and a shield boost block sits before the materials (+0x1C).
+			Globals = h3.Globals with
+			{
+				Shifts = [(0x3EC, 0x10), (0x464, 0x1C)],
+				PlayerInformationSize = 0xC4,
+				PlayerInformationBinoculars = 0x88,
+				MaterialSize = 0x178,
+			},
+
+			// Every render method's postprocess texture lost a comparison function and a padding byte.
+			RenderMethod = h3.RenderMethod with
+			{
+				TextureSize = 0x18,
+				TextureExternMode = 0x14,
+				TextureTransform = 0x15,
+			},
+
+			// effe emitters gained a custom emitter points reference at 0x8; a particle system's location index is the second of two shorts.
+			Effect = h3.Effect with
+			{
+				EmitterSize = 0x2EC,
+				EmitterShifts = [(0x8, 0x10)],
+				ParticleSystemLocation = 0x16,
+				BeamSize = 0x1F4,
+				ContrailSize = 0x258,
+				LightVolumeSize = 0x168,
+			},
+
+			// sefc: global flags before the screen effects; each gained a delay before its lifetime and an object falloff before its exposure boost.
+			ScreenEffect = h3.ScreenEffect with
+			{
+				Block = 0x4,
+				Size = 0xE8,
+				Shifts = [(0x1C, 0x4), (0x48, 0x20)],
+			},
+
+			CameraFx = h3.CameraFx with { Size = 0xE4 },
+			// jmad: an animation's effect events carry 4 more bytes (checked on all 11 maps).
+			AnimationGraph = h3.AnimationGraph with { EffectEventSize = 0xC },
+			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override or scale curves.
+			LensFlare = h3.LensFlare with
+			{
+				Shifts = [(0x8, -0x4)],
+				ReflectionSize = 0x30,
+				ReflectionBitmapIndex = 0x2,
+				ReflectionBitmapOverride = -1,
+				ReflectionRotationOffset = 0x4,
+				ReflectionAxisOffset = 0x8,
+				ReflectionColor = 0x20,
+				ReflectionModulationFactor = 0x1C,
+				ReflectionTintPower = 0x2C,
+				ReflectionCurves = false,
+				ReflectionRadius = 0x10,
+				ReflectionScaleX = -1,
+				ReflectionScaleY = -1,
+				ReflectionBrightness = 0x18,
+			},
+		};
+
+	}
 
 	// Halo 3, ODST or Reach by mount ident, or null.
 	public static Gen3Game For( string ident ) => ident switch

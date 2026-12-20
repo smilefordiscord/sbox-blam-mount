@@ -6,7 +6,7 @@ public partial class TagLayouts
 	TagStruct GlobalsPlayerRepresentation => field ??= new TagStruct( "player representation", 0x5C )
 		.Reference( 0x28, "third person unit" );
 
-	public TagStruct Globals => field ??= new TagStruct( "globals", 0x608 )
+	public virtual TagStruct Globals => field ??= new TagStruct( "globals", 0x608 )
 		.Block( 0x440, "player representation", GlobalsPlayerRepresentation );
 
 	// What plays on one global material (by name), as Halo 2's.

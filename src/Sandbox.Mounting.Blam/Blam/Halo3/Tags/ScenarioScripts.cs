@@ -94,7 +94,8 @@ public sealed class ScenarioScripts
 		if ( d.IsNull )
 			return new ScenarioScripts( [], [], [] );
 
-		var strings = d.Data( 0x3D8 ).ToArray();
+		var at = scenario.Cache.Game.Offsets.Scenario;
+		var strings = d.Data( at.ScriptStrings ).ToArray();
 		string Text( uint offset )
 		{
 			if ( offset >= strings.Length )
@@ -104,9 +105,10 @@ public sealed class ScenarioScripts
 		}
 		static string Name( TagView v ) => System.Text.Encoding.Latin1.GetString( v.Bytes( 0, 0x20 ) ).Split( '\0' )[0];
 
-		var nodes = d.Block( 0x49C, 0x18 ).Select( e => new Node( e.U16( 0x2 ), e.U16( 0x4 ), e.U16( 0x6 ), e.U32( 0x8 ), Text( e.U32( 0xC ) ), e.U32( 0x10 ) ) ).ToArray();
-		var scripts = d.Block( 0x3EC, 0x34 ).Select( s => new Script( Name( s ), (ScriptType)s.U16( 0x20 ), s.U16( 0x22 ), s.U32( 0x24 ), s.Block( 0x28, 0x24 ).Select( Name ).ToList(), s.Block( 0x28, 0x24 ).Select( p => (int)p.U16( 0x20 ) ).ToList() ) ).ToList();
-		var globals = d.Block( 0x3F8, 0x28 ).Select( g => new Global( Name( g ), g.U16( 0x20 ), g.U32( 0x24 ) ) ).ToList();
+		var nodes = d.Block( at.ScriptExpressions, 0x18 ).Select( e => new Node( e.U16( 0x2 ), e.U16( 0x4 ), e.U16( 0x6 ), e.U32( 0x8 ), Text( e.U32( 0xC ) ), e.U32( 0x10 ) ) ).ToArray();
+		var scripts = d.Block( at.Scripts, 0x34 ).Select( s => new Script( Name( s ), (ScriptType)s.U16( 0x20 ), s.U16( 0x22 ), s.U32( 0x24 ), s.Block( 0x28, 0x24 ).Select( Name ).ToList(), s.Block( 0x28, 0x24 ).Select( p => (int)p.U16( 0x20 ) ).ToList() ) ).ToList();
+		var globals = d.Block( at.ScriptGlobals, 0x28 )
+.Select( g => new Global( Name( g ), g.U16( 0x20 ), g.U32( 0x24 ) ) ).ToList();
 		return new ScenarioScripts( scripts, globals, nodes );
 	}
 }

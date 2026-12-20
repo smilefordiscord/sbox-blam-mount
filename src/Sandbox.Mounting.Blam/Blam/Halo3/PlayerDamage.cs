@@ -4,15 +4,6 @@ using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
 
-// How to find the multiplayer Spartan among matg's player representations; defaults are Halo 3's.
-public sealed record PlayerRepresentationOffsets
-{
-	// Halo 3 and ODST tag each representation's model (+0x04, 0 Spartan) and class (+0x05, 1 multiplayer); Reach has neither and lists its Spartan first.
-	public bool ModelAndClass { get; init; } = true;
-
-	public int FirstPersonHands { get; init; } = 0x08;
-}
-
 internal static class PlayerRepresentation
 {
 	// matg player representations include the campaign Chief and Forge monitor too.
@@ -20,16 +11,16 @@ internal static class PlayerRepresentation
 	{
 		if ( cache.Globals is not { Address: not 0 } globals ) return default;
 		var players = cache.Layouts.Globals.Field( "player representation" );
-		var rule = cache.Game.Offsets.PlayerRepresentation;
+		var byModelAndClass = cache.Game.Offsets.Globals.PlayerRepresentationModelAndClass;
 		foreach ( var player in globals.Data.Block( players.Offset, players.Struct.Size ) )
-			if ( !rule.ModelAndClass || (player.U8( 4 ) == 0 && player.U8( 5 ) == 1) ) // model Spartan, class multiplayer
+			if ( !byModelAndClass || (player.U8( 4 ) == 0 && player.U8( 5 ) == 1) ) // model Spartan, class multiplayer
 				return player;
 		return default;
 	}
 
 	// The multiplayer Spartan's first-person arms (a render model), or null.
 	public static TagEntry SpartanArms( CacheFile cache ) =>
-		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Game.Offsets.PlayerRepresentation.FirstPersonHands ) : null;
+		Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Game.Offsets.Globals.PlayerRepresentationFirstPersonHands ) : null;
 
 	// The multiplayer Spartan's biped, or null.
 	public static TagEntry SpartanUnit( CacheFile cache ) =>
@@ -86,7 +77,7 @@ public sealed class PlayerDamage
 	{
 		if ( PlayerRepresentation.SpartanUnit( cache ) is not { Address: not 0 } unit ) return null;
 		if ( unit.Data.Reference( cache.Layouts.ObjectDefinition.Offset( "model" ) ) is not { Address: not 0 } model ) return null;
-		var info = model.Data.Element( 0x88, 0xA4, 0 ); // hlmt new damage info
+		var info = model.Data.Element( cache.Game.Offsets.Model.DamageInfo, 0xA4, 0 ); // hlmt new damage info
 		if ( info.IsNull || !(info.F32( 0xC ) > 0) ) return null;
 		return new PlayerDamage( cache.Globals.Data, unit.Data, info );
 	}
@@ -105,9 +96,10 @@ public sealed class PlayerDamage
 		HealthRechargeVelocity = info.F32( 0x88 );
 
 		// matg damage table 0 is the normal one. The second is for the Tilt skull.
-		var table = globals.Element( 0x3EC, 0xC, 0 );
+		var at = globals.Cache.Game.Offsets.Globals;
+		var table = globals.Element( at.Move( 0x3EC ), 0xC, 0 );
 		if ( table.IsNull ) return;
-		foreach ( var material in globals.Block( 0x464, 0x170 ) )
+		foreach ( var material in globals.Block( at.Move( 0x464 ), at.MaterialSize ) )
 		{
 			var name = material.StringId( 0 );
 			if ( name != BodyMaterial && name != ShieldMaterial ) continue;

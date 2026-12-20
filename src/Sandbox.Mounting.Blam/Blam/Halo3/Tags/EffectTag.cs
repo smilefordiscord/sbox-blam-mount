@@ -109,11 +109,25 @@ public sealed record ParticleMovement( int Type, IReadOnlyDictionary<int, Partic
 	public ParticleProperty Parameter( int id ) => Parameters.GetValueOrDefault( id ) ?? ParticleProperty.None;
 }
 
-// An emitter of a particle system (0x2F0).
+// Where a game moved the effect fields from Halo 3's: the emitter element and its fields from the bounding radius on, and a particle system's location index.
+public sealed record EffectOffsets
+{
+	public int EmitterSize { get; init; } = 0x2F0;
+	public IReadOnlyList<(int From, int Shift)> EmitterShifts { get; init; } = [];
+	public int ParticleSystemLocation { get; init; } = 0x14;
+
+	// The beam, contrail and light volume system elements, whose runtime tails differ.
+	public int BeamSize { get; init; } = BeamSystem.Size;
+	public int ContrailSize { get; init; } = ContrailSystem.Size;
+	public int LightVolumeSize { get; init; } = LightVolume.Size;
+
+	// A Halo 3 emitter offset in this game's emitter.
+	public int Emitter( int offset ) => Gen3Offsets.Shift( EmitterShifts, offset );
+}
+
+// An emitter of a particle system (0x2F0 in Halo 3).
 public sealed class EffectEmitter
 {
-	public const int Size = 0x2F0;
-
 	public string Name { get; }
 	public EmissionShape Shape { get; }
 	public int Flags { get; }
@@ -147,38 +161,38 @@ public sealed class EffectEmitter
 	public ParticleProperty Alpha { get; }
 	public ParticleProperty AlphaBlackPoint { get; }
 
-	public EffectEmitter( TagView e )
+	public EffectEmitter( TagView e, EffectOffsets at )
 	{
 		Name = e.StringId( 0x0 ) ?? "";
 		Shape = (EmissionShape)e.U8( 0x4 );
 		Flags = e.U8( 0x5 );
-		Offset = ParticleProperty.Read( e, 0x18 );
-		OffsetFrom = e.Vec3( 0x38 );
-		OffsetTo = e.Vec3( 0x44 );
-		Direction = ParticleProperty.Read( e, 0x50 );
-		DirectionFrom = e.Vec2( 0x74 );
-		DirectionTo = e.Vec2( 0x80 );
-		EmissionRadius = ParticleProperty.Read( e, 0x88 );
-		EmissionAngle = ParticleProperty.Read( e, 0xA8 );
-		EmissionAxisAngle = ParticleProperty.Read( e, 0xC8 );
-		StartingCount = ParticleProperty.Read( e, 0xE8 );
-		MaximumCount = ParticleProperty.Read( e, 0x108 );
-		EmissionRate = ParticleProperty.Read( e, 0x128 );
-		Lifespan = ParticleProperty.Read( e, 0x148 );
-		MovementTemplate = e.Reference( 0x168 );
-		MovementFlags = e.I32( 0x178 );
-		Movements = ParticleMovement.ReadBlock( e, 0x17C );
-		SelfAcceleration = ParticleProperty.Read( e, 0x188 );
-		AccelerationFrom = e.Vec3( 0x1A8 );
-		AccelerationTo = e.Vec3( 0x1B4 );
-		InitialVelocity = ParticleProperty.Read( e, 0x1C0 );
-		Rotation = ParticleProperty.Read( e, 0x1E0 );
-		RotationRate = ParticleProperty.Read( e, 0x200 );
-		ParticleSize = ParticleProperty.Read( e, 0x220 );
-		Scale = ParticleProperty.Read( e, 0x240 );
-		Tint = ParticleProperty.Read( e, 0x260 );
-		Alpha = ParticleProperty.Read( e, 0x280 );
-		AlphaBlackPoint = ParticleProperty.Read( e, 0x2A0 );
+		Offset = ParticleProperty.Read( e, at.Emitter( 0x18 ) );
+		OffsetFrom = e.Vec3( at.Emitter( 0x38 ) );
+		OffsetTo = e.Vec3( at.Emitter( 0x44 ) );
+		Direction = ParticleProperty.Read( e, at.Emitter( 0x50 ) );
+		DirectionFrom = e.Vec2( at.Emitter( 0x74 ) );
+		DirectionTo = e.Vec2( at.Emitter( 0x80 ) );
+		EmissionRadius = ParticleProperty.Read( e, at.Emitter( 0x88 ) );
+		EmissionAngle = ParticleProperty.Read( e, at.Emitter( 0xA8 ) );
+		EmissionAxisAngle = ParticleProperty.Read( e, at.Emitter( 0xC8 ) );
+		StartingCount = ParticleProperty.Read( e, at.Emitter( 0xE8 ) );
+		MaximumCount = ParticleProperty.Read( e, at.Emitter( 0x108 ) );
+		EmissionRate = ParticleProperty.Read( e, at.Emitter( 0x128 ) );
+		Lifespan = ParticleProperty.Read( e, at.Emitter( 0x148 ) );
+		MovementTemplate = e.Reference( at.Emitter( 0x168 ) );
+		MovementFlags = e.I32( at.Emitter( 0x178 ) );
+		Movements = ParticleMovement.ReadBlock( e, at.Emitter( 0x17C ) );
+		SelfAcceleration = ParticleProperty.Read( e, at.Emitter( 0x188 ) );
+		AccelerationFrom = e.Vec3( at.Emitter( 0x1A8 ) );
+		AccelerationTo = e.Vec3( at.Emitter( 0x1B4 ) );
+		InitialVelocity = ParticleProperty.Read( e, at.Emitter( 0x1C0 ) );
+		Rotation = ParticleProperty.Read( e, at.Emitter( 0x1E0 ) );
+		RotationRate = ParticleProperty.Read( e, at.Emitter( 0x200 ) );
+		ParticleSize = ParticleProperty.Read( e, at.Emitter( 0x220 ) );
+		Scale = ParticleProperty.Read( e, at.Emitter( 0x240 ) );
+		Tint = ParticleProperty.Read( e, at.Emitter( 0x260 ) );
+		Alpha = ParticleProperty.Read( e, at.Emitter( 0x280 ) );
+		AlphaBlackPoint = ParticleProperty.Read( e, at.Emitter( 0x2A0 ) );
 	}
 
 	// Movement flags: 0 physics, 1 collide with structure, 2 media, 3 scenery, 4 vehicles, 5 bipeds, 6 swarm, 7 wind.
@@ -221,10 +235,10 @@ public sealed class EffectParticleSystem
 	public IReadOnlyList<EffectEmitter> Emitters { get; }
 	public float MaximumLifespan { get; }
 
-	public EffectParticleSystem( TagView s )
+	public EffectParticleSystem( TagView s, EffectOffsets at )
 	{
 		Particle = s.Reference( 0x4 );
-		Location = s.I32( 0x14 );
+		Location = s.I16( at.ParticleSystemLocation );
 		CoordinateSystem = s.U16( 0x18 );
 		Environment = s.U16( 0x1A );
 		Disposition = s.U16( 0x1C );
@@ -237,7 +251,7 @@ public sealed class EffectParticleSystem
 		LodFeatherIn = s.F32( 0x38 );
 		LodOut = s.F32( 0x40 );
 		LodFeatherOut = s.F32( 0x44 );
-		Emitters = s.Block( 0x4C, EffectEmitter.Size ).Select( e => new EffectEmitter( e ) ).ToList();
+		Emitters = s.Block( 0x4C, at.EmitterSize ).Select( e => new EffectEmitter( e, at ) ).ToList();
 		MaximumLifespan = s.F32( 0x58 );
 	}
 
@@ -292,7 +306,7 @@ public sealed class EffectEvent
 	public IReadOnlyList<EffectAcceleration> Accelerations { get; }
 	public IReadOnlyList<EffectParticleSystem> ParticleSystems { get; }
 
-	public EffectEvent( TagView e )
+	public EffectEvent( TagView e, EffectOffsets at )
 	{
 		Name = e.StringId( 0x0 ) ?? "";
 		Flags = e.I32( 0x4 );
@@ -301,7 +315,7 @@ public sealed class EffectEvent
 		Duration = e.Vec2( 0x18 );
 		Parts = e.Block( 0x20, EffectPart.Size ).Select( EffectPart.Read ).ToList();
 		Accelerations = e.Block( 0x2C, 0x14 ).Select( a => new EffectAcceleration( a.I16( 0x4 ), a.F32( 0x8 ), a.F32( 0xC ), a.F32( 0x10 ) ) ).ToList();
-		ParticleSystems = e.Block( 0x38, EffectParticleSystem.Size ).Select( s => new EffectParticleSystem( s ) ).ToList();
+		ParticleSystems = e.Block( 0x38, EffectParticleSystem.Size ).Select( s => new EffectParticleSystem( s, at ) ).ToList();
 	}
 
 	// Flags: 0 disabled for debugging, 1 particles die when the effect ends.
@@ -341,7 +355,7 @@ public sealed class EffectTag
 		DeathDelay = d.F32( 0x10 );
 		LoopStartEvent = d.I16( 0x18 );
 		Locations = d.Block( 0x20, 0xC ).Select( l => l.StringId( 0x0 ) ?? "" ).ToList();
-		Events = d.Block( 0x2C, EffectEvent.Size ).Select( e => new EffectEvent( e ) ).ToList();
+		Events = d.Block( 0x2C, EffectEvent.Size ).Select( e => new EffectEvent( e, tag.Cache.Game.Offsets.Effect ) ).ToList();
 		LoopingSound = d.Reference( 0x38 );
 		LoopingSoundLocation = d.I8( 0x48 );
 		BindScaleToEvent = d.I8( 0x49 );

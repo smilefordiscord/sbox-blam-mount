@@ -6,6 +6,31 @@ namespace Blam.Halo3.Tags;
 
 using Vector3 = System.Numerics.Vector3;
 
+// Where a game keeps the lens flare fields: from which Halo 3 offset on a field sits how many bytes later (ODST has no occlusion reflection index), and the reflection layout.
+public sealed record LensFlareOffsets
+{
+	public IReadOnlyList<(int From, int Shift)> Shifts { get; init; } = [];
+
+	// A reflection: the element, its bitmap index and override (negative: none), rotation and axis offsets, colour, modulation factor and tint power.
+	public int ReflectionSize { get; init; } = 0x9C;
+	public int ReflectionBitmapIndex { get; init; } = 0x4;
+	public int ReflectionBitmapOverride { get; init; } = 0x8;
+	public int ReflectionRotationOffset { get; init; } = 0x18;
+	public int ReflectionAxisOffset { get; init; } = 0x1C;
+	public int ReflectionColor { get; init; } = 0x88;
+	public int ReflectionModulationFactor { get; init; } = 0x94;
+	public int ReflectionTintPower { get; init; } = 0x98;
+
+	// Radius, x/y scales and brightness: curves in Halo 3 MCC, plain upper bounds in ODST (negative: none, 1).
+	public bool ReflectionCurves { get; init; } = true;
+	public int ReflectionRadius { get; init; } = 0x38;
+	public int ReflectionScaleX { get; init; } = 0x4C;
+	public int ReflectionScaleY { get; init; } = 0x60;
+	public int ReflectionBrightness { get; init; } = 0x74;
+
+	public int Move( int offset ) => Gen3Offsets.Shift( Shifts, offset );
+}
+
 // One reflection of a Halo 3 lens flare (0x9C): flags (1 rotate from the screen centre, 2 radius scaled by distance, 4 radius scaled by occlusion, 8 ignore external colour, 0x80 mirror across the flare, 0x200/0x400 flip u/v, 0x800 drawn in world space, 0x1000 legacy Halo 3 flare), bitmap image or override, rotation offset (degrees), axis offset (0 on the flare, toward 1 across the screen centre), radius and x/y scales and brightness (the upper ends of their curves: an object's input is 1), colour, modulation factor, tint power.
 public sealed record LensFlareReflection( int Flags, int BitmapIndex, TagEntry BitmapOverride, float RotationOffset, float AxisOffset, float Radius, float ScaleX, float ScaleY, float Brightness,
 	Vector3 Color, float ModulationFactor, float TintPower );
@@ -34,16 +59,21 @@ public sealed class LensFlareTag
 	{
 		Tag = tag;
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.LensFlare;
 		FalloffAngle = d.F32( 0 );
 		CutoffAngle = d.F32( 4 );
-		OcclusionOffsetDistance = d.F32( 0xC );
-		OcclusionOffsetDirection = d.I16( 0x10 );
-		NearFadeDistance = d.F32( 0x1C );
-		FarFadeDistance = d.F32( 0x20 );
-		Bitmap = d.Reference( 0x24 );
-		Flags = d.U16( 0x34 );
-		Reflections = d.Block( 0x44, 0x9C ).Select( r => new LensFlareReflection( r.U16( 0 ), r.I16( 4 ), r.Reference( 8 ), r.F32( 0x18 ), r.F32( 0x1C ),
-			Upper( r.Data( 0x38 ) ), Upper( r.Data( 0x4C ) ), Upper( r.Data( 0x60 ) ), Upper( r.Data( 0x74 ) ), r.Vec3( 0x88 ), r.F32( 0x94 ), r.F32( 0x98 ) ) ).ToList();
+		OcclusionOffsetDistance = d.F32( at.Move( 0xC ) );
+		OcclusionOffsetDirection = d.I16( at.Move( 0x10 ) );
+		NearFadeDistance = d.F32( at.Move( 0x1C ) );
+		FarFadeDistance = d.F32( at.Move( 0x20 ) );
+		Bitmap = d.Reference( at.Move( 0x24 ) );
+		Flags = d.U16( at.Move( 0x34 ) );
+		Reflections = d.Block( at.Move( 0x44 ), at.ReflectionSize ).Select( r => new LensFlareReflection( r.U16( 0 ), r.I16( at.ReflectionBitmapIndex ),
+			at.ReflectionBitmapOverride < 0 ? null : r.Reference( at.ReflectionBitmapOverride ), r.F32( at.ReflectionRotationOffset ), r.F32( at.ReflectionAxisOffset ),
+			Value( r, at.ReflectionRadius ), Value( r, at.ReflectionScaleX ), Value( r, at.ReflectionScaleY ), Value( r, at.ReflectionBrightness ),
+			r.Vec3( at.ReflectionColor ), r.F32( at.ReflectionModulationFactor ), r.F32( at.ReflectionTintPower ) ) ).ToList();
+
+		float Value( TagView r, int field ) => field < 0 ? 1 : at.ReflectionCurves ? Upper( r.Data( field ) ) : r.F32( field );
 	}
 
 	// A function's value at input 1: a constant's value (+0x4), else its output maximum (+0x8); 1 without a function.
