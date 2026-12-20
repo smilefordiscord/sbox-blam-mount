@@ -37,7 +37,9 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 	Rigidbody _body;
 	float _overturned;
 	readonly List<HavokVehicle> _childTurrets = new();
+	readonly List<(HavokVehicle Vehicle, HavokChildTurretDefinition Attachment)> _childTrailers = new();
 	readonly List<HavokSeat> _seats = new();
+	HavokChildTurretDefinition _trailerAttachment;
 
 	public HavokVehicleDefinition Definition => _definition ??= HavokVehicleCatalog.Get( GameIdent, VehicleTag, Variant );
 	public HavokVehicle ParentVehicle { get; internal set; }
@@ -131,6 +133,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		{
 			BuildBody( def );
 			BuildTurrets( def );
+			AttachTrailerJoint( def );
 		}
 
 		for ( var i = 0; i < def.Seats.Count; i++ )
@@ -164,16 +167,22 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 
 	void BuildTurrets( HavokVehicleDefinition def )
 	{
-		// Networked turrets need their own identity for their synced gun state and RPCs.
+		// Networked turrets and trailers need their own identity for their synced state and RPCs.
 		if ( GameObject.Network.Active && !Networking.IsHost ) return;
 		foreach ( var child in def.ChildTurrets )
 		{
+			if ( GameIdent == "haloreach" && HavokVehicleCatalog.Get( GameIdent, child.VehicleTagPath, child.Variant )?.ParentJoint is not null )
+			{
+				SpawnTrailer( child );
+				continue;
+			}
 			var go = new GameObject( GameObject, false, Path.GetFileNameWithoutExtension( child.VehicleTagPath ) );
 			// The reader already composed the parent marker with the inverse child marker.
 			go.LocalTransform = new Transform( child.LocalPosition * WorldUnits.WorldScale, child.LocalRotation );
 			var turret = go.AddComponent<HavokVehicle>();
 			turret.GameIdent = GameIdent;
 			turret.VehicleTag = child.VehicleTagPath;
+			turret.Variant = child.Variant;
 			turret.IsAttachedTurret = true;
 			turret.ParentVehicle = this;
 			_childTurrets.Add( turret );
@@ -188,6 +197,71 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 				go.Enabled = true;
 			}
 		}
+	}
+
+	// Spawns an articulated Reach trailer as an independent rigid body sibling so the physics solver moves it on its hitch joint.
+	void SpawnTrailer( HavokChildTurretDefinition child )
+	{
+		var go = new GameObject( GameObject.Parent, false, Path.GetFileNameWithoutExtension( child.VehicleTagPath ) );
+		go.WorldTransform = WorldTransform.ToWorld( new Transform( child.LocalPosition * WorldUnits.WorldScale, child.LocalRotation ) );
+		var trailer = go.AddComponent<HavokVehicle>();
+		trailer.GameIdent = GameIdent;
+		trailer.VehicleTag = child.VehicleTagPath;
+		trailer.Variant = child.Variant;
+		trailer.IsAttachedTurret = false;
+		trailer.ParentVehicle = this;
+		trailer._trailerAttachment = child;
+		_childTrailers.Add( (trailer, child) );
+		if ( GameObject.Network.Active )
+		{
+			go.NetworkMode = NetworkMode.Object;
+			go.NetworkSpawn( true, null );
+		}
+		else
+		{
+			go.Flags |= GameObjectFlags.NotNetworked;
+			go.Enabled = true;
+		}
+	}
+
+	// Joins a Reach physical-child trailer to its parent cab using the phmo hitch constraint (ragdoll ball joint on bed_long, limited hinge on bed_small).
+	void AttachTrailerJoint( HavokVehicleDefinition def )
+	{
+		if ( !Networking.IsHost || IsAttachedTurret || !ParentVehicle.IsValid() || def.ParentJoint is not { } j || _trailerAttachment is null ) return;
+		_world?.Ignore( ParentVehicle.GameObject );
+		ParentVehicle._world?.Ignore( GameObject );
+
+		var frameA = new Transform( (Vector3)j.Position * WorldUnits.WorldScale, (Rotation)j.Rotation );
+		var childInParent = new Transform( _trailerAttachment.LocalPosition * WorldUnits.WorldScale, _trailerAttachment.LocalRotation );
+		var frameB = childInParent.ToWorld( frameA );
+
+		Joint joint;
+		if ( j.Kind is HavokParentJointKind.Hinge or HavokParentJointKind.LimitedHinge )
+		{
+			var hinge = GameObject.AddComponent<HingeJoint>( false );
+			hinge.LimitEnabled = j.Kind == HavokParentJointKind.LimitedHinge && j.TwistMin != j.TwistMax;
+			hinge.MinAngle = j.TwistMin;
+			hinge.MaxAngle = j.TwistMax;
+			hinge.Friction = j.Friction;
+			joint = hinge;
+		}
+		else
+		{
+			var ball = GameObject.AddComponent<BallJoint>( false );
+			ball.SwingLimitEnabled = j.SwingLimit > 0;
+			ball.SwingLimit = new Vector2( 0, j.SwingLimit );
+			ball.TwistLimitEnabled = j.TwistMin != j.TwistMax;
+			ball.TwistLimit = new Vector2( j.TwistMin, j.TwistMax );
+			ball.Friction = j.Friction;
+			joint = ball;
+		}
+
+		joint.Body = ParentVehicle.GameObject;
+		joint.EnableCollision = false;
+		joint.Attachment = Joint.AttachmentMode.LocalFrames;
+		joint.LocalFrame1 = Joint.GetBodyLocalFrame( GameObject, WorldTransform.ToWorld( frameA ) );
+		joint.LocalFrame2 = Joint.GetBodyLocalFrame( ParentVehicle.GameObject, ParentVehicle.WorldTransform.ToWorld( frameB ) );
+		joint.Enabled = true;
 	}
 
 	public Transform MarkerWorld( string name, int instance = 0 )
@@ -300,7 +374,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		{
 			var gunner = ActiveGunner;
 			if ( !gunner.IsValid() ) GunAimDirection = Vector3.Zero;
-			if ( ParentVehicle.IsValid() ) SimVelocity = ParentVehicle.SimVelocity;
+			if ( IsAttachedTurret && ParentVehicle.IsValid() ) SimVelocity = ParentVehicle.SimVelocity;
 			if ( _sim is null )
 			{
 				var duration = gunner.IsValid() ? Definition.GunnerPowerupTime : Definition.GunnerPowerdownTime;
@@ -345,6 +419,12 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		if ( Networking.IsActive )
 		{
 			using ( Rpc.FilterExclude( Connection.Local ) ) RemoteClearTeleportInterpolation();
+		}
+		foreach ( var (trailer, attachment) in _childTrailers )
+		{
+			if ( !trailer.IsValid() ) continue;
+			var target = WorldTransform.ToWorld( new Transform( attachment.LocalPosition * WorldUnits.WorldScale, attachment.LocalRotation ) );
+			trailer.Teleport( target.Position, target.Rotation, velocityInchesPerSecond );
 		}
 	}
 
@@ -420,9 +500,12 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			var offset = heading * (track * WorldUnits.WorldScale);
 			start += offset - look * Vector3.Dot( offset, look );
 		}
+		var root = ParentVehicle ?? this;
 		var trace = Scene.Trace.Ray( start, start + look * WorldUnits.ToInches( 1000 ) )
-			.IgnoreGameObjectHierarchy( (ParentVehicle ?? this).GameObject )
+			.IgnoreGameObjectHierarchy( root.GameObject )
 			.WithoutTags( "trigger", "projectile", "debris", "ragdoll", "viewmodel" );
+		foreach ( var (trailer, _) in root._childTrailers )
+			if ( trailer.IsValid() ) trace = trace.IgnoreGameObjectHierarchy( trailer.GameObject );
 		if ( seat?.GetOccupant() is { IsValid: true } rider ) trace = trace.IgnoreGameObjectHierarchy( rider.GameObject );
 		var hit = trace.Run();
 		return hit.Hit ? hit.HitPosition : hit.EndPosition;
@@ -474,9 +557,13 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 
 	bool LevelTest( Vector3 from, Vector3 to, out float t )
 	{
-		var hit = Scene.Trace.Ray( from * WorldUnits.WorldScale, to * WorldUnits.WorldScale )
-			.IgnoreGameObjectHierarchy( (ParentVehicle ?? this).GameObject )
-			.WithoutTags( "player", "playercontroller", "trigger", "projectile", "debris", "ragdoll", "viewmodel", Tag ).Run();
+		var root = ParentVehicle ?? this;
+		var trace = Scene.Trace.Ray( from * WorldUnits.WorldScale, to * WorldUnits.WorldScale )
+			.IgnoreGameObjectHierarchy( root.GameObject )
+			.WithoutTags( "player", "playercontroller", "trigger", "projectile", "debris", "ragdoll", "viewmodel", Tag );
+		foreach ( var (trailer, _) in root._childTrailers )
+			if ( trailer.IsValid() ) trace = trace.IgnoreGameObjectHierarchy( trailer.GameObject );
+		var hit = trace.Run();
 		t = hit.Fraction;
 		return hit.Hit && !hit.StartedSolid;
 	}
@@ -491,6 +578,16 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 	protected override void OnDestroy()
 	{
 		CleanupAudio();
-		if ( ParentVehicle.IsValid() ) ParentVehicle._childTurrets.Remove( this );
+		if ( ParentVehicle.IsValid() )
+		{
+			ParentVehicle._childTurrets.Remove( this );
+			ParentVehicle._childTrailers.RemoveAll( t => t.Vehicle == this );
+		}
+		if ( Networking.IsHost )
+		{
+			foreach ( var (trailer, _) in _childTrailers.ToArray() )
+				if ( trailer.IsValid() ) trailer.GameObject.Destroy();
+		}
+		_childTrailers.Clear();
 	}
 }

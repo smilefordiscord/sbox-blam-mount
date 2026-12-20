@@ -153,6 +153,9 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		// Stillness is judged on what the solver left, before a tick adds its gravity: a hull resting on the ground gains g * dt each tick.
 		var settled = (_body.Velocity, _body.AngularVelocity);
 		ApplyInertia();
+		if ( !IsAttachedTurret && ParentVehicle.IsValid() && ParentVehicle._sim is { } parentSim
+			&& Definition.Kind == HavokVehicleKind.HumanJeep && ParentVehicle.Definition?.Kind == HavokVehicleKind.HumanJeep )
+			_sim.SyncParentJeep( parentSim );
 		_stepper.Step( BodyState(), Time.NowDouble, Time.Delta, _world, _readControls, EngineRotation.Substeps( Time.Delta, Scene.PhysicsWorld?.SubSteps ?? 1 ) );
 		ApplyStep();
 		SimVelocity = _body.Velocity;
@@ -187,6 +190,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 	// Asleep, like Sandbox's car, once Halo's parked state has held a while and the body is still; any touch, driver or damage wakes it.
 	void Park( Vector3 velocity, Vector3 angularVelocity )
 	{
+		if ( !IsAttachedTurret && ParentVehicle.IsValid() && !ParentVehicle._parked ) return;
 		var still = _sim.Resting && !Driver.IsValid() && !IsUpending
 			&& velocity.Length < WorldUnits.ToInches( ParkedSpeed ) && angularVelocity.Length < ParkedSpeed;
 		_stillTicks = still ? _stillTicks + _stepper.TicksThisStep : 0;
@@ -205,6 +209,8 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 		if ( !_body.IsValid() ) return;
 		_stillTicks = 0;
 		if ( _parked ) _body.Sleeping = false;
+		foreach ( var (trailer, _) in _childTrailers )
+			if ( trailer.IsValid() ) trailer.Wake();
 	}
 
 	void CheckOverturned()
