@@ -37,6 +37,12 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	ReachGrading? _reachGrading;
 	AtmosphereFogTag[] _reachFogs;
 	ReachPatchyFog[] _reachPatchy;
+	// Reach's scrolling sky cloud shadow gel (scnr sky +0x10..0x2B): texture, sRGB handling, parameters and sky sun direction.
+	SkyClouds? _reachClouds;
+	Texture _reachCloudTexture;
+	int _reachCloudIndex = -1;
+	bool _reachCloudDecodeSrgb;
+	System.Numerics.Vector3 _reachCloudSun;
 	Gen3Distortion _distortion;
 	Gen3PatchyFog _patchyFog;
 	WaterVolumes _water;
@@ -135,6 +141,8 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		_patchyFog?.Delete();
 		_weather?.Delete();
 		_shadowCasters.Clear( Scene );
+		if ( Scene.IsValid() )
+			Scene.RenderAttributes.Set( "Halo3ReachCloudTexture", -1f );
 	}
 
 	// Every renderer that casts into the sun's shadow map (the level's are off), the nearest first.
@@ -203,6 +211,8 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
 			_reachFogs = reach ? AtmosphereFogTag.Palette( cache ) : null;
 			_reachPatchy = reach ? AtmosphereFogTag.PatchyPalette( cache ) : null;
+			if ( reach )
+				LoadReachClouds( cache );
 			var measure = cache.Game.Offsets.CameraFx;
 			_postFx.MeasureRule = new Vector2( float.IsFinite( measure.MeasureClamp ) ? measure.MeasureClamp : 1e9f, measure.MeasureStops );
 			Gen3ScreenEffects.Register( Scene, _screenEffects );
@@ -314,6 +324,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		}
 
 		KeepReachFog( eye );
+		KeepReachClouds( now );
 		Gen3ObjectLighting.ApplyOnce( Scene, _cache, _zoneSet );
 		Gen3ObjectLighting.Keep( Scene );
 		_ceObjectLights.Update( Scene, _cache, camera );
@@ -411,6 +422,46 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		a.Set( "Halo3ReachFogLut1", V( c.Lut1 ) );
 		a.Set( "Halo3ReachFogLut2", V( c.Lut2 ) );
 		a.Set( "Halo3ReachFogScale", new Vector4( 1 / Halo3Mount.WorldScale, 1, c.HasFogLight ? 1 : 0, 0 ) );
+	}
+
+	// Loads the scenario sky's scrolling cloud shadow texture and sun direction (scnr sky +0x10..0x2B).
+	void LoadReachClouds( CacheFile cache )
+	{
+		if ( cache.Scenario is not { Address: not 0 } scnr || Gen3Mount.Of( cache ) is not { } mount )
+			return;
+		var scenario = new ScenarioTag( scnr );
+		var sky = scenario.Skies.FirstOrDefault( s => s.Clouds() is { Texture.Address: not 0 } );
+		if ( sky?.Clouds() is not { Texture: { Address: not 0 } bitmap } clouds )
+			return;
+		var texture = Texture.Load( mount.TexturePath( bitmap.Path ) );
+		if ( texture is null || texture.IsError )
+			return;
+		var sun = ScenarioObjectsBuilder.SkyLighting( scenario )?.DominantDirection ?? System.Numerics.Vector3.UnitZ;
+		if ( sun.LengthSquared() > 1e-6f )
+			sun = System.Numerics.Vector3.Normalize( sun );
+		var srgb = Gen3Textures.IsSrgb( bitmap );
+		var srgbView = srgb && Borealis.HasSrgbView( texture );
+		_reachClouds = clouds;
+		_reachCloudTexture = texture;
+		_reachCloudIndex = texture.Index + (srgbView ? 1 : 0);
+		_reachCloudDecodeSrgb = srgb && !srgbView;
+		_reachCloudSun = sun;
+	}
+
+	// Uploads the active scrolling cloud shadow gel projection for Reach dual-vMF surfaces and decorators.
+	void KeepReachClouds( double now )
+	{
+		if ( _reachClouds is not { } clouds || _reachCloudTexture is null || _reachCloudIndex < 0 )
+			return;
+		_reachCloudTexture.MarkUsed( 65535 );
+		var t = _scriptClock is not null ? (float)_scriptSeconds : (float)now;
+		var (row0, row1) = clouds.Projection( _reachCloudSun, t );
+		var a = Scene.RenderAttributes;
+		a.Set( "Halo3ReachCloudTexture", (float)_reachCloudIndex );
+		a.Set( "Halo3ReachCloudSrgb", _reachCloudDecodeSrgb ? 1f : 0f );
+		a.Set( "Halo3ReachCloudXform0", new Vector4( row0.X, row0.Y, row0.Z, row0.W ) );
+		a.Set( "Halo3ReachCloudXform1", new Vector4( row1.X, row1.Y, row1.Z, row1.W ) );
+		a.Set( "Halo3ReachCloudSun", new Vector4( _reachCloudSun.X, _reachCloudSun.Y, _reachCloudSun.Z, 1f / Halo3Mount.WorldScale ) );
 	}
 
 	// This frame's screen effects and motion blur for the camera.

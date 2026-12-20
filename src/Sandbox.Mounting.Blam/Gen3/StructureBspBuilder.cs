@@ -389,6 +389,24 @@ static class StructureBspBuilder
 						var position = (Vector3)world * Halo3Mount.WorldScale;
 						var normal = System.Numerics.Vector3.Transform( s.Vertices.Normals[i], orientation );
 						bounds = vertices.Count == 0 ? new BBox( position, position ) : bounds.AddPoint( position );
+						Vector4 vertexSh0;
+						Color32 sunShare = default;
+						if ( !sunLit )
+						{
+							vertexSh0 = sh0;
+						}
+						else if ( reach )
+						{
+							var (ambient, sunTerm) = light.LightReachSplit( renderShader, instance, normal, world - instance.Position, contrast.Offset, contrast.Scale );
+							var total = ambient + sunTerm;
+							vertexSh0 = new Vector4( (Vector3)total / 0.282095f, 0 );
+							static byte Share( float sVal, float tVal ) => tVal > 1e-5f ? (byte)Math.Clamp( (int)MathF.Round( sVal / tVal * 255f ), 0, 255 ) : (byte)0;
+							sunShare = new Color32( Share( sunTerm.X, total.X ), Share( sunTerm.Y, total.Y ), Share( sunTerm.Z, total.Z ), 255 );
+						}
+						else
+						{
+							vertexSh0 = new Vector4( (Vector3)light.Light( renderShader, instance, normal, world - instance.Position ) / 0.282095f, 0 );
+						}
 						vertices.Add( new DecoratorVertex
 						{
 							Position = position,
@@ -396,9 +414,8 @@ static class StructureBspBuilder
 							Tangent = new Color32( 255, 0, 0, 255 ),
 							TexCoord = s.Vertices.TexCoords[i],
 							Center = new Vector2( center.x, center.y ),
-							Sh0 = !sunLit ? sh0 : new Vector4( (Vector3)(reach
-								? light.LightReach( renderShader, instance, normal, world - instance.Position, contrast.Offset, contrast.Scale )
-								: light.Light( renderShader, instance, normal, world - instance.Position )) / 0.282095f, 0 ),
+							Sh0 = vertexSh0,
+							DecalTexCoords = sunShare,
 						} );
 					}
 					foreach ( var k in triangles )

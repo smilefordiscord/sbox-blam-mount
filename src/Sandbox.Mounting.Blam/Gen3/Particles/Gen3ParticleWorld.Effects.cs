@@ -306,6 +306,7 @@ sealed partial class Gen3ParticleWorld
 		run.End = MathF.Max( _random.Range( ev.Duration.X, ev.Duration.Y ), Tick );
 		PlaySounds( effect, run.Event, ev );
 		StartScreenEffects( effect, ev );
+		SpawnWaterRipples( effect, run, ev );
 
 		// Each run of the event makes its systems' starting counts again, with new system randoms (a spark arc's burst every few seconds).
 		for ( var s = 0; s < ev.Systems.Length; s++ )
@@ -356,6 +357,8 @@ sealed partial class Gen3ParticleWorld
 			ShowLights( effect, run );
 		if ( ev.CheapEmitters.Length > 0 )
 			EmitCheapEmitters( effect, run, age, step );
+		if ( ev.ShieldImpacts.Length > 0 )
+			ShowShieldImpacts( effect, run, age );
 
 		for ( var s = 0; s < ev.Systems.Length; s++ )
 		{

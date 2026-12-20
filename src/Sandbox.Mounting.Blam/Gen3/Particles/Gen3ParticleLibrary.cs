@@ -222,6 +222,28 @@ sealed class Gen3EffectLight
 	public Rotation Orientation = Rotation.Identity;
 }
 
+// A Reach water ripple (rwrd) an event spawns on water at a location (Gen3ParticleWorld.WaterRipples).
+sealed class Gen3WaterRipplePart
+{
+	public int Location;
+	public WaterRippleTag Tag;
+	public Texture Pattern;
+	public Vector3 Offset;
+	public Rotation Orientation = Rotation.Identity;
+}
+
+// A Reach shield impact (shit) an event renders as an extruded plasma shell on the affected object (Gen3ParticleWorld.ShieldImpacts).
+sealed class Gen3ShieldImpactPart
+{
+	public int Location;
+	public ShieldImpactTag Tag;
+	public Material Material;
+	public Texture OscillationTexture0;
+	public Texture OscillationTexture1;
+	public Vector3 Offset;
+	public Rotation Orientation = Rotation.Identity;
+}
+
 // A light volume (ltvl) ready to draw: its row of profiles' functions and its material in halo3_particle.shader.
 sealed class Gen3LightVolumeDefinition
 {
@@ -242,6 +264,8 @@ sealed class Gen3EventDefinition
 	public Gen3LightVolumePart[] LightVolumes;
 	public Gen3EffectLight[] Lights = [];
 	public Gen3CheapEmitterPart[] CheapEmitters = [];
+	public Gen3WaterRipplePart[] WaterRipples = [];
+	public Gen3ShieldImpactPart[] ShieldImpacts = [];
 }
 
 sealed class Gen3EffectDefinition
@@ -271,6 +295,8 @@ sealed class Gen3EffectDefinition
 sealed class Gen3ParticleLibrary( Gen3Mount mount )
 {
 	public const string ShaderPath = "shaders/halo3_particle.shader";
+	public const string ShieldImpactShaderPath = "shaders/reach_shield_impact.shader";
+	const string WaterRipplePatternPath = "levels\\shared\\bitmaps\\nature\\water\\water_ripples";
 
 	readonly Dictionary<string, (string Map, uint Id)> Tokens = new();
 	readonly Dictionary<(string Map, string Path), Gen3EffectDefinition> Effects = new();
@@ -287,7 +313,9 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 	readonly Dictionary<string, Texture> Gels = new();
 	readonly Dictionary<(string Map, string Path), Gen3CheapLibraryDefinition> CheapLibraries = new();
 	readonly Dictionary<(string Map, string Path), Gen3VectorField> VectorFields = new();
-	static readonly HashSet<string> LoggedUnsupportedParts = new( StringComparer.Ordinal );
+	readonly Dictionary<(string Map, string Path), (Material Material, Texture Osc0, Texture Osc1)> ShieldImpactLooks = new();
+	Texture _waterRipplePattern;
+	bool _waterRipplePatternLoaded;
 
 	// A light's gel bitmap as its cookie texture, loaded once; null if it doesn't load.
 	internal Texture Gel( TagEntry gel )
@@ -340,6 +368,8 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 			Forget( Beams, dropped );
 		lock ( Contrails )
 			Forget( Contrails, dropped );
+		lock ( ShieldImpactLooks )
+			Forget( ShieldImpactLooks, dropped );
 	}
 
 	static void Forget<T>( Dictionary<(string Map, string Path), T> cache, string[] maps )
@@ -456,6 +486,12 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 		lock ( Gels ) Gels.Clear();
 		lock ( CheapLibraries ) CheapLibraries.Clear();
 		lock ( VectorFields ) VectorFields.Clear();
+		lock ( ShieldImpactLooks ) ShieldImpactLooks.Clear();
+		lock ( Gels )
+		{
+			_waterRipplePattern = null;
+			_waterRipplePatternLoaded = false;
+		}
 	}
 
 	Gen3EffectDefinition Compile( TagEntry tag, bool firstPerson )
@@ -533,6 +569,8 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 			}
 
 			var cheapEmitters = new List<Gen3CheapEmitterPart>();
+			var waterRipples = new List<Gen3WaterRipplePart>();
+			var shieldImpacts = new List<Gen3ShieldImpactPart>();
 			foreach ( var part in ev.Parts )
 			{
 				if ( ev.Disabled || !EffectTag.VisibleInCamera( part.CameraMode, firstPerson ) || part.Type is null || part.Type.Address == 0 )
@@ -542,14 +580,15 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 					if ( CompileCheapEmitter( part ) is { } cheap )
 						cheapEmitters.Add( cheap );
 				}
-				else if ( part.Type.Class.ToString() is "rwrd" or "shit" )
+				else if ( WaterRippleTag.IsWaterRipple( part.Type ) )
 				{
-					var cls = part.Type.Class.ToString();
-					lock ( LoggedUnsupportedParts )
-					{
-						if ( LoggedUnsupportedParts.Add( cls ) )
-							mount.Logger.Info( $"Skipping unsupported Reach effect part class '{cls}' (first seen on {tag.Path})" );
-					}
+					if ( CompileWaterRipple( part ) is { } ripple )
+						waterRipples.Add( ripple );
+				}
+				else if ( ShieldImpactTag.IsShieldImpact( part.Type ) )
+				{
+					if ( CompileShieldImpact( part ) is { } shield )
+						shieldImpacts.Add( shield );
 				}
 			}
 
@@ -566,6 +605,8 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 				LightVolumes = volumes.ToArray(),
 				Lights = lights.ToArray(),
 				CheapEmitters = cheapEmitters.ToArray(),
+				WaterRipples = waterRipples.ToArray(),
+				ShieldImpacts = shieldImpacts.ToArray(),
 			} );
 		}
 
@@ -786,6 +827,90 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 			Offset = new Vector3( part.RelativeOffset.X, part.RelativeOffset.Y, part.RelativeOffset.Z ),
 			Orientation = Rotation.From( -part.RelativeOrientation.Y.RadianToDegree(), part.RelativeOrientation.X.RadianToDegree(), 0 ),
 		};
+	}
+
+	Texture WaterRipplePattern()
+	{
+		lock ( Gels )
+		{
+			if ( _waterRipplePatternLoaded )
+				return _waterRipplePattern;
+		}
+		var texture = Texture.Load( mount.TexturePath( WaterRipplePatternPath ) );
+		var loaded = texture is null || texture.IsError ? null : texture;
+		lock ( Gels )
+		{
+			_waterRipplePattern = loaded;
+			_waterRipplePatternLoaded = true;
+		}
+		return loaded;
+	}
+
+	Gen3WaterRipplePart CompileWaterRipple( EffectPart part )
+	{
+		var pattern = WaterRipplePattern();
+		if ( pattern is null )
+			return null;
+		return new Gen3WaterRipplePart
+		{
+			Location = part.Location,
+			Tag = new WaterRippleTag( part.Type ),
+			Pattern = pattern,
+			Offset = new Vector3( part.RelativeOffset.X, part.RelativeOffset.Y, part.RelativeOffset.Z ),
+			Orientation = Rotation.From( -part.RelativeOrientation.Y.RadianToDegree(), part.RelativeOrientation.X.RadianToDegree(), 0 ),
+		};
+	}
+
+	Gen3ShieldImpactPart CompileShieldImpact( EffectPart part )
+	{
+		var tag = new ShieldImpactTag( part.Type );
+		var key = (part.Type.Cache.FilePath, part.Type.Path);
+		(Material Material, Texture Osc0, Texture Osc1) look;
+		lock ( ShieldImpactLooks )
+		{
+			if ( !ShieldImpactLooks.TryGetValue( key, out look ) )
+			{
+				var material = Material.Create( $"reach shield impact {part.Type.Path}", ShieldImpactShaderPath, anonymous: true ).AsTranslucent();
+				if ( material is not null )
+				{
+					material.Set( "g_flShieldWorldScale", Halo3Mount.WorldScale );
+					if ( LoadShieldTexture( tag.PlasmaNoiseTexture0 ) is { } p0 )
+					{
+						material.Set( "g_tPlasmaNoise0", p0 );
+						material.Set( "g_flHasPlasmaNoise0", 1f );
+					}
+					if ( LoadShieldTexture( tag.PlasmaNoiseTexture1 ) is { } p1 )
+					{
+						material.Set( "g_tPlasmaNoise1", p1 );
+						material.Set( "g_flHasPlasmaNoise1", 1f );
+					}
+				}
+				look = (material, LoadShieldTexture( tag.OscillationTexture0 ), LoadShieldTexture( tag.OscillationTexture1 ));
+				ShieldImpactLooks[key] = look;
+			}
+		}
+
+		if ( look.Material is null )
+			return null;
+
+		return new Gen3ShieldImpactPart
+		{
+			Location = part.Location,
+			Tag = tag,
+			Material = look.Material,
+			OscillationTexture0 = look.Osc0,
+			OscillationTexture1 = look.Osc1,
+			Offset = new Vector3( part.RelativeOffset.X, part.RelativeOffset.Y, part.RelativeOffset.Z ),
+			Orientation = Rotation.From( -part.RelativeOrientation.Y.RadianToDegree(), part.RelativeOrientation.X.RadianToDegree(), 0 ),
+		};
+	}
+
+	Texture LoadShieldTexture( TagEntry bitmapTag )
+	{
+		if ( bitmapTag is null || bitmapTag.Address == 0 || string.IsNullOrEmpty( bitmapTag.Path ) )
+			return null;
+		var texture = Texture.Load( mount.TexturePath( bitmapTag.Path ) );
+		return texture is null || texture.IsError ? null : texture;
 	}
 
 	// halo3_particle.shader's albedo modes, by shaders\particle's albedo option.

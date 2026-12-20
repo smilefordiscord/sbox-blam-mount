@@ -158,6 +158,8 @@ sealed partial class Gen3ParticleWorld
 
 		SnapshotLightVolumes( frame );
 		SnapshotCheapParticles( fraction, frame );
+		SnapshotWaterRipples( fraction );
+		SnapshotShieldImpacts();
 		SnapshotLights();
 		Batch( frame );
 

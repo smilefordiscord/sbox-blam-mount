@@ -148,8 +148,26 @@ public sealed record ScenarioPlacement( PlacementKind Kind, int Index, TagEntry 
 	public override string ToString() => $"{Kind} {Index} {Object}";
 }
 
-// Reach sky scrolling cloud layer parameters (scnr sky +0x10..0x2B).
-public readonly record struct SkyClouds( float Scale, float Speed, float Direction, TagEntry Texture );
+// Reach sky scrolling cloud shadow parameters (scnr sky +0x10..0x2B).
+public readonly record struct SkyClouds( float Scale, float Speed, float Direction, TagEntry Texture )
+{
+	// Projects Halo world coordinates along the sun direction onto z = 0 and scrolls UV by direction and speed.
+	internal (Vector4 Row0, Vector4 Row1) Projection( Vector3 sunDirection, float timeSeconds )
+	{
+		var scale = MathF.Max( 1f, Scale );
+		var invScale = 1f / scale;
+		var invSunZ = MathF.Abs( sunDirection.Z ) > 1e-4f
+			? 1f / sunDirection.Z
+			: (sunDirection.Z == 0f ? 0f : MathF.CopySign( 10000f, sunDirection.Z ));
+		var radians = Direction * (MathF.PI / 180f);
+		var (sin, cos) = MathF.SinCos( radians );
+		var travel = timeSeconds * Speed * invScale;
+		return (
+			new Vector4( invScale, 0f, -invScale * sunDirection.X * invSunZ, cos * travel ),
+			new Vector4( 0f, invScale, -invScale * sunDirection.Y * invSunZ, sin * travel )
+		);
+	}
+}
 
 // A sky: a scenery object around the level, shown with the BSPs in its mask.
 public sealed record ScenarioSky( TagEntry Object, int NameIndex, ushort BspMask )
