@@ -698,6 +698,7 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 							material.Set( "g_flAlbedoMode", 0f );
 							material.Set( "g_flExposureStops", mount.Materials.CameraExposure( tag.Cache ) );
 							material.Set( "g_flAltExposure", 1f );
+							mount.Materials.ApplyEffectFog( material, tag.Cache.Game.Look == Gen3Look.Reach, tag.Cache, extinctionOnly: type.Additive );
 							material.Set( "g_tBaseMap", texture );
 							material.Set( "g_flBaseMapSrgb", ShaderBitmaps.IsSrgb( bitmap, 0 ) ? 1f : 0f );
 						}
@@ -898,12 +899,7 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 	}
 
 	// Render methods with fog on take the map's atmosphere fog, as halo3_shader's materials do.
-	void SetFog( Material material, bool fog, CacheFile cache )
-	{
-		material.Set( "g_flFog", fog ? 1f : 0f );
-		if ( fog && mount.Materials.Atmosphere( cache ) is { } atmosphere )
-			atmosphere.Apply( material );
-	}
+	void SetFog( Material material, bool fog, CacheFile cache ) => mount.Materials.ApplyEffectFog( material, fog, cache );
 
 	Gen3ParticleDefinition CompileParticle( TagEntry tag )
 	{

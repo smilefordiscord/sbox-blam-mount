@@ -949,6 +949,16 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 			attributes.Set( "Halo3FogScale", new Vector2( 1, 0 ) );
 	}
 
+	// Sets atmosphere fog and look mode on a halo3_particle.shader material (particles, light volumes, beams, contrails, cheap particles).
+	public void ApplyEffectFog( Material material, bool fog, CacheFile cache, bool extinctionOnly = false )
+	{
+		material.Set( "g_flFog", fog ? (extinctionOnly ? 2f : 1f) : 0f );
+		if ( cache?.Game.Look == Gen3Look.Reach )
+			material.Set( "g_flReachLook", 1f );
+		else if ( fog && Atmosphere( cache ) is { } atmosphere )
+			atmosphere.Apply( material );
+	}
+
 	readonly Dictionary<CacheFile, Gen3Atmosphere> Atmospheres = new();
 
 	// The map's atmosphere fog (its most used skya setting), or null for none; Reach fogs with its fogg height fog instead (ReachFog).

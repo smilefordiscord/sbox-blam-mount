@@ -405,21 +405,9 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	{
 		var view = camera.WorldTransform;
 		var eye = view.Position / Halo3Mount.WorldScale;
-		var frame = _screenEffects.Evaluate( eye, view.Rotation.Forward );
-		if ( _reachGrading is { } grading )
-		{
-			// Reach's composite: the colour matrix in place of Halo 3's hue/saturation rows, no contrast curve, its gamma and noise in row 9.
-			var m = grading.ColorMatrix();
-			frame = frame with
-			{
-				HueSaturation0 = new Vector4( m[0].X, m[0].Y, m[0].Z, m[0].W ),
-				HueSaturation1 = new Vector4( m[1].X, m[1].Y, m[1].Z, m[1].W ),
-				HueSaturation2 = new Vector4( m[2].X, m[2].Y, m[2].Z, m[2].W ),
-				Contrast = 1,
-				ExposureBoost = frame.ExposureBoost + grading.ExposureStops,
-				Reach = new Vector4( 1, 0.5f * grading.Gamma, grading.DarknessNoise, grading.AdditiveNoise ),
-			};
-		}
+		var frame = _reachGrading is { } grading
+			? _screenEffects.EvaluateReach( grading, eye, view.Rotation.Forward )
+			: _screenEffects.Evaluate( eye, view.Rotation.Forward );
 
 		// Under water (inside one of the structure design's water volumes), MCC fogs the frame and its LDR alpha of 1 stops the motion blur.
 		var water = _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) );

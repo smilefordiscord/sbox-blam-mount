@@ -1,6 +1,9 @@
+using System;
+using System.Buffers.Binary;
 using System.Numerics;
 using Blam.Gen3;
 using Blam.Gen3.Tags;
+using Blam.Tests.Support;
 using Xunit;
 
 namespace Blam.Tests.Tier1;
@@ -126,5 +129,128 @@ public sealed class ReachLightingTests
 		Assert.Same( SwordSlayerFog, AtmosphereFogTag.ForCluster( palette, 2 ) );
 		Assert.Same( interior, AtmosphereFogTag.ForCluster( [null, interior], -1 ) );
 		Assert.Null( AtmosphereFogTag.ForCluster( [], 0 ) );
+	}
+
+	[Fact]
+	public void TransientReachScreenEffectComposesOnTopOfGlobalGrading()
+	{
+		var global = ReachGrading.Neutral.Add( ReachGrading.Neutral with
+		{
+			ExposureBoost = 0.5f,
+			TintMultiply = new Vector3( 0.896269f, 0.913099f, 1 ),
+			AdditiveNoise = 0.022f,
+		}, 1 );
+
+		var flash = new ScreenEffect
+		{
+			Name = "grenade_flash",
+			Flags = 0,
+			MaximumDistance = 5f,
+			DistanceFalloff = ConstantFunction( 0.5f ),
+			Lifetime = 0.35f,
+			TimeFalloff = ConstantFunction( 1f ),
+			AngleFalloff = ConstantFunction( 1f ),
+			ExposureBoost = 10f,
+			ContrastEnhance = 1f,
+			GammaEnhance = 2f,
+			ColorFilter = new Vector3( 0.81f, 0.33f, 0.08f ),
+		};
+		flash.SetReachFields( delay: 0.1f, reachEnabled: true, exposureDarken: 0.4f, darknessNoise: 0.2f, additiveNoise: 0.01f );
+
+		// Before delay and after delay + lifetime: ignored.
+		Assert.Equal( global, global.AddElement( flash, 2f, 0f, 0.05f, attached: false ) );
+		Assert.Equal( global, global.AddElement( flash, 2f, 0f, 0.5f, attached: false ) );
+
+		// Beyond maximum distance without allow-outside or global flag: ignored.
+		Assert.Equal( global, global.AddElement( flash, 6f, 0f, 0.2f, attached: false ) );
+
+		// Inside delay..delay+lifetime and radius: weight 0.5 folds into global by max/min.
+		var composed = global.AddElement( flash, 2f, 0f, 0.2f, attached: false );
+		Assert.Equal( 5f, composed.ExposureBoost, 5 );
+		Assert.Equal( 0.2f, composed.ExposureDarken, 5 );
+		Assert.Equal( 4.8f, composed.ExposureStops, 5 );
+		Assert.Equal( 0.5f, composed.Contrast, 5 );
+		Assert.Equal( 2f, composed.Gamma, 5 );
+		Assert.Equal( 0.1f, composed.DarknessNoise, 5 );
+		Assert.Equal( 0.022f, composed.AdditiveNoise, 5 );
+		Assert.Equal( 0.896269f, composed.TintMultiply.X, 5 );
+		Assert.Equal( 0.665f, composed.TintMultiply.Y, 5 );
+		Assert.Equal( 0.54f, composed.TintMultiply.Z, 5 );
+
+		// Matrix carries both the combined tint and contrast (c^2 = 0.25, scale = 2, offset = -0.25).
+		var m = composed.ColorMatrix();
+		Assert.Equal( MathF.Sqrt( 0.896269f ) * 2f, m[0].X, 4 );
+		Assert.Equal( MathF.Sqrt( 0.665f ) * 2f, m[1].Y, 4 );
+		Assert.Equal( MathF.Sqrt( 0.54f ) * 2f, m[2].Z, 4 );
+		Assert.Equal( -0.25f, m[0].W, 5 );
+	}
+
+	[Fact]
+	public void ReachScreenEffectRespectsEnableAndCameraFlags()
+	{
+		var disabled = new ScreenEffect
+		{
+			MaximumDistance = 5f,
+			DistanceFalloff = ConstantFunction( 1f ),
+			Lifetime = 1f,
+			TimeFalloff = ConstantFunction( 1f ),
+			AngleFalloff = ConstantFunction( 1f ),
+			ExposureBoost = 4f,
+			ColorFilter = new Vector3( 0.2f, 0.2f, 0.2f ),
+		};
+		disabled.SetReachFields( 0, reachEnabled: false, 0, 0, 0 );
+		Assert.Equal( ReachGrading.Neutral, ReachGrading.Neutral.AddElement( disabled, 1f, 0f, 0.1f, attached: false ) );
+
+		// Bit 5 (0x20) ignores radius and distance/angle falloffs.
+		var globalFlag = new ScreenEffect
+		{
+			Flags = 0x20,
+			MaximumDistance = 1f,
+			DistanceFalloff = ConstantFunction( 0f ),
+			Lifetime = 0f,
+			TimeFalloff = ConstantFunction( 1f ),
+			AngleFalloff = ConstantFunction( 0f ),
+			ColorFilter = new Vector3( 0.5f, 1f, 1f ),
+		};
+		globalFlag.SetReachFields( 0, reachEnabled: true, 0, 0, 0 );
+		Assert.Equal( 0.5f, ReachGrading.Neutral.AddElement( globalFlag, 100f, 3f, 0.1f, attached: false ).TintMultiply.X, 5 );
+
+		// Bit 3 (0x08) requires an attached first-person view.
+		var fpOnly = new ScreenEffect
+		{
+			Flags = 0x08,
+			MaximumDistance = 5f,
+			DistanceFalloff = ConstantFunction( 1f ),
+			Lifetime = 1f,
+			TimeFalloff = ConstantFunction( 1f ),
+			AngleFalloff = ConstantFunction( 1f ),
+			ExposureBoost = 2f,
+			ColorFilter = Vector3.One,
+		};
+		fpOnly.SetReachFields( 0, reachEnabled: true, 0, 0, 0 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( fpOnly, 0f, 0f, 0.1f, attached: false, firstPerson: false ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( fpOnly, 0f, 0f, 0.1f, attached: true, firstPerson: false ).ExposureBoost, 5 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( fpOnly, 0f, 0f, 0.1f, attached: true, firstPerson: true ).ExposureBoost, 5 );
+	}
+
+	[Fact]
+	public void ScreenEffectReachFieldsDoNotChangeSnapshotHash()
+	{
+		var a = new ScreenEffect { Name = "test", ExposureBoost = 3.5f, Desaturation = 0.5f, GammaEnhance = 0.35f, ColorFilter = new Vector3( 0.8f, 0.5f, 0.2f ) };
+		var b = new ScreenEffect { Name = "test", ExposureBoost = 3.5f, Desaturation = 0.5f, GammaEnhance = 0.35f, ColorFilter = new Vector3( 0.8f, 0.5f, 0.2f ) };
+		b.SetReachFields( 0.25f, true, 0.5f, 0.1f, 0.022f );
+
+		Assert.Equal( StableHasher.Hash( a ), StableHasher.Hash( b ) );
+		Assert.Equal( 0.25f, b.GetDelay() );
+		Assert.True( b.IsReachEnabled() );
+	}
+
+	static Gen3Function ConstantFunction( float value )
+	{
+		var bytes = new byte[0x20];
+		bytes[0] = Gen3Function.Constant;
+		BinaryPrimitives.WriteSingleLittleEndian( bytes.AsSpan( 4 ), value );
+		BinaryPrimitives.WriteSingleLittleEndian( bytes.AsSpan( 8 ), value );
+		return new Gen3Function( bytes );
 	}
 }
