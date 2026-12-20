@@ -190,7 +190,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					break;
 				}
 				case HazardGame.Halo3: {
-					if ( Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" )?.GetMap( mapName ) is { } cache ) {
+					if ( Gen3Mount.Find( Halo3Game.Ident )?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo3.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
 					}

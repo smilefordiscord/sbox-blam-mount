@@ -73,7 +73,7 @@ public sealed partial class Halo3Weapon
 		public readonly List<SoundHandle> Sounds = new();
 		public readonly CarriedEffects Effects = new( '_' );
 
-		public FirstPersonViews.ActionClip Clip( string label ) => FirstPersonViews.Action( Weapon, label, Dual );
+		public FirstPersonViews.ActionClip Clip( string label ) => Views?.Action( Weapon, label, Dual );
 
 		public Transform AnimationRoot()
 		{
@@ -236,8 +236,8 @@ public sealed partial class Halo3Weapon
 		Model arms = null, gun = null;
 		if ( part.Clip( "idle" ) is not null )
 		{
-			var armsPath = FirstPersonViews.ModelPath( weapon, true );
-			var gunPath = FirstPersonViews.ModelPath( weapon, false );
+			var armsPath = Views.ModelPath( weapon, true );
+			var gunPath = Views.ModelPath( weapon, false );
 			using var prewarm = ModelPrewarm.Start( [armsPath, gunPath] );
 			arms = Model.Load( armsPath );
 			gun = Model.Load( gunPath );
@@ -254,7 +254,7 @@ public sealed partial class Halo3Weapon
 		part.Gun = AddPart( part.Root, gun, "weapon" );
 		part.Gun.CreateAttachments = true;
 		part.Display = new WeaponDisplay( part.Gun );
-		part.ViewData = FirstPersonViews.DataFor( weapon );
+		part.ViewData = Views?.DataFor( weapon );
 		if ( animated && part.ViewData is not null )
 			part.Pose = Halo3FirstPersonPose.Create( part.Arms, part.Gun, part.ViewData, dual, left );
 		part.Root.Enabled = true;
@@ -706,7 +706,7 @@ public sealed partial class Halo3Weapon
 		part.PlaceMarkers( at );
 		part.Effects.Follow();
 		(hand == Hand.Left ? _leftAttachments : _rightAttachments)?.Follow( part.Gun, EyePosition, EyeAngles.Forward );
-		Halo3Materials.Animate( Time.Now );
+		Gen3Mount.Find( Halo3Game.Ident )?.Materials.Animate( Time.Now );
 		part.UpdateReveal();
 	}
 

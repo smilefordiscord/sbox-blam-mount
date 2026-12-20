@@ -17,9 +17,9 @@ public readonly record struct HighResScopePixels( int Width, int Height, byte[] 
 // scopes. Read them once when Halo 2 is installed and fall back to Halo 3's own bitmaps otherwise.
 public sealed class HighResScopes
 {
-	readonly record struct Mapping( string Halo3Path, int Halo3Sequence, string Halo2Path, int Halo2Image, bool Flip180, int Pad );
+	public readonly record struct Mapping( string Halo3Path, int Halo3Sequence, string Halo2Path, int Halo2Image, bool Flip180, int Pad );
 
-	static readonly Mapping[] Mappings =
+	static readonly Mapping[] Halo3Mappings =
 	[
 		new( @"ui\chud\bitmaps\scopes\battle_rifle_scope", 0, @"ui\hud\bitmaps\new_hud\scope_masks\battle_rifle_scope_mask", 0, Flip180: true, Pad: 0 ),
 		new( @"ui\chud\bitmaps\scopes\battle_rifle_scope_elements", 0, @"ui\hud\bitmaps\new_hud\scope_masks\battle_rifle_scope_mask", 1, Flip180: false, Pad: 8 ),
@@ -28,6 +28,9 @@ public sealed class HighResScopes
 		new( @"ui\chud\bitmaps\scopes\sniper_rifle_scope", 0, @"ui\hud\bitmaps\new_hud\scope_masks\sniper_rifle_scope_mask", 0, Flip180: true, Pad: 0 ),
 		new( @"ui\chud\bitmaps\scopes\carbine_scope", 0, @"ui\hud\bitmaps\new_hud\scope_masks\carbine_scope_mask", 0, Flip180: true, Pad: 0 ),
 	];
+
+	// Halo 3's scopes, the ones Halo 2 has originals of.
+	public static IReadOnlyList<Mapping> Halo3 => Halo3Mappings;
 
 	readonly Dictionary<(string Path, int Sequence), HighResScopePixels> _sprites = new( KeyComparer.Instance );
 
@@ -42,8 +45,9 @@ public sealed class HighResScopes
 
 	public int Count => _sprites.Count;
 
-	public static HighResScopes LoadFromMcc( string mccDirectory )
+	public static HighResScopes LoadFromMcc( string mccDirectory, IReadOnlyList<Mapping> mappings = null )
 	{
+		mappings ??= Halo3Mappings;
 		var scopes = new HighResScopes();
 		if ( string.IsNullOrEmpty( mccDirectory ) )
 			return scopes;
@@ -62,11 +66,11 @@ public sealed class HighResScopes
 			foreach ( var tag in cache.Tags )
 			{
 				if ( tag.Class == Halo2Bitmaps.Class && !string.IsNullOrEmpty( tag.Path ) && tag.Address != 0
-					&& Mappings.Any( m => string.Equals( m.Halo2Path, tag.Path, StringComparison.OrdinalIgnoreCase ) ) )
+					&& mappings.Any( m => string.Equals( m.Halo2Path, tag.Path, StringComparison.OrdinalIgnoreCase ) ) )
 					byPath.TryAdd( tag.Path, new Halo2Bitmaps( tag ) );
 			}
 
-			foreach ( var m in Mappings )
+			foreach ( var m in mappings )
 			{
 				if ( !byPath.TryGetValue( m.Halo2Path, out var bitm ) || m.Halo2Image >= bitm.Bitmaps.Count )
 					continue;

@@ -306,6 +306,7 @@ static class RenderModelBuilder
 	public static Model BuildPrepared( Prepared prepared, List<Model> skyLayers = null )
 	{
 		var model = prepared.Model;
+		var mount = Gen3Mount.Of( model.Tag.Cache );
 		var builder = Model.Builder.WithName( prepared.Name );
 		var materials = new Dictionary<(int, Halo3Lighting, int), Material>();
 		var boneBounds = prepared.Skinned ? new BBox?[prepared.Bones.Length] : null;
@@ -335,7 +336,7 @@ static class RenderModelBuilder
 				var suffix = lighting == Halo3Lighting.Probe ? "" : $"_{lighting.ToString().ToLowerInvariant()}";
 				if ( under is not null )
 					suffix += $"_on_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( under.Path ) )}";
-				material = same.Value ?? Halo3Materials.Create( $"{prepared.MaterialBase}/{Halo3Mount.ResourcePath( shader.Path )}{suffix}.vmat", shader, lighting, skyScale: prepared.SkyScale, surface: under );
+				material = same.Value ?? mount?.Materials.Create( $"{prepared.MaterialBase}/{Halo3Mount.ResourcePath( shader.Path )}{suffix}.vmat", shader, lighting, skyScale: prepared.SkyScale, surface: under );
 			}
 
 			return materials[(index, lighting, surface)] = material;
@@ -349,7 +350,7 @@ static class RenderModelBuilder
 				return material;
 			var under = model.Materials[surface];
 			var baseName = $"{prepared.MaterialBase}/{Halo3Mount.ResourcePath( under.Path )}";
-			material = under is { Address: not 0 } ? Halo3Materials.Create( $"{baseName}_with_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( model.Materials[decal].Path ) )}.vmat", under, Halo3Lighting.Probe, albedoDecal: model.Materials[decal] ) : null;
+			material = under is { Address: not 0 } ? mount?.Materials.Create( $"{baseName}_with_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( model.Materials[decal].Path ) )}.vmat", under, Halo3Lighting.Probe, albedoDecal: model.Materials[decal] ) : null;
 			return albedoMaterials[(decal, surface)] = material;
 		}
 
@@ -452,9 +453,9 @@ static class RenderModelBuilder
 		ApplyMarkers( builder, prepared.Markers );
 
 		if ( prepared.Physics is not null )
-			PhysicsModelBodies.AddPrepared( builder, prepared.Physics, prepared.Bones, prepared.Pose, prepared.Scale, prepared.PhysicsTrace );
+			PhysicsModelBodies.AddPrepared( builder, prepared.Physics, prepared.Bones, prepared.Pose, prepared.Scale, prepared.PhysicsTrace, mount?.Surfaces );
 		else if ( prepared.Collision is not null )
-			CollisionHulls.Apply( builder, prepared.Collision, Halo3Surfaces.Get );
+			CollisionHulls.Apply( builder, prepared.Collision, material => mount?.Surfaces.Get( material ) );
 		else if ( prepared.HasCollisionModel && collisionIndices.Count > 0 )
 			builder.AddCollisionMesh( collisionVertices, collisionIndices );
 
@@ -510,6 +511,7 @@ static class RenderModelBuilder
 		var compression = geometry.Compression.Count > 0 ? geometry.Compression[0] : GeometryCompression.Identity;
 		var chosen = ChooseDefaultPermutations( model, hlmt, defaultVariant );
 		var materialBase = System.IO.Path.ChangeExtension( name, null );
+		var mount = Gen3Mount.Of( model.Tag.Cache );
 		var builder = Model.Builder.WithName( name );
 		var materials = new Dictionary<int, Material>();
 		var bonePose = body.BonePose;
@@ -527,7 +529,7 @@ static class RenderModelBuilder
 			if ( shader is { Address: not 0 } )
 			{
 				var same = materials.FirstOrDefault( m => m.Value is not null && model.Materials[m.Key]?.Id == shader.Id );
-				material = same.Value ?? Halo3Materials.Create( $"{materialBase}/{Halo3Mount.ResourcePath( shader.Path )}.vmat", shader, Halo3Lighting.Probe );
+				material = same.Value ?? mount?.Materials.Create( $"{materialBase}/{Halo3Mount.ResourcePath( shader.Path )}.vmat", shader, Halo3Lighting.Probe );
 			}
 
 			return materials[index] = material;

@@ -61,7 +61,7 @@ sealed class Halo3CeObjectLights
 				_sky = null;
 			}
 			// As Halo3ProbeVolume: the light in s&box's albedo x light terms at the map's exposure.
-			_scale = MathF.Pow( 2, Halo3Materials.CameraExposure( cache ) ) / 1.4938016f;
+			_scale = MathF.Pow( 2, Gen3Mount.Of( cache )?.Materials.CameraExposure( cache ) ?? LightmapBrightness.DefaultExposureStops ) / 1.4938016f;
 			_lit.Clear();
 		}
 

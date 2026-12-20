@@ -16,10 +16,10 @@ static class StructureBspBuilder
 	// How many BSPs are laid out at once (campaign maps have several).
 	static int Parallelism => Math.Clamp( Environment.ProcessorCount / 2, 1, 4 );
 
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models ) => Build( mount, cache, models, Start( mount, cache ) );
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models ) => Build( mount, cache, models, Start( mount, cache ) );
 
 	// Starts laying out the level on workers, each read inside the mount's Read so shutdown waits for it. plan: the scene's scenario plan, for the decorators' sun (read here, on the calling thread).
-	public static Prepared Start( Halo3Mount mount, CacheFile cache, ScenarioPlan plan = null, CancellationToken cancel = default )
+	public static Prepared Start( Gen3Mount mount, CacheFile cache, ScenarioPlan plan = null, CancellationToken cancel = default )
 	{
 		var sun = BuildDecorators ? DecoratorSunOf( mount, cache, plan ) : null;
 		var header = Task.Run( () => mount.Read( () => PrepareLevel( mount, cache, sun, cancel ) ), cancel );
@@ -49,7 +49,7 @@ static class StructureBspBuilder
 
 	internal sealed record Level( ScenarioStructureBsps Scenario, ScenarioStructureBsp[] References, Task<PreparedBsp>[] Bsps );
 
-	public static void Build( Halo3Mount mount, CacheFile cache, List<Model> models, Prepared prepared )
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models, Prepared prepared )
 	{
 		var level = prepared.Header.GetAwaiter().GetResult();
 		for ( var i = 0; i < level.Bsps.Length; i++ )
@@ -59,7 +59,7 @@ static class StructureBspBuilder
 			{
 				var bsp = level.Bsps[i].GetAwaiter().GetResult();
 				level.Bsps[i] = null;
-				BuildBsp( cache, bsp, models );
+				BuildBsp( mount, cache, bsp, models );
 			}
 			catch ( Exception e )
 			{
@@ -69,7 +69,7 @@ static class StructureBspBuilder
 		}
 	}
 
-	static Level PrepareLevel( Halo3Mount mount, CacheFile cache, DecoratorSun? sun, CancellationToken cancel )
+	static Level PrepareLevel( Gen3Mount mount, CacheFile cache, DecoratorSun? sun, CancellationToken cancel )
 	{
 		var scenario = new ScenarioStructureBsps( cache );
 		var materialNames = Halo3Surfaces.MaterialNames( cache );
@@ -172,7 +172,7 @@ static class StructureBspBuilder
 		$"{modelName}/{Halo3Mount.ResourcePath( shader.Path )}_{lighting.ToString().ToLowerInvariant()}{(cubemap is null ? "" : $"_cube{cubemap.Index}")}.vmat";
 
 	// The sun the decorators are lit by, from the shown sky's model (MCC takes the camera cluster's sky; multiplayer maps have one).
-	static DecoratorSun? DecoratorSunOf( Halo3Mount mount, CacheFile cache, ScenarioPlan plan )
+	static DecoratorSun? DecoratorSunOf( Gen3Mount mount, CacheFile cache, ScenarioPlan plan )
 	{
 		try
 		{
@@ -241,13 +241,13 @@ static class StructureBspBuilder
 	}
 
 	// One BSP's objects from its layout: the collision and opaque aggregates under the BSP's object, then its decorators, then its transparent parts. Main thread.
-	static void BuildBsp( CacheFile cache, PreparedBsp prepared, List<Model> models )
+	static void BuildBsp( Gen3Mount mount, CacheFile cache, PreparedBsp prepared, List<Model> models )
 	{
 		var reference = prepared.Reference;
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
 		var name = System.IO.Path.GetFileName( path );
 		var lightmap = Halo3Lightmap.ForBsp( cache, reference.Lightmap );
-		var builder = new LevelBuilder( $"halo3/{path}", prepared.Bsp, lightmap );
+		var builder = new LevelBuilder( mount, mount.BuiltName( path ), prepared.Bsp, lightmap );
 		foreach ( var part in prepared.Parts )
 			builder.Add( part );
 
@@ -284,7 +284,7 @@ static class StructureBspBuilder
 		}
 
 		if ( prepared.Decorators is not null )
-			AddDecorators( $"halo3/{path}", name, prepared.Decorators, lightmap, models, reference.Index );
+			AddDecorators( mount, mount.BuiltName( path ), name, prepared.Decorators, lightmap, models, reference.Index );
 
 		// Transparent parts are models of their own so they sort back to front with everything else (as Halo2/StructureBspModel.BuildTransparent).
 		foreach ( var transparent in builder.Transparent )
@@ -429,13 +429,13 @@ static class StructureBspBuilder
 
 	// The BSP's decorators, batched: aggregates per decorator set (one material), each of its groups (a cluster's instances) a fragment the GPU culls on its own, each instance a copy of its type's subpart of the set's model, lit by its own light as constant SH.
 	// The material's g_vDecoratorFade is the set's fade distances as MCC draws them (DecoratorSetTag.MccFade): halo3_shader fades an instance's alpha from the first to the second (horizontally from the camera, by the instance's position in LightmapTexCoord) and drops its vertices once the fade is below the cutoff.
-	static void AddDecorators( string modelName, string name, List<PreparedDecoratorSet> sets, Halo3Lightmap lightmap, List<Model> models, int bspIndex )
+	static void AddDecorators( Gen3Mount mount, string modelName, string name, List<PreparedDecoratorSet> sets, Halo3Lightmap lightmap, List<Model> models, int bspIndex )
 	{
 		var parent = new GameObject( true, $"{name} decorators" );
 		parent.Tags.Add( ZoneSetSwitcher.BspTag( bspIndex ) );
 		foreach ( var set in sets )
 		{
-			var material = Halo3Materials.Create( $"{modelName}/{Halo3Mount.ResourcePath( set.Tag.Path )}.vmat", set.Tag, Halo3Lighting.PerVertex, lightmap );
+			var material = mount.Materials.Create( $"{modelName}/{Halo3Mount.ResourcePath( set.Tag.Path )}.vmat", set.Tag, Halo3Lighting.PerVertex, lightmap );
 			if ( material is null )
 				continue;
 
@@ -859,7 +859,7 @@ static class StructureBspBuilder
 	}
 
 	// Makes a BSP's materials and models on the main thread from its layout: opaque parts as fragments of an aggregate per material, transparent parts into models of their own, one material per render method, lighting and (where it's reflected) cube map.
-	sealed class LevelBuilder( string modelName, StructureBspTag bsp, Halo3Lightmap lightmap )
+	sealed class LevelBuilder( Gen3Mount mount, string modelName, StructureBspTag bsp, Halo3Lightmap lightmap )
 	{
 		readonly Dictionary<(int, Halo3Lighting, Halo3Cubemap), Material> _materials = new();
 		// Each material's triangles of a cluster or placed instance, with only the vertices they use.
@@ -877,7 +877,7 @@ static class StructureBspBuilder
 			if ( _materials.TryGetValue( (index, lighting, cubemap), out var material ) )
 				return material;
 
-			material = shader is null ? null : Halo3Materials.Create( MaterialName( modelName, shader, lighting, cubemap ), shader, lighting, lightmap, cubemap: cubemap );
+			material = shader is null ? null : mount.Materials.Create( MaterialName( modelName, shader, lighting, cubemap ), shader, lighting, lightmap, cubemap: cubemap );
 			return _materials[(index, lighting, cubemap)] = material;
 		}
 
@@ -940,7 +940,7 @@ static class StructureBspBuilder
 				{
 					open = open.Where( ( _, t ) => !walkThroughTriangles[t] ).ToList();
 					var walkBuilder = Model.Builder.WithName( $"{modelName}_walk_through_collision.vmdl" );
-					walkBuilder.AddCollisionMesh( vertices, walkIndices, Halo3Surfaces.AddSurfaces( walkBuilder, walkMaterials ) );
+					walkBuilder.AddCollisionMesh( vertices, walkIndices, mount.Surfaces.AddSurfaces( walkBuilder, walkMaterials ) );
 					walkThrough = walkBuilder.Create();
 				}
 
@@ -948,7 +948,7 @@ static class StructureBspBuilder
 				if ( openIndices.Count > 0 )
 				{
 					var openBuilder = Model.Builder.WithName( $"{modelName}_open_collision.vmdl" );
-					openBuilder.AddCollisionMesh( vertices, openIndices, Halo3Surfaces.AddSurfaces( openBuilder, openMaterials ) );
+					openBuilder.AddCollisionMesh( vertices, openIndices, mount.Surfaces.AddSurfaces( openBuilder, openMaterials ) );
 					openCollision = openBuilder.Create();
 				}
 			}
@@ -956,7 +956,7 @@ static class StructureBspBuilder
 				return (null, openCollision, walkThrough, aggregates);
 
 			var builder = Model.Builder.WithName( $"{modelName}.vmdl" );
-			builder.AddCollisionMesh( vertices, indices, Halo3Surfaces.AddSurfaces( builder, materials ) );
+			builder.AddCollisionMesh( vertices, indices, mount.Surfaces.AddSurfaces( builder, materials ) );
 			builder.AddTraceMesh( vertices, indices );
 			return (builder.Create(), openCollision, walkThrough, aggregates);
 		}

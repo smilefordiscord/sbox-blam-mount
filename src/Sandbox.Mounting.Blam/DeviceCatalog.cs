@@ -123,7 +123,7 @@ public static class DeviceCatalog
 
 	static DeviceMapData LoadHalo3( string mapName )
 	{
-		var mount = MccMount.Find<Halo3Mount>( "halo3" );
+		var mount = Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident );
 		if ( mount is null || mount.IsClosed )
 			return null;
 
