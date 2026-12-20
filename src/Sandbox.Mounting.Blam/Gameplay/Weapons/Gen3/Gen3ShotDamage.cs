@@ -256,6 +256,15 @@ public sealed partial class Gen3Shots
 			prop.ApplyHaloDamage( points, area, special, id, source.Path, point, direction, material );
 		else if ( unit is null && HaloBreakables.FindOrAttach( target ) is { IsValid: true } glass )
 			glass.ApplyHaloDamage( points, point, direction, id );
+		else if ( target.GetComponentInParent<HavokVehicle>() is { } havok )
+		{
+			var info = new DamageInfo( points, attacker, source.Weapon.IsValid() ? source.Weapon : null ) {
+				Position = point, Origin = origin ?? point - direction * 32
+			};
+			info.Tags.Add( kind );
+			if ( headshot ) info.Tags.Add( "head" );
+			havok.OnDamage( info, material );
+		}
 		else if ( target.GetComponentInParent<Component.IDamageable>() is { } receiver )
 		{
 			var info = new DamageInfo( points, attacker, source.Weapon.IsValid() ? source.Weapon : null ) {

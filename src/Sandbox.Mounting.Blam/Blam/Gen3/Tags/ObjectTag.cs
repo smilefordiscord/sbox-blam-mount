@@ -94,11 +94,17 @@ public enum GameEngines : ushort
 public sealed record MultiplayerObject( GameEngines GameEngines, MultiplayerObjectType Type, int TeleporterPassability, ushort Flags, int BoundaryShape, int SpawnTimerType,
 	short DefaultSpawnTime, short DefaultAbandonTime, Vector4 Boundary, TagEntry SpawnedObject )
 {
+	internal byte BoundaryFlags { get; init; }
+
 	public bool EditorOnly => (Flags & 1) != 0;
 	public bool ValidInitialSpawn => (Flags & 2) != 0;
 
 	public bool IsTeleporter => Type is MultiplayerObjectType.Teleporter2Way or MultiplayerObjectType.TeleporterSender or MultiplayerObjectType.TeleporterReceiver;
 	public bool IsPlayerSpawn => Type == MultiplayerObjectType.PlayerSpawnLocation;
+
+	// Reach boundary flags stored via methods so tag snapshots stay unchanged.
+	internal bool FixedBoundaryOrientation() => (BoundaryFlags & 1) != 0;
+	internal bool BoundaryDoesNotKillImmediately() => (BoundaryFlags & 2) != 0;
 }
 
 // The fields every Halo 3 object tag (obje and its children: scen bipd vehi weap eqip mach ctrl term bloc ssce efsc gint crea) starts with, as far as placing it needs them.
@@ -149,9 +155,13 @@ public sealed class ObjectTag
 		if ( multiplayer.Count > 0 )
 		{
 			var e = multiplayer[0];
+			var mpFlagsField = m.Field( "flags" );
 			Multiplayer = new MultiplayerObject( Engines( e, m.Field( "game engine flags" ) ), Role( e, m.Field( "type" ) ), e.U8( m.Offset( "teleporter passability" ) ),
-				MultiplayerFlags( e, m.Field( "flags" ) ), e.U8( m.Offset( "boundary shape" ) ), e.U8( m.Offset( "spawn timer type" ) ), e.I16( m.Offset( "default spawn time" ) ),
-				e.I16( m.Offset( "default abandonment time" ) ), e.Vec4( m.Offset( "boundary width radius" ) ), e.Reference( m.Offset( "spawned object" ) ) );
+				MultiplayerFlags( e, mpFlagsField ), e.U8( m.Offset( "boundary shape" ) ), e.U8( m.Offset( "spawn timer type" ) ), e.I16( m.Offset( "default spawn time" ) ),
+				e.I16( m.Offset( "default abandonment time" ) ), e.Vec4( m.Offset( "boundary width radius" ) ), e.Reference( m.Offset( "spawned object" ) ) )
+			{
+				BoundaryFlags = MultiplayerBoundaryFlags( e, mpFlagsField ),
+			};
 		}
 	}
 
@@ -235,6 +245,26 @@ public sealed class ObjectTag
 		return (ushort)flags;
 	}
 
+	// Reach boundary flags by option name: bit 0 = fixed orientation, bit 1 = soft kill / soft safe.
+	static byte MultiplayerBoundaryFlags( TagView e, TagField f )
+	{
+		var raw = Bits( e, f );
+		byte flags = 0;
+		for ( var i = 0; i < f.Options.Count; i++ )
+		{
+			if ( (raw & (1u << i)) == 0 )
+				continue;
+
+			flags |= f.Options[i] switch
+			{
+				"fixed boundary orientation" => (byte)1,
+				"boundary volume doesn't kill immediately" => (byte)2,
+				_ => (byte)0,
+			};
+		}
+		return flags;
+	}
+
 	public override string ToString() => Tag.ToString();
 }
 
@@ -280,7 +310,10 @@ public sealed class ObjectModel
 	public sealed record Region( string Name, int RenderModelRegion, int Flags, int ParentVariant, IReadOnlyList<Permutation> Permutations );
 
 	// An object the variant attaches at a marker (a Warthog's turret).
-	public sealed record Attachment( string ParentMarker, string ChildMarker, string ChildVariant, TagEntry Object );
+	public sealed record Attachment( string ParentMarker, string ChildMarker, string ChildVariant, TagEntry Object )
+	{
+		internal int DamageSectionIndex { get; init; } = -1;
+	}
 
 	public sealed record Variant( string Name, IReadOnlyList<Region> Regions, IReadOnlyList<Attachment> Objects, int InstanceGroup );
 
@@ -299,7 +332,10 @@ public sealed class ObjectModel
 			v.StringId( 0 ),
 			v.Block( at.VariantRegions, at.RegionSize ).Select( r => new Region( r.StringId( 0 ), r.I8( 4 ), r.U8( 5 ), r.I16( 6 ),
 				r.Block( 8, at.PermutationSize ).Select( p => new Permutation( p.StringId( 0 ), p.I8( 4 ), p.U8( 5 ), p.F32( 8 ) ) ).ToList() ) ).ToList(),
-			v.Block( at.VariantObjects, at.ObjectSize ).Select( o => new Attachment( o.StringId( 0 ), o.StringId( 4 ), o.StringId( 8 ), o.Reference( 0xC ) ) ).ToList(),
+			v.Block( at.VariantObjects, at.ObjectSize ).Select( o => new Attachment( o.StringId( 0 ), o.StringId( 4 ), o.StringId( 8 ), o.Reference( 0xC ) )
+			{
+				DamageSectionIndex = at.ObjectSize >= 0x20 ? o.I16( 0x1C ) : -1,
+			} ).ToList(),
 			v.I32( at.VariantInstanceGroup ) ) ).ToList();
 	}
 

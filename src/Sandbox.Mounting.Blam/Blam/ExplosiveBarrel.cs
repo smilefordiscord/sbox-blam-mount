@@ -42,8 +42,30 @@ public sealed record BarrelDamageSection(
 	IReadOnlyList<BarrelInstantResponse> InstantResponses,
 	IReadOnlyList<BarrelDamageTransfer> Transfers = null );
 
-// Reach: a share of the damage a section takes that another section takes too (Amount 1 = all of it).
-public sealed record BarrelDamageTransfer( int Section, float Amount, bool Direct, bool AreaOfEffect );
+// Reach: where a section or response damage transfer routes its damage.
+public enum BarrelDamageTransferTarget
+{
+	Section = 0,
+	Parent = 1,
+	Children = 2,
+}
+
+// Reach: how a damage transfer computes the amount it sends (0 percent of hit, 1 fixed points, 2 health ceiling).
+public enum BarrelDamageTransferFunction
+{
+	Percent = 0,
+	Points = 1,
+	Ceiling = 2,
+}
+
+// Reach: a share of the damage a section takes that another section, parent or child takes too (Amount 1 = all of it).
+public sealed record BarrelDamageTransfer(
+	int Section,
+	float Amount,
+	bool Direct,
+	bool AreaOfEffect,
+	BarrelDamageTransferTarget Target = BarrelDamageTransferTarget.Section,
+	BarrelDamageTransferFunction Function = BarrelDamageTransferFunction.Percent );
 
 // Reach: a section a response caps at a health fraction.
 public sealed record BarrelSectionCeiling( int Section, float Health );
@@ -99,7 +121,8 @@ public sealed record BarrelInstantResponse(
 	IReadOnlyList<BarrelRegionTransition> MoreRegions = null,
 	IReadOnlyList<string> EjectedSeats = null,
 	IReadOnlyList<BarrelSectionCeiling> Ceilings = null,
-	bool SkipsEffectsAfterPrevious = false );
+	bool SkipsEffectsAfterPrevious = false,
+	IReadOnlyList<BarrelDamageTransfer> ExternalTransfers = null );
 
 // A region's damaged state looping effect from hlmt variants (e.g. Halo 2 fusion_coil_major, battery_damage_perm).
 public sealed record BarrelVariantState( string Region, int State, string LoopingEffect, string Marker );

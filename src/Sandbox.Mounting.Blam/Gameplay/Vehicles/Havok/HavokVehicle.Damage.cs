@@ -19,6 +19,7 @@ public sealed partial class HavokVehicle
 	float _damageTime;
 	TimeSince _sinceDeath;
 	Guid _lastAttacker;
+	bool _inDamageTransfer;
 	readonly Dictionary<string, GameObject> _regionLoops = new( StringComparer.OrdinalIgnoreCase );
 
 	// Host: the damage state, made on first use from the model's damage info.
@@ -37,18 +38,77 @@ public sealed partial class HavokVehicle
 	public float Vitality => _damage?.BodyHealth ?? 1;
 
 	// Host: damage from a weapon or blast, in Halo damage points.
-	void TakeDamage( in DamageInfo damage )
+	void TakeDamage( in DamageInfo damage, string globalMaterial = null )
 	{
-		ApplyHaloDamage( damage.Damage, damage.Tags.Has( "explosion" ), damage.Attacker );
+		ApplyHaloDamage( damage.Damage, damage.Tags.Has( "explosion" ), damage.Attacker, globalMaterial );
 	}
 
-	// Host: Halo damage points against the damage info; responses play, regions change and the vehicle may die.
-	internal void ApplyHaloDamage( float points, bool areaOfEffect, GameObject attacker )
+	// Host: damage on an attached turret or trailer; runs its own damage state and transfers to the parent per model flags and Reach section transfers.
+	void TakeChildDamage( in DamageInfo damage, string globalMaterial )
 	{
-		if ( !Networking.IsHost || !(points > 0) || DamageState is not { Destroyed: false } state ) return;
+		var parent = ParentVehicle;
+		var childInfo = Definition?.DamageInfo;
+		var parentInfo = parent.Definition?.DamageInfo;
+		if ( childInfo is null || !(childInfo.MaximumVitality > 0f) )
+		{
+			if ( TurretDamageTransfer.PassesFlagDamageToParent( childInfo, parentInfo ) )
+				parent.OnDamage( damage, globalMaterial );
+			return;
+		}
+
+		var blast = damage.Tags.Has( "explosion" );
+		var parentDamagedByFlag = TurretDamageTransfer.PassesFlagDamageToParent( childInfo, parentInfo );
+		if ( parentDamagedByFlag )
+		{
+			parent.Wake();
+			parent.ApplyHaloDamage( damage.Damage, blast, damage.Attacker, transferOrigin: this );
+		}
+
+		var transferredToParent = ApplyHaloDamage( damage.Damage, blast, damage.Attacker, globalMaterial, skipParentTransfer: parentDamagedByFlag );
+		DamageRiders( _seats, damage, blast );
+		if ( blast && (parentDamagedByFlag || transferredToParent) )
+			parent.PushBlast( damage );
+	}
+
+	// Host: Halo damage points against the damage info; responses play, regions change, transfers propagate and the vehicle may die.
+	internal bool ApplyHaloDamage( float points, bool areaOfEffect, GameObject attacker, string globalMaterial = null, int? explicitSection = null, HavokVehicle transferOrigin = null, bool skipParentTransfer = false )
+	{
+		if ( !Networking.IsHost || _inDamageTransfer || !(points > 0) || DamageState is not { Destroyed: false } state ) return false;
 		if ( attacker.IsValid() ) _lastAttacker = attacker.Id;
-		state.ApplyDamage( points, areaOfEffect, specialDeath: false, _damageActions );
-		RunDamageActions( state );
+		_inDamageTransfer = true;
+		try
+		{
+			state.ApplyDamage( points, areaOfEffect, specialDeath: false, _damageActions, globalMaterial, explicitSection: explicitSection );
+			var transferredToParent = RunDamageActions( state, areaOfEffect, attacker, transferOrigin, skipParentTransfer );
+			if ( areaOfEffect && !IsAttachedTurret && state.Definition.PassesAreaDamageToChildren )
+			{
+				foreach ( var child in _childTurrets )
+					if ( child.IsValid() && child != transferOrigin )
+						child.ApplyHaloDamage( points, areaOfEffect: true, attacker, transferOrigin: this );
+			}
+			return transferredToParent;
+		}
+		finally
+		{
+			_inDamageTransfer = false;
+		}
+	}
+
+	// Host: applies a health ceiling (0..1) from a parent or child damage transfer.
+	internal void ApplyHaloCeiling( float healthFraction, int sectionIndex, GameObject attacker, HavokVehicle transferOrigin = null )
+	{
+		if ( !Networking.IsHost || _inDamageTransfer || DamageState is not { Destroyed: false } state ) return;
+		if ( attacker.IsValid() ) _lastAttacker = attacker.Id;
+		_inDamageTransfer = true;
+		try
+		{
+			state.ApplyCeiling( healthFraction, sectionIndex, specialDeath: false, _damageActions );
+			RunDamageActions( state, areaOfEffect: false, attacker, transferOrigin, skipParentTransfer: false );
+		}
+		finally
+		{
+			_inDamageTransfer = false;
+		}
 	}
 
 	// Host, each frame: delayed responses count down in Halo ticks; the wreck goes once Halo would collect it.
@@ -62,12 +122,24 @@ public sealed partial class HavokVehicle
 			_damageTime -= tick;
 			_damage.Tick( _damageActions );
 		}
-		RunDamageActions( _damage );
+		if ( _damageActions.Count > 0 && !_inDamageTransfer )
+		{
+			_inDamageTransfer = true;
+			try
+			{
+				RunDamageActions( _damage, areaOfEffect: false, attacker: null, transferOrigin: null, skipParentTransfer: false );
+			}
+			finally
+			{
+				_inDamageTransfer = false;
+			}
+		}
 		if ( Dead && _sinceDeath > WreckSeconds && !_damage.Destroyed ) GameObject.Destroy();
 	}
 
-	void RunDamageActions( DestructiblePropState state )
+	bool RunDamageActions( DestructiblePropState state, bool areaOfEffect, GameObject attacker, HavokVehicle transferOrigin, bool skipParentTransfer )
 	{
+		var transferredToParent = false;
 		foreach ( var action in _damageActions )
 		{
 			switch ( action.Kind )
@@ -102,11 +174,40 @@ public sealed partial class HavokVehicle
 						seat.Eject( rider );
 					}
 					break;
+				case DestructibleActionKind.ParentDamage:
+					if ( !skipParentTransfer && ParentVehicle.IsValid() && ParentVehicle != transferOrigin
+						&& TurretDamageTransfer.AllowsTransferToParent( Definition?.DamageInfo, ParentVehicle.Definition?.DamageInfo ) )
+					{
+						ParentVehicle.Wake();
+						if ( action.TransferFunction == BarrelDamageTransferFunction.Ceiling )
+						{
+							ParentVehicle.ApplyHaloCeiling( action.Amount, action.NewState, attacker, transferOrigin: this );
+							transferredToParent = true;
+						}
+						else if ( action.Amount > 0f )
+						{
+							ParentVehicle.ApplyHaloDamage( action.Amount, areaOfEffect, attacker, explicitSection: action.NewState >= 0 ? action.NewState : null, transferOrigin: this );
+							transferredToParent = true;
+						}
+					}
+					break;
+				case DestructibleActionKind.ChildDamage:
+					foreach ( var child in _childTurrets.ToArray() )
+					{
+						if ( !child.IsValid() || child == transferOrigin ) continue;
+						if ( !TurretDamageTransfer.MatchesChildSection( action.NewState, child.AttachmentDamageSection ) ) continue;
+						if ( action.TransferFunction == BarrelDamageTransferFunction.Ceiling )
+							child.ApplyHaloCeiling( action.Amount, -1, attacker, transferOrigin: this );
+						else if ( action.Amount > 0f )
+							child.ApplyHaloDamage( action.Amount, areaOfEffect, attacker, transferOrigin: this );
+					}
+					break;
 			}
 		}
 		_damageActions.Clear();
 		if ( state.Dead && !Dead ) Die();
 		if ( state.Destroyed ) GameObject.Destroy();
+		return transferredToParent;
 	}
 
 	// INFERRED: Halo seats nobody in a dead vehicle, so its riders get out.

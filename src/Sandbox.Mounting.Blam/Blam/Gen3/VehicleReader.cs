@@ -435,7 +435,8 @@ public static partial class VehicleReader
 				attached.ChildMarker ?? "",
 				frame.Position,
 				frame.Rotation,
-				childTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? attached.ChildVariant ?? "" : "" ) );
+				childTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? attached.ChildVariant ?? "" : "",
+				attached.DamageSectionIndex ) );
 		}
 
 		return result;

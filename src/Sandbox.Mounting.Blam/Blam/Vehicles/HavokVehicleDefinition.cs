@@ -632,7 +632,8 @@ public sealed record HavokChildTurretDefinition(
 	string ChildMarker,
 	Vector3 LocalPosition,
 	Quaternion LocalRotation,
-	string Variant = "" );
+	string Variant = "",
+	int DamageSectionIndex = -1 );
 
 public enum HavokParentJointKind
 {

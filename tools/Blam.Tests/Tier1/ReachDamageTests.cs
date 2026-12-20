@@ -105,6 +105,170 @@ public sealed class ReachDamageTests
 		Assert.Equal( 2, jpt.CutoffRadius );
 	}
 
+	[Fact]
+	public void ReachWarthogTurretTransfersDirectHitsToParentThroughSectionChain()
+	{
+		var turret = new DestructiblePropState( MakeReachWarthogTurret() );
+		var parent = new DestructiblePropState( MakeWarthog() );
+		var turretActions = new List<DestructibleAction>();
+		var parentActions = new List<DestructibleAction>();
+
+		// Direct hit on the turret's default section chains sec[1] -> sec[0] ('body') -> toParent(sec=0, 100%).
+		turret.ApplyDamage( 150, areaOfEffect: false, specialDeath: false, turretActions, "hard_metal_thick_hum_warthog" );
+		Assert.Equal( 0.4f, turret.GetSectionHealth( 1 ), 3 );
+		Assert.Equal( 0.7f, turret.BodyHealth, 3 );
+		var toParent = Assert.Single( turretActions, a => a.Kind == DestructibleActionKind.ParentDamage );
+		Assert.Equal( 0, toParent.NewState );
+		Assert.Equal( 150f, toParent.Amount, 3 );
+		Assert.Equal( BarrelDamageTransferFunction.Percent, toParent.TransferFunction );
+
+		parent.ApplyDamage( toParent.Amount, areaOfEffect: false, specialDeath: false, parentActions, explicitSection: toParent.NewState );
+		Assert.Equal( 0.7f, parent.BodyHealth, 3 );
+
+		// AOE on the turret strikes sec[1] -> sec[0], where body's toParent is direct-only, so parent is not double-damaged.
+		turretActions.Clear();
+		turret.ApplyDamage( 100, areaOfEffect: true, specialDeath: false, turretActions );
+		Assert.DoesNotContain( turretActions, a => a.Kind == DestructibleActionKind.ParentDamage );
+	}
+
+	[Fact]
+	public void ReachShadeDoorTransfersBothDirectAndAreaDamageToParent()
+	{
+		var shadeGun = new DestructiblePropState( MakeReachShadeTurret() );
+		var actions = new List<DestructibleAction>();
+
+		// Direct hit on left_door transfers 100% to parent section 0.
+		shadeGun.ApplyDamage( 50, areaOfEffect: false, specialDeath: false, actions, "left_door" );
+		var direct = Assert.Single( actions, a => a.Kind == DestructibleActionKind.ParentDamage );
+		Assert.Equal( 50f, direct.Amount, 3 );
+		Assert.Equal( 0, direct.NewState );
+
+		// Area hit on left_door also transfers because aoeExposed/aoeObstructed are set on Shade doors.
+		actions.Clear();
+		shadeGun.ApplyDamage( 40, areaOfEffect: true, specialDeath: false, actions, explicitSection: 2 );
+		var aoe = Assert.Single( actions, a => a.Kind == DestructibleActionKind.ParentDamage );
+		Assert.Equal( 40f, aoe.Amount, 3 );
+	}
+
+	[Fact]
+	public void ReachTransferSupportsFixedPointsAndParentDeathChildCeilings()
+	{
+		// Fixed-points toParent transfer plus parent death toChildren ceiling (amt=0, fn=Ceiling, sec=1).
+		var childDef = new DestructiblePropDefinition(
+			"haloreach", "turret", 200, 0, "", 0, 0, 0, 0, false, false, [],
+			[
+				new BarrelDamageSection( "body", BarrelDamageSectionFlags.None, 1,
+					[Response( 0, region: "turret", state: 4, flags: BarrelInstantResponseFlags.KillsObject )],
+					[new BarrelDamageTransfer( -1, 35f, Direct: true, AreaOfEffect: false, BarrelDamageTransferTarget.Parent, BarrelDamageTransferFunction.Points )] ),
+			],
+			[], new Dictionary<string, BarrelDamageEffect>(), new Dictionary<string, BarrelEffectMeta>(), BodySection: 0 );
+
+		var parentDef = new DestructiblePropDefinition(
+			"haloreach", "parent", 100, 0, "", 0, 0, 0, 0, false, false, [],
+			[
+				new BarrelDamageSection( "body", BarrelDamageSectionFlags.None, 1,
+					[new BarrelInstantResponse( 0, BarrelInstantResponseFlags.KillsObject, 0, null, null, null, "", 0, "", "", 0, null, "", 0,
+						ExternalTransfers: [new BarrelDamageTransfer( 1, 0f, Direct: true, AreaOfEffect: false, BarrelDamageTransferTarget.Children, BarrelDamageTransferFunction.Ceiling )] )] ),
+			],
+			[], new Dictionary<string, BarrelDamageEffect>(), new Dictionary<string, BarrelEffectMeta>(), BodySection: 0 );
+
+		var child = new DestructiblePropState( childDef );
+		var parent = new DestructiblePropState( parentDef );
+		var actions = new List<DestructibleAction>();
+
+		child.ApplyDamage( 10, areaOfEffect: false, specialDeath: false, actions );
+		var toParent = Assert.Single( actions, a => a.Kind == DestructibleActionKind.ParentDamage );
+		Assert.Equal( 35f, toParent.Amount, 3 );
+		Assert.Equal( -1, toParent.NewState );
+		Assert.Equal( BarrelDamageTransferFunction.Points, toParent.TransferFunction );
+
+		actions.Clear();
+		parent.ApplyDamage( 100, areaOfEffect: false, specialDeath: false, actions );
+		Assert.True( parent.Dead );
+		var toChild = Assert.Single( actions, a => a.Kind == DestructibleActionKind.ChildDamage );
+		Assert.Equal( 1, toChild.NewState );
+		Assert.Equal( 0f, toChild.Amount );
+		Assert.Equal( BarrelDamageTransferFunction.Ceiling, toChild.TransferFunction );
+		Assert.True( TurretDamageTransfer.MatchesChildSection( toChild.NewState, attachmentDamageSection: 1 ) );
+		Assert.False( TurretDamageTransfer.MatchesChildSection( toChild.NewState, attachmentDamageSection: 0 ) );
+
+		actions.Clear();
+		child.ApplyCeiling( toChild.Amount, -1, specialDeath: false, actions );
+		Assert.True( child.Dead );
+		Assert.Equal( 4, child.GetRegionState( "turret" ) );
+	}
+
+	[Fact]
+	public void TurretDamageTransferFlagsRespectHalo3OdstAndReachRules()
+	{
+		var takesForChildren = MakeWarthog() with { TakesDamageForChildren = true };
+		var ignoresChildren = MakeWarthog() with { TakesDamageForChildren = false };
+		var normalChild = MakeReachWarthogTurret() with { ParentNeverTakesDamage = false };
+		var blockedChild = MakeReachWarthogTurret() with { ParentNeverTakesDamage = true };
+
+		// Flag-based transfer (Halo 3/ODST takesBodyDamageForChildren, Reach takesDamageForChildren).
+		Assert.True( TurretDamageTransfer.PassesFlagDamageToParent( normalChild, takesForChildren ) );
+		Assert.False( TurretDamageTransfer.PassesFlagDamageToParent( blockedChild, takesForChildren ) );
+		Assert.False( TurretDamageTransfer.PassesFlagDamageToParent( normalChild, ignoresChildren ) );
+		// Child with no damage info (Reach truck trailers, Halo 3 Pelican rocket pods) forwards straight to parent.
+		Assert.True( TurretDamageTransfer.PassesFlagDamageToParent( null, ignoresChildren ) );
+		Assert.False( TurretDamageTransfer.PassesFlagDamageToParent( normalChild, null ) );
+
+		// Explicit toParent transfer is blocked only when ParentNeverTakesDamage is set on the child.
+		Assert.True( TurretDamageTransfer.AllowsTransferToParent( normalChild, ignoresChildren ) );
+		Assert.False( TurretDamageTransfer.AllowsTransferToParent( blockedChild, takesForChildren ) );
+
+		// Independent turret with no toParent transfer emits no ParentDamage action.
+		var independent = new DestructiblePropState( new DestructiblePropDefinition(
+			"haloreach", "chin_gun", 500, -1, "", 0, 0, 0, 0, false, false, [],
+			[new BarrelDamageSection( "body", BarrelDamageSectionFlags.None, 1, [] )],
+			[], new Dictionary<string, BarrelDamageEffect>(), new Dictionary<string, BarrelEffectMeta>(), BodySection: 0 ) );
+		var actions = new List<DestructibleAction>();
+		independent.ApplyDamage( 100, areaOfEffect: false, specialDeath: false, actions );
+		Assert.DoesNotContain( actions, a => a.Kind == DestructibleActionKind.ParentDamage );
+	}
+
+	static DestructiblePropDefinition MakeReachWarthogTurret() => new(
+		"haloreach",
+		"objects/vehicles/human/warthog/weapons/warthog_chaingun/warthog_chaingun",
+		500, 1, "hard_metal_thick_hum_warthog", 0, 0, 0, 0,
+		CannotDieFromDamage: false,
+		OnlyDamagedByExplosives: false,
+		[new BarrelMaterial( "default", "hard_metal_thick_hum_warthog", 1 )],
+		[
+			new BarrelDamageSection( "body", BarrelDamageSectionFlags.TakesFullDamageWhenObjectDies, 1, [],
+				[new BarrelDamageTransfer( 0, 1f, Direct: true, AreaOfEffect: false, BarrelDamageTransferTarget.Parent )] ),
+			new BarrelDamageSection( "default", BarrelDamageSectionFlags.AbsorbsBodyDamage, 0.5f, [],
+				[new BarrelDamageTransfer( 0, 1f, Direct: true, AreaOfEffect: true )] ),
+		],
+		[],
+		new Dictionary<string, BarrelDamageEffect>(),
+		new Dictionary<string, BarrelEffectMeta>(),
+		BodySection: 0 );
+
+	static DestructiblePropDefinition MakeReachShadeTurret() => new(
+		"haloreach",
+		"objects/vehicles/covenant/turrets/shade/weapons/shade_plasma_cannon/shade_plasma_cannon",
+		250, 1, "hard_metal_thick_cov_shade", 0, 0, 0, 0,
+		CannotDieFromDamage: false,
+		OnlyDamagedByExplosives: false,
+		[
+			new BarrelMaterial( "hull", "hard_metal_thick_cov_shade", 1 ),
+			new BarrelMaterial( "left_door", "left_door", 2 ),
+		],
+		[
+			new BarrelDamageSection( "body", BarrelDamageSectionFlags.TakesFullDamageWhenObjectDies, 1, [],
+				[new BarrelDamageTransfer( -1, 1f, Direct: true, AreaOfEffect: false, BarrelDamageTransferTarget.Parent )] ),
+			new BarrelDamageSection( "hull", BarrelDamageSectionFlags.AbsorbsBodyDamage, 1, [],
+				[new BarrelDamageTransfer( 0, 1f, Direct: true, AreaOfEffect: false )] ),
+			new BarrelDamageSection( "left_door", BarrelDamageSectionFlags.AbsorbsBodyDamage, 0.25f, [],
+				[new BarrelDamageTransfer( 0, 1f, Direct: true, AreaOfEffect: true, BarrelDamageTransferTarget.Parent )] ),
+		],
+		[],
+		new Dictionary<string, BarrelDamageEffect>(),
+		new Dictionary<string, BarrelEffectMeta>(),
+		BodySection: 0 );
+
 	static BarrelInstantResponse Response( float threshold, string generic = null, string region = null, int state = 0, BarrelInstantResponseFlags flags = BarrelInstantResponseFlags.None,
 		string marker = "", string specific = null, string damage = null, string looping = null, BarrelRegionTransition[] more = null, string[] eject = null,
 		BarrelSectionCeiling[] ceilings = null, bool skip = false, float delay = 0 ) =>
