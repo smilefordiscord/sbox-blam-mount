@@ -80,6 +80,11 @@ static class EngineHooks
 	public static readonly EngineHook FileSystemInner = new( "Sandbox.Filesystem", "Sandbox.BaseFileSystem", HookKind.Field, "system", Returns: "Zio.IFileSystem",
 		Fallback: "MCC's folder is found only when its file system reports a full path" );
 
+	public static readonly EngineHook MountProjectFileSystem = new( "Sandbox.Mounting", "Sandbox.Mounting.BaseGameMount", HookKind.Property, "ProjectFileSystem", Returns: "Sandbox.BaseFileSystem",
+		Fallback: "levels get no network visibility (its maps have no folder to go in)" );
+	public static readonly EngineHook FileSystemMount = new( "Sandbox.Filesystem", "Sandbox.BaseFileSystem", HookKind.Method, "Mount", Parameters: ["Sandbox.BaseFileSystem"],
+		Fallback: "levels get no network visibility (game scenes can't find its maps)" );
+
 	public static readonly EngineHook MapInstanceLoadedMap = new( Engine, "Sandbox.MapInstance", HookKind.Field, "loadedMap", Returns: "Sandbox.SceneMap",
 		Fallback: "network visibility maps load through MapInstance.MapName, with a warning each" );
 	public static readonly EngineHook SceneMapVisibility = new( Engine, "Sandbox.SceneMap", HookKind.Property, "Visibility", Returns: "Sandbox.WorldVisibility",
@@ -115,7 +120,7 @@ static class EngineHooks
 		AllScenes,
 		SoundFromOgg, SoundPcmData, SoundChannels, SoundBitsPerSample,
 		OpusOpen, OpusDecode, OpusClose, OpusPointer,
-		FileSystemInner,
+		FileSystemInner, MountProjectFileSystem, FileSystemMount,
 		MapInstanceLoadedMap, SceneMapVisibility, VisibilityClusterCount,
 		ModelBuilderAddMesh, ModelBuilderGroupChoice,
 		CallbackBatchCurrent,
