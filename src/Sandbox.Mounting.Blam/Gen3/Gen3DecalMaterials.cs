@@ -11,7 +11,8 @@ sealed partial class Gen3Materials
 
 	public static bool IsAlbedoDecal( ShaderTag tag ) => tag is { Kind: "decal" } && tag.Definition is not null
 		&& tag.Option( "blend_mode" ) is "multiply" or "double_multiply"
-		&& tag.Option( "tinting" ) is null or "none" && !DecalAlbedo.NeedsComposite( tag ) && tag.Texture( "base_map" ) is not null;
+		&& tag.Option( "tinting" ) is null or "none" && !DecalAlbedo.NeedsComposite( tag ) && tag.Texture( "base_map" ) is not null
+		&& tag.Option( "parallax" ) is null or "off" && tag.Option( "interier" ) is null or "off";
 
 	// A level surface's material (a copy) with such a decal as its albedo layer 0, 1 or 2 (halo3_shader's H3DecalAlbedo), pulled toward the camera so it draws over the surface itself.
 	public void AddDecalAlbedo( Material surface, int layer, DecalSystemEntry decal ) => AddDecalAlbedo( surface, layer, decal.RenderMethod );
@@ -101,6 +102,13 @@ sealed partial class Gen3Materials
 				{
 					var t = bump.Transform;
 					material.SetParam( "g_vBumpMapXform", new Vector4( t.X * tag.Scalar( "u_tiles", 1 ), t.Y * tag.Scalar( "v_tiles", 1 ), t.Z, t.W ) );
+				}
+
+				// Keep alpha_map at unshifted decal UV when Reach parallax or interior mapping shifts base_map.
+				if ( (tag.Option( "parallax" ) is not (null or "off") || tag.Option( "interier" ) is not (null or "off")) && tag.Texture( "alpha_map" ) is { } alphaMap )
+				{
+					SetTexture( material, "AlphaMaskMap", alphaMap, tag );
+					material.SetParam( "g_flDecalAlphaMask", 1f );
 				}
 			}
 
