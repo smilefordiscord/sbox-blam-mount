@@ -24,6 +24,22 @@ public sealed record LightmapBspOffsets
 
 	// Halo 3's SH probes (0x48 each), -1 where probes are another format (Reach's one-lobe probes, lighting.md §3.3).
 	public int Probes { get; init; } = 0x124;
+
+	// The lightmap's decode scales and texture references: Halo 3's five SH scales, lightprobe array and intensity array; Reach's compress constant (the rest -1), 3-slice intensity array and 2D direction map in their places (lighting-vmf.md §1).
+	public int[] Scales { get; init; } = [0x08, 0x20, 0x38, 0x50, 0x68];
+	public int LightprobeArray { get; init; } = 0xE0;
+	public int IntensityArray { get; init; } = 0xF0;
+
+	// Halo 3's scenery probes (0x50: object id, SH probe at +0x08), -1 where they're another format.
+	public int SceneryProbes { get; init; } = 0x1C0;
+
+	// Reach: a cluster's per-vertex offset (i32), an instance's analytic light id (u32), the instance probes (0x24) and the BSP's air, scenery and machine probe blocks (ScenarioLightmapOffsets' layouts); -1 where the game has none.
+	public int ClusterPerVertexOffset { get; init; } = -1;
+	public int InstanceAnalyticLight { get; init; } = -1;
+	public int VmfProbes { get; init; } = -1;
+	public int VmfAirProbes { get; init; } = -1;
+	public int VmfSceneryProbes { get; init; } = -1;
+	public int VmfMachineProbes { get; init; } = -1;
 }
 
 // A scenario_lightmap_bsp_data (Lbsp) tag: the BSP's real render geometry and how each cluster and instance is lit (lighting.md §1.2).
@@ -83,6 +99,32 @@ public sealed class LightmapBspTag
 		var at = Tag.Cache.Game.Offsets.LightmapBsp;
 		var element = Tag.Data.Element( at.PerVertexBuffers, at.PerVertexBufferSize, index );
 		return at.PerVertexBufferScale < 0 || element.IsNull ? 1 : (float)System.BitConverter.UInt16BitsToHalf( element.U16( at.PerVertexBufferScale ) );
+	}
+
+	// Where a cluster's vertices start in its per-vertex lighting block (Reach), 0 where the game has none.
+	public int ClusterPerVertexOffset( int cluster )
+	{
+		var at = Tag.Cache.Game.Offsets.LightmapBsp;
+		var element = Tag.Data.Element( at.Clusters, at.ClusterSize, cluster );
+		return at.ClusterPerVertexOffset < 0 || element.IsNull ? 0 : element.I32( at.ClusterPerVertexOffset );
+	}
+
+	// An instance's analytic light id (Reach: 0 none, ReachVmf.IsSkySun for the sky's sun), 0 where the game has none.
+	public uint InstanceAnalyticLight( int instance )
+	{
+		var at = Tag.Cache.Game.Offsets.LightmapBsp;
+		var element = Tag.Data.Element( at.Instances, at.InstanceSize, instance );
+		return at.InstanceAnalyticLight < 0 || element.IsNull ? 0 : element.U32( at.InstanceAnalyticLight );
+	}
+
+	// A Reach instance probe (0x24) as a vMF probe with the sky's sun as its analytic light; null where the game's probes aren't vMF.
+	public LightProbe VmfProbe( int index, LightProbe sky )
+	{
+		var at = Tag.Cache.Game.Offsets.LightmapBsp;
+		if ( at.VmfProbes < 0 )
+			return null;
+		var probe = Tag.Data.Element( at.VmfProbes, ReachVmf.ProbeSize, index );
+		return probe.IsNull ? null : ReachVmf.ReadProbe( probe, 0, sky );
 	}
 
 	// An instance probe (0x48 of half floats: direction, intensity rgb, R c0..c8, G c0..c8, B c0..c8) as per-vertex style lighting: intensity and the L1 part; null where the game's probes aren't SH.

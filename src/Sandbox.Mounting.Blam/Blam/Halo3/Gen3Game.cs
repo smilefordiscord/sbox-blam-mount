@@ -439,6 +439,7 @@ public sealed record Gen3Game
 				ClusterMesh = 0x40,
 				ClusterDecoratorGrids = 0x50,
 				ClusterCubemaps = 0x80,
+				ClusterFog = 0x19,
 				CubemapIndex = 0x2,
 				CubemapReferencePoints = 0x4,
 				Materials = 0x144,
@@ -470,6 +471,25 @@ public sealed record Gen3Game
 				Instances = 0x60,
 				InstanceSize = 0xC,
 				Probes = -1,
+				Scales = [0x18],
+				LightprobeArray = 0x2C,
+				IntensityArray = 0x1C,
+				SceneryProbes = -1,
+				ClusterPerVertexOffset = 4,
+				InstanceAnalyticLight = 8,
+				VmfProbes = 0x6C,
+				VmfAirProbes = 0x12C,
+				VmfSceneryProbes = 0x138,
+				VmfMachineProbes = 0x144,
+			},
+			ScenarioLightmap = Halo3.Offsets.ScenarioLightmap with
+			{
+				AirProbes = 0x10,
+				AirProbeSize = 0x38,
+				SceneryProbes = 0x1C,
+				SceneryProbeSize = 0x2C,
+				MachineProbes = 0x28,
+				MachinePointSize = 0x30,
 			},
 			DecoratorSet = Halo3.Offsets.DecoratorSet with
 			{

@@ -1052,8 +1052,8 @@ Halo3Light H3VmfLight( float3 direction, float bandwidth, float3 lobe, float3 am
 	return l;
 }
 
-// Reach's lightmap texel (lighting-vmf.md §3.1): the direction texture's HDR exponent and analytic visibility, the intensity array's three slices holding the lobe (two, the second a signed residual), the ambient and the direction in their alphas.
-Halo3Light H3VmfLightmap( float2 uv )
+// Reach's lightmap texel (lighting-vmf.md §3.1): the direction texture's HDR exponent and analytic visibility, the intensity array's three slices holding the lobe (two, the second a signed residual), the ambient and the direction in their alphas; analytic false for a surface without the sky's sun.
+Halo3Light H3VmfLightmap( float2 uv, bool analytic )
 {
 	float2 d = Bindless::GetTexture2D( (int)round( g_flIntensityArray ) ).SampleLevel( g_sLightmap, uv, 0 ).xy;
 	Texture2DArray t = Bindless::GetTexture2DArray( (int)round( g_flLightprobeArray ) );
@@ -1062,7 +1062,7 @@ Halo3Light H3VmfLightmap( float2 uv )
 	float4 s2 = t.SampleLevel( g_sLightmap, float3( uv, 2 ), 0 );
 	float3 direction = float3( s0.a, s1.a, s2.a ) * 2 - 1;
 	float scale = g_vLightmapScales.x * exp2( -9.000001 * d.x );
-	return H3VmfLight( direction, length( direction ), ( s0.rgb + 2 * s1.rgb - 1 ) * scale, s2.rgb * scale, d.y, g_vVmfSun.xyz, g_vVmfSun.w > 0.5 ? g_vVmfSunColor : 0 );
+	return H3VmfLight( direction, length( direction ), ( s0.rgb + 2 * s1.rgb - 1 ) * scale, s2.rgb * scale, analytic ? d.y : 0, g_vVmfSun.xyz, analytic && g_vVmfSun.w > 0.5 ? g_vVmfSunColor : 0 );
 }
 
 // The lighting of a shading normal's surroundings when nothing better exists.
@@ -1121,7 +1121,7 @@ Halo3Light H3StaticLight( PixelInput i )
 	if ( mode == 7 && g_flHasProbe > 0.5 )
 		return H3VmfLight( g_vProbeSh0.xyz, g_vProbeSh3.y, g_vProbeSh1.xyz, g_vProbeSh2.xyz, g_vProbeSh3.x, g_vProbeSun.xyz, g_vProbeSun.w > 0.5 ? g_vProbeSunColor.rgb : 0 );
 	if ( mode == 8 && g_flLightprobeArray >= 0 && g_flIntensityArray >= 0 )
-		return H3VmfLightmap( i.vTextureCoords.zw );
+		return H3VmfLightmap( i.vTextureCoords.zw, i.vSh0.w < 0.5 );
 	if ( mode == 3 && g_flHasProbe > 0.5 )
 	{
 		// An L2 probe: no separate dominant light; its direction (for highlights) from the luminance-weighted L1.

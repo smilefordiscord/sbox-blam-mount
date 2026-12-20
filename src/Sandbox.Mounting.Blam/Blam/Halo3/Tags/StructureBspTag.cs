@@ -83,6 +83,9 @@ public sealed record StructureBspOffsets
 	public int ClusterDecoratorGrids { get; init; } = 0xE8;
 	public int ClusterCubemaps { get; init; } = 0x10C;
 
+	// A cluster's atmosphere fog palette index (i8, -1 unset; Reach's fogg, fog-composite.md §1.1), -1 where the game keeps it in the scenario's cluster data.
+	public int ClusterFog { get; init; } = -1;
+
 	// A cluster cube map (0x10): its image index, and the block of reference points the first of which places it (Reach), -1 where it holds its position at +0x0.
 	public int CubemapIndex { get; init; } = 0xC;
 	public int CubemapReferencePoints { get; init; } = -1;
