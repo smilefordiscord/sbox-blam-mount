@@ -81,6 +81,14 @@ public sealed record ScenarioPlacement( PlacementKind Kind, int Index, TagEntry 
 	public int Source => (byte)(ObjectId >> 56);
 
 	internal uint NeverPlacedMask { get; init; } = 8;
+	internal int EditorFolderIndex { get; init; } = -1;
+	internal int DevicePositionGroupIndex { get; init; } = -1;
+	internal bool DeviceReversedFlag { get; init; }
+
+	// Editor folder index (-1 for none), stored as a method so tag snapshots stay unchanged.
+	public int EditorFolder() => EditorFolderIndex;
+	public int DevicePositionGroup() => DevicePositionGroupIndex;
+	public bool DeviceReversed() => DeviceReversedFlag;
 
 	// Only scripts create it.
 	public bool NotAutomatically => (Flags & 1) != 0;
@@ -232,6 +240,7 @@ public sealed record ScenarioOffsets
 	public int PlacementBspPolicy { get; init; } = 0x40;
 	public int PlacementManualBsps { get; init; } = 0x32;
 	public int PlacementObjectId { get; init; } = 0x38;
+	public int PlacementEditorFolder { get; init; } = 0x42;
 	public int PlacementParent { get; init; } = 0x46;
 	public int PlacementParentMarker { get; init; } = 0x48;
 	public int PlacementConnectionMarker { get; init; } = 0x4C;
@@ -313,6 +322,7 @@ public sealed record ScenarioOffsets
 	public int CameraFxPalette { get; init; } = 0x4FC;
 	public int WeatherPalette { get; init; } = -1;
 	public int ClusterData { get; init; } = 0x508;
+	public int EditorFolders { get; init; } = 0x614;
 	public int CameraFx { get; init; } = 0x660;
 	public int ScreenEffect { get; init; } = 0x670;
 	public int AmbientOcclusion { get; init; } = -1;
@@ -378,6 +388,9 @@ public sealed class ScenarioTag
 
 	readonly ushort _flags;
 	readonly IReadOnlyList<TagEntry> _structureDesigns;
+	readonly IReadOnlyList<string> _deviceGroupNames;
+	readonly IReadOnlyList<string> _editorFolders;
+	readonly int[] _editorFolderParents;
 	readonly TagEntry _atmosphereGlobals;
 	readonly TagEntry _ambientOcclusion;
 	readonly TagEntry _cameraFx;
@@ -391,6 +404,32 @@ public sealed class ScenarioTag
 
 	// Structure design (sddt) tags: scnr +0x5C on Reach, or each BSP element's +0x10 reference on Halo 3 and ODST.
 	public IReadOnlyList<TagEntry> StructureDesigns() => _structureDesigns;
+
+	// Device group names and editor folder names (methods so Tier 2 tag snapshots stay unchanged).
+	public IReadOnlyList<string> DeviceGroupNames() => _deviceGroupNames;
+	public IReadOnlyList<string> EditorFolders() => _editorFolders;
+
+	// The editor folder name of a placement, or null when unassigned.
+	public string FolderOf( ScenarioPlacement placement )
+	{
+		var index = placement?.EditorFolder() ?? -1;
+		return index >= 0 && index < _editorFolders.Count ? _editorFolders[index] : null;
+	}
+
+	// Whether a placement sits in the named editor folder or one of its descendants.
+	public bool InFolder( ScenarioPlacement placement, string folderName )
+	{
+		if ( string.IsNullOrEmpty( folderName ) || placement is null )
+			return false;
+		var index = placement.EditorFolder();
+		for ( var depth = 0; depth < 32 && index >= 0 && index < _editorFolders.Count; depth++ )
+		{
+			if ( string.Equals( _editorFolders[index], folderName, StringComparison.OrdinalIgnoreCase ) )
+				return true;
+			index = _editorFolderParents[index];
+		}
+		return false;
+	}
 
 	// Atmosphere and weather tag references (readers for atgf/fogg/rain come later).
 	public TagEntry AtmosphereGlobals() => _atmosphereGlobals;
@@ -455,7 +494,27 @@ public sealed class ScenarioTag
 			? data.Block( at.ObjectNames, at.ObjectNameSize ).Select( e => e.StringId( 0 ) ?? "" ).ToList()
 			: data.Block( at.ObjectNames, at.ObjectNameSize ).Select( e => CString( e.Bytes( 0, 32 ) ) ).ToList();
 
-		DeviceGroupValues = data.Block( at.DeviceGroups, at.DeviceGroupSize ).Select( e => e.F32( 0x20 ) ).ToList();
+		var deviceGroups = data.Block( at.DeviceGroups, at.DeviceGroupSize );
+		_deviceGroupNames = deviceGroups.Select( e => CString( e.Bytes( 0, 32 ) ) ).ToList();
+		DeviceGroupValues = deviceGroups.Select( e => e.F32( 0x20 ) ).ToList();
+
+		if ( at.EditorFolders >= 0 )
+		{
+			var folderBlock = data.Block( at.EditorFolders, 0x104 );
+			var folderNames = new List<string>( folderBlock.Count );
+			_editorFolderParents = new int[folderBlock.Count];
+			for ( var i = 0; i < folderBlock.Count; i++ )
+			{
+				_editorFolderParents[i] = folderBlock[i].I32( 0 );
+				folderNames.Add( CString( folderBlock[i].Bytes( 4, 256 ) ) );
+			}
+			_editorFolders = folderNames;
+		}
+		else
+		{
+			_editorFolders = [];
+			_editorFolderParents = [];
+		}
 
 		var palettes = new Dictionary<PlacementKind, IReadOnlyList<TagEntry>>();
 		var placements = new List<ScenarioPlacement>();
@@ -567,13 +626,17 @@ public sealed class ScenarioTag
 
 		// Device data (+0x6C in Halo 3, +0x70 in Reach): i16 power group, i16 position group, u32 flags (1 initially open, 2 initially off, 8 position reversed); a position group's initial value wins over the flag.
 		var devicePosition = -1f;
+		var devicePositionGroup = -1;
+		var deviceReversed = false;
 		if ( block.Kind is PlacementKind.Machine or PlacementKind.Control or PlacementKind.Terminal )
 		{
 			var flags = e.U32( at.PlacementDeviceFlags );
 			var group = e.I16( at.PlacementDevicePositionGroup );
+			devicePositionGroup = group;
+			deviceReversed = (flags & 8) != 0;
 			devicePosition = group >= 0 && group < DeviceGroupValues.Count ? DeviceGroupValues[group] : (flags & 1) != 0 ? 1 : 0;
 			devicePosition = Math.Clamp( devicePosition, 0, 1 );
-			if ( (flags & 8) != 0 )
+			if ( deviceReversed )
 				devicePosition = 1 - devicePosition;
 		}
 		var activeChangeColors = !block.HasVariant ? 0u : at.PlacementActiveChangeColorsIsByte ? e.U8( at.PlacementActiveChangeColors ) : e.U32( at.PlacementActiveChangeColors );
@@ -592,6 +655,9 @@ public sealed class ScenarioTag
 			ParentMarker = NullIfEmpty( e.StringId( at.PlacementParentMarker ) ),
 			ConnectionMarker = NullIfEmpty( e.StringId( at.PlacementConnectionMarker ) ),
 			NeverPlacedMask = at.PlacementNeverPlacedMask,
+			EditorFolderIndex = at.PlacementEditorFolder >= 0 ? e.I16( at.PlacementEditorFolder ) : -1,
+			DevicePositionGroupIndex = devicePositionGroup,
+			DeviceReversedFlag = deviceReversed,
 		};
 	}
 

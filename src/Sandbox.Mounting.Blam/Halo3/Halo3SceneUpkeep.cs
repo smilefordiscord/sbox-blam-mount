@@ -62,6 +62,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 	Halo3Weather _weather;
 	ZoneSetSwitcher _zoneSets;
+	ZoneSetScene _zoneSet;
 	GameObject _fallbackEnvmap;
 	bool _envmapChecked;
 	int _renderFrames;
@@ -99,12 +100,15 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	} );
 
 	// Leaves the marker in the scene being built and starts watching for it.
-	public static void Mark( CacheFile cache, bool fixedZoneSet = false )
+	public static void Mark( CacheFile cache, ZoneSetScene zoneSet = null )
 	{
 		var marker = Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) );
 		marker.Tags.Add( HaloSceneMarkers.GameTag( cache.Game.Ident ) );
-		if ( fixedZoneSet )
+		if ( zoneSet is not null )
+		{
 			marker.Tags.Add( HaloSceneMarkers.FixedZoneSetTag );
+			marker.Tags.Add( HaloSceneMarkers.ZoneSetTag( zoneSet.SceneKey ) );
+		}
 		Watch();
 	}
 
@@ -180,6 +184,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 				CameraFxs.AddOrUpdate( Scene, _cameraFx );
 			_atmospherics = new ClusterAtmospherics( cache );
 			var fixedZoneSet = marker.Tags.Has( HaloSceneMarkers.FixedZoneSetTag );
+			_zoneSet = HaloSceneMarkers.ZoneSetOf( marker ) is { } zoneSetKey
+				? Mount?.Profile.ZoneSetScenes.FirstOrDefault( z => string.Equals( z.SceneKey, zoneSetKey, StringComparison.OrdinalIgnoreCase ) )
+				: null;
 			_zoneSets = fixedZoneSet ? null : new ZoneSetSwitcher( cache, _atmospherics );
 			_weather = new Halo3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );
@@ -296,7 +303,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 
 		KeepReachFog( eye );
-		Halo3ObjectLighting.ApplyOnce( Scene, _cache );
+		Halo3ObjectLighting.ApplyOnce( Scene, _cache, _zoneSet );
 		Halo3ObjectLighting.Keep( Scene );
 		_ceObjectLights.Update( Scene, _cache, camera );
 		_dynamicObjectLights.Update( Scene, _cache, camera );

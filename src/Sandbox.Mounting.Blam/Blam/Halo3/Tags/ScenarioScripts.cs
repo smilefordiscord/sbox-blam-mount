@@ -59,7 +59,7 @@ public sealed class ScenarioScripts
 		var list = new List<uint>();
 		if ( call.IsPrimitive || Get( call.Value ) is not { } name )
 			return list;
-		for ( var next = name.Next; next != None && list.Count < 64; next = Get( next )?.Next ?? None )
+		for ( var next = name.Next; next != None && list.Count < _nodes.Length; next = Get( next )?.Next ?? None )
 			list.Add( next );
 		return list;
 	}
