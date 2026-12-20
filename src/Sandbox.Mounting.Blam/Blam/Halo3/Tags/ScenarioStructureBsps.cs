@@ -8,7 +8,13 @@ namespace Blam.Halo3.Tags;
 public sealed record ScenarioStructureBsp( int Index, TagEntry Bsp, TagEntry Lightmap, TagEntry Cubemaps );
 
 // A zone set (scnr +0x58, 0x28): the BSPs loaded together.
-public sealed record ScenarioZoneSet( int Index, string Name, uint BspMask );
+public sealed record ScenarioZoneSet( int Index, string Name, uint BspMask )
+{
+	internal int PvsIndexValue { get; init; } = -1;
+
+	// The zone set's index into the scenario's potentially visible sets block, or -1 when unknown.
+	public int PvsIndex() => PvsIndexValue;
+}
 
 // The scenario's structure BSPs and zone sets (scenario.md §2). All BSPs share one world frame.
 public sealed class ScenarioStructureBsps
@@ -75,7 +81,7 @@ public sealed class ScenarioStructureBsps
 
 		var zoneSets = new List<ScenarioZoneSet>();
 		foreach ( var z in scenario.Block( at.ZoneSets, at.ZoneSetSize ) )
-			zoneSets.Add( new ScenarioZoneSet( zoneSets.Count, z.StringId( 0 ) ?? "", z.U32( at.ZoneSetBspMask ) ) );
+			zoneSets.Add( new ScenarioZoneSet( zoneSets.Count, z.StringId( 0 ) ?? "", z.U32( at.ZoneSetBspMask ) ) { PvsIndexValue = z.I32( at.ZoneSetPvsIndex ) } );
 		ZoneSets = zoneSets;
 	}
 
@@ -122,12 +128,20 @@ public sealed class ScenarioStructureBsps
 		return spots;
 	}
 
-	public IEnumerable<ScenarioStructureBsp> SceneBsps
-	{
-		get
-		{
-			var mask = SceneBspMask;
-			return Bsps.Where( b => b.Index < 32 && (mask & 1u << b.Index) != 0 );
-		}
-	}
+	public IEnumerable<ScenarioStructureBsp> SceneBsps => BspsInMask( SceneBspMask );
+
+	// Finds a zone set by name (case-insensitive), or null.
+	public ScenarioZoneSet FindZoneSet( string name ) =>
+		string.IsNullOrEmpty( name ) ? null : ZoneSets.FirstOrDefault( z => string.Equals( z.Name, name, StringComparison.OrdinalIgnoreCase ) );
+
+	// The BSP mask for a fixed zone-set slice, or SceneBspMask for a whole-map load (or when the named zone set is missing).
+	public uint BspMaskFor( ZoneSetScene slice ) =>
+		slice is not null && FindZoneSet( slice.ZoneSetName ) is { BspMask: var mask and not 0 } ? mask : SceneBspMask;
+
+	// The BSPs whose indices are set in mask.
+	public IEnumerable<ScenarioStructureBsp> BspsInMask( uint mask ) =>
+		Bsps.Where( b => b.Index < 32 && (mask & 1u << b.Index) != 0 );
+
+	// The BSPs shown by a fixed zone-set slice, or SceneBsps for a whole-map load.
+	public IEnumerable<ScenarioStructureBsp> BspsFor( ZoneSetScene slice ) => BspsInMask( BspMaskFor( slice ) );
 }

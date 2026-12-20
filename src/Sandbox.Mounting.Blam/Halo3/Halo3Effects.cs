@@ -122,18 +122,19 @@ sealed class Halo3EffectPrefabLoader( string mapPath, uint effectTagId, bool loo
 // A level's effects at rest: effect scenery placements and the effects placed objects carry (object attachments with no scale function, which nothing would drive here), looping at each instance of their marker in the model's default pose.
 sealed class LevelEffects( Gen3Mount mount )
 {
-	public void Build( CacheFile cache, List<Model> models )
+	public void Build( CacheFile cache, List<Model> models, ScenarioPlan plan = null )
 	{
-		ScenarioPlan plan;
-		try
+		if ( plan is null )
 		{
-			var scenario = new ScenarioTag( cache.Scenario );
-			plan = new ScenarioPlan( scenario, ScenarioObjectsBuilder.ShownBspMask( scenario ) );
-		}
-		catch ( Exception e )
-		{
-			mount.Logger.Warning( e, $"{cache.Name}: couldn't read the scenario for effects: {e.Message}" );
-			return;
+			try
+			{
+				plan = ScenarioObjectsBuilder.Plan( cache );
+			}
+			catch ( Exception e )
+			{
+				mount.Logger.Warning( e, $"{cache.Name}: couldn't read the scenario for effects: {e.Message}" );
+				return;
+			}
 		}
 
 		var root = new GameObject( true, "effects" );

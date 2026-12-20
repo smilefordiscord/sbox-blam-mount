@@ -133,8 +133,14 @@ public sealed record ObjectSoundAttachment( TagEntry LoopingSound, string Marker
 // A placed sound scenery (0x70): palette 0x0, placement flags 0x4, position 0x8, override distance bounds 0x5C.
 public sealed record SoundSceneryPlacement( int Index, TagEntry Object, uint Flags, Vector3 Position, float DistanceMin, float DistanceMax, IReadOnlyList<ObjectSoundAttachment> Sounds )
 {
-	// Placement flags bit 0 not automatically, 3 never placed.
-	public bool IsPlaced => (Flags & 0x9) == 0;
+	internal ushort BspMask { get; init; }
+	internal uint NeverPlacedMask { get; init; } = 0x8;
+
+	// Placement flags bit 0 not automatically, plus the game's never-placed bit (0x8 Halo 3/ODST, 0x40 Reach).
+	public bool IsPlaced => (Flags & (1u | NeverPlacedMask)) == 0;
+
+	// Whether this placement belongs to one of the BSPs in mask (0 attaches to every BSP).
+	public bool InBsps( uint bspMask ) => BspMask == 0 || (BspMask & bspMask) != 0;
 }
 
 // A structure BSP cluster's acoustics: bounds, background sound, inside cluster sound, and sound environment.
@@ -161,7 +167,8 @@ public static class SoundPlacements
 			return [];
 
 		var data = scenario.Data;
-		var soundScenery = scenario.Cache.Game.Offsets.Scenario.Placement( PlacementKind.SoundScenery );
+		var at = scenario.Cache.Game.Offsets.Scenario;
+		var soundScenery = at.Placement( PlacementKind.SoundScenery );
 		var palette = data.Block( soundScenery.Palette, 0x10 ).Select( p => p.Reference( 0x0 ) ).ToList();
 		var attachments = new Dictionary<TagEntry, IReadOnlyList<ObjectSoundAttachment>>();
 		var placements = new List<SoundSceneryPlacement>();
@@ -177,19 +184,24 @@ public static class SoundPlacements
 			if ( !attachments.TryGetValue( tag, out var sounds ) )
 				attachments[tag] = sounds = GetAttachedLoopingSounds( tag );
 
-			placements.Add( new SoundSceneryPlacement( i, tag, p.U32( 0x4 ), p.Vec3( 0x8 ), p.F32( 0x5C ), p.F32( 0x60 ), sounds ) );
+			placements.Add( new SoundSceneryPlacement( i, tag, p.U32( 0x4 ), p.Vec3( 0x8 ), p.F32( 0x5C ), p.F32( 0x60 ), sounds )
+			{
+				BspMask = p.U16( at.PlacementBspMask ),
+				NeverPlacedMask = at.PlacementNeverPlacedMask,
+			} );
 		}
 
 		return placements;
 	}
 
-	// The scenario's structure BSPs (scnr +0x18, 0x6C, sbsp reference at 0x0), null where missing.
+	// The scenario's structure BSPs (sbsp reference at 0x0 of each BSP block element), null where missing.
 	public static IReadOnlyList<TagEntry> StructureBsps( TagEntry scenario )
 	{
 		if ( scenario is null || scenario.Address == 0 )
 			return [];
 
-		return scenario.Data.Block( 0x18, 0x6C ).Select( b => b.Reference( 0x0 ) ).Select( t => t is not null && t.Address != 0 ? t : null ).ToList();
+		var at = scenario.Cache.Game.Offsets.Scenario;
+		return scenario.Data.Block( at.StructureBsps, at.StructureBspSize ).Select( b => b.Reference( 0x0 ) ).Select( t => t is not null && t.Address != 0 ? t : null ).ToList();
 	}
 
 	// Cluster acoustics stored directly on the BSP (Reach: sbsp +0x18C palette and +0x138 clusters).

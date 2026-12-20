@@ -15,6 +15,9 @@ public static class HaloSceneMarkers
 	public const string Gen3Tag = "halo3_screen_effects";
 	public const string Gen3Prefix = "halo3 screen effects: ";
 
+	// Marks a fixed zone-set scene (ODST Firefight) so upkeep skips dynamic zone-set switching and campaign scripts.
+	public const string FixedZoneSetTag = "halo_fixed_zoneset";
+
 	// Names the game of a Gen3 scene object: its map marker and its effect roots.
 	public const string GameTagPrefix = "halo_game_";
 

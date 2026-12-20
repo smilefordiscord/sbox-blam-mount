@@ -139,6 +139,10 @@ public sealed class LightmapSampler
 
 	// Each sampled BSP's box, world units.
 	public IEnumerable<(Vector3 Min, Vector3 Max)> Extents => _bsps.Select( b => (b.Min, b.Max) );
+
+	// Each sampled BSP's box for BSPs in bspMask (all sampled BSPs when null), world units.
+	public IEnumerable<(Vector3 Min, Vector3 Max)> ExtentsFor( uint? bspMask ) =>
+		bspMask is not { } mask ? Extents : _bsps.Where( b => b.Index < 32 && (mask & 1u << b.Index) != 0 ).Select( b => (b.Min, b.Max) );
 	public int TriangleCount => _bsps.Sum( b => b.Indices.Count / 3 );
 
 	LightmapSampler( CacheFile cache )

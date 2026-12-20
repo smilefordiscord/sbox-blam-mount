@@ -19,10 +19,10 @@ static class StructureBspBuilder
 	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models ) => Build( mount, cache, models, Start( mount, cache ) );
 
 	// Starts laying out the level on workers, each read inside the mount's Read so shutdown waits for it. plan: the scene's scenario plan, for the decorators' sun (read here, on the calling thread).
-	public static Prepared Start( Gen3Mount mount, CacheFile cache, ScenarioPlan plan = null, CancellationToken cancel = default )
+	public static Prepared Start( Gen3Mount mount, CacheFile cache, ScenarioPlan plan = null, CancellationToken cancel = default, uint? bspMask = null )
 	{
 		var sun = BuildDecorators ? DecoratorSunOf( mount, cache, plan ) : null;
-		var header = Task.Run( () => mount.Read( () => PrepareLevel( mount, cache, sun, cancel ) ), cancel );
+		var header = Task.Run( () => mount.Read( () => PrepareLevel( mount, cache, sun, bspMask, cancel ) ), cancel );
 		return new Prepared( header );
 	}
 
@@ -69,13 +69,13 @@ static class StructureBspBuilder
 		}
 	}
 
-	static Level PrepareLevel( Gen3Mount mount, CacheFile cache, DecoratorSun? sun, CancellationToken cancel )
+	static Level PrepareLevel( Gen3Mount mount, CacheFile cache, DecoratorSun? sun, uint? bspMask, CancellationToken cancel )
 	{
 		var scenario = new ScenarioStructureBsps( cache );
 		var materialNames = Halo3Surfaces.MaterialNames( cache );
 		// Every BSP's geometry first, to find the triangles several draw (see SharedTriangles).
 		var loaded = new List<Loaded>();
-		foreach ( var reference in scenario.SceneBsps )
+		foreach ( var reference in bspMask is { } mask ? scenario.BspsInMask( mask ) : scenario.SceneBsps )
 		{
 			cancel.ThrowIfCancellationRequested();
 			if ( reference.Bsp is null || reference.Lightmap is null )

@@ -13,7 +13,7 @@ static class WaterVolumeTriggers
 	public const string Tag = "water";
 	public const string Halo3Tag = "halo3_water";
 
-	public static void Build( Gen3Mount host, CacheFile cache )
+	public static void Build( Gen3Mount host, CacheFile cache, uint? bspMask = null, uint? designMask = null )
 	{
 		if ( cache is null )
 			return;
@@ -21,7 +21,7 @@ static class WaterVolumeTriggers
 		WaterVolumes water;
 		try
 		{
-			water = new WaterVolumes( cache );
+			water = new WaterVolumes( cache, bspMask, designMask );
 		}
 		catch ( Exception e )
 		{

@@ -49,6 +49,8 @@ public sealed class CacheFile : IDisposable
 	public string Name { get; }
 	public string ScenarioPath { get; }
 	public CacheType Type { get; }
+	public uint HeaderFlags { get; }
+	public bool IsFirefight => Type == CacheType.Campaign && (HeaderFlags & 0x100) != 0;
 	public bool HasTags => _tagSectionSize > 0;
 
 	// Where the resource section starts in the file; page offsets are relative to it.
@@ -80,6 +82,7 @@ public sealed class CacheFile : IDisposable
 			throw new InvalidDataException( $"'{file.Path}' has no {game.Title} header (no 'foot' at 0x{game.HeaderSize - 4:X})" );
 
 		Type = (CacheType)file.I16( 0x18 );
+		HeaderFlags = file.U32( 0x1C );
 		Name = file.CString( 0xC0, 32 );
 		ScenarioPath = file.CString( 0xE0, 256 );
 		_virtualBase = file.U64( 0x2E0 );

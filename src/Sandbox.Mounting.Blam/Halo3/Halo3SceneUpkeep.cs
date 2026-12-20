@@ -99,9 +99,12 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	} );
 
 	// Leaves the marker in the scene being built and starts watching for it.
-	public static void Mark( CacheFile cache )
+	public static void Mark( CacheFile cache, bool fixedZoneSet = false )
 	{
-		Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) ).Tags.Add( HaloSceneMarkers.GameTag( cache.Game.Ident ) );
+		var marker = Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) );
+		marker.Tags.Add( HaloSceneMarkers.GameTag( cache.Game.Ident ) );
+		if ( fixedZoneSet )
+			marker.Tags.Add( HaloSceneMarkers.FixedZoneSetTag );
 		Watch();
 	}
 
@@ -135,7 +138,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// The level scripts at the tick the shared clock has reached, which a late joiner's first frame fast-forwards to.
 	void RunScripts()
 	{
-		if ( _scriptClock.Elapsed( Time.NowDouble ) is not { } seconds )
+		if ( _scriptClock?.Elapsed( Time.NowDouble ) is not { } seconds )
 			return;
 		_scriptSeconds = seconds;
 		try
@@ -176,7 +179,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			if ( _cameraFx is not null )
 				CameraFxs.AddOrUpdate( Scene, _cameraFx );
 			_atmospherics = new ClusterAtmospherics( cache );
-			_zoneSets = new ZoneSetSwitcher( cache, _atmospherics );
+			var fixedZoneSet = marker.Tags.Has( HaloSceneMarkers.FixedZoneSetTag );
+			_zoneSets = fixedZoneSet ? null : new ZoneSetSwitcher( cache, _atmospherics );
 			_weather = new Halo3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );
 			var reach = cache.Game.Look == Gen3Look.Reach;
@@ -190,7 +194,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
 			_water = new WaterVolumes( cache );
 			ReadMotionBlur( cache );
-			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
+			_scriptClock = fixedZoneSet ? null : new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		catch ( Exception e )
 		{
@@ -242,7 +246,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		if ( _scriptClock is null && FindMap() is (var marker, var cache) )
 		{
 			(_marker, _cache) = (marker, cache);
-			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
+			if ( !marker.Tags.Has( HaloSceneMarkers.FixedZoneSetTag ) )
+				_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		_scriptClock?.Elapsed( Time.NowDouble );
 	}

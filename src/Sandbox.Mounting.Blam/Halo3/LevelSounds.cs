@@ -16,11 +16,23 @@ static class LevelSounds
 		var scenario = cache.Scenario;
 		var root = new GameObject( true, "sounds" );
 		var counts = (Scenery: 0, Clusters: 0, Points: 0);
+		uint? bspMask = null;
+		if ( bspIndices is not null )
+		{
+			var mask = 0u;
+			foreach ( var b in bspIndices )
+			{
+				if ( b >= 0 && b < 32 )
+					mask |= 1u << b;
+			}
+			bspMask = mask;
+		}
+		bool PlacedHere( SoundSceneryPlacement p ) => p.IsPlaced && (bspMask is null || p.InBsps( bspMask.Value ));
 
 		// Decode what the level plays in parallel up front; loading the events one by one below would decode them one after another.
 		try
 		{
-			foreach ( var attachment in SoundPlacements.ReadSoundScenery( scenario ).Where( p => p.IsPlaced ).SelectMany( p => p.Sounds ) )
+			foreach ( var attachment in SoundPlacements.ReadSoundScenery( scenario ).Where( PlacedHere ).SelectMany( p => p.Sounds ) )
 				mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path )?.Prefetch();
 
 			var bsps = SoundPlacements.StructureBsps( scenario );
@@ -38,7 +50,7 @@ static class LevelSounds
 		{
 			foreach ( var placement in SoundPlacements.ReadSoundScenery( scenario ) )
 			{
-				if ( !placement.IsPlaced )
+				if ( !PlacedHere( placement ) )
 					continue;
 
 				var distances = (placement.DistanceMin, placement.DistanceMax);
