@@ -98,6 +98,8 @@ public sealed partial class HavokVehicle
 		HavokVehicleKind.HumanJeep or HavokVehicleKind.HumanTank or HavokVehicleKind.Chopper => EngineFraction( def ),
 		// Halo 3's fighter: the larger of its forward and slide speed states over their maximums.
 		HavokVehicleKind.AlienFighter when IsGen3 && def.Fighter is { } f => MathF.Max( MathF.Abs( SpeedState.x ) / MathF.Max( f.MaximumForwardSpeed, 0.001f ), MathF.Abs( SpeedState.y ) / MathF.Max( f.MaximumLeftSlide, 0.001f ) ),
+		// Reach's space fighter: the larger of its speed and slide states over full speed and the slide limit.
+		HavokVehicleKind.SpaceFighter when def.SpaceFighter is { } s => MathF.Max( Math.Clamp( MathF.Abs( SpeedState.x ) / MathF.Max( MathF.Abs( s.FullThrottleSpeed ), 0.001f ), 0, 1 ), MathF.Abs( s.MaximumLeftSlide ) < 0.001f ? 0 : Math.Clamp( MathF.Abs( SpeedState.y ) / MathF.Abs( s.MaximumLeftSlide ), 0, 1 ) ),
 		// Halo 3's VTOL: the larger rotor's lift over the last 4 ticks.
 		HavokVehicleKind.Vtol => MathF.Max( RotorPower.x, RotorPower.y ),
 		// Scouts and fighters have no engine in Halo 2.

@@ -46,6 +46,9 @@ public sealed class HavokSeat : BaseChair
 	// The rider looks in world space while the hull turns underneath.
 	public override Transform CalculateEyeTransform( PlayerController controller )
 	{
+		// A Reach trick that turns the driver (Sabre and Seraph rolls and loops) sets the look every tick it plays.
+		if ( !controller.IsProxy && IsDriver && Vehicle.IsValid() && !Vehicle.TrickDriverFacing.IsNearZeroLength )
+			controller.EyeAngles = Rotation.LookAt( Vehicle.TrickDriverFacing ).Angles().WithRoll( 0 );
 		ClampEyes( controller );
 		var angles = controller.EyeAngles.WithRoll( 0 );
 		if ( !controller.IsProxy )

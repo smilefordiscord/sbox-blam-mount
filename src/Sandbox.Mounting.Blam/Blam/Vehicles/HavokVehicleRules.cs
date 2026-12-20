@@ -57,6 +57,9 @@ public sealed record HavokVehicleRules
 	// Reach's fighters trick by playing the trick block's animations (root motion drives the body) instead of Halo 3's scripted rolls and loop.
 	public bool AnimatedTricks { get; init; }
 
+	// Reach's plane (traced in haloreach.dll): jump stops the speed seeks unless boost power is up, boost scales all three axes, and the bank also follows the velocity across the facing.
+	public bool PlaneBanksWithVelocity { get; init; }
+
 	public const float Gravity = 4.1712594f;
 
 	public static readonly HavokVehicleRules Halo3 = new()
@@ -101,6 +104,7 @@ public sealed record HavokVehicleRules
 		Game = global::Blam.Gen3.Gen3Game.HaloReach.Ident,
 		SlidingFrictionGain = 0.033f,
 		AnimatedTricks = true,
+		PlaneBanksWithVelocity = true,
 	};
 
 	// Halo 3 and ODST drive by Halo 3's rules.

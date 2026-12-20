@@ -83,6 +83,7 @@ static class SandboxVehicles
 		new( "objects/vehicles/covenant/revenant/revenant.vehi", "Revenant" ),
 		new( "objects/vehicles/covenant/wraith/wraith.vehi", "Wraith" ),
 		new( "objects/vehicles/covenant/banshee/banshee.vehi", "Banshee" ),
+		new( "objects/vehicles/human/sabre/sabre.vehi", "YSS-1000 Sabre" ),
 		new( "objects/vehicles/covenant/turrets/shade/shade.vehi", "Shade Turret", "plasma_cannon", "shade" ),
 		new( "objects/vehicles/covenant/turrets/shade/shade.vehi", "Fuel Rod Shade", "flak_cannon", "shade_fuel_rod" ),
 		new( "objects/vehicles/human/civilian/cart_electric/cart_electric.vehi", "Electric Cart" ),
