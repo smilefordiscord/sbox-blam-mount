@@ -373,7 +373,7 @@ public sealed partial class Halo3Weapon
 	static int HandOverheatTicksLeft( in WeaponSlotState slot, WeaponTag tag )
 	{
 		if ( tag is null || !slot.Overheated ) return 0;
-		var rate = tag.OverheatedHeatLossPerSecond > 0 ? tag.OverheatedHeatLossPerSecond : tag.HeatLossPerSecond;
+		var rate = tag.HeatLoss( true, slot.Heat, slot.Age );
 		var loss = rate * WorldUnits.TickInterval;
 		if ( tag.AgeHeatRecoveryPenalty > 0 ) loss *= 1f - slot.Age * tag.AgeHeatRecoveryPenalty;
 		return loss > 0 ? (int)MathF.Ceiling( (slot.Heat - tag.HeatRecoveryThreshold) / loss ) : int.MaxValue;

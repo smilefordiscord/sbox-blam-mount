@@ -26,6 +26,10 @@ public sealed class WeaponTag {
 	// Fraction per second.
 	public float HeatLossPerSecond { get; set; }
 	public float OverheatedHeatLossPerSecond { get; set; }
+	// Reach: the weapon functions whose values set the heat loss per second instead, and how long a forced vent lasts.
+	public string HeatLossFunction { get; set; }
+	public string OverheatedHeatLossFunction { get; set; }
+	public float HeatVentingTime { get; set; }
 	// Heat loss is scaled by 1 - age x this.
 	public float AgeHeatRecoveryPenalty { get; set; }
 	// How much slower a used battery fires.
@@ -43,6 +47,10 @@ public sealed class WeaponTag {
 	public string EmptyMeleeResponse { get; set; }
 	public string MeleeDamageReportingType { get; set; }
 	public string LungeMeleeResponse { get; set; }
+	// The effect a gravity hammer's lunge sets off where it lands.
+	public string LungeMeleeExplosiveDamage { get; set; }
+	// Reach keeps a weapon's melee in one block instead of the fields above.
+	public List<MeleeDamageParametersTag> MeleeDamageParameters { get; set; } = new();
 	public int MagnificationLevels { get; set; }
 	public float[] MagnificationRange { get; set; }
 	// Halo 3 supplies its own transition duration.
@@ -92,6 +100,35 @@ public sealed class WeaponTag {
 	public string OverheatedDamageEffect { get; set; }
 
 	public bool HasFlag( string flag ) => WeaponFlags?.Contains( flag ) ?? false;
+
+	// The value of the Gen3 weapon function exported under this name, from the weapon's heat or battery age; null without one.
+	public float? FunctionValue( string name, float heat, float age ) {
+		if ( string.IsNullOrEmpty( name ) || Functions?.FirstOrDefault( f => f.ExportName == name ) is not { } function ) return null;
+		return function.Gen3Value( function.ImportName switch { "heat" => heat, "age" => age, _ => 0 } );
+	}
+
+	// Heat lost per second: Reach's heat loss functions where named, else the fixed rates; a forced vent empties the heat over its venting time.
+	public float HeatLoss( bool overheated, float heat, float age ) {
+		if ( overheated && FunctionValue( OverheatedHeatLossFunction, heat, age ) is { } overheatedLoss ) return overheatedLoss;
+		if ( overheated && OverheatedHeatLossPerSecond > 0 ) return OverheatedHeatLossPerSecond;
+		if ( overheated && HeatVentingTime > 0 && string.IsNullOrEmpty( OverheatedHeatLossFunction ) && !string.IsNullOrEmpty( HeatLossFunction ) ) return 1 / HeatVentingTime;
+		return FunctionValue( HeatLossFunction, heat, age ) ?? HeatLossPerSecond;
+	}
+
+	// Reach's melee block fills the fields Halo 3 keeps inline.
+	public void UseMeleeParameters() {
+		if ( MeleeDamageParameters is not [var melee, ..] ) return;
+		DamagePyramidAngles = melee.DamagePyramidAngles;
+		DamagePyramidDepth = melee.DamagePyramidDepth;
+		PlayerMeleeDamage = melee.MeleeDamage;
+		PlayerMeleeResponse = melee.MeleeResponse;
+		LungeMeleeDamage = melee.LungeMeleeDamage;
+		LungeMeleeResponse = melee.LungeMeleeResponse;
+		EmptyMeleeDamage = melee.EmptyMeleeDamage;
+		EmptyMeleeResponse = melee.EmptyMeleeResponse;
+		LungeMeleeExplosiveDamage = melee.LungeMeleeExplosiveDamage;
+	}
+
 	public MagazineTag Magazine( int? index ) => index is int i && i >= 0 && i < (Magazines?.Count ?? 0) ? Magazines[i] : null;
 	public TriggerTag Trigger( int index ) => index >= 0 && index < (NewTriggers?.Count ?? 0) ? NewTriggers[index] : null;
 	public BarrelTag Barrel( int? index ) => index is int i && i >= 0 && i < (Barrels?.Count ?? 0) ? Barrels[i] : null;
@@ -109,6 +146,20 @@ public sealed class WeaponTag {
 
 	// A unit carries at most two weapons that count.
 	public bool CountsTowardMaximum => !HasFlag( "doesn't count toward maximum" );
+}
+
+// Reach's melee: the strike's rays, then the damage and camera response of each kind of hit.
+public sealed class MeleeDamageParametersTag {
+	public float[] DamagePyramidAngles { get; set; }
+	public float DamagePyramidDepth { get; set; }
+	public float MaximumLungeRange { get; set; }
+	public string MeleeDamage { get; set; }
+	public string MeleeResponse { get; set; }
+	public string LungeMeleeDamage { get; set; }
+	public string LungeMeleeResponse { get; set; }
+	public string EmptyMeleeDamage { get; set; }
+	public string EmptyMeleeResponse { get; set; }
+	public string LungeMeleeExplosiveDamage { get; set; }
 }
 
 public sealed class FirstPersonTag {
@@ -164,8 +215,21 @@ public sealed class TriggerTag {
 	public string OverchargedAction { get; set; }
 	// How much the charge lights the weapon's illumination.
 	public float ChargedIllumination { get; set; }
+	// Reach's plasma launcher: a release fires one shot for each of these charge fractions reached.
+	public List<FireFractionTag> FireFractions { get; set; } = new();
 
 	public bool HasFlag( string flag ) => Flags?.Contains( flag ) ?? false;
+
+	// Shots a release fires at this charge, 0 to 1; a release short of the first fraction still fires one.
+	public int ShotsAtCharge( float charge ) {
+		var shots = 0;
+		foreach ( var fraction in FireFractions ) if ( charge >= fraction.ChargeFraction - 0.0001f ) shots++;
+		return Math.Max( shots, 1 );
+	}
+}
+
+public sealed class FireFractionTag {
+	public float ChargeFraction { get; set; }
 }
 
 public sealed class BarrelTag {
@@ -204,6 +268,10 @@ public sealed class BarrelTag {
 	public OffsetEntry[] FirstPersonOffsets { get; set; }
 	public string Projectile { get; set; }
 	public float HeatGeneratedPerRound { get; set; }
+	// Reach: weapon functions setting the heat a firing barrel adds each tick and the rate of fire while firing and while not.
+	public string HeatGeneratedPerRoundFunction { get; set; }
+	public string RateOfFireAcceleration { get; set; }
+	public string RateOfFireDeceleration { get; set; }
 	public float AgeGeneratedPerRound { get; set; }
 	// The recoil kick per shot, degrees, from the first to the second as the kick builds.
 	public float[] AngleChangePerShot { get; set; }
@@ -216,10 +284,15 @@ public sealed class BarrelTag {
 	public float AngleChangeAccelerationRate { get; set; }
 	public float AngleChangeDecelerationRate { get; set; }
 	public List<FiringEffectTag> FiringEffects { get; set; } = new();
+	// Reach's bloom: a shot adds this function of the error to the error.
+	public List<PenaltyFunctionTag> FiringPenaltyFunction { get; set; } = new();
 	// Per second: a shot lights the barrel's illumination fully, then it falls at this rate.
 	public float IlluminationRecoveryRate { get; set; }
 
 	public bool HasFlag( string flag ) => Flags?.Contains( flag ) ?? false;
+	// The error a shot adds at this error (Reach); 0 without a penalty function.
+	public float FiringPenalty( float error ) => FiringPenaltyFunction is [var function, ..] ? function.Evaluate( error ) : 0;
+
 	public int ShotsPerFireMinimum => ShotsPerFire is { Length: > 0 } s ? s[0] : 0;
 	public int ShotsPerFireMaximum => ShotsPerFire is { Length: > 1 } s ? s[1] : ShotsPerFireMinimum;
 
@@ -258,6 +331,14 @@ public sealed class BarrelTag {
 
 public sealed class FiringEffectTag : FiringEffectEntry { }
 
+// A Halo 3 style function of the barrel error, base64.
+public sealed class PenaltyFunctionTag {
+	public string Function { get; set; }
+
+	Blam.Halo3.Tags.Halo3Function _curve;
+	public float Evaluate( float x ) => (_curve ??= new( Function is { Length: > 0 } f ? Convert.FromBase64String( f ) : null )).Evaluate( x );
+}
+
 // An object function: an engine input mapped through a function, then scaled and gated by others.
 public sealed class ObjectFunctionTag {
 	// "invert", "mapping does not controls active", "always active", "random time offset".
@@ -271,6 +352,14 @@ public sealed class ObjectFunctionTag {
 	public string ScaleBy { get; set; }
 
 	public bool HasFlag( string flag ) => Flags?.Contains( flag ) ?? false;
+
+	// A Gen3 function's value at x: the default function is a Halo 3 function blob there.
+	Blam.Halo3.Tags.Halo3Function _gen3;
+	public float Gen3Value( float x ) {
+		_gen3 ??= new( DefaultFunction is { Length: > 0 } f ? Convert.FromBase64String( f ) : null );
+		var value = _gen3.Evaluate( x );
+		return HasFlag( "invert" ) ? 1 - value : value;
+	}
 }
 
 // Something an object carries at a marker, scaled by one of its object functions.

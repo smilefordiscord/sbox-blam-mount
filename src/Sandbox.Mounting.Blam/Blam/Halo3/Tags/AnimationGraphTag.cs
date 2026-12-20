@@ -70,6 +70,11 @@ public sealed record AnimationGraphOffsets
 	public int SharedDataSize { get; init; }
 	public int SharedGraph { get; init; }
 	public int SharedIndex { get; init; }
+
+	// The frame event types of the primary keyframe, the secondary keyframe and the allow interruption event.
+	public int PrimaryKeyframeEvent { get; init; } = 0;
+	public int SecondaryKeyframeEvent { get; init; } = 1;
+	public int AllowInterruptionEvent { get; init; } = 4;
 }
 
 // One animation of a Halo 3 graph (0x88 bytes): its header and, in a model_animation_tag_resource member, its data.

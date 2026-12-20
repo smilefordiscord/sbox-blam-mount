@@ -170,6 +170,7 @@ sealed class Halo3CombatData( FirstPersonViews views, string ident ) : ICombatDa
 				damage.DamageFlags = damage.Flags;
 				damage.Flags = damage.EffectFlags;
 			}
+			if ( data is WeaponTag weapon ) Adapt( weapon, tag.Cache.Game );
 		}
 		catch ( Exception e ) {
 			Log.Warning( $"Could not read Halo 3 combat tag {path}: {e.Message}" );
@@ -177,6 +178,22 @@ sealed class Halo3CombatData( FirstPersonViews views, string ident ) : ICombatDa
 		_parsed[path] = data;
 		return data;
 	}
+
+	// Reach's melee block fills Halo 3's melee fields; a game without dual wielding or weapon binoculars drops those flags.
+	static void Adapt( WeaponTag weapon, Gen3Game game ) {
+		weapon.UseMeleeParameters();
+		var flags = weapon.WeaponFlags ?? [];
+		if ( !game.DualWielding ) flags = flags.Where( f => f is not ("can be dual wielded" or "can only be dual wielded") ).ToArray();
+		if ( !game.WeaponBinoculars && !flags.Contains( "forces no binoculars" ) ) flags = [.. flags, "forces no binoculars"];
+		weapon.WeaponFlags = flags;
+	}
+
+	// Halo 3 flags the projectiles that move on their firing tick and the needles that combine; Reach's game has no such flags, so its projectiles do both unless flagged otherwise.
+	bool HasProjectileFlag( string flag ) => Gen3Game.For( ident )?.Layouts.Projectile.Field( "projectile flags" ).Options?.Contains( flag ) ?? true;
+	public bool MovesOnFiringTick( WeaponProjectile p ) =>
+		HasProjectileFlag( "travels instantaneously" ) ? p.Instant : !p.ProjectileFlags.Contains( "disable instantaneous first tick" );
+	public bool SuperCombines( WeaponProjectile p ) => p.SuperDetonationProjectileCount > 0
+		&& (!HasProjectileFlag( "has super combining explosion" ) || p.ProjectileFlags.Contains( "has super combining explosion" ));
 
 	public WeaponTag Weapon( string path ) => Read<WeaponTag>( path );
 	public WeaponProjectile Projectile( string path ) => Read<WeaponProjectile>( path );

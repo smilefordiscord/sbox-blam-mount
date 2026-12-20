@@ -303,7 +303,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 			}
 		}
 		// Fast rounds get a movement step on their firing tick.
-		if ( p.Instant && !Advance( shot ) ) { shot.Destroy( finish: true ); return; }
+		if ( data.MovesOnFiringTick( p ) && !Advance( shot ) ) { shot.Destroy( finish: true ); return; }
 		shot.Draw( 1f );
 		_flying.Add( shot );
 	}
@@ -485,7 +485,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	void Combine( Shot shot )
 	{
 		var p = shot.Projectile;
-		if ( p.SuperDetonationProjectileCount <= 0 || !p.ProjectileFlags.Contains( "has super combining explosion" ) ) return;
+		if ( DataOf( shot.Source ) is not { } data || !data.SuperCombines( p ) ) return;
 		// Don't remove entries while iterating the simulation. A combined group contributes only once.
 		bool Matches( Shot other ) => other != shot && other.Attached == shot.Attached && other.Projectile == p && !other.Super && !other.Spent;
 		if ( _flying.Count( Matches ) + 1 < p.SuperDetonationProjectileCount ) return;

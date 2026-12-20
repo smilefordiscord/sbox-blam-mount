@@ -168,9 +168,10 @@ sealed class FirstPersonViews( string ident, SandboxWeapons.Entry[] weapons )
 
 		static ActionVariant BuildVariant( GraphAnimation clip, float weight )
 		{
-			// Frame event types 0, 1 and 4 are the primary key, second key and allow-interruption event.
-			var timing = new AnimationTiming( clip.FrameCount, FirstPersonWeapon.EventFrame( clip, 0 ),
-				FirstPersonWeapon.EventFrame( clip, 1 ), FirstPersonWeapon.EventFrame( clip, 4 ) );
+			// Halo 3 numbers the primary key, second key and allow-interruption events 0, 1 and 4; Reach 1, 2 and 6.
+			var events = clip.Graph.Tag.Cache.Game.Offsets.AnimationGraph;
+			var timing = new AnimationTiming( clip.FrameCount, FirstPersonWeapon.EventFrame( clip, events.PrimaryKeyframeEvent ),
+				FirstPersonWeapon.EventFrame( clip, events.SecondaryKeyframeEvent ), FirstPersonWeapon.EventFrame( clip, events.AllowInterruptionEvent ) );
 			var sounds = FirstPersonWeapon.Sounds( clip ).OrderBy( cue => cue.Frame ).ToArray();
 			var effects = FirstPersonWeapon.Effects( clip ).OrderBy( cue => cue.Frame ).ToArray();
 			return new ActionVariant( clip.Name, timing, clip.LoopFrame, FirstPersonWeapon.DisableOverlays( clip ), sounds, effects, weight );

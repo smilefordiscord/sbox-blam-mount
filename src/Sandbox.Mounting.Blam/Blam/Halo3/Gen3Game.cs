@@ -52,6 +52,10 @@ public sealed record Gen3Game
 	// How the game fogs and grades its frame.
 	public Gen3Look Look { get; init; } = Gen3Look.Halo3;
 
+	// Whether players dual wield, and whether a weapon without its own zoom zooms through the player's binoculars; Reach does neither.
+	public bool DualWielding { get; init; } = true;
+	public bool WeaponBinoculars { get; init; } = true;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -74,6 +78,8 @@ public sealed record Gen3Game
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
 		StaticLighting = Gen3StaticLighting.DualVmf,
 		Look = Gen3Look.Reach,
+		DualWielding = false,
+		WeaponBinoculars = false,
 		Offsets = Halo3.Offsets with
 		{
 			SoundClasses = Halo3.Offsets.SoundClasses with
@@ -278,6 +284,9 @@ public sealed record Gen3Game
 				SharedDataSize = 0xD4,
 				SharedGraph = 0x1C,
 				SharedIndex = 0x2C,
+				PrimaryKeyframeEvent = 1,
+				SecondaryKeyframeEvent = 2,
+				AllowInterruptionEvent = 6,
 			},
 
 
