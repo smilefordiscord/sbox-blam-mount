@@ -297,7 +297,7 @@ sealed class Gen3ObjectLighting
 			if ( tag is null && IsDynamicObjectModel( renderer ) )
 				continue;
 			if ( !records.Add( renderer ) )
-				mount.Materials.SetSceneLook( renderer.Attributes, cache );
+				mount.Materials.SetSceneLook( renderer.Attributes, cache, writeFog: false );
 		}
 
 		var scenario = new ScenarioTag( cache.Scenario );
