@@ -282,11 +282,11 @@ static class RenderModelBuilder
 		if ( physics is null && animated && hlmt?.PhysicsModel is { } machinePhmoTag && IsMachineModel( hlmt ) && PhysicsModelTag.For( machinePhmoTag ) is { } machinePhmo )
 			preparedCollision = PreparePhysicsModelBodies( model, machinePhmo, bones, pose, scale );
 
-		// Bipeds (ragdolls) and simulated/jointed crates use articulated Havok phmo bodies + constraints (PhysicsModelBodies).
-		if ( physics is null && preparedCollision is null && hlmt?.PhysicsModel is not null && (IsBipedModel( hlmt ) || IsCrateModel( hlmt )) )
+		// Bipeds (ragdolls), simulated/jointed crates, and phmo-only blockers with no collision model (Reach nut_blockers) use Havok phmo bodies.
+		if ( physics is null && preparedCollision is null && hlmt?.PhysicsModel is not null && (IsBipedModel( hlmt ) || IsCrateModel( hlmt ) || hlmt.CollisionModel is null) )
 		{
 			var candidate = PhysicsModelPlan.For( hlmt );
-			if ( candidate is { Bodies.Count: > 0 } && (IsBipedModel( hlmt ) || candidate.Simulated || candidate.HasJoints) )
+			if ( candidate is { Bodies.Count: > 0 } && (IsBipedModel( hlmt ) || candidate.Simulated || candidate.HasJoints || hlmt.CollisionModel is null) )
 				physics = candidate;
 		}
 
@@ -477,7 +477,8 @@ static class RenderModelBuilder
 		else if ( prepared.HasCollisionModel && collisionIndices.Count > 0 )
 			builder.AddCollisionMesh( collisionVertices, collisionIndices );
 
-		if ( prepared.PhysicsTrace is not { Indices.Count: > 0 } && collisionIndices.Count > 0 )
+		// Skip render-mesh trace fallback on phmo-only models (invisible walls have a tiny placeholder quad).
+		if ( prepared.PhysicsTrace is not { Indices.Count: > 0 } && (prepared.Physics is null || prepared.HasCollisionModel) && collisionIndices.Count > 0 )
 			builder.AddTraceMesh( collisionVertices, collisionIndices );
 
 		var held = new List<Material>( materials.Values );

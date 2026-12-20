@@ -358,4 +358,116 @@ public sealed class HazardsAndWaterTests
 		Assert.Equal( (2, 2), (Gen3Game.Halo3Odst.Offsets.Scenario.KillTriggerSize, Gen3Game.Halo3Odst.Offsets.Scenario.SafeZoneTriggerSize) );
 		Assert.Equal( (4, 4), (Gen3Game.HaloReach.Offsets.Scenario.KillTriggerSize, Gen3Game.HaloReach.Offsets.Scenario.SafeZoneTriggerSize) );
 	}
+
+	[Fact]
+	public void ForgeBoundarySphereContainsInteriorAndExportsTightBounds()
+	{
+		var sphere = KillVolumeBox.FromBoundary(
+			"soft_safe_volume",
+			KillVolumeBox.BoundaryShapeSphere,
+			position: new Vector3( 10f, -20f, 5f ),
+			forward: Vector3.UnitY,
+			up: Vector3.UnitZ,
+			boundary: new Vector4( 50f, 0f, 0f, 0f ),
+			scale: 2f,
+			softKill: true );
+
+		Assert.NotNull( sphere );
+		Assert.True( sphere.IsValid );
+		Assert.True( sphere.IsSoftKill );
+		Assert.Equal( new Vector3( -90f, -120f, -95f ), sphere.Position );
+		Assert.Equal( new Vector3( 200f, 200f, 200f ), sphere.Extents );
+
+		Assert.True( sphere.Contains( new Vector3( 10f, -20f, 5f ) ) );
+		Assert.True( sphere.Contains( new Vector3( 110f, -20f, 5f ) ) );
+		Assert.False( sphere.Contains( new Vector3( 110.1f, -20f, 5f ) ) );
+		// Corner of the bounding box is outside the sphere.
+		Assert.False( sphere.Contains( new Vector3( 90f, 60f, 85f ) ) );
+	}
+
+	[Fact]
+	public void ForgeBoundaryCylinderRespectsRadiusHeightsOrientationAndFixedFlag()
+	{
+		// Cylinder: r=3, +H=2, -H=0 (matching Breakpoint's asymmetric boundary), tilted 90 deg so Up = +X.
+		var tilted = KillVolumeBox.FromBoundary(
+			"soft_kill_cyl",
+			KillVolumeBox.BoundaryShapeCylinder,
+			position: new Vector3( 0f, 0f, 0f ),
+			forward: -Vector3.UnitZ,
+			up: Vector3.UnitX,
+			boundary: new Vector4( 3f, 0f, 2f, 0f ),
+			softKill: true );
+
+		Assert.NotNull( tilted );
+		Assert.True( tilted.Contains( new Vector3( 1f, 2f, 2f ) ) );
+		Assert.False( tilted.Contains( new Vector3( -0.1f, 0f, 0f ) ) );
+		Assert.False( tilted.Contains( new Vector3( 2.1f, 0f, 0f ) ) );
+		// Radial distance sqrt(2.5^2 + 2.5^2) > 3.
+		Assert.False( tilted.Contains( new Vector3( 1f, 2.5f, 2.5f ) ) );
+
+		// Fixed boundary orientation ignores placement tilt and uses world Z as up.
+		var fixedUp = KillVolumeBox.FromBoundary(
+			"fixed_cyl",
+			KillVolumeBox.BoundaryShapeCylinder,
+			position: Vector3.Zero,
+			forward: -Vector3.UnitZ,
+			up: Vector3.UnitX,
+			boundary: new Vector4( 3f, 0f, 2f, 1f ),
+			fixedOrientation: true );
+
+		Assert.NotNull( fixedUp );
+		Assert.True( fixedUp.Contains( new Vector3( 0f, 0f, 1.5f ) ) );
+		Assert.True( fixedUp.Contains( new Vector3( 0f, 0f, -0.5f ) ) );
+		Assert.False( fixedUp.Contains( new Vector3( 0f, 0f, 2.5f ) ) );
+		Assert.False( fixedUp.Contains( new Vector3( 3.1f, 0f, 0f ) ) );
+	}
+
+	[Fact]
+	public void ForgeBoundaryBoxCentersWidthLengthAndAppliesAsymmetricHeights()
+	{
+		// Rotated 90 deg yaw: Forward = +Y, Up = +Z, Left = -X; width=4 (along +Y -> [-2,2]), length=2 (along -X -> [-1,1]), +H=3, -H=0.
+		var box = KillVolumeBox.FromBoundary(
+			"soft_kill_box",
+			KillVolumeBox.BoundaryShapeBox,
+			position: new Vector3( 10f, 20f, 5f ),
+			forward: Vector3.UnitY,
+			up: Vector3.UnitZ,
+			boundary: new Vector4( 4f, 2f, 3f, 0f ),
+			softKill: true );
+
+		Assert.NotNull( box );
+		Assert.True( box.IsValid );
+		Assert.True( box.Contains( new Vector3( 10f, 20f, 5f ) ) );
+		Assert.True( box.Contains( new Vector3( 9.1f, 21.9f, 7.9f ) ) );
+		Assert.False( box.Contains( new Vector3( 10f, 20f, 4.9f ) ) );
+		Assert.False( box.Contains( new Vector3( 10f, 22.1f, 6f ) ) );
+		Assert.False( box.Contains( new Vector3( 8.9f, 20f, 6f ) ) );
+
+		// Rejects unused shape or zero dimensions.
+		Assert.Null( KillVolumeBox.FromBoundary( "none", 0, Vector3.Zero, Vector3.UnitX, Vector3.UnitZ, new Vector4( 5f, 5f, 5f, 5f ) ) );
+		Assert.Null( KillVolumeBox.FromBoundary( "zero_h", KillVolumeBox.BoundaryShapeBox, Vector3.Zero, Vector3.UnitX, Vector3.UnitZ, new Vector4( 5f, 5f, 0f, 0f ) ) );
+		Assert.Null( KillVolumeBox.FromBoundary( "zero_r", KillVolumeBox.BoundaryShapeSphere, Vector3.Zero, Vector3.UnitX, Vector3.UnitZ, Vector4.Zero ) );
+	}
+
+	[Fact]
+	public void ForgeSafeSphereAndKillBoxComposeWithScenarioHazards()
+	{
+		var scenarioSafe = KillVolumeBox.Create( "safe_zone_soft", Vector3.UnitX, Vector3.UnitZ, new Vector3( 0, 0, 0 ), new Vector3( 20, 20, 20 ) ) with { IsSoftKill = true };
+		var forgeSafe = KillVolumeBox.FromBoundary( "soft_safe_volume", KillVolumeBox.BoundaryShapeSphere, new Vector3( 30, 10, 10 ), Vector3.UnitX, Vector3.UnitZ, new Vector4( 12, 0, 0, 0 ), softKill: true );
+		var forgeSoftKill = KillVolumeBox.FromBoundary( "soft_kill_volume", KillVolumeBox.BoundaryShapeBox, new Vector3( 5, 5, 5 ), Vector3.UnitX, Vector3.UnitZ, new Vector4( 2, 2, 2, 2 ), softKill: true );
+		var forgeHardKill = KillVolumeBox.FromBoundary( "kill_volume", KillVolumeBox.BoundaryShapeCylinder, new Vector3( 15, 5, 5 ), Vector3.UnitX, Vector3.UnitZ, new Vector4( 2, 0, 2, 2 ), softKill: false );
+
+		var kv = new Blam.Gen3.KillVolumes( [forgeSoftKill, forgeHardKill], [scenarioSafe, forgeSafe], [], abyssZ: -50f );
+
+		// Inside scenario safe zone.
+		Assert.Equal( KillHazard.None, kv.Evaluate( new Vector3( 10, 10, 10 ) ) );
+		// Outside scenario safe zone, but covered by the Forge safe sphere.
+		Assert.Equal( KillHazard.None, kv.Evaluate( new Vector3( 35, 10, 10 ) ) );
+		// Outside both safe volumes triggers soft kill.
+		Assert.Equal( KillHazard.SoftKill, kv.Evaluate( new Vector3( 50, 10, 10 ) ) );
+		// Inside Forge soft kill box triggers soft kill even inside safe zone.
+		Assert.Equal( KillHazard.SoftKill, kv.Evaluate( new Vector3( 5, 5, 5 ) ) );
+		// Inside Forge hard kill cylinder kills immediately.
+		Assert.Equal( KillHazard.InstantKill, kv.Evaluate( new Vector3( 15, 5, 5 ) ) );
+	}
 }

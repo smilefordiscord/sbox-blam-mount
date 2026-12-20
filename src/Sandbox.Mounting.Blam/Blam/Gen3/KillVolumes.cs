@@ -410,7 +410,58 @@ public sealed class KillVolumes
 
 		var baseZ = float.IsFinite( minClusterZ ) ? minClusterZ : minWorldZ;
 		float? abyssZ = float.IsFinite( baseZ ) ? baseZ - AbyssMarginWu : null;
+		ReadBoundaryObjects( cache, volumes, safeZones );
 		return new KillVolumes( volumes, safeZones, softKills, abyssZ, disabled );
+	}
+
+	// Adds default-placed Forge kill, soft-kill and safe boundary objects (Reach objects/multi/boundaries/*).
+	static void ReadBoundaryObjects( CacheFile cache, List<KillVolumeBox> volumes, List<KillVolumeBox> safeZones )
+	{
+		if ( cache?.Scenario is null )
+			return;
+
+		var scenarioTag = new Tags.ScenarioTag( cache.Scenario );
+		var bspMask = (ushort)new Tags.ScenarioStructureBsps( cache ).SceneBspMask;
+		if ( bspMask == 0 )
+			bspMask = Tags.ScenarioPlan.AllBsps( scenarioTag );
+
+		var objects = new Dictionary<TagEntry, Tags.ObjectTag>();
+		foreach ( var placement in scenarioTag.Placements )
+		{
+			if ( !Tags.ScenarioPlan.PlacedAtStart( placement ) || !Tags.ScenarioPlan.InBsps( placement, bspMask ) )
+				continue;
+			if ( placement.Multiplayer is { } plMp && plMp.HideUnlessMegaloRequired() )
+				continue;
+			if ( !Tags.ObjectTag.IsObject( placement.Object ) )
+				continue;
+
+			if ( !objects.TryGetValue( placement.Object, out var obj ) )
+				objects[placement.Object] = obj = new Tags.ObjectTag( placement.Object );
+			if ( obj.Multiplayer is not { Type: Tags.MultiplayerObjectType.KillVolume or Tags.MultiplayerObjectType.SafeVolume } objMp )
+				continue;
+
+			var hasPlacementShape = placement.Multiplayer is { BoundaryShape: > 0 };
+			var shape = hasPlacementShape ? placement.Multiplayer.BoundaryShape : objMp.BoundaryShape;
+			var dim = hasPlacementShape ? placement.Multiplayer.Boundary : objMp.Boundary;
+			var name = !string.IsNullOrEmpty( placement.Name ) ? placement.Name : placement.Object.Path ?? "";
+			var box = KillVolumeBox.FromBoundary(
+				name,
+				shape,
+				placement.Position,
+				placement.Forward,
+				placement.Up,
+				dim,
+				placement.Scale,
+				objMp.FixedBoundaryOrientation(),
+				objMp.BoundaryDoesNotKillImmediately() );
+			if ( box is null || !box.IsValid )
+				continue;
+
+			if ( objMp.Type == Tags.MultiplayerObjectType.SafeVolume )
+				safeZones.Add( box );
+			else
+				volumes.Add( box );
+		}
 	}
 
 	// The trigger volumes the scenario's scripts pass to kill_volume_disable; none if the scripts don't decode.

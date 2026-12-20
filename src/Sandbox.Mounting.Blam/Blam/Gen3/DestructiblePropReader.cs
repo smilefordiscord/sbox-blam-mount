@@ -95,6 +95,10 @@ public static class DestructiblePropReader
 		var healthRechargeVelocity = di.F32( 0x88 );
 		var onlyDamagedByExplosives = (dmgFlags & (1u << 5)) != 0;
 		var cannotDie = (dmgFlags & (1u << 7)) != 0;
+		var takesDamageForChildren = (dmgFlags & (1u << 1)) != 0;
+		var passesAreaDamageToChildren = (dmgFlags & (1u << 3)) != 0;
+		var parentNeverTakesDamage = (dmgFlags & (1u << 4)) != 0;
+		var passesAttachedDamageToRiders = (dmgFlags & (1u << 8)) != 0;
 
 		var damageEffects = new Dictionary<string, BarrelDamageEffect>( StringComparer.OrdinalIgnoreCase );
 		var effects = new Dictionary<string, BarrelEffectMeta>( StringComparer.OrdinalIgnoreCase );
@@ -236,7 +240,11 @@ public static class DestructiblePropReader
 			effects,
 			damageConstraints.Count > 0 ? damageConstraints : null,
 			physicsConstraints,
-			regionExclusiveBones );
+			regionExclusiveBones,
+			TakesDamageForChildren: takesDamageForChildren,
+			ParentNeverTakesDamage: parentNeverTakesDamage,
+			PassesAreaDamageToChildren: passesAreaDamageToChildren,
+			PassesAttachedDamageToRiders: passesAttachedDamageToRiders );
 	}
 
 	// Reach's damage info through the same filters and outputs.
@@ -289,7 +297,10 @@ public static class DestructiblePropReader
 			physicsConstraints,
 			regionExclusiveBones,
 			damage.BodySection,
-			damage.RechargeFractions );
+			damage.RechargeFractions,
+			damage.TakesDamageForChildren,
+			damage.ParentNeverTakesDamage,
+			damage.PassesAreaDamageToChildren );
 	}
 
 	static void ReadPhysicsConstraintsAndRegions(

@@ -83,7 +83,33 @@ public sealed record DestructiblePropDefinition(
 	IReadOnlyList<DestructiblePhysicsConstraint> PhysicsConstraints = null,
 	IReadOnlyDictionary<string, IReadOnlyList<string>> RegionExclusiveBones = null,
 	int BodySection = -1,
-	IReadOnlyList<float> RechargeFractions = null );
+	IReadOnlyList<float> RechargeFractions = null,
+	bool TakesDamageForChildren = false,
+	bool ParentNeverTakesDamage = false,
+	bool PassesAreaDamageToChildren = false,
+	bool PassesAttachedDamageToRiders = false );
+
+// Engine-free turret-to-parent and parent-to-child damage transfer rules shared by Halo 3, ODST and Reach.
+public static class TurretDamageTransfer
+{
+	// Whether a hit on a child object passes full damage up to its parent via damage-info flags (children with no damage info always pass through).
+	public static bool PassesFlagDamageToParent( DestructiblePropDefinition child, DestructiblePropDefinition parent )
+	{
+		if ( parent is null )
+			return false;
+		if ( child is null || !(child.MaximumVitality > 0f) )
+			return true;
+		return parent.TakesDamageForChildren && !child.ParentNeverTakesDamage;
+	}
+
+	// Whether an explicit section or response toParent transfer from a child may damage its parent.
+	public static bool AllowsTransferToParent( DestructiblePropDefinition child, DestructiblePropDefinition parent ) =>
+		parent is not null && (child is null || !child.ParentNeverTakesDamage);
+
+	// Whether a child attachment's damage section index matches a parent's toChildren transfer section (-1 matches any child).
+	public static bool MatchesChildSection( int transferSection, int attachmentDamageSection ) =>
+		transferSection < 0 || attachmentDamageSection == transferSection;
+}
 
 // What DestructiblePropState asks its host to perform on a tick or hit.
 public enum DestructibleActionKind
@@ -102,6 +128,10 @@ public enum DestructibleActionKind
 	LoopingEffect,
 	// Reach: the rider of the seat labelled Region gets out.
 	EjectSeat,
+	// Reach: a child section or response transfers damage or a health ceiling to its parent (NewState is the parent section or -1).
+	ParentDamage,
+	// Reach: a parent section or response transfers damage or a health ceiling to attached children matching NewState (-1 for all).
+	ChildDamage,
 }
 
 public readonly record struct DestructibleAction(
@@ -115,7 +145,9 @@ public readonly record struct DestructibleAction(
 	string Region,
 	int NewState,
 	string PermutationName,
-	string ConstraintName = null );
+	string ConstraintName = null,
+	float Amount = 0f,
+	BarrelDamageTransferFunction TransferFunction = BarrelDamageTransferFunction.Percent );
 
 // Pure Halo 2 / Halo 3 non-explosive destructible prop damage state machine (30 Hz ticks), shared by runtime and headless tests.
 public sealed class DestructiblePropState
@@ -168,10 +200,8 @@ public sealed class DestructiblePropState
 	public float GetSectionHealth( int sectionIndex ) =>
 		sectionIndex >= 0 && sectionIndex < _sections.Length ? _sections[sectionIndex].Health : 0f;
 
-	// Applies Halo damage points. Direct hits strike the matching material's damage section (or first active section);
-	// area damage strikes the indirect section. When strictMaterial is true, hitting an explicitly invulnerable
-	// material (damage_section < 0) on a prop that also has vulnerable parts does not redirect damage to the weak spot.
-	public void ApplyDamage( float damagePoints, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions, string globalMaterial = null, bool strictMaterial = false )
+	// Applies Halo damage points. Direct hits strike the matching material's damage section (or explicitSection when given); area damage strikes the indirect section.
+	public void ApplyDamage( float damagePoints, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions, string globalMaterial = null, bool strictMaterial = false, int? explicitSection = null )
 	{
 		if ( Destroyed || !(damagePoints > 0) || !(_def.MaximumVitality > 0) )
 			return;
@@ -180,7 +210,9 @@ public sealed class DestructiblePropState
 
 		var fraction = damagePoints / _def.MaximumVitality;
 		var bodyFraction = 0f;
-		var sectionIndex = ResolveSection( areaOfEffect, globalMaterial, strictMaterial );
+		var sectionIndex = explicitSection is { } chosen && IsValidSection( chosen )
+			? chosen
+			: ResolveSection( areaOfEffect, globalMaterial, strictMaterial );
 		if ( sectionIndex >= 0 && sectionIndex < _sections.Length )
 		{
 			var section = _def.DamageSections[sectionIndex];
@@ -205,7 +237,8 @@ public sealed class DestructiblePropState
 
 			if ( section.Transfers is { Count: > 0 } )
 			{
-				bodyFraction = Transfer( sectionIndex, fraction, areaOfEffect, specialDeath, actions );
+				var visited = new HashSet<int> { sectionIndex };
+				bodyFraction = Transfer( sectionIndex, damagePoints, areaOfEffect, specialDeath, actions, visited );
 				if ( Destroyed )
 					return;
 			}
@@ -231,25 +264,100 @@ public sealed class DestructiblePropState
 			Kill( areaOfEffect, specialDeath, actions );
 	}
 
-	// Reach: the hit section passes shares of the hit on to other sections; returns the share that reaches the body.
-	float Transfer( int from, float fraction, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions )
+	// Applies a health fraction ceiling (0..1) from a parent or child transfer to a section, or to the body when sectionIndex < 0.
+	public void ApplyCeiling( float healthFraction, int sectionIndex, bool specialDeath, List<DestructibleAction> actions )
+	{
+		if ( Destroyed )
+			return;
+
+		var ceiling = Math.Clamp( healthFraction, 0f, 1f );
+		if ( sectionIndex >= 0 && IsValidSection( sectionIndex ) )
+		{
+			Ceil( sectionIndex, ceiling, specialDeath, actions );
+			return;
+		}
+
+		if ( IsValidSection( _def.BodySection ) )
+		{
+			Ceil( _def.BodySection, ceiling, specialDeath, actions );
+			return;
+		}
+
+		if ( Dead || _body <= ceiling )
+			return;
+
+		_body = ceiling;
+		if ( _def.CannotDieFromDamage )
+			_body = MathF.Max( _body, BodyEpsilon );
+		if ( _body <= 0f )
+			Kill( areaOfEffect: false, specialDeath, actions );
+	}
+
+	// Reach: the hit section passes shares of the hit on to other sections, parent or children; returns the share that reaches the body.
+	float Transfer( int from, float damagePoints, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions, HashSet<int> visited )
 	{
 		var body = 0f;
-		foreach ( var transfer in _def.DamageSections[from].Transfers )
+		var transfers = _def.DamageSections[from].Transfers;
+		if ( transfers is not { Count: > 0 } )
+			return 0f;
+
+		foreach ( var transfer in transfers )
 		{
-			if ( !(areaOfEffect ? transfer.AreaOfEffect : transfer.Direct) || transfer.Section == from || !IsValidSection( transfer.Section ) )
+			if ( !(areaOfEffect ? transfer.AreaOfEffect : transfer.Direct) )
 				continue;
 
-			var share = fraction * transfer.Amount;
+			var points = transfer.Function switch
+			{
+				BarrelDamageTransferFunction.Percent => damagePoints * transfer.Amount,
+				BarrelDamageTransferFunction.Points => transfer.Amount,
+				_ => transfer.Amount,
+			};
+
+			if ( transfer.Target == BarrelDamageTransferTarget.Parent )
+			{
+				if ( transfer.Function == BarrelDamageTransferFunction.Ceiling || points > 0f )
+					actions.Add( new DestructibleAction( DestructibleActionKind.ParentDamage, null, null, false, null, null, null, null, transfer.Section, null, Amount: points, TransferFunction: transfer.Function ) );
+				continue;
+			}
+
+			if ( transfer.Target == BarrelDamageTransferTarget.Children )
+			{
+				if ( transfer.Function == BarrelDamageTransferFunction.Ceiling || points > 0f )
+					actions.Add( new DestructibleAction( DestructibleActionKind.ChildDamage, null, null, false, null, null, null, null, transfer.Section, null, Amount: points, TransferFunction: transfer.Function ) );
+				continue;
+			}
+
+			if ( transfer.Section == from || !IsValidSection( transfer.Section ) || !visited.Add( transfer.Section ) )
+				continue;
+
+			if ( transfer.Function == BarrelDamageTransferFunction.Ceiling )
+			{
+				Ceil( transfer.Section, Math.Clamp( transfer.Amount, 0f, 1f ), specialDeath, actions );
+				if ( Destroyed )
+					return 0f;
+				continue;
+			}
+
+			if ( !(points > 0f) )
+				continue;
+
+			var share = points / _def.MaximumVitality;
 			var target = _def.DamageSections[transfer.Section];
 			if ( target.VitalityPercentage > 0 )
 			{
 				DamageSection( transfer.Section, share / target.VitalityPercentage, areaOfEffect, specialDeath, actions );
 				if ( Destroyed )
-					return 0;
+					return 0f;
 			}
 			if ( !target.Flags.HasFlag( BarrelDamageSectionFlags.AbsorbsBodyDamage ) )
 				body += share;
+
+			if ( target.Transfers is { Count: > 0 } )
+			{
+				body += Transfer( transfer.Section, points, areaOfEffect, specialDeath, actions, visited );
+				if ( Destroyed )
+					return 0f;
+			}
 		}
 		return body;
 	}
@@ -634,6 +742,17 @@ public sealed class DestructiblePropState
 				Ceil( ceiling.Section, ceiling.Health, specialDeath, actions );
 				if ( Destroyed )
 					return;
+			}
+		}
+
+		if ( response.ExternalTransfers is { } external )
+		{
+			foreach ( var transfer in external )
+			{
+				var kind = transfer.Target == BarrelDamageTransferTarget.Parent
+					? DestructibleActionKind.ParentDamage
+					: DestructibleActionKind.ChildDamage;
+				actions.Add( new DestructibleAction( kind, null, null, false, null, null, null, null, transfer.Section, null, Amount: transfer.Amount, TransferFunction: transfer.Function ) );
 			}
 		}
 

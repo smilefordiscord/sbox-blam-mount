@@ -18,7 +18,10 @@ internal sealed record ModelDamage(
 	List<BarrelDamageSection> Sections,
 	List<DestructibleDamageConstraint> DamageConstraints,
 	int BodySection,
-	IReadOnlyList<float> RechargeFractions );
+	IReadOnlyList<float> RechargeFractions,
+	bool TakesDamageForChildren = false,
+	bool ParentNeverTakesDamage = false,
+	bool PassesAreaDamageToChildren = false );
 
 // Reach's damage info on the hlmt itself (docs/reach/damage.md): every vitality, the body's and the shields' too, is a damage section, and sections pass damage to each other.
 internal static class ReachModelDamage
@@ -76,6 +79,7 @@ internal static class ReachModelDamage
 			fraction = steps is null ? 1 : steps.Max();
 		}
 
+		var modelFlags = info.U32( 0x0 );
 		return new ModelDamage(
 			maximum * bodyShare,
 			info.StringId( 0x8 ) ?? "",
@@ -84,11 +88,14 @@ internal static class ReachModelDamage
 			stun,
 			fraction,
 			velocity,
-			(info.U32( 0x0 ) & (1u << 2)) != 0,
+			(modelFlags & (1u << 2)) != 0,
 			result,
 			constraints,
 			body,
-			steps );
+			steps,
+			(modelFlags & (1u << 0)) != 0,
+			(modelFlags & (1u << 1)) != 0,
+			(modelFlags & (1u << 4)) != 0 );
 	}
 
 	// Section (0xC0): name 0x0, flags 0x4, vitality fraction 0x8, shield material 0xC, instant responses 0x84 (0xB0), section damage transfers 0x90 (0x10).
@@ -110,14 +117,26 @@ internal static class ReachModelDamage
 				responses.Add( response );
 		}
 
-		// Transfer (0x10): flags 0x0 (to section 0, direct 4, area exposed 5, area obstructed 6), amount 0x4, function 0x8 (0 percent), section 0xA.
+		// Transfer (0x10): flags 0x0 (to section 0, to parent 1, to children 2, direct 4, area exposed 5, area obstructed 6), amount 0x4, function 0x8 (0 percent, 1 points, 2 ceiling), section 0xA.
 		List<BarrelDamageTransfer> transfers = null;
 		foreach ( var t in s.Block( 0x90, 0x10 ) )
 		{
 			var tf = t.U32( 0x0 );
-			if ( (tf & 1u) == 0 || t.I16( 0x8 ) != 0 || t.I16( 0xA ) < 0 )
+			var fnRaw = t.I16( 0x8 );
+			if ( fnRaw < 0 || fnRaw > 2 )
 				continue;
-			(transfers ??= new()).Add( new BarrelDamageTransfer( t.I16( 0xA ), t.F32( 0x4 ), (tf & (1u << 4)) != 0, (tf & (3u << 5)) != 0 ) );
+			var fn = (BarrelDamageTransferFunction)fnRaw;
+			var amount = t.F32( 0x4 );
+			var sectionIndex = (int)t.I16( 0xA );
+			var direct = (tf & (1u << 4)) != 0;
+			var aoe = (tf & (3u << 5)) != 0;
+
+			if ( (tf & 1u) != 0 && sectionIndex >= 0 )
+				(transfers ??= new()).Add( new BarrelDamageTransfer( sectionIndex, amount, direct, aoe, BarrelDamageTransferTarget.Section, fn ) );
+			if ( (tf & 2u) != 0 )
+				(transfers ??= new()).Add( new BarrelDamageTransfer( sectionIndex, amount, direct, aoe, BarrelDamageTransferTarget.Parent, fn ) );
+			if ( (tf & 4u) != 0 )
+				(transfers ??= new()).Add( new BarrelDamageTransfer( sectionIndex, amount, direct, aoe, BarrelDamageTransferTarget.Children, fn ) );
 		}
 
 		return new BarrelDamageSection( s.StringId( 0x0 ) ?? "", mapped, vitality, responses, transfers );
@@ -140,12 +159,27 @@ internal static class ReachModelDamage
 				regions.Add( new BarrelRegionTransition( region, t.I16( 0x4 ) ) );
 		}
 
-		// A response transfer with the ceiling function (2) caps another section's health.
+		// A response transfer caps another section's health (toSection ceiling) or passes damage/ceilings to parent or children.
 		List<BarrelSectionCeiling> ceilings = null;
+		List<BarrelDamageTransfer> external = null;
 		foreach ( var t in r.Block( 0x64, 0x10 ) )
 		{
-			if ( (t.U32( 0x0 ) & 1u) != 0 && t.I16( 0x8 ) == 2 && t.I16( 0xA ) >= 0 )
-				(ceilings ??= new()).Add( new BarrelSectionCeiling( t.I16( 0xA ), t.F32( 0x4 ) ) );
+			var tf = t.U32( 0x0 );
+			var fnRaw = t.I16( 0x8 );
+			if ( fnRaw < 0 || fnRaw > 2 )
+				continue;
+			var fn = (BarrelDamageTransferFunction)fnRaw;
+			var amount = t.F32( 0x4 );
+			var sectionIndex = (int)t.I16( 0xA );
+			var direct = (tf & (1u << 4)) != 0;
+			var aoe = (tf & (3u << 5)) != 0;
+
+			if ( (tf & 1u) != 0 && fn == BarrelDamageTransferFunction.Ceiling && sectionIndex >= 0 )
+				(ceilings ??= new()).Add( new BarrelSectionCeiling( sectionIndex, amount ) );
+			if ( (tf & 2u) != 0 )
+				(external ??= new()).Add( new BarrelDamageTransfer( sectionIndex, amount, direct, aoe, BarrelDamageTransferTarget.Parent, fn ) );
+			if ( (tf & 4u) != 0 )
+				(external ??= new()).Add( new BarrelDamageTransfer( sectionIndex, amount, direct, aoe, BarrelDamageTransferTarget.Children, fn ) );
 		}
 
 		List<string> seats = null;
@@ -179,7 +213,8 @@ internal static class ReachModelDamage
 			regions.Count > 2 ? regions.GetRange( 2, regions.Count - 2 ) : null,
 			seats,
 			ceilings,
-			(flags & (1u << 25)) != 0 );
+			(flags & (1u << 25)) != 0,
+			external );
 	}
 
 	// Reach's response flag bits in Halo 3's terms: kills 0 (and 10, no player solo), destroys 7, detonation 11, unattached effects 13, only on special death 16, only not 17, skip generic sounds 20.

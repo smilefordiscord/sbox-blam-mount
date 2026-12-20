@@ -45,6 +45,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 
 	public HavokVehicleDefinition Definition => _definition ??= HavokVehicleCatalog.Get( GameIdent, VehicleTag, Variant );
 	public HavokVehicle ParentVehicle { get; internal set; }
+	internal int AttachmentDamageSection { get; set; } = -1;
 	public IReadOnlyList<HavokVehicle> ChildTurrets => _childTurrets;
 	public IReadOnlyList<HavokSeat> Seats => _seats;
 	public SkinnedModelRenderer Renderer => _renderer;
@@ -137,6 +138,10 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			BuildTurrets( def );
 			AttachTrailerJoint( def );
 		}
+		else
+		{
+			BuildTurretCollider( visual, model, def );
+		}
 
 		for ( var i = 0; i < def.Seats.Count; i++ )
 		{
@@ -187,6 +192,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			turret.Variant = child.Variant;
 			turret.IsAttachedTurret = true;
 			turret.ParentVehicle = this;
+			turret.AttachmentDamageSection = child.DamageSectionIndex;
 			_childTurrets.Add( turret );
 			if ( GameObject.Network.Active )
 			{
@@ -224,6 +230,21 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			go.Flags |= GameObjectFlags.NotNetworked;
 			go.Enabled = true;
 		}
+	}
+
+	// Attached turrets carry collision welded onto the parent body so shots strike the turret and route through its damage info.
+	void BuildTurretCollider( GameObject visual, Model model, HavokVehicleDefinition def )
+	{
+		if ( model.Physics is { Parts.Count: > 0 } )
+		{
+			var collider = visual.AddComponent<ModelCollider>();
+			collider.Model = model;
+			collider.Static = false;
+			return;
+		}
+
+		if ( def.HullShapes.Count > 0 )
+			BuildHull( def );
 	}
 
 	// Joins a Reach physical-child trailer to its parent cab using the phmo hitch constraint (ragdoll ball joint on bed_long, limited hinge on bed_small).
@@ -445,20 +466,29 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			if ( child.IsValid() ) child.ClearTeleportInterpolation();
 	}
 
-	public void OnDamage( in DamageInfo damage )
+	public void OnDamage( in DamageInfo damage ) => OnDamage( damage, globalMaterial: null );
+
+	internal void OnDamage( in DamageInfo damage, string globalMaterial )
 	{
 		if ( !Networking.IsHost ) return;
 		if ( ParentVehicle.IsValid() )
 		{
-			ParentVehicle.OnDamage( damage );
+			TakeChildDamage( damage, globalMaterial );
 			return;
 		}
 		Wake();
-		TakeDamage( damage );
+		TakeDamage( damage, globalMaterial );
 		var blast = damage.Tags.Has( "explosion" );
+		DamageRiders( AllSeats(), damage, blast );
+		if ( blast )
+			PushBlast( damage );
+	}
+
+	void DamageRiders( IEnumerable<HavokSeat> seats, in DamageInfo damage, bool blast )
+	{
 		// The normalized vehicle tags have no rider damage fraction.
 		var fraction = blast ? 1f : 0.5f;
-		foreach ( var seat in AllSeats() )
+		foreach ( var seat in seats )
 		{
 			if ( seat.GetOccupant() is not { IsValid: true } rider ) continue;
 			var passed = new DamageInfo( damage.Damage * fraction, damage.Attacker, damage.Weapon )
@@ -467,11 +497,12 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 			};
 			rider.GetComponent<Component.IDamageable>()?.OnDamage( passed );
 		}
-		if ( blast )
-		{
-			var speed = Math.Clamp( damage.Damage, 0, 200 ) * 0.015f * (Definition?.AccelerationScale ?? 1);
-			PushVelocity( HaloPush.Velocity( HaloPush.Tip( Center - damage.Origin, 0.45f ), speed ) );
-		}
+	}
+
+	void PushBlast( in DamageInfo damage )
+	{
+		var speed = Math.Clamp( damage.Damage, 0, 200 ) * 0.015f * (Definition?.AccelerationScale ?? 1);
+		PushVelocity( HaloPush.Velocity( HaloPush.Tip( Center - damage.Origin, 0.45f ), speed ) );
 	}
 
 	int ICameraModifier.CameraOrder => 150;

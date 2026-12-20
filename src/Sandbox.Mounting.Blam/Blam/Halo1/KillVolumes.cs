@@ -14,9 +14,19 @@ namespace Blam
 	/// </summary>
 	public sealed record KillVolumeBox( string Name, Vector3 Forward, Vector3 Left, Vector3 Up, Vector3 Position, Vector3 Extents )
 	{
+		internal const int BoundaryShapeSphere = 1;
+		internal const int BoundaryShapeCylinder = 2;
+		internal const int BoundaryShapeBox = 3;
+
 		public SectorVolume Sector { get; init; }
 		public bool IsSector => Sector is not null;
 		public bool IsSoftKill { get; init; }
+
+		internal int BoundaryShapeKind { get; init; }
+		internal Vector3 BoundaryCenter { get; init; }
+		internal float BoundaryRadius { get; init; }
+		internal float BoundaryNegativeHeight { get; init; }
+		internal float BoundaryPositiveHeight { get; init; }
 
 		public bool IsValid =>
 			Sector is not null
@@ -28,7 +38,81 @@ namespace Blam
 		public static KillVolumeBox FromSector( SectorVolume sector ) =>
 			new( sector.Name, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, sector.Min, sector.Max - sector.Min ) { Sector = sector };
 
-		public static KillVolumeBox Create( string name, Vector3 forward, Vector3 up, Vector3 position, Vector3 extents )
+		// Builds a kill or safe volume from a multiplayer boundary shape (1 sphere, 2 cylinder, 3 box) in world units.
+		internal static KillVolumeBox FromBoundary(
+			string name,
+			int shape,
+			Vector3 position,
+			Vector3 forward,
+			Vector3 up,
+			System.Numerics.Vector4 boundary,
+			float scale = 1f,
+			bool fixedOrientation = false,
+			bool softKill = false )
+		{
+			if ( !float.IsFinite( position.X ) || !float.IsFinite( position.Y ) || !float.IsFinite( position.Z ) )
+				return null;
+
+			var s = scale > 0f && float.IsFinite( scale ) ? scale : 1f;
+			var (f, l, u) = fixedOrientation ? (Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ) : OrthonormalBasis( forward, up );
+
+			switch ( shape )
+			{
+				case BoundaryShapeSphere:
+				{
+					var radius = boundary.X * s;
+					if ( !float.IsFinite( radius ) || radius <= 1e-4f )
+						return null;
+					var half = new Vector3( radius );
+					return new KillVolumeBox( name ?? "", Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, position - half, half * 2f )
+					{
+						IsSoftKill = softKill,
+						BoundaryShapeKind = BoundaryShapeSphere,
+						BoundaryCenter = position,
+						BoundaryRadius = radius,
+					};
+				}
+				case BoundaryShapeCylinder:
+				{
+					var radius = boundary.X * s;
+					var posH = boundary.Z * s;
+					var negH = MathF.Abs( boundary.W ) * s;
+					var height = posH + negH;
+					if ( !float.IsFinite( radius ) || !float.IsFinite( posH ) || !float.IsFinite( negH ) || radius <= 1e-4f || height <= 1e-4f )
+						return null;
+					var corner = position - f * radius - l * radius - u * negH;
+					return new KillVolumeBox( name ?? "", f, l, u, corner, new Vector3( radius * 2f, radius * 2f, height ) )
+					{
+						IsSoftKill = softKill,
+						BoundaryShapeKind = BoundaryShapeCylinder,
+						BoundaryCenter = position,
+						BoundaryRadius = radius,
+						BoundaryNegativeHeight = negH,
+						BoundaryPositiveHeight = posH,
+					};
+				}
+				case BoundaryShapeBox:
+				{
+					var width = boundary.X * s;
+					var length = boundary.Y * s;
+					var posH = boundary.Z * s;
+					var negH = MathF.Abs( boundary.W ) * s;
+					var height = posH + negH;
+					if ( !float.IsFinite( width ) || !float.IsFinite( length ) || !float.IsFinite( posH ) || !float.IsFinite( negH )
+						|| width <= 1e-4f || length <= 1e-4f || height <= 1e-4f )
+						return null;
+					var corner = position - f * (width * 0.5f) - l * (length * 0.5f) - u * negH;
+					return new KillVolumeBox( name ?? "", f, l, u, corner, new Vector3( width, length, height ) )
+					{
+						IsSoftKill = softKill,
+					};
+				}
+				default:
+					return null;
+			}
+		}
+
+		static (Vector3 Forward, Vector3 Left, Vector3 Up) OrthonormalBasis( Vector3 forward, Vector3 up )
 		{
 			var f = forward.LengthSquared() > 1e-6f ? Vector3.Normalize( forward ) : Vector3.UnitX;
 			var u = up.LengthSquared() > 1e-6f ? Vector3.Normalize( up ) : Vector3.UnitZ;
@@ -44,19 +128,36 @@ namespace Blam
 				l = Vector3.Normalize( l );
 				u = Vector3.Normalize( Vector3.Cross( f, l ) );
 			}
+			return (f, l, u);
+		}
 
+		public static KillVolumeBox Create( string name, Vector3 forward, Vector3 up, Vector3 position, Vector3 extents )
+		{
+			var (f, l, u) = OrthonormalBasis( forward, up );
 			return new KillVolumeBox( name ?? "", f, l, u, position, extents );
 		}
 
-		/// <summary>
-		/// Returns true if <paramref name="point"/> (world units) lies inside the trigger volume box.
-		/// </summary>
+		// Returns true if point (world units) lies inside the trigger or boundary volume.
 		public bool Contains( Vector3 point )
 		{
 			if ( Sector is not null )
 				return Sector.Contains( point );
 			if ( !IsValid )
 				return false;
+
+			if ( BoundaryShapeKind == BoundaryShapeSphere )
+				return Vector3.DistanceSquared( point, BoundaryCenter ) <= BoundaryRadius * BoundaryRadius;
+
+			if ( BoundaryShapeKind == BoundaryShapeCylinder )
+			{
+				var rel = point - BoundaryCenter;
+				var z = Vector3.Dot( rel, Up );
+				if ( z < -BoundaryNegativeHeight || z > BoundaryPositiveHeight )
+					return false;
+				var x = Vector3.Dot( rel, Forward );
+				var y = Vector3.Dot( rel, Left );
+				return x * x + y * y <= BoundaryRadius * BoundaryRadius;
+			}
 
 			var offset = point - Position;
 			var f = Vector3.Dot( offset, Forward );
