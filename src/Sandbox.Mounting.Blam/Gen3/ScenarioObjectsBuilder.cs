@@ -215,6 +215,14 @@ static class ScenarioObjectsBuilder
 					go.Tags.Add( Halo3Tag( placement.Kind.ToString() ) );
 				else
 					go.Tags.Add( Gen3Visr.ObjectiveTag );
+				if ( placement.Kind == PlacementKind.Terminal && mount.Profile.Terminals && cache.Game.Ident == "haloreach"
+					&& placement.Object is { Address: not 0 } termObj && TerminalTag.ReadReach( termObj ) is { } termData )
+				{
+					var key = $"datapad_{termData.TagName.ToLowerInvariant()}";
+					mount.RegisterTerminal( key, termData );
+					if ( key.IsValidTag() )
+						go.Tags.Add( key );
+				}
 				if ( planned.Role is not null )
 					ScenarioMultiplayer.TagObject( go, placement, planned.Role, teleporterRechargeTime );
 

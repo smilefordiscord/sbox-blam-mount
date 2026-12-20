@@ -21,14 +21,18 @@ sealed class Gen3ScreenEffects
 	readonly List<Instance> _instances = new();
 	ScreenEffectTag _visionEffect;
 	float _visionIntensity;
+	float _visionStaminaDamage;
+	float _visionHealthDamage;
 
 	public Gen3ScreenEffects( ScreenEffectTag global ) => _global = global;
 
-	// Sets the active ODST VISR screen effect and its 0..1 flashlight intensity ramp.
-	public void SetVisionEffect( ScreenEffectTag tag, float intensity )
+	// Sets the active ODST VISR screen effect, its 0..1 flashlight intensity ramp, and recent stamina/health damage pulses.
+	public void SetVisionEffect( ScreenEffectTag tag, float intensity, float staminaDamage = 0f, float healthDamage = 0f )
 	{
 		_visionEffect = tag;
 		_visionIntensity = Math.Clamp( intensity, 0f, 1f );
+		_visionStaminaDamage = Math.Clamp( staminaDamage, 0f, 1f );
+		_visionHealthDamage = Math.Clamp( healthDamage, 0f, 1f );
 	}
 
 	// Each Halo 3 scene's (Gen3SceneUpkeep registers it), for the particle runtime's effect events.
@@ -64,7 +68,7 @@ sealed class Gen3ScreenEffects
 				}
 				instance.Position = instance.Attached.WorldTransform.PointToWorld( instance.Offset * Halo3Mount.WorldScale ) / Halo3Mount.WorldScale;
 			}
-			if ( instance.Tag.Effects.All( e => e.Lifetime > 0 && e.Lifetime < instance.Age ) )
+			if ( instance.Tag.Effects.All( e => e.Lifetime > 0 && e.GetDelay() + e.Lifetime < instance.Age ) )
 				_instances.RemoveAt( i );
 		}
 	}
@@ -102,10 +106,32 @@ sealed class Gen3ScreenEffects
 		{
 			foreach ( var e in _visionEffect.Effects )
 			{
-				if ( e.Disabled || !string.Equals( e.GetInputVariable(), "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) || !string.IsNullOrEmpty( e.GetRangeVariable() ) )
+				if ( e.Disabled )
 					continue;
+				var input = e.GetInputVariable();
+				var range = e.GetRangeVariable();
+				float x, y;
+				if ( string.Equals( input, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) && string.IsNullOrEmpty( range ) )
+				{
+					x = _visionIntensity;
+					y = 0f;
+				}
+				else if ( string.Equals( input, "odst_damage_stamina", StringComparison.OrdinalIgnoreCase ) && _visionStaminaDamage > 0f )
+				{
+					x = _visionStaminaDamage;
+					y = string.Equals( range, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) ? _visionIntensity : 0f;
+				}
+				else if ( string.Equals( input, "odst_damage_health", StringComparison.OrdinalIgnoreCase ) && _visionHealthDamage > 0f )
+				{
+					x = _visionHealthDamage;
+					y = string.Equals( range, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) ? _visionIntensity : 0f;
+				}
+				else
+				{
+					continue;
+				}
 				var falloff = e.GetObjectFalloff();
-				var w = falloff.IsEmpty ? _visionIntensity : Math.Clamp( falloff.Evaluate( _visionIntensity, 0f ), 0f, 1f );
+				var w = falloff.IsEmpty ? x : Math.Clamp( falloff.Evaluate( x, y ), 0f, 1f );
 				if ( w > 0f )
 					a.Add( e, w );
 			}
@@ -138,6 +164,35 @@ sealed class Gen3ScreenEffects
 		}
 
 		return Compose( a );
+	}
+
+	// Reach composite values: folds every active transient screen effect into the map's global grading before building one colour matrix, gamma and noise.
+	public PostFrame EvaluateReach( ReachGrading global, Vector3 eye, Vector3 forward, bool firstPerson = false )
+	{
+		var g = global;
+		var dir = forward.Normal;
+		foreach ( var instance in _instances )
+		{
+			if ( !instance.Tag.IsReachEnabled() )
+				continue;
+			var to = instance.Position - eye;
+			var distance = to.Length;
+			var angle = distance > 1e-6f ? MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, dir ), -1, 1 ) ) : 0;
+			var attached = instance.Attached is not null;
+			foreach ( var e in instance.Tag.Effects )
+				g = g.AddElement( e, distance, angle, instance.Age, attached, firstPerson );
+		}
+
+		var m = g.ColorMatrix();
+		return new PostFrame(
+			new Vector4( m[0].X, m[0].Y, m[0].Z, m[0].W ),
+			new Vector4( m[1].X, m[1].Y, m[1].Z, m[1].W ),
+			new Vector4( m[2].X, m[2].Y, m[2].Z, m[2].W ),
+			1,
+			g.ExposureStops )
+		{
+			Reach = new Vector4( 1, 0.5f * g.Gamma, g.DarknessNoise, g.AdditiveNoise ),
+		};
 	}
 
 	// c' = Hue( Filter( Saturation( c ) ) ) as row vectors, its transpose's first three rows for the shader's dot( row, ( c, 1 ) ).

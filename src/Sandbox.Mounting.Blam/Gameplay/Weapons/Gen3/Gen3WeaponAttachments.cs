@@ -76,21 +76,28 @@ internal sealed class Gen3WeaponAttachments
 		float TurnOnTime,
 		bool Stowed = false,
 		bool Venting = false,
-		float VentingTime = 0f );
+		float VentingTime = 0f,
+		float PrimaryRateOfFire = 0f,
+		bool TetherActive = false,
+		bool TetherArmed = false );
 
-	float Evaluate( string name, in Inputs input )
+	internal float Evaluate( string name, in Inputs input )
 	{
 		if ( string.IsNullOrEmpty( name ) ) return 1f;
 		var i = input;
 		float? ReadInput( string id ) => id.ToLowerInvariant() switch
 		{
 			"primary_firing" => i.PrimaryFiring,
+			"primary_rate_of_fire" => i.PrimaryRateOfFire,
 			"primary_barrel_firing_single" => !i.DualWielding ? i.PrimaryFiring : 0f,
 			"primary_barrel_firing_dual_left" => i.DualWielding && i.IsLeft ? i.PrimaryFiring : 0f,
 			"primary_barrel_firing_dual_right" => i.DualWielding && !i.IsLeft ? i.PrimaryFiring : 0f,
 			"primary_trigger_down" => i.TriggerDown ? 1f : 0f,
 			"primary_ammunition" => i.Ammunition,
 			"primary_charged" => i.Charge,
+			"primary_charged_with_cooldown" => i.Charge,
+			"tether_indicator" => i.TetherActive ? 1f : 0f,
+			"tether_trigger" => i.TetherArmed ? 1f : 0f,
 			"overheated" => i.Overheated ? 1f : 0f,
 			"is_venting" => i.Venting ? 1f : 0f,
 			"venting_time" => i.VentingTime,

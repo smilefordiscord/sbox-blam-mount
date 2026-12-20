@@ -206,6 +206,23 @@ public sealed partial class Gen3Shots : GameObjectSystem<Gen3Shots>
 			if ( _flying[i].Target == id ) _flying[i].Target = default;
 	}
 
+	// Returns true while a tethered grenade from weapon is still live, with its distance in metres and arming state.
+	internal bool TetheredStatus( GameObject weapon, Vector3 eye, out float distanceMeters, out bool armed )
+	{
+		distanceMeters = 0f;
+		armed = false;
+		if ( !weapon.IsValid() ) return false;
+		for ( var i = _flying.Count - 1; i >= 0; i-- )
+		{
+			var shot = _flying[i];
+			if ( shot.Spent || !shot.Tethered || shot.Source.Weapon != weapon ) continue;
+			distanceMeters = WorldUnits.ToWorldUnits( (shot.Position - eye).Length ) * 3.048f;
+			armed = shot.LatchTicks > WorldUnits.SecondsToTicks( shot.Projectile.MaximumLatchTimeToArm );
+			return true;
+		}
+		return false;
+	}
+
 	// Releases a weapon's tethered grenade: armed holds super-detonate with EMP, short taps unlatch to their normal bounce fuse.
 	internal void ReleaseTether( GameObject weapon, int heldTicks )
 	{

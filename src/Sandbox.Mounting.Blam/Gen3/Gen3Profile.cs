@@ -142,6 +142,7 @@ sealed record Gen3Profile
 		},
 		// ODST ships Halo 3's scope bitmaps unchanged.
 		HighResScopes = global::Blam.Gen3.HighResScopes.Halo3,
+		Terminals = true,
 	};
 
 	// Readable names for Reach's bipeds, by render model name.
@@ -187,6 +188,7 @@ sealed record Gen3Profile
 		PlayerModelTitles = ReachPlayerModels,
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
+		Terminals = true,
 		// Every part has a Reach reader. Objects read through ReachTagLayouts; vehicles by VehicleReader.Reach.cs (the Falcon's rewritten vtol has no motor yet).
 		Pending = Gen3Parts.None,
 	};

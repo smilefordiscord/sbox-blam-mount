@@ -38,7 +38,7 @@ static class Gen3DecalBuilder
 	internal sealed record PreparedDecal( int Index, List<PreparedPiece> Pieces );
 
 	// A region of a level triangle under pre-lighting multiply decals, drawn as the surface with up to three of them in its albedo.
-	internal sealed record AlbedoRegion( int BspMaterial, Gen3Lighting Lighting, Gen3Cubemap Cubemap, List<DecalSystemEntry> Layers, List<Gen3Vertex> Vertices );
+	internal sealed record AlbedoRegion( int BspMaterial, Gen3Lighting Lighting, Gen3Cubemap Cubemap, List<DecalSystemEntry> Layers, List<Gen3Vertex> Vertices, AnalyticLight? AnalyticLight = null );
 
 	internal sealed record PreparedBsp( ScenarioStructureBsp Reference, StructureBspTag Bsp, List<PreparedDecal> Decals, List<AlbedoRegion> Albedo );
 
@@ -59,7 +59,7 @@ static class Gen3DecalBuilder
 
 			try
 			{
-				if ( PrepareBsp( mount, scenario, bsps, reference, placed, systems, vmf, airProbes ) is { } bsp )
+				if ( PrepareBsp( mount, cache, scenario, bsps, reference, placed, systems, vmf, airProbes ) is { } bsp )
 					prepared.Add( bsp );
 			}
 			catch ( Exception e )
@@ -70,7 +70,7 @@ static class Gen3DecalBuilder
 		return prepared;
 	}
 
-	static PreparedBsp PrepareBsp( Gen3Mount mount, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems, VmfBake vmf, List<AirProbe> airProbes )
+	static PreparedBsp PrepareBsp( Gen3Mount mount, CacheFile cache, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems, VmfBake vmf, List<AirProbe> airProbes )
 	{
 		var bsp = new StructureBspTag( reference.Bsp );
 		DecalSystemTag SystemOf( TagEntry tag )
@@ -82,7 +82,7 @@ static class Gen3DecalBuilder
 
 		var decals = BspDecals.Read( bsp, scenario );
 		if ( decals.Count == 0 )
-			return PreparePreplaced( mount, reference, bsp, SystemOf, vmf, airProbes );
+			return PreparePreplaced( mount, cache, bsps, reference, bsp, SystemOf, vmf, airProbes );
 		if ( reference.Lightmap is null )
 			return null;
 
@@ -184,52 +184,219 @@ static class Gen3DecalBuilder
 		return prepared.Count == 0 && albedo.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, albedo );
 	}
 
-	// Reach's preplaced decals: strips already projected onto the BSP in sbsp +0x328/+0x334/+0x340, clipped to their 0..1 texture rectangle, lit by the nearest vMF air probe (or the sky's probe), and drawn through the same DecalBatches / CreateDecal path.
-	static PreparedBsp PreparePreplaced( Gen3Mount mount, ScenarioStructureBsp reference, StructureBspTag bsp, Func<TagEntry, DecalSystemTag> systemOf, VmfBake vmf, List<AirProbe> airProbes )
+	// Reach's preplaced decals: baked strips in sbsp +0x328/+0x334/+0x340 clipped to 0..1, matched to underlying BSP triangles so pre-lighting multiply decals enter the surface albedo pass and blended decals inherit per-pixel/per-vertex lightmaps and LightLike surface specular (falling back to Reach LightmapSampler, then air probes/sky).
+	static PreparedBsp PreparePreplaced( Gen3Mount mount, CacheFile cache, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, StructureBspTag bsp, Func<TagEntry, DecalSystemTag> systemOf, VmfBake vmf, List<AirProbe> airProbes )
 	{
 		var preplaced = PreplacedDecals.Read( bsp );
 		if ( preplaced.Count == 0 )
 			return null;
 
-		LightProbe ProbeAt( System.Numerics.Vector3 point )
-		{
-			if ( airProbes is { Count: > 0 } )
-				return airProbes.MinBy( a => System.Numerics.Vector3.DistanceSquared( a.Position, point ) ).Probe;
-			return vmf?.Sky;
-		}
-
-		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
-		var prepared = new List<PreparedDecal>();
+		var clippedItems = new List<(int Index, DecalSystemTag System, DecalSystemEntry Entry, int Definition, System.Numerics.Vector3 Center, List<DecalVertex> Verts, System.Numerics.Vector3 Min, System.Numerics.Vector3 Max)>( preplaced.Count );
+		var regions = new List<(System.Numerics.Vector3 Min, System.Numerics.Vector3 Max)>( preplaced.Count );
+		var pad = new System.Numerics.Vector3( 0.1f );
 		for ( var i = 0; i < preplaced.Count; i++ )
 		{
 			var decal = preplaced[i];
 			if ( decal.DecalSystem is null || decal.DecalSystem.Class != DecalSystemTag.Class )
 				continue;
-
 			var system = systemOf( decal.DecalSystem );
 			if ( decal.Definition < 0 || decal.Definition >= system.Decals.Count )
 				continue;
-
 			var clipped = PreplacedDecals.Clip( decal );
 			if ( clipped.Count < 3 )
 				continue;
-
-			var entry = system.Decals[decal.Definition];
-			var probe = ProbeAt( decal.Center );
-			var lighting = probe is not null ? Gen3Lighting.PerVertex : Gen3Lighting.Flat;
-			var light = probe is not null ? ReachVmf.Vertex( probe ) : default;
-			var name = $"{mount.BuiltName( path )}/decals/{MccMount.ResourcePath( system.Tag.Path )}_{decal.Definition}_{lighting.ToString().ToLowerInvariant()}.vmat";
-			var vertices = new List<Gen3Vertex>( clipped.Count );
 			var (min, max) = (new System.Numerics.Vector3( float.MaxValue ), new System.Numerics.Vector3( float.MinValue ));
-			foreach ( var v in clipped )
+			for ( var k = 0; k < clipped.Count; k++ )
+				(min, max) = (System.Numerics.Vector3.Min( min, clipped[k].Position ), System.Numerics.Vector3.Max( max, clipped[k].Position ));
+			clippedItems.Add( (i, system, system.Decals[decal.Definition], decal.Definition, decal.Center, clipped, min, max) );
+			regions.Add( (min - pad, max + pad) );
+		}
+		if ( clippedItems.Count == 0 )
+			return null;
+
+		var lightmapBsp = reference.Lightmap is null ? null : new LightmapBspTag( reference.Lightmap );
+		var surfaces = lightmapBsp is null ? null : DecalSurfaces.Build( bsp, lightmapBsp, lightmapBsp.Geometry(), bsp.LoadResources(), regions, vmf );
+		var cubemapOf = surfaces is null ? null : StructureBspBuilder.Cubemaps( bsps, reference );
+		var sampler = LightmapSampler.For( cache );
+
+		VertexLighting FallbackLight( System.Numerics.Vector3 point, out Gen3Lighting lighting )
+		{
+			if ( sampler?.Sample( point + new System.Numerics.Vector3( 0, 0, 0.25f ), 2f ) is { Vmf: true } sample )
 			{
-				vertices.Add( Vertex( v with { Light = light } ) );
-				(min, max) = (System.Numerics.Vector3.Min( min, v.Position ), System.Numerics.Vector3.Max( max, v.Position ));
+				lighting = Gen3Lighting.PerVertex;
+				return new VertexLighting( default, sample.C0, sample.C1, sample.C2, sample.C3 );
 			}
-			prepared.Add( new PreparedDecal( i, [new PreparedPiece( entry, lighting, "", null, name, vertices, [(-1, min, max)] )] ) );
+			var probe = airProbes is { Count: > 0 }
+				? airProbes.MinBy( a => System.Numerics.Vector3.DistanceSquared( a.Position, point ) ).Probe
+				: vmf?.Sky;
+			if ( probe is not null )
+			{
+				lighting = Gen3Lighting.PerVertex;
+				return ReachVmf.Vertex( probe );
+			}
+			lighting = Gen3Lighting.Flat;
+			return default;
 		}
 
-		return prepared.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, [] );
+		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
+		var prepared = new List<PreparedDecal>();
+		var albedoTris = new List<(int Decal, DecalSystemEntry Entry, int Triangle, DecalVertex V0, DecalVertex V1, DecalVertex V2)>();
+
+		foreach ( var item in clippedItems )
+		{
+			var isAlbedo = Gen3Materials.IsAlbedoDecal( item.Entry );
+			var litAsSurface = Gen3Materials.LitAsSurface( item.Entry.RenderMethod );
+			var groups = new Dictionary<(Gen3Lighting Lighting, TagEntry Surface, string Terms), (List<Gen3Vertex> Vertices, List<(int Triangle, System.Numerics.Vector3 Min, System.Numerics.Vector3 Max)> Triangles)>();
+
+			void AddBlendedTri( Gen3Lighting lighting, TagEntry surface, string terms, int surfTri, DecalVertex a, DecalVertex b, DecalVertex c )
+			{
+				var key = (lighting, surface, terms);
+				if ( !groups.TryGetValue( key, out var bucket ) )
+					groups[key] = bucket = (new List<Gen3Vertex>(), new List<(int, System.Numerics.Vector3, System.Numerics.Vector3)>());
+				bucket.Vertices.Add( Vertex( a ) );
+				bucket.Vertices.Add( Vertex( b ) );
+				bucket.Vertices.Add( Vertex( c ) );
+				var tmin = System.Numerics.Vector3.Min( a.Position, System.Numerics.Vector3.Min( b.Position, c.Position ) );
+				var tmax = System.Numerics.Vector3.Max( a.Position, System.Numerics.Vector3.Max( b.Position, c.Position ) );
+				bucket.Triangles.Add( (surfTri, tmin, tmax) );
+			}
+
+			for ( var t = 0; t + 2 < item.Verts.Count; t += 3 )
+			{
+				var (v0, v1, v2) = (item.Verts[t], item.Verts[t + 1], item.Verts[t + 2]);
+				var triNormal = System.Numerics.Vector3.Cross( v1.Position - v0.Position, v2.Position - v0.Position );
+				triNormal = triNormal.LengthSquared() > 1e-12f ? System.Numerics.Vector3.Normalize( triNormal ) : v0.Normal;
+
+				var matched = surfaces is null ? -1 : MatchSurfaceTriangle( surfaces, v0.Position, v1.Position, v2.Position, triNormal );
+				if ( matched >= 0 )
+				{
+					if ( isAlbedo )
+					{
+						albedoTris.Add( (item.Index, item.Entry, matched, v0, v1, v2) );
+						continue;
+					}
+
+					var (ia, ib, ic, groupIndex, bspMaterial) = surfaces.Triangles[matched];
+					var (va, vb, vc) = (surfaces.Vertices[ia], surfaces.Vertices[ib], surfaces.Vertices[ic]);
+					var group = surfaces.Groups[groupIndex];
+					var lighting = Lighting( group );
+					var surface = litAsSurface && bspMaterial >= 0 && bspMaterial < bsp.Materials.Count ? bsp.Materials[bspMaterial] : null;
+					var terms = surface is null ? "" : Gen3Materials.SurfaceTermsKey( item.Entry.RenderMethod, ShaderTag.Get( surface ) );
+
+					DecalVertex SampleFromSurface( DecalVertex v )
+					{
+						var st = Barycentric( v.Position, va.Position, vb.Position, vc.Position );
+						var lm = va.LightmapTexCoord + st.X * (vb.LightmapTexCoord - va.LightmapTexCoord) + st.Y * (vc.LightmapTexCoord - va.LightmapTexCoord);
+						var light = new VertexLighting(
+							va.Light.Intensity + st.X * (vb.Light.Intensity - va.Light.Intensity) + st.Y * (vc.Light.Intensity - va.Light.Intensity),
+							va.Light.C0 + st.X * (vb.Light.C0 - va.Light.C0) + st.Y * (vc.Light.C0 - va.Light.C0),
+							va.Light.C1 + st.X * (vb.Light.C1 - va.Light.C1) + st.Y * (vc.Light.C1 - va.Light.C1),
+							va.Light.C2 + st.X * (vb.Light.C2 - va.Light.C2) + st.Y * (vc.Light.C2 - va.Light.C2),
+							va.Light.C3 + st.X * (vb.Light.C3 - va.Light.C3) + st.Y * (vc.Light.C3 - va.Light.C3) );
+						return v with { LightmapTexCoord = lm, Light = light };
+					}
+
+					AddBlendedTri( lighting, surface, terms, matched, SampleFromSurface( v0 ), SampleFromSurface( v1 ), SampleFromSurface( v2 ) );
+					continue;
+				}
+
+				var centroid = (v0.Position + v1.Position + v2.Position) * (1f / 3f);
+				var fallback = FallbackLight( centroid, out var fbLighting );
+				AddBlendedTri( fbLighting, null, "", -1, v0 with { Light = fallback }, v1 with { Light = fallback }, v2 with { Light = fallback } );
+			}
+
+			if ( groups.Count > 0 )
+			{
+				var own = new List<PreparedPiece>( groups.Count );
+				foreach ( var ((lighting, surface, terms), (vertices, triangles)) in groups )
+				{
+					var on = surface is null ? "" : $"_on_{System.IO.Path.GetFileName( Halo3Mount.ResourcePath( surface.Path ) )}";
+					var name = $"{mount.BuiltName( path )}/decals/{MccMount.ResourcePath( item.System.Tag.Path )}_{item.Definition}_{lighting.ToString().ToLowerInvariant()}{on}.vmat";
+					own.Add( new PreparedPiece( item.Entry, lighting, terms, surface, name, vertices, triangles ) );
+				}
+				prepared.Add( new PreparedDecal( item.Index, own ) );
+			}
+		}
+
+		// Pre-lighting multiply decals matched onto BSP triangles: split overlaps and bake into surface albedo layers just like Halo 3.
+		var albedo = new List<AlbedoRegion>();
+		if ( surfaces is not null && albedoTris.Count > 0 )
+		{
+			foreach ( var byTri in albedoTris.GroupBy( x => x.Triangle ) )
+			{
+				var (ia, ib, ic, groupIndex, bspMaterial) = surfaces.Triangles[byTri.Key];
+				var (va, vb, vc) = (surfaces.Vertices[ia], surfaces.Vertices[ib], surfaces.Vertices[ic]);
+				var group = surfaces.Groups[groupIndex];
+				var lighting = Lighting( group );
+				var cubemap = cubemapOf( group.Instance >= 0
+					? StructureBspBuilder.InstanceCubemap( bsp, bsp.Instances[group.Instance] )
+					: bsp.Clusters.FirstOrDefault( c => c.Mesh == group.Mesh )?.Cubemaps.FirstOrDefault() );
+				var pieces = new List<(int Decal, System.Numerics.Vector2[] Polygon, DecalUvMap Uv, DecalSystemEntry Entry)>();
+				foreach ( var x in byTri )
+				{
+					var st = new[]
+					{
+						Barycentric( x.V0.Position, va.Position, vb.Position, vc.Position ),
+						Barycentric( x.V1.Position, va.Position, vb.Position, vc.Position ),
+						Barycentric( x.V2.Position, va.Position, vb.Position, vc.Position ),
+					};
+					var uvs = new[] { x.V0.TexCoord, x.V1.TexCoord, x.V2.TexCoord };
+					if ( DecalUvMap.Fit( st, uvs ) is { } uv )
+						pieces.Add( (x.Decal, st, uv, x.Entry) );
+				}
+				foreach ( var region in DecalOverlay.Overlay( pieces.Select( ( x, n ) => (x.Decal, n, x.Polygon, x.Uv) ) ) )
+				{
+					var layers = region.Layers.Take( 3 ).ToList();
+					var points = region.Polygon.Select( st => SurfaceVertex( va, vb, vc, st, layers.Select( l => l.Uv.At( st ) ).ToList() ) ).ToList();
+					var vertices = new List<Gen3Vertex>();
+					for ( var k = 1; k + 1 < points.Count; k++ )
+					{
+						vertices.Add( points[0] );
+						vertices.Add( points[k] );
+						vertices.Add( points[k + 1] );
+					}
+					var analytic = group.Instance >= 0 ? BspSurfaceLighting.InstanceAnalyticLight( lightmapBsp, bsp.Instances[group.Instance], vmf ) : null;
+					albedo.Add( new AlbedoRegion( bspMaterial, lighting, cubemap, layers.Select( l => pieces[l.Piece].Entry ).ToList(), vertices, analytic ) );
+				}
+			}
+		}
+
+		return prepared.Count == 0 && albedo.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, albedo );
+	}
+
+	// Finds the BSP surface triangle directly beneath a clipped preplaced decal triangle (matching face normal, coplanar within 0.08 wu, centroid inside).
+	static int MatchSurfaceTriangle( DecalSurfaces surfaces, System.Numerics.Vector3 p0, System.Numerics.Vector3 p1, System.Numerics.Vector3 p2, System.Numerics.Vector3 triNormal )
+	{
+		var centroid = (p0 + p1 + p2) * (1f / 3f);
+		var pad = new System.Numerics.Vector3( 0.05f );
+		var min = System.Numerics.Vector3.Min( p0, System.Numerics.Vector3.Min( p1, p2 ) ) - pad;
+		var max = System.Numerics.Vector3.Max( p0, System.Numerics.Vector3.Max( p1, p2 ) ) + pad;
+		var best = -1;
+		var bestScore = float.MaxValue;
+		foreach ( var t in surfaces.Near( min, max ) )
+		{
+			var (ia, ib, ic, _, _) = surfaces.Triangles[t];
+			var a = surfaces.Vertices[ia].Position;
+			var b = surfaces.Vertices[ib].Position;
+			var c = surfaces.Vertices[ic].Position;
+			var n = System.Numerics.Vector3.Cross( b - a, c - a );
+			var nLenSq = n.LengthSquared();
+			if ( nLenSq < 1e-12f ) continue;
+			n /= MathF.Sqrt( nLenSq );
+			if ( System.Numerics.Vector3.Dot( triNormal, n ) < 0.65f ) continue;
+			var dist = MathF.Abs( System.Numerics.Vector3.Dot( centroid - a, n ) );
+			if ( dist > 0.08f ) continue;
+			var st = Barycentric( centroid, a, b, c );
+			var outside = MathF.Max( 0f, -st.X ) + MathF.Max( 0f, -st.Y ) + MathF.Max( 0f, st.X + st.Y - 1f );
+			if ( outside > 0.15f ) continue;
+			var score = dist + outside * 0.5f;
+			if ( score < bestScore )
+			{
+				bestScore = score;
+				best = t;
+			}
+		}
+		return best;
 	}
 
 	static void BuildBsp( Gen3Mount mount, CacheFile cache, PreparedBsp prepared, Dictionary<(DecalSystemEntry, Gen3Lighting, Gen3Lightmap, string), Material> materials, List<Model> models )
@@ -244,20 +411,20 @@ static class Gen3DecalBuilder
 		var materialIds = new Dictionary<Material, int>();
 
 		// Pre-lighting multiply decals: drawn as the surface under them, its own material (as StructureBspBuilder names and makes it: lighting path, cube map) with up to three decals in its albedo, per BSP material, lighting, cube map and decals.
-		var surfaceMaterials = new Dictionary<(int, Gen3Lighting, Gen3Cubemap, DecalSystemEntry, DecalSystemEntry, DecalSystemEntry), Material>();
-		Material SurfaceMaterial( int bspMaterial, Gen3Lighting lighting, Gen3Cubemap cubemap, IReadOnlyList<DecalSystemEntry> layers )
+		var surfaceMaterials = new Dictionary<(int, Gen3Lighting, Gen3Cubemap, AnalyticLight?, DecalSystemEntry, DecalSystemEntry, DecalSystemEntry), Material>();
+		Material SurfaceMaterial( int bspMaterial, Gen3Lighting lighting, Gen3Cubemap cubemap, AnalyticLight? analyticLight, IReadOnlyList<DecalSystemEntry> layers )
 		{
 			if ( bspMaterial < 0 || bspMaterial >= bsp.Materials.Count || bsp.Materials[bspMaterial] is not { } shader )
 				return null;
 			// The level's own material reflects no cube map where its shader doesn't (Gen3Materials.UsesDynamicCubemap).
 			if ( cubemap is not null && !Gen3Materials.UsesDynamicCubemap( shader ) )
 				cubemap = null;
-			var key = (bspMaterial, lighting, cubemap, layers.ElementAtOrDefault( 0 ), layers.ElementAtOrDefault( 1 ), layers.ElementAtOrDefault( 2 ));
+			var key = (bspMaterial, lighting, cubemap, analyticLight, layers.ElementAtOrDefault( 0 ), layers.ElementAtOrDefault( 1 ), layers.ElementAtOrDefault( 2 ));
 			if ( surfaceMaterials.TryGetValue( key, out var material ) )
 				return material;
 			// A copy: Gen3Materials.Create shares the level's own material.
 			var name = StructureBspBuilder.MaterialName( mount.BuiltName( path ), shader, lighting, cubemap );
-			material = Gen3MaterialParams.CreateCopy( mount.Materials.Create( name, shader, lighting, lighting == Gen3Lighting.PerPixel ? lightmap : null, cubemap: cubemap ), name.Replace( ".vmat", $"_decal{surfaceMaterials.Count}.vmat" ) );
+			material = Gen3MaterialParams.CreateCopy( mount.Materials.Create( name, shader, lighting, lighting == Gen3Lighting.PerPixel ? lightmap : null, cubemap: cubemap, analyticLight: analyticLight ), name.Replace( ".vmat", $"_decal{surfaceMaterials.Count}.vmat" ) );
 			if ( material is not null )
 			{
 				for ( var k = 0; k < layers.Count; k++ )
@@ -302,7 +469,7 @@ static class Gen3DecalBuilder
 
 		foreach ( var region in albedo )
 		{
-			if ( SurfaceMaterial( region.BspMaterial, region.Lighting, region.Cubemap, region.Layers ) is not { } material )
+			if ( SurfaceMaterial( region.BspMaterial, region.Lighting, region.Cubemap, region.AnalyticLight, region.Layers ) is not { } material )
 				continue;
 			if ( !meshes.TryGetValue( material, out var vertices ) )
 				meshes[material] = vertices = new List<Gen3Vertex>();

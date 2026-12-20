@@ -3,6 +3,8 @@
 //
 // MCC draws an opaque material in two passes: an albedo pass into a G-buffer, then a lighting entry point (static_per_pixel for lightmapped BSP surfaces, static_per_vertex, static_sh / static_prt_* for objects) reading it back. Here both happen in one pass: albedo, normal and lighting inline.
 //
+// Reach's glass (rmgl), fur (rmfu) and mux (rmmx) definitions draw here too, through modes of their own (docs/reach/shader-groups.md).
+//
 // Each render method category is a mode number the mount sets from the tag's chosen option (Halo3/Halo3Materials.cs), so one shader covers the option combinations: g_flAlbedoMode, g_flBumpMode, g_flSpecularMaskMode, g_flMaterialModel, g_flEnvMode, g_flSelfIllumMode, g_flParallaxMode. Only what changes pipeline state is a variant: halo3_shader_transparent.shader (HALO3_TRANSPARENT, the blend's pipeline as F_BLEND_MODE, the blend itself as g_flBlendMode, see H3_SHARED_BLEND) and halo3_terrain.shader (HALO3_TERRAIN, up to four materials by blend map), both made by tools/write-shader-variants.ps1.
 //
 // Static lighting (g_flLightingMode): 1 the BSP's L1 SH lightmap (two DXT5 texture arrays, bindless, with the Lbsp's five decode scales), 2 L1 SH per vertex (Halo3Vertex.Sh0..Sh3), 3 an L2 SH probe per object (render attributes Halo3ProbeSh0..8; a neutral ambient until set), 0 a neutral ambient. Lighting is linear HDR radiance; the result goes through exposure and a tone curve to land near MCC's frame (see FinishColor).
@@ -618,6 +620,19 @@ SamplerState g_sLightmap < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAM
 	#define g_vOverlayDetailMapXform H3Param( 137, float4( 1.0, 1.0, 0.0, 0.0 ) )
 	#define g_vOverlayDetailMapScroll H3Param( 138, float4( 0.0, 0.0, 0.0, 0.0 ) )
 	#define g_flOverlayDetailMapSrgb H3Param( 136, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	// Reach glass's opacity_texture, fur's warp_map and mux's material_map.
+	#define g_tOpacityTexture H3Texture( 260, float4( 1.0, 1.0, 1.0, 1.0 ) )
+	#define g_vOpacityTextureXform H3Param( 261, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vOpacityTextureScroll H3Param( 262, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flOpacityTextureSrgb H3Param( 260, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_tWarpMap H3Texture( 263, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vWarpMapXform H3Param( 264, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vWarpMapScroll H3Param( 265, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flWarpMapSrgb H3Param( 263, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
+	#define g_tMaterialMap H3Texture( 266, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_vMaterialMapXform H3Param( 267, float4( 1.0, 1.0, 0.0, 0.0 ) )
+	#define g_vMaterialMapScroll H3Param( 268, float4( 0.0, 0.0, 0.0, 0.0 ) )
+	#define g_flMaterialMapSrgb H3Param( 266, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
 
 	// Water's refraction reads the frame behind from a copy (as MCC's water reads scene_ldr_texture).
 	#if HALO3_WATER
@@ -757,6 +772,33 @@ float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >
 
 // 1 on Reach's materials (Gen3Look.Reach): fogged by ReachFog, finished with Reach's gamma 2 curve.
 #define g_flReachLook H3Param( 248, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+
+// Reach glass (rmgl): opacity_fresnel_coefficient, opacity_fresnel_curve_steepness, opacity_fresnel_curve_bias, and its alpha blend source (Gen3MaterialModes.AlphaBlendSource; 0 for every other definition).
+#define g_flOpacityFresnelCoefficient H3Param( 252, float4( 1.0, 3.0, 0.0, 0.0 ) ).x
+#define g_flOpacityFresnelSteepness H3Param( 252, float4( 1.0, 3.0, 0.0, 0.0 ) ).y
+#define g_flOpacityFresnelBias H3Param( 252, float4( 1.0, 3.0, 0.0, 0.0 ) ).z
+#define g_flAlphaBlendSource H3Param( 252, float4( 1.0, 3.0, 0.0, 0.0 ) ).w
+// Reach glass's env_roughness_offset, and mux's blend_material_scale and blend_material_offset.
+#define g_flEnvRoughnessOffset H3Param( 253, float4( 0.5, 1.0, 0.0, 0.0 ) ).x
+#define g_flMuxBlendScale H3Param( 253, float4( 0.5, 1.0, 0.0, 0.0 ) ).y
+#define g_flMuxBlendOffset H3Param( 253, float4( 0.5, 1.0, 0.0, 0.0 ) ).z
+// Reach fur (rmfu): fur_deep_color and fur_intensity, fur_tint_color and fur_alpha_scale, fur_shear_x, fur_shear_y and fur_fix, warp_amount_x and warp_amount_y.
+#define g_vFurDeepColor H3Param( 254, float4( 0.0, 0.0, 0.0, 1.0 ) ).xyz
+#define g_flFurIntensity H3Param( 254, float4( 0.0, 0.0, 0.0, 1.0 ) ).w
+#define g_vFurTintColor H3Param( 255, float4( 1.0, 1.0, 1.0, 0.0 ) ).xyz
+#define g_flFurAlphaScale H3Param( 255, float4( 1.0, 1.0, 1.0, 0.0 ) ).w
+#define g_flFurShearX H3Param( 256, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+#define g_flFurShearY H3Param( 256, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
+#define g_flFurFix H3Param( 256, float4( 0.0, 0.0, 0.0, 0.0 ) ).z
+#define g_flWarpAmountX H3Param( 257, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+#define g_flWarpAmountY H3Param( 257, float4( 0.0, 0.0, 0.0, 0.0 ) ).y
+// Reach mux (rmmx): its base, detail and bump texture arrays as bindless indices (-1: the slot's 2D texture instead) with their sRGB flags, and the bump array's unsigned flag.
+#define g_flMuxBaseArray H3Param( 258, float4( -1.0, 0.0, -1.0, 0.0 ) ).x
+#define g_flMuxBaseArraySrgb H3Param( 258, float4( -1.0, 0.0, -1.0, 0.0 ) ).y
+#define g_flMuxDetailArray H3Param( 258, float4( -1.0, 0.0, -1.0, 0.0 ) ).z
+#define g_flMuxDetailArraySrgb H3Param( 258, float4( -1.0, 0.0, -1.0, 0.0 ) ).w
+#define g_flMuxBumpArray H3Param( 259, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+#define g_flMuxBumpArrayUnsigned H3Param( 259, float4( -1.0, 0.0, 0.0, 0.0 ) ).y
 
 // An object's L2 SH probe (Halo3Lightmap.SetProbe): RGB per coefficient, D3DX order; Halo3HasProbe 1 once set.
 float4 g_vProbeSh0Attr < Attribute( "Halo3ProbeSh0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -1579,6 +1621,61 @@ float H3VmfAreaTable( Halo3Light l, float3 r, float roughness )
 	return lerp( a, b, slice - first ) * 3;
 }
 
+// Reach glass's opacity fresnel (rmgl's alpha blend sources with a fresnel): coefficient (1 - Ng.V)^steepness + bias off the geometric normal, 0 where the surface faces away.
+float H3GlassOpacityFresnel( H3Surface s )
+{
+	float nv = dot( s.VertexNormal, s.View );
+	if ( g_flAlphaBlendSource < 1.5 || nv <= 0 )
+		return 0;
+	return saturate( g_flOpacityFresnelCoefficient * pow( max( 1 - saturate( nv ), 1e-6 ), g_flOpacityFresnelSteepness ) + g_flOpacityFresnelBias );
+}
+
+// Reach glass's environment map toward r (a mid grey without a cube): per_pixel's own cube at level (env_roughness_offset - 0.5) x 8, dynamic's baked cube at ((env_roughness_offset - 0.5) x 2 + analytical_roughness) x 4.
+float3 H3ReachGlassEnv( float3 r )
+{
+	float3 cube = 0.5;
+	#if !HALO3_TERRAIN
+		if ( g_flHasEnvMap > 0.5 || g_flHasObjectEnvMap > 0.5 )
+		{
+			float3 dir = float3( r.x, -r.y, r.z );
+			if ( g_flEnvMode < 1.5 )
+				cube = H3SampleEnv( dir, max( 0, ( g_flEnvRoughnessOffset - 0.5 ) * 8 ) );
+			else
+			{
+				float4 raw = H3SampleEnvRaw( dir, max( 0, ( ( g_flEnvRoughnessOffset - 0.5 ) * 2 + g_flAnalyticalRoughness ) * 4 ) );
+				cube = raw.rgb * raw.a * 256;
+			}
+		}
+	#endif
+	return cube;
+}
+
+// Lit colour of Reach glass (rmgl, docs/reach/shader-groups.md): N.L diffuse from the analytic light only, a (p + 1) (R.L)^p highlight and the environment map lit by the ambient plus a wrapped analytic light, both tinted from the normal tint to the glancing tint and raised by the opacity fresnel.
+float3 H3ReachGlassShade( H3Surface s, float3 sunDirection, float3 sunIntensity, float3 ambient )
+{
+	float3 n = s.Normal, v = s.View;
+	float nv = dot( v, n );
+	float nl = dot( sunDirection, n );
+	float3 r = 2 * nv * n - v;
+	float fresnel = pow( max( 1 - saturate( nv ), 1e-6 ), g_flFresnelCurveSteepness );
+	float3 tint = lerp( g_vNormalSpecularTint * ( 1 - g_flAlbedoSpecularTintBlend ), g_vGlancingSpecularTint, fresnel );
+	float power = max( g_flAnalyticalPower, 1e-3 );
+	float3 specular = max( tint * pow( saturate( dot( r, sunDirection ) ), power ) * ( power + 1 ) * sunIntensity, 0 ) * g_flAnalyticalSpecular;
+	float3 diffuse = saturate( nl ) * sunIntensity / HaloPi * g_flDiffuseCoefficient;
+	float raise = 1 + H3GlassOpacityFresnel( s );
+	float3 color = specular * raise * s.Prt + diffuse * s.Albedo;
+	g_vDebugSpecular = specular * raise;
+	g_flDebugRoughness = saturate( g_flEnvRoughnessOffset );
+	if ( g_flEnvMode > 0.5 )
+	{
+		float3 envLight = ambient + saturate( nl * 0.45 + 0.55 ) * sunIntensity * 0.25 * tint;
+		float3 env = H3ReachGlassEnv( r ) * max( envLight, 0 ) * g_vEnvTint * g_flEnvContribution * raise * s.Prt;
+		color += env;
+		g_vDebugEnv = env;
+	}
+	return color;
+}
+
 // Lit colour of an opaque surface under Reach's vMF light (lighting-vmf.md §4): the lobe through the diffuse table, a quarter of the ambient and the analytic light (visibility squared) as diffuse; the area table's lobe plus a quarter of the ambient as area specular; Reach's Beckmann cook_torrance or two_lobe_phong for the analytic light; the environment map scaled by that local light.
 float3 H3VmfShade( H3Surface s, Halo3Light l, float ao )
 {
@@ -1586,6 +1683,17 @@ float3 H3VmfShade( H3Surface s, Halo3Light l, float ao )
 	g_flDebugRoughness = g_flRoughness;
 	if ( model == 5 )
 		return 0;
+	if ( model == 8 )
+	{
+		// Reach fur: diffuse only, off the geometric normal, the analytic light wrapped as ((N.L + 1) / 2)^4.
+		float3 ng = s.VertexNormal;
+		float wrap = saturate( dot( l.SunDirection, ng ) * 0.5 + 0.5 );
+		wrap *= wrap;
+		float3 fur = ( H3VmfIrradiance( l, ng ) + wrap * wrap * l.SunIntensity * l.VmfVisibility ) / HaloPi * s.Prt;
+		return fur * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) * s.Albedo * g_flDiffuseCoefficient * H3SunShadowFactor( l, ng, s.SunVisibility );
+	}
+	if ( model == 9 )
+		return H3ReachGlassShade( s, l.SunDirection, l.SunIntensity, 0.25 * ( l.VmfLobe + l.VmfAmbient ) ) * H3SunShadowFactor( l, s.Normal, s.SunVisibility );
 
 	float3 n = s.Normal, v = s.View, ld = l.SunDirection;
 	float nv = dot( v, n );
@@ -1674,6 +1782,10 @@ float3 H3Shade( H3Surface s, Halo3Light l, float ao = 1.0 )
 	g_flDebugRoughness = envRoughness;
 	if ( model == 5 )
 		return 0;
+
+	// Reach's glass under a light without the vMF bundle: the SH toward the reflection as its ambient.
+	if ( model == 9 )
+		return H3ReachGlassShade( s, l.SunDirection, l.SunIntensity, H3ShRadiance( l, 2 * dot( s.View, s.Normal ) * s.Normal - s.View, 1 ) ) * shadow;
 
 	float3 specular = 0;
 	float diffuseScale = g_flDiffuseCoefficient;
@@ -1870,6 +1982,86 @@ float3 H3SelfIllumination( float2 uv, float3 albedo, float2 viewTs = 0, float ex
 	#endif
 }
 
+#if !HALO3_TERRAIN
+// Reach fur (rmfu's fur_multilayer albedo, docs/reach/shader-groups.md): the hair map stepped 4 x layers_of_4 times along the sheared view, each sample depth_darken dimmer, averaged; tinted and lifted by the deep colour, times the tint map at the warped uv.
+float4 H3FurAlbedo( float2 uv, float3 viewTs )
+{
+	float2 warped = uv + SAMPLE( WarpMap, uv ).rg * float2( g_flWarpAmountX, g_flWarpAmountY );
+	float4 tint = SAMPLE( DetailMap, warped );
+	float4 xf = g_vBaseMapXform;
+	float2 st = warped * xf.xy + H3Scrolled( xf, g_vBaseMapScroll );
+	float2 gx = ddx( st ), gy = ddy( st );
+	float n = 4 * max( g_flLayersOf4, 0.25 );
+	float2 dir = normalize( float3( viewTs.xy - viewTs.z * float2( g_flFurShearX, g_flFurShearY ), viewTs.z ) ).xy;
+	float2 delta = dir * xf.xy * float2( g_flTexcoordAspectRatio, 1 ) * g_flLayerDepth / n;
+	st += delta * g_flFurFix * n;
+	float4 sum = 0;
+	float w = 1;
+	int count = min( (int)ceil( n ), 64 );
+	for ( int k = 0; k < count; k++ )
+	{
+		float4 t = g_tBaseMap.SampleGrad( g_sWrap, st, gx, gy );
+		if ( g_flBaseMapSrgb > 0.5 )
+			t.rgb = GammaToLinearSaturated( t.rgb );
+		sum += w * t;
+		st -= delta;
+		w *= g_flDepthDarken;
+	}
+	sum /= n;
+	return float4( ( sum.rgb * g_vFurTintColor + g_vFurDeepColor ) * tint.rgb * g_flFurIntensity, saturate( sum.a * g_flFurAlphaScale ) );
+}
+
+// Reach mux (rmmx): the material map's alpha, scaled, offset and wrapped, picks the layer of its base, detail and bump arrays.
+float H3MuxSelect( float2 uv )
+{
+	return frac( SAMPLE( MaterialMap, uv ).a * g_flMuxBlendScale + g_flMuxBlendOffset );
+}
+
+// A mux array's texel at the chosen layer, rounded and clamped as an array sample takes it.
+float4 H3MuxRead( float index, float srgb, float4 xform, float4 scroll, float2 uv, float select )
+{
+	Texture2DArray t = Bindless::GetTexture2DArray( (int)round( index ) );
+	uint width, height, layers;
+	t.GetDimensions( width, height, layers );
+	float layer = min( floor( select * layers + 0.5 ), max( layers, 1u ) - 1.0 );
+	float4 c = t.Sample( g_sWrap, float3( uv * xform.xy + H3Scrolled( xform, scroll ), layer ) );
+	if ( srgb > 0.5 )
+		c.rgb = GammaToLinearSaturated( c.rgb );
+	return c;
+}
+
+// Mux's albedo: the chosen base and detail layers times the detail multiplier, alpha 0 as Reach's; a slot without an array reads its 2D texture.
+float4 H3MuxAlbedo( float2 uv )
+{
+	float select = H3MuxSelect( uv );
+	float4 base = g_flMuxBaseArray >= 0 ? H3MuxRead( g_flMuxBaseArray, g_flMuxBaseArraySrgb, g_vBaseMapXform, g_vBaseMapScroll, uv, select ) : SAMPLE( BaseMap, uv );
+	float4 detail = g_flMuxDetailArray >= 0 ? H3MuxRead( g_flMuxDetailArray, g_flMuxDetailArraySrgb, g_vDetailMapXform, g_vDetailMapScroll, uv, select ) : SAMPLE( DetailMap, uv );
+	return float4( base.rgb * detail.rgb * DetailMultiplier, 0 );
+}
+
+// Mux's tangent normal from the chosen bump layer.
+float3 H3MuxBump( float2 uv )
+{
+	if ( g_flMuxBumpArray < 0 )
+		return H3BumpNormal( SAMPLE( BumpMap, uv ), g_flBumpMapUnsigned );
+	return H3BumpNormal( H3MuxRead( g_flMuxBumpArray, 0, g_vBumpMapXform, g_vBumpMapScroll, uv, H3MuxSelect( uv ) ), g_flMuxBumpArrayUnsigned );
+}
+
+// Reach glass's opacity by its alpha blend source: the albedo's or the opacity texture's alpha, the opacity fresnel added as 1 - (1 - a)(1 - fresnel) for the sources with one.
+float H3ReachGlassOpacity( H3Surface s, float2 uv )
+{
+	int source = (int)round( g_flAlphaBlendSource );
+	float a = s.Alpha;
+	if ( source >= 3 )
+	{
+		float4 o = SAMPLE( OpacityTexture, uv );
+		// opacity_map_rgb and opacity_map_alpha_and_albedo_alpha aren't used by any shipped map; their reading here is a guess.
+		a = source == 4 ? dot( o.rgb, LumaWeights ) : source == 5 ? o.a * s.Alpha : o.a;
+	}
+	return saturate( 1 - ( 1 - a ) * ( 1 - H3GlassOpacityFresnel( s ) ) );
+}
+#endif
+
 // ---- Albedo (albedo category). Returns linear albedo, alpha = the specular mask from diffuse / opacity.
 #if !HALO3_TERRAIN
 float4 H3Albedo( float2 uv, float3 viewWs, float3 normalWs )
@@ -1877,6 +2069,8 @@ float4 H3Albedo( float2 uv, float3 viewWs, float3 normalWs )
 	int mode = (int)round( g_flAlbedoMode );
 	if ( mode == 2 )
 		return g_vAlbedoColor;
+	if ( mode == 13 )
+		return H3MuxAlbedo( uv );
 
 	float4 base = SAMPLE( BaseMap, uv );
 	float4 detail = g_flDetailMapClamp > 0.5
@@ -2094,6 +2288,15 @@ H3LightSpecular H3MaterialLightSpecular( H3Surface s )
 		spec.Scale = lerp( tint, s.Albedo, g_flAlbedoSpecularTintBlend ) * scale;
 		spec.Power = max( lerp( g_flNormalSpecularPower, g_flGlancingSpecularPower, blend ), 1e-3 );
 	}
+	else if ( model == 9 )
+	{
+		// Reach glass: (p + 1) (R.L)^p at normal_specular_power, tinted as its analytic highlight and raised by the opacity fresnel (H3LightHighlight's 1 / 2 pi taken back out).
+		float blend = pow( max( 1 - saturate( dot( s.View, s.Normal ) ), 1e-6 ), g_flFresnelCurveSteepness );
+		float3 tint = lerp( g_vNormalSpecularTint * ( 1 - g_flAlbedoSpecularTintBlend ), g_vGlancingSpecularTint, blend );
+		spec.Model = 2;
+		spec.Scale = tint * g_flAnalyticalSpecular * ( 1 + H3GlassOpacityFresnel( s ) ) * 2 * HaloPi;
+		spec.Power = max( g_flNormalSpecularPower, 1e-3 );
+	}
 	return spec;
 }
 
@@ -2214,6 +2417,12 @@ float3 H3SceneLighting( PixelInput i, H3Surface s, float3 tangentNormal, float3 
 		roughness = clamp( g_flRoughness, 0.04, 1.0 );
 		diffuseScale *= s.Alpha;
 		specScale = saturate( s.SpecularMask * g_flSpecularCoefficient ).xxx;
+	}
+	else if ( model == 9 )
+	{
+		// Reach glass: its env roughness offset as the roughness, its fresnel tint as the specular colour.
+		roughness = clamp( g_flEnvRoughnessOffset, 0.04, 1.0 );
+		specScale = lerp( g_vNormalSpecularTint * ( 1 - g_flAlbedoSpecularTintBlend ), g_vGlancingSpecularTint, pow( max( 1 - nv, 1e-6 ), g_flFresnelCurveSteepness ) ) * ( 1 + H3GlassOpacityFresnel( s ) );
 	}
 
 	Material m = Material::Init( i.vPositionWithOffsetWs.xyz, i.vPositionSs );
@@ -2809,19 +3018,24 @@ float4 H3MainPs( PixelInput i )
 			H3AlphaClip( i, uv );
 		#endif
 
-		float4 albedo = H3Albedo( uv, viewWs, vertexNormal );
+		// Albedo mode 12 is Reach's fur, stepped along the tangent-space view.
+		float4 albedo = (int)round( g_flAlbedoMode ) == 12
+			? H3FurAlbedo( uv, float3( dot( viewWs, tangentWs ), dot( viewWs, binormalWs ), dot( viewWs, vertexNormal ) ) )
+			: H3Albedo( uv, viewWs, vertexNormal );
 
-		// Bump (bump_mapping): 0 off, 1 standard, 2 detail (detail_unorm, detail_masked alike, masked by the mask's red), 4 detail_blend and 5 three_detail_blend (Reach: the detail normals blended by the base map's alpha times blend_alpha, added unscaled).
+		// Bump (bump_mapping): 0 off, 1 standard, 2 detail (detail_unorm, detail_masked alike, masked by the mask's red), 4 detail_blend and 5 three_detail_blend (Reach: the detail normals blended by the base map's alpha times blend_alpha, added unscaled), 6 Reach mux's chosen bump layer.
 		float3 nt = float3( 0, 0, 1 );
 		int bumpMode = (int)round( g_flBumpMode );
-		if ( bumpMode >= 1 )
+		if ( bumpMode == 6 )
+			nt = H3MuxBump( uv );
+		else if ( bumpMode >= 1 )
 			nt = H3BumpNormal( SAMPLE( BumpMap, uv ), g_flBumpMapUnsigned );
 		if ( bumpMode == 2 || bumpMode == 3 )
 		{
 			float mask = bumpMode == 3 ? SAMPLE( BumpDetailMaskMap, uv ).r : 1;
 			nt.xy += H3BumpNormal( SAMPLE( BumpDetailMap, uv ), g_flBumpDetailMapUnsigned ).xy * g_flBumpDetailCoefficient * mask;
 		}
-		else if ( bumpMode >= 4 )
+		else if ( bumpMode == 4 || bumpMode == 5 )
 		{
 			float blend = saturate( SAMPLE( BaseMap, uv ).a * g_flBlendAlpha );
 			float2 d1 = H3BumpNormal( SAMPLE( BumpDetailMap, uv ), g_flBumpDetailMapUnsigned ).xy;
@@ -2917,9 +3131,11 @@ float4 H3MainPs( PixelInput i )
 		// Halogram edge fade: tint between centre and edge by facing.
 		float opacity = s.Alpha;
 
-		// Glass: the fresnel curve joins the opacity.
+		// Glass: the fresnel curve joins the opacity; Reach's glass takes its alpha blend source's.
 		if ( (int)round( g_flMaterialModel ) == 6 )
 			opacity = saturate( s.Alpha + H3GlassFresnel( dot( viewWs, s.Normal ) ) );
+		else if ( (int)round( g_flMaterialModel ) == 9 )
+			opacity = H3ReachGlassOpacity( s, uv );
 		if ( g_flEdgeFade > 0.5 )
 		{
 			// |N.V| as MCC's halogram templates: a sheet fades toward its edge tint seen edge on from either side.

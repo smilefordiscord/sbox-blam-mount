@@ -56,7 +56,7 @@ public sealed class ScenarioPlan
 		{
 			_byName = new Dictionary<int, ScenarioPlacement>();
 			_destroyedParents = new HashSet<int>();
-			foreach ( var placement in scenario.Placements )
+			foreach ( var placement in scenario.Placements.Concat( scenario.ArgDevices() ) )
 			{
 				if ( placement.NameIndex < 0 || placement.Object is null )
 					continue;
@@ -71,7 +71,7 @@ public sealed class ScenarioPlan
 		var skyObjects = scenario.Skies.Select( s => s.Object ).Where( o => o is not null ).ToHashSet();
 		var objects = new List<PlannedObject>();
 		var spawns = new List<PlannedSpawn>();
-		foreach ( var placement in scenario.Placements )
+		foreach ( var placement in scenario.Placements.Concat( scenario.ArgDevices() ) )
 		{
 			if ( !PlacedKinds.Contains( placement.Kind ) || !IsPlaced( placement ) || !Shown( placement ) )
 				continue;

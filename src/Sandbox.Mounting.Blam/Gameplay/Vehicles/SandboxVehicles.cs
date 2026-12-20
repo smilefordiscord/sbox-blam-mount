@@ -50,11 +50,12 @@ static class SandboxVehicles
 		new( "objects/levels/multi/shrine/behemoth/behemoth.vehi", "M312 Elephant" ),
 	];
 
-	// ODST's drivable vehicles are Halo 3's, without the troop warthog and the Elephant.
+	// ODST's drivable vehicles are Halo 3's without the Elephant (behemoth.vehi/hlmt/mode are absent from all ODST maps); the Troop Warthog is a variant on warthog.vehi.
 	public static readonly HavokEntry[] Halo3Odst =
 	[
 		new( "objects/vehicles/warthog/warthog.vehi", "M12 Warthog" ),
 		new( "objects/vehicles/warthog/warthog_gauss.vehi", "M12G1 Gauss Warthog" ),
+		new( "objects/vehicles/warthog/warthog.vehi", "M12T Troop Warthog", "troop", "warthog_troop" ),
 		new( "objects/vehicles/mongoose/mongoose.vehi", "M274 Mongoose" ),
 		new( "objects/vehicles/ghost/ghost.vehi", "Ghost" ),
 		new( "objects/vehicles/brute_chopper/brute_chopper.vehi", "Brute Chopper" ),
