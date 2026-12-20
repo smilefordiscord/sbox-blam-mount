@@ -12,19 +12,24 @@ using Vector3 = System.Numerics.Vector3;
 using Vector4 = System.Numerics.Vector4;
 
 // One point of a BSP's per-pixel lightmap: the L1 SH (c0..c3, RGB, Halo's order) and the dominant light intensity, decoded as halo3_shader decodes them (lighting.md §2).
+// Reach (Vmf): the vMF bundle in ReachVmf's layout (C0 lobe direction, C1 lobe colour, C2 ambient, C3 analytic visibility, bandwidth, gel blend), Intensity and Sun the analytic light (zero for none).
 // Normal and Albedo: the surface the sample was taken on, for the light it bounces back up (ToProbe).
 public readonly record struct LightmapSample( Vector3 C0, Vector3 C1, Vector3 C2, Vector3 C3, Vector3 Intensity, Vector3 Position, int Bsp )
 {
 	public Vector3 Normal { get; init; } = Vector3.UnitZ;
 	public Vector3 Albedo { get; init; } = new( 0.5f );
+	public bool Vmf { get; init; }
+	public Vector3 Sun { get; init; }
 
 	static readonly Vector3 Luma = new( 0.212656f, 0.715158f, 0.072186f );
 
-	// The dominant light's direction (toward the light): the luminance-weighted L1, as every probe stores it.
+	// The dominant light's direction (toward the light): the luminance-weighted L1, as every probe stores it; Reach's analytic light.
 	public Vector3 DominantDirection
 	{
 		get
 		{
+			if ( Vmf )
+				return Sun;
 			var d = new Vector3( -Vector3.Dot( C3, Luma ), -Vector3.Dot( C1, Luma ), Vector3.Dot( C2, Luma ) );
 			var len = d.Length();
 			return len > 1e-6f ? d / len : Vector3.UnitZ;
@@ -35,7 +40,7 @@ public readonly record struct LightmapSample( Vector3 C0, Vector3 C1, Vector3 C2
 	public const float GroundBounce = 1.5f;
 	const float DirectionalScale = 2.956793f;
 
-	// The L2 probe MCC lights a dynamic object with: this sample's L1, the dominant light's own L2 projection and the bounce off the surface.
+	// The L2 probe MCC lights a dynamic object with: this sample's L1, the dominant light's own L2 projection and the bounce off the surface; Reach's vMF probe with its bounce light (WriteVmfCoefficients).
 	public LightProbe ToProbe()
 	{
 		var c = new Vector3[9];
@@ -48,6 +53,12 @@ public readonly record struct LightmapSample( Vector3 C0, Vector3 C1, Vector3 C2
 
 	void WriteProbeCoefficients( Span<Vector3> c, out Vector3 d )
 	{
+		if ( Vmf )
+		{
+			WriteVmfCoefficients( c );
+			d = Sun;
+			return;
+		}
 		d = DominantDirection;
 		var i = Intensity;
 		c[0] = C0;
@@ -75,6 +86,28 @@ public readonly record struct LightmapSample( Vector3 C0, Vector3 C1, Vector3 C2
 		c[8] += bounce * (0.546274f * (bn.X * bn.X - bn.Y * bn.Y));
 	}
 
+	// Reach's probe for an object lit from this sample, as its object lighting builds it: the bundle, and a bounce light up from the surface (toward -Normal) of the surface's colour times ReachVmf.BounceIntensity times the light the surface takes from the lobe and the analytic light (N.L each, the visibility once), over pi.
+	void WriteVmfCoefficients( Span<Vector3> c )
+	{
+		c[0] = C0;
+		c[1] = C1;
+		c[2] = C2;
+		c[3] = C3;
+		var n = Normal;
+		var ground = MathF.Max( Vector3.Dot( n, C0 ), 0 ) * C1 + MathF.Max( Vector3.Dot( n, Sun ), 0 ) * C3.X * Intensity;
+		c[4] = -n;
+		c[5] = Albedo * ReachVmf.BounceIntensity * ground / MathF.PI;
+		c[6] = c[7] = c[8] = Vector3.Zero;
+	}
+
+	// Irradiance over pi toward n of the probe ToProbe makes, as halo3_shader's diffuse takes it (Reach: ReachVmf.IrradianceToward, the analytic light included).
+	public Vector3 IrradianceToward( Vector3 n )
+	{
+		Span<Vector3> c = stackalloc Vector3[9];
+		WriteProbeCoefficients( c, out var d );
+		return Vmf ? ReachVmf.IrradianceToward( c, d, Intensity, n ) : Irradiance( c, n );
+	}
+
 	// Irradiance over pi toward n from L2 coefficients in Halo's convention, as halo3_shader's diffuse takes it.
 	public static Vector3 IrradianceToward( Vector3[] c, Vector3 n ) => Irradiance( c.AsSpan(), n );
 
@@ -95,6 +128,7 @@ public readonly record struct LightmapSample( Vector3 C0, Vector3 C1, Vector3 C2
 
 // Samples a scenario's per-pixel lightmaps on the CPU, for lighting objects that have no baked probe the way MCC lights them: from the lightmap under the object (lighting.md §4.3, "lightmap_pointsample").
 // Every scene BSP's cluster meshes and per-pixel lit instances go in, binned by their XY footprint, so a ray straight down finds its surface quickly.
+// Reach's vMF light (docs/reach/lighting-vmf.md §9): its per-vertex and probe lit surfaces go in too, as Reach's object lighting takes the nearest vertex's or the probe's light at the hit.
 public sealed class LightmapSampler
 {
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CacheFile, Lazy<LightmapSampler>> Cache = new();
@@ -102,8 +136,7 @@ public sealed class LightmapSampler
 	// A map's sampler (built once, kept with the cache file); null for a map without lightmaps.
 	public static LightmapSampler For( CacheFile cache )
 	{
-		// Reach's vMF lightmaps aren't SH: its objects take baked probes or the sky's light.
-		if ( cache is null || cache.Scenario is null || cache.Game.StaticLighting != Gen3StaticLighting.SphericalHarmonics )
+		if ( cache is null || cache.Scenario is null )
 			return null;
 		var sampler = Cache.GetValue( cache, c => new Lazy<LightmapSampler>( () => new LightmapSampler( c ) ) ).Value;
 		return sampler._bsps.Count == 0 ? null : sampler;
@@ -117,6 +150,20 @@ public sealed class LightmapSampler
 		public float[] Scales;
 	}
 
+	// Reach's lightmap: the BC5 direction map (HDR exponent, analytic visibility), the 3-slice BC3 intensity array and the compress constant.
+	sealed class VmfAtlas
+	{
+		public int Width, Height;
+		public byte[] Direction;
+		public byte[][] Intensity = new byte[3][];
+		public float Scale;
+	}
+
+	enum VmfKind { PerPixel, PerVertex, Probe }
+
+	// How a Reach cluster or instance is lit: its kind, the probe of a probe lit instance and its analytic light (zero for none).
+	sealed record VmfSurface( VmfKind Kind, LightProbe Probe, Vector3 SunDirection, Vector3 SunIntensity );
+
 	sealed class Bsp
 	{
 		public int Index;
@@ -129,6 +176,12 @@ public sealed class LightmapSampler
 		public IReadOnlyList<TagEntry> Shaders;
 		public Dictionary<(int, int), List<int>> Cells = new();
 		public Vector3 Min = new( float.MaxValue ), Max = new( float.MinValue );
+
+		// Reach: the lightmap, each triangle's surface (index into Surfaces) and each vertex's per-vertex light.
+		public VmfAtlas Vmf;
+		public List<VmfSurface> Surfaces;
+		public List<int> TriangleSurfaces;
+		public List<VertexLighting> VertexLight;
 	}
 
 	// Cell size of the XY bins, world units.
@@ -137,6 +190,9 @@ public sealed class LightmapSampler
 	readonly List<Bsp> _bsps = new();
 
 	public int BspCount => _bsps.Count;
+
+	// Whether the map's light is Reach's vMF (samples are Vmf).
+	public bool IsVmf { get; }
 
 	// Each sampled BSP's box, world units.
 	public IEnumerable<(Vector3 Min, Vector3 Max)> Extents => _bsps.Select( b => (b.Min, b.Max) );
@@ -148,13 +204,15 @@ public sealed class LightmapSampler
 
 	LightmapSampler( CacheFile cache )
 	{
+		IsVmf = cache.Game.StaticLighting == Gen3StaticLighting.DualVmf;
+		var vmf = IsVmf ? new VmfScene( cache ) : null;
 		foreach ( var reference in new ScenarioStructureBsps( cache ).SceneBsps )
 		{
 			if ( reference.Bsp is null || reference.Lightmap is null )
 				continue;
 			try
 			{
-				if ( Build( cache, reference ) is { } bsp )
+				if ( (vmf is null ? Build( cache, reference ) : BuildVmf( reference, vmf )) is { } bsp )
 					_bsps.Add( bsp );
 			}
 			catch ( Exception )
@@ -210,7 +268,122 @@ public sealed class LightmapSampler
 		return bsp.Indices.Count == 0 ? null : bsp;
 	}
 
-	static void Add( Bsp bsp, RenderGeometry geometry, GeometryMesh mesh, GeometryCompression? compression, StructureInstance instance, Vector2[] texCoords )
+	// What Reach's BSP light needs from the scenario: the per-vertex direction table and each sky's sun, the analytic light id 0xFFBEEF00 | n names (sky n % sky count, ReachVmf.IsSkySun).
+	sealed class VmfScene
+	{
+		public readonly IReadOnlyList<Vector3> Directions;
+		readonly ScenarioTag _scenario;
+		readonly Dictionary<int, LightProbe> _skies = new();
+
+		public VmfScene( CacheFile cache )
+		{
+			Directions = ReachVmf.Directions( cache );
+			_scenario = new ScenarioTag( cache.Scenario );
+		}
+
+		// A BSP's clusters take its default sky's sun (none where it has no default sky).
+		public LightProbe BspSky( int bsp ) => bsp >= 0 && bsp < _scenario.StructureBspDefaultSkies.Count && _scenario.StructureBspDefaultSkies[bsp] >= 0 ? Sky( _scenario.StructureBspDefaultSkies[bsp] & 0xFF ) : null;
+
+		// The sky an analytic light id names, or null for none or a scenario light.
+		public LightProbe SkyOf( uint id ) => ReachVmf.IsSkySun( id ) ? Sky( (int)(id & 0xFF) ) : null;
+
+		LightProbe Sky( int index )
+		{
+			if ( _scenario.Skies.Count == 0 )
+				return null;
+			index %= _scenario.Skies.Count;
+			if ( _skies.TryGetValue( index, out var sky ) )
+				return sky;
+			try
+			{
+				var obj = _scenario.Skies[index].Object;
+				if ( ObjectTag.IsObject( obj ) && new ObjectTag( obj ).Model is { Address: not 0 } hlmt && new ObjectModel( hlmt ).RenderModel is { } mode )
+					sky = new RenderModelTag( mode ).VmfLighting();
+			}
+			catch ( Exception )
+			{
+				// A sky whose model can't be read gives no analytic light.
+			}
+			return _skies[index] = sky;
+		}
+	}
+
+	// A Reach BSP: clusters and instances lit as BspSurfaceLighting lights them for the level (per pixel from the lightmap, per vertex, or by an instance's probe), each with its analytic light.
+	static Bsp BuildVmf( ScenarioStructureBsp reference, VmfScene scene )
+	{
+		var lightmapBsp = new LightmapBspTag( reference.Lightmap );
+		var geometry = lightmapBsp.Geometry();
+		if ( !geometry.Load() )
+			return null;
+
+		var structure = new StructureBspTag( reference.Bsp );
+		var bspSky = scene.BspSky( reference.Index );
+		var bake = new VmfBake( scene.Directions, bspSky );
+		var bsp = new Bsp
+		{
+			Index = reference.Index,
+			Shaders = structure.Materials,
+			Vmf = ReadVmfAtlas( new LightmapBspSh( reference.Lightmap ) ),
+			Surfaces = new List<VmfSurface>(),
+			TriangleSurfaces = new List<int>(),
+			VertexLight = new List<VertexLighting>(),
+		};
+
+		void AddSurface( GeometryMesh mesh, GeometryCompression? compression, StructureInstance instance, DecalSurfaceLighting kind, Vector2[] uv, VertexLighting[] light, LightProbe sky )
+		{
+			var count = geometry.Vertices( mesh, compression )?.Count ?? 0;
+			VmfSurface surface;
+			if ( kind == DecalSurfaceLighting.PerPixel && uv is not null && bsp.Vmf is not null )
+				surface = new VmfSurface( VmfKind.PerPixel, null, Sun( light is null ? sky : null ), Intensity( light is null ? sky : null ) );
+			else if ( kind == DecalSurfaceLighting.PerVertex && light is { Length: 1 } && count > 1 )
+			{
+				// An instance lit by its probe comes as one constant entry.
+				var probe = lightmapBsp.VmfProbe( lightmapBsp.Instances[instance.Index].Probe, sky );
+				if ( probe is null )
+					return;
+				surface = new VmfSurface( VmfKind.Probe, probe, probe.DominantDirection, probe.DominantIntensity );
+			}
+			else if ( kind == DecalSurfaceLighting.PerVertex && light is not null )
+				surface = new VmfSurface( VmfKind.PerVertex, null, Sun( sky ), Intensity( sky ) );
+			else
+				return;
+			bsp.Surfaces.Add( surface );
+			Add( bsp, geometry, mesh, compression, instance, uv ?? new Vector2[count], surface.Kind == VmfKind.PerVertex ? light : null, bsp.Surfaces.Count - 1 );
+		}
+
+		for ( var c = 0; c < structure.Clusters.Count; c++ )
+		{
+			var cluster = structure.Clusters[c];
+			if ( cluster.Mesh < 0 || cluster.Mesh >= geometry.Meshes.Count )
+				continue;
+			var mesh = geometry.Meshes[cluster.Mesh];
+			var (kind, uv, light) = BspSurfaceLighting.Cluster( geometry, mesh, lightmapBsp, c, bake );
+			AddSurface( mesh, null, null, kind, uv, light, bspSky );
+		}
+
+		if ( structure.LoadResources() is { } resources )
+		{
+			foreach ( var instance in structure.Instances )
+			{
+				if ( instance.NotForRender || instance.Definition < 0 || instance.Definition >= resources.Definitions.Count || instance.Index >= lightmapBsp.Instances.Count )
+					continue;
+				var definition = resources.Definitions[instance.Definition];
+				if ( definition.Mesh < 0 || definition.Mesh >= geometry.Meshes.Count )
+					continue;
+				var compression = definition.Compression >= 0 && definition.Compression < geometry.Compression.Count ? geometry.Compression[definition.Compression] : GeometryCompression.Identity;
+				var sky = scene.SkyOf( lightmapBsp.InstanceAnalyticLight( instance.Index ) );
+				var (kind, uv, light) = BspSurfaceLighting.Instance( geometry, lightmapBsp, instance, bake with { Sky = sky } );
+				AddSurface( geometry.Meshes[definition.Mesh], compression, instance, kind, uv, light, sky );
+			}
+		}
+
+		return bsp.Indices.Count == 0 ? null : bsp;
+	}
+
+	static Vector3 Sun( LightProbe sky ) => sky?.DominantDirection ?? Vector3.Zero;
+	static Vector3 Intensity( LightProbe sky ) => sky?.DominantIntensity ?? Vector3.Zero;
+
+	static void Add( Bsp bsp, RenderGeometry geometry, GeometryMesh mesh, GeometryCompression? compression, StructureInstance instance, Vector2[] texCoords, VertexLighting[] vertexLight = null, int surface = -1 )
 	{
 		if ( geometry.Vertices( mesh, compression ) is not { Count: > 0 } source || texCoords.Length < source.Count )
 			return;
@@ -221,6 +394,7 @@ public sealed class LightmapSampler
 			var p = instance is null ? source.Positions[i] : instance.Transform( source.Positions[i] );
 			bsp.Vertices.Add( p );
 			bsp.TexCoords.Add( texCoords[i] );
+			bsp.VertexLight?.Add( vertexLight is not null && i < vertexLight.Length ? vertexLight[i] : default );
 			bsp.SurfaceUv.Add( source.TexCoords is { } uvs && i < uvs.Length ? uvs[i] : Vector2.Zero );
 			bsp.Min = Vector3.Min( bsp.Min, p );
 			bsp.Max = Vector3.Max( bsp.Max, p );
@@ -237,6 +411,7 @@ public sealed class LightmapSampler
 				bsp.Indices.Add( first + b );
 				bsp.Indices.Add( first + c );
 				bsp.Materials.Add( part.Material );
+				bsp.TriangleSurfaces?.Add( surface );
 				Bin( bsp, t, bsp.Vertices[first + a], bsp.Vertices[first + b], bsp.Vertices[first + c] );
 			}
 		}
@@ -413,7 +588,7 @@ public sealed class LightmapSampler
 	{
 		int i0 = bsp.Indices[triangle * 3], i1 = bsp.Indices[triangle * 3 + 1], i2 = bsp.Indices[triangle * 3 + 2];
 		var uv = u * bsp.TexCoords[i0] + v * bsp.TexCoords[i1] + w * bsp.TexCoords[i2];
-		if ( Decode( bsp.Atlas, uv ) is not { } sample )
+		if ( (bsp.Surfaces is null ? Decode( bsp.Atlas, uv ) : DecodeVmf( bsp, triangle, uv, u, v, w, i0, i1, i2 )) is not { } sample )
 			return null;
 
 		// The surface's normal and colour, for the light it bounces up.
@@ -424,7 +599,111 @@ public sealed class LightmapSampler
 		var surfaceUv = u * bsp.SurfaceUv[i0] + v * bsp.SurfaceUv[i1] + w * bsp.SurfaceUv[i2];
 		var material = bsp.Materials[triangle];
 		var shader = material >= 0 && material < bsp.Shaders.Count ? bsp.Shaders[material] : null;
-		return sample with { Position = new Vector3( x, y, z ), Bsp = bsp.Index, Normal = normal, Albedo = SurfaceColor( shader, surfaceUv ) ?? new Vector3( 0.5f ) };
+		var albedo = SurfaceColor( shader, surfaceUv ) ?? new Vector3( 0.5f );
+		// Reach takes a non-terrain surface's base map times its albedo colour.
+		if ( sample.Vmf && ResolveShader( shader ) is { IsTerrain: false } surface )
+			albedo *= surface.AlbedoColor;
+		return sample with { Position = new Vector3( x, y, z ), Bsp = bsp.Index, Normal = normal, Albedo = albedo };
+	}
+
+	// Reach's light at a hit as its object lighting takes it: the lightmap texel (point sampled, bilinear), the nearest vertex's per-vertex light (its visibility linear, as the CPU decodes it), or the instance's probe; with the surface's analytic light.
+	static LightmapSample? DecodeVmf( Bsp bsp, int triangle, Vector2 uv, float u, float v, float w, int i0, int i1, int i2 )
+	{
+		var surface = bsp.Surfaces[bsp.TriangleSurfaces[triangle]];
+		Vector3 direction, lobe, ambient;
+		float bandwidth, visibility;
+		switch ( surface.Kind )
+		{
+			case VmfKind.PerPixel:
+				if ( DecodeVmf( bsp.Vmf, uv ) is not { } texel )
+					return null;
+				(direction, bandwidth, lobe, ambient, visibility) = texel;
+				if ( surface.SunIntensity == Vector3.Zero )
+					visibility = 0;
+				break;
+			case VmfKind.PerVertex:
+				var nearest = v < w ? (w >= u ? i2 : i0) : (v >= u ? i1 : i0);
+				var light = bsp.VertexLight[nearest];
+				(direction, bandwidth, lobe, ambient, visibility) = (light.C0, 1, light.C1, light.C2, MathF.Sqrt( MathF.Max( light.C3.X, 0 ) ));
+				break;
+			default:
+				var c = surface.Probe.Coefficients;
+				(direction, bandwidth, lobe, ambient, visibility) = (c[0], c[3].Y, c[1], c[2], c[3].X);
+				break;
+		}
+		return new LightmapSample( direction, lobe, ambient, new Vector3( visibility, bandwidth, visibility ), surface.SunIntensity, Vector3.Zero, -1 ) { Vmf = true, Sun = surface.SunDirection };
+	}
+
+	// A Reach lightmap texel at a texcoord, bilinear over the 4 nearest texels (texels without a lobe direction, the atlas's gutters, are left out), decoded as lighting-vmf.md §3.1 decodes it: bandwidth the direction's length (at most 1), HDR scale the compress constant times 2^(-9 x).
+	static (Vector3 Direction, float Bandwidth, Vector3 Lobe, Vector3 Ambient, float Visibility)? DecodeVmf( VmfAtlas atlas, Vector2 uv )
+	{
+		var x = uv.X * atlas.Width - 0.5f;
+		var y = uv.Y * atlas.Height - 0.5f;
+		var x0 = (int)MathF.Floor( x );
+		var y0 = (int)MathF.Floor( y );
+		var fx = x - x0;
+		var fy = y - y0;
+		Span<float> weights = [ (1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy ];
+		Vector4 s0 = default, s1 = default, s2 = default;
+		Vector2 d = default;
+		var total = 0f;
+		for ( var k = 0; k < 4; k++ )
+		{
+			if ( weights[k] <= 0 )
+				continue;
+			var tx = Math.Clamp( x0 + (k & 1), 0, atlas.Width - 1 );
+			var ty = Math.Clamp( y0 + (k >> 1), 0, atlas.Height - 1 );
+			var a = Dxt5Texel( atlas.Intensity[0], atlas.Width, tx, ty );
+			var b = Dxt5Texel( atlas.Intensity[1], atlas.Width, tx, ty );
+			var c = Dxt5Texel( atlas.Intensity[2], atlas.Width, tx, ty );
+			if ( new Vector3( a.W, b.W, c.W ) * 2 - Vector3.One is var raw && raw.LengthSquared() < 1 / 4096f )
+				continue;
+			s0 += a * weights[k];
+			s1 += b * weights[k];
+			s2 += c * weights[k];
+			d += Bc5Texel( atlas.Direction, atlas.Width, tx, ty ) * weights[k];
+			total += weights[k];
+		}
+		if ( total <= 0 )
+			return null;
+		s0 /= total;
+		s1 /= total;
+		s2 /= total;
+		d /= total;
+		var direction = new Vector3( s0.W, s1.W, s2.W ) * 2 - Vector3.One;
+		var length = direction.Length();
+		var scale = atlas.Scale * MathF.Exp( -6.238325f * d.X );
+		var lobe = (new Vector3( s0.X, s0.Y, s0.Z ) + 2 * new Vector3( s1.X, s1.Y, s1.Z ) - Vector3.One) * scale;
+		return (length > 1e-6f ? direction / length : Vector3.UnitZ, MathF.Min( length, 1 ), lobe, new Vector3( s2.X, s2.Y, s2.Z ) * scale, d.Y);
+	}
+
+	// One texel of a BC5 layer as its two unorm channels.
+	static Vector2 Bc5Texel( byte[] layer, int width, int x, int y )
+	{
+		var blocksX = Math.Max( 1, width / 4 );
+		var offset = ((y >> 2) * blocksX + (x >> 2)) * 16;
+		if ( layer is null || offset + 16 > layer.Length )
+			return Vector2.Zero;
+		var texel = (y & 3) * 4 + (x & 3);
+		return new Vector2( Bc4Value( layer.AsSpan( offset, 8 ), texel ), Bc4Value( layer.AsSpan( offset + 8, 8 ), texel ) );
+	}
+
+	// One value of a BC4 (DXT5 alpha) block, unorm.
+	static float Bc4Value( ReadOnlySpan<byte> block, int texel )
+	{
+		int a0 = block[0], a1 = block[1];
+		var bits = (ulong)block[2] | (ulong)block[3] << 8 | (ulong)block[4] << 16 | (ulong)block[5] << 24 | (ulong)block[6] << 32 | (ulong)block[7] << 40;
+		var ai = (int)(bits >> (3 * texel)) & 7;
+		float value = ai switch
+		{
+			0 => a0,
+			1 => a1,
+			_ when a0 > a1 => ((8 - ai) * a0 + (ai - 1) * a1) / 7f,
+			6 => 0,
+			7 => 255,
+			_ => ((6 - ai) * a0 + (ai - 1) * a1) / 5f,
+		};
+		return value / 255f;
 	}
 
 	sealed class SurfaceShader
@@ -433,9 +712,12 @@ public sealed class LightmapSampler
 		public readonly Lazy<DecalAlbedo.Image> Blend;
 		public readonly Lazy<DecalAlbedo.Image>[] TerrainMaps;
 		public readonly Lazy<DecalAlbedo.Image> BaseMap;
+		public readonly Vector3 AlbedoColor;
 
 		public SurfaceShader( ShaderTag tag )
 		{
+			var color = tag.Vector( "albedo_color", Vector4.One );
+			AlbedoColor = new Vector3( color.X, color.Y, color.Z );
 			if ( tag.Kind == "terrain" )
 			{
 				IsTerrain = true;
@@ -614,5 +896,29 @@ public sealed class LightmapSampler
 		for ( var k = 0; k < 2; k++ )
 			atlas.Intensity[k] = intensity.Levels[k][0].ToArray();
 		return atlas;
+	}
+
+	// Reach's lightmap: the 2D BC5 direction map (in IntensityArray's place) and the 3-slice BC3 intensity array (in LightprobeArray's), level 0, and the compress constant; null when either is missing or another format.
+	static VmfAtlas ReadVmfAtlas( LightmapBspSh sh )
+	{
+		if ( sh.LightprobeArray is null || sh.IntensityArray is null )
+			return null;
+		try
+		{
+			var intensity = BitmapPixels.Read( new BitmapTag( sh.LightprobeArray ).Images[0] );
+			var direction = BitmapPixels.Read( new BitmapTag( sh.IntensityArray ).Images[0] );
+			if ( intensity.Format is not (DxgiFormat.BC3Unorm or DxgiFormat.BC3UnormSrgb) || direction.Format != DxgiFormat.BC5Unorm )
+				return null;
+			if ( intensity.Layers < 3 || intensity.Width != direction.Width || intensity.Height != direction.Height || intensity.Width < 4 )
+				return null;
+			var atlas = new VmfAtlas { Width = intensity.Width, Height = intensity.Height, Scale = sh.Scales[0], Direction = direction.Levels[0][0].ToArray() };
+			for ( var k = 0; k < 3; k++ )
+				atlas.Intensity[k] = intensity.Levels[k][0].ToArray();
+			return atlas;
+		}
+		catch ( BitmapUnavailableException )
+		{
+			return null;
+		}
 	}
 }
