@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using AnimationFrameInfo = Blam.Halo1.Tags.AnimationFrameInfo;
 
 namespace Blam.Vehicles;
 
@@ -182,6 +183,9 @@ public sealed record HavokSuspensionDefinition(
 
 // A node a suspension animation moves: its pose relative to its parent at each frame, in world units.
 public sealed record HavokSuspensionTrack( int NodeIndex, string NodeName, Vector3[] Translations, Quaternion[] Rotations );
+
+// A graph object overlay the vehicle's functions play: the frame from FrameFunction when set, else looping at PlaybackFunction's speed (1 when empty), weighted by WeightFunction (1 when empty); Tracks hold each moved node's change from the default pose.
+public sealed record HavokOverlayDefinition( string Label, string FrameFunction, string PlaybackFunction, string WeightFunction, int FrameCount, IReadOnlyList<HavokSuspensionTrack> Tracks );
 
 // One anti-gravity point. Offset is read but Halo never uses it; DamageStateErrors are the oscillation per region damage state.
 // Reach damps with DampFactor while the point moves toward the ground and ExtensionDampFactor while it moves away; water-only points touch only water.
@@ -449,6 +453,7 @@ public sealed record HavokEnergyBoostParams(
 	byte[] TriggerFunction );
 
 // Reach's animation-driven vehicle trick (Banshee rolls, Falcon slides): the vehicle graph's animation it plays and how it starts.
+// Activation: 0 stick left, 1 right, 2 forward, 3 back. Velocity preservation: 0 none, 1 the start velocity in the trick's turning frame, 2 in world space. Flags bit 1 leaves the driver's aim alone.
 public sealed record HavokTrickDefinition(
 	string AnimationName,
 	int ActivationType,
@@ -456,7 +461,11 @@ public sealed record HavokTrickDefinition(
 	int Flags,
 	float CameraInterpolationTime,
 	float ExitTime,
-	float Cooldown );
+	float Cooldown )
+{
+	// The animation's root motion per 30 Hz frame (empty when the graph lacks it, and the trick can't start).
+	public IReadOnlyList<AnimationFrameInfo> Movement { get; init; } = Array.Empty<AnimationFrameInfo>();
+}
 
 // One seat on a vehicle or child turret. Angles in radians.
 public sealed record HavokSeatDefinition(
@@ -617,6 +626,7 @@ public sealed class HavokVehicleDefinition
 	public IReadOnlyList<HavokMarkerPose> Markers { get; init; } = Array.Empty<HavokMarkerPose>();
 	public IReadOnlyList<HavokVehicleAttachmentDefinition> Attachments { get; init; } = Array.Empty<HavokVehicleAttachmentDefinition>();
 	public IReadOnlyList<HavokSuspensionDefinition> Suspensions { get; init; } = Array.Empty<HavokSuspensionDefinition>();
+	public IReadOnlyList<HavokOverlayDefinition> Overlays { get; init; } = Array.Empty<HavokOverlayDefinition>();
 	public string SuspensionSoundPath { get; init; } = "";
 	public string CrashSoundPath { get; init; } = "";
 	public string SpecialEffectPath { get; init; } = "";

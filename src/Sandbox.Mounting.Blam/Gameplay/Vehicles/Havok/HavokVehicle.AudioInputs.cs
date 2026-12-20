@@ -73,6 +73,13 @@ public sealed partial class HavokVehicle
 			"speed_forward" => LocalVelocity.x / MathF.Max( MaximumForwardSpeed( def ), 0.001f ),
 			"tread_grind" => def.Tank is not null ? TreadGrind : 0,
 			"horizontal_aiming_change" => _aimingChange,
+			// Reach's vtol exports: the larger rotor power for speed_absolute, flight power, the landing and taking-off states, the hover/cruise blend and the propeller phase.
+			"speed_absolute" when def.ReachVtol is not null => MathF.Max( RotorPower.x, RotorPower.y ),
+			"flying" when def.ReachVtol is not null => FlightPower,
+			"landing" when def.ReachVtol is not null => LandingState == 1 ? 1 : 0,
+			"taking_off" when def.ReachVtol is not null => LandingState == 3 ? 1 : 0,
+			"engine_turbo" when def.ReachVtol is not null => SpeedBlend,
+			"gear_position" when def.ReachVtol is not null => _gearPosition,
 			_ => null,
 		};
 	}

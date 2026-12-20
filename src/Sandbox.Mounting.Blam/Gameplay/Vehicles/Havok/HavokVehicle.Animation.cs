@@ -9,11 +9,17 @@ public sealed partial class HavokVehicle
 	public float AimPitch { get; private set; }
 	Vector2 _aimRate;
 
-	enum Motion { Yaw, Pitch, Aim, Wheel, Steering, LeftLift, RightLift, Propeller, Suspension }
-	// Suspension is the vehicle suspension entry whose animation poses the bone (-1 for none), Track its frames.
-	readonly record struct MovingBone( GameObject Object, Transform Rest, Rotation Parent, Motion Motion, int Contact, int Suspension, HavokSuspensionTrack Track );
+	enum Motion { Yaw, Pitch, Aim, Wheel, Steering, LeftLift, RightLift, Propeller, Suspension, Overlay }
+	// Suspension is the vehicle suspension entry whose animation poses the bone (-1 for none), Track its frames; Overlays the object overlays that move it.
+	readonly record struct MovingBone( GameObject Object, Transform Rest, Rotation Parent, Motion Motion, int Contact, int Suspension, HavokSuspensionTrack Track,
+		(int Overlay, HavokSuspensionTrack Track)[] Overlays );
 	readonly List<MovingBone> _movingBones = new();
 	float _rotorAngle;
+	// Each object overlay's frame and weight this frame, the looping overlays' play position, and the frames a loop spans (its last frame repeats its first).
+	float[] _overlayFrame = [], _overlayWeight = [], _overlayPlay = [];
+	int[] _overlayLoop = [];
+	// Reach's vtol propeller phase (gear_position), 0..1.
+	float _gearPosition;
 
 	void InitAnimation()
 	{
@@ -32,6 +38,17 @@ public sealed partial class HavokVehicle
 		for ( var i = 0; i < def.Suspensions.Count; i++ )
 			foreach ( var track in def.Suspensions[i].Tracks )
 				suspended.TryAdd( track.NodeName, (i, track) );
+		var overlaid = new Dictionary<string, List<(int, HavokSuspensionTrack)>>( StringComparer.OrdinalIgnoreCase );
+		for ( var i = 0; i < def.Overlays.Count; i++ )
+			foreach ( var track in def.Overlays[i].Tracks )
+			{
+				if ( !overlaid.TryGetValue( track.NodeName, out var list ) ) overlaid[track.NodeName] = list = new();
+				list.Add( (i, track) );
+			}
+		_overlayFrame = new float[def.Overlays.Count];
+		_overlayWeight = new float[def.Overlays.Count];
+		_overlayPlay = new float[def.Overlays.Count];
+		_overlayLoop = def.Overlays.Select( o => Math.Max( o.FrameCount - 1, 1 ) ).ToArray();
 		foreach ( var bone in bones )
 		{
 			var go = _renderer.GetBoneObject( bone );
@@ -40,15 +57,19 @@ public sealed partial class HavokVehicle
 			var rest = bone.LocalTransform;
 			var parent = bone.Parent?.LocalTransform ?? global::Transform.Zero;
 			var suspension = suspended.TryGetValue( bone.Name, out var s ) ? s : (-1, null);
+			var overlays = overlaid.TryGetValue( bone.Name, out var o ) ? o.ToArray() : [];
 			var animated = _movingBones.Count;
 			void Animate( Motion motion, int contact = -1 )
 			{
 				go.Flags |= GameObjectFlags.ProceduralBone;
-				_movingBones.Add( new( go, parent.ToLocal( rest ), parent.Rotation, motion, contact, suspension.Index, suspension.Track ) );
+				_movingBones.Add( new( go, parent.ToLocal( rest ), parent.Rotation, motion, contact, suspension.Index, suspension.Track, overlays ) );
 			}
 
 			if ( def.Vtol is not null && name is "engine_l" or "engine_r" )
 				Animate( name == "engine_l" ? Motion.LeftLift : Motion.RightLift );
+			// Reach's Falcon turns its engine pods with the rotors' render lift angles.
+			else if ( def.ReachVtol is not null && name is "b_engine_left" or "b_engine_right" )
+				Animate( name == "b_engine_left" ? Motion.LeftLift : Motion.RightLift );
 			else if ( def.Vtol is not null && name is "rotor_l" or "rotor_r" )
 				Animate( Motion.Propeller );
 			else if ( name is "steering_wheel" or "steering" )
@@ -66,7 +87,58 @@ public sealed partial class HavokVehicle
 				Animate( turret && yaw is null ? Motion.Aim : Motion.Pitch );
 
 			if ( _movingBones.Count == animated && suspension.Index >= 0 ) Animate( Motion.Suspension );
+			if ( _movingBones.Count == animated && overlays.Length > 0 ) Animate( Motion.Overlay );
 		}
+	}
+
+	// Plays each object overlay from the vehicle's functions: a frame ratio sets the frame, otherwise it loops at its playback speed (30 frames a second at 1).
+	void UpdateOverlays( float dt )
+	{
+		var overlays = Definition.Overlays;
+		for ( var i = 0; i < overlays.Count; i++ )
+		{
+			var overlay = overlays[i];
+			var last = Math.Max( overlay.FrameCount - 1, 0 );
+			_overlayWeight[i] = overlay.WeightFunction.Length > 0 ? FunctionValue( overlay.WeightFunction ).Value : 1;
+			if ( overlay.FrameFunction.Length > 0 )
+			{
+				_overlayFrame[i] = Math.Clamp( FunctionValue( overlay.FrameFunction ).Value, 0, 1 ) * last;
+				continue;
+			}
+			var speed = overlay.PlaybackFunction.Length > 0 ? FunctionValue( overlay.PlaybackFunction ).Value : 1;
+			_overlayPlay[i] = (_overlayPlay[i] + speed * 30f * dt) % _overlayLoop[i];
+			_overlayFrame[i] = _overlayPlay[i];
+		}
+	}
+
+	// Reach's propeller phase: speed from the minimum to maximum by gear_speed, pulled toward the minimum by gear_power below 1, times flight power, wrapped to a turn.
+	void UpdateGearPosition( float dt )
+	{
+		if ( Definition.ReachVtol is not { } p ) return;
+		var speed = p.MinimumPropellerSpeed + (p.MaximumPropellerSpeed - p.MinimumPropellerSpeed) * MathF.Abs( FunctionValue( "gear_speed" ).Value );
+		var power = Math.Clamp( FunctionValue( "gear_power" ).Value, 0, 1 );
+		if ( MathF.Abs( power - 1 ) >= 0.0001f ) speed = power * p.MinimumPropellerSpeed + (speed - power * p.MinimumPropellerSpeed) * power;
+		_gearPosition = Wrap( _gearPosition + speed * FlightPower * dt );
+	}
+
+	// A bone's pose with its overlays' changes added, each at its overlay's frame and weight.
+	Transform ApplyOverlays( Transform at, (int Overlay, HavokSuspensionTrack Track)[] overlays )
+	{
+		foreach ( var (index, track) in overlays )
+		{
+			var count = track.Translations.Length;
+			var weight = _overlayWeight[index];
+			if ( count == 0 || weight <= 0 ) continue;
+			var frame = _overlayFrame[index];
+			var from = Math.Min( (int)frame, count - 1 );
+			var to = Math.Min( from + 1, count - 1 );
+			var t = frame - from;
+			Vector3 a = track.Translations[from], b = track.Translations[to];
+			Rotation ra = track.Rotations[from], rb = track.Rotations[to];
+			at.Position += Vector3.Lerp( a, b, t ) * (weight * WorldUnits.WorldScale);
+			at.Rotation *= Rotation.Slerp( Rotation.Identity, Rotation.Slerp( ra, rb, t ), weight );
+		}
+		return at;
 	}
 
 	// A suspension track's pose at a compression: its frames span 0 (full extension) to 1 (full compression), in s&box units.
@@ -137,10 +209,13 @@ public sealed partial class HavokVehicle
 		var pitch = Rotation.FromPitch( -AimPitch.RadianToDegree() );
 		var spin = Definition.Vtol is not null ? MathF.Max( RotorPower.x, RotorPower.y ) : EngineRpm * EngineShiftDip;
 		_rotorAngle = (_rotorAngle + spin * Time.Delta * 1440f) % 360f;
+		UpdateOverlays( Time.Delta );
+		UpdateGearPosition( Time.Delta );
 		foreach ( var part in _movingBones )
 		{
 			if ( !part.Object.IsValid() ) continue;
 			var at = part.Track is { } track ? SuspensionPose( track, SuspensionCompression( part.Suspension ) ) : part.Rest;
+			if ( part.Overlays.Length > 0 ) at = ApplyOverlays( at, part.Overlays );
 			var rotation = Rotation.Identity;
 			switch ( part.Motion )
 			{

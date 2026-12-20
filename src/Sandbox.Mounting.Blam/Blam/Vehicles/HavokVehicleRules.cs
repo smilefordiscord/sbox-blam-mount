@@ -54,6 +54,9 @@ public sealed record HavokVehicleRules
 	// Halo 3 writes its tick-count thresholds for 30 Hz and multiplies them by floor(ticks per second / 30).
 	public int TickCountScale => Math.Max( 1, TicksPerSecond / 30 );
 
+	// Reach's fighters trick by playing the trick block's animations (root motion drives the body) instead of Halo 3's scripted rolls and loop.
+	public bool AnimatedTricks { get; init; }
+
 	public const float Gravity = 4.1712594f;
 
 	public static readonly HavokVehicleRules Halo3 = new()
@@ -97,6 +100,7 @@ public sealed record HavokVehicleRules
 	{
 		Game = global::Blam.Gen3.Gen3Game.HaloReach.Ident,
 		SlidingFrictionGain = 0.033f,
+		AnimatedTricks = true,
 	};
 
 	// Halo 3 and ODST drive by Halo 3's rules.
