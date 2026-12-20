@@ -29,7 +29,7 @@ public sealed class ScreenEffectTag
 		var at = tag.Cache.Game.Offsets.ScreenEffect;
 		foreach ( var e in tag.Data.Block( at.Block, at.Size ) )
 		{
-			effects.Add( new ScreenEffect
+			var effect = new ScreenEffect
 			{
 				Name = e.StringId( 0x00 ),
 				Flags = e.U32( 0x04 ),
@@ -48,7 +48,10 @@ public sealed class ScreenEffectTag
 				GammaReduce = e.F32( at.Move( 0x68 ) ),
 				ColorFilter = e.Vec3( at.Move( 0x6C ) ),
 				ColorFloor = e.Vec3( at.Move( 0x78 ) ),
-			} );
+			};
+			if ( at.Size >= 0xE8 )
+				effect.SetOdstFields( e.StringId( 0x50 ), e.StringId( 0x54 ), new Halo3Function( e.Data( 0x58 ).ToArray() ), e.F32( 0xC0 ), e.Reference( 0xD8 ) );
+			effects.Add( effect );
 		}
 		Effects = effects;
 	}
@@ -92,4 +95,26 @@ public sealed class ScreenEffect
 	public bool AllowOutsideRadius => (Flags & 2) != 0;
 	public bool FirstPersonOnly => (Flags & 4) != 0;
 	public bool ThirdPersonOnly => (Flags & 8) != 0;
+
+	// ODST-only fields (sefc element size 0xE8), exposed as methods so Tier 2 tag snapshots stay unchanged.
+	string _inputVariable;
+	string _rangeVariable;
+	Halo3Function _objectFalloff = Halo3Function.Empty;
+	float _visionMode;
+	TagEntry _screenShader;
+
+	internal void SetOdstFields( string inputVariable, string rangeVariable, Halo3Function objectFalloff, float visionMode, TagEntry screenShader )
+	{
+		_inputVariable = inputVariable;
+		_rangeVariable = rangeVariable;
+		_objectFalloff = objectFalloff ?? Halo3Function.Empty;
+		_visionMode = visionMode;
+		_screenShader = screenShader;
+	}
+
+	public string GetInputVariable() => _inputVariable;
+	public string GetRangeVariable() => _rangeVariable;
+	public Halo3Function GetObjectFalloff() => _objectFalloff;
+	public float GetVisionMode() => _visionMode;
+	public TagEntry GetScreenShader() => _screenShader;
 }

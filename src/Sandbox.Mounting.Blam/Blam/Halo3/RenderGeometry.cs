@@ -78,6 +78,7 @@ public enum GeometryVertexType
 	Skinned = 2,
 	ParticleModel = 3,
 	Decorator = 15,
+	TinyPosition = 16,
 }
 
 // A mesh of a render geometry (0x4C): its parts and which vertex/index buffers of the geometry's resource it draws from.
@@ -447,9 +448,15 @@ public sealed class RenderGeometry
 				}
 				break;
 
-			// ODST's PDA map models (8 byte vertices) only draw in the PDA's map screen, which the mount doesn't have.
+			// Tiny position (ODST PDA map models): u16n x4 compressed position (w unused), flat normal, zero uv (8).
 			case 30:
-				throw new NotSupportedException( $"Vertex format 30 (stride {stride}) is ODST's PDA map geometry, which isn't decoded" );
+				Expect( buffer, 8 );
+				for ( var i = 0; i < n; i++ )
+				{
+					positions[i] = compression.Position( Unorm3( s[(i * stride)..], 0 ) );
+					normals[i] = Vector3.UnitZ;
+				}
+				break;
 
 			default:
 				throw new NotSupportedException( $"Vertex format {buffer.Format} (stride {stride}) isn't a main vertex format" );

@@ -36,18 +36,18 @@ static class ObjectEffects
 	/// <summary>
 	/// The object's attachments the mount builds, or none if they can't be read.
 	/// </summary>
-	public static List<ObjectAttachment> Read( TagEntry objectEntry )
+	public static List<ObjectAttachment> Read( Halo2Mount mount, TagEntry objectEntry )
 	{
 		if ( !ObjectTag.IsObject( objectEntry ) )
 			return [];
 
 		try
 		{
-			return ObjectAttachment.Read( objectEntry ).Where( a => InScenes( a ) || ContrailTag.IsContrail( a.Type ) || LoopingSound( a.Type ) is not null ).ToList();
+			return ObjectAttachment.Read( objectEntry ).Where( a => InScenes( a ) || ContrailTag.IsContrail( a.Type ) || LoopingSound( mount, a.Type ) is not null ).ToList();
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{objectEntry.Path}: couldn't read attachments: {e.Message}" );
+			mount.Logger.Warning( $"{objectEntry.Path}: couldn't read attachments: {e.Message}" );
 			return [];
 		}
 	}
@@ -56,9 +56,9 @@ static class ObjectEffects
 	/// Adds a placed object's attachments that show at rest. <paramref name="go"/> is the placed object, or null if it
 	/// has no model; returns the object they went on (a new one for an effect-only object), or <paramref name="go"/>.
 	/// </summary>
-	public static GameObject Attach( TagEntry objectEntry, ObjectFrame frame, GameObject parent, GameObject go )
+	public static GameObject Attach( Halo2Mount mount, TagEntry objectEntry, ObjectFrame frame, GameObject parent, GameObject go )
 	{
-		var attachments = Read( objectEntry ).Where( a => InScenes( a ) && ShowsAtRest( a ) ).ToList();
+		var attachments = Read( mount, objectEntry ).Where( a => InScenes( a ) && ShowsAtRest( a ) ).ToList();
 		if ( attachments.Count == 0 )
 			return go;
 
@@ -71,14 +71,14 @@ static class ObjectEffects
 				go.WorldScale = frame.Scale;
 		}
 
-		Build( objectEntry, attachments, go, tagFunctions: false );
+		Build( mount, objectEntry, attachments, go, tagFunctions: false );
 		return go;
 	}
 
 	/// <summary>
 	/// Builds the attachments under <paramref name="root"/> (the object's origin).
 	/// </summary>
-	public static void Build( TagEntry objectEntry, IEnumerable<ObjectAttachment> attachments, GameObject root, bool tagFunctions, bool firstPerson = false )
+	public static void Build( Halo2Mount mount, TagEntry objectEntry, IEnumerable<ObjectAttachment> attachments, GameObject root, bool tagFunctions, bool firstPerson = false )
 	{
 		var renderModel = RenderModel( new ObjectTag( objectEntry ) );
 		var sounds = 0;
@@ -117,7 +117,7 @@ static class ObjectEffects
 						at.Tags.Add( "halo_contrail" );
 						OffAtRest( at, attachment );
 					}
-					else if ( LoopingSound( attachment.Type ) is { } sound )
+					else if ( LoopingSound( mount, attachment.Type ) is { } sound )
 					{
 						LevelSoundPoints.AddLoopingSound( at, sound, null, sounds++ );
 						OffAtRest( at, attachment );
@@ -129,7 +129,7 @@ static class ObjectEffects
 						{
 							var model = Model.Load( path );
 							if ( model is null || model.IsError )
-								MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{objectEntry.Path}: {path} didn't load ({(model is null ? "null" : "error")})" );
+								mount.Logger.Warning( $"{objectEntry.Path}: {path} didn't load ({(model is null ? "null" : "error")})" );
 							if ( model is not null )
 							{
 								var renderer = at.AddComponent<ModelRenderer>();
@@ -148,7 +148,7 @@ static class ObjectEffects
 				}
 				catch ( Exception e )
 				{
-					MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{objectEntry.Path}: couldn't build {attachment.Type.Path}: {e.Message}" );
+					mount.Logger.Warning( $"{objectEntry.Path}: couldn't build {attachment.Type.Path}: {e.Message}" );
 				}
 			}
 		}
@@ -182,8 +182,8 @@ static class ObjectEffects
 	static bool InScenes( ObjectAttachment attachment ) => EffectTag.IsEffect( attachment.Type ) || ModelsOf( attachment.Type ).Count > 0;
 
 	// A looping sound attachment's resources, or null for anything else or a looping sound without samples.
-	static LoopingSoundResources LoopingSound( TagEntry type ) =>
-		type is not null && type.Class == LoopingSoundTag.Class ? MccMount.Find<Halo2Mount>( "halo2" )?.Sounds?.GetLoopingSound( type.Path ) : null;
+	static LoopingSoundResources LoopingSound( Halo2Mount mount, TagEntry type ) =>
+		type is not null && type.Class == LoopingSoundTag.Class ? mount.Sounds?.GetLoopingSound( type.Path ) : null;
 
 	// A projectile's initial velocity (world units per second), which spaces its contrails' texture; 0 for other objects.
 	static float Speed( TagEntry objectEntry ) => new ObjectTag( objectEntry ).Type == ObjectType.Projectile
@@ -333,6 +333,6 @@ sealed class ObjectAttachmentsPrefabLoader( string mapPath, uint objectTagId, bo
 			renderer.Model = model;
 		}
 
-		ObjectEffects.Build( tag, ObjectEffects.Read( tag ), root, tagFunctions: true, firstPerson );
+		ObjectEffects.Build( Host, tag, ObjectEffects.Read( Host, tag ), root, tagFunctions: true, firstPerson );
 	}
 }

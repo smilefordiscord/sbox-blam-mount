@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Threading;
 using Blam.IO;
 
 namespace Blam.Halo3;
@@ -145,11 +146,11 @@ public sealed class ResourceGestalt
 		}
 	}
 
-	// A live resource by its handle (salt << 16 | index), or null.
+	// A live resource by its handle (salt << 16 | index), or null; 0 is a zeroed field, since no live entry has salt 0.
 	public ResourceEntry Get( uint handle )
 	{
 		var index = (int)(handle & 0xFFFF);
-		if ( handle == 0xFFFFFFFF || index >= _entries.Length )
+		if ( handle is 0 or 0xFFFFFFFF || index >= _entries.Length )
 			return null;
 		var entry = _entries[index];
 		if ( IsEmpty( entry ) || handle > 0xFFFF && entry.Salt != handle >> 16 )
@@ -255,12 +256,17 @@ public sealed class ResourceGestalt
 
 // A mount's shared.map and campaign.map, opened once for every map's pages in them, and the inflated pages of all its maps.
 // Pages are inflated once per session into scratch memory the OS can page out instead of the managed heap.
+// Opens and inflates hold the gate's read lock, so closing and clearing wait for them; a page's memory stays the caller's to stop using before then.
 public sealed class ResourceStore : IDisposable
 {
 	readonly ConcurrentDictionary<string, Lazy<CacheFile>> _files = new( StringComparer.OrdinalIgnoreCase );
-	readonly ConcurrentDictionary<(string, long), Lazy<ReadOnlyMemory<byte>>> _pages = new();
+	readonly ConcurrentDictionary<(string Path, long Offset), Lazy<ReadOnlyMemory<byte>>> _pages = new( PageKeyComparer.Instance );
+	readonly ReaderWriterLockSlim _gate = new( LockRecursionPolicy.SupportsRecursion );
 	volatile ScratchMemory _scratch = new();
 	volatile bool _closed;
+
+	// How long closing waits for opens and inflates in flight before leaving the files and pages to the process.
+	const int CloseTimeoutMs = 10_000;
 
 	public bool IsClosed => _closed;
 
@@ -271,22 +277,29 @@ public sealed class ResourceStore : IDisposable
 	// A shared resource file of the game, or null if it isn't there.
 	public CacheFile Get( string path, Gen3Game game )
 	{
-		if ( _closed )
-			throw new ObjectDisposedException( nameof( ResourceStore ) );
-		if ( !File.Exists( path ) )
-			return null;
-
-		// A failed open (the file locked by a Steam verify, say) is forgotten so the next read tries again.
-		var key = Path.GetFullPath( path );
-		var lazy = _files.GetOrAdd( key, p => new Lazy<CacheFile>( () => CacheFile.Open( p, game, this ) ) );
+		_gate.EnterReadLock();
 		try
 		{
-			return lazy.Value;
+			ObjectDisposedException.ThrowIf( _closed, this );
+			if ( !File.Exists( path ) )
+				return null;
+
+			// A failed open (the file locked by a Steam verify, say) is forgotten so the next read tries again.
+			var key = Path.GetFullPath( path );
+			var lazy = _files.GetOrAdd( key, p => new Lazy<CacheFile>( () => CacheFile.Open( p, game, this ) ) );
+			try
+			{
+				return lazy.Value;
+			}
+			catch
+			{
+				_files.TryRemove( new KeyValuePair<string, Lazy<CacheFile>>( key, lazy ) );
+				throw;
+			}
 		}
-		catch
+		finally
 		{
-			_files.TryRemove( new KeyValuePair<string, Lazy<CacheFile>>( key, lazy ) );
-			throw;
+			_gate.ExitReadLock();
 		}
 	}
 
@@ -294,27 +307,38 @@ public sealed class ResourceStore : IDisposable
 
 	public ReadOnlyMemory<byte> Page( MappedFile file, long offset, int compressedSize, int size )
 	{
-		// A failed inflate is forgotten so the next read tries again.
-		var key = (file.Path, offset);
-		var page = _pages.GetOrAdd( key, _ => new Lazy<ReadOnlyMemory<byte>>( () => Inflate( file, offset, compressedSize, size ) ) );
+		_gate.EnterReadLock();
 		try
 		{
-			return page.Value;
+			ObjectDisposedException.ThrowIf( _closed, this );
+
+			// A failed inflate is forgotten so the next read tries again.
+			var key = (file.Path, offset);
+			var scratch = _scratch;
+			var page = _pages.GetOrAdd( key, _ => new Lazy<ReadOnlyMemory<byte>>( () => Inflate( scratch, file, offset, compressedSize, size ) ) );
+			try
+			{
+				return page.Value;
+			}
+			catch
+			{
+				_pages.TryRemove( new KeyValuePair<(string, long), Lazy<ReadOnlyMemory<byte>>>( key, page ) );
+				throw;
+			}
 		}
-		catch
+		finally
 		{
-			_pages.TryRemove( new KeyValuePair<(string, long), Lazy<ReadOnlyMemory<byte>>>( key, page ) );
-			throw;
+			_gate.ExitReadLock();
 		}
 	}
 
-	ReadOnlyMemory<byte> Inflate( MappedFile file, long offset, int compressedSize, int size )
+	static ReadOnlyMemory<byte> Inflate( ScratchMemory scratch, MappedFile file, long offset, int compressedSize, int size )
 	{
 		// A full or unwritable temp folder falls back to the managed heap.
 		Memory<byte> data;
 		try
 		{
-			data = _scratch.Allocate( size ).Memory;
+			data = scratch.Allocate( size ).Memory;
 		}
 		catch ( Exception e ) when ( e is IOException or UnauthorizedAccessException )
 		{
@@ -334,25 +358,55 @@ public sealed class ResourceStore : IDisposable
 		return data;
 	}
 
-	// Drops every page and deletes their temp files; nothing may still be reading them.
+	// Drops every page and deletes their temp files once inflates in flight are done; nothing may still be reading the pages.
 	public void ClearPages()
 	{
-		lock ( _pages )
+		if ( !_gate.TryEnterWriteLock( CloseTimeoutMs ) )
+			return;
+		try
 		{
+			if ( _closed )
+				return;
 			_pages.Clear();
 			var old = _scratch;
 			_scratch = new ScratchMemory();
 			old.Dispose();
 		}
+		finally
+		{
+			_gate.ExitWriteLock();
+		}
 	}
 
-	// Closes the shared files and drops every page; nothing may still be reading them.
+	// Closes the shared files and drops every page once opens and inflates in flight are done; nothing may still be reading them.
 	public void Dispose()
 	{
 		_closed = true;
-		foreach ( var file in _files.Values.Where( f => f.IsValueCreated ) )
-			file.Value.Dispose();
-		_files.Clear();
-		ClearPages();
+		if ( !_gate.TryEnterWriteLock( CloseTimeoutMs ) )
+			return;
+		try
+		{
+			foreach ( var file in _files.Values.Where( f => f.IsValueCreated ) )
+				file.Value.Dispose();
+			_files.Clear();
+			_pages.Clear();
+			_scratch.Dispose();
+		}
+		finally
+		{
+			_gate.ExitWriteLock();
+		}
+	}
+
+	// Page keys ignore the case of the path, since a map's name and its file on disk can differ in case (ODST's L200.map).
+	sealed class PageKeyComparer : IEqualityComparer<(string Path, long Offset)>
+	{
+		public static readonly PageKeyComparer Instance = new();
+
+		public bool Equals( (string Path, long Offset) a, (string Path, long Offset) b ) =>
+			a.Offset == b.Offset && string.Equals( a.Path, b.Path, StringComparison.OrdinalIgnoreCase );
+
+		public int GetHashCode( (string Path, long Offset) key ) =>
+			HashCode.Combine( StringComparer.OrdinalIgnoreCase.GetHashCode( key.Path ), key.Offset );
 	}
 }

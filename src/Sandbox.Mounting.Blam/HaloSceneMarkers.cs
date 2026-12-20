@@ -22,7 +22,7 @@ public static class HaloSceneMarkers
 
 	// The game a halo_game_<ident> tag on the object names, or null.
 	public static string GameOf( GameObject go ) =>
-		go?.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( GameTagPrefix, StringComparison.Ordinal ) )?[GameTagPrefix.Length..];
+		go?.Tags.TryGetAll().FirstOrDefault( t => t.Length > GameTagPrefix.Length && t.StartsWith( GameTagPrefix, StringComparison.Ordinal ) )?[GameTagPrefix.Length..];
 
 	public readonly record struct Marker( GameObject Object, string Game, string Map );
 
@@ -72,8 +72,8 @@ public static class HaloSceneMarkers
 		return null;
 	}
 
-	// The Gen3 map markers in a scene.
-	public static IEnumerable<GameObject> Gen3Markers( Scene scene ) => scene.FindAllWithTag( Gen3Tag );
+	// The Gen3 map markers in a scene, only those naming their game, as Read takes them.
+	public static IEnumerable<GameObject> Gen3Markers( Scene scene ) => scene.FindAllWithTag( Gen3Tag ).Where( go => GameOf( go ) is not null );
 
 	// Whether a scene holds a Gen3 map.
 	public static bool HasGen3Map( Scene scene ) => scene is not null && Gen3Markers( scene ).Any();

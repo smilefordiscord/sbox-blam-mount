@@ -11,7 +11,7 @@ sealed class SpriteFrameLoader( BitmapData page, (int X, int Y, int Width, int H
 
 	protected override object Load()
 	{
-		var crop = RgbaPixels.Cut( BitmapTextureLoader.TopLevelRgba( page ), page.Width, rect );
+		var crop = RgbaPixels.Cut( BitmapTextureLoader.TopLevelRgba( Host, page ), page.Width, rect );
 		return TextureUploads.Create( global::Blam.TextureUpload.Rgba( crop, rect.Width, rect.Height, page.MipmapCount > 0 ), Path );
 	}
 }

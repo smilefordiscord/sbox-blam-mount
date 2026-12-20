@@ -96,7 +96,7 @@ public sealed class Halo2Mount : MccMount
 		Sounds?.Register( context, shared, Log );
 		Halo2Surfaces.Register( context, shared, Sounds );
 		var registeredEffects = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
-		Halo2Effects.Register( context, shared, Sounds, registeredEffects );
+		Halo2Effects.Register( this, context, shared, registeredEffects );
 		LightVolumeModels.Register( context, shared, registeredEffects );
 		LensFlareModels.Register( context, shared, registeredEffects );
 		ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( shared ), preferred: true );
@@ -121,7 +121,7 @@ public sealed class Halo2Mount : MccMount
 				firstPersonBodies.Collect( cache );
 				tagData.Collect( cache );
 				Sounds?.Register( context, cache, Log );
-				Halo2Effects.Register( context, cache, Sounds, registeredEffects );
+				Halo2Effects.Register( this, context, cache, registeredEffects );
 				LightVolumeModels.Register( context, cache, registeredEffects );
 				LensFlareModels.Register( context, cache, registeredEffects );
 				ExplosiveBarrelCatalog.AddRange( global::Blam.Halo2.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );

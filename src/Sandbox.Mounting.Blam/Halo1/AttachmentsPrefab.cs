@@ -164,7 +164,7 @@ sealed class AttachmentsPrefabLoader( string mapPath, uint objectTagId, bool wit
 			}
 			catch ( Exception e )
 			{
-				MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"{tag}: couldn't build attachment {type}: {e.Message}" );
+				Host.Logger.Warning( $"{tag}: couldn't build attachment {type}: {e.Message}" );
 			}
 		}
 
@@ -172,9 +172,9 @@ sealed class AttachmentsPrefabLoader( string mapPath, uint objectTagId, bool wit
 			HaloParticleWorld.Watch();
 	}
 
-	static void AddLoopingSound( TagEntry type, GameObject go )
+	void AddLoopingSound( TagEntry type, GameObject go )
 	{
-		var resources = MccMount.Find<HaloCeMount>( "haloce" )?.Sounds?.GetLoopingSound( type.Path );
+		var resources = Host.Sounds?.GetLoopingSound( type.Path );
 		if ( resources is null )
 			return;
 

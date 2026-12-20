@@ -57,10 +57,13 @@ static class Emblems
 				_atlasMount = mount;
 			}
 
+			if ( mount is null )
+				return null;
+
 			if ( !Atlases.TryGetValue( tag.Path, out var atlas ) )
 			{
 				var frames = new BitmapTag( tag ).Bitmaps;
-				var texture = frames.Count == 0 ? null : BitmapTextureLoader.LoadFlipbook( $"{Halo2Mount.ResourcePath( tag.Path )}_emblems", frames, Columns );
+				var texture = frames.Count == 0 ? null : BitmapTextureLoader.LoadFlipbook( mount, $"{Halo2Mount.ResourcePath( tag.Path )}_emblems", frames, Columns );
 				Atlases[tag.Path] = atlas = (texture, (frames.Count + Columns - 1) / Columns, frames.Count);
 			}
 
