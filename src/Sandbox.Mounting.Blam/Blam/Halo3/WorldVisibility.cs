@@ -27,7 +27,7 @@ public static class WorldVisibility
 			var mixed = false;
 			foreach ( var (tree, leaves, first) in bsps )
 			{
-				var nodes = tree.Nodes;
+				var nodes = tree.Tree;
 				if ( nodes.Count == 0 )
 					continue;
 
@@ -37,17 +37,8 @@ public static class WorldVisibility
 				while ( _nodes.Count > 0 )
 				{
 					var (plane, back, front) = nodes[_nodes.Pop()];
-					var index = plane & 0x7FFF;
-					if ( index >= tree.Planes.Count )
-						continue;
-
-					var (normal, distance) = tree.Planes[index];
-					if ( (plane & 0x8000) != 0 )
-					{
-						normal = -normal;
-						distance = -distance;
-					}
-					var d = Vector3.Dot( normal, center ) - distance;
+					var normal = plane.Normal;
+					var d = plane.DistanceTo( center );
 					var r = MathF.Abs( normal.X ) * extent.X + MathF.Abs( normal.Y ) * extent.Y + MathF.Abs( normal.Z ) * extent.Z;
 					if ( d + r >= 0 )
 						Visit( front, nodes.Count, leaves, first, clusters );
@@ -65,7 +56,7 @@ public static class WorldVisibility
 				return;
 			if ( child < 0 )
 			{
-				var leaf = child & 0x7FFFFF;
+				var leaf = CollisionBsp.Leaf( child );
 				if ( leaf < leaves.Count && leaves[leaf] >= 0 )
 					clusters.Add( first + leaves[leaf] + 1 );
 				return;
