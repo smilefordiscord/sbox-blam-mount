@@ -44,12 +44,32 @@ public sealed class RenderMethodDefinition
 	}
 }
 
-// Where a game keeps the render method fields that moved from Halo 3's: the postprocess texture element and its extern mode and transform constant index.
+// Where a game keeps the render method fields that moved from Halo 3's; Reach adds a tagref and template locks before the options (docs/reach/shader_system.md).
 public sealed record RenderMethodOffsets
 {
+	public int Options { get; init; } = 0x10;
+	public int Postprocess { get; init; } = 0x28;
+	public int PostprocessSize { get; init; } = 0x8C;
+	public int Flags { get; init; } = 0x34;
+	public int SortLayer { get; init; } = 0x36;
+	public int CustomFog { get; init; } = 0x38;
+	public int GlobalMaterial { get; init; } = 0x40;
+
+	// Where a particle (prt3) keeps its render method.
+	public int ParticleRenderMethod { get; init; } = 0x3C;
+
 	public int TextureSize { get; init; } = 0x1C;
 	public int TextureExternMode { get; init; } = 0x15;
 	public int TextureTransform { get; init; } = 0x16;
+
+	// Reach packs the texture's filter in the low nibble of +0x13 and its maximum anisotropy in the high one.
+	public bool TextureFilterNibble { get; init; }
+
+	// The high byte of a route register that names a pixel shader parameter (ParametersPS).
+	public int PixelParameterRegister { get; init; } = 0x71;
+
+	// Render method groups the game has beyond Halo 3's (ShaderTag.Groups).
+	public IReadOnlyList<string> ExtraGroups { get; init; } = [];
 }
 
 // A texture parameter: its bitmap, which image, sampler modes and its scale/offset transform (the real named <name>_xform, or identity).
@@ -95,8 +115,6 @@ public sealed class ShaderTag
 {
 	public static readonly string[] Groups = ["rmsh", "rmtr", "rmfl", "rmhg", "rmd ", "rmcs", "rmct", "rmw ", "rmlv", "rmsk", "rmb ", "prt3"];
 
-	const int PostprocessSize = 0x8C;
-
 	public TagEntry Tag { get; }
 	public string Group { get; }
 	public RenderMethodDefinition Definition { get; }
@@ -135,14 +153,15 @@ public sealed class ShaderTag
 		Tag = tag;
 		Group = tag.Class.ToString().PadRight( 4 );
 		Definition = RenderMethodDefinition.Get( data.Reference( 0 ) );
-		Options = data.Block( 0x10, 2 ).Select( o => (int)o.I16( 0 ) ).ToArray();
-		Flags = data.U16( 0x34 );
-		CustomFog = data.I32( 0x38 );
-		SortLayer = data.U8( 0x36 );
+		var at = tag.Cache.Game.Offsets.RenderMethod;
+		Options = data.Block( at.Options, 2 ).Select( o => (int)o.I16( 0 ) ).ToArray();
+		Flags = data.U16( at.Flags );
+		CustomFog = data.I32( at.CustomFog );
+		SortLayer = data.U8( at.SortLayer );
 		if ( tag.Class == new TagClass( "rmsh" ) )
-			GlobalMaterial = data.StringId( 0x40 );
+			GlobalMaterial = data.StringId( at.GlobalMaterial );
 
-		var postprocess = data.Block( 0x28, PostprocessSize );
+		var postprocess = data.Block( at.Postprocess, at.PostprocessSize );
 		if ( postprocess.Count == 0 )
 			return;
 
@@ -163,12 +182,12 @@ public sealed class ShaderTag
 
 		Overlays = ReadOverlays( pp, Template, realNames );
 
-		var at = tag.Cache.Game.Offsets.RenderMethod;
 		Textures = pp.Block( 0x10, at.TextureSize ).Select( ( t, i ) =>
 		{
 			var xform = t.I8( at.TextureTransform );
 			var transform = xform >= 0 && xform < Reals.Count ? Reals[xform].Value : new Vector4( 1, 1, 0, 0 );
-			return new ShaderTexture( Name( textureNames, i, "texture" ), t.Reference( 0 ), t.I16( 0x10 ), t.I8( 0x12 ), t.I8( 0x13 ), t.I8( at.TextureExternMode ), transform );
+			var filter = at.TextureFilterNibble ? t.U8( 0x13 ) & 0xF : t.I8( 0x13 );
+			return new ShaderTexture( Name( textureNames, i, "texture" ), t.Reference( 0 ), t.I16( 0x10 ), t.I8( 0x12 ), filter, t.I8( at.TextureExternMode ), transform );
 		} ).ToArray();
 	}
 
@@ -217,20 +236,51 @@ public sealed class ShaderTag
 		return overlays.Select( ( o, i ) => new ShaderOverlay( (int)o.U32( 0 ), o.StringId( 4 ), o.StringId( 8 ), o.F32( 12 ), o.Data( 0x10 ).ToArray(), targets[i] ) ).ToArray();
 	}
 
+	// The template's pixel shader real routes per entry point (rmt2 passes, ps reals 5th), kept where the register's high byte is the game's ParametersPS code; Name is null for an index past the template's reals.
+	public IEnumerable<(int EntryPoint, int Register, string Name)> PixelRealRoutes()
+	{
+		if ( Template is null || Template.Data.IsNull )
+			yield break;
+		var t = Template.Data;
+		var code = Tag.Cache.Game.Offsets.RenderMethod.PixelParameterRegister;
+		var realNames = Names( Template, 0x48 );
+		var entries = t.Block( 0x24, 2 );
+		var passes = t.Block( 0x30, 0x20 );
+		var routes = t.Block( 0x3C, 4 );
+		for ( var e = 0; e < entries.Count; e++ )
+		{
+			var (start, count) = Range( entries[e].U16( 0 ) );
+			for ( var p = start; p < start + count && p < passes.Count; p++ )
+			{
+				var (rs, rc) = Range( passes[p].U16( 8 ) );
+				for ( var r = rs; r < rs + rc && r < routes.Count; r++ )
+				{
+					int register = routes[r].U16( 0 ), index = routes[r].U8( 2 );
+					if ( register >> 8 == code )
+						yield return (e, register & 0xFF, index < realNames.Length ? realNames[index] : null);
+				}
+			}
+		}
+	}
+
 	static (int Start, int Count) Range( ushort packed ) => (packed & 0x3FF, packed >> 10);
 
 	// Read once per tag and kept as long as the tag (its map's cache file) is: a ShaderTag never changes after it's read.
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TagEntry, ShaderTag> Cache = new();
 
-	// The render method of a tag of one of the Groups (prt3's starts at +0x3C), or null for anything else.
+	// The render method of a tag of one of the Groups or its game's extra groups (prt3's sits inside the particle), or null for anything else.
 	public static ShaderTag Get( TagEntry tag )
 	{
-		if ( tag is null || tag.Data.IsNull )
+		if ( tag is null || tag.Data.IsNull || !IsRenderMethod( tag ) )
 			return null;
+		return Cache.GetValue( tag, static t => new ShaderTag( t, t.Data.At( t.Class == new TagClass( "prt3" ) ? t.Cache.Game.Offsets.RenderMethod.ParticleRenderMethod : 0 ) ) );
+	}
+
+	// Whether a tag's group is one of Halo 3's render method groups or one its game adds.
+	public static bool IsRenderMethod( TagEntry tag )
+	{
 		var group = tag.Class.ToString().PadRight( 4 );
-		if ( !Groups.Contains( group ) )
-			return null;
-		return Cache.GetValue( tag, static t => new ShaderTag( t, t.Data.At( t.Class.ToString().PadRight( 4 ) == "prt3" ? 0x3C : 0 ) ) );
+		return Groups.Contains( group ) || tag.Cache.Game.Offsets.RenderMethod.ExtraGroups.Contains( group );
 	}
 
 	// A render method embedded in another tag (e.g. each decal of a decal system, decs element +0x8).
@@ -284,40 +334,45 @@ public sealed class ShaderTag
 	public override string ToString() => $"{Tag.Path}.{Tag.Class} ({Definition?.Tag.Path})";
 }
 
-// Bitmap facts the materials need before a texture loads: whether MCC samples an image through an sRGB view.
+// Bitmap facts the materials need before a texture loads, read through the game's bitmap layout.
 public static class ShaderBitmaps
 {
 	// MCC's rule (bitmaps.md §3): formats with an sRGB DXGI variant (X8R8G8B8, A8R8G8B8, DXT1/3/5) are sRGB unless their curve is linear (3) or gamma 2.0 (2).
 	public static bool IsSrgb( TagEntry bitmap, int index )
 	{
-		if ( bitmap is null || bitmap.Data.IsNull )
-			return false;
-		var image = bitmap.Data.Element( 0x60, 0x38, Math.Max( 0, index ) );
+		var image = Image( bitmap, index, out var o );
 		if ( image.IsNull )
 			return false;
-		var format = image.I16( 0x0C );
-		var curve = image.U8( 0x15 );
+		var format = image.I16( 0x0C + o.ImageEntryShift );
+		var curve = image.U8( 0x15 + o.ImageEntryShift );
 		return format is 10 or 11 or 14 or 15 or 16 && curve is not (2 or 3);
 	}
 
 	// The image's type: 0 2D, 2 cube, 3 array; -1 without an image.
 	public static int Type( TagEntry bitmap, int index )
 	{
-		if ( bitmap is null || bitmap.Data.IsNull )
+		var image = Image( bitmap, index, out var o );
+		if ( image.IsNull )
 			return -1;
-		var image = bitmap.Data.Element( 0x60, 0x38, Math.Max( 0, index ) );
-		return image.IsNull ? -1 : image.I16( 0x0A );
+		return o.ImageTypeIsByte ? image.U8( 0x0A + o.ImageEntryShift ) : image.I16( 0x0A + o.ImageEntryShift );
 	}
 
-	// The image's tag format (0 A8, 14 DXT1, 16 DXT5, 22 V8U8, 25 ABGRFP16, 33 DXN...); -1 without an image.
-	// Whether a bump map's pixels are a signed format (V8U8, Q8W8V8U8, V16U16, DXN and its mono alpha variant: MCC binds them as SNORM textures), so a shader reads them as x 2 - 1 after the loader's re-bias; an unsigned one (DXT5 and the rest) MCC uses as it comes.
-	public static bool IsSignedBump( TagEntry bitmap, int index ) => Format( bitmap, index ) is 22 or 26 or 29 or 33 or 39;
+	// Whether a bump map's pixels are a signed format (MCC binds them as SNORM textures), so a shader reads them as x 2 - 1 after the loader's re-bias; an unsigned one (DXT5 and the rest) MCC uses as it comes.
+	public static bool IsSignedBump( TagEntry bitmap, int index ) => bitmap is not null && bitmap.Cache.Game.Offsets.Bitmap.SignedFormats.Contains( Format( bitmap, index ) );
 
+	// The image's tag format in its game's enum (Halo 3: 0 A8, 14 DXT1, 16 DXT5, 22 V8U8, 25 ABGRFP16, 33 DXN...); -1 without an image.
 	public static int Format( TagEntry bitmap, int index )
 	{
+		var image = Image( bitmap, index, out var o );
+		return image.IsNull ? -1 : image.I16( 0x0C + o.ImageEntryShift );
+	}
+
+	static TagView Image( TagEntry bitmap, int index, out BitmapOffsets offsets )
+	{
+		offsets = null;
 		if ( bitmap is null || bitmap.Data.IsNull )
-			return -1;
-		var image = bitmap.Data.Element( 0x60, 0x38, Math.Max( 0, index ) );
-		return image.IsNull ? -1 : image.I16( 0x0C );
+			return default;
+		offsets = bitmap.Cache.Game.Offsets.Bitmap;
+		return bitmap.Data.Element( offsets.Images, 0x38, Math.Max( 0, index ) );
 	}
 }
