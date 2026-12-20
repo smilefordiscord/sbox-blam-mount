@@ -2708,7 +2708,7 @@ halo3odst/c200 visibility 1 0 028642129679962B
 halo3odst/h100 bitmaps 2921 0 F0012F930AFC2003
 halo3odst/h100 bsp:resources 11 0 CE36F164C27F99D3
 halo3odst/h100 geometry:Lbsp 14 0 307C3E4764F17679
-halo3odst/h100 geometry:mode 771 63 340E7EC17A5D1AEA
+halo3odst/h100 geometry:mode 771 0 79D188C74F00E6F5
 halo3odst/h100 geometry:sbsp 11 0 10AC239FDE42896A
 halo3odst/h100 scenario:atmospherics 1 0 B6AEBC2F687EEE51
 halo3odst/h100 scenario:bsps 1 0 996FE062570BC428
@@ -2746,7 +2746,7 @@ halo3odst/h100 visibility 1 0 290ECE08E97E2AEA
 halo3odst/l200 bitmaps 2730 0 AAB16E6273BF6DF1
 halo3odst/l200 bsp:resources 9 0 6ECBADF70815BB4E
 halo3odst/l200 geometry:Lbsp 13 0 9419C28F5A95555C
-halo3odst/l200 geometry:mode 573 29 41329D09C32D38EB
+halo3odst/l200 geometry:mode 573 0 211835AE43B3104F
 halo3odst/l200 geometry:sbsp 9 0 989A6BE83C1DE503
 halo3odst/l200 scenario:atmospherics 1 0 F80C286B875C7C20
 halo3odst/l200 scenario:bsps 1 0 176D0AF9A522E255
@@ -2784,7 +2784,7 @@ halo3odst/l200 visibility 1 0 0694B53D883B1036
 halo3odst/l300 bitmaps 2837 0 61338E67A4BA7F0A
 halo3odst/l300 bsp:resources 8 0 23844153F9D433E3
 halo3odst/l300 geometry:Lbsp 15 0 E0E1329587FD5A48
-halo3odst/l300 geometry:mode 651 44 4AF2DAA9EEEDC50E
+halo3odst/l300 geometry:mode 651 0 C65C342AFCB633CF
 halo3odst/l300 geometry:sbsp 8 0 9F053FA4ADC051DE
 halo3odst/l300 scenario:atmospherics 1 0 9850DC64BC1EB8E3
 halo3odst/l300 scenario:bsps 1 0 B6046109C6F6FC79
@@ -2822,7 +2822,7 @@ halo3odst/l300 visibility 1 0 383D215FB9B0ACE0
 halo3odst/sc100 bitmaps 2708 0 670B1472C6E76C19
 halo3odst/sc100 bsp:resources 4 0 01ACB9C0D86B501E
 halo3odst/sc100 geometry:Lbsp 5 0 DBA54A34EE6C44AB
-halo3odst/sc100 geometry:mode 697 63 3AD6743F208E6FA1
+halo3odst/sc100 geometry:mode 697 0 F795C9D72D0C67BB
 halo3odst/sc100 geometry:sbsp 4 0 816150A1C492E93B
 halo3odst/sc100 scenario:atmospherics 1 0 5AEC361720C53F87
 halo3odst/sc100 scenario:bsps 1 0 865B15BB4721B839
@@ -2860,7 +2860,7 @@ halo3odst/sc100 visibility 1 0 828E96BDFA069157
 halo3odst/sc110 bitmaps 2732 0 1513E4FCFC71C5CC
 halo3odst/sc110 bsp:resources 8 0 A72CD9BC78B46DCE
 halo3odst/sc110 geometry:Lbsp 9 0 BF98A00DA93E3573
-halo3odst/sc110 geometry:mode 568 29 0ADE3F77814D9FE7
+halo3odst/sc110 geometry:mode 568 0 A2547589CA1CE2DB
 halo3odst/sc110 geometry:sbsp 8 0 58FA8FFD5F170CCF
 halo3odst/sc110 scenario:atmospherics 1 0 43745912F0F85A84
 halo3odst/sc110 scenario:bsps 1 0 F66EDA8CE98F4978
@@ -2898,7 +2898,7 @@ halo3odst/sc110 visibility 1 0 73A28EB37DB282D3
 halo3odst/sc120 bitmaps 2648 0 9AC162F9CACB38D3
 halo3odst/sc120 bsp:resources 4 0 23C29A20F6220EF6
 halo3odst/sc120 geometry:Lbsp 5 0 F336EB8B3666E38B
-halo3odst/sc120 geometry:mode 668 63 259E9147EC989A7C
+halo3odst/sc120 geometry:mode 668 0 48D6CD6CEB96410D
 halo3odst/sc120 geometry:sbsp 4 0 D31CC778F029474E
 halo3odst/sc120 scenario:atmospherics 1 0 A246B259159FE6B2
 halo3odst/sc120 scenario:bsps 1 0 98387C16FF7E195E
@@ -2936,7 +2936,7 @@ halo3odst/sc120 visibility 1 0 DC314ABC2B2D07A6
 halo3odst/sc130 bitmaps 2584 0 B7029B9DD5974BB7
 halo3odst/sc130 bsp:resources 4 0 42FC1C520391B85D
 halo3odst/sc130 geometry:Lbsp 8 0 F8B196E95AEE30D1
-halo3odst/sc130 geometry:mode 531 10 CEAB9CB3A7BC8A6F
+halo3odst/sc130 geometry:mode 531 0 24322A2EC12609A1
 halo3odst/sc130 geometry:sbsp 4 0 357D80D4A365C289
 halo3odst/sc130 scenario:atmospherics 1 0 84438FFA0E230D1A
 halo3odst/sc130 scenario:bsps 1 0 AD10A257D7F5CC18
@@ -2974,7 +2974,7 @@ halo3odst/sc130 visibility 1 0 CAC61A2458169FEA
 halo3odst/sc140 bitmaps 2600 0 C779F371A067752B
 halo3odst/sc140 bsp:resources 4 0 131B327835FB6288
 halo3odst/sc140 geometry:Lbsp 4 0 4B76E7DFA5180486
-halo3odst/sc140 geometry:mode 533 8 68744E108891B0DC
+halo3odst/sc140 geometry:mode 533 0 F3B6EA3C2F84D198
 halo3odst/sc140 geometry:sbsp 4 0 EB4142D84C856169
 halo3odst/sc140 scenario:atmospherics 1 0 9B809D855000DCC9
 halo3odst/sc140 scenario:bsps 1 0 57E508900C3A3703
@@ -3012,7 +3012,7 @@ halo3odst/sc140 visibility 1 0 F793E990DC8FC1E5
 halo3odst/sc150 bitmaps 2388 0 CBFAD0BF317F2FE2
 halo3odst/sc150 bsp:resources 5 0 3A1B7B5D53F6054F
 halo3odst/sc150 geometry:Lbsp 10 0 3B2EF2684A7E9B0A
-halo3odst/sc150 geometry:mode 302 8 50353F89464D5CD1
+halo3odst/sc150 geometry:mode 302 0 68583F4DDE14D625
 halo3odst/sc150 geometry:sbsp 5 0 74CC8659F4BDC8A4
 halo3odst/sc150 scenario:atmospherics 1 0 BD27D2FCCCBFB88F
 halo3odst/sc150 scenario:bsps 1 0 F6771BABCE7424E8
