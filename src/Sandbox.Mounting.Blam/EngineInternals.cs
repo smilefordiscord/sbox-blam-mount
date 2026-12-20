@@ -92,6 +92,31 @@ static class EngineInternals
 		catch ( Exception ) { return null; }
 	}
 
+	// The folder the engine loaded a mount from (mounts/<folder>/), or null.
+	public static BaseFileSystem MountFolder( BaseGameMount mount )
+	{
+		try { return Property( EngineHooks.MountProjectFileSystem )?.GetValue( mount ) as BaseFileSystem; }
+		catch ( Exception ) { return null; }
+	}
+
+	// Adds a file system to an aggregate one such as FileSystem.Mounted (once, however often it's asked); false without the hook.
+	public static bool MountFileSystem( BaseFileSystem aggregate, BaseFileSystem files )
+	{
+		var method = Method( EngineHooks.FileSystemMount );
+		if ( method is null || aggregate is null || files is null )
+			return false;
+
+		try
+		{
+			method.Invoke( aggregate, [files] );
+			return true;
+		}
+		catch ( TargetInvocationException )
+		{
+			return false;
+		}
+	}
+
 	// Sounds.
 
 	delegate object FromOggCall( Span<byte> data );

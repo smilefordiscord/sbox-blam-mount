@@ -142,7 +142,7 @@ abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps, string mapK
 	{
 		var file = new FileInfo( mapPath );
 		var identity = $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{string.Join( ',', bsps )}";
-		return SourceVisibility.Package( name, identity, build, Host.Logger );
+		return SourceVisibility.Package( Host, name, identity, build, Host.Logger );
 	}
 
 	// Starts preparing the listed model paths on workers with bounded concurrency for this scene build.
