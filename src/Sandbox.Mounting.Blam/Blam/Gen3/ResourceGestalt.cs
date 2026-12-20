@@ -255,22 +255,35 @@ public sealed class ResourceGestalt
 }
 
 // A mount's shared.map and campaign.map, opened once for every map's pages in them, and the inflated pages of all its maps.
-// Pages are inflated once per session into scratch memory the OS can page out instead of the managed heap.
+// Pages inflate into scratch memory the OS can page out instead of the managed heap, and are kept under the PageCache budget, inflating again once dropped.
 // Opens and inflates hold the gate's read lock, so closing and clearing wait for them; a page's memory stays the caller's to stop using before then.
 public sealed class ResourceStore : IDisposable
 {
 	readonly ConcurrentDictionary<string, Lazy<CacheFile>> _files = new( StringComparer.OrdinalIgnoreCase );
-	readonly ConcurrentDictionary<(string Path, long Offset), Lazy<ReadOnlyMemory<byte>>> _pages = new( PageKeyComparer.Instance );
+	readonly ConcurrentDictionary<(string Path, long Offset), PageCache.Entry> _pages = new( PageKeyComparer.Instance );
 	readonly ReaderWriterLockSlim _gate = new( LockRecursionPolicy.SupportsRecursion );
-	volatile ScratchMemory _scratch = new();
+	readonly PageCache _cache;
+	readonly TimeSpan? _reuseDelay;
+	volatile ScratchMemory _scratch;
 	volatile bool _closed;
 
 	// How long closing waits for opens and inflates in flight before leaving the files and pages to the process.
 	const int CloseTimeoutMs = 10_000;
 
+	public ResourceStore() : this( PageCache.Shared ) { }
+
+	internal ResourceStore( PageCache cache, TimeSpan? reuseDelay = null )
+	{
+		_cache = cache;
+		_reuseDelay = reuseDelay;
+		_scratch = NewScratch();
+	}
+
+	ScratchMemory NewScratch() => _reuseDelay is { } delay ? new ScratchMemory { ReuseDelay = delay } : new ScratchMemory();
+
 	public bool IsClosed => _closed;
 
-	// Bytes of inflated pages, and of the temp files holding them.
+	// Bytes of inflated pages still referenced, and of the temp files holding them.
 	public long Bytes => _scratch.Bytes;
 	public long FileBytes => _scratch.FileBytes;
 
@@ -312,19 +325,24 @@ public sealed class ResourceStore : IDisposable
 		{
 			ObjectDisposedException.ThrowIf( _closed, this );
 
-			// A failed inflate is forgotten so the next read tries again.
-			var key = (file.Path, offset);
-			var scratch = _scratch;
-			var page = _pages.GetOrAdd( key, _ => new Lazy<ReadOnlyMemory<byte>>( () => Inflate( scratch, file, offset, compressedSize, size ) ) );
-			try
+			var entry = _pages.GetOrAdd( (file.Path, offset), static ( _, size ) => new PageCache.Entry( size ), size );
+			if ( entry.TryGet( out var memory ) )
+				return memory;
+
+			// One inflate per page at a time; a failed one leaves nothing held, so the next read tries again.
+			lock ( entry )
 			{
-				return page.Value;
+				if ( entry.TryGet( out memory ) )
+					return memory;
+				if ( !entry.TryRevive( out memory ) )
+				{
+					memory = Inflate( _scratch, file, offset, compressedSize, entry.Size );
+					entry.Hold( memory );
+				}
+				_cache.Add( entry );
 			}
-			catch
-			{
-				_pages.TryRemove( new KeyValuePair<(string, long), Lazy<ReadOnlyMemory<byte>>>( key, page ) );
-				throw;
-			}
+			_cache.Trim();
+			return memory;
 		}
 		finally
 		{
@@ -367,9 +385,10 @@ public sealed class ResourceStore : IDisposable
 		{
 			if ( _closed )
 				return;
+			_cache.Remove( _pages.Values );
 			_pages.Clear();
 			var old = _scratch;
-			_scratch = new ScratchMemory();
+			_scratch = NewScratch();
 			old.Dispose();
 		}
 		finally
@@ -389,6 +408,7 @@ public sealed class ResourceStore : IDisposable
 			foreach ( var file in _files.Values.Where( f => f.IsValueCreated ) )
 				file.Value.Dispose();
 			_files.Clear();
+			_cache.Remove( _pages.Values );
 			_pages.Clear();
 			_scratch.Dispose();
 		}

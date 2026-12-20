@@ -87,6 +87,15 @@ public static class Tier2Settings
 
 	public static ParallelOptions Options => new() { MaxDegreeOfParallelism = Parallelism };
 
+	// The shared page cache's budget in MiB for a run, so a small one checks that reads which evict give the same results.
+	public const string PageBudgetVariable = "BLAM_PAGE_BUDGET_MB";
+
+	public static void ApplyPageBudget()
+	{
+		if ( long.TryParse( Environment.GetEnvironmentVariable( PageBudgetVariable ), out var mib ) )
+			PageCache.Shared.Budget = mib << 20;
+	}
+
 	public static void SkipUnlessEnabled() => Skip.IfNot( Enabled, $"reads MCC's maps; set {EnableVariable}=1 to run" );
 
 	public static bool Includes( string mapPath )
