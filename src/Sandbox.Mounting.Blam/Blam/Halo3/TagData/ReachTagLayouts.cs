@@ -603,7 +603,7 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Float( 0x228, "recharge rate" )
 		.ByteData( 0x22C, "movement speed to energy rate function" )
 		.Float( 0x240, "movement speed domain" )
-		.Flags32( 0x244, "flags", ["pathfinding obstacle", "equipment is dangerous to ai", "never dropped by ai", "protects parent from aoe", "third person camera while active", "third person camera always", "hide reticule while active", "cannot be active while airborne", "cannot activate while airborne", "cannot activate while standing on biped", "cannot activate in vehicle", "deactivated by firing weapon", "deactivated by melee attacking", "deactivated by throwing grenade", "bit 14", "use forced primary change color", "use forced secondary change color", "duck sound while active", "blocks tracking while active", "readies weapon on deactivation", "drops support/must be readied weapons on activation", "hides weapon on activation", "can not be picked up by player"] )
+		.Flags32( 0x244, "equipment flags", ["pathfinding obstacle", "equipment is dangerous to ai", "never dropped by ai", "protects parent from aoe", "third person camera while active", "third person camera always", "hide reticule while active", "cannot be active while airborne", "cannot activate while airborne", "cannot activate while standing on biped", "cannot activate in vehicle", "deactivated by firing weapon", "deactivated by melee attacking", "deactivated by throwing grenade", "bit 14", "use forced primary change color", "use forced secondary change color", "duck sound while active", "blocks tracking while active", "readies weapon on deactivation", "drops support/must be readied weapons on activation", "hides weapon on activation", "can not be picked up by player"] )
 		.Int16( 0x248, "charges" )
 		.Enum8( 0x24A, "activation type", ["toggle", "hold"] )
 		.Int8( 0x24B, "object noise adjustment" )
@@ -838,7 +838,7 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Enum( 0x16C, "default team", ReachTeam )
 		.Enum( 0x16E, "constant sound volume", ReachNoise )
 		.Reference( 0x170, "hologram unit" )
-		.Flags16( 0x198, "flags", ["pitch bounds absolute space", "only collides with environment", "hides player-unit from camera", "use aiming vector instead of marker forward"] )
+		.Flags16( 0x198, "camera flags", ["pitch bounds absolute space", "only collides with environment", "hides player-unit from camera", "use aiming vector instead of marker forward"] )
 		.StringId( 0x19C, "camera marker name" )
 		.Angle( 0x1A0, "pitch auto-level" )
 		.AngleBounds( 0x1A4, "pitch range" )
@@ -1159,7 +1159,7 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Angle( 0x690, "angular velocity maximum" )
 		.Angle( 0x694, "angular acceleration maximum" )
 		.Float( 0x698, "crouch velocity modifier" )
-		.Flags32( 0x69C, "flags", ["use world up"] )
+		.Flags32( 0x69C, "movement flags", ["use world up"] )
 		.Block( 0x6A0, "contact points", BipedContactPoints )
 		.Reference( 0x6AC, "reanimation character" )
 		.Reference( 0x6BC, "reanimation/morph muffins" )
@@ -1239,15 +1239,6 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Float( 0x68, "wheel circumference" )
 		.Float( 0x6C, "gravity adjust" );
 
-	TagStruct VehicleGear2 => field ??= new TagStruct( "vehicle gear", 0x48 )
-		.ByteData( 0x0, "loaded torque function" )
-		.ByteData( 0x18, "cruising torque function" )
-		.Float( 0x30, "minimum time to upshift" )
-		.Float( 0x34, "engine upshift scale" )
-		.Float( 0x38, "gear ratio" )
-		.Float( 0x3C, "minimum time to downshift" )
-		.Float( 0x40, "engine downshift scale" );
-
 	TagStruct VehicleHumanJeepLoadAndCruiseSound => field ??= new TagStruct( "vehicle human jeep load and cruise sound", 0x8 )
 		.StringId( 0x0, "load cruise function" )
 		.Int32( 0x4, "attachment index" );
@@ -1277,7 +1268,7 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Angle( 0x10, "turn rate" )
 		.Float( 0x14, "engine moment" )
 		.Float( 0x18, "engine max angular velocity" )
-		.Block( 0x1C, "gears", VehicleGear2 )
+		.Block( 0x1C, "gears", VehicleGear )
 		.Reference( 0x28, "gear shift sound" )
 		.Block( 0x38, "load and cruise sound", VehicleHumanJeepLoadAndCruiseSound )
 		.Block( 0x44, "boat engine", VehicleHumanJeepBoatEngine )
@@ -1490,15 +1481,6 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Float( 0xC8, "landing linear velocity" )
 		.Float( 0xCC, "landing angular velocity" );
 
-	TagStruct VehicleGear2 => field ??= new TagStruct( "vehicle gear", 0x48 )
-		.ByteData( 0x0, "loaded torque function" )
-		.ByteData( 0x18, "cruising torque function" )
-		.Float( 0x30, "minimum time to upshift" )
-		.Float( 0x34, "engine upshift scale" )
-		.Float( 0x38, "gear ratio" )
-		.Float( 0x3C, "minimum time to downshift" )
-		.Float( 0x40, "engine downshift scale" );
-
 	TagStruct VehicleChopperLoadAndCruiseSound => field ??= new TagStruct( "vehicle chopper load and cruise sound", 0x8 )
 		.StringId( 0x0, "load cruise function" )
 		.Int32( 0x4, "attachment index" );
@@ -1511,7 +1493,7 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Angle( 0x10, "turn rate" )
 		.Float( 0x14, "engine moment" )
 		.Float( 0x18, "engine max angular velocity" )
-		.Block( 0x1C, "gears", VehicleGear2 )
+		.Block( 0x1C, "gears", VehicleGear )
 		.Reference( 0x28, "gear shift sound" )
 		.Block( 0x38, "load and cruise sound", VehicleChopperLoadAndCruiseSound )
 		.Float( 0x44, "wheel circumference" )

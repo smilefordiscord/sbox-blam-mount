@@ -492,7 +492,7 @@ public sealed class ParticleMovementTag
 	}
 }
 
-// An effect or other tag an object carries at a marker (obje attachments +0xBC, 0x20: type 0x0, marker 0x10, change colour 0x14, primary scale 0x18, secondary scale 0x1C).
+// An effect or other tag an object carries at a marker (Halo 3 obje attachments +0xBC, Reach +0x104, 0x20: type 0x0, marker 0x10, change colour 0x14, primary scale 0x18, secondary scale 0x1C).
 public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeColor, string PrimaryScale, string SecondaryScale )
 {
 	public static IReadOnlyList<ObjectAttachment> Read( TagEntry objectTag )
@@ -500,8 +500,12 @@ public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeC
 		if ( !ObjectTag.IsObject( objectTag ) )
 			return [];
 
-		return objectTag.Data.Block( 0xBC, 0x20 )
-			.Select( a => new ObjectAttachment( a.Reference( 0x0 ), a.StringId( 0x10 ) ?? "", a.U16( 0x14 ), a.StringId( 0x18 ) ?? "", a.StringId( 0x1C ) ?? "" ) )
+		var l = objectTag.Cache.Layouts.ObjectDefinition;
+		var e = l.Element( "attachments" );
+		var color = e.Field( "change color" );
+		return objectTag.Data.Block( l.Offset( "attachments" ), e.Size )
+			.Select( a => new ObjectAttachment( a.Reference( e.Offset( "type" ) ), a.StringId( e.Offset( "marker" ) ) ?? "", color.Width == 8 ? a.U8( color.Offset ) : a.U16( color.Offset ),
+				a.StringId( e.Offset( "primary scale" ) ) ?? "", a.StringId( e.Offset( "secondary scale" ) ) ?? "" ) )
 			.Where( a => a.Type is not null && a.Type.Address != 0 )
 			.ToList();
 	}

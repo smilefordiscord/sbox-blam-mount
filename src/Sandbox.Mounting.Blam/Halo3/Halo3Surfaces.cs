@@ -3,7 +3,7 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// A Gen3 game's global materials (matg +0x464) as s&box physics surfaces, mount://<ident>/surfaces/<ident>_<material>.surface, named like Halo 2's (hard_metal_thick_hum_warthog...), so traces say what they hit.
+// A Gen3 game's global materials (matg +0x464 in Halo 3, GlobalsTag.Materials) as s&box physics surfaces, mount://<ident>/surfaces/<ident>_<material>.surface, named like Halo 2's (hard_metal_thick_hum_warthog...), so traces say what they hit.
 sealed class Halo3Surfaces( Gen3Mount mount )
 {
 	// Physical properties and kind by material name prefix, the first match; as Halo2Surfaces.

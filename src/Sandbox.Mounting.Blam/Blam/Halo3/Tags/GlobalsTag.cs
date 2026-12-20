@@ -17,6 +17,7 @@ public sealed record GlobalsOffsets
 	public int PlayerInformationBinoculars { get; init; } = 0x84;
 
 	public int MaterialSize { get; init; } = 0x170;
+	public int MaterialFriction { get; init; } = 0x18;
 
 	// A grenade type: the element and its throwing effect.
 	public int GrenadeSize { get; init; } = 0x34;
@@ -47,7 +48,7 @@ public static class GlobalsTag
 	public static IReadOnlyList<GlobalMaterial> Materials( CacheFile cache )
 	{
 		var at = cache.Game.Offsets.Globals;
-		return cache.Globals?.Data.Block( at.Move( 0x464 ), at.MaterialSize ).Select( m => new GlobalMaterial( m.StringId( 0 ), m.StringId( 4 ), m.F32( 0x18 ) ) ).ToList() ?? [];
+		return cache.Globals?.Data.Block( at.Move( 0x464 ), at.MaterialSize ).Select( m => new GlobalMaterial( m.StringId( 0 ), m.StringId( 4 ), m.F32( at.MaterialFriction ) ) ).ToList() ?? [];
 	}
 
 	public static PlayerInformation PlayerInformation( CacheFile cache )

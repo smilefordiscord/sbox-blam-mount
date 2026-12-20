@@ -144,11 +144,8 @@ sealed record Gen3Profile
 	static readonly Dictionary<string, string> ReachPlayerModels = new( StringComparer.OrdinalIgnoreCase )
 	{
 		["spartans"] = "Spartan",
-		["spartans_ai"] = "Spartan (AI)",
-		["spartans_female_ai"] = "Spartan (Female AI)",
 		["spartan_jorge"] = "Jorge",
 		["elite"] = "Elite",
-		["elite_ai"] = "Elite (AI)",
 		["marine"] = "Trooper",
 		["marine_female"] = "Trooper (Female)",
 		["civilian_male"] = "Civilian",
@@ -158,7 +155,6 @@ sealed record Gen3Profile
 		["cortana"] = "Cortana",
 		["sara"] = "Sara",
 		["brute"] = "Brute",
-		["brute_chieftain"] = "Brute Chieftain",
 		["grunt"] = "Grunt",
 		["jackal"] = "Jackal",
 		["hunter"] = "Hunter",

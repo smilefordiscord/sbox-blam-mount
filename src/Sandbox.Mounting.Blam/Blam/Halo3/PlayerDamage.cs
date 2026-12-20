@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
@@ -127,12 +128,13 @@ public sealed class PlayerDamage
 		var at = globals.Cache.Game.Offsets.Globals;
 		var table = globals.Element( at.Move( 0x3EC ), 0xC, 0 );
 		if ( table.IsNull ) return;
-		foreach ( var material in globals.Block( at.Move( 0x464 ), at.MaterialSize ) )
+		var materials = globals.Block( at.Move( 0x464 ), at.MaterialSize );
+		foreach ( var material in materials )
 		{
 			var name = material.StringId( 0 );
 			if ( name != BodyMaterial && name != ShieldMaterial ) continue;
-			var general = material.StringId( 0xC );
-			var specific = material.StringId( 0x10 );
+			var general = Armor( materials, material, 0xC );
+			var specific = Armor( materials, material, 0x10 );
 			foreach ( var group in table.Block( 0, 0x10 ) )
 			{
 				var damage = group.StringId( 0 );
@@ -148,5 +150,18 @@ public sealed class PlayerDamage
 				if ( name == ShieldMaterial ) _shield[damage] = scale;
 			}
 		}
+	}
+
+	// A material's general (0xC) or specific (0x10) armor; an empty one comes from its parents (Reach's Spartan materials name only their specific armor).
+	static string Armor( IReadOnlyList<TagView> materials, TagView material, int field )
+	{
+		for ( var depth = 0; depth < 8 && !material.IsNull; depth++ )
+		{
+			if ( material.StringId( field ) is { Length: > 0 } armor )
+				return armor;
+			var parent = material.StringId( 4 );
+			material = string.IsNullOrEmpty( parent ) ? default : materials.FirstOrDefault( m => m.StringId( 0 ) == parent );
+		}
+		return null;
 	}
 }

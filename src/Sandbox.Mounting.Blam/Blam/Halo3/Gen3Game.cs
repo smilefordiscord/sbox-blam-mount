@@ -202,7 +202,7 @@ public sealed record Gen3Game
 				DamageModel = 0xCC,
 			},
 
-			// matg: the damage table +0x4, grenades (0x38, effect +0x8) +0x28, player information (0xF4, no binoculars sounds) +0x34, materials (0x1A8) +0x28.
+			// matg: the damage table +0x4, grenades (0x38, effect +0x8) +0x28, player information (0xF4, no binoculars sounds) +0x34, materials (0x1A8, a wet material before the friction) +0x28.
 			// Player representations (+0x474, 0x6C): the Spartan is representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
 			Globals = Halo3.Offsets.Globals with
 			{
@@ -211,6 +211,7 @@ public sealed record Gen3Game
 				PlayerInformationBinoculars = 0x94,
 				PlayerInformationSounds = false,
 				MaterialSize = 0x1A8,
+				MaterialFriction = 0x24,
 				GrenadeSize = 0x38,
 				GrenadeThrowingEffect = 0x8,
 				PlayerRepresentationModelAndClass = false,
