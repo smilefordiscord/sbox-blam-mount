@@ -657,6 +657,7 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 		if ( system.Disabled || system.NotRendered || Particle( system.Particle ) is not { } particle )
 			return null;
 
+		var isReach = Gen3ParticleInputs.IsReachGame( system.Particle?.Cache.Game.Ident );
 		var emitters = system.Emitters.Select( e => new Gen3EmitterDefinition
 		{
 			Emitter = e,
@@ -664,21 +665,13 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 			CustomPoints = e.Shape == EmissionShape.CustomPoints && ParticleEmitterCustomPointsTag.IsCustomPoints( e.GetCustomShape() )
 				? new ParticleEmitterCustomPointsTag( e.GetCustomShape() ).Points.ToArray()
 				: null,
-			SharedLook = !PerParticle( e.ParticleSize ) && !PerParticle( e.Scale ) && !PerParticle( e.Tint ) && !PerParticle( e.Alpha ),
+			SharedLook = !PerParticle( e.ParticleSize, isReach ) && !PerParticle( e.Scale, isReach ) && !PerParticle( e.Tint, isReach ) && !PerParticle( e.Alpha, isReach ),
 		} ).ToArray();
 
 		return emitters.Length == 0 ? null : new Gen3SystemDefinition { System = system, Particle = particle, Emitters = emitters };
 	}
 
-	static readonly ParticleInput[] ParticleInputs =
-	[
-		ParticleInput.ParticleAge, ParticleInput.ParticleRandom, ParticleInput.ParticleCorrelation1, ParticleInput.ParticleCorrelation2,
-		ParticleInput.ParticleCorrelation3, ParticleInput.ParticleCorrelation4, ParticleInput.ParticleEmissionTime, ParticleInput.ParticleRotation,
-		ParticleInput.DistanceFromEmitter, ParticleInput.Invalid, ParticleInput.ParticleCorrelation5, ParticleInput.ParticleCorrelation6,
-		ParticleInput.ParticleCorrelation7, ParticleInput.ParticleCorrelation8, ParticleInput.ReachCorrelation8,
-	];
-
-	public static bool PerParticle( ParticleProperty p ) => ParticleInputs.Any( p.Uses );
+	public static bool PerParticle( ParticleProperty p, bool isReach = false ) => Gen3ParticleInputs.UsesPerParticle( p, isReach );
 
 	Gen3VectorField VectorField( TagEntry bitmapTag )
 	{
