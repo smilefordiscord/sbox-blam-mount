@@ -19,7 +19,7 @@ public static class BitmapUpload
 
 	public static UploadFormat FormatOf( DxgiFormat format, BitmapType type )
 	{
-		if ( format is DxgiFormat.R8G8Snorm or DxgiFormat.R8G8Unorm )
+		if ( format == DxgiFormat.R8G8Snorm )
 			return type is BitmapType.Array or BitmapType.Texture3D ? UploadFormat.Ia88 : UploadFormat.Ati2n;
 
 		return format switch
@@ -29,7 +29,7 @@ public static class BitmapUpload
 			DxgiFormat.BC3Unorm or DxgiFormat.BC3UnormSrgb => UploadFormat.Dxt5,
 			DxgiFormat.BC4Unorm or DxgiFormat.BC4Snorm => UploadFormat.Ati1n,
 			DxgiFormat.BC5Unorm or DxgiFormat.BC5Snorm => UploadFormat.Ati2n,
-			DxgiFormat.R16G16B16A16Float => UploadFormat.Rgba16F,
+			DxgiFormat.R16G16B16A16Float or DxgiFormat.R16G16B16A16Unorm or DxgiFormat.R16G16B16A16Snorm => UploadFormat.Rgba16F,
 			_ => UploadFormat.Rgba8888,
 		};
 	}
@@ -118,8 +118,8 @@ public static class BitmapUpload
 				}
 				return biased;
 
-			case UploadFormat.Ati2n when pixels.Format is DxgiFormat.R8G8Snorm or DxgiFormat.R8G8Unorm:
-				return BitmapEncoder.R8G8ToBc5( data, pixels.LevelWidth( level ), pixels.LevelHeight( level ), pixels.Format == DxgiFormat.R8G8Snorm );
+			case UploadFormat.Ati2n when pixels.Format == DxgiFormat.R8G8Snorm:
+				return BitmapEncoder.R8G8ToBc5( data, pixels.LevelWidth( level ), pixels.LevelHeight( level ), true );
 
 			// Signed bytes as the RGBA8888 path writes them (x * 0.5 + 0.5), unsigned ones as they are.
 			case UploadFormat.Ia88 when pixels.Format is DxgiFormat.R8G8Snorm:
@@ -127,6 +127,18 @@ public static class BitmapUpload
 				for ( var i = 0; i < unsigned.Length; i++ )
 					unsigned[i] = SnormToUnorm[unsigned[i]];
 				return unsigned;
+
+			case UploadFormat.Rgba16F when pixels.Format == DxgiFormat.R16G16B16A16Unorm:
+				var unormHalf = new byte[data.Length];
+				for ( var i = 0; i + 2 <= data.Length; i += 2 )
+					BinaryPrimitives.WriteHalfLittleEndian( unormHalf.AsSpan( i ), (Half)(BinaryPrimitives.ReadUInt16LittleEndian( data[i..] ) / 65535f) );
+				return unormHalf;
+
+			case UploadFormat.Rgba16F when pixels.Format == DxgiFormat.R16G16B16A16Snorm:
+				var snormHalf = new byte[data.Length];
+				for ( var i = 0; i + 2 <= data.Length; i += 2 )
+					BinaryPrimitives.WriteHalfLittleEndian( snormHalf.AsSpan( i ), (Half)MathF.Max( BinaryPrimitives.ReadInt16LittleEndian( data[i..] ) / 32767f, -1f ) );
+				return snormHalf;
 
 			case UploadFormat.Rgba8888:
 				var width = pixels.LevelWidth( level );

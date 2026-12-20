@@ -3,6 +3,19 @@ using System.Collections.Generic;
 
 namespace Blam.Halo3.Tags;
 
+// Per-game tag and interop offsets for bitm; defaults are Halo 3.
+public sealed record BitmapOffsets
+{
+	public int Sequences { get; init; } = 0x54;
+	public int Images { get; init; } = 0x60;
+	public int HardwareTextures { get; init; } = 0x8C;
+	public int ImageEntryShift { get; init; }
+	public bool ImageTypeIsByte { get; init; }
+	public int InteropSize { get; init; } = 68;
+	public int InteropDxgiFormat { get; init; } = 0x30;
+	public int InteropCurve { get; init; } = 0x35;
+}
+
 public enum BitmapType : short
 {
 	Texture2D = 0,
@@ -64,6 +77,8 @@ public enum DxgiFormat : uint
 	Unknown = 0,
 	R32G32B32A32Float = 2,
 	R16G16B16A16Float = 10,
+	R16G16B16A16Unorm = 11,
+	R16G16B16A16Snorm = 13,
 	R8G8B8A8Unorm = 28,
 	R8G8B8A8Snorm = 31,
 	R8G8Unorm = 49,
@@ -140,22 +155,29 @@ public sealed class BitmapTag
 			return;
 		}
 
+		var o = tag.Cache.Game.Offsets.Bitmap;
+		var s = o.ImageEntryShift;
 		Usage = data.I32( 0x00 );
-		var images = data.Block( 0x60, 0x38 );
-		var handles = data.Block( 0x8C, 8 );
+		var images = data.Block( o.Images, 0x38 );
+		var handles = data.Block( o.HardwareTextures, 8 );
 		var list = new BitmapImage[images.Count];
 		for ( var i = 0; i < images.Count; i++ )
 		{
 			var e = images[i];
 			var handle = i < handles.Count ? handles[i].U32( 0 ) : 0xFFFFFFFF;
-			list[i] = new BitmapImage( tag, i, e.I16( 0x04 ), e.I16( 0x06 ), e.U8( 0x08 ), e.U8( 0x09 ), (BitmapType)e.I16( 0x0A ),
-				(BitmapFormat)e.I16( 0x0C ), e.U16( 0x0E ), e.U8( 0x14 ), (BitmapCurve)e.U8( 0x15 ), handle );
+			var type = o.ImageTypeIsByte ? (BitmapType)e.U8( 0x0A + s ) : (BitmapType)e.I16( 0x0A + s );
+			list[i] = new BitmapImage( tag, i, e.I16( 0x04 + s ), e.I16( 0x06 + s ), e.U8( 0x08 + s ), e.U8( 0x09 + s ), type,
+				(BitmapFormat)e.I16( 0x0C + s ), e.U16( 0x0E + s ), e.U8( 0x14 + s ), (BitmapCurve)e.U8( 0x15 + s ), handle );
 		}
 		Images = list;
 	}
 
 	public static IReadOnlyList<BitmapImage> ImagesOf( TagEntry tag ) => new BitmapTag( tag ).Images;
 
-	// How many images the tag lists (bitm +0x60), without reading them; 0 for an empty or missing block.
-	public static int ImageCount( TagView data ) => data.I32( 0x60 ) > 0 && data.U32( 0x64 ) != 0 ? data.I32( 0x60 ) : 0;
+	// How many images the tag lists, without reading them; 0 for an empty or missing block.
+	public static int ImageCount( TagView data )
+	{
+		var offset = data.Cache.Game.Offsets.Bitmap.Images;
+		return data.I32( offset ) > 0 && data.U32( offset + 4 ) != 0 ? data.I32( offset ) : 0;
+	}
 }
