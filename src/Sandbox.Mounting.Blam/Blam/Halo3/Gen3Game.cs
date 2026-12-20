@@ -55,6 +55,7 @@ public sealed record Gen3Game
 	// Whether players dual wield, and whether a weapon without its own zoom zooms through the player's binoculars; Reach does neither.
 	public bool DualWielding { get; init; } = true;
 	public bool WeaponBinoculars { get; init; } = true;
+
 	// Combat-class makeup gain in dB (Halo 3/ODST author combat classes at -12..-15 dB so +10 dB restores headroom; Reach authors them at -3..-9 dB so 0 dB uses them as authored).
 	public float CombatMakeupDb { get; init; } = 10f;
 
