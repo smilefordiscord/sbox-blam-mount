@@ -409,9 +409,14 @@ public static class PortalFlow
 			bool done;
 			if ( p.Rank < baseline.Rank )
 			{
-				done = Volatile.Read( ref p.Done );
-				if ( !done )
-					usedUnfinishedEarlier = true;
+				// An earlier portal still flowing on another thread is waited for, so the result never depends on timing (earlier ranks are always claimed first, so this can't deadlock).
+				if ( !Volatile.Read( ref p.Done ) )
+				{
+					var spin = new SpinWait();
+					while ( !Volatile.Read( ref p.Done ) )
+						spin.SpinOnce();
+				}
+				done = true;
 			}
 			else
 			{
