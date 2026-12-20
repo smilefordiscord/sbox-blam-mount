@@ -301,11 +301,14 @@ sealed class SoundRegistry( string ident )
 		var loopTags = new string[count];
 		var spatialized = new bool[count];
 		var distant = new bool[count];
+		var rangeDistances = new SoundDistances[count][];
+		var reachFalloff = false;
 		var playable = false;
 		for ( var n = 0; n < count; n++ )
 		{
 			definitions[n] = new LoopTrackDefinition( 0, 0, 0, false, false, null, null, null );
 			loops[n] = starts[n] = ends[n] = [];
+			rangeDistances[n] = [];
 		}
 
 		foreach ( var track in tracks )
@@ -318,10 +321,15 @@ sealed class SoundRegistry( string ident )
 			var end = GetSound( track.EndPath );
 			var stem = $"{basePath}__track{track.Index}";
 			loops[track.Index] = new string[loop.Ranges.Count];
+			rangeDistances[track.Index] = new SoundDistances[loop.Ranges.Count];
 			for ( var r = 0; r < loop.Ranges.Count; r++ )
 			{
 				if ( loop.Ranges[r] is { } files )
+				{
 					loops[track.Index][r] = AddRangeLoop( context, $"{stem}__range{r}", track.LoopPath, r, files );
+					rangeDistances[track.Index][r] = files.Distances;
+					reachFalloff |= files.ReachFalloff;
+				}
 			}
 			starts[track.Index] = AddRangeOneShots( context, $"{stem}__start", start );
 			ends[track.Index] = AddRangeOneShots( context, $"{stem}__end", end );
@@ -333,12 +341,21 @@ sealed class SoundRegistry( string ident )
 			playable = true;
 		}
 
-		var detailDefinitions = details.Where( d => GetSound( d.SoundPath ) is not null ).Select( d => new LoopDetailDefinition( d.SoundPath, d.Values.PeriodMin, d.Values.PeriodMax, (d.Values.Flags & 4) != 0,
+		var validDetails = details.Where( d => GetSound( d.SoundPath ) is not null ).ToList();
+		var detailDefinitions = validDetails.Select( d => new LoopDetailDefinition( d.SoundPath, d.Values.PeriodMin, d.Values.PeriodMax, (d.Values.Flags & 4) != 0,
 			d.Values.YawMin, d.Values.YawMax, d.Values.PitchMin, d.Values.PitchMax, d.Values.DistanceMin, d.Values.DistanceMax ) ).ToList();
+		var detailDistances = new SoundDistances[validDetails.Count];
+		for ( var i = 0; i < validDetails.Count; i++ )
+		{
+			var e = GetSound( validDetails[i].SoundPath ).Event;
+			detailDistances[i] = e.Distances;
+			reachFalloff |= e.ReachFalloff;
+		}
 		if ( !playable && detailDefinitions.Count == 0 )
 			return;
 
-		var asset = new LoopingSoundAsset( new LoopingSoundDefinition( definitions, detailDefinitions ), loops, starts, ends, loopTags, spatialized, distant );
+		var asset = new LoopingSoundAsset( new LoopingSoundDefinition( definitions, detailDefinitions ), loops, starts, ends, loopTags, spatialized, distant,
+			rangeDistances, detailDistances, reachFalloff );
 		lock ( _lock )
 			_playables[tagPath] = asset;
 	}
@@ -407,4 +424,40 @@ sealed class SoundRegistry( string ident )
 
 // A looping sound as LoopingSoundPlayback plays it: its definition and, per track, the events of its loop's, start's and end's pitch ranges (null for a range without samples), the loop's sound tag,
 // whether first-person playback keeps it spatialized and whether it's a distant layer (a dont-play distance) first-person playback leaves out.
-sealed record LoopingSoundAsset( LoopingSoundDefinition Definition, string[][] Loops, string[][] Starts, string[][] Ends, string[] LoopTags, bool[] Spatialized, bool[] Distant );
+sealed record LoopingSoundAsset( LoopingSoundDefinition Definition, string[][] Loops, string[][] Starts, string[][] Ends, string[] LoopTags, bool[] Spatialized, bool[] Distant,
+	SoundDistances[][] RangeDistances = null, SoundDistances[] DetailDistances = null, bool ReachFalloff = false )
+{
+	// Maximum audible distance in world units across all tracks and details after merging an optional placement override (0 means unattenuated).
+	public float MaxDistance( SoundDistances? overrideDistances = null )
+	{
+		var max = 0f;
+		var any = false;
+		if ( RangeDistances is not null )
+		{
+			for ( var t = 0; t < RangeDistances.Length; t++ )
+			{
+				var ranges = RangeDistances[t];
+				if ( ranges is null ) continue;
+				for ( var r = 0; r < ranges.Length; r++ )
+				{
+					if ( t < Loops.Length && r < Loops[t].Length && Loops[t][r] is null ) continue;
+					var d = overrideDistances is { } ov && ov.Overrides( ranges[r] ) ? ranges[r].Merge( ov ).Clamped() : ranges[r];
+					if ( d.Maximum <= 0f ) return 0f;
+					max = MathF.Max( max, d.Maximum );
+					any = true;
+				}
+			}
+		}
+		if ( DetailDistances is not null )
+		{
+			for ( var i = 0; i < DetailDistances.Length; i++ )
+			{
+				var d = overrideDistances is { } ov && ov.Overrides( DetailDistances[i] ) ? DetailDistances[i].Merge( ov ).Clamped() : DetailDistances[i];
+				if ( d.Maximum <= 0f ) return 0f;
+				max = MathF.Max( max, d.Maximum );
+				any = true;
+			}
+		}
+		return any ? max : 0f;
+	}
+}

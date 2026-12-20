@@ -13,7 +13,8 @@ sealed class Gen3Sounds( Gen3Mount mount )
 
 	// Compact runtime metadata kept per registered snd! and lsnd tag for Gen3SoundPlayer.
 	internal sealed record SoundMeta( int SoundClass, SoundClass ClassInfo, bool AlwaysSpatialize,
-		float DontPlayDistance, float AttackDistance, float MaximumDistance, SoundPlayback Playback, SoundScale Scale, List<float> PermutationSkips );
+		float DontPlayDistance, float AttackDistance, float MaximumDistance, SoundPlayback Playback, SoundScale Scale, List<float> PermutationSkips,
+		SoundDistances Distances = default, bool ReachFalloff = false );
 
 	readonly System.Threading.Lock _lock = new();
 	readonly SoundRegistry _registry = new( mount.Ident );
@@ -164,7 +165,7 @@ sealed class Gen3Sounds( Gen3Mount mount )
 
 		var skips = skipFractions[playing];
 		lock ( _lock )
-			_meta[tag.Path] = new SoundMeta( sound.SoundClass, soundClass, sound.AlwaysSpatialize, distances.DontPlay, distances.Attack, distances.Maximum, playback, sound.Scale, skips );
+			_meta[tag.Path] = new SoundMeta( sound.SoundClass, soundClass, sound.AlwaysSpatialize, distances.DontPlay, distances.Attack, distances.Maximum, playback, sound.Scale, skips, distances, reachFalloff );
 	}
 
 	// The sound as a looping sound plays it (LoopingSoundPlayback).

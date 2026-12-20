@@ -267,7 +267,8 @@ public static class HaloSounds {
 			return true;
 		}
 
-		public void PlayDetail( string soundTag, Vector3 position, float scale, object source ) => Play( $"{soundTag.Replace( '\\', '/' )}.snd!", position, source: source, scale: scale );
+		public void PlayDetail( string soundTag, Vector3 position, float scale, object source, float volume = 1f, global::Blam.Gen3.SoundDistances? overrideDistances = null, bool applyMakeup = true ) =>
+			Play( $"{soundTag.Replace( '\\', '/' )}.snd!", position, volume: volume, source: source, scale: scale );
 	}
 
 	// A looping sound as LoopingSoundPlayer plays it, or null for a tag the mount doesn't play.

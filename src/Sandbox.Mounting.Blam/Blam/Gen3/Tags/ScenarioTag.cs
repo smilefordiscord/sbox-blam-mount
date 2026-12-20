@@ -97,31 +97,19 @@ public sealed record ScenarioPlacement( PlacementKind Kind, int Index, TagEntry 
 	// Whether it's placed with a BSP; objects without an attach mask go with every BSP.
 	public bool InBsp( int bsp ) => BspMask == 0 || (BspMask >> bsp & 1) != 0;
 
-	// About the world's Z by the yaw, then its Y by the pitch (positive raises the nose), then its X by the roll: Halo 2's rule (assumed for Halo 3, see scenario.md §10).
-	public Vector3 Forward
+	// Computes Halo's orthonormal forward and up basis vectors from yaw, pitch and roll radians.
+	internal static (Vector3 Forward, Vector3 Up) BasisFromAngles( Vector3 angles )
 	{
-		get
-		{
-			if ( AttachedRotation is { } attached )
-				return Vector3.Transform( Vector3.UnitX, attached );
-			var (sy, cy) = MathF.SinCos( Angles.X );
-			var (sp, cp) = MathF.SinCos( Angles.Y );
-			var (sr, cr) = MathF.SinCos( Angles.Z );
-			return new Vector3( cy * cp, sy * cr - cy * sp * sr, cy * sp * cr + sy * sr );
-		}
+		var (sy, cy) = MathF.SinCos( angles.X );
+		var (sp, cp) = MathF.SinCos( angles.Y );
+		var (sr, cr) = MathF.SinCos( angles.Z );
+		return (new Vector3( cy * cp, sy * cr - cy * sp * sr, cy * sp * cr + sy * sr ), new Vector3( -sp, -cp * sr, cp * cr ));
 	}
 
-	public Vector3 Up
-	{
-		get
-		{
-			if ( AttachedRotation is { } attached )
-				return Vector3.Transform( Vector3.UnitZ, attached );
-			var (sp, cp) = MathF.SinCos( Angles.Y );
-			var (sr, cr) = MathF.SinCos( Angles.Z );
-			return new Vector3( -sp, -cp * sr, cp * cr );
-		}
-	}
+	// About the world's Z by the yaw, then its Y by the pitch (positive raises the nose), then its X by the roll: Halo 2's rule (assumed for Halo 3, see scenario.md §10).
+	public Vector3 Forward => AttachedRotation is { } attached ? Vector3.Transform( Vector3.UnitX, attached ) : BasisFromAngles( Angles ).Forward;
+
+	public Vector3 Up => AttachedRotation is { } attached ? Vector3.Transform( Vector3.UnitZ, attached ) : BasisFromAngles( Angles ).Up;
 
 	public Vector3 Left => Vector3.Cross( Up, Forward );
 

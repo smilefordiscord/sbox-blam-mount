@@ -3,20 +3,29 @@ using Blam.Gen3.Tags;
 
 namespace Sandbox.Mounting.Blam.Gen3;
 
-// A Gen3 level's ambient sound, as Halo2/LevelSounds.cs builds Halo 2's out of engine components and the looping sound resources Gen3Sounds registers:
-// sound scenery (a sound point per track of each looping sound the ssce attaches, a repeating one per detail, with the placement's override distance envelope) and per BSP cluster the acoustics palette's background sound as a soundscape trigger over the cluster's box.
-// Not done: objects' attached looping sounds (needs object placements and model markers, see the TODO in Build), sound environments (DSP), inside-cluster sounds, cylinder/pill volumes, adjacent-cluster fades.
+// A Gen3 level's ambient sound: sphere sound scenery as sound points, cylinder/pill/cone sound scenery and placed-object looping sounds driven per scene by Gen3LevelAudio, and BSP cluster background sounds as soundscape triggers.
+// Not done: sound environments (DSP), inside-cluster sounds, adjacent-cluster fades.
 static class LevelSounds
 {
+	public const string SoundSceneryTagPrefix = "h3ssce_";
+	public const string ObjectSoundTagPrefix = "h3objsnd_";
+
+	// Placed object kinds whose obje-attached looping sounds play at rest (vehicles, weapons and equipment run on their own gameplay systems).
+	public static readonly HashSet<PlacementKind> ObjectSoundKinds = [PlacementKind.Scenery, PlacementKind.Machine, PlacementKind.Control, PlacementKind.Terminal, PlacementKind.Crate];
+
+	public static string SoundSceneryTag( int index ) => $"{SoundSceneryTagPrefix}{index}";
+
+	public static string ObjectSoundTag( PlacementKind kind, int index ) => $"{ObjectSoundTagPrefix}{(int)kind}_{index}";
+
 	// bspIndices: the scenario's structure BSPs the scene has (a zone set's); null for all of them.
-	public static void Build( Gen3Mount mount, CacheFile cache, IReadOnlyCollection<int> bspIndices = null )
+	public static void Build( Gen3Mount mount, CacheFile cache, IReadOnlyCollection<int> bspIndices = null, ScenarioPlan plan = null )
 	{
 		if ( mount.Sounds.Banks is null )
 			return;
 
 		var scenario = cache.Scenario;
 		var root = new GameObject( true, "sounds" );
-		var counts = (Scenery: 0, Clusters: 0, Points: 0);
+		var counts = (Scenery: 0, Volumes: 0, Objects: 0, Clusters: 0, Points: 0);
 		List<SoundSceneryPlacement> scenery = [];
 		List<(int BspIndex, ClusterSound Cluster)> clusters = [];
 
@@ -26,6 +35,23 @@ static class LevelSounds
 			scenery = SoundPlacements.ReadSoundScenery( scenario ).Where( p => p.IsPlaced && p.InAnyBsp( bspIndices ) ).ToList();
 			foreach ( var attachment in scenery.SelectMany( p => p.Sounds ) )
 				mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path )?.Prefetch();
+
+			if ( plan is not null )
+			{
+				var prefetched = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+				foreach ( var planned in plan.Objects )
+				{
+					var placement = planned.Placement;
+					if ( planned.Marker || placement.Sky >= 0 || !ObjectSoundKinds.Contains( placement.Kind ) )
+						continue;
+					foreach ( var (attachment, _) in SoundPlacements.GetActiveObjectLoopingSounds( placement.Object ) )
+					{
+						if ( prefetched.Add( attachment.LoopingSound.Path ) )
+							mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path )?.Prefetch();
+						counts.Objects++;
+					}
+				}
+			}
 
 			var bsps = new ScenarioStructureBsps( cache ).Bsps.Where( b => b.Bsp is not null && (bspIndices is null || bspIndices.Contains( b.Index )) );
 			clusters = bsps.SelectMany( b => SoundPlacements.ReadClusterSounds( scenario, b.Bsp ).Select( c => (b.Index, c) ) ).ToList();
@@ -41,6 +67,7 @@ static class LevelSounds
 		{
 			foreach ( var placement in scenery )
 			{
+				var shaped = placement.Volume().HasVolumeOrCone;
 				foreach ( var attachment in placement.Sounds )
 				{
 					var resources = mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path );
@@ -50,7 +77,16 @@ static class LevelSounds
 					var go = new GameObject( root, true, System.IO.Path.GetFileName( attachment.LoopingSound.Path ) );
 					go.WorldPosition = (Vector3)placement.Position * Halo3Mount.WorldScale;
 					go.Tags.Add( "sound_scenery" );
-					counts.Points += LevelSoundPoints.AddLoopingSound( go, resources, placement.OverrideDistances, placement.Index );
+					if ( shaped )
+					{
+						// Cylinder, pill and cone emitters are positioned and attenuated per scene by Gen3LevelAudio.
+						go.Tags.Add( SoundSceneryTag( placement.Index ) );
+						counts.Volumes++;
+					}
+					else
+					{
+						counts.Points += LevelSoundPoints.AddLoopingSound( go, resources, placement.OverrideDistances, placement.Index );
+					}
 					counts.Scenery++;
 				}
 			}
@@ -59,8 +95,6 @@ static class LevelSounds
 		{
 			mount.Logger.Warning( e, $"{cache.Name}: couldn't place the sound scenery: {e.Message}" );
 		}
-
-		// TODO(scenario/lead): looping sounds of placed scenery/machines/controls (SoundPlacements.GetAttachedLoopingSounds on the object tag, empty PrimaryScale only) at the attachment's marker, once object placements and markers are readable; LevelSoundPoints.AddLoopingSound( go, resources, null, seed ) does the rest.
 
 		try
 		{
@@ -71,7 +105,7 @@ static class LevelSounds
 			mount.Logger.Warning( e, $"{cache.Name}: couldn't read the clusters' sounds: {e.Message}" );
 		}
 
-		mount.Logger.Info( $"{cache.Name}: {counts.Scenery} sound scenery sounds ({counts.Points} sound points), {counts.Clusters} cluster background sounds" );
+		mount.Logger.Info( $"{cache.Name}: {counts.Scenery} sound scenery sounds ({counts.Points} sound points, {counts.Volumes} volume/cone), {counts.Objects} object sounds, {counts.Clusters} cluster background sounds" );
 	}
 
 	// Each cluster's background sound as a soundscape trigger over its box; sorted across all BSPs so smaller playable boxes are added after giant shared vista boxes and win where boxes overlap.

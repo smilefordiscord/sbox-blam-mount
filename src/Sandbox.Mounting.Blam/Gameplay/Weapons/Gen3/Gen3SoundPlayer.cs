@@ -40,7 +40,7 @@ internal static class Gen3SoundPlayer
 		return new SoundClassLimits( Math.Max( 1, c.MaxPerTag ), Math.Max( 1, c.MaxPerObject ), Math.Max( 0, c.PreemptionMs ), c.Multilingual );
 	}
 
-	static bool ComputeScale( Gen3Game game, Gen3Sounds.SoundMeta meta, float scale, out float volumeScale, out float pitchScale )
+	static bool ComputeScale( Gen3Game game, Gen3Sounds.SoundMeta meta, float scale, bool applyMakeup, out float volumeScale, out float pitchScale )
 	{
 		volumeScale = 1f;
 		pitchScale = 1f;
@@ -53,7 +53,7 @@ internal static class Gen3SoundPlayer
 
 		var gain0 = BaseGainDb( meta, 0f );
 		var gainS = BaseGainDb( meta, scale );
-		var makeup = game.SoundMakeupDecibels( meta.SoundClass );
+		var makeup = applyMakeup ? game.SoundMakeupDecibels( meta.SoundClass ) : 0f;
 		var targetDb = MathF.Min( 0f, gainS + makeup );
 		volumeScale = Decibels( targetDb - gain0 );
 
@@ -72,7 +72,7 @@ internal static class Gen3SoundPlayer
 	// Plays a Gen3 game's snd! tag (either "sound/..." or "sound\...\x.snd!").
 	// dualPan: -1 for dual-wield left hand, +1 for dual-wield right hand, 0 for single-wield centered.
 	public static SoundHandle Play( string game, string tagPath, Vector3 position, bool firstPerson = false, object source = null,
-		float scale = 1f, float volume = 1f, int dualPan = 0, GameObject follow = null )
+		float scale = 1f, float volume = 1f, int dualPan = 0, GameObject follow = null, SoundDistances? overrideDistances = null, bool applyMakeup = true )
 	{
 		if ( Application.IsHeadless || string.IsNullOrEmpty( tagPath ) ) return null;
 		var key = Gen3Sounds.NormalizeTagKey( tagPath );
@@ -81,46 +81,55 @@ internal static class Gen3SoundPlayer
 		var meta = mount.Sounds.GetMeta( key );
 		if ( meta is not null )
 		{
+			SoundDistances? mergedDistances = null;
+			var dontPlay = meta.DontPlayDistance;
+			if ( overrideDistances is { } ov && ov.Overrides( meta.Distances ) )
+			{
+				var merged = meta.Distances.Merge( ov ).Clamped();
+				mergedDistances = merged;
+				dontPlay = merged.DontPlay;
+			}
+
 			// Halo 3's 4-point distance envelope: completely silent inside dont_play_distance.
 			// Silences *_lod_far distant echoes (weapon_fire_lod / projectile_detonation_lod) on point-blank shots.
-			if ( meta.DontPlayDistance > 0 )
+			if ( dontPlay > 0 )
 			{
 				if ( firstPerson ) return null;
-				if ( SoundEvents.ListenerDistanceSquared( position ) < meta.DontPlayDistance * meta.DontPlayDistance )
+				if ( SoundEvents.ListenerDistanceSquared( position ) < dontPlay * dontPlay )
 					return null;
 			}
-			if ( !ComputeScale( mount.Game, meta, scale, out var scaleVol, out var scalePitch ) ) return null;
+			if ( !ComputeScale( mount.Game, meta, scale, applyMakeup, out var scaleVol, out var scalePitch ) ) return null;
 			volume *= scaleVol;
 			var local = firstPerson && !meta.AlwaysSpatialize;
 			var eventPath = mount.SoundPath( key );
-			return Begin( eventPath, ChannelKey( game, key ), meta, position, volume, scalePitch, local, dualPan, source, follow );
+			return Begin( eventPath, ChannelKey( game, key ), meta, position, volume, scalePitch, local, dualPan, source, follow, mergedDistances );
 		}
 
 		// Fallback if tag wasn't in metadata map (e.g. direct path).
 		var fallbackPath = tagPath.StartsWith( "mount://", StringComparison.OrdinalIgnoreCase )
 			? tagPath : mount.SoundPath( key );
-		return Begin( fallbackPath, ChannelKey( game, key ), null, position, volume, 1f, firstPerson, dualPan, source, follow );
+		return Begin( fallbackPath, ChannelKey( game, key ), null, position, volume, 1f, firstPerson, dualPan, source, follow, null );
 	}
 
 	static SoundHandle Begin( string eventPath, string definition, Gen3Sounds.SoundMeta meta, Vector3 position,
-		float volume, float pitch, bool local, int dualPan, object source, GameObject follow )
+		float volume, float pitch, bool local, int dualPan, object source, GameObject follow, SoundDistances? mergedDistances )
 	{
 		if ( Events.TryLoaded( eventPath, out var e ) )
-			return Start( e, definition, meta, position, volume, pitch, local, dualPan, source, follow );
+			return Start( e, definition, meta, position, volume, pitch, local, dualPan, source, follow, mergedDistances );
 
-		_ = PlayWhenLoaded( eventPath, definition, meta, position, volume, pitch, local, dualPan, source, follow );
+		_ = PlayWhenLoaded( eventPath, definition, meta, position, volume, pitch, local, dualPan, source, follow, mergedDistances );
 		return null;
 	}
 
 	static async Task PlayWhenLoaded( string eventPath, string definition, Gen3Sounds.SoundMeta meta, Vector3 position,
-		float volume, float pitch, bool local, int dualPan, object source, GameObject follow )
+		float volume, float pitch, bool local, int dualPan, object source, GameObject follow, SoundDistances? mergedDistances )
 	{
 		if ( await Events.LoadedInTime( eventPath ) is { } e )
-			Start( e, definition, meta, follow.IsValid() ? follow.WorldPosition : position, volume, pitch, local, dualPan, source, follow );
+			Start( e, definition, meta, follow.IsValid() ? follow.WorldPosition : position, volume, pitch, local, dualPan, source, follow, mergedDistances );
 	}
 
 	static SoundHandle Start( SoundEvent e, string definition, Gen3Sounds.SoundMeta meta, Vector3 position,
-		float volume, float pitch, bool local, int dualPan, object source, GameObject follow )
+		float volume, float pitch, bool local, int dualPan, object source, GameObject follow, SoundDistances? mergedDistances )
 	{
 		if ( Application.IsHeadless || e is null ) return null;
 		var limits = LimitsOf( meta );
@@ -132,11 +141,11 @@ internal static class Gen3SoundPlayer
 		if ( handle is null ) return null;
 
 		Channels.Assign( channel, definition, limits, source, RealTime.Now, new HandleSound( handle, local ) );
-		ConfigureHandle( handle, position, volume, pitch, local, dualPan, follow );
+		ConfigureHandle( handle, meta, position, volume, pitch, local, dualPan, follow, mergedDistances );
 		return handle;
 	}
 
-	static void ConfigureHandle( SoundHandle handle, Vector3 position, float volume, float pitch, bool local, int dualPan, GameObject follow )
+	static void ConfigureHandle( SoundHandle handle, Gen3Sounds.SoundMeta meta, Vector3 position, float volume, float pitch, bool local, int dualPan, GameObject follow, SoundDistances? mergedDistances )
 	{
 		if ( local )
 		{
@@ -158,6 +167,13 @@ internal static class Gen3SoundPlayer
 		else
 		{
 			handle.OcclusionEnabled = false;
+			if ( mergedDistances is { Maximum: > 0f } d )
+			{
+				handle.DistanceAttenuation = true;
+				handle.Distance = d.Maximum * MccMount.WorldScale;
+				handle.Falloff = SoundEventLoader.BuildFalloff( d, meta?.ReachFalloff ?? false );
+				handle.FalloffMode = SoundFalloffMode.Curve;
+			}
 			handle.Position = position;
 			if ( follow.IsValid() )
 			{
@@ -194,7 +210,8 @@ internal static class Gen3SoundPlayer
 			return true;
 		}
 
-		public void PlayDetail( string soundTag, Vector3 position, float scale, object source ) => Play( game, soundTag, position, source: source, scale: scale );
+		public void PlayDetail( string soundTag, Vector3 position, float scale, object source, float volume = 1f, SoundDistances? overrideDistances = null, bool applyMakeup = true ) =>
+			Play( game, soundTag, position, source: source, scale: scale, volume: volume, overrideDistances: overrideDistances, applyMakeup: applyMakeup );
 	}
 
 	// A Gen3 looping sound (lsnd) its owner moves and scales until it stops it.
@@ -217,10 +234,18 @@ internal static class Gen3SoundPlayer
 	}
 
 	// A looping sound as LoopingSoundPlayer plays it, or null for a tag the mount doesn't play.
-	internal static LoopingSoundPlayer CreateLoop( string game, string lsndTag, object source, bool firstPerson = false, int dualPan = 0, GameObject follow = null )
+	internal static LoopingSoundPlayer CreateLoop( string game, string lsndTag, object source, bool firstPerson = false, int dualPan = 0, GameObject follow = null,
+		bool applyMakeup = true, SoundDistances? overrideDistances = null, Scene scene = null )
 	{
 		if ( Application.IsHeadless || Gen3Mount.Find( game )?.Sounds.GetPlayable( lsndTag ) is not { } asset ) return null;
-		return new LoopingSoundPlayer( LoopingGame.For( game ), asset, source ) { Local = firstPerson, DualPan = dualPan, Follow = follow };
+		return new LoopingSoundPlayer( LoopingGame.For( game ), asset, source, scene )
+		{
+			Local = firstPerson,
+			DualPan = dualPan,
+			Follow = follow,
+			ApplyMakeup = applyMakeup,
+			OverrideDistances = overrideDistances,
+		};
 	}
 
 	// Starts a Gen3 lsnd looping sound at scale 1.

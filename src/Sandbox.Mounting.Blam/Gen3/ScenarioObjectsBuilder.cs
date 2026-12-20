@@ -210,7 +210,11 @@ static class ScenarioObjectsBuilder
 				}
 
 				if ( !planned.Marker )
+				{
 					lighting?.Light( go, placement );
+					if ( LevelSounds.ObjectSoundKinds.Contains( placement.Kind ) && SoundPlacements.GetActiveObjectLoopingSounds( placement.Object ).Count > 0 )
+						go.Tags.Add( LevelSounds.ObjectSoundTag( placement.Kind, placement.Index ) );
+				}
 				if ( placement.Kind != PlacementKind.Terminal || mount.Profile.Terminals )
 					go.Tags.Add( Halo3Tag( placement.Kind.ToString() ) );
 				else

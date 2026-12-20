@@ -172,6 +172,7 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 	public Vector3 InitialPosition { get; private set; }
 	public Guid LastAttackerId { get; private set; }
 	public string LastWeaponName { get; private set; }
+	internal bool IsDestroyed => _exploded;
 
 	internal void Initialize( ExplosiveBarrelDefinition definition ) {
 		if ( Definition is not null ) return;

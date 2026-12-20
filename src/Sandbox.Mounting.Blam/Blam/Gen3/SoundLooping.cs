@@ -126,6 +126,11 @@ public sealed record SoundPlacementsOffsets
 	public int SoundSceneryDistanceMin { get; init; } = 0x5C;
 	public int SoundSceneryDistanceMax { get; init; } = 0x60;
 	public int SoundSceneryDistances { get; init; } = -1;
+	internal int SoundSceneryVolumeType { get; init; } = 0x54;
+	internal int SoundSceneryHeight { get; init; } = 0x58;
+	internal int SoundSceneryInnerCone { get; init; } = 0x64;
+	internal int SoundSceneryOuterCone { get; init; } = 0x68;
+	internal int SoundSceneryOuterConeGain { get; init; } = 0x6C;
 }
 
 // A looping sound an object (sound scenery, a machine) attaches.
@@ -137,6 +142,11 @@ public sealed record SoundSceneryPlacement( int Index, TagEntry Object, uint Fla
 {
 	// Placement flags bit 0 not automatically, or the game's never-placed bit (0x8 Halo 3/ODST, 0x40 Reach).
 	public bool IsPlaced => (Flags & (1u | NeverPlacedMask)) == 0;
+
+	internal SoundVolumeShape VolumeValue { get; init; }
+
+	// The placement's volume shape and cone attenuation override.
+	internal SoundVolumeShape Volume() => VolumeValue;
 
 	// Whether it's placed with a BSP; placements without an attach mask go with every BSP.
 	public bool InBsp( int bsp ) => BspMask == 0 || (bsp >= 0 && bsp < 16 && (BspMask & (1u << bsp)) != 0);
@@ -162,6 +172,38 @@ public static class SoundPlacements
 			.Select( x => new ObjectSoundAttachment( x.Type, x.a.StringId( o.AttachmentMarker ) ?? "", x.a.StringId( o.AttachmentPrimaryScale ) ?? "" ) )
 			.ToList();
 	}
+
+	// Returns an object's attached looping sounds that play at rest (empty PrimaryScale or an object function active when alive at rest).
+	internal static IReadOnlyList<(ObjectSoundAttachment Attachment, float Scale)> GetActiveObjectLoopingSounds( TagEntry objectTag )
+	{
+		var all = GetAttachedLoopingSounds( objectTag );
+		if ( all.Count == 0 )
+			return [];
+
+		ObjectFunctionSet functions = null;
+		var active = new List<(ObjectSoundAttachment, float)>();
+		foreach ( var attachment in all )
+		{
+			if ( string.IsNullOrEmpty( attachment.PrimaryScale ) )
+			{
+				active.Add( (attachment, 1f) );
+				continue;
+			}
+
+			functions ??= new ObjectFunctionSet( objectTag );
+			var (value, isActive) = functions.Evaluate( attachment.PrimaryScale, RestFunctionInput );
+			if ( isActive )
+				active.Add( (attachment, value) );
+		}
+
+		return active;
+	}
+
+	static float? RestFunctionInput( string name ) => name.ToLowerInvariant() switch
+	{
+		"alive" or "body_vitality" or "shield_vitality" or "one" => 1f,
+		_ => null,
+	};
 
 	public static IReadOnlyList<SoundSceneryPlacement> ReadSoundScenery( TagEntry scenario )
 	{
@@ -190,8 +232,17 @@ public static class SoundPlacements
 			var overrideDistances = o.SoundSceneryDistances >= 0
 				? SoundDistances.Read( p, o.SoundSceneryDistances )
 				: new SoundDistances( 0, 0, p.F32( o.SoundSceneryDistanceMin ), 0, 0, p.F32( o.SoundSceneryDistanceMax ), 0 );
-			placements.Add( new SoundSceneryPlacement( i, tag, p.U32( 0x4 ), p.Vec3( 0x8 ), overrideDistances.Minimum, overrideDistances.Maximum, sounds,
-				p.U16( scenarioOffsets.PlacementBspMask ), scenarioOffsets.PlacementNeverPlacedMask, overrideDistances ) );
+			var pos = p.Vec3( 0x8 );
+			var (forward, up) = ScenarioPlacement.BasisFromAngles( p.Vec3( 0x14 ) );
+			var rawVolume = p.U32( o.SoundSceneryVolumeType );
+			var volumeType = rawVolume <= (uint)SoundVolumeType.Pill ? (SoundVolumeType)rawVolume : SoundVolumeType.Sphere;
+			var height = MathF.Max( 0f, p.F32( o.SoundSceneryHeight ) );
+			var cone = new SoundCone( p.F32( o.SoundSceneryInnerCone ), p.F32( o.SoundSceneryOuterCone ), p.F32( o.SoundSceneryOuterConeGain ) );
+			placements.Add( new SoundSceneryPlacement( i, tag, p.U32( 0x4 ), pos, overrideDistances.Minimum, overrideDistances.Maximum, sounds,
+				p.U16( scenarioOffsets.PlacementBspMask ), scenarioOffsets.PlacementNeverPlacedMask, overrideDistances )
+			{
+				VolumeValue = new SoundVolumeShape( volumeType, pos, forward, up, height, 0f, cone ),
+			} );
 		}
 
 		return placements;
