@@ -95,8 +95,8 @@ sealed class Gen3ScreenEffects
 		}
 	}
 
-	// This frame's composite values for a camera at eye looking along forward (world units); firstPerson: whether the view is a first-person one (for elements flagged first or third person only, which need an attached instance).
-	public PostFrame Evaluate( Vector3 eye, Vector3 forward, bool firstPerson = false )
+	// This frame's composite values for a camera at eye looking along forward (world units).
+	public PostFrame Evaluate( Vector3 eye, Vector3 forward, bool firstPerson = false, GameObject firstPersonTarget = null )
 	{
 		var a = new Accumulator { Filter = Vector3.One };
 		if ( _global is { Effects.Count: > 0 } )
@@ -142,13 +142,14 @@ sealed class Gen3ScreenEffects
 			var to = instance.Position - eye;
 			var distance = to.Length;
 			var angle = distance > 1e-6f ? MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, forward.Normal ), -1, 1 ) ) : 0;
+			var instanceFirstPerson = firstPerson || (firstPersonTarget is not null && IsAttachedTo( instance.Attached, firstPersonTarget ));
 			foreach ( var e in instance.Tag.Effects )
 			{
 				if ( e.Lifetime > 0 && instance.Age > e.Lifetime )
 					continue;
 				if ( e.FirstPersonOnly || e.ThirdPersonOnly )
 				{
-					if ( instance.Attached is null || (e.FirstPersonOnly && !firstPerson) || (e.ThirdPersonOnly && firstPerson) )
+					if ( instance.Attached is null || (e.FirstPersonOnly && !instanceFirstPerson) || (e.ThirdPersonOnly && instanceFirstPerson) )
 						continue;
 				}
 				if ( !e.AllowOutsideRadius && distance > e.MaximumDistance )
@@ -167,7 +168,7 @@ sealed class Gen3ScreenEffects
 	}
 
 	// Reach composite values: folds every active transient screen effect into the map's global grading before building one colour matrix, gamma and noise.
-	public PostFrame EvaluateReach( ReachGrading global, Vector3 eye, Vector3 forward, bool firstPerson = false )
+	public PostFrame EvaluateReach( ReachGrading global, Vector3 eye, Vector3 forward, bool firstPerson = false, GameObject firstPersonTarget = null )
 	{
 		var g = global;
 		var dir = forward.Normal;
@@ -179,8 +180,9 @@ sealed class Gen3ScreenEffects
 			var distance = to.Length;
 			var angle = distance > 1e-6f ? MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, dir ), -1, 1 ) ) : 0;
 			var attached = instance.Attached is not null;
+			var instanceFirstPerson = firstPerson || (firstPersonTarget is not null && IsAttachedTo( instance.Attached, firstPersonTarget ));
 			foreach ( var e in instance.Tag.Effects )
-				g = g.AddElement( e, distance, angle, instance.Age, attached, firstPerson );
+				g = g.AddElement( e, distance, angle, instance.Age, attached, instanceFirstPerson );
 		}
 
 		var m = g.ColorMatrix();
@@ -193,6 +195,17 @@ sealed class Gen3ScreenEffects
 		{
 			Reach = new Vector4( 1, 0.5f * g.Gamma, g.DarknessNoise, g.AdditiveNoise ),
 		};
+	}
+
+	// True when attached is target or one of its descendants in the scene hierarchy.
+	static bool IsAttachedTo( GameObject attached, GameObject target )
+	{
+		for ( var cur = attached; cur.IsValid(); cur = cur.Parent )
+		{
+			if ( cur == target )
+				return true;
+		}
+		return false;
 	}
 
 	// c' = Hue( Filter( Saturation( c ) ) ) as row vectors, its transpose's first three rows for the shader's dot( row, ( c, 1 ) ).

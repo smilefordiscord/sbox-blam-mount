@@ -92,6 +92,8 @@ public static class DeviceReader
 		var controls = new List<ControlDef>();
 		var controlBlock = at.Placement( PlacementKind.Control );
 		var controlElements = sd.Block( controlBlock.Block, controlBlock.Size );
+		string healthRechargeEffect = null;
+		var healthRechargeEffectChecked = false;
 		for ( var i = 0; i < controlElements.Count; i++ )
 		{
 			if ( !resolvedControls.TryGetValue( i, out var placement ) || placement.Object is not { Address: not 0 } tag || !PlacedInWorld( placement, bsps ) )
@@ -112,6 +114,20 @@ public static class DeviceReader
 			var actionString = isControl ? NullIfEmpty( td.StringId( objects.Object( 0x198 ) ) ) : null;
 			var posRate = td.F32( objects.Object( 0x104 ) );
 			var delayTime = td.F32( objects.Object( 0x178 ) );
+			var cooldownSeconds = 0f;
+			string rechargeEffect = null;
+			if ( controlType == DeviceControlType.Health )
+			{
+				var placementSpawn = placement.Multiplayer?.SpawnTime ?? 0;
+				var tagSpawn = new ObjectTag( tag ).Multiplayer?.DefaultSpawnTime ?? 0;
+				cooldownSeconds = placementSpawn > 0 ? placementSpawn : tagSpawn > 0 ? tagSpawn : delayTime > 0f ? delayTime : 0f;
+				if ( !healthRechargeEffectChecked )
+				{
+					healthRechargeEffectChecked = true;
+					healthRechargeEffect = ReadHealthStationRechargeEffect( cache );
+				}
+				rechargeEffect = healthRechargeEffect;
+			}
 
 			controls.Add( new ControlDef(
 				PlacementIndex: i,
@@ -132,10 +148,25 @@ public static class DeviceReader
 				ActionString: actionString,
 				OnSound: isControl ? ResolveSound( td.Reference( objects.Object( 0x19C ) ) ) : null,
 				OffSound: isControl ? ResolveSound( td.Reference( objects.Object( 0x1AC ) ) ) : null,
-				DenySound: isControl ? ResolveSound( td.Reference( objects.Object( 0x1BC ) ) ) : null ) );
+				DenySound: isControl ? ResolveSound( td.Reference( objects.Object( 0x1BC ) ) ) : null )
+			{
+				CooldownSeconds = cooldownSeconds,
+				RechargeEffect = rechargeEffect,
+			} );
 		}
 
 		return DeviceMapData.FromPlacements( cache.Game.Ident, cache.Name, scenario.Type == 0, groups, machines, controls );
+	}
+
+	// Reads Reach's player biped health station recharge effect (bipd +0x5A8).
+	static string ReadHealthStationRechargeEffect( CacheFile cache )
+	{
+		if ( cache.Game.Ident != Gen3Game.HaloReach.Ident )
+			return null;
+		if ( PlayerRepresentation.SpartanUnit( cache ) is not { Address: not 0 } spartan )
+			return null;
+		var effect = spartan.Data.Reference( 0x5A8 );
+		return effect is { Address: not 0 } && !string.IsNullOrEmpty( effect.Path ) ? NormalizePath( effect.Path ) : null;
 	}
 
 	// What ScenarioPlan puts with the world: the scene places objects with every BSP (ScenarioObjectsBuilder.ShownBspMask), and a sky's objects go with the sky.

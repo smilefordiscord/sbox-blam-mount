@@ -20,6 +20,7 @@ public enum DeviceControlType : ushort
 	OnButton = 1,
 	OffButton = 2,
 	CallButton = 3,
+	Health = 4,
 }
 
 public enum DeviceControlTrigger : ushort
@@ -97,6 +98,7 @@ public enum ControlDenyReason
 	AlreadyUsed,
 	Locked,
 	AlreadyAtTarget,
+	CoolingDown,
 }
 
 public enum DeviceEventKind
@@ -212,6 +214,11 @@ public sealed record ControlDef(
 	public bool PositionReversed => (DeviceFlags & DevicePlacementFlags.PositionReversed) != 0;
 	public bool NotUsableFromAnySide => (DeviceFlags & DevicePlacementFlags.NotUsableFromAnySide) != 0;
 	public bool UsableFromBothSides => (ControlFlags & ControlPlacementFlags.UsableFromBothSides) != 0;
+
+	// Cooldown seconds and player recharge effect read from tags, kept internal so Blam snapshot hashes stay unchanged.
+	internal float CooldownSeconds { get; init; }
+	internal string RechargeEffect { get; init; }
+	internal bool IsHealthStation => Type == DeviceControlType.Health;
 }
 
 /// <summary>
@@ -295,6 +302,10 @@ public sealed class DeviceRuntimeState
 		public float ActualPosition { get; internal set; }
 		public float LocalDesiredPosition { get; internal set; }
 		public bool UsedOnce { get; internal set; }
+
+		internal float CooldownRemaining { get; set; }
+		internal bool IsCoolingDown => CooldownRemaining > Epsilon;
+		internal bool IsUnavailable => Def.IsHealthStation && (IsCoolingDown || (Def.CanChangeOnlyOnce && UsedOnce));
 
 		public float VisualPosition => Def.PositionReversed ? 1f - ActualPosition : ActualPosition;
 
@@ -472,6 +483,12 @@ public sealed class DeviceRuntimeState
 			return false;
 		}
 
+		if ( control.CooldownRemaining > Epsilon )
+		{
+			reason = ControlDenyReason.CoolingDown;
+			return false;
+		}
+
 		var hasGroup = def.PositionGroup >= 0 && def.PositionGroup < _groups.Length;
 		if ( hasGroup && _groups[def.PositionGroup].Def.CanChangeOnlyOnce && _groups[def.PositionGroup].Changed )
 		{
@@ -513,6 +530,10 @@ public sealed class DeviceRuntimeState
 				}
 				return true;
 
+			case DeviceControlType.Health:
+				targetValue = 1f;
+				return true;
+
 			default:
 				reason = ControlDenyReason.Disabled;
 				return false;
@@ -549,6 +570,19 @@ public sealed class DeviceRuntimeState
 		{
 			events?.Add( new DeviceEvent( DeviceEventKind.ControlDenied, controlIndex, def.DenySound ) );
 			return false;
+		}
+
+		if ( def.IsHealthStation )
+		{
+			if ( def.PositionGroup >= 0 && def.PositionGroup < _groups.Length )
+				TrySetGroupValue( def.PositionGroup, target );
+			control.LocalDesiredPosition = 1f;
+			control.ActualPosition = 1f;
+			control.UsedOnce = true;
+			if ( !def.CanChangeOnlyOnce && def.CooldownSeconds > 0f )
+				control.CooldownRemaining = def.CooldownSeconds;
+			events?.Add( new DeviceEvent( DeviceEventKind.ControlOn, controlIndex, def.OnSound ) );
+			return true;
 		}
 
 		var changed = def.PositionGroup >= 0 && def.PositionGroup < _groups.Length
@@ -795,6 +829,17 @@ public sealed class DeviceRuntimeState
 		for ( var i = 0; i < _controls.Length; i++ )
 		{
 			var control = _controls[i];
+			if ( control.CooldownRemaining > 0f )
+			{
+				control.CooldownRemaining = MathF.Max( 0f, control.CooldownRemaining - dt );
+				if ( control.CooldownRemaining <= Epsilon )
+				{
+					control.CooldownRemaining = 0f;
+					control.LocalDesiredPosition = 0f;
+					control.ActualPosition = 0f;
+				}
+			}
+
 			var desired = GetControlDesiredPosition( i );
 			var delta = desired - control.ActualPosition;
 			if ( MathF.Abs( delta ) <= Epsilon )
@@ -848,12 +893,15 @@ public sealed class DeviceRuntimeState
 	/// <summary>
 	/// Applies host-replicated control usage state on a client.
 	/// </summary>
-	public void ApplySyncedControl( int controlIndex, float localDesiredPosition, bool usedOnce )
+	public void ApplySyncedControl( int controlIndex, float localDesiredPosition, bool usedOnce, float cooldownRemaining = 0f )
 	{
 		if ( controlIndex < 0 || controlIndex >= _controls.Length )
 			return;
 		var c = _controls[controlIndex];
 		c.LocalDesiredPosition = Math.Clamp( localDesiredPosition, 0f, 1f );
 		c.UsedOnce = usedOnce;
+		c.CooldownRemaining = MathF.Max( 0f, cooldownRemaining );
+		if ( c.Def.IsHealthStation )
+			c.ActualPosition = c.IsUnavailable ? 1f : 0f;
 	}
 }
