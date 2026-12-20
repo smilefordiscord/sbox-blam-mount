@@ -284,6 +284,9 @@ public sealed class CollisionBsp
 			var index = u & 0x3FFFFFFF;
 			return index < (uint)storedCount ? first + (int)index : int.MaxValue;
 		}
+		// Slots of empty KD cells hold 0, which as supernode 0 would loop back to the root, so they read as solid.
+		if ( u == 0 )
+			return -1;
 		return u < (uint)supernodeCount ? (int)u * 15 : int.MaxValue;
 	}
 

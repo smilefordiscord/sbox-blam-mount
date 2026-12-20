@@ -232,6 +232,7 @@ static class WaterVolumes
 				var go = new GameObject( root, true, $"{System.IO.Path.GetFileName( name )} water {i}" );
 				go.Tags.Add( Tag );
 				go.Tags.Add( HaloSurfaces.ResourceName( MaterialType.Water ) );
+				go.Tags.Add( LevelNavMesh.ExcludedTag );
 				go.WorldPosition = (min + max) * 0.5f;
 
 				var box = go.AddComponent<BoxCollider>();

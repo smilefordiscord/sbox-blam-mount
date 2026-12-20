@@ -53,6 +53,7 @@ static class WaterVolumeTriggers
 			var go = new GameObject( root, true, $"{cache.Name} water {i}" );
 			go.Tags.Add( Tag );
 			go.Tags.Add( Halo3Tag );
+			go.Tags.Add( LevelNavMesh.ExcludedTag );
 			go.WorldPosition = (min + max) * 0.5f;
 
 			var box = go.AddComponent<BoxCollider>();

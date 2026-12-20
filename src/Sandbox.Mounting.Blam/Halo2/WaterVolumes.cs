@@ -141,6 +141,7 @@ static class WaterVolumes
 		var go = new GameObject( root, true, name );
 		go.Tags.Add( Tag );
 		go.Tags.Add( Halo2Tag );
+		go.Tags.Add( LevelNavMesh.ExcludedTag );
 		go.WorldPosition = (min + max) * 0.5f;
 
 		var box = go.AddComponent<BoxCollider>();
