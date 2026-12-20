@@ -208,4 +208,24 @@ public sealed class ReachScenarioTests
 			compiled.Context.Unload();
 		}
 	}
+
+	[Fact]
+	public void StructureBspAndClusterAtmosphereOffsetsMatchEachGen3Game()
+	{
+		Assert.Equal( 0xAC, Gen3Game.Halo3.Offsets.StructureBsp.WeatherPolyhedra );
+		Assert.Equal( 0xA0, Gen3Game.Halo3Odst.Offsets.StructureBsp.WeatherPolyhedra );
+		Assert.Equal( -1, Gen3Game.HaloReach.Offsets.StructureBsp.WeatherPolyhedra );
+
+		Assert.Equal( 0x0, Gen3Game.Halo3.Offsets.StructureBsp.Checksum );
+		Assert.Equal( 0x0, Gen3Game.Halo3Odst.Offsets.StructureBsp.Checksum );
+		Assert.Equal( 0x30, Gen3Game.HaloReach.Offsets.StructureBsp.Checksum );
+
+		Assert.Equal( (0x40, 0xC4, 0x118), (Gen3Game.Halo3.Offsets.StructureBsp.WorldBounds, Gen3Game.Halo3.Offsets.StructureBsp.Clusters, Gen3Game.Halo3.Offsets.StructureBsp.ClusterSize) );
+		Assert.Equal( (0x40, 0xB8, 0x118), (Gen3Game.Halo3Odst.Offsets.StructureBsp.WorldBounds, Gen3Game.Halo3Odst.Offsets.StructureBsp.Clusters, Gen3Game.Halo3Odst.Offsets.StructureBsp.ClusterSize) );
+		Assert.Equal( (0xF0, 0x138, 0x8C), (Gen3Game.HaloReach.Offsets.StructureBsp.WorldBounds, Gen3Game.HaloReach.Offsets.StructureBsp.Clusters, Gen3Game.HaloReach.Offsets.StructureBsp.ClusterSize) );
+
+		Assert.Equal( (0x68, 0x50, 0x5C, 0x34), (Gen3Game.Halo3.Offsets.Scenario.ClusterDataSize, Gen3Game.Halo3.Offsets.Scenario.ClusterDataAtmosphere, Gen3Game.Halo3.Offsets.Scenario.ClusterDataCameraFx, Gen3Game.Halo3.Offsets.Scenario.SkyParametersSettings) );
+		Assert.Equal( (0x68, 0x50, 0x5C, 0x34), (Gen3Game.Halo3Odst.Offsets.Scenario.ClusterDataSize, Gen3Game.Halo3Odst.Offsets.Scenario.ClusterDataAtmosphere, Gen3Game.Halo3Odst.Offsets.Scenario.ClusterDataCameraFx, Gen3Game.Halo3Odst.Offsets.Scenario.SkyParametersSettings) );
+		Assert.Equal( (0x54, 0x30, 0x3C, -1), (Gen3Game.HaloReach.Offsets.Scenario.ClusterDataSize, Gen3Game.HaloReach.Offsets.Scenario.ClusterDataAtmosphere, Gen3Game.HaloReach.Offsets.Scenario.ClusterDataCameraFx, Gen3Game.HaloReach.Offsets.Scenario.SkyParametersSettings) );
+	}
 }

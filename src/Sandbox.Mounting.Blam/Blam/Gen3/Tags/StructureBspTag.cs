@@ -76,6 +76,7 @@ public sealed record StructureBspOffsets
 	public int PortalClusters { get; init; }
 	public int PortalVertices { get; init; } = 0x1C;
 
+	// Weather polyhedra block (0x1C each), or -1 where the game removed it from sbsp (Reach uses sddt rain blockers).
 	public int WeatherPolyhedra { get; init; } = 0xAC;
 	public int Clusters { get; init; } = 0xC4;
 	public int ClusterSize { get; init; } = 0x118;
