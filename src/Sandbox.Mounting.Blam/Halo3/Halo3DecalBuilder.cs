@@ -52,7 +52,7 @@ static class Halo3DecalBuilder
 		foreach ( var reference in bsps.SceneBsps )
 		{
 			cancel.ThrowIfCancellationRequested();
-			if ( reference.Bsp is null || reference.Lightmap is null )
+			if ( reference.Bsp is null )
 				continue;
 
 			try
@@ -71,16 +71,18 @@ static class Halo3DecalBuilder
 	static PreparedBsp PrepareBsp( Gen3Mount mount, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems )
 	{
 		var bsp = new StructureBspTag( reference.Bsp );
-		var decals = BspDecals.Read( bsp, scenario );
-		if ( decals.Count == 0 )
-			return null;
-
 		DecalSystemTag SystemOf( TagEntry tag )
 		{
 			if ( !systems.TryGetValue( tag, out var system ) )
 				systems[tag] = system = new DecalSystemTag( tag );
 			return system;
 		}
+
+		var decals = BspDecals.Read( bsp, scenario );
+		if ( decals.Count == 0 )
+			return PreparePreplaced( mount, reference, bsp, SystemOf );
+		if ( reference.Lightmap is null )
+			return null;
 
 		decals.RemoveAll( d => d.Decal is null || d.Decal.Class != DecalSystemTag.Class || placed.Contains( (d.Decal, d.Position) ) );
 		if ( decals.Count == 0 )
@@ -180,12 +182,50 @@ static class Halo3DecalBuilder
 		return prepared.Count == 0 && albedo.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, albedo );
 	}
 
+	// Reach's preplaced decals: strips already projected onto the BSP in sbsp +0x328/+0x334/+0x340, clipped to their 0..1 texture rectangle and drawn through the same DecalBatches / CreateDecal path.
+	static PreparedBsp PreparePreplaced( Gen3Mount mount, ScenarioStructureBsp reference, StructureBspTag bsp, Func<TagEntry, DecalSystemTag> systemOf )
+	{
+		var preplaced = PreplacedDecals.Read( bsp );
+		if ( preplaced.Count == 0 )
+			return null;
+
+		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
+		var prepared = new List<PreparedDecal>();
+		for ( var i = 0; i < preplaced.Count; i++ )
+		{
+			var decal = preplaced[i];
+			if ( decal.DecalSystem is null || decal.DecalSystem.Class != DecalSystemTag.Class )
+				continue;
+
+			var system = systemOf( decal.DecalSystem );
+			if ( decal.Definition < 0 || decal.Definition >= system.Decals.Count )
+				continue;
+
+			var clipped = PreplacedDecals.Clip( decal );
+			if ( clipped.Count < 3 )
+				continue;
+
+			var entry = system.Decals[decal.Definition];
+			var name = $"{mount.BuiltName( path )}/decals/{MccMount.ResourcePath( system.Tag.Path )}_{decal.Definition}_flat.vmat";
+			var vertices = new List<Halo3Vertex>( clipped.Count );
+			var (min, max) = (new System.Numerics.Vector3( float.MaxValue ), new System.Numerics.Vector3( float.MinValue ));
+			foreach ( var v in clipped )
+			{
+				vertices.Add( Vertex( v ) );
+				(min, max) = (System.Numerics.Vector3.Min( min, v.Position ), System.Numerics.Vector3.Max( max, v.Position ));
+			}
+			prepared.Add( new PreparedDecal( i, [new PreparedPiece( entry, Halo3Lighting.Flat, "", null, name, vertices, [(-1, min, max)] )] ) );
+		}
+
+		return prepared.Count == 0 ? null : new PreparedBsp( reference, bsp, prepared, [] );
+	}
+
 	static void BuildBsp( Gen3Mount mount, CacheFile cache, PreparedBsp prepared, Dictionary<(DecalSystemEntry, Halo3Lighting, Halo3Lightmap, string), Material> materials, List<Model> models )
 	{
 		var (reference, bsp, decals, albedo) = prepared;
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
 		var name = System.IO.Path.GetFileName( path );
-		var lightmap = Halo3Lightmap.ForBsp( cache, reference.Lightmap );
+		var lightmap = reference.Lightmap is null ? null : Halo3Lightmap.ForBsp( cache, reference.Lightmap );
 		var meshes = new Dictionary<Material, List<Halo3Vertex>>();
 		var blended = new List<(Material Material, List<Halo3Vertex> Vertices)>();
 		var blendedPieces = new List<DecalBatches.Piece>();

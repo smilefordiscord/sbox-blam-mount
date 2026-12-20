@@ -320,7 +320,9 @@ static class StructureBspBuilder
 			if ( DecoratorModelOf( set ) is not { } s )
 				continue;
 			var renderShader = set.RenderShader;
-			var sunLit = sun is not null && renderShader is DecoratorSetTag.SunShader or DecoratorSetTag.ShadedShader;
+			var reach = set.UsesReachShaders();
+			var contrast = set.Contrast();
+			var sunLit = sun is not null && (reach || renderShader is DecoratorSetTag.SunShader or DecoratorSetTag.ShadedShader);
 			var light = sun.GetValueOrDefault();
 
 			var fragments = new List<AggregateFragment<DecoratorVertex>>();
@@ -370,7 +372,9 @@ static class StructureBspBuilder
 							Tangent = new Color32( 255, 0, 0, 255 ),
 							TexCoord = s.Vertices.TexCoords[i],
 							Center = new Vector2( center.x, center.y ),
-							Sh0 = sunLit ? new Vector4( (Vector3)light.Light( renderShader, instance, normal, world - instance.Position ) / 0.282095f, 0 ) : sh0,
+							Sh0 = !sunLit ? sh0 : new Vector4( (Vector3)(reach
+								? light.LightReach( renderShader, instance, normal, world - instance.Position, contrast.Offset, contrast.Scale )
+								: light.Light( renderShader, instance, normal, world - instance.Position )) / 0.282095f, 0 ),
 						} );
 					}
 					foreach ( var k in triangles )
@@ -443,7 +447,7 @@ static class StructureBspBuilder
 				continue;
 
 			var (fadeStart, fadeEnd) = set.SetTag.MccFade();
-			if ( fadeEnd > fadeStart && fadeStart > 0 )
+			if ( fadeEnd > fadeStart && (fadeStart > 0 || set.SetTag.UsesReachShaders()) )
 				material.SetParam( "g_vDecoratorFade", new Vector2( fadeStart, fadeEnd ) * Halo3Mount.WorldScale );
 
 			var part = 0;

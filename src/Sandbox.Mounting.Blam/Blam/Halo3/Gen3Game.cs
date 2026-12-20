@@ -475,10 +475,15 @@ public sealed record Gen3Game
 			{
 				TypeCount = 0x4C,
 				Texture = 0x50,
+				RenderFlags = 0x60,
 				RenderShader = 0x61,
+				Contrast = 0x84,
+				MaxValidLod = 0xB0,
 				FadeStart = 0xB4,
 				FadeEnd = 0xB8,
 				SkyModelLights = 0x118,
+				AlphaCutoff = 0.5f,
+				ReachShaders = true,
 			},
 			Effect = Halo3.Offsets.Effect with
 			{

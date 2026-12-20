@@ -74,6 +74,121 @@ public static class PreplacedDecals
 		return decals;
 	}
 
+	// The decal systems (decs) a BSP's preplaced decal sets reference, without loading its decal geometry.
+	public static IEnumerable<TagEntry> Systems( StructureBspTag bsp )
+	{
+		var offset = bsp.Tag.Cache.Game.Offsets.StructureBsp.PreplacedDecalSets;
+		if ( offset < 0 )
+			yield break;
+		foreach ( var set in bsp.Tag.Data.Block( offset, 0x1C ) )
+		{
+			if ( bsp.Tag.Cache.GetTag( set.U32( 0 ) ) is { } system )
+				yield return system;
+		}
+	}
+
+	// Clips a preplaced decal's triangles to its 0..1 texture rectangle (Reach's baked strips sit on unclipped surface triangles and rely on pixel kill outside 0..1), then maps them into its sprite rectangle.
+	public static List<DecalVertex> Clip( PreplacedDecal decal )
+	{
+		var result = new List<DecalVertex>();
+		var v = decal.Vertices;
+		if ( v?.Positions is null || v.TexCoords is null || decal.Triangles is null )
+			return result;
+
+		var hasSprite = decal.SpriteSize.X > 0 && decal.SpriteSize.Y > 0 && (decal.SpriteCorner != Vector2.Zero || decal.SpriteSize != Vector2.One);
+		Span<ClipPoint> a = stackalloc ClipPoint[8];
+		Span<ClipPoint> b = stackalloc ClipPoint[8];
+
+		ClipPoint Point( int i ) => new(
+			v.Positions[i],
+			v.Normals is not null && i < v.Normals.Length ? v.Normals[i] : Vector3.UnitZ,
+			v.Tangents is not null && i < v.Tangents.Length ? v.Tangents[i] : Vector3.UnitX,
+			v.Binormals is not null && i < v.Binormals.Length ? v.Binormals[i] : Vector3.UnitY,
+			v.TexCoords[i] );
+
+		DecalVertex Emit( ClipPoint p )
+		{
+			var uv = hasSprite ? decal.SpriteCorner + p.TexCoord * decal.SpriteSize : p.TexCoord;
+			return new DecalVertex( p.Position, SafeNormalize( p.Normal, Vector3.UnitZ ), SafeNormalize( p.Tangent, Vector3.UnitX ), SafeNormalize( p.Binormal, Vector3.UnitY ), uv, default, default );
+		}
+
+		var tris = decal.Triangles;
+		for ( var i = 0; i + 2 < tris.Length; i += 3 )
+		{
+			var p0 = Point( tris[i] );
+			var p1 = Point( tris[i + 1] );
+			var p2 = Point( tris[i + 2] );
+
+			float minU = MathF.Min( p0.TexCoord.X, MathF.Min( p1.TexCoord.X, p2.TexCoord.X ) );
+			float maxU = MathF.Max( p0.TexCoord.X, MathF.Max( p1.TexCoord.X, p2.TexCoord.X ) );
+			float minV = MathF.Min( p0.TexCoord.Y, MathF.Min( p1.TexCoord.Y, p2.TexCoord.Y ) );
+			float maxV = MathF.Max( p0.TexCoord.Y, MathF.Max( p1.TexCoord.Y, p2.TexCoord.Y ) );
+			if ( maxU <= 0 || minU >= 1 || maxV <= 0 || minV >= 1 )
+				continue;
+
+			if ( minU >= 0 && maxU <= 1 && minV >= 0 && maxV <= 1 )
+			{
+				result.Add( Emit( p0 ) );
+				result.Add( Emit( p1 ) );
+				result.Add( Emit( p2 ) );
+				continue;
+			}
+
+			a[0] = p0;
+			a[1] = p1;
+			a[2] = p2;
+			var count = 3;
+			count = ClipPlane( a, count, b, 0, 0, true );
+			count = ClipPlane( b, count, a, 0, 1, false );
+			count = ClipPlane( a, count, b, 1, 0, true );
+			count = ClipPlane( b, count, a, 1, 1, false );
+			for ( var k = 1; k + 1 < count; k++ )
+			{
+				result.Add( Emit( a[0] ) );
+				result.Add( Emit( a[k] ) );
+				result.Add( Emit( a[k + 1] ) );
+			}
+		}
+
+		return result;
+	}
+
+	readonly record struct ClipPoint( Vector3 Position, Vector3 Normal, Vector3 Tangent, Vector3 Binormal, Vector2 TexCoord );
+
+	static int ClipPlane( ReadOnlySpan<ClipPoint> input, int count, Span<ClipPoint> output, int axis, float edge, bool keepGreater )
+	{
+		if ( count < 3 )
+			return 0;
+		var outCount = 0;
+		var prev = input[count - 1];
+		var prevVal = axis == 0 ? prev.TexCoord.X : prev.TexCoord.Y;
+		var prevIn = keepGreater ? prevVal >= edge : prevVal <= edge;
+		for ( var i = 0; i < count; i++ )
+		{
+			var curr = input[i];
+			var currVal = axis == 0 ? curr.TexCoord.X : curr.TexCoord.Y;
+			var currIn = keepGreater ? currVal >= edge : currVal <= edge;
+			if ( currIn != prevIn )
+			{
+				var t = (edge - prevVal) / (currVal - prevVal);
+				output[outCount++] = new ClipPoint(
+					Vector3.Lerp( prev.Position, curr.Position, t ),
+					Vector3.Lerp( prev.Normal, curr.Normal, t ),
+					Vector3.Lerp( prev.Tangent, curr.Tangent, t ),
+					Vector3.Lerp( prev.Binormal, curr.Binormal, t ),
+					Vector2.Lerp( prev.TexCoord, curr.TexCoord, t ) );
+			}
+			if ( currIn )
+				output[outCount++] = curr;
+			prev = curr;
+			prevVal = currVal;
+			prevIn = currIn;
+		}
+		return outCount;
+	}
+
+	static Vector3 SafeNormalize( Vector3 v, Vector3 fallback ) => v.LengthSquared() > 1e-12f ? Vector3.Normalize( v ) : fallback;
+
 	static GeometryVertices Slice( GeometryVertices v, int start, int count )
 	{
 		static T[] Part<T>( T[] a, int start, int count ) => a?.AsSpan( start, count ).ToArray();

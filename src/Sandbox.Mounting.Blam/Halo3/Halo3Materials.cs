@@ -147,7 +147,10 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		// Without a render method reader for the game every surface is one flat grey material.
 		if ( !mount.Reads( Gen3Parts.Shaders ) )
 			return _flat ??= Material.Load( "materials/dev/reflectivity_30.vmat" );
-		lighting = StaticLighting( shader.Cache, lighting );
+		var decorator = shader.Class == DecoratorSetClass;
+		// Decorators carry baked radiance as constant L0 SH in Sh0 (StructureBspBuilder.PrepareDecorators), even on Reach.
+		if ( !decorator )
+			lighting = StaticLighting( shader.Cache, lighting );
 		// A cube map only a dynamic environment map reads; any other surface is the same material whichever cluster it's in.
 		if ( cubemap is not null && !UsesDynamicCubemap( shader ) )
 			cubemap = null;
@@ -158,7 +161,6 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 				return existing;
 		}
 
-		var decorator = shader.Class == DecoratorSetClass;
 		var tag = decorator ? null : ShaderTag.Get( shader );
 		if ( !decorator && tag?.Definition is null )
 			return null;
@@ -496,28 +498,31 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 
 	static readonly TagClass DecoratorSetClass = new( "dctr" );
 
-	// A decorator set (dctr: grass, plants, rocks; no render method): its one bitmap as an alpha-tested, two-sided foliage material; render shader 2 "static" and 5 "shaded" draw as plain diffuse.
+	// A decorator set (dctr: grass, plants, rocks; no render method): its one bitmap as an alpha-tested foliage or diffuse material, two-sided when its render flags ask for it.
 	Material Decorator( string name, TagEntry dctr )
 	{
 		var material = Material.Create( name, ShaderPath, anonymous: true );
 		if ( material is null )
 			return null;
-		material.SetFeature( "F_TWO_SIDED", 1 );
+		var set = new DecoratorSetTag( dctr );
+		if ( set.IsTwoSided() )
+			material.SetFeature( "F_TWO_SIDED", 1 );
 		SetDefaults( material, StandardSlots );
 
-		var set = new DecoratorSetTag( dctr );
 		var bitmap = set.Texture;
 		if ( bitmap is not null )
 		{
 			var texture = new ShaderTexture( "base_map", bitmap, 0, 0, 0, 0, System.Numerics.Vector4.UnitX + System.Numerics.Vector4.UnitY );
 			SetTexture( material, "BaseMap", texture, null );
 			SetTexture( material, "AlphaTestMap", texture, null );
-			// 2: a decorator's alpha test, against 0.3 as MCC's (halo3_shader).
+			// 2: a decorator's alpha test against g_flDecoratorCutoff (0.3 Halo 3, 0.5 Reach).
 			material.SetParam( "g_flAlphaTest", 2f );
+			material.SetParam( "g_flDecoratorCutoff", set.AlphaCutoff() );
 			material.SetFeature( "F_ALPHA_TEST", 1 );
 		}
 		var shading = set.RenderShader;
-		material.SetParam( "g_flMaterialModel", shading is 2 or 5 ? 0f : 4f );
+		var diffuseOnly = set.UsesReachShaders() ? shading is 2 or 3 or 5 or 6 : shading is 2 or 5;
+		material.SetParam( "g_flMaterialModel", diffuseOnly ? 0f : 4f );
 		return material;
 	}
 
