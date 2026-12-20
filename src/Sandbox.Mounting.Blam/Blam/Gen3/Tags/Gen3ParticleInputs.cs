@@ -86,7 +86,7 @@ internal static class Gen3ParticleInputs
 	// Whether a property's active inputs depend on any per-particle value.
 	public static bool UsesPerParticle( ParticleProperty property, bool isReach )
 	{
-		if ( property is null || property.IsEmpty )
+		if ( property is null || property.IsEmpty || property.HasRuntimeConstant )
 			return false;
 		if ( property.Function.Type != Gen3Function.Constant && IsPerParticle( property.Input, isReach ) )
 			return true;
