@@ -94,6 +94,8 @@ public sealed class HavokVehicleOutputs
 	// Halo 3's running trick (1 left roll, 2 right roll, 3 loop) or Reach's (its trick block index + 1), and how far through it is (0-1).
 	public int TrickType { get; internal set; }
 	public float TrickProgress { get; internal set; }
+	// Where a Reach trick turns the driver's look (zero when it doesn't).
+	public Vector3 TrickDriverFacing { get; internal set; }
 
 	// VTOL rotors: tilt of each rotor's thrust (x toward the left, y toward forward, radians), thrust as a fraction, spin phase.
 	public Vector2 LeftLiftAngles { get; internal set; }
@@ -169,6 +171,7 @@ public sealed class HavokVehicleOutputs
 		BoostHeld = other.BoostHeld;
 		TrickType = other.TrickType;
 		TrickProgress = other.TrickProgress;
+		TrickDriverFacing = other.TrickDriverFacing;
 		LeftLiftAngles = other.LeftLiftAngles;
 		RightLiftAngles = other.RightLiftAngles;
 		LeftLift = other.LeftLift;

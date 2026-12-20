@@ -37,7 +37,7 @@ sealed partial class Gen3Materials
 
 	static readonly HashSet<string> SurfaceLightingReals =
 	[
-		"diffuse_coefficient", "specular_coefficient", "roughness", "albedo_blend", "fresnel_color", "specular_tint", "analytical_specular_contribution", "area_specular_contribution",
+		"diffuse_coefficient", "specular_coefficient", "roughness", "analytical_roughness", "albedo_blend", "fresnel_color", "specular_tint", "analytical_specular_contribution", "area_specular_contribution",
 		"analytical_anti_shadow_control", "normal_specular_power", "normal_specular_tint", "glancing_specular_power", "glancing_specular_tint", "fresnel_curve_steepness",
 		"fresnel_coefficient", "fresnel_curve_bias", "albedo_specular_tint_blend", "rim_fresnel_coefficient", "rim_fresnel_color", "rim_fresnel_power", "rim_coefficient", "rim_tint", "rim_power",
 	];

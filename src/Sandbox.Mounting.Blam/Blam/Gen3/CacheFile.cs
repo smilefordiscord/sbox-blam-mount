@@ -299,6 +299,44 @@ public sealed class CacheFile : IDisposable
 		return locales.GetValueOrDefault( stringId );
 	}
 
+	// English (language 0) strings belonging to one unic tag (u16 start, u16 count at englishOffset in unic).
+	public IReadOnlyList<(string Id, string Text)> GetUnicodeStrings( TagEntry unic, int englishOffset = 0x2C )
+	{
+		if ( unic is not { Address: not 0 } || Globals is not { Address: not 0 } globals )
+			return [];
+		var entry = globals.Data.At( 0x18 );
+		var total = (int)entry.U32( 0 );
+		var indexVa = entry.U32( 8 );
+		var dataVa = entry.U32( 12 );
+		if ( total <= 0 || indexVa == 0 || dataVa == 0 )
+			return [];
+
+		var startIndex = unic.Data.U16( englishOffset );
+		var count = unic.Data.U16( englishOffset + 2 );
+		if ( count == 0 || startIndex >= total )
+			return [];
+
+		var indexOffset = (uint)(indexVa + _localeMask);
+		var dataOffset = (uint)(dataVa + _localeMask);
+		var end = Math.Min( total, startIndex + count );
+		var result = new List<(string, string)>( end - startIndex );
+		for ( var i = startIndex; i < end; i++ )
+		{
+			var at = indexOffset + 8L * i;
+			if ( at + 8 > File.Length ) break;
+			var sid = File.U32( at );
+			var strOff = File.I32( at + 4 );
+			if ( strOff < 0 || dataOffset + strOff >= File.Length ) continue;
+			var key = GetString( sid ) ?? "";
+			var pos = dataOffset + strOff;
+			var len = 0;
+			while ( len < 8192 && pos + len < File.Length && File.U8( pos + len ) != 0 ) len++;
+			if ( len > 0 )
+				result.Add( (key, System.Text.Encoding.UTF8.GetString( File.Span( pos, len ) )) );
+		}
+		return result;
+	}
+
 	void LoadEnglishLocales()
 	{
 		lock ( _tags )

@@ -44,12 +44,15 @@ public static class ReachVmf
 		return (C( 0 ), C( 1 ), C( 2 ), C( 3 ), view.U32( field + 0x20 ));
 	}
 
-	// A 0x24-byte probe as a vMF LightProbe whose analytic light is the sky's sun (the sky probe's dominant light) where its id names the sky, else none.
-	public static LightProbe ReadProbe( TagView view, int field, LightProbe sky )
+	// A 0x24-byte probe as a vMF LightProbe whose analytic light is the sky's sun or a resolved stli scenario light, else none.
+	public static LightProbe ReadProbe( TagView view, int field, LightProbe sky, ReachAnalyticLights lights = null, Vector3 position = default )
 	{
 		var (c0, c1, c2, c3, id) = ReadProbe( view, field );
-		var analytic = IsSkySun( id ) && sky is not null;
-		return Probe( c0, c1, c2, c3, analytic, analytic ? sky.DominantDirection : Vector3.Zero, analytic ? sky.DominantIntensity : Vector3.Zero );
+		if ( IsSkySun( id ) && sky is not null )
+			return Probe( c0, c1, c2, c3, true, sky.DominantDirection, sky.DominantIntensity );
+		if ( id != 0 && lights?.Resolve( id, position ) is { } analytic )
+			return Probe( c0, c1, c2, c3, true, analytic.Direction, analytic.Intensity );
+		return Probe( c0, c1, c2, c3, false, Vector3.Zero, Vector3.Zero );
 	}
 
 	static float Half( TagView view, int field ) => (float)BitConverter.UInt16BitsToHalf( view.U16( field ) );

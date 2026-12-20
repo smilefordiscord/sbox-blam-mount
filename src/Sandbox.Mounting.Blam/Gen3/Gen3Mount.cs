@@ -9,7 +9,8 @@ namespace Sandbox.Mounting.Blam.Gen3;
 // A game that stores its maps as MCC Gen3 caches; each game is a sealed mount that supplies its profile.
 public abstract class Gen3Mount : MccMount
 {
-	internal Gen3Profile Profile { get; }
+	// Each sealed mount's profile; a property, not a field, because the engine's base constructor already reads Ident.
+	internal abstract Gen3Profile Profile { get; }
 
 	public override string Ident => Profile.Ident;
 	public override string Title => Profile.Title;
@@ -19,6 +20,7 @@ public abstract class Gen3Mount : MccMount
 
 	readonly CacheFiles<CacheFile> _caches;
 	readonly Dictionary<string, HaloShared.HaloSkeleton> _skeletons = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, TerminalData> _terminals = new( StringComparer.OrdinalIgnoreCase );
 	Gen3Models _models;
 	SandboxVehicles.HavokSources _vehicles;
 	string _bodyModel;
@@ -58,9 +60,8 @@ public abstract class Gen3Mount : MccMount
 	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
 	ResourceStore _store = new();
 
-	private protected Gen3Mount( Gen3Profile profile )
+	private protected Gen3Mount()
 	{
-		Profile = profile;
 		_caches = new( this );
 		Sounds = new( this );
 		Surfaces = new( this );
@@ -80,6 +81,18 @@ public abstract class Gen3Mount : MccMount
 
 	// The first active Gen3 mount, whose logger reports for what the games share (particles, the scene upkeep).
 	internal static Gen3Mount First => Active.FirstOrDefault();
+
+	internal void RegisterTerminal( string key, TerminalData data )
+	{
+		if ( string.IsNullOrEmpty( key ) || data is null ) return;
+		lock ( _terminals ) _terminals[key] = data;
+	}
+
+	internal TerminalData TerminalFor( string key )
+	{
+		if ( string.IsNullOrEmpty( key ) ) return null;
+		lock ( _terminals ) return _terminals.GetValueOrDefault( key );
+	}
 
 	// Whether this game's readers cover a part of the pipeline (Gen3Profile.Pending).
 	internal bool Reads( Gen3Parts part ) => (Profile.Pending & part) == 0;
@@ -442,6 +455,8 @@ public abstract class Gen3Mount : MccMount
 		_eliteBodyModel = null;
 		lock ( _skeletons )
 			_skeletons.Clear();
+		lock ( _terminals )
+			_terminals.Clear();
 		ExplosiveBarrelCatalog.Clear( Ident );
 		DestructiblePropCatalog.Clear( Ident );
 		DeviceCatalog.Clear( Ident );

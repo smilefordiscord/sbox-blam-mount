@@ -11,9 +11,13 @@ sealed class WeaponDisplay
 	{
 		readonly Material[] _frames = new Material[count];
 
-		public int Frame( int loaded, float yaw ) => input switch {
+		public int Frame( int loaded, float yaw, int tetherDistance, int tetherState ) => input switch {
 			"primary_ammunition_ones" => loaded % 10,
 			"primary_ammunition_tens" => loaded / 10 % 10,
+			"tether_distance_ones" => tetherDistance % 10,
+			"tether_distance_tens" => tetherDistance / 10 % 10,
+			"tether_distance_hundreds" => tetherDistance / 100 % 10,
+			"tether_state" => Math.Clamp( tetherState, 0, _frames.Length - 1 ),
 			_ => (int)MathF.Round( (360 - yaw) / 360 * _frames.Length ) % _frames.Length
 		};
 
@@ -39,7 +43,8 @@ sealed class WeaponDisplay
 		foreach ( var overlay in tag?.Overlays ?? [] )
 		{
 			if ( overlay.Type != 7 || overlay.Target != texture.Name ||
-				overlay.Input is not ("primary_ammunition_ones" or "primary_ammunition_tens" or "compass") ) continue;
+				overlay.Input is not ("primary_ammunition_ones" or "primary_ammunition_tens" or "compass"
+					or "tether_distance_ones" or "tether_distance_tens" or "tether_distance_hundreds" or "tether_state") ) continue;
 			var count = new BitmapTag( texture.Bitmap ).Images.Count;
 			if ( count == 0 ) continue;
 			lock ( Selectors ) Selectors[material] = (game, new( overlay.Input, texture.Bitmap, count ));
@@ -59,9 +64,9 @@ sealed class WeaponDisplay
 	sealed class Binding( int slot, Material original, Selector selector )
 	{
 		int _frame;
-		public void Update( ModelRenderer renderer, int loaded, float yaw )
+		public void Update( ModelRenderer renderer, int loaded, float yaw, int tetherDistance, int tetherState )
 		{
-			var frame = selector.Frame( loaded, yaw );
+			var frame = selector.Frame( loaded, yaw, tetherDistance, tetherState );
 			if ( _frame == frame ) return;
 			renderer.Materials.SetOverride( slot, selector.Resolve( original, frame ) );
 			_frame = frame;
@@ -83,8 +88,8 @@ sealed class WeaponDisplay
 			}
 	}
 
-	public void Update( int loaded, float yaw )
+	public void Update( int loaded, float yaw, int tetherDistance = 0, int tetherState = 0 )
 	{
-		foreach ( var binding in _bindings ) binding.Update( _renderer, loaded, yaw );
+		foreach ( var binding in _bindings ) binding.Update( _renderer, loaded, yaw, tetherDistance, tetherState );
 	}
 }

@@ -46,7 +46,7 @@ public sealed class HaloTerminals : GameObjectSystem<HaloTerminals> {
 			if ( go.Components.Get<HaloTerminal>() is null ) {
 				var terminal = go.AddComponent<HaloTerminal>();
 				terminal.GameIdent = game;
-				terminal.ConfigureFromPlacement( go.Name );
+				terminal.ConfigureFromPlacement( go );
 			}
 		}
 	}
@@ -70,19 +70,8 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 	// ODST's 30 Superintendent audio logs (Sadie's Story, Circles 1-9) mapped to their real sound/dialog/arg tags.
 	static readonly LoreEntry[] OdstAudioLogs = BuildOdstAudioLogs();
 
-	static readonly string[] OdstCircleNames = [
-		"Circle 1 — New Mombasa Transit",
-		"Circle 2 — Old Mombasa",
-		"Circle 3 — Evacuation",
-		"Circle 4 — Commissioner Kinsler",
-		"Circle 5 — The Precinct",
-		"Circle 6 — NMPD Detour",
-		"Circle 7 — Riot Control",
-		"Circle 8 — Underground",
-		"Circle 9 — Data Center",
-	];
-
 	static readonly Color OdstAccent = new( 0.98f, 0.84f, 0.20f );
+	static readonly Color ReachAccent = new( 0.45f, 0.82f, 1.0f );
 	static SoundHandle _activeAudioLog;
 
 	internal static void StopActiveAudioLog() {
@@ -98,7 +87,7 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 			for ( var arc = 1; arc <= arcs; arc++ ) {
 				list.Add( new LoreEntry(
 					$"COMM LOG {n:D2} // CIRCLE {circle}, ARC {arc}",
-					$"SUPERINTENDENT // {OdstCircleNames[circle - 1].ToUpperInvariant()}",
+					$"SUPERINTENDENT // CIRCLE {circle}",
 					$"Sadie's Story — Circle {circle}, Arc {arc} downloaded to VISR COMM database.",
 					Corrupted: false,
 					AudioTag: $"sound/dialog/arg/cir{circle}_arc{arc}0" ) );
@@ -109,6 +98,7 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 	}
 
 	bool IsOdst => string.Equals( GameIdent, "halo3odst", StringComparison.OrdinalIgnoreCase );
+	bool IsReach => string.Equals( GameIdent, "haloreach", StringComparison.OrdinalIgnoreCase );
 	LoreEntry[] Entries => IsOdst ? OdstAudioLogs : Archives;
 
 	/// <summary>Ident of the Gen3 game whose map placed this terminal.</summary>
@@ -118,9 +108,19 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 	TimeUntil _cooldown;
 	GameObject _ambientLoop;
 	bool _accessed;
+	string _reachDataKey;
+	int _reachPage;
 
-	internal void ConfigureFromPlacement( string objectName ) {
-		TerminalIndex = ParseTerminalIndex( objectName );
+	internal void ConfigureFromPlacement( GameObject go ) {
+		if ( IsReach && go.IsValid() ) {
+			foreach ( var tag in go.Tags ) {
+				if ( tag.StartsWith( "datapad_", StringComparison.OrdinalIgnoreCase ) ) {
+					_reachDataKey = tag;
+					break;
+				}
+			}
+		}
+		TerminalIndex = ParseTerminalIndex( go?.Name );
 		EnsureInteractCollider();
 		StartAmbientLoop();
 	}
@@ -139,13 +139,19 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 		if ( Components.Get<Collider>( FindMode.EverythingInSelfAndDescendants ) is { IsValid: true } )
 			return;
 		var box = AddComponent<BoxCollider>();
-		box.Scale = new Vector3( 36f, 44f, 88f );
-		box.Center = new Vector3( 0f, 0f, 44f );
+		if ( IsReach ) {
+			box.Scale = new Vector3( 28f, 28f, 28f );
+			box.Center = new Vector3( 0f, 0f, 12f );
+		}
+		else {
+			box.Scale = new Vector3( 36f, 44f, 88f );
+			box.Center = new Vector3( 0f, 0f, 44f );
+		}
 		box.Static = true;
 	}
 
 	void StartAmbientLoop() {
-		if ( Application.IsHeadless || _ambientLoop.IsValid() ) return;
+		if ( Application.IsHeadless || _ambientLoop.IsValid() || IsReach ) return;
 		var sounds = Gen3Mount.Find( GameIdent )?.Sounds;
 		if ( sounds is null ) return;
 
@@ -215,7 +221,31 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 		var pos = WorldPosition + Vector3.Up * 48f;
 		var isLocal = !player.IsProxy;
 
-		if ( IsOdst ) {
+		if ( IsReach ) {
+			var data = Gen3Mount.Find( GameIdent )?.TerminalFor( _reachDataKey );
+			var soundPath = !string.IsNullOrEmpty( data?.ActivationSound )
+				? $"mount://{GameIdent}/{data.ActivationSound.Replace( '\\', '/' )}.sound"
+				: $"mount://{GameIdent}/sound/device_machines/omaha/terminals_reach/activation.sound";
+			HaloMountAssets.PlaySound( pos, isLocal, soundPath );
+			HaloMountAssets.FlashLight( Scene, pos, ReachAccent, 120f, 0.35f );
+
+			if ( isLocal ) {
+				var isVault = data?.Action?.Contains( "vault", StringComparison.OrdinalIgnoreCase ) == true
+					|| data?.TagName?.Contains( "vault", StringComparison.OrdinalIgnoreCase ) == true;
+				var label = FormatReachTitle( data?.TagName ?? GameObject.Name, isVault );
+				var pageCount = data?.Pages?.Count ?? 0;
+				var pageIndex = pageCount > 0 ? _reachPage % pageCount : 0;
+				var code = pageCount > 0 ? $"{label} // PAGE {pageIndex + 1} OF {pageCount}" : label;
+				var header = isVault ? "ONI VAULT DATABASE" : "UNSC DATA PAD";
+				var body = pageCount > 0 ? data.Pages[pageIndex] : "Data Pad archive unlocked.";
+				if ( body.Length > 900 ) body = body[..897] + "...";
+				HaloTerminalHud.Show( Scene, code, header, body, corrupted: false, accentOverride: ReachAccent, seconds: 12f );
+				if ( pageCount > 1 ) _reachPage = (pageIndex + 1) % pageCount;
+			}
+			_accessed = true;
+			return true;
+		}
+		else if ( IsOdst ) {
 			HaloMountAssets.PlaySound( pos, isLocal,
 				$"mount://{GameIdent}/sound/game_sfx/ui/hud_ui/arg_pickup.sound",
 				$"mount://{GameIdent}/sound/device_machines/virgil/virgil_in.sound" );
@@ -255,9 +285,17 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 		return true;
 	}
 
-	public IPressable.Tooltip? GetTooltip( IPressable.Event e ) => IsOdst
-		? new IPressable.Tooltip( "Access Audio Log", "terminal", _accessed ? "Play next audio log" : "Superintendent COMM" ) { Enabled = CanPress( e ) }
-		: new IPressable.Tooltip( "Access Terminal", "terminal", _accessed ? "Read next log" : "Forerunner Archive" ) { Enabled = CanPress( e ) };
+	static string FormatReachTitle( string tagName, bool isVault ) {
+		if ( string.IsNullOrEmpty( tagName ) ) return isVault ? "VAULT" : "DATA PAD";
+		var clean = tagName.Replace( "terminal_", "", StringComparison.OrdinalIgnoreCase ).ToUpperInvariant();
+		return isVault ? $"VAULT // {clean}" : $"DATA PAD // {clean}";
+	}
+
+	public IPressable.Tooltip? GetTooltip( IPressable.Event e ) => IsReach
+		? new IPressable.Tooltip( _accessed ? "Next Page" : "Access Data Pad", "terminal", "UNSC Data Pad" ) { Enabled = CanPress( e ) }
+		: IsOdst
+			? new IPressable.Tooltip( "Access Audio Log", "terminal", _accessed ? "Play next audio log" : "Superintendent COMM" ) { Enabled = CanPress( e ) }
+			: new IPressable.Tooltip( "Access Terminal", "terminal", _accessed ? "Read next log" : "Forerunner Archive" ) { Enabled = CanPress( e ) };
 }
 
 // Displays a brief, clean Forerunner terminal or ODST Superintendent COMM notification (also mirrors into Sandbox's Notices HUD when running in Sandbox).
@@ -269,7 +307,7 @@ public sealed class HaloTerminalHud : PanelComponent {
 	RealTimeUntil _hideAt;
 	bool _visible;
 
-	public static void Show( Scene scene, string code, string header, string excerpt, bool corrupted, Color? accentOverride = null ) {
+	public static void Show( Scene scene, string code, string header, string excerpt, bool corrupted, Color? accentOverride = null, float seconds = 7.5f ) {
 		if ( scene is null || Application.IsHeadless ) return;
 
 		var accent = accentOverride ?? (corrupted ? new Color( 1.0f, 0.3f, 0.22f ) : new Color( 0.3f, 0.85f, 1.0f ));
@@ -283,7 +321,7 @@ public sealed class HaloTerminalHud : PanelComponent {
 			hud = go.AddComponent<HaloTerminalHud>();
 		}
 
-		hud.Display( code, header, excerpt, corrupted, accentOverride, seconds: 7.5f );
+		hud.Display( code, header, excerpt, corrupted, accentOverride, seconds: seconds );
 	}
 
 	static void TrySandboxNotice( string text, Color accent ) {

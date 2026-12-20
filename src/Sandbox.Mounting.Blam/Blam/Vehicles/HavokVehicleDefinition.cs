@@ -72,6 +72,8 @@ public enum HavokVehicleKind
 	Chopper,
 	Vtol,
 	HumanPlane,
+	// Reach's space fighter (Sabre, Seraph).
+	SpaceFighter,
 }
 
 public enum AlienScoutSpecificKind
@@ -455,6 +457,34 @@ public sealed record HumanPlaneParams(
 	float BoostedTurnScale,
 	float MaximumBankAngle );
 
+// Reach's space fighter (Sabre, Seraph): the stick picks between neutral, full and reverse cruise speeds, the hull turns to the facing and banks by a spring.
+public sealed record SpaceFighterParams(
+	SteeringControlDefinition Steering,
+	TurningControlDefinition Turning,
+	float FullThrottleSpeed,
+	float NeutralThrottleSpeed,
+	float ReverseThrottleSpeed,
+	float SpeedAcceleration,
+	float SpeedDeceleration,
+	float MaximumLeftSlide,
+	float MaximumRightSlide,
+	float SlideAcceleration,
+	float SlideDeceleration,
+	float FlyingTorqueScale,
+	float OffStickDecelerationScale,
+	float DiveSpeedScale,
+	float CosmeticRollScale,
+	float CosmeticRollMaximumBank,
+	float CosmeticRollAccelerationLimit,
+	float CosmeticRollVelocityLimit,
+	float CosmeticRollSpringK,
+	float CosmeticRollSpringC,
+	float TurnDecelerationThreshold,
+	float TurnDecelerationFraction )
+{
+	public VariableSpeedDefinition Slide => new( MaximumLeftSlide, MaximumRightSlide, SlideAcceleration, SlideDeceleration );
+}
+
 // Boost parameters from the unit tag.
 public readonly record struct HavokBoostParams(
 	bool Enabled,
@@ -639,6 +669,7 @@ public sealed class HavokVehicleDefinition
 	public bool IsReach { get; init; }
 	// Reach's VTOL (Falcon), which replaces Halo 3's Vtol parameters.
 	public ReachVtolParams ReachVtol { get; init; }
+	public SpaceFighterParams SpaceFighter { get; init; }
 	public IReadOnlyList<HavokTrickDefinition> Tricks { get; init; } = Array.Empty<HavokTrickDefinition>();
 
 	// Physics contact points, seats, weapons, child turrets, markers, attachments.
