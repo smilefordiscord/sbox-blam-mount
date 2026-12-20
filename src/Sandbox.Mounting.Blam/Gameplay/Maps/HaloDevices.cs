@@ -18,6 +18,10 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 	[ConVar( "halo_devices", ConVarFlags.Replicated, Help = "Enable interactive Halo CE / Halo 2 / Halo 3 doors, switches, elevators and bridges (default 1)." )]
 	public static bool Enabled { get; set; } = true;
 
+	// Campaign scripts don't run in the mount (docs/halo3/haloscript.md), so the doors only they open would stay shut.
+	[ConVar( "halo_campaign_doors", ConVarFlags.Replicated | ConVarFlags.Saved, Help = "On campaign maps, doors only mission scripts open (named or grouped, not driven by a switch) open on approach instead, since campaign scripts don't run (default 1). Multiplayer maps are unaffected." )]
+	public static bool CampaignDoors { get; set; } = true;
+
 	const float ScanIntervalSeconds = 0.5f;
 	const float MatchToleranceInches = 24f;
 	const float NamedMatchToleranceInches = 48f;
@@ -78,6 +82,7 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 		for ( var i = 0; i < _maps.Count; i++ )
 		{
 			var map = _maps[i];
+			map.Runtime.CampaignFallback = CampaignDoors && map.Data.Campaign;
 			if ( isHost )
 			{
 				var proximityChanged = map.Runtime.UpdateProximity( System.Runtime.InteropServices.CollectionsMarshal.AsSpan( _actorBuffer ), dt );
@@ -103,20 +108,16 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 					comp.ApplyPosition( map.Runtime.Controls[c].VisualPosition );
 			}
 
-			// Play machine open/close/opened/closed audio locally in exact lockstep with the transition.
+			// Play machine open/close/opened/closed audio locally in exact lockstep with the transition, only where a door is there to move.
 			for ( var e = 0; e < _events.Count; e++ )
 			{
 				var ev = _events[e];
 				if ( string.IsNullOrEmpty( ev.SoundPath ) )
 					continue;
 
-				if ( ev.Kind is DeviceEventKind.MachineOpening or DeviceEventKind.MachineClosing or DeviceEventKind.MachineOpened or DeviceEventKind.MachineClosed )
-				{
-					var pos = ev.Index >= 0 && ev.Index < map.Machines.Length && map.Machines[ev.Index].IsValid()
-						? map.Machines[ev.Index].WorldPosition
-						: ToWorld( map.Data.Machines[ev.Index].Position );
-					PlaySound( map.GameIdent, ev.SoundPath, pos );
-				}
+				if ( ev.Kind is DeviceEventKind.MachineOpening or DeviceEventKind.MachineClosing or DeviceEventKind.MachineOpened or DeviceEventKind.MachineClosed
+					&& ev.Index >= 0 && ev.Index < map.Machines.Length && map.Machines[ev.Index].IsValid() )
+					PlaySound( map.GameIdent, ev.SoundPath, map.Machines[ev.Index].WorldPosition );
 			}
 		}
 	}
@@ -201,13 +202,19 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 			};
 
 			BindSceneObjects( root, map );
+			var unbound = DisableImmovableMachines( map );
 			_maps.Add( map );
 			_byKey[key] = map;
 
+			// Gears turn with the scene's own animation and are never bound.
 			var boundMachines = map.Machines.Count( m => m.IsValid() );
+			var gears = data.Machines.Count( m => m.Type == DeviceMachineType.Gear );
 			var boundControls = map.Controls.Count( c => c.IsValid() );
+			var scriptOnly = runtime.Machines.Count( m => m.ScriptOnlyDoor && m.Enabled );
 			if ( boundMachines > 0 || boundControls > 0 )
-				Log.Info( $"HaloDevices ({gameIdent}/{mapName}): bound {boundMachines}/{data.Machines.Count} machines, {boundControls}/{data.Controls.Count} controls, {data.DeviceGroups.Count} groups" );
+				Log.Info( $"HaloDevices ({gameIdent}/{mapName}): bound {boundMachines}/{data.Machines.Count - gears} machines ({gears} gears), {boundControls}/{data.Controls.Count} controls, {data.DeviceGroups.Count} groups, {scriptOnly} script-only doors{(data.Campaign ? $" (halo_campaign_doors {(CampaignDoors ? 1 : 0)})" : "")}" );
+			if ( unbound.Count > 0 )
+				Log.Info( $"HaloDevices ({gameIdent}/{mapName}): {unbound.Count} machines held still and silent: {string.Join( "; ", unbound )}" );
 
 			// Late-joining clients ask the host for current device group & machine states.
 			if ( !Networking.IsHost )
@@ -282,6 +289,28 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 			comp.ApplyPosition( map.Runtime.Controls[i].VisualPosition );
 			map.Controls[i] = comp;
 		}
+	}
+
+	// Machines with nothing in the scene to move (no object matched, or a model without a position animation) are stopped so they never play sounds or change state; returns why, one entry each.
+	static List<string> DisableImmovableMachines( ActiveMap map )
+	{
+		var reasons = new List<string>();
+		for ( var i = 0; i < map.Data.Machines.Count; i++ )
+		{
+			var def = map.Data.Machines[i];
+			if ( def.Type == DeviceMachineType.Gear )
+				continue;
+
+			var comp = map.Machines[i];
+			var reason = !comp.IsValid() ? "no scene object matched" : comp.CannotMoveReason();
+			if ( reason is null )
+				continue;
+
+			map.Runtime.DisableMachine( i );
+			var label = string.IsNullOrEmpty( def.Name ) ? TagFileName( def.TagPath ) : $"{TagFileName( def.TagPath )} ({def.Name})";
+			reasons.Add( $"#{def.PlacementIndex} {label} at {def.Position.X:0.##},{def.Position.Y:0.##},{def.Position.Z:0.##}: {reason}" );
+		}
+		return reasons;
 	}
 
 	static GameObject MatchObject(
@@ -607,6 +636,25 @@ public sealed class HaloDeviceMachine : Component, Component.IDamageable
 		MovingGeometry.EnsureBound( GameObject );
 	}
 
+	// Null when it has a position animation to move by, else why not (for HaloDevices' log).
+	internal string CannotMoveReason()
+	{
+		if ( !_renderer.IsValid() )
+		{
+			var model = Components.Get<ModelRenderer>()?.Model;
+			return model is null ? "no model" : $"model {model.ResourcePath} has no animations";
+		}
+
+		if ( string.IsNullOrEmpty( _positionSequence ) )
+		{
+			var model = _renderer.Model;
+			var names = model is null ? "" : string.Join( ", ", Enumerable.Range( 0, model.AnimationCount ).Select( model.GetAnimationName ) );
+			return $"no position animation in {model?.ResourcePath} ({names})";
+		}
+
+		return null;
+	}
+
 	internal void ApplyPosition( float visualPosition )
 	{
 		if ( !_renderer.IsValid() || string.IsNullOrEmpty( _positionSequence ) )
@@ -662,40 +710,28 @@ public sealed class HaloDeviceMachine : Component, Component.IDamageable
 		if ( model is null || model.AnimationCount <= 0 )
 			return null;
 
-		string fallbackPosition = null;
-		string firstNonStill = null;
+		static bool IsStillOrLoop( string name ) => name.EndsWith( ":closed", StringComparison.OrdinalIgnoreCase )
+			|| name.EndsWith( ":open", StringComparison.OrdinalIgnoreCase )
+			|| name.EndsWith( ":loop", StringComparison.OrdinalIgnoreCase )
+			|| name.EndsWith( "_wrapped", StringComparison.OrdinalIgnoreCase );
+
+		var names = new List<string>();
 		for ( var i = 0; i < model.AnimationCount; i++ )
 		{
 			var name = model.GetAnimationName( i );
 			if ( string.IsNullOrEmpty( name ) )
 				continue;
-
 			if ( string.Equals( name, "device:position", StringComparison.OrdinalIgnoreCase ) )
 				return name;
-
-			var isStillOrLoop = name.EndsWith( ":closed", StringComparison.OrdinalIgnoreCase )
-				|| name.EndsWith( ":open", StringComparison.OrdinalIgnoreCase )
-				|| name.EndsWith( ":loop", StringComparison.OrdinalIgnoreCase )
-				|| name.EndsWith( "_wrapped", StringComparison.OrdinalIgnoreCase );
-			if ( isStillOrLoop )
-				continue;
-
-			if ( firstNonStill is null )
-				firstNonStill = name;
-
-			if ( fallbackPosition is null && name.Contains( "position", StringComparison.OrdinalIgnoreCase ) )
-				fallbackPosition = name;
+			names.Add( name );
 		}
 
-		if ( fallbackPosition is not null )
-			return fallbackPosition;
-
-		if ( !string.IsNullOrEmpty( currentSequence )
-			&& !currentSequence.EndsWith( ":closed", StringComparison.OrdinalIgnoreCase )
-			&& !currentSequence.EndsWith( ":open", StringComparison.OrdinalIgnoreCase ) )
+		// The scene starts a device on its position animation, which Halo 2 and Halo CE find through the graph (its position label or device slot) whatever it's called.
+		if ( !string.IsNullOrEmpty( currentSequence ) && !IsStillOrLoop( currentSequence ) && names.Contains( currentSequence, StringComparer.OrdinalIgnoreCase ) )
 			return currentSequence;
 
-		return firstNonStill ?? model.GetAnimationName( 0 );
+		// No other animation (an idle, a scripted fall) is a position animation: without one the device can't move.
+		return names.FirstOrDefault( n => !IsStillOrLoop( n ) && n.Contains( "position", StringComparison.OrdinalIgnoreCase ) );
 	}
 }
 
