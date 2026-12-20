@@ -202,7 +202,8 @@ public sealed record Gen3Game
 				DamageModel = 0xCC,
 			},
 
-			// matg: the damage table +0x4, grenades (0x38, effect +0x8) +0x28, player information (0xF4, no binoculars sounds) +0x34, materials (0x1A8) +0x28; the Spartan is the first player representation.
+			// matg: the damage table +0x4, grenades (0x38, effect +0x8) +0x28, player information (0xF4, no binoculars sounds) +0x34, materials (0x1A8) +0x28.
+			// Player representations (+0x474, 0x6C): the Spartan is representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
 			Globals = Halo3.Offsets.Globals with
 			{
 				Shifts = [(0x3EC, 0x4), (0x41C, 0x28), (0x434, 0x34), (0x464, 0x28)],
@@ -212,8 +213,8 @@ public sealed record Gen3Game
 				MaterialSize = 0x1A8,
 				GrenadeSize = 0x38,
 				GrenadeThrowingEffect = 0x8,
-				SpartanRepresentation = 0,
-				RepresentationHands = 0x14,
+				PlayerRepresentationModelAndClass = false,
+				PlayerRepresentationFirstPersonHands = 0x14,
 			},
 
 			// jmad: events live in each animation's shared data block (0xD4), which an animation may borrow from another graph.

@@ -44,8 +44,7 @@ public sealed class FirstPersonWeapon
 	readonly ModelAnimationSet _arms, _weapon;
 	readonly int _hand, _leftHand, _leftArm, _rightArm, _cameraControl;
 
-	public static TagEntry SpartanArms( CacheFile cache ) =>
-		PlayerRepresentation.Spartan( cache ) is { IsNull: false } player ? player.Reference( cache.Game.Offsets.Globals.RepresentationHands ) : null;
+	public static TagEntry SpartanArms( CacheFile cache ) => PlayerRepresentation.SpartanArms( cache );
 
 	public static FirstPersonWeapon Find( TagEntry weapon, TagEntry arms )
 	{

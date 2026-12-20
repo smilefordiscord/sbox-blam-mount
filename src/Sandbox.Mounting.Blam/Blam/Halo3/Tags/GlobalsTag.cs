@@ -25,9 +25,9 @@ public sealed record GlobalsOffsets
 	// Whether the binoculars sounds follow the zoom range in the player information; Reach keeps them in each player representation.
 	public bool PlayerInformationSounds { get; init; } = true;
 
-	// The player representation that is the multiplayer Spartan (-1: the one with model Spartan and class multiplayer at +0x4 and +0x5), and its first person hands.
-	public int SpartanRepresentation { get; init; } = -1;
-	public int RepresentationHands { get; init; } = 0x8;
+	// How PlayerRepresentation finds the multiplayer Spartan: Halo 3 and ODST tag each representation's model (+0x04, 0 Spartan) and class (+0x05, 1 multiplayer); Reach has neither and lists its Spartan first.
+	public bool PlayerRepresentationModelAndClass { get; init; } = true;
+	public int PlayerRepresentationFirstPersonHands { get; init; } = 0x08;
 
 	// A Halo 3 offset in this game's globals.
 	public int Move( int offset ) => Gen3Offsets.Shift( Shifts, offset );
