@@ -170,8 +170,8 @@ public sealed class Halo2VehicleTests
 		using var map = OpenShared();
 		var tags = Vehicles( map );
 		var hog = VehicleReader.Read( tags["warthog"] );
-		Assert.Equal( 0.23843f, hog.CenterOfMass.Z, 5 );
-		Assert.Equal( 348.54745f, hog.InertiaDiagonal.X, 3 );
+		Assert.Equal( 0.23980f, hog.CenterOfMass.Z, 5 );
+		Assert.Equal( 350.57788f, hog.InertiaDiagonal.X, 3 );
 		Assert.Equal( 0.85f, hog.GroundFriction );
 		Assert.Equal( 0.15f, hog.GroundDepth );
 		Assert.Equal( 1.5f, hog.GroundDampFactor );

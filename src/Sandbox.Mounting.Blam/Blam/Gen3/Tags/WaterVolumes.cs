@@ -56,13 +56,13 @@ public sealed class WaterVolumes
 					var group = instance.I16( 0x00 );
 					var name = group >= 0 && group < groups.Count ? groups[group] : "";
 					var (murkiness, color) = settings.TryGetValue( name, out var setting ) ? setting : (DefaultMurkiness, DefaultColor);
-					if ( at.WaterInstanceHasFog )
+					if ( at.WaterInstanceFogMurkiness >= 0 && at.WaterInstanceFogColor >= 0 )
 					{
-						var instMurkiness = instance.F32( 0x20 );
+						var instMurkiness = instance.F32( at.WaterInstanceFogMurkiness );
 						if ( instMurkiness > 0 )
 						{
 							murkiness = instMurkiness;
-							color = instance.Vec3( 0x10 );
+							color = instance.Vec3( at.WaterInstanceFogColor );
 						}
 					}
 					volumes.Add( new Volume( planes, murkiness, color ) );

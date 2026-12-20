@@ -241,4 +241,15 @@ public sealed class HazardsAndWaterTests
 	{
 		Assert.Equal( expected, ClimbableSurfaces.IsClimbableSurface( resourceName, tags ) );
 	}
+
+	[Fact]
+	public void ReachWaterInstanceFogOffsetsSkipLeadingAlpha()
+	{
+		Assert.Equal( -1, Gen3Game.Halo3.Offsets.Scenario.WaterInstanceFogColor );
+		Assert.Equal( -1, Gen3Game.Halo3.Offsets.Scenario.WaterInstanceFogMurkiness );
+		Assert.Equal( -1, Gen3Game.Halo3Odst.Offsets.Scenario.WaterInstanceFogColor );
+		Assert.Equal( -1, Gen3Game.Halo3Odst.Offsets.Scenario.WaterInstanceFogMurkiness );
+		Assert.Equal( 0x14, Gen3Game.HaloReach.Offsets.Scenario.WaterInstanceFogColor );
+		Assert.Equal( 0x20, Gen3Game.HaloReach.Offsets.Scenario.WaterInstanceFogMurkiness );
+	}
 }

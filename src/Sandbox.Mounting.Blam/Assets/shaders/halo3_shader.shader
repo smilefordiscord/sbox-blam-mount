@@ -181,6 +181,12 @@ float H3Wave( float4 wave )
 #define g_vWaterFoam H3Param( 24, float4( 0.5, 1.0, 0.0, 0.0 ) )
 // Refraction: refraction_texcoord_shift, minimal_wave_disturbance, 1 if dynamic (the waves bend the frame behind, read from a copy of the frame).
 #define g_vWaterRefract H3Param( 25, float4( 0.0, 1.0, 0.0, 0.0 ) )
+// Scroll on wave_displacement_array (Reach water rivers and oceans).
+#define g_vWaveDisplacementScroll H3Param( 249, float4( 0.0, 0.0, 0.0, 0.0 ) )
+// Reach water (rmw): x 1 on Reach, y slope_scaler, z reflection mode (0 none, 1 static, 2 dynamic), w foam_coefficient.
+#define g_vWaterReach H3Param( 250, float4( 0.0, 1.0, 1.0, 1.0 ) )
+// Reach water fresnel and reflection normal attenuation: x fresnel_dark_spot, y normal_variation_tweak.
+#define g_vWaterReachFresnel H3Param( 251, float4( 1.0, 1.0, 0.0, 0.0 ) ).xyz
 // The camera under water (Halo3SceneUpkeep.KeepUnderwater): x 1 when it's inside a water volume (the surfaces are seen from below), y 1 to fog them, z the murkiness; the fog colour (exposed, as the frame).
 float4 g_vCameraUnderwater < Attribute( "Halo3CameraUnderwater" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 float3 g_vUnderwaterFogColor < Attribute( "Halo3UnderwaterFog" ); Default3( 0.0, 0.0, 0.0 ); >;
@@ -210,6 +216,26 @@ float3 H3DisplacementLayer( Texture2DArray t, float2 uv, float warp, float layer
 // MCC's water vertex shader (waveshape default): the displacement array's main layer (its own transform, time_warp) and aux layer (the slope array's transform, time_warp_aux), each texel x displacement_range less half of it, times wave_height / wave_height_aux, over sqrt(transform x * y); sideways by the global shape's green times choppiness (forward when x < 0, else backward; side), all times the vertex's displacement scale (water.w), up by the shape's red; both textures at mip max(distance / damping, 1). Water units along tangent, -binormal and normal; foam gets MCC's foam heights (x 10): this vertex's rise and the highest a wave can rise.
 float3 H3WaterDisplacement( float2 uv, float4 water, float far, out float2 foam )
 {
+	if ( g_vWaterReach.x > 0.5 )
+	{
+		float lod = max( far / max( g_flWaterDamping, 1e-3 ), 0 );
+		float2 shape = H3GlobalShape( water, lod );
+		Texture2DArray t = Bindless::GetTexture2DArray( (int)round( g_flWaveDisplacementArray ) );
+		float width, height, layers;
+		t.GetDimensions( width, height, layers );
+		float2 mainUv = uv * g_vWaveDisplacementXform.xy + H3Scrolled( g_vWaveDisplacementXform, g_vWaveDisplacementScroll );
+		float2 auxUv = uv * g_vWaveSlopeXform.xy + H3Scrolled( g_vWaveSlopeXform, g_vWaveSlopeScroll );
+		// Reach's displacement bitmaps are UNORM centered at 0.5 (Xbox 360 signed-bias fetch); subtracting 0.5 keeps the water at its authored Z.
+		float3 main = H3DisplacementLayer( t, mainUv, g_flTime / max( g_vWaterWave.w, 0.01 ), layers, lod ) - 0.5;
+		float3 aux = H3DisplacementLayer( t, auxUv, g_flTime / max( g_vWaterDetail.w, 0.01 ), layers, lod ) - 0.5;
+		float3 d = main * g_vWaterHeights.x + aux * g_vWaterHeights.y;
+		d.x *= shape.y * ( d.x < 0 ? g_vChoppiness.x : g_vChoppiness.y );
+		d.y *= shape.y * g_vChoppiness.z;
+		d.z *= shape.x;
+		foam = float2( 0, 10 );
+		return d;
+	}
+
 	float lod = max( far / max( g_flWaterDamping, 1e-3 ), 1 );
 	float2 shape = H3GlobalShape( water, lod );
 
@@ -2323,18 +2349,50 @@ float2 H3WaveSlope( Texture2DArray waves, float2 uv, float phase )
 // Water (rmw) as MCC's water pixel shader (water_ps.txt): wave slopes for the normal, the static cube reflection by fresnel, a body of water colour lit by the lightmap through which the scene behind shows (bent by the waves, dimmed by the depth seen through it), faded at the banks, foam on top. It blends over the frame (premultiplied); dynamic refraction adds the waves' bend of it from a copy of the frame.
 float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, float3 vertexNormal, float3 viewWs, float3 fogExtinction, float3 fogInscatter )
 {
+	bool reach = g_vWaterReach.x > 0.5;
 	float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
 	float distance = length( g_vCameraPositionWs - positionWs ) / g_flWorldScale;
 	float damping = max( distance / max( g_flWaterDamping, 1e-3 ), 1 );
 
 	// The water's per-vertex parameters (Sh3: depth, global shape texture coordinate, displacement scale), unless Sh3 holds per-vertex light.
-	bool hasParameters = i.vSh3.w > 0 && (int)round( g_flLightingMode ) != 2;
+	int lmMode = (int)round( g_flLightingMode );
+	bool hasParameters = i.vSh3.w > 0 && lmMode != 2 && lmMode != 6;
 	float2 globalUv = i.vSh3.yz;
 
-	// MCC's water PS: three reads of the slope array, each texel (-1..1) times slope_range less half of it: the main waves at the displacement array's transform (time_warp), the slope array's own (time_warp_aux), and detail at the displacement transform times detail_slope_scale (time_warp times detail_slope_scale_z); weighted by sqrt(global shape x wave_height), sqrt(global shape x wave_height_aux) (both 0 unless waveshape is default) and detail_slope_steepness. The normal's slope is that over max(distance / damping, 1); the refraction's isn't damped and weighs the main waves by at least minimal_wave_disturbance.
+	// Wave slopes: Reach sums unweighted main/aux/detail slopes times slope_scaler (or two bump maps for waveshape bump) without distance damping; Halo 3 weights by sqrt(shape * height) and damps with distance.
 	float2 slope = 0;
 	float2 disturbance = 0;
-	if ( g_flWaveSlopeArray >= 0 )
+	float autoCrest = 0;
+	if ( reach )
+	{
+		if ( g_flWaveSlopeArray >= 0 && g_vWaterHeights.w > 0.5 )
+		{
+			Texture2DArray waves = Bindless::GetTexture2DArray( (int)round( g_flWaveSlopeArray ) );
+			float warp = frac( g_flTime / max( g_vWaterWave.w, 0.01 ) );
+			float2 mainOffset = H3Scrolled( g_vWaveDisplacementXform, g_vWaveDisplacementScroll );
+			float2 mainUv = uv * g_vWaveDisplacementXform.xy + mainOffset;
+			float2 auxUv = uv * g_vWaveSlopeXform.xy + H3Scrolled( g_vWaveSlopeXform, g_vWaveSlopeScroll );
+			float2 main = H3WaveSlope( waves, mainUv, warp );
+			float2 aux = H3WaveSlope( waves, auxUv, g_flTime / max( g_vWaterDetail.w, 0.01 ) );
+			autoCrest = max( 1 - abs( main.x ) - abs( main.y ), 1 - abs( aux.x ) - abs( aux.y ) );
+			float2 sum = main + aux;
+			if ( g_vWaterDetail.z > 0 )
+			{
+				float2 detailUv = uv * ( g_vWaveDisplacementXform.xy * g_vWaterDetail.xy ) + mainOffset;
+				sum += H3WaveSlope( waves, detailUv, warp * g_vWaterHeights.z ) * g_vWaterDetail.z;
+			}
+			slope = sum * g_vWaterReach.y;
+			disturbance = slope;
+		}
+		else
+		{
+			float3 b1 = normalize( H3BumpNormal( SAMPLE( BumpMap, uv ), g_flBumpMapUnsigned ) );
+			float3 b2 = normalize( H3BumpNormal( SAMPLE( BumpDetailMap, uv ), g_flBumpDetailMapUnsigned ) );
+			slope = ( ( b1.xy + b2.xy ) / max( b1.z, 0.01 ) ) * g_vWaterReach.y;
+			disturbance = slope;
+		}
+	}
+	else if ( g_flWaveSlopeArray >= 0 )
 	{
 		Texture2DArray waves = Bindless::GetTexture2DArray( (int)round( g_flWaveSlopeArray ) );
 		float warp = frac( g_flTime / max( g_vWaterWave.w, 0.01 ) );
@@ -2366,37 +2424,66 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 	// Under water MCC's fresnel faces the normal down, toward the camera; the reflection is the same either way.
 	bool underwater = g_vCameraUnderwater.x > 0.5;
 	float nv = saturate( dot( underwater ? -n : n, viewWs ) );
-	float3 r = 2 * dot( viewWs, n ) * n - viewWs;
 
-	// MCC's water reflects into the upper half only (|z|): steep waves seen at a grazing angle would otherwise reflect the cube's dark lower half.
-	r.z = abs( r.z );
-
-	Halo3Light light = H3StaticLight( i );
-
-	// MCC's water lights itself by the lightmap's first SH pair (its constant term) clamped to 0..1, white without a lightmap.
+	// Lightmap: Halo 3 clamps its first SH pair to 0..1; Reach decodes dual-vMF lobe + analytic visibility unclamped.
 	float3 lightmap = 1;
-	if ( (int)round( g_flLightingMode ) == 1 && g_flLightprobeArray >= 0 )
+	if ( lmMode == 1 && g_flLightprobeArray >= 0 )
 		lightmap = saturate( H3DecodePair( Bindless::GetTexture2DArray( (int)round( g_flLightprobeArray ) ), i.vTextureCoords.zw, 0, g_vLightmapScales.x ) );
-	else if ( (int)round( g_flLightingMode ) == 2 )
+	else if ( lmMode == 2 )
 		lightmap = saturate( i.vSh0.xyz );
-
-	// MCC's water: fresnel f0 + (1 - f0) (1 - n.v)^2.5; the cube's colour times min(sunspot_cut, alpha) plus, where its alpha passes the cut (the sun), how far the light is past shadow_intensity_mark, all times reflection_coefficient.
-	float fresnel = g_vWaterFresnel.x + ( 1 - g_vWaterFresnel.x ) * pow( 1 - nv, 2.5 );
-	float3 reflection;
-	if ( g_flHasEnvMap > 0.5 )
+	else if ( lmMode == 8 && g_flLightprobeArray >= 0 && g_flIntensityArray >= 0 )
 	{
-		float4 env = H3SampleEnvRawAuto( r );
-		float3 lit = saturate( lightmap - g_vWaterReflection.y );
-		reflection = env.rgb * ( min( g_vWaterReflection.x, env.a ) + saturate( env.a - g_vWaterReflection.x ) * dot( lit, lit ) ) * g_vWaterFresnel.y;
+		float2 d = Bindless::GetTexture2D( (int)round( g_flIntensityArray ) ).SampleLevel( g_sLightmap, i.vTextureCoords.zw, 0 ).xy;
+		Texture2DArray t = Bindless::GetTexture2DArray( (int)round( g_flLightprobeArray ) );
+		float3 s0 = t.SampleLevel( g_sLightmap, float3( i.vTextureCoords.zw, 0 ), 0 ).rgb;
+		float3 s1 = t.SampleLevel( g_sLightmap, float3( i.vTextureCoords.zw, 1 ), 0 ).rgb;
+		lightmap = max( ( s0 + 2 * s1 - 1 ) * g_vLightmapScales.x * exp2( -9.000001 * d.x ) + d.y, 0 );
+	}
+	else if ( lmMode == 6 )
+		lightmap = max( i.vSh1.xyz + i.vSh3.x, 0 );
+
+	float fresnel;
+	float3 reflection;
+	if ( reach )
+	{
+		float3 nRefl = lerp( float3( 0, 0, 1 ), n, g_vWaterReachFresnel.y );
+		float3 r = reflect( -viewWs, nRefl );
+		float fd = saturate( g_vWaterReachFresnel.x - nv );
+		fresnel = saturate( fd * fd * g_vWaterFresnel.x );
+		int reflMode = (int)round( g_vWaterReach.z );
+		reflection = 0;
+		if ( reflMode > 0 && g_flHasEnvMap > 0.5 )
+		{
+			float4 env = H3SampleEnvRawAuto( float3( r.x, -r.y, r.z ) );
+			float3 lit = saturate( lightmap - g_vWaterReflection.y );
+			float sunspot = min( g_vWaterReflection.x, env.a ) + saturate( env.a - g_vWaterReflection.x ) * dot( lit, lit );
+			float3 envRgb = reflMode == 2 ? env.rgb * env.rgb * 64.0 : env.rgb * 256.0;
+			reflection = envRgb * sunspot * g_vWaterFresnel.y;
+		}
 	}
 	else
-		reflection = H3ShIrradiance( light, r ) * g_vWaterFresnel.y;
+	{
+		float3 r = 2 * dot( viewWs, n ) * n - viewWs;
+		// MCC's water reflects into the upper half only (|z|): steep waves seen at a grazing angle would otherwise reflect the cube's dark lower half.
+		r.z = abs( r.z );
+		// MCC's water: fresnel f0 + (1 - f0) (1 - n.v)^2.5; the cube's colour times min(sunspot_cut, alpha) plus, where its alpha passes the cut (the sun), how far the light is past shadow_intensity_mark, all times reflection_coefficient.
+		fresnel = g_vWaterFresnel.x + ( 1 - g_vWaterFresnel.x ) * pow( 1 - nv, 2.5 );
+		if ( g_flHasEnvMap > 0.5 )
+		{
+			float4 env = H3SampleEnvRawAuto( r );
+			float3 lit = saturate( lightmap - g_vWaterReflection.y );
+			reflection = env.rgb * ( min( g_vWaterReflection.x, env.a ) + saturate( env.a - g_vWaterReflection.x ) * dot( lit, lit ) ) * g_vWaterFresnel.y;
+		}
+		else
+			reflection = H3ShIrradiance( H3StaticLight( i ), r ) * g_vWaterFresnel.y;
+	}
 
-	// The water colour (MCC reads watercolor_texture at the global shape texture coordinate, clamped: Valhalla's lake runs past its edge) times watercolor_coefficient, lit; water_diffuse by how much the normal faces up, lit.
+	// The water colour (MCC reads watercolor_texture at the global shape texture coordinate) times watercolor_coefficient, lit; water_diffuse by how much the normal faces up, lit.
+	float2 colorUv = reach ? ( hasParameters ? globalUv : uv ) * g_vBaseMapXform.xy + H3Scrolled( g_vBaseMapXform, g_vBaseMapScroll ) : ( hasParameters ? globalUv : uv );
 	float3 waterColor = g_vWaterColor.rgb;
 	if ( g_flWaterColorTexture > 0.5 )
 	{
-		waterColor = g_tBaseMap.Sample( g_sTrilinearClamp, hasParameters ? globalUv : uv ).rgb;
+		waterColor = g_tBaseMap.Sample( reach ? g_sTrilinearWrap : g_sTrilinearClamp, colorUv ).rgb;
 		if ( g_flBaseMapSrgb > 0.5 )
 			waterColor = GammaToLinearSaturated( waterColor );
 	}
@@ -2418,55 +2505,105 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 		return H3ToolsVis( i, s, nt, lightmap, reflection * fresnel, 0.05, 1, g_tBaseMap );
 	}
 
-	// What shows through (MCC's refraction; under water it takes the depth behind as infinitely far, so only the banks show the frame): the frame's pixel moved by the undamped waves (the view direction's y, x times their slope times refraction_texcoord_shift), less where the bed lies within a third of a unit of the surface or the eye is past 2 units, and only onto what lies behind the water.
-	// The water blends over the frame and adds how the frame copy changes from this pixel to the moved one: s&box's copy swaps a blurred copy into whatever its quarter-res D16 mask puts in front of the water (far shallow beds), and there both reads are blurred alike, while far away MCC's move is nothing.
 	float2 pixel = i.vPositionSs.xy;
 	float2 screenUv = pixel * g_vInvViewportSize;
 	float3 behind = Depth::GetWorldPosition( pixel );
-	float depth = underwater ? 0 : Depth::GetNormalized( pixel );
 	float3 bend = 0;
-	if ( g_vWaterRefract.z > 0.5 )
+	float seen;
+	float bank = 1;
+	if ( reach )
 	{
-		float bed = depth <= 1e-5 ? 1e4 : length( behind - positionWs ) / g_flWorldScale;
-		float2 shift = viewWs.yx * disturbance * g_vWaterRefract.x * saturate( 3 * bed ) * saturate( 2 / max( distance, 1e-3 ) );
-		float2 bentUv = clamp( screenUv + shift, 0.001, 0.999 );
-		float2 bentPixel = bentUv * g_vViewportSize;
-		float bentDepth = underwater ? 0 : Depth::GetNormalized( bentPixel );
-		float3 bentBehind = Depth::GetWorldPosition( bentPixel );
-		if ( bentDepth <= 1e-5 || dot( bentBehind - g_vCameraPositionWs, g_vCameraDirWs ) > dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs ) )
+		if ( g_flWaterBankPaint > 1.5 )
+			bank = hasParameters && g_flGlobalShapeTexture >= 0 ? saturate( Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).Sample( g_sTrilinearClamp, globalUv ).a ) : 1;
+		else if ( g_flWaterBankPaint > 0.5 )
+			bank = saturate( g_tBaseMap.Sample( g_sTrilinearWrap, colorUv ).a );
+
+		float depth = Depth::GetNormalized( pixel );
+		if ( g_vWaterRefract.z > 0.5 )
 		{
-			float2 copyScale = g_vFrameBufferCopyInvSizeAndUvScale.zw;
-			bend = g_tFrameBufferCopyTexture.SampleLevel( g_sBilinearClamp, bentUv * copyScale, 0 ).rgb - g_tFrameBufferCopyTexture.SampleLevel( g_sBilinearClamp, screenUv * copyScale, 0 ).rgb;
-			behind = bentBehind;
-			depth = bentDepth;
+			float2 shift = slope * g_vWaterRefract.x * saturate( 2 / max( distance, 0.01 ) ) * bank;
+			float2 bentUv = clamp( screenUv + shift, 0.001, 0.999 );
+			float2 bentPixel = bentUv * g_vViewportSize;
+			float bentDepth = Depth::GetNormalized( bentPixel );
+			float3 bentBehind = Depth::GetWorldPosition( bentPixel );
+			if ( bentDepth <= 1e-5 || dot( bentBehind - g_vCameraPositionWs, g_vCameraDirWs ) > dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs ) )
+			{
+				float2 copyScale = g_vFrameBufferCopyInvSizeAndUvScale.zw;
+				bend = g_tFrameBufferCopyTexture.SampleLevel( g_sBilinearClamp, bentUv * copyScale, 0 ).rgb - g_tFrameBufferCopyTexture.SampleLevel( g_sBilinearClamp, screenUv * copyScale, 0 ).rgb;
+				behind = bentBehind;
+				depth = bentDepth;
+			}
 		}
+		// Reach water extinction uses vertical depth only (exp2) times saturate(extinct_distance / distance), scaled by 0.02 underwater.
+		seen = depth <= 1e-5 ? ( underwater ? 1 : 0 ) : exp2( min( ( behind.z - positionWs.z ) / g_flWorldScale, 0 ) * g_vWaterColor.w );
+		seen *= saturate( g_vWaterRefraction.y / max( distance, 0.01 ) );
+		if ( underwater )
+			seen *= 0.02;
+	}
+	else
+	{
+		// What shows through (MCC's refraction; under water it takes the depth behind as infinitely far, so only the banks show the frame): the frame's pixel moved by the undamped waves (the view direction's y, x times their slope times refraction_texcoord_shift), less where the bed lies within a third of a unit of the surface or the eye is past 2 units, and only onto what lies behind the water.
+		// The water blends over the frame and adds how the frame copy changes from this pixel to the moved one: s&box's copy swaps a blurred copy into whatever its quarter-res D16 mask puts in front of the water (far shallow beds), and there both reads are blurred alike, while far away MCC's move is nothing.
+		float depth = underwater ? 0 : Depth::GetNormalized( pixel );
+		if ( g_vWaterRefract.z > 0.5 )
+		{
+			float bed = depth <= 1e-5 ? 1e4 : length( behind - positionWs ) / g_flWorldScale;
+			float2 shift = viewWs.yx * disturbance * g_vWaterRefract.x * saturate( 3 * bed ) * saturate( 2 / max( distance, 1e-3 ) );
+			float2 bentUv = clamp( screenUv + shift, 0.001, 0.999 );
+			float2 bentPixel = bentUv * g_vViewportSize;
+			float bentDepth = underwater ? 0 : Depth::GetNormalized( bentPixel );
+			float3 bentBehind = Depth::GetWorldPosition( bentPixel );
+			if ( bentDepth <= 1e-5 || dot( bentBehind - g_vCameraPositionWs, g_vCameraDirWs ) > dot( positionWs - g_vCameraPositionWs, g_vCameraDirWs ) )
+			{
+				float2 copyScale = g_vFrameBufferCopyInvSizeAndUvScale.zw;
+				bend = g_tFrameBufferCopyTexture.SampleLevel( g_sBilinearClamp, bentUv * copyScale, 0 ).rgb - g_tFrameBufferCopyTexture.SampleLevel( g_sBilinearClamp, screenUv * copyScale, 0 ).rgb;
+				behind = bentBehind;
+				depth = bentDepth;
+			}
+		}
+
+		// MCC's water: what shows through is exp(-murkiness x the depth seen through), that depth mostly the vertical one (refraction_depth_dominant_ratio), all gone by refraction_extinct_distance from the eye.
+		float through = depth <= 1e-5 ? 1e4 : length( behind - positionWs ) / g_flWorldScale;
+		float vertical = depth <= 1e-5 ? 1e4 : abs( positionWs.z - behind.z ) / g_flWorldScale;
+		seen = saturate( exp( -g_vWaterColor.w * lerp( through, vertical, g_vWaterRefraction.x ) ) );
+		seen *= saturate( 1 - distance / max( g_vWaterRefraction.y, 1e-3 ) );
+
+		// The banks: painted in watercolor_texture's alpha (paint), by the water's own depth per vertex as MCC (bankalpha_infuence_depth), else by how far the bed behind lies below the surface.
+		if ( g_flWaterBankPaint > 0.5 )
+			bank = saturate( g_tBaseMap.Sample( g_sTrilinearClamp, hasParameters ? globalUv : uv ).a );
+		else if ( g_vWaterFresnel.z > 0 && hasParameters )
+			bank = saturate( i.vSh3.x / g_vWaterFresnel.z );
+		else if ( g_vWaterFresnel.z > 0 && depth > 1e-5 )
+			bank = saturate( ( positionWs.z - behind.z ) / ( g_vWaterFresnel.z * g_flWorldScale ) );
 	}
 
-	// MCC's water: what shows through is exp(-murkiness x the depth seen through), that depth mostly the vertical one (refraction_depth_dominant_ratio), all gone by refraction_extinct_distance from the eye.
-	float through = depth <= 1e-5 ? 1e4 : length( behind - positionWs ) / g_flWorldScale;
-	float vertical = depth <= 1e-5 ? 1e4 : abs( positionWs.z - behind.z ) / g_flWorldScale;
-	float seen = saturate( exp( -g_vWaterColor.w * lerp( through, vertical, g_vWaterRefraction.x ) ) );
-	seen *= saturate( 1 - distance / max( g_vWaterRefraction.y, 1e-3 ) );
-
-	// The banks: painted in watercolor_texture's alpha (paint), by the water's own depth per vertex as MCC (bankalpha_infuence_depth), else by how far the bed behind lies below the surface.
-	float bank = 1;
-	if ( g_flWaterBankPaint > 0.5 )
-		bank = saturate( g_tBaseMap.Sample( g_sTrilinearClamp, hasParameters ? globalUv : uv ).a );
-	else if ( g_vWaterFresnel.z > 0 && hasParameters )
-		bank = saturate( i.vSh3.x / g_vWaterFresnel.z );
-	else if ( g_vWaterFresnel.z > 0 && depth > 1e-5 )
-		bank = saturate( ( positionWs.z - behind.z ) / ( g_vWaterFresnel.z * g_flWorldScale ) );
-
-	// Foam: how far the wave has risen past foam_height toward the highest it can, to the power foam_pow (auto), and painted in the global shape texture's blue (paint); foam_texture x foam_texture_detail, lit, their alphas the cover.
+	// Foam: auto (Halo 3 wave height, Reach slope crest), painted in global_shape_texture's blue, or both; foam_texture x foam_texture_detail, lit.
 	float foam = 0;
 	float3 foamColor = 0;
 	int foamMode = (int)round( g_vWaterFoam.z );
-	if ( foamMode & 1 )
-		foam = pow( saturate( ( i.vWaterFoam.x - g_vWaterFoam.x ) / max( saturate( i.vWaterFoam.y - g_vWaterFoam.x ), 1e-6 ) ), g_vWaterFoam.y );
-	if ( ( foamMode & 2 ) && hasParameters && g_flGlobalShapeTexture >= 0 )
+	if ( reach )
 	{
-		float painted = Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).Sample( g_sTrilinearClamp, globalUv ).b;
-		foam = max( foam, g_flGlobalShapeSrgb > 0.5 ? GammaToLinearSaturated( painted.xxx ).x : painted );
+		if ( ( foamMode & 1 ) && g_vWaterHeights.w > 0.5 && g_vWaterFoam.x < 1.0 )
+		{
+			float f = saturate( autoCrest - g_vWaterFoam.x ) / max( saturate( 1.0 - g_vWaterFoam.x ), 1e-6 );
+			foam = f > 0 ? pow( f, max( 1.0, g_vWaterFoam.y ) ) : 0;
+		}
+		if ( ( foamMode & 2 ) && hasParameters && g_flGlobalShapeTexture >= 0 )
+		{
+			float painted = Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).Sample( g_sTrilinearClamp, globalUv ).b;
+			foam = max( foam, g_flGlobalShapeSrgb > 0.5 ? GammaToLinearSaturated( painted.xxx ).x : painted );
+		}
+		foam *= g_vWaterReach.w * saturate( 20.0 / max( distance, 0.01 ) );
+	}
+	else
+	{
+		if ( foamMode & 1 )
+			foam = pow( saturate( ( i.vWaterFoam.x - g_vWaterFoam.x ) / max( saturate( i.vWaterFoam.y - g_vWaterFoam.x ), 1e-6 ) ), g_vWaterFoam.y );
+		if ( ( foamMode & 2 ) && hasParameters && g_flGlobalShapeTexture >= 0 )
+		{
+			float painted = Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).Sample( g_sTrilinearClamp, globalUv ).b;
+			foam = max( foam, g_flGlobalShapeSrgb > 0.5 ? GammaToLinearSaturated( painted.xxx ).x : painted );
+		}
 	}
 	if ( foam > 0.002 )
 	{
@@ -2475,7 +2612,7 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 		if ( g_flDetailMapSrgb > 0.5 ) a.rgb = GammaToLinearSaturated( a.rgb );
 		if ( g_flDetailMap2Srgb > 0.5 ) b.rgb = GammaToLinearSaturated( b.rgb );
 		foamColor = a.rgb * b.rgb * lightmap;
-		foam *= a.a * b.a;
+		foam = reach ? saturate( foam * a.a * b.a ) : foam * a.a * b.a;
 	}
 
 	// As MCC composes it (the scene left out, it's the frame behind): the body over what shows through, the reflection by fresnel, plus the diffuse, the scene again toward the banks, the foam on top; shown is how much of the scene is left in it. Fog falls on the rest. Premultiplied, plus the refraction's bend of what shows.
