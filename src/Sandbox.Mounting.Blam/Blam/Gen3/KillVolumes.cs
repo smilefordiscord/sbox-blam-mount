@@ -218,7 +218,7 @@ public sealed class KillVolumes
 		var softKills = new List<SoftKillTriangle>();
 		var minClusterZ = float.PositiveInfinity;
 		var minWorldZ = float.PositiveInfinity;
-		var clusterBlock = at.BspClusters >= 0 ? at.BspClusters : cache.Game.Offsets.StructureBsp.Clusters;
+		var bspAt = cache.Game.Offsets.StructureBsp;
 
 		void ReadSoftCeilings( TagEntry design )
 		{
@@ -251,12 +251,12 @@ public sealed class KillVolumes
 			if ( sbsp is not null && !sbsp.Data.IsNull )
 			{
 				var d = sbsp.Data;
-				var wzMin = d.F32( at.BspWorldBoundsZ );
-				var wzMax = d.F32( at.BspWorldBoundsZ + 4 );
+				var wzMin = d.F32( bspAt.WorldBounds + 0x10 );
+				var wzMax = d.F32( bspAt.WorldBounds + 0x14 );
 				if ( float.IsFinite( wzMin ) && float.IsFinite( wzMax ) && MathF.Abs( wzMin ) < MaxFiniteCoord && wzMin <= wzMax )
 					minWorldZ = MathF.Min( minWorldZ, wzMin );
 
-				foreach ( var cluster in d.Block( clusterBlock, at.BspClusterSize ) )
+				foreach ( var cluster in d.Block( bspAt.Clusters, bspAt.ClusterSize ) )
 				{
 					var zMin = cluster.F32( 0x10 );
 					var zMax = cluster.F32( 0x14 );

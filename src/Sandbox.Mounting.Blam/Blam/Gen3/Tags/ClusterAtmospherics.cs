@@ -53,17 +53,20 @@ public sealed class ClusterAtmospherics
 	{
 		var scenario = cache.Scenario.Data;
 		var at = cache.Game.Offsets.Scenario;
-		AtmospherePalette = scenario.Block( at.AtmospherePalette, 8 ).Select( e => (e.StringId( 0 ), (int)e.I16( 4 )) ).ToArray();
+		AtmospherePalette = at.AtmospherePaletteSize == 8
+			? scenario.Block( at.AtmospherePalette, 8 ).Select( e => (e.StringId( 0 ), (int)e.I16( 4 )) ).ToArray()
+			: [];
 		CameraFxPalette = CameraFxPaletteEntry.Read( cache );
 
-		var skya = scenario.Reference( at.SkyParameters );
+		var skya = at.SkyParametersSettings >= 0 ? scenario.Reference( at.SkyParameters ) : null;
 		Settings = skya is null || skya.Data.IsNull
 			? []
-			: skya.Data.Block( 0x34, 0xA4 ).Select( ( s, i ) => new AtmosphereWeather( i, s.StringId( 4 ), s.U16( 0 ), s.Reference( 0x8C ) ) ).ToArray();
+			: skya.Data.Block( at.SkyParametersSettings, 0xA4 ).Select( ( s, i ) => new AtmosphereWeather( i, s.StringId( 4 ), s.U16( 0 ), s.Reference( 0x8C ) ) ).ToArray();
 
-		var clusterData = scenario.Block( at.ClusterData, 0x68 );
+		var clusterData = scenario.Block( at.ClusterData, at.ClusterDataSize );
 		var clusters = new List<AtmosphereCluster>();
 		var polyhedra = new List<WeatherPolyhedron>();
+		var bspAt = cache.Game.Offsets.StructureBsp;
 		foreach ( var bsp in new ScenarioStructureBsps( cache ).SceneBsps )
 		{
 			if ( bsp.Bsp is null || bsp.Bsp.Data.IsNull )
@@ -71,10 +74,9 @@ public sealed class ClusterAtmospherics
 
 			// The cluster data's BSP reference is null in MCC's maps: its elements go by BSP index.
 			var data = bsp.Index < clusterData.Count ? clusterData[bsp.Index] : default;
-			var atmosphere = data.IsNull ? [] : data.Block( 0x50, 4 );
-			var cameraFx = data.IsNull ? [] : data.Block( 0x5C, 4 );
+			var atmosphere = data.IsNull ? [] : data.Block( at.ClusterDataAtmosphere, 4 );
+			var cameraFx = data.IsNull ? [] : data.Block( at.ClusterDataCameraFx, 4 );
 			var sbsp = new StructureBspTag( bsp.Bsp );
-			var bspAt = cache.Game.Offsets.StructureBsp;
 			foreach ( var c in sbsp.Clusters )
 			{
 				var a = c.Index < atmosphere.Count ? atmosphere[c.Index].I16( 0 ) : -1;
@@ -86,8 +88,11 @@ public sealed class ClusterAtmospherics
 			if ( atmosphere.Count != sbsp.Clusters.Count )
 				Mismatched++;
 
-			foreach ( var p in bsp.Bsp.Data.Block( cache.Game.Offsets.StructureBsp.WeatherPolyhedra, 0x1C ) )
-				polyhedra.Add( new WeatherPolyhedron( p.Vec3( 0 ), p.F32( 0xC ), p.Block( 0x10, 0x10 ).Select( q => q.Vec4( 0 ) ).ToArray() ) );
+			if ( bspAt.WeatherPolyhedra >= 0 )
+			{
+				foreach ( var p in bsp.Bsp.Data.Block( bspAt.WeatherPolyhedra, 0x1C ) )
+					polyhedra.Add( new WeatherPolyhedron( p.Vec3( 0 ), p.F32( 0xC ), p.Block( 0x10, 0x10 ).Select( q => q.Vec4( 0 ) ).ToArray() ) );
+			}
 		}
 		Clusters = clusters;
 		Polyhedra = polyhedra;

@@ -122,8 +122,6 @@ public sealed record SoundPlacementsOffsets
 	public int AcousticsSoundEnvironment { get; init; } = 0x04;
 	public int AcousticsBackgroundSound { get; init; } = 0x1C;
 	public int AcousticsInsideSound { get; init; } = 0x2C;
-	public int BspClustersBlock { get; init; } = 0xC4;
-	public int BspClusterSize { get; init; } = 0x118;
 	public int ClusterAcousticsIndex { get; init; } = 0x1C;
 	public int SoundSceneryDistanceMin { get; init; } = 0x5C;
 	public int SoundSceneryDistanceMax { get; init; } = 0x60;
@@ -238,7 +236,8 @@ public static class SoundPlacements
 
 	static IReadOnlyList<ClusterSound> ReadClusterSounds( IReadOnlyList<TagView> acoustics, TagEntry bsp, SoundPlacementsOffsets o )
 	{
-		var clusters = bsp.Data.Block( o.BspClustersBlock, o.BspClusterSize );
+		var bspAt = bsp.Cache.Game.Offsets.StructureBsp;
+		var clusters = bsp.Data.Block( bspAt.Clusters, bspAt.ClusterSize );
 		var sounds = new List<ClusterSound>();
 		for ( var c = 0; c < clusters.Count; c++ )
 		{
