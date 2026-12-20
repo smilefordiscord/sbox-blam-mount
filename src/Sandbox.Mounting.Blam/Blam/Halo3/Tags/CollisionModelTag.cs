@@ -26,6 +26,7 @@ public sealed class CollisionModelTag
 			materials.Add( m.StringId( 0 ) ?? "" );
 		Materials = materials;
 
+		var format = CollisionBspFormat.Of( tag.Cache );
 		var regions = new List<CollisionModelRegion>();
 		foreach ( var r in d.Block( 0x20, 0x10 ) )
 		{
@@ -33,8 +34,8 @@ public sealed class CollisionModelTag
 			foreach ( var p in r.Block( 4, 0x28 ) )
 			{
 				var bsps = new List<CollisionModelBsp>();
-				foreach ( var b in p.Block( 4, 0x64 ) )
-					bsps.Add( new CollisionModelBsp( b.I16( 0 ), CollisionBsp.FromTag( b.At( 4 ) ) ) );
+				foreach ( var b in p.Block( 4, 4 + format.Size ) )
+					bsps.Add( new CollisionModelBsp( b.I16( 0 ), CollisionBsp.FromTag( b.At( 4 ), format ) ) );
 				permutations.Add( new CollisionModelPermutation( p.StringId( 0 ) ?? "", bsps ) );
 			}
 			regions.Add( new CollisionModelRegion( r.StringId( 0 ) ?? "", permutations ) );

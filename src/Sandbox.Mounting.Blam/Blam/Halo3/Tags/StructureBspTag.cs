@@ -145,20 +145,16 @@ public sealed class StructureBspTag
 		if ( data is null || !data.HasPrimary )
 			return null;
 
-		// Root: collision BSPs (0x60), large collision BSPs, instanced geometry definitions (0xC4), havok data.
+		// Root: collision BSPs, large collision BSPs, instanced geometry definitions (0xC4), havok data.
 		var root = data.Root;
-		CollisionBsp collision = null;
-		foreach ( var c in data.Block( root, CollisionBsp.Size ) )
-		{
-			collision = CollisionBsp.FromResource( data, c );
-			break;
-		}
+		var format = CollisionBspFormat.Of( tag.Cache );
+		var collision = CollisionBsp.Structure( data, format );
 
 		var definitions = new List<InstancedGeometryDefinition>();
 		foreach ( var o in data.Block( root + 0x18, 0xC4 ) )
 		{
 			definitions.Add( new InstancedGeometryDefinition( definitions.Count, data.I16( o + 0xBC ), data.I16( o + 0xBE ),
-				new Vector3( data.F32( o + 4 ), data.F32( o + 8 ), data.F32( o + 0xC ) ), data.F32( o + 0x10 ), CollisionBsp.FromResource( data, o + 0x14 ) ) );
+				new Vector3( data.F32( o + 4 ), data.F32( o + 8 ), data.F32( o + 0xC ) ), data.F32( o + 0x10 ), CollisionBsp.FromResource( data, o + 0x14, format, false ) ) );
 		}
 
 		return new StructureBspResources( collision, definitions );
