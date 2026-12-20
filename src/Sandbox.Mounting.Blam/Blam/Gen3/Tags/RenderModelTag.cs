@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Blam.Gen3.Tags;
 
@@ -28,6 +29,9 @@ public sealed record RenderModelOffsets
 	// Reach's sky lighting as a dual-vMF probe (float4 x4) and its sun (direction toward it, then intensity RGB); -1 where the game has none.
 	public int VmfProbe { get; init; } = -1;
 	public int VmfSun { get; init; } = -1;
+
+	// The volume samples block (0x150 each: a point, then a 9x9 radiance transfer matrix), Halo 3's +0x1B4.
+	internal int VolumeSamples { get; init; } = 0x1B4;
 }
 
 // A render_model (mode) tag (geometry.md §3).
@@ -105,6 +109,10 @@ public sealed class RenderModelTag
 		System.Numerics.Vector4 C( int k ) => new( d.F32( o.VmfProbe + 16 * k ), d.F32( o.VmfProbe + 16 * k + 4 ), d.F32( o.VmfProbe + 16 * k + 8 ), d.F32( o.VmfProbe + 16 * k + 12 ) );
 		return ReachVmf.Probe( C( 0 ), C( 1 ), C( 2 ), C( 3 ), true, d.Vec3( o.VmfSun ), d.Vec3( o.VmfSun + 12 ) );
 	}
+
+	// Volume sample points and first transfer terms for ObjectHitLighting.Occlusion (only troop bays such as the Phantom, Pelican and Scarab have them).
+	internal (Vector3 Position, float Transfer)[] VolumeSamples() =>
+		Tag.Data.Block( Tag.Cache.Game.Offsets.RenderModel.VolumeSamples, 0x150 ).Select( s => (s.Vec3( 0 ), s.F32( 0xC )) ).ToArray();
 
 	// The mesh a decorator set or other instanced model draws its instances with (mode +0x1C), or -1.
 	public int InstanceMeshIndex() => Tag.Data.I32( 0x1C );

@@ -221,18 +221,47 @@ sealed class Gen3ObjectLighting
 	}
 
 	// The lightmap under a placed object as Halo 3 samples it: down from the top of its bounding sphere (an origin a little under the ground, as the Behemoth's on Sandtrap, found nothing and took the sky's light).
-	LightmapSample? SampleObject( ScenarioPlacement placement )
+	LightmapSample? SampleObject( ScenarioPlacement placement ) =>
+		Sphere( placement ) is { } sphere ? _sampler.SampleObject( sphere.Center, sphere.Radius ) : _sampler.Sample( placement.Position );
+
+	// A placed object's bounding sphere in the world, or null for a placement without an object.
+	static (System.Numerics.Vector3 Center, float Radius)? Sphere( ScenarioPlacement placement )
 	{
 		if ( !ObjectTag.IsObject( placement.Object ) )
-			return _sampler.Sample( placement.Position );
+			return null;
 		var tag = new ObjectTag( placement.Object );
 		var scale = placement.Scale > 0 ? placement.Scale : 1;
 		var forward = placement.Forward;
 		var up = placement.Up;
 		var left = System.Numerics.Vector3.Cross( up, forward );
 		var o = tag.BoundingOffset;
-		var center = placement.Position + (forward * o.X + left * o.Y + up * o.Z) * scale;
-		return _sampler.SampleObject( center, tag.BoundingRadius * scale );
+		return (placement.Position + (forward * o.X + left * o.Y + up * o.Z) * scale, tag.BoundingRadius * scale);
+	}
+
+	// Gives ray-lit placed objects (no scenery or machine probe) the light of a lit object their ray meets, lowest first so supports are final.
+	void ApplyObjectHits( Scene scene, CacheFile cache, Dictionary<string, PlannedObject> placements, Dictionary<string, LightProbe> probes, Dictionary<string, List<ModelRenderer>> renderers )
+	{
+		if ( _sampler is null )
+			return;
+		var rayLit = new List<(string Tag, GameObject Go, System.Numerics.Vector3 Center, float Radius)>();
+		foreach ( var (tag, list) in renderers )
+		{
+			var placement = placements[tag].Placement;
+			if ( _probes.ForScenery( placement ) is { IsZero: false } || _probes.ForMachine( placement ) is { Probes.Count: > 0 } || Sphere( placement ) is not { } sphere )
+				continue;
+			var go = list[0].GameObject;
+			if ( TagOf( go ) != tag && go.Parent is { } parent && TagOf( parent ) == tag )
+				go = parent;
+			rayLit.Add( (tag, go, sphere.Center, sphere.Radius) );
+		}
+		foreach ( var (tag, go, center, radius) in rayLit.OrderBy( r => r.Center.Z ) )
+		{
+			if ( Gen3ObjectHits.Probe( scene, cache, _sampler, go, center, radius ) is not { } hit )
+				continue;
+			probes[tag] = hit;
+			foreach ( var renderer in renderers[tag] )
+				Gen3ObjectHits.Set( renderer, hit );
+		}
 	}
 
 	void AddSun( LightProbe probe )
@@ -313,18 +342,35 @@ sealed class Gen3ObjectLighting
 		foreach ( var planned in plan.Objects )
 			placements.TryAdd( PlacementTag( planned.Placement ), planned );
 
+		// Each placed object's probe, then the light of a lit object its ray meets first (Gen3ObjectHits).
+		var probes = new Dictionary<string, LightProbe>();
+		var renderers = new Dictionary<string, List<ModelRenderer>>();
 		foreach ( var renderer in scene.GetAllComponents<ModelRenderer>() )
 		{
 			var tag = TagOf( renderer.GameObject ) ?? TagOf( renderer.GameObject?.Parent );
-			if ( tag is not null && placements.TryGetValue( tag, out var planned ) )
+			if ( tag is null || !placements.TryGetValue( tag, out var planned ) )
+				continue;
+			var probe = lighting.ProbeFor( planned.Placement );
+			probes.TryAdd( tag, probe );
+			if ( !renderers.TryGetValue( tag, out var list ) )
+				renderers[tag] = list = new List<ModelRenderer>();
+			list.Add( renderer );
+			Gen3ObjectHits.Set( renderer, probes[tag] );
+		}
+		lighting.ApplyObjectHits( scene, cache, placements, probes, renderers );
+
+		foreach ( var (tag, list) in renderers )
+		{
+			var placement = placements[tag].Placement;
+			foreach ( var renderer in list )
 			{
 				if ( records.Has( renderer ) )
 				{
-					records.Light( renderer, lighting.ProbeFor( planned.Placement ), lighting.CubemapFor( planned.Placement.Position ) );
+					records.Light( renderer, probes[tag], lighting.CubemapFor( placement.Position ) );
 					continue;
 				}
-				Gen3Lightmap.SetProbe( renderer.Attributes, lighting.ProbeFor( planned.Placement ) );
-				Gen3Lightmap.SetCubemap( renderer.Attributes, lighting.CubemapFor( planned.Placement.Position ) );
+				Gen3Lightmap.SetProbe( renderer.Attributes, probes[tag] );
+				Gen3Lightmap.SetCubemap( renderer.Attributes, lighting.CubemapFor( placement.Position ) );
 			}
 		}
 
