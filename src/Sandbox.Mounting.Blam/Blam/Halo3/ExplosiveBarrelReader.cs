@@ -167,7 +167,7 @@ public static class ExplosiveBarrelReader
 		var variantStates = ReadVariantStates( hd, effects );
 
 		return new ExplosiveBarrelDefinition(
-			"halo3",
+			hlmt.Cache.Game.Ident,
 			modelPath,
 			maxVitality,
 			indirectSection,
@@ -221,7 +221,7 @@ public static class ExplosiveBarrelReader
 	static BarrelDamageEffect ReadDamageEffect( TagEntry tag, string path )
 	{
 		var d = tag.Data;
-		var l = TagLayouts.DamageEffect;
+		var l = tag.Cache.Layouts.DamageEffect;
 
 		var radius = d.Vec2( l.Offset( "radius" ) );
 		var flags = d.U32( l.Offset( "effect flags" ) );

@@ -9,6 +9,8 @@ namespace Blam.Tests.Tier2;
 [Trait( "Category", "Mcc" ), Collection( Tier2Settings.Collection )]
 public sealed class VehicleSuspensionTests( ITestOutputHelper output )
 {
+	static readonly Halo3.ResourceStore Store = new();
+
 	static HavokVehicleDefinition Read( string game, string map, string vehicle )
 	{
 		Tier2Settings.SkipUnlessEnabled();
@@ -16,7 +18,7 @@ public sealed class VehicleSuspensionTests( ITestOutputHelper output )
 		var path = Path.Combine( Mcc.MapsDirectory( game ), $"{map}.map" );
 		if ( game == "halo3" )
 		{
-			var cache = Halo3.CacheFile.Open( path );
+			var cache = Halo3.CacheFile.Open( path, Halo3.Gen3Game.Halo3, Store );
 			return Halo3.VehicleReader.Read( cache.TagsOf( "vehi" ).First( t => t.Path?.EndsWith( vehicle, StringComparison.OrdinalIgnoreCase ) == true ) );
 		}
 		var h2 = Halo2.CacheFile.Open( path );

@@ -15,7 +15,8 @@ public sealed class VehicleFixtureExport
 		var maps = Mcc.MapsDirectory( "halo3" );
 		Skip.If( maps is null, "Halo 3 isn't installed" );
 
-		using var map = CacheFile.Open( Path.Combine( maps, "sandbox.map" ) );
+		using var store = new ResourceStore();
+		using var map = CacheFile.Open( Path.Combine( maps, "sandbox.map" ), Gen3Game.Halo3, store );
 		var outputs = new List<string> { VehicleFixtures.Directory };
 		if ( Environment.GetEnvironmentVariable( "BLAM_VEHTEL_FIXTURES" ) is { Length: > 0 } extra ) outputs.Add( extra );
 		foreach ( var folder in outputs ) System.IO.Directory.CreateDirectory( folder );

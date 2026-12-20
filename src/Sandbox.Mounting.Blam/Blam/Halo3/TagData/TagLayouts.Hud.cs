@@ -3,7 +3,7 @@ using System.Linq;
 namespace Blam.Halo3.TagData;
 
 // The weapon and unit HUD (chdt): collections of bitmap and text widgets, each shown in some HUD states, anchored somewhere on screen and drawn by a chud shader.
-public static partial class TagLayouts
+public partial class TagLayouts
 {
 	static string[] ChudScriptingClass => field ??= ["use parent", "weapon stats", "crosshair", "shield", "grenades", "messages", "motion sensor", "spike grenade", "fire grenade"];
 
@@ -36,7 +36,7 @@ public static partial class TagLayouts
 	static string[] ChudScalarOutput => field ??= ["external input a", "external input b", "custom scalar a", "custom scalar b", "custom scalar c", "custom scalar d", "flash animation", "scalar animation b"];
 
 	// When a widget shows: each group of flags must match the player's current state.
-	static TagStruct ChudStateData => field ??= new TagStruct( "chud state data", 0x2C )
+	TagStruct ChudStateData => field ??= new TagStruct( "chud state data", 0x2C )
 		.Flags32( 0x0, "game state", ["campaign solo", "campaign coop", "multiplayer free for all", "multiplayer team", "ctf", "slayer", "oddball", "king of the hill", "juggernaut", "territories", "assault", "vip", "infection", "sandbox", "film playback", "campaign survival", "gun game"] )
 		.Flags16( 0x4, "skin state", ["spartan", "elite", "monitor"] )
 		.Flags16( 0x6, "sandbox state", ["default crosshair", "active crosshair", "manipulation crosshair", "not-allowed crosshair", "budget available"] )
@@ -58,7 +58,7 @@ public static partial class TagLayouts
 		.Flags16( 0x28, "hidden state", ["zoomed", "grenades unusable", "backpack weapon unavailable"] );
 
 	// Where a widget sits: a screen anchor, the widget's origin and offset from it, and its scale.
-	static TagStruct ChudPlacementData => field ??= new TagStruct( "chud placement data", 0x1C )
+	TagStruct ChudPlacementData => field ??= new TagStruct( "chud placement data", 0x1C )
 		.Enum( 0x0, "anchor", ["top left", "top right", "bottom right", "bottom left", "crosshair", "top center", "grenade human", "grenade plasma", "grenade spike", "grenade fire", "scoreboard friendly", "scoreboard enemy", "parent", "center", "backpack weapon", "equipment", "directional damage", "territory 1", "territory 2", "territory 3", "territory 4", "territory 5", "messaging", "bottom center", "weapon target", "state message right", "state message left", "message bottom state", "message bottom primary", "scoreboard friendly score offset", "scoreboard enemy score offset", "metagame bar", "metagame p1", "metagame p2", "metagame p3", "metagame p4", "top center saved film", "center 2"] )
 		.Flags16( 0x2, "anchor flags", [] )
 		.Point2( 0x4, "origin" )
@@ -66,14 +66,14 @@ public static partial class TagLayouts
 		.Point2( 0x14, "scale" );
 
 	// Six animation slots (0x14 bytes each), played when the widget's state changes.
-	static TagStruct ChudAnimationData => field ??= new TagStruct( "chud animation data", 0x78 )
+	TagStruct ChudAnimationData => field ??= new TagStruct( "chud animation data", 0x78 )
 		.Apply( s => Enumerable.Range( 0, 6 ).Aggregate( s, ( t, i ) => t
 			.Flags16( i * 0x14, $"animation {i} flags", ["play reverse"] )
 			.Enum( i * 0x14 + 0x2, $"animation {i} input", ["time", "extern 1", "extern 2"] )
 			.Reference( i * 0x14 + 0x4, $"animation {i}" ) ) );
 
 	// The chud shader a widget draws with, the inputs it reads and the colours and scalars it outputs.
-	static TagStruct ChudRenderData => field ??= new TagStruct( "chud render data", 0x40 )
+	TagStruct ChudRenderData => field ??= new TagStruct( "chud render data", 0x40 )
 		.Enum( 0x0, "shader type", ["simple", "meter", "text simple", "meter shield", "meter gradient", "crosshair", "directional damage", "solid", "sensor", "meter single color", "navpoints", "medal", "texture cam", "cortana screen", "cortana camera", "cortana offscreen", "cortana screen final", "meter chapter", "meter double gradient", "meter radial gradient", "distortion and blur", "emblem", "cortana composite", "directional damage apply", "really simple"] )
 		.Enum( 0x4, "external input a", ChudExternalInput )
 		.Enum( 0x6, "external input b", ChudExternalInput )
@@ -89,7 +89,7 @@ public static partial class TagLayouts
 		.Apply( s => Enumerable.Range( 0, 6 ).Aggregate( s, ( t, i ) => t.Enum( 0x34 + i * 2, $"scalar output {(char)('a' + i)}", ChudScalarOutput ) ) );
 
 	// What every widget and widget collection starts with.
-	static TagStruct ChudWidgetBase( string name, int size ) => new TagStruct( name, size )
+	TagStruct ChudWidgetBase( string name, int size ) => new TagStruct( name, size )
 		.StringId( 0x0, "name" )
 		.Enum( 0x4, "scripting class", ChudScriptingClass )
 		.Flags8( 0x6, "base flags", ["die on active", "skip input update when unreadying", "reset timer on input change", "weapon swap hack", "equipment hack"] )
@@ -99,21 +99,21 @@ public static partial class TagLayouts
 		.Block( 0x20, "animation data", ChudAnimationData )
 		.Block( 0x2C, "render data", ChudRenderData );
 
-	static TagStruct ChudBitmapWidget => field ??= ChudWidgetBase( "chud bitmap widget", 0x54 )
+	TagStruct ChudBitmapWidget => field ??= ChudWidgetBase( "chud bitmap widget", 0x54 )
 		.Flags16( 0x3C, "flags", ["mirror horizontal", "mirror vertical", "extend border", "use texture cam", "use wrap sampling", "auto permute", "emblem p1", "emblem p2", "emblem p3", "emblem p4", "scale alpha by color output a", "stretch"] )
 		.Reference( 0x40, "bitmap" )
 		.UInt8( 0x50, "sequence index" );
 
-	static TagStruct ChudTextWidget => field ??= ChudWidgetBase( "chud text widget", 0x48 )
+	TagStruct ChudTextWidget => field ??= ChudWidgetBase( "chud text widget", 0x48 )
 		.Flags32( 0x3C, "flags", ["string is a number", "force 2-digit number", "force 3-digit number", "kudos", "postfix m for meters", "decimal 1 digit", "decimal 2 digits", "decimal 3 digits", "decimal 5 digits", "superhuge number", "postfix x", "wrap with brackets", "format as time", "format as hh-mm-ss time", "format as budget number", "kudos negative", "center horizontally", "only axes global", "only axes local"] )
 		.Int16( 0x40, "font" )
 		.StringId( 0x44, "input string" );
 
-	static TagStruct ChudWidgetCollection => field ??= ChudWidgetBase( "chud widget collection", 0x50 )
+	TagStruct ChudWidgetCollection => field ??= ChudWidgetBase( "chud widget collection", 0x50 )
 		.Block( 0x38, "bitmap widgets", ChudBitmapWidget )
 		.Block( 0x44, "text widgets", ChudTextWidget );
 
-	public static TagStruct ChudDefinition => field ??= new TagStruct( "chud definition", 0x18 )
+	public TagStruct ChudDefinition => field ??= new TagStruct( "chud definition", 0x18 )
 		.Block( 0x0, "widget collections", ChudWidgetCollection )
 		.Int32( 0xC, "low ammo loaded threshold" )
 		.Int32( 0x10, "low ammo reserve threshold" )

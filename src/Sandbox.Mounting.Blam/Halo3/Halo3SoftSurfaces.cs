@@ -7,8 +7,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // How far below each structure BSP vertex Havok's copy of the level sits for a vehicle (docs/sbox/vehicle-host-fidelity.md): the vertex's sink, 0.2 * sink / 32767, capped by the scenario's soft-surface maximum for the vehicle sink class.
 public static class Halo3SoftSurfaces
 {
-	// Scenario soft_surfaces (+0x738): one element of six maximum sink depths indexed by sink class; vehicle bodies are class 3.
-	const int SoftSurfacesBlock = 0x738;
+	// Vehicle bodies sink by the scenario's soft-surface class 3.
 	const int VehicleSinkClass = 3;
 
 	// Sunk vertices by position in s&box units, kept for every map loaded (positions of different maps hardly ever meet).
@@ -17,11 +16,7 @@ public static class Halo3SoftSurfaces
 	public static bool Any => !Sinks.IsEmpty;
 
 	// The scenario's maximum sink depth for vehicles in world units; 0 without a soft_surfaces element.
-	public static float VehicleMaximum( CacheFile cache )
-	{
-		var block = cache.Scenario?.Data.Block( SoftSurfacesBlock, 0x18 );
-		return block is { Count: > 0 } ? Math.Max( 0f, block[0].F32( VehicleSinkClass * 4 ) ) : 0f;
-	}
+	public static float VehicleMaximum( CacheFile cache ) => ScenarioTag.SoftSurfaceMaximumSink( cache, VehicleSinkClass );
 
 	// Records a structure BSP's sunk vertices, placed in s&box units.
 	public static void Add( CollisionBsp collision, float maximum, float scale )

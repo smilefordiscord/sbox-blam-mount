@@ -20,7 +20,7 @@ public static class DeviceReader
 	public static DeviceMapData Read( CacheFile cache )
 	{
 		if ( cache?.Scenario is not { Address: not 0 } scenarioEntry )
-			return new DeviceMapData( "halo3", cache?.Name ?? "", [], [], [] );
+			return new DeviceMapData( cache?.Game.Ident ?? Gen3Game.Halo3.Ident, cache?.Name ?? "", [], [], [] );
 
 		var scenario = new ScenarioTag( scenarioEntry );
 		var sd = scenarioEntry.Data;
@@ -130,7 +130,7 @@ public static class DeviceReader
 				DenySound: isControl ? ResolveSound( td.Reference( 0x1BC ) ) : null ) );
 		}
 
-		return new DeviceMapData( "halo3", cache.Name, groups, machines, controls );
+		return new DeviceMapData( cache.Game.Ident, cache.Name, groups, machines, controls );
 	}
 
 	static string ResolveSound( TagEntry tag )

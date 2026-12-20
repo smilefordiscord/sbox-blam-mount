@@ -16,9 +16,10 @@ public sealed class Halo3ProjectileTests
 		Tier2Settings.SkipUnlessEnabled();
 		Skip.If( Mcc.Game( "halo3" ) is null, "Halo 3 isn't installed" );
 		var tested = 0;
+		using var store = new ResourceStore();
 		foreach ( var path in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ), "*.map" ).Where( Tier2Settings.Includes ) )
 		{
-			using var map = CacheFile.Open( path );
+			using var map = CacheFile.Open( path, Gen3Game.Halo3, store );
 			if ( !map.HasTags || map.Type != CacheType.Multiplayer ) continue;
 			var tags = map.Tags.Where( t => t.Address != 0 && t.Path is not null )
 				.ToLookup( t => t.ToString().Replace( '\\', '/' ) );

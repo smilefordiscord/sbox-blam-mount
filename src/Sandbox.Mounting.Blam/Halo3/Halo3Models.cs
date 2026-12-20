@@ -23,7 +23,7 @@ sealed class Halo3Models
 			if ( hlmt.RenderModel is not { } renderModel )
 				continue;
 
-			var live = cache.Resources.Get( renderModel.Data.U32( RenderGeometry.RenderModelOffset + 0x7C ) ) is not null;
+			var live = RenderGeometry.IsRenderModelLive( renderModel );
 			var path = Halo3Mount.ResourcePath( tag.Path );
 			if ( !_models.TryGetValue( path, out var sources ) )
 				_models[path] = sources = new();

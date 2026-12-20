@@ -398,7 +398,7 @@ static partial class Halo3Materials
 
 	static readonly TagClass DecoratorSetClass = new( "dctr" );
 
-	// A decorator set (dctr: grass, plants, rocks; no render method): its one bitmap (dctr +0x20) as an alpha-tested, two-sided foliage material; dctr +0x31 render shader 2 "static" and 5 "shaded" draw as plain diffuse.
+	// A decorator set (dctr: grass, plants, rocks; no render method): its one bitmap as an alpha-tested, two-sided foliage material; render shader 2 "static" and 5 "shaded" draw as plain diffuse.
 	static Material Decorator( string name, TagEntry dctr )
 	{
 		var material = Material.Create( name, ShaderPath, anonymous: true );
@@ -407,7 +407,8 @@ static partial class Halo3Materials
 		material.SetFeature( "F_TWO_SIDED", 1 );
 		SetDefaults( material, StandardSlots );
 
-		var bitmap = dctr.Data.Reference( 0x20 );
+		var set = new DecoratorSetTag( dctr );
+		var bitmap = set.Texture;
 		if ( bitmap is not null )
 		{
 			var texture = new ShaderTexture( "base_map", bitmap, 0, 0, 0, 0, System.Numerics.Vector4.UnitX + System.Numerics.Vector4.UnitY );
@@ -417,7 +418,7 @@ static partial class Halo3Materials
 			material.SetParam( "g_flAlphaTest", 2f );
 			material.SetFeature( "F_ALPHA_TEST", 1 );
 		}
-		var shading = dctr.Data.U8( 0x31 );
+		var shading = set.RenderShader;
 		material.SetParam( "g_flMaterialModel", shading is 2 or 5 ? 0f : 4f );
 		return material;
 	}
@@ -935,12 +936,8 @@ sealed class Halo3Atmosphere
 	public Vector3 Wind { get; init; }
 	public bool PatchyFog => (Flags & 1) != 0 && (Flags & 4) != 0 && SheetDensity > 0.001f;
 
-	// A setting of the scenario's sky atmosphere (scnr +0x680), or null.
-	public static Halo3Atmosphere ForSetting( CacheFile cache, int index )
-	{
-		var skya = cache?.Scenario?.Data.Reference( 0x680 );
-		return skya is null || skya.Data.IsNull || index < 0 ? null : Setting( skya, index );
-	}
+	// A setting of the scenario's sky atmosphere, or null.
+	public static Halo3Atmosphere ForSetting( CacheFile cache, int index ) => FromSetting( SkyAtmosphereTag.Setting( cache, index ) );
 
 	// positionScale > 0: positions are drawn that many times smaller than they are (a 3D skybox's).
 	public void Apply( Material material, float positionScale = 0 )
@@ -966,69 +963,37 @@ sealed class Halo3Atmosphere
 		attributes.Set( "Halo3FogScale", new Vector2( (positionScale > 0 ? positionScale : 1) / Halo3Mount.WorldScale, 1 ) );
 	}
 
-	// scnr +0x680 skya (settings +0x34, 0xA4 each); scnr +0x4F0 atmosphere palette (sid name, i16 setting); scnr +0x508 cluster data (+0x50: a 4-byte element per cluster, i16 palette index first).
-	public static Halo3Atmosphere ForScenario( CacheFile cache )
+	// The setting most of the scenario's clusters use.
+	public static Halo3Atmosphere ForScenario( CacheFile cache ) => FromSetting( SkyAtmosphereTag.Dominant( cache ) );
+
+	// One atmosphere setting, as Halo 3 builds its constants: the sun's colour with its luminance replaced by the intensity (colour * intensity / Y709( colour ); Valhalla's 1.659), its direction from the pitch as an angle from straight up.
+	public static Halo3Atmosphere FromSetting( AtmosphereSetting s )
 	{
-		var scenario = cache.Scenario?.Data ?? default;
-		if ( scenario.IsNull )
+		if ( s is null )
 			return null;
-		var skya = scenario.Reference( 0x680 );
-		var palette = scenario.Block( 0x4F0, 8 );
-		if ( skya is null || skya.Data.IsNull )
-			return null;
-		if ( palette.Count == 0 )
-			return Setting( skya, 0 );
-
-		var uses = new Dictionary<int, int>();
-		foreach ( var bsp in scenario.Block( 0x508, 0x68 ) )
-		{
-			foreach ( var cluster in bsp.Block( 0x50, 4 ) )
-			{
-				var index = cluster.I16( 0 );
-				if ( index >= 0 && index < palette.Count )
-					uses[index] = uses.GetValueOrDefault( index ) + 1;
-			}
-		}
-		if ( uses.Count == 0 )
-			return Setting( skya, 0 );
-
-		var chosen = uses.OrderByDescending( u => u.Value ).ThenBy( u => u.Key ).First().Key;
-		var setting = skya.Data.Element( 0x34, 0xA4, palette[chosen].I16( 4 ) );
-		return setting.IsNull ? null : FromSetting( setting );
-	}
-
-	static Halo3Atmosphere Setting( global::Blam.Halo3.TagEntry skya, int index )
-	{
-		var setting = skya.Data.Element( 0x34, 0xA4, index );
-		return setting.IsNull ? null : FromSetting( setting );
-	}
-
-	// One atmosphere setting (skya +0x34 element), as Halo 3 builds its constants: the sun's colour with its luminance replaced by the intensity (colour * intensity / Y709( colour ); Valhalla's 1.659), its direction from the pitch as an angle from straight up.
-	public static Halo3Atmosphere FromSetting( global::Blam.Halo3.TagView s )
-	{
-		var pitch = s.F32( 0x08 ) * MathF.PI / 180;
-		var heading = s.F32( 0x0C ) * MathF.PI / 180;
+		var pitch = s.Pitch * MathF.PI / 180;
+		var heading = s.Heading * MathF.PI / 180;
 		var sun = new Vector3( MathF.Cos( heading ) * MathF.Sin( pitch ), MathF.Sin( heading ) * MathF.Sin( pitch ), MathF.Cos( pitch ) ).Normal;
-		var tint = s.Vec3( 0x10 );
+		var tint = s.Color;
 		var luminance = 0.212656f * tint.X + 0.715158f * tint.Y + 0.0721856f * tint.Z;
-		var color = tint * (luminance > 1e-6f ? s.F32( 0x1C ) / luminance : 0);
-		var g = s.F32( 0x34 );
+		var color = tint * (luminance > 1e-6f ? s.Intensity / luminance : 0);
+		var g = s.SunPhaseFunction;
 		Vector4 V( System.Numerics.Vector3 v, float w ) => new( v.X, v.Y, v.Z, w );
 		return new Halo3Atmosphere
 		{
-			Name = s.StringId( 0x04 ),
-			Sun = new Vector4( sun.x, sun.y, sun.z, s.F32( 0x3C ) ),
-			SunColor = V( color, s.F32( 0x40 ) ),
-			Mie = V( s.Vec3( 0x50 ), s.F32( 0x34 ) ),
-			Rayleigh = V( s.Vec3( 0x44 ), s.F32( 0x20 ) ),
-			RayleighTheta = V( s.Vec3( 0x5C ), s.F32( 0x24 ) ),
-			MieTheta = V( s.Vec3( 0x68 ) * (1 - g * g), s.F32( 0x28 ) ),
-			Flags = s.U32( 0x00 ),
-			SeaLevel = s.F32( 0x20 ),
-			SheetDensity = s.F32( 0x74 ),
-			FullIntensityHeight = s.F32( 0x78 ),
-			HalfIntensityHeight = s.F32( 0x7C ),
-			Wind = new Vector3( s.Vec3( 0x80 ).X, s.Vec3( 0x80 ).Y, s.Vec3( 0x80 ).Z ),
+			Name = s.Name,
+			Sun = new Vector4( sun.x, sun.y, sun.z, s.DistanceBias ),
+			SunColor = V( color, s.MaxFogThickness ),
+			Mie = V( s.BetaP, s.SunPhaseFunction ),
+			Rayleigh = V( s.BetaM, s.SeaLevel ),
+			RayleighTheta = V( s.BetaMThetaPrefix, s.RayleighHeightScale ),
+			MieTheta = V( s.BetaPThetaPrefix * (1 - g * g), s.MieHeightScale ),
+			Flags = s.Flags,
+			SeaLevel = s.SeaLevel,
+			SheetDensity = s.SheetDensity,
+			FullIntensityHeight = s.FullIntensityHeight,
+			HalfIntensityHeight = s.HalfIntensityHeight,
+			Wind = new Vector3( s.WindDirection.X, s.WindDirection.Y, s.WindDirection.Z ),
 		};
 	}
 }

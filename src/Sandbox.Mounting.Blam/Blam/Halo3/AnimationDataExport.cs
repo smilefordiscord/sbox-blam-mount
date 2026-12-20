@@ -9,14 +9,12 @@ using Blam.Halo3.Tags;
 namespace Blam.Halo3;
 
 // A Halo 3 model tag's animations as JSON with every frame decoded, for games that pose bones themselves, in the shape of Halo 2's (Blam/Halo2/AnimationDataExport.cs, whose remarks describe the conventions):
-// mount://halo3/anims/<hlmt path>.json (bones, labels, blend screens, object overlays, every animation without frames) and mount://halo3/anims/<hlmt path>/<animation name, ':' as '/'>.json (one animation's frames).
+// mount://<ident>/anims/<hlmt path>.json (bones, labels, blend screens, object overlays, every animation without frames) and mount://<ident>/anims/<hlmt path>/<animation name, ':' as '/'>.json (one animation's frames).
 // Transforms are local to the parent in s&box axes and units, rotations as stored (the .vmdl's values); overlays are written as stored deltas (local rotation = base * Rotation, position = base + Position).
 public static class AnimationDataExport
 {
 	// s&box units per Halo world unit (the mount's world scale).
 	public const float UnitsPerWorldUnit = 64f / 0.62f;
-
-	const string MountRoot = "mount://halo3/";
 
 	const string Convention = "Transforms are local to the parent node (Parent indexes Nodes, -1 = root), composed like s&box Transform.ToWorld: "
 		+ "model rotation = parent rotation * Rotation, model position = parent position + parent rotation * Position. s&box axes (= Halo's: x forward, y left, z up). "
@@ -63,7 +61,7 @@ public static class AnimationDataExport
 		|| model.Nodes.Count == 1 && set is not null && set.Graph.Animations.Any( a => a.HasData && a.FrameCount > 1 );
 
 	static string ModelResource( TagEntry hlmt, RenderModelTag model, ModelAnimationSet set ) =>
-		HasSkeleton( model, set ) ? $"{MountRoot}{hlmt.Path.Replace( '\\', '/' )}.vmdl" : null;
+		HasSkeleton( model, set ) ? $"mount://{hlmt.Cache.Game.Ident}/{hlmt.Path.Replace( '\\', '/' )}.vmdl" : null;
 
 	static string TagName( TagEntry tag ) => tag is null ? null : $"{tag.Path.Replace( '\\', '/' )}.{tag.Class}";
 

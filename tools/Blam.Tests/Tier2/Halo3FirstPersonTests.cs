@@ -14,26 +14,19 @@ public sealed class Halo3FirstPersonTests
 		Tier2Settings.SkipUnlessEnabled();
 		Skip.If( Mcc.Game( "halo3" ) is null, "Halo 3 isn't installed" );
 		var tested = 0;
-		ResourceFiles.Open();
-		try
+		using var store = new ResourceStore();
+		foreach ( var path in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ), "*.map" ).Where( Tier2Settings.Includes ) )
 		{
-			foreach ( var path in Directory.EnumerateFiles( Mcc.MapsDirectory( "halo3" ), "*.map" ).Where( Tier2Settings.Includes ) )
-			{
-				using var cache = CacheFile.Open( path );
-				if ( !cache.HasTags || cache.Type != CacheType.Multiplayer ) continue;
-				CheckViews( cache );
-				var firing = new EffectTag( cache.FindTag( @"objects\weapons\rifle\assault_rifle\fx\firing", "effe" ) );
-				var systems = firing.Events.SelectMany( e => e.ParticleSystems ).ToList();
-				Assert.Contains( systems, s => s.CameraMode == 1 && EffectTag.VisibleInCamera( s.CameraMode, true ) );
-				Assert.Contains( systems, s => s.CameraMode == 2 && EffectTag.VisibleInCamera( s.CameraMode, false ) );
-				Assert.DoesNotContain( systems, s => s.CameraMode == 2 && EffectTag.VisibleInCamera( s.CameraMode, true ) );
-				Assert.DoesNotContain( systems, s => s.CameraMode == 1 && EffectTag.VisibleInCamera( s.CameraMode, false ) );
-				tested++;
-			}
-		}
-		finally
-		{
-			ResourceFiles.Close();
+			using var cache = CacheFile.Open( path, Gen3Game.Halo3, store );
+			if ( !cache.HasTags || cache.Type != CacheType.Multiplayer ) continue;
+			CheckViews( cache );
+			var firing = new EffectTag( cache.FindTag( @"objects\weapons\rifle\assault_rifle\fx\firing", "effe" ) );
+			var systems = firing.Events.SelectMany( e => e.ParticleSystems ).ToList();
+			Assert.Contains( systems, s => s.CameraMode == 1 && EffectTag.VisibleInCamera( s.CameraMode, true ) );
+			Assert.Contains( systems, s => s.CameraMode == 2 && EffectTag.VisibleInCamera( s.CameraMode, false ) );
+			Assert.DoesNotContain( systems, s => s.CameraMode == 2 && EffectTag.VisibleInCamera( s.CameraMode, true ) );
+			Assert.DoesNotContain( systems, s => s.CameraMode == 1 && EffectTag.VisibleInCamera( s.CameraMode, false ) );
+			tested++;
 		}
 		Skip.If( tested == 0, $"no multiplayer maps match {Tier2Settings.MapsVariable}" );
 	}

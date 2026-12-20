@@ -144,6 +144,13 @@ public sealed record ScenarioDecal( TagEntry Decal, int Bsp, Quaternion Rotation
 // The parts of a Halo 3 scenario (scnr) that place things: placements and their palettes, skies, zone sets, player starts, multiplayer palettes.
 public sealed class ScenarioTag
 {
+	// The scenario's maximum sink depth (world units) for a soft-surface sink class (soft surfaces +0x738: one element of six floats), or 0 without one.
+	public static float SoftSurfaceMaximumSink( CacheFile cache, int sinkClass )
+	{
+		var block = cache.Scenario?.Data.Block( 0x738, 0x18 );
+		return block is { Count: > 0 } ? Math.Max( 0f, block[0].F32( sinkClass * 4 ) ) : 0f;
+	}
+
 	public static readonly IReadOnlyList<PlacementBlock> Blocks =
 	[
 		new( PlacementKind.Scenery, "scenery", 0x0B4, 0xB4, 0x0C0, true, 0x80, ObjectType.Scenery, "scen" ),

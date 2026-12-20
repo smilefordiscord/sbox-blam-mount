@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Blam.Halo3.TagData;
 using Blam.IO;
 
 namespace Blam.Halo3;
@@ -14,13 +15,14 @@ public enum CacheType
 	CampaignShared = 4,
 }
 
-// A Halo 3 cache file from MCC on PC (halo3/maps, header version 13).
+// A Gen3 cache file from MCC on PC (Halo 3, ODST and Reach; header version 13), read as the game it was opened for.
 // The file is memory-mapped: four sections (debug, resource, tag, locale) whose virtual addresses map to file offsets through per-section masks, and tag data pointers are packed (address = pointer << 2).
 // shared.map and campaign.map hold only resource pages, which every other map's resource layout points into.
 public sealed class CacheFile : IDisposable
 {
 	const uint HeadMagic = 0x68656164; // 'head'
 	const uint TagsMagic = 0x74616773; // 'tags'
+	const uint FootMagic = 0x666F6F74; // 'foot'
 	public const int MccCacheVersion = 13;
 
 	readonly TagEntry[] _slots;
@@ -37,6 +39,12 @@ public sealed class CacheFile : IDisposable
 	volatile ResourceGestalt _resources;
 
 	public MappedFile File { get; }
+	public Gen3Game Game { get; }
+	public TagLayouts Layouts => Game.Layouts;
+
+	// Where this map's pages in shared.map and campaign.map are read and kept.
+	public ResourceStore Store { get; }
+
 	public string FilePath => File.Path;
 	public string Name { get; }
 	public string ScenarioPath { get; }
@@ -53,15 +61,21 @@ public sealed class CacheFile : IDisposable
 	// The files beside this one, for its pages in shared.map / campaign.map.
 	public string Directory => System.IO.Path.GetDirectoryName( FilePath );
 
-	CacheFile( MappedFile file )
+	CacheFile( MappedFile file, Gen3Game game, ResourceStore store )
 	{
 		File = file;
+		Game = game;
+		Store = store;
 		if ( file.U32( 0 ) != HeadMagic )
-			throw new InvalidDataException( $"'{file.Path}' is not a Halo 3 cache file" );
+			throw new InvalidDataException( $"'{file.Path}' is not a {game.Title} cache file" );
 
 		var version = (int)file.U32( 4 );
 		if ( version != MccCacheVersion )
-			throw new InvalidDataException( $"'{file.Path}' has cache version {version}, only Halo 3 from MCC ({MccCacheVersion}) is supported" );
+			throw new InvalidDataException( $"'{file.Path}' has cache version {version}, only {game.Title} from MCC ({MccCacheVersion}) is supported" );
+
+		// The version is the same in all three games; the header's size is not.
+		if ( file.Length < game.HeaderSize || file.U32( game.HeaderSize - 4 ) != FootMagic )
+			throw new InvalidDataException( $"'{file.Path}' has no {game.Title} header (no 'foot' at 0x{game.HeaderSize - 4:X})" );
 
 		Type = (CacheType)file.I16( 0x18 );
 		Name = file.CString( 0xC0, 32 );
@@ -85,7 +99,7 @@ public sealed class CacheFile : IDisposable
 
 		// Tag index header: groups, tags, global tags (6), interops, ?, 'tags'.
 		var index = Offset64( file.U64( 0x2E8 ) );
-		if ( file.U32( index + 0x44 ) != TagsMagic )
+		if ( file.U32( index + game.TagsMarkerOffset ) != TagsMagic )
 			throw new InvalidDataException( $"'{file.Path}' has no 'tags' marker in its tag index" );
 
 		var groupCount = (int)file.U32( index );
@@ -133,12 +147,14 @@ public sealed class CacheFile : IDisposable
 		}
 	}
 
-	public static CacheFile Open( string path )
+	public static CacheFile Open( string path, Gen3Game game, ResourceStore store )
 	{
+		ArgumentNullException.ThrowIfNull( game );
+		ArgumentNullException.ThrowIfNull( store );
 		var file = new MappedFile( path );
 		try
 		{
-			return new CacheFile( file );
+			return new CacheFile( file, game, store );
 		}
 		catch
 		{
@@ -194,7 +210,7 @@ public sealed class CacheFile : IDisposable
 	}
 
 	// The file offset of a packed tag data pointer.
-	public long PointerOffset( uint pointer ) => Offset64( (ulong)pointer << 2 );
+	public long PointerOffset( uint pointer ) => Offset64( ((ulong)pointer << 2) + Game.TagPointerBase );
 
 	public TagView View( uint pointer ) => pointer == 0 ? default : new TagView( this, PointerOffset( pointer ) );
 

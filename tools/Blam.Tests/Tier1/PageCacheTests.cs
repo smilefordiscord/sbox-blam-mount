@@ -46,11 +46,12 @@ public sealed class PageCacheTests : IDisposable
 		}
 
 		using var mapped = new MappedFile( path );
+		using var store = new ResourceStore();
 		var seen = new MemoryManager<byte>[pages.Length];
 		Parallel.For( 0, pages.Length * 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, n =>
 		{
 			var i = n % pages.Length;
-			var memory = PageCache.Get( mapped, places[i].Offset, places[i].Compressed, pages[i].Length );
+			var memory = store.Page( mapped, places[i].Offset, places[i].Compressed, pages[i].Length );
 			Assert.True( memory.Span.SequenceEqual( pages[i] ), $"page {i} differs" );
 			Assert.False( MemoryMarshal.TryGetArray( memory, out _ ), $"page {i} is on the managed heap" );
 			Assert.True( MemoryMarshal.TryGetMemoryManager( memory, out ScratchMemory.Block block ) );
@@ -69,8 +70,9 @@ public sealed class PageCacheTests : IDisposable
 			deflate.Write( page );
 
 		using var mapped = new MappedFile( path );
-		Assert.Throws<InvalidDataException>( () => PageCache.Get( mapped, 0, (int)mapped.Length, page.Length + 1 ) );
-		Assert.Throws<InvalidDataException>( () => PageCache.Get( mapped, 0, (int)mapped.Length, page.Length + 1 ) );
+		using var store = new ResourceStore();
+		Assert.Throws<InvalidDataException>( () => store.Page( mapped, 0, (int)mapped.Length, page.Length + 1 ) );
+		Assert.Throws<InvalidDataException>( () => store.Page( mapped, 0, (int)mapped.Length, page.Length + 1 ) );
 	}
 
 	[Fact]
