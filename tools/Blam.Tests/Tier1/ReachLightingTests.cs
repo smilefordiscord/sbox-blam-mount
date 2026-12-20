@@ -234,6 +234,93 @@ public sealed class ReachLightingTests
 	}
 
 	[Fact]
+	public void ReachScreenEffectRoutesFirstThirdPersonUnattachedAndOwnerFlags()
+	{
+		ScreenEffect Make( uint flags, float maxDistance = 5f )
+		{
+			var e = new ScreenEffect
+			{
+				Flags = flags,
+				MaximumDistance = maxDistance,
+				DistanceFalloff = ConstantFunction( 1f ),
+				Lifetime = 1f,
+				TimeFalloff = ConstantFunction( 1f ),
+				AngleFalloff = ConstantFunction( 1f ),
+				ExposureBoost = 2f,
+				ColorFilter = Vector3.One,
+			};
+			e.SetReachFields( 0, reachEnabled: true, 0, 0, 0 );
+			return e;
+		}
+
+		// First person (0x08, e.g. health_pickup and coop_teleport): local attached owner in 1P only.
+		var fp = Make( 0x08 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( fp, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( fp, 0f, 0f, 0.1f, attached: true, firstPerson: false, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( fp, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: false ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( fp, 0f, 0f, 0.1f, attached: false, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+
+		// Third person (0x10): local attached owner in 3P only.
+		var tp = Make( 0x10 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( tp, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( tp, 0f, 0f, 0.1f, attached: true, firstPerson: false, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( tp, 0f, 0f, 0.1f, attached: true, firstPerson: false, ownedByLocal: false ).ExposureBoost, 5 );
+
+		// Unattached (0x04): unattached instances and viewers other than the attached owner.
+		var unattached = Make( 0x04 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( unattached, 0f, 0f, 0.1f, attached: false, firstPerson: true, ownedByLocal: false ).ExposureBoost, 5 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( unattached, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: false ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( unattached, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( unattached, 0f, 0f, 0.1f, attached: true, firstPerson: false, ownedByLocal: true ).ExposureBoost, 5 );
+
+		// Only affects attached object (0x40) with no view bits: attached owner in 1P or 3P, never other viewers.
+		var ownerOnly = Make( 0x40 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( ownerOnly, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( ownerOnly, 0f, 0f, 0.1f, attached: true, firstPerson: false, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( ownerOnly, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: false ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( ownerOnly, 0f, 0f, 0.1f, attached: false, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+
+		// Reach object_spawn_bipeds[0] (0x4A: outside radius | first person | owner only).
+		var spawn = Make( 0x4A, maxDistance: 1f );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( spawn, 50f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( spawn, 50f, 0f, 0.1f, attached: true, firstPerson: false, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( spawn, 50f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: false ).ExposureBoost, 5 );
+
+		// Reach sniper_vision / night_vision / body_damage / out_of_bounds (0x78: 1P | 3P | no falloffs | owner only).
+		var visor = Make( 0x78, maxDistance: 1f );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( visor, 50f, 3f, 0.1f, attached: true, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 2f, ReachGrading.Neutral.AddElement( visor, 50f, 3f, 0.1f, attached: true, firstPerson: false, ownedByLocal: true ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( visor, 0f, 0f, 0.1f, attached: true, firstPerson: true, ownedByLocal: false ).ExposureBoost, 5 );
+		Assert.Equal( 0f, ReachGrading.Neutral.AddElement( visor, 0f, 0f, 0.1f, attached: false, firstPerson: true, ownedByLocal: true ).ExposureBoost, 5 );
+
+		// Halo 3 uses 0x04 (first person) and 0x08 (third person); unflagged Halo 3 effects stay unrestricted.
+		var h3Unflagged = new ScreenEffect { Flags = 0 };
+		Assert.True( h3Unflagged.MatchesView( attached: false, firstPerson: false, ownedByLocal: false ) );
+		var h3Fp = new ScreenEffect { Flags = 0x04 };
+		Assert.True( h3Fp.MatchesView( attached: true, firstPerson: true, ownedByLocal: true ) );
+		Assert.False( h3Fp.MatchesView( attached: true, firstPerson: false, ownedByLocal: true ) );
+		Assert.False( h3Fp.MatchesView( attached: true, firstPerson: true, ownedByLocal: false ) );
+		var h3Tp = new ScreenEffect { Flags = 0x08 };
+		Assert.True( h3Tp.MatchesView( attached: true, firstPerson: false, ownedByLocal: true ) );
+		Assert.False( h3Tp.MatchesView( attached: true, firstPerson: true, ownedByLocal: true ) );
+
+		// ODST carries Reach's u16 flag bits in the lower word (e.g. 0x30008 = FirstPerson).
+		var odstFp = new ScreenEffect { Flags = 0x30008 };
+		odstFp.SetOdstFields( "", "", Gen3Function.Empty, 0f, null );
+		Assert.True( odstFp.MatchesView( attached: true, firstPerson: true, ownedByLocal: true ) );
+		Assert.False( odstFp.MatchesView( attached: true, firstPerson: false, ownedByLocal: true ) );
+		Assert.False( odstFp.MatchesView( attached: true, firstPerson: true, ownedByLocal: false ) );
+	}
+
+	[Fact]
+	public void FurStencilMaterialModeMapsToStencilBuilder()
+	{
+		Assert.Equal( "stencil", Gen3MaterialModes.Builder( "fur_stencil" ) );
+		Assert.Equal( "standard", Gen3MaterialModes.Builder( "fur" ) );
+		Assert.Equal( 12, Gen3MaterialModes.AlbedoMode( "fur_multilayer" ) );
+	}
+
+	[Fact]
 	public void ScreenEffectReachFieldsDoNotChangeSnapshotHash()
 	{
 		var a = new ScreenEffect { Name = "test", ExposureBoost = 3.5f, Desaturation = 0.5f, GammaEnhance = 0.35f, ColorFilter = new Vector3( 0.8f, 0.5f, 0.2f ) };

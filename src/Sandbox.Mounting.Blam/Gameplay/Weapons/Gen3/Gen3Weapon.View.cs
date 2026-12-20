@@ -381,7 +381,7 @@ public sealed partial class Gen3Weapon
 		if ( attachments is null ) return;
 		var tag = Data?.Weapon( attachments.WeaponPath );
 		var inputs = BuildAttachmentInputs( hand, slot, tag );
-		attachments.Update( inputs, EyePosition, EyeAngles.Forward, renderer, Owner?.GameObject ?? GameObject, visualsEnabled: visualsEnabled );
+		attachments.Update( inputs, EyePosition, EyeAngles.Forward, renderer, Owner?.GameObject ?? GameObject, visualsEnabled: visualsEnabled, owner: Owner?.Controller );
 	}
 
 	static float HandChargeLevel( Hand hand, in WeaponSlotState slot, WeaponTag tag )
@@ -668,7 +668,7 @@ public sealed partial class Gen3Weapon
 		{
 			var cue = variant.Effects[part.NextEffect++];
 			if ( !cue.ForHand( part.Left ) ) continue;
-			var effect = Play( GameIdent, cue.Path + ".effe", EyePosition, EyeAngles.Forward, firstPerson: part.Visible, dualPan: dualPan );
+			var effect = Play( GameIdent, cue.Path + ".effe", EyePosition, EyeAngles.Forward, firstPerson: part.Visible, dualPan: dualPan, owner: Owner?.Controller );
 			if ( effect.IsValid() && part.Gun.IsValid() )
 			{
 				GameObject Marker( string name ) => part.Gun.IsValid() ? part.Gun.GetAttachmentObject( name ) : null;

@@ -19,8 +19,14 @@
 
 #include "sbox/pass.slangh"
 
+#ifndef HALO3_FUR
+#define HALO3_FUR 0
+#endif
+
 Mode( Forward );
+#if !HALO3_FUR
 Mode( Depth, S_MODE_DEPTH );
+#endif
 Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 
 // halo3_water.shader (HALO3_WATER): Halo 3's water (rmw), transparent, reading a copy of the frame for its refraction.
@@ -41,11 +47,11 @@ Mode( ToolsShadingComplexity, "tools_shading_complexity.shader" );
 #endif
 
 // Each variant declares only the feature values Halo3Materials sets on its materials, as every declared combination is cooked.
-#if !HALO3_TRANSPARENT && !HALO3_TERRAIN
+#if !HALO3_TRANSPARENT && !HALO3_TERRAIN && !HALO3_FUR
 // Decorators (and anything else seen from both sides): no back face culling.
 Feature( F_TWO_SIDED, 0..1, "Rendering" );
 #endif
-#if !HALO3_TERRAIN && !HALO3_WATER
+#if !HALO3_TERRAIN && !HALO3_WATER && !HALO3_FUR
 Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 #endif
 #if HALO3_TRANSPARENT
@@ -60,6 +66,11 @@ Feature( F_BLEND_MODE, 1..4( 1="Alpha Blend", 2="Multiply", 3="Double Multiply",
 
 #if HALO3_TRANSPARENT
 #define S_TRANSLUCENT 1
+#define BLEND_MODE_ALREADY_SET 1
+#elif HALO3_FUR
+// Draws in the translucent pass after the opaque fur stencil pre-pass, writing opaque colour and depth where stencil bit 0x10 is set.
+#define S_TRANSLUCENT 1
+#define DEPTH_STATE_ALREADY_SET 1
 #define BLEND_MODE_ALREADY_SET 1
 #endif
 
@@ -362,7 +373,7 @@ float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
 }
 
 // Opaque cut-outs shade in forward only where the depth prepass kept them (EQUAL, no write, no clip), so overlapping foliage keeps early depth instead of running the lit shader per layer; alpha to coverage is off as both passes output alpha 1.
-#if !HALO3_TRANSPARENT
+#if !HALO3_TRANSPARENT && !HALO3_FUR
 	#define BLEND_MODE_ALREADY_SET 1
 	#if S_ALPHA_TEST && !S_MODE_DEPTH
 		#define DEPTH_STATE_ALREADY_SET 1
@@ -379,10 +390,29 @@ float g_flHaloOverlayOnly < Attribute( "HaloOverlayOnly" ); Default( 0.0 ); >;
 
 #if HALO3_WATER
 	RenderState( CullMode, NONE );
-#elif HALO3_TRANSPARENT || HALO3_TERRAIN
+#elif HALO3_TRANSPARENT || HALO3_TERRAIN || HALO3_FUR
 	RenderState( CullMode, DEFAULT );
 #else
 	RenderState( CullMode, S_TWO_SIDED ? NONE : DEFAULT );
+#endif
+
+#if HALO3_FUR
+	RenderState( DepthEnable, true );
+	RenderState( DepthFunc, GREATER_EQUAL );
+	RenderState( DepthWriteEnable, true );
+	RenderState( BlendEnable, false );
+	RenderState( StencilEnable, true );
+	RenderState( StencilRef, 16 );
+	RenderState( StencilReadMask, 16 );
+	RenderState( StencilWriteMask, 0 );
+	RenderState( StencilFunc, EQUAL );
+	RenderState( StencilPassOp, KEEP );
+	RenderState( StencilDepthFailOp, KEEP );
+	RenderState( StencilFailOp, KEEP );
+	RenderState( BackStencilFunc, EQUAL );
+	RenderState( BackStencilPassOp, KEEP );
+	RenderState( BackStencilDepthFailOp, KEEP );
+	RenderState( BackStencilFailOp, KEEP );
 #endif
 
 #if HALO3_TRANSPARENT
@@ -3236,12 +3266,14 @@ float4 H3SharedBlend( float4 c )
 
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
-	#if !HALO3_TRANSPARENT && !HALO3_TERRAIN
+	#if !HALO3_TRANSPARENT && !HALO3_TERRAIN && !HALO3_FUR
 	StaticCombo( S_TWO_SIDED, F_TWO_SIDED, Sys( ALL ) );
 	// Transparents clip by their parameters instead (H3AlphaClip), as a clip without depth writes changes no pipeline state; F_ALPHA_TEST still tells Borealis they clip.
 	StaticCombo( S_ALPHA_TEST, F_ALPHA_TEST, Sys( ALL ) );
 	#endif
+	#if !HALO3_FUR
 	StaticCombo( S_MODE_DEPTH, 0..1, Sys( ALL ) );
+	#endif
 	#if HALO3_TRANSPARENT
 	StaticCombo( S_BLEND_MODE, F_BLEND_MODE, Sys( ALL ) );
 	StaticCombo( S_TRANSLUCENT_MATERIAL, F_TRANSLUCENT, Sys( ALL ) );

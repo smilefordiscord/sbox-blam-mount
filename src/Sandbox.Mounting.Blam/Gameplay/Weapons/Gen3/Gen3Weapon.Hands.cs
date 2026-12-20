@@ -139,7 +139,7 @@ public sealed partial class Gen3Weapon
 			var pos = activeRenderer.WorldPosition;
 			var fwd = activeRenderer.WorldRotation.Forward;
 			_worldAttachments.Update( inputs, pos, fwd, activeRenderer, activeRenderer.GameObject,
-				visualsEnabled: showWorldVisuals, audioEnabled: showWorldVisuals && IsProxy );
+				visualsEnabled: showWorldVisuals, audioEnabled: showWorldVisuals && IsProxy, owner: Owner?.Controller );
 		}
 		else if ( _worldAttachments is not null )
 		{
@@ -187,7 +187,7 @@ public sealed partial class Gen3Weapon
 				Overheated: LeftWeapon.Overheated, SinceReadied: 10f, TurnOnTime: ltag?.TurnOnTime ?? 0f, Stowed: false );
 			var showLeft = IsProxy || SeenFromOutside( Owner?.Controller, Scene );
 			_leftWorldAttachments.Update( linputs, leftRenderer.WorldPosition, leftRenderer.WorldRotation.Forward,
-				leftRenderer, leftRenderer.GameObject, visualsEnabled: showLeft, audioEnabled: showLeft && IsProxy );
+				leftRenderer, leftRenderer.GameObject, visualsEnabled: showLeft, audioEnabled: showLeft && IsProxy, owner: Owner?.Controller );
 		}
 	}
 

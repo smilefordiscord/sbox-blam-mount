@@ -29,7 +29,7 @@ public readonly record struct ReachGrading( float ExposureBoost, float ExposureD
 		Vector3.Min( TintMultiply, new Vector3( 1 - w ) + w * e.TintMultiply ), Vector3.Max( TintSubtract, w * e.TintSubtract ) );
 
 	// Evaluates one Reach area screen effect element at distance/angle (world units/radians) and age (seconds) and folds it in.
-	public ReachGrading AddElement( ScreenEffect e, float distance, float angle, float age, bool attached, bool firstPerson = false )
+	public ReachGrading AddElement( ScreenEffect e, float distance, float angle, float age, bool attached, bool firstPerson = false, bool ownedByLocal = true )
 	{
 		if ( e is null || !e.IsReachEnabled() )
 			return this;
@@ -39,22 +39,8 @@ public readonly record struct ReachGrading( float ExposureBoost, float ExposureD
 			return this;
 
 		var f = e.Flags;
-		// Reach camera/attachment filter bits (0x04 unattached, 0x08 first person, 0x10 third person, 0x40 attached player only).
-		if ( (f & 0x1C) != 0 )
-		{
-			if ( !attached )
-			{
-				if ( (f & 0x04) == 0 )
-					return this;
-			}
-			else if ( firstPerson )
-			{
-				if ( (f & 0x08) == 0 )
-					return this;
-			}
-			else if ( (f & 0x10) == 0 && ((f & 0x04) == 0 || (f & 0x40) != 0) )
-				return this;
-		}
+		if ( !e.MatchesView( attached, firstPerson, ownedByLocal ) )
+			return this;
 
 		// Bit 5 (0x20) skips the radius check and distance/angle falloffs; bit 1 (0x02) allows outside radius.
 		var ignoreDistAngle = (f & 0x20) != 0;

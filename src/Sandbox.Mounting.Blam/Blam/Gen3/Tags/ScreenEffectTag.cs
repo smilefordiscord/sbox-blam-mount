@@ -107,6 +107,7 @@ public sealed class ScreenEffect
 	public bool ThirdPersonOnly => (Flags & 8) != 0;
 
 	// ODST-only fields (sefc element size 0xE8), exposed as methods so Tier 2 tag snapshots stay unchanged.
+	bool _extendedFlags;
 	string _inputVariable;
 	string _rangeVariable;
 	Gen3Function _objectFalloff = Gen3Function.Empty;
@@ -115,6 +116,7 @@ public sealed class ScreenEffect
 
 	internal void SetOdstFields( string inputVariable, string rangeVariable, Gen3Function objectFalloff, float visionMode, TagEntry screenShader )
 	{
+		_extendedFlags = true;
 		_inputVariable = inputVariable;
 		_rangeVariable = rangeVariable;
 		_objectFalloff = objectFalloff ?? Gen3Function.Empty;
@@ -137,11 +139,34 @@ public sealed class ScreenEffect
 
 	internal void SetReachFields( float delay, bool reachEnabled, float exposureDarken, float darknessNoise, float additiveNoise )
 	{
+		_extendedFlags = true;
 		_delay = delay;
 		_reachEnabled = reachEnabled;
 		_exposureDarken = exposureDarken;
 		_darknessNoise = darknessNoise;
 		_additiveNoise = additiveNoise;
+	}
+
+	// Whether this element applies to the current camera view and owner (Halo 3 uses 0x04/0x08; ODST and Reach use 0x04/0x08/0x10/0x40).
+	public bool MatchesView( bool attached, bool firstPerson, bool ownedByLocal )
+	{
+		var isOwner = attached && ownedByLocal;
+		if ( _extendedFlags )
+		{
+			var f = Flags & 0xFFFFu;
+			if ( (f & 0x40) != 0 && !isOwner )
+				return false;
+			if ( (f & 0x1C) != 0 )
+			{
+				if ( !isOwner )
+					return (f & 0x04) != 0;
+				return firstPerson ? (f & 0x08) != 0 : (f & 0x10) != 0;
+			}
+			return true;
+		}
+		if ( FirstPersonOnly || ThirdPersonOnly )
+			return isOwner && (firstPerson ? FirstPersonOnly : ThirdPersonOnly);
+		return true;
 	}
 
 	public float GetDelay() => _delay;

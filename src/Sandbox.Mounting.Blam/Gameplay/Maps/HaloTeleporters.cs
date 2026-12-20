@@ -321,7 +321,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		if ( sender.RechargeSeconds > 0 ) sender.ReadyAt = sender.RechargeSeconds;
 
 		RelocatePlayer( player, destination, absoluteFacing, yaw, exitForward );
-		BroadcastTeleportEffect( (int)sender.Game, sender.Ident, entryFxPos, destination + Vector3.Up * (player.CurrentHeight * 0.5f), isProjectile: false );
+		BroadcastTeleportEffect( (int)sender.Game, sender.Ident, entryFxPos, destination + Vector3.Up * (player.CurrentHeight * 0.5f), isProjectile: false, player.GameObject );
 	}
 
 	GameObject FindCeSenderNear( Vector3 position ) {
@@ -728,7 +728,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastTeleportEffect( int gameId, string ident, Vector3 entryPos, Vector3 exitPos, bool isProjectile ) {
+	static void BroadcastTeleportEffect( int gameId, string ident, Vector3 entryPos, Vector3 exitPos, bool isProjectile, GameObject subject = null ) {
 		if ( gameId < 0 || gameId > (int)TeleporterGame.Gen3 || string.IsNullOrEmpty( ident ) ) return;
 
 		if ( GetTeleporterSound( ident ) is { } sound ) {
@@ -740,8 +740,8 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 			}
 		}
 
-		SpawnTeleporterVisual( (TeleporterGame)gameId, ident, entryPos, isProjectile );
-		SpawnTeleporterVisual( (TeleporterGame)gameId, ident, exitPos, isProjectile );
+		SpawnTeleporterVisual( (TeleporterGame)gameId, ident, entryPos, isProjectile, null );
+		SpawnTeleporterVisual( (TeleporterGame)gameId, ident, exitPos, isProjectile, subject );
 	}
 
 	static SoundEvent GetTeleporterSound( string ident ) {
@@ -753,7 +753,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		return sound;
 	}
 
-	static void SpawnTeleporterVisual( TeleporterGame game, string ident, Vector3 position, bool isProjectile ) {
+	static void SpawnTeleporterVisual( TeleporterGame game, string ident, Vector3 position, bool isProjectile, GameObject subject ) {
 		GameObject spawned = null;
 		switch ( game ) {
 			case TeleporterGame.Halo1:
@@ -763,7 +763,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 				spawned = global::Halo2.Combat.HaloEffects.SpawnEffect( Halo2EffectTag, position, Vector3.Up );
 				break;
 			case TeleporterGame.Gen3:
-				spawned = SpawnGen3TeleporterEffect( ident, position );
+				spawned = SpawnGen3TeleporterEffect( ident, position, subject );
 				break;
 		}
 
@@ -785,7 +785,7 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		go.AddComponent<global::Halo.Combat.TimedDestroy>().Seconds = isProjectile ? 0.12f : 0.22f;
 	}
 
-	static GameObject SpawnGen3TeleporterEffect( string ident, Vector3 position ) {
+	static GameObject SpawnGen3TeleporterEffect( string ident, Vector3 position, GameObject subject ) {
 		if ( !CachedEffects.TryGetValue( ident, out var prefab ) ) {
 			var path = Gen3EffectPrefabPath( ident );
 			prefab = Sandbox.Mounting.Directory.Get( ident )?.GetByPath( path ) is not null ? PrefabFile.Load( path ) : null;
@@ -798,6 +798,8 @@ public sealed class HaloTeleporters : GameObjectSystem<HaloTeleporters> {
 		go.NetworkMode = NetworkMode.Never;
 		go.Tags.Add( LocalObjects.Tag );
 		go.Tags.Add( Sandbox.Mounting.Blam.Gen3.Gen3ParticleEffects.MuteSoundsTag );
+		if ( subject.IsValid() && subject.Components.Get<PlayerController>() is { } owner )
+			Sandbox.Mounting.Blam.Gen3.Gen3ParticleEffects.SetOwner( go, owner );
 		go.Enabled = true;
 		return go;
 	}

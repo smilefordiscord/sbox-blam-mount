@@ -461,12 +461,18 @@ sealed partial class Gen3ParticleWorld
 		}
 	}
 
-	// An event's area screen effects, one instance at each place of their locations (following the place's object).
+	// An event's area screen effects, one instance at each place of their locations (following the place's object, or the carrier for one-shot effects so they survive root cleanup).
 	void StartScreenEffects( EffectInstance effect, Gen3EventDefinition ev )
 	{
 		if ( ev.ScreenEffects is not { Length: > 0 } || Gen3ScreenEffects.For( Scene ) is not { } screen )
 			return;
 
+		var root = effect.Root;
+		var owner = Gen3ParticleEffects.ResolveOwner( root );
+		var localHint = owner is null && root is not null && (effect.Definition.FirstPerson || root.Tags.Has( Gen3ParticleEffects.FirstPersonTag, false ));
+		var carrier = root is not null && root.Parent is not null && root.Parent != Scene ? root.Parent : null;
+		var attached = owner is not null || localHint || carrier is not null;
+		var oneShotFollow = carrier ?? (owner.IsValid() ? owner.GameObject : null);
 		foreach ( var part in ev.ScreenEffects )
 		{
 			var location = part.Location >= 0 && part.Location < effect.Locations.Length ? part.Location : 0;
@@ -475,8 +481,9 @@ sealed partial class Gen3ParticleWorld
 				if ( !place.Valid )
 					continue;
 				var position = place.Frame.Position;
-				var offset = place.Object is { } follow ? follow.WorldTransform.PointToLocal( position * Units ) / Units : default;
-				screen.Add( part.Tag, position, place.Object, offset );
+				var follow = effect.Looping ? place.Object : oneShotFollow;
+				var offset = follow is not null ? follow.WorldTransform.PointToLocal( position * Units ) / Units : default;
+				screen.Add( part.Tag, position, follow, offset, owner, attached, localHint );
 			}
 		}
 	}

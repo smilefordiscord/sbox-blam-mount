@@ -49,6 +49,8 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	public const string TransparentShaderPath = "shaders/halo3_shader_transparent.shader";
 	public const string TerrainShaderPath = "shaders/halo3_terrain.shader";
 	public const string WaterShaderPath = "shaders/halo3_water.shader";
+	public const string FurShaderPath = "shaders/halo3_fur.shader";
+	public const string FurStencilShaderPath = "shaders/halo3_fur_stencil.shader";
 
 	// Materials made, per map (cache) for the two maps used last: older maps' materials are dropped so they and their textures can go once their scenes do.
 	readonly List<(CacheFile Cache, Dictionary<(TagEntry Shader, Gen3Lighting Lighting, Gen3Lightmap Lightmap, float SkyScale, Gen3Cubemap Cubemap, TagEntry Surface, TagEntry AlbedoDecal, AnalyticLight? AnalyticLight), Material> Materials)> Created = new();
@@ -180,6 +182,7 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 				"terrain" => Terrain( name, tag ),
 				"standard" => Standard( name, tag ),
 				"water" => Water( name, tag ),
+				"stencil" => FurStencil( name, tag ),
 				"black" => Black( name ),
 				_ => null,
 			};
@@ -192,6 +195,13 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 
 		if ( material is null )
 			return null;
+
+		if ( builder == "stencil" )
+		{
+			lock ( Created )
+				CreatedFor( shader.Cache )[key] = material;
+			return material;
+		}
 
 		if ( surface is not null )
 			LightLike( material, tag, ShaderTag.Get( surface ) );
@@ -229,10 +239,10 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 
 	readonly HashSet<string> NotedDefinitions = new();
 
-	// Logs once per definition whose render methods aren't world materials here (screen effects, the fur stencil, unknown definitions).
+	// Logs once per definition whose render methods aren't world materials here (screen effects, unknown definitions).
 	void NoteDefinition( ShaderTag tag, string builder )
 	{
-		if ( builder is not (null or "screen" or "stencil") )
+		if ( builder is not (null or "screen") )
 			return;
 		lock ( NotedDefinitions )
 		{
@@ -358,7 +368,8 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 	{
 		string Option( string category ) => Gen3MaterialModes.Option( tag, category );
 		var blend = Gen3MaterialModes.BlendMode( Option( "blend_mode" ) );
-		var material = Material.Create( name, blend < 0 ? ShaderPath : TransparentShaderPath, anonymous: true );
+		var fur = tag.Kind == "fur" && blend < 0;
+		var material = Material.Create( name, fur ? FurShaderPath : blend < 0 ? ShaderPath : TransparentShaderPath, anonymous: true );
 		if ( material is null )
 			return null;
 		if ( blend >= 0 )
@@ -387,7 +398,8 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 		material.SetParam( "g_flBumpMode", (float)Gen3MaterialModes.BumpMode( Option( "bump_mapping" ) ) );
 		material.SetParam( "g_flAlphaTest", alphaTest ? 1f : 0f );
 		// Borealis's depth prepass clips cut-outs only for materials with this feature; without it their clipped texels hide what's behind them.
-		material.SetFeature( "F_ALPHA_TEST", alphaTest ? 1 : 0 );
+		if ( !fur )
+			material.SetFeature( "F_ALPHA_TEST", alphaTest ? 1 : 0 );
 		material.SetParam( "g_flSpecularMaskMode", (float)Gen3MaterialModes.SpecularMaskMode( Option( "specular_mask" ) ) );
 		material.SetParam( "g_flMaterialModel", (float)Gen3MaterialModes.MaterialModel( tag.Kind, Option( "material_model" ) ) );
 		material.SetParam( "g_flEnvMode", (float)Gen3MaterialModes.EnvMode( Option( "environment_mapping" ) ) );
@@ -436,6 +448,22 @@ sealed partial class Gen3Materials( Gen3Mount mount )
 			material.SetParam( "g_vPlasmaThinness", new Vector3( tag.Scalar( "thinness_medium", 1 ), tag.Scalar( "thinness_wide", 1 ), tag.Scalar( "thinness_sharp", 1 ) ) );
 
 		Gen3ShaderFunctions.Register( mount.Ident, material, tag );
+		return material;
+	}
+
+	// Reach fur stencil pre-pass (rmfs): clips by alpha_test_map and writes stencil bit 0x10 so rmfu draws only inside the hair silhouette.
+	Material FurStencil( string name, ShaderTag tag )
+	{
+		var material = Material.Create( name, FurStencilShaderPath, anonymous: true );
+		if ( material is null )
+			return null;
+		var alphaTest = tag.Option( "alpha_test" ) is not (null or "none" or "off");
+		material.Set( "g_flAlphaTest", alphaTest ? 1f : 0f );
+		var texture = tag.Texture( "alpha_test_map" );
+		var loaded = texture?.Bitmap is not null ? Texture.Load( mount.TexturePath( texture.Bitmap.Path, Math.Max( 0, texture.BitmapIndex ) ) ) : null;
+		material.Set( "g_tAlphaTestMap", loaded is { IsError: false } ? loaded : SolidTextures.White );
+		var x = texture?.Transform ?? new System.Numerics.Vector4( 1, 1, 0, 0 );
+		material.Set( "g_vAlphaTestMapXform", new Vector4( x.X, x.Y, x.Z, x.W ) );
 		return material;
 	}
 

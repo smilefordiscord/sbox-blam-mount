@@ -28,7 +28,8 @@ $variants = @(
 	@{ Name = "halo2_opaque_camo.shader"; From = "halo2_opaque.shader"; Define = "HALO2_OPAQUE_CAMO" },
 	@{ Name = "halo3_shader_transparent.shader"; From = "halo3_shader.shader"; Define = "HALO3_TRANSPARENT" },
 	@{ Name = "halo3_terrain.shader"; From = "halo3_shader.shader"; Define = "HALO3_TERRAIN" },
-	@{ Name = "halo3_water.shader"; From = "halo3_shader.shader"; Define = "HALO3_WATER" }
+	@{ Name = "halo3_water.shader"; From = "halo3_shader.shader"; Define = "HALO3_WATER" },
+	@{ Name = "halo3_fur.shader"; From = "halo3_shader.shader"; Define = "HALO3_FUR" }
 )
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
