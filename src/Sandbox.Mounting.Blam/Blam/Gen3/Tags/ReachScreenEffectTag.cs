@@ -28,6 +28,47 @@ public readonly record struct ReachGrading( float ExposureBoost, float ExposureD
 		MathF.Max( DarknessNoise, w * e.DarknessNoise ), MathF.Max( AdditiveNoise, w * e.AdditiveNoise ),
 		Vector3.Min( TintMultiply, new Vector3( 1 - w ) + w * e.TintMultiply ), Vector3.Max( TintSubtract, w * e.TintSubtract ) );
 
+	// Evaluates one Reach area screen effect element at distance/angle (world units/radians) and age (seconds) and folds it in.
+	public ReachGrading AddElement( ScreenEffect e, float distance, float angle, float age, bool attached, bool firstPerson = false )
+	{
+		if ( e is null || !e.IsReachEnabled() )
+			return this;
+
+		var delay = e.GetDelay();
+		if ( e.Lifetime > 0 && ((delay > 0 && age <= delay) || age > delay + e.Lifetime) )
+			return this;
+
+		var f = e.Flags;
+		// Reach camera/attachment filter bits (0x04 unattached, 0x08 first person, 0x10 third person, 0x40 attached player only).
+		if ( (f & 0x1C) != 0 )
+		{
+			if ( !attached )
+			{
+				if ( (f & 0x04) == 0 )
+					return this;
+			}
+			else if ( firstPerson )
+			{
+				if ( (f & 0x08) == 0 )
+					return this;
+			}
+			else if ( (f & 0x10) == 0 && ((f & 0x04) == 0 || (f & 0x40) != 0) )
+				return this;
+		}
+
+		// Bit 5 (0x20) skips the radius check and distance/angle falloffs; bit 1 (0x02) allows outside radius.
+		var ignoreDistAngle = (f & 0x20) != 0;
+		if ( !ignoreDistAngle && (f & 0x02) == 0 && distance > e.MaximumDistance )
+			return this;
+
+		var fd = ignoreDistAngle ? 1f : e.DistanceFalloff.Evaluate( e.MaximumDistance > 0 ? Math.Clamp( distance / e.MaximumDistance, 0, 1 ) : 0, 0.5f );
+		var t = e.Lifetime > 0.0001f ? Math.Clamp( (age - delay) / e.Lifetime, 0, 1 ) : age;
+		var ft = e.TimeFalloff.Evaluate( t, 0.5f );
+		var fa = ignoreDistAngle ? 1f : e.AngleFalloff.Evaluate( Math.Clamp( angle / MathF.PI, 0, 1 ), 0.5f );
+		var w = Math.Clamp( fd * ft * fa, 0, 1 );
+		return w > 0 ? Add( e.ToReachGrading(), w ) : this;
+	}
+
 	// The 3x4 colour matrix the composite applies to the gamma-encoded colour (rows: out = dot( row, (c, 1) )): Rec.709 saturation, tint and contrast, then Haeberli's luminance-preserving hue rotation.
 	public Vector4[] ColorMatrix()
 	{
@@ -38,7 +79,7 @@ public readonly record struct ReachGrading( float ExposureBoost, float ExposureD
 		var sat = Math.Clamp( 1 + SaturationIncrease - SaturationDecrease, -10, 10 );
 		var c2 = Contrast * Contrast;
 		var scale = 4 * c2 + 1;
-		var k = new Vector3( MathF.Sqrt( TintMultiply.X ), MathF.Sqrt( TintMultiply.Y ), MathF.Sqrt( TintMultiply.Z ) ) * scale;
+		var k = new Vector3( MathF.Sqrt( MathF.Max( TintMultiply.X, 0 ) ), MathF.Sqrt( MathF.Max( TintMultiply.Y, 0 ) ), MathF.Sqrt( MathF.Max( TintMultiply.Z, 0 ) ) ) * scale;
 
 		var om = 1 - sat;
 		var mSat = new Matrix4x4(

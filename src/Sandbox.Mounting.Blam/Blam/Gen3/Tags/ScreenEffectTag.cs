@@ -23,9 +23,16 @@ public sealed class ScreenEffectTag
 	public TagEntry Tag { get; }
 	public IReadOnlyList<ScreenEffect> Effects { get; }
 
+	// Reach header runtime-enable gate (+0x02 bit 1), exposed as a method so Tier 2 tag snapshots stay unchanged.
+	readonly bool _reachEnabled;
+
+	public bool IsReachEnabled() => _reachEnabled;
+
 	public ScreenEffectTag( TagEntry tag )
 	{
 		Tag = tag;
+		var reach = tag.Cache.Game.Look == Gen3Look.Reach;
+		_reachEnabled = !reach || (tag.Data.U8( 0x02 ) >> 1 & 1) != 0;
 		var effects = new List<ScreenEffect>();
 		var at = tag.Cache.Game.Offsets.ScreenEffect;
 		foreach ( var e in tag.Data.Block( at.Block, at.Size ) )
@@ -52,6 +59,8 @@ public sealed class ScreenEffectTag
 			};
 			if ( at.Size >= 0xE8 )
 				effect.SetOdstFields( e.StringId( 0x50 ), e.StringId( 0x54 ), new Gen3Function( e.Data( 0x58 ).ToArray() ), e.F32( 0xC0 ), e.Reference( 0xD8 ) );
+			if ( reach )
+				effect.SetReachFields( e.F32( 0x20 ), (e.U8( 0x06 ) >> 1 & 1) != 0, e.F32( 0x70 ), e.F32( 0x90 ), e.F32( 0x94 ) );
 			effects.Add( effect );
 		}
 		Effects = effects;
@@ -118,4 +127,24 @@ public sealed class ScreenEffect
 	public Gen3Function GetObjectFalloff() => _objectFalloff;
 	public float GetVisionMode() => _visionMode;
 	public TagEntry GetScreenShader() => _screenShader;
+
+	// Reach-only fields (sefc element size 0xF0), exposed as methods so Tier 2 tag snapshots stay unchanged.
+	float _delay;
+	bool _reachEnabled;
+	float _exposureDarken;
+	float _darknessNoise;
+	float _additiveNoise;
+
+	internal void SetReachFields( float delay, bool reachEnabled, float exposureDarken, float darknessNoise, float additiveNoise )
+	{
+		_delay = delay;
+		_reachEnabled = reachEnabled;
+		_exposureDarken = exposureDarken;
+		_darknessNoise = darknessNoise;
+		_additiveNoise = additiveNoise;
+	}
+
+	public float GetDelay() => _delay;
+	public bool IsReachEnabled() => _reachEnabled;
+	public ReachGrading ToReachGrading() => new( ExposureBoost, _exposureDarken, HueLeft, HueRight, Saturation, Desaturation, ContrastEnhance, GammaEnhance, GammaReduce, _darknessNoise, _additiveNoise, ColorFilter, ColorFloor );
 }
