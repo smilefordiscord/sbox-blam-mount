@@ -6,8 +6,9 @@
 // Each render method category is a mode number the mount sets from the tag's chosen option (Halo3/Halo3Materials.cs), so one shader covers the option combinations: g_flAlbedoMode, g_flBumpMode, g_flSpecularMaskMode, g_flMaterialModel, g_flEnvMode, g_flSelfIllumMode, g_flParallaxMode. Only what changes pipeline state is a variant: halo3_shader_transparent.shader (HALO3_TRANSPARENT, the blend's pipeline as F_BLEND_MODE, the blend itself as g_flBlendMode, see H3_SHARED_BLEND) and halo3_terrain.shader (HALO3_TERRAIN, up to four materials by blend map), both made by tools/write-shader-variants.ps1.
 //
 // Static lighting (g_flLightingMode): 1 the BSP's L1 SH lightmap (two DXT5 texture arrays, bindless, with the Lbsp's five decode scales), 2 L1 SH per vertex (Halo3Vertex.Sh0..Sh3), 3 an L2 SH probe per object (render attributes Halo3ProbeSh0..8; a neutral ambient until set), 0 a neutral ambient. Lighting is linear HDR radiance; the result goes through exposure and a tone curve to land near MCC's frame (see FinishColor).
+// Reach's dual-vMF light takes modes 6 per vertex, 7 per object probe and 8 per pixel, carried in the same vertex streams and probe attributes (Blam/Halo3/ReachVmf.cs) and shaded by H3VmfShade.
 //
-// Atmosphere fog: one skya setting's Rayleigh/Mie scattering per pixel (H3Atmosphere), set per map by Halo3Materials.
+// Atmosphere fog: one skya setting's Rayleigh/Mie scattering per pixel (H3Atmosphere), set per map by Halo3Materials; Reach's materials take its fogg height fog instead (halo/reach_fog.slangh).
 //
 // Objects' shadows: the scene's sun (Halo3SunLight) casts only objects into its shadow map; H3SunVisibility reads it for the level (inside a caster's volume) and for objects (themselves and each other), and H3SunShadowFactor darkens the lit colour there by how much of its light the sun was.
 // The editor's view modes and wireframe (H3ToolsVis): the surface as s&box's material, with Halo's static lighting standing in for s&box's.
@@ -705,7 +706,7 @@ float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >
 // Decals' tint (tint_color, intensity) and the level's static lighting.
 #define g_vTint H3Param( 211, float4( 1.0, 1.0, 1.0, 1.0 ) )
 
-// Static lighting (Halo3Lighting): 0 neutral, 1 per pixel, 2 per vertex, 3 probe, 4 vertex colour (Sh0.rgb, diffuse only: the sky's static_per_vertex_color), 5 flat (the neutral ambient plus the s&box sun, for a game whose baked light the mount doesn't read yet).
+// Static lighting (Halo3Lighting): 0 neutral, 1 per pixel, 2 per vertex, 3 probe, 4 vertex colour (Sh0.rgb, diffuse only: the sky's static_per_vertex_color), 5 flat (the neutral ambient plus the s&box sun, for a game whose baked light the mount doesn't read yet), 6 Reach vMF per vertex, 7 Reach vMF probe, 8 Reach vMF lightmap.
 #define g_flLightingMode H3Param( 212, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 // The BSP's lightmap arrays as bindless indices (Texture.Index; -1 for none) and their five decode scales (Lbsp +0x08, +0x20, +0x38, +0x50, +0x68).
@@ -713,6 +714,22 @@ float g_flHasObjectEnvMapAttr < Attribute( "Halo3HasEnvMap" ); Default( 0.0 ); >
 #define g_flIntensityArray H3Param( 214, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
 #define g_vLightmapScales H3Param( 215, float4( 1.0, 1.0, 1.0, 1.0 ) )
 #define g_flLightmapScale4 H3Param( 216, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+
+// Reach's material terms the vMF shading reads: cook_torrance's analytical roughness and the material texture's black roughness and specular multiplier, two_lobe_phong's analytical power.
+#define g_flAnalyticalRoughness H3Param( 241, float4( 0.5, 0.0, 0.0, 0.0 ) ).x
+#define g_flMaterialTextureBlackRoughness H3Param( 242, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
+#define g_flMaterialTextureBlackSpecular H3Param( 243, float4( 1.0, 0.0, 0.0, 0.0 ) ).x
+#define g_flAnalyticalPower H3Param( 244, float4( 25.0, 0.0, 0.0, 0.0 ) ).x
+
+// The analytic light of Reach's per-vertex and per-pixel vMF light: the sky's sun (direction toward it, w = 1 when there is one) and its intensity.
+#define g_vVmfSun H3Param( 245, float4( 0.0, 0.0, 1.0, 0.0 ) )
+#define g_vVmfSunColor H3Param( 246, float4( 0.0, 0.0, 0.0, 0.0 ) ).xyz
+
+// rasterizer\diffuse_power_specular\diffuse_power (64x64x4) as a bindless index, Reach's area specular table; -1 without it.
+#define g_flVmfDiffusePower H3Param( 247, float4( -1.0, 0.0, 0.0, 0.0 ) ).x
+
+// 1 on Reach's materials (Gen3Look.Reach): fogged by ReachFog, finished with Reach's gamma 2 curve.
+#define g_flReachLook H3Param( 248, float4( 0.0, 0.0, 0.0, 0.0 ) ).x
 
 // An object's L2 SH probe (Halo3Lightmap.SetProbe): RGB per coefficient, D3DX order; Halo3HasProbe 1 once set.
 float4 g_vProbeSh0Attr < Attribute( "Halo3ProbeSh0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
@@ -981,6 +998,14 @@ struct Halo3Light
 	float3 C6;
 	float3 C7;
 	float3 C8;
+
+	// Reach's dual-vMF bundle (Vmf 1, the SH terms zero): the lobe's direction, bandwidth and colour, the ambient, and the analytic light's visibility; SunIntensity is the analytic light times that visibility, what Reach's highlights take.
+	float Vmf;
+	float3 VmfDirection;
+	float VmfBandwidth;
+	float3 VmfLobe;
+	float3 VmfAmbient;
+	float VmfVisibility;
 };
 
 // Splits an L1 SH (D3DX order, sh1 ~ -y, sh2 ~ z, sh3 ~ -x) and its dominant light intensity into the residual SH and the analytic light.
@@ -1007,6 +1032,36 @@ float3 H3DecodePair( Texture2DArray t, float2 uv, float layer, float scale )
 	float4 a = t.SampleLevel( g_sLightmap, float3( uv, layer ), 0 );
 	float4 b = t.SampleLevel( g_sLightmap, float3( uv, layer + 1 ), 0 );
 	return ( ( a.rgb + b.rgb ) * 2 - 2 ) * ( a.a * b.a * scale );
+}
+
+// A Reach vMF bundle and its analytic light (direction toward it, intensity, 0 for none).
+Halo3Light H3VmfLight( float3 direction, float bandwidth, float3 lobe, float3 ambient, float visibility, float3 sunDirection, float3 sunIntensity )
+{
+	Halo3Light l = (Halo3Light)0;
+	l.Vmf = 1;
+	float len = length( direction );
+	l.VmfDirection = len > 1e-6 ? direction / len : float3( 0, 0, 1 );
+	l.VmfBandwidth = bandwidth;
+	l.VmfLobe = lobe;
+	l.VmfAmbient = ambient;
+	l.VmfVisibility = saturate( visibility );
+	l.Direction = length( sunDirection ) > 1e-6 ? normalize( sunDirection ) : float3( 0, 0, 1 );
+	l.SunDirection = l.Direction;
+	l.SunIntensity = max( sunIntensity, 0 ) * l.VmfVisibility;
+	return l;
+}
+
+// Reach's lightmap texel (lighting-vmf.md §3.1): the direction texture's HDR exponent and analytic visibility, the intensity array's three slices holding the lobe (two, the second a signed residual), the ambient and the direction in their alphas.
+Halo3Light H3VmfLightmap( float2 uv )
+{
+	float2 d = Bindless::GetTexture2D( (int)round( g_flIntensityArray ) ).SampleLevel( g_sLightmap, uv, 0 ).xy;
+	Texture2DArray t = Bindless::GetTexture2DArray( (int)round( g_flLightprobeArray ) );
+	float4 s0 = t.SampleLevel( g_sLightmap, float3( uv, 0 ), 0 );
+	float4 s1 = t.SampleLevel( g_sLightmap, float3( uv, 1 ), 0 );
+	float4 s2 = t.SampleLevel( g_sLightmap, float3( uv, 2 ), 0 );
+	float3 direction = float3( s0.a, s1.a, s2.a ) * 2 - 1;
+	float scale = g_vLightmapScales.x * exp2( -9.000001 * d.x );
+	return H3VmfLight( direction, length( direction ), ( s0.rgb + 2 * s1.rgb - 1 ) * scale, s2.rgb * scale, d.y, g_vVmfSun.xyz, g_vVmfSun.w > 0.5 ? g_vVmfSunColor : 0 );
 }
 
 // The lighting of a shading normal's surroundings when nothing better exists.
@@ -1060,6 +1115,12 @@ Halo3Light H3StaticLight( PixelInput i )
 	}
 	if ( mode == 2 )
 		return H3FromL1( i.vSh0.xyz, i.vSh1.xyz, i.vSh2.xyz, i.vSh3.xyz, float3( i.vSh0.w, i.vSh1.w, i.vSh2.w ) );
+	if ( mode == 6 )
+		return H3VmfLight( i.vSh0.xyz, i.vSh3.y, i.vSh1.xyz, i.vSh2.xyz, i.vSh3.x, g_vVmfSun.xyz, g_vVmfSun.w > 0.5 ? g_vVmfSunColor : 0 );
+	if ( mode == 7 && g_flHasProbe > 0.5 )
+		return H3VmfLight( g_vProbeSh0.xyz, g_vProbeSh3.y, g_vProbeSh1.xyz, g_vProbeSh2.xyz, g_vProbeSh3.x, g_vProbeSun.xyz, g_vProbeSun.w > 0.5 ? g_vProbeSunColor.rgb : 0 );
+	if ( mode == 8 && g_flLightprobeArray >= 0 && g_flIntensityArray >= 0 )
+		return H3VmfLightmap( i.vTextureCoords.zw );
 	if ( mode == 3 && g_flHasProbe > 0.5 )
 	{
 		// An L2 probe: no separate dominant light; its direction (for highlights) from the luminance-weighted L1.
@@ -1088,9 +1149,41 @@ Halo3Light H3StaticLight( PixelInput i )
 	return H3NeutralLight();
 }
 
-// Irradiance / pi of the residual SH toward n (L1 and, for probes, L2), D3DX basis with the cosine lobe folded in.
+// Reach's diffusetable (a unit vMF lobe convolved with the clamped cosine, 128x128) in closed form at c = dot( lobe, n ) and the lobe's bandwidth, within 0.0043 of every texel (lighting-luts.md §2.1).
+float H3VmfTable( float c, float v )
+{
+	float k = 1.29365 * pow( max( 1e-4, 1.01781 - v ), -0.93514 ) - 0.81552;
+	float L = 1.0 / tanh( k ) - 1.0 / k;
+	float g1 = 1.0 - tanh( 0.5 * k ) / k;
+	float g0 = rsqrt( 4.0 + 1.5707963 * k - 1.81800 * k / ( 1.0 + 0.54662 * k ) );
+	float invDen = 1.27234 * L / ( 1.7724539 * g0 );
+	float z = c * invDen;
+	float z1 = invDen;
+	float erfcZ = tanh( 1.12837917 * z * ( 1.0 + 0.044715 * z * z ) );
+	float erfcZ1 = tanh( 1.12837917 * z1 * ( 1.0 + 0.044715 * z1 * z1 ) );
+	float hc = g0 * exp( -z * z ) + L * c * erfcZ;
+	float h1 = g0 * exp( -z1 * z1 ) + L * erfcZ1;
+	float g = g0 + ( g1 - g0 ) * ( hc - g0 ) / max( 1e-6, h1 - g0 );
+	return 0.5 * ( L * c + g );
+}
+
+// A vMF bundle's lobe through the diffuse table toward a direction, plus a quarter of its ambient: Reach's irradiance before / pi (lighting-vmf.md §4.1).
+float3 H3VmfIrradiance( Halo3Light l, float3 n )
+{
+	return H3VmfTable( clamp( dot( l.VmfDirection, n ), -1, 1 ), saturate( l.VmfBandwidth ) ) * l.VmfLobe + 0.25 * l.VmfAmbient;
+}
+
+// The analytic light's diffuse share in Reach: N.L times its intensity and its visibility squared, / pi.
+float3 H3VmfSunDiffuse( Halo3Light l, float3 n )
+{
+	return saturate( dot( l.SunDirection, n ) ) * l.SunIntensity * l.VmfVisibility / HaloPi;
+}
+
+// Irradiance / pi of the residual SH toward n (L1 and, for probes, L2), D3DX basis with the cosine lobe folded in; a vMF bundle's lobe and ambient for Reach.
 float3 H3ShIrradiance( Halo3Light l, float3 n )
 {
+	if ( l.Vmf > 0.5 )
+		return H3VmfIrradiance( l, n ) / HaloPi;
 	float3 e = 0.886227 * l.C0 - 1.023328 * float3( dot( n, l.L1r ), dot( n, l.L1g ), dot( n, l.L1b ) );
 	e += 0.858086 * n.x * n.y * l.C4 - 0.858086 * n.y * n.z * l.C5 + 0.247708 * ( 3 * n.z * n.z - 1 ) * l.C6
 		- 0.858086 * n.x * n.z * l.C7 + 0.429043 * ( n.x * n.x - n.y * n.y ) * l.C8;
@@ -1100,6 +1193,8 @@ float3 H3ShIrradiance( Halo3Light l, float3 n )
 // Diffuse light: the residual SH plus the dominant light's lambert term (0.281 I N.L, as the static_per_pixel shader).
 float3 H3DiffuseLight( Halo3Light l, float3 n )
 {
+	if ( l.Vmf > 0.5 )
+		return H3ShIrradiance( l, n ) + H3VmfSunDiffuse( l, n );
 	return H3ShIrradiance( l, n ) + 0.281 * l.Intensity * saturate( dot( l.Direction, n ) );
 }
 
@@ -1117,7 +1212,12 @@ float3 H3SunShIrradiance( float3 d, float3 i, float3 n )
 void H3DiffuseSplit( Halo3Light l, float3 n, out float3 ambient, out float3 sun )
 {
 	float3 total = H3DiffuseLight( l, n );
-	if ( l.SunInSh > 0.5 )
+	if ( l.Vmf > 0.5 )
+	{
+		sun = H3VmfSunDiffuse( l, n );
+		ambient = total - sun;
+	}
+	else if ( l.SunInSh > 0.5 )
 	{
 		sun = min( max( H3SunShIrradiance( l.SunDirection, l.SunIntensity, n ), 0 ), total );
 		ambient = total - sun;
@@ -1293,7 +1393,7 @@ float3 H3SchlickFresnel( float3 f0, float nv )
 // MCC's analytical anti-shadow (every static_per_pixel / per_vertex / sh template alike): the dominant light's highlight times (1 - min(residual / full, 1))^(100 control), from the green channel's L0 and L1 energy of the static light without and with the dominant light's projection, so it fades where the baked light isn't the sun's (shade, and the edge of a baked shadow, where the dominant direction swings).
 float H3AntiShadow( Halo3Light l )
 {
-	if ( g_flAntiShadowControl <= 0 )
+	if ( g_flAntiShadowControl <= 0 || l.Vmf > 0.5 )
 		return 1;
 	float residualC0, fullC0;
 	float3 residualL1, fullL1;
@@ -1394,9 +1494,131 @@ static float3 g_vDebugSpecular = 0;
 static float3 g_vDebugEnv = 0;
 static float g_flDebugRoughness = 1;
 
+// The environment map's colour toward the reflection r (a mid grey without a cube): per_pixel's cube at the hardware's level, dynamic's baked cube as rgb x a x 256 at the level the roughness (x env_roughness_scale) or the reflection's screen footprint picks.
+float3 H3EnvCube( float3 r, float envRoughness )
+{
+	float3 cube = 0.5;
+	#if !HALO3_TERRAIN
+		if ( g_flHasEnvMap > 0.5 || g_flHasObjectEnvMap > 0.5 )
+		{
+			if ( g_flEnvMode < 1.5 )
+			{
+				// MCC's per_pixel reads its cube with a plain sample: the hardware's level, so bumpy glass reflects blurred.
+				cube = H3SampleEnvAuto( float3( r.x, -r.y, r.z ) );
+			}
+			else
+			{
+				float footprint = max( length( ddx( r ) ), length( ddy( r ) ) );
+				float lod = max( sqrt( footprint ) * 6 - 0.6, envRoughness * g_flEnvRoughnessScale * 4 );
+				// MCC's shader templates read their cubes at (x, -y, z) (static_per_pixel, per_pixel and dynamic alike: sample r7.xwzx with w = -y; water doesn't); matched against the editor's own views from Valhalla's cube point 0 (0.75 correlation, the identity 0.16).
+				float4 raw = H3SampleEnvRaw( float3( r.x, -r.y, r.z ), lod );
+				cube = raw.rgb * raw.a * 256;
+			}
+		}
+	#endif
+	return cube;
+}
+
+// Reach's area specular table toward r: diffuse_power at u = dot( lobe, r ), v = the bandwidth, between its four slices by the roughness, times 3; without it, twice the diffuse table (its second slice is two thirds of it).
+float H3VmfAreaTable( Halo3Light l, float3 r, float roughness )
+{
+	float c = clamp( dot( l.VmfDirection, r ), -1, 1 );
+	float v = saturate( l.VmfBandwidth );
+	if ( g_flVmfDiffusePower < 0 )
+		return 2 * H3VmfTable( c, v );
+	Texture2DArray t = Bindless::GetTexture2DArray( (int)round( g_flVmfDiffusePower ) );
+	// Slices by saturate( roughness ) * 3, floored and blended: MCC's port wraps at a roughness of 1 and rounds the slice to the nearest, both glitches of its array lookup (lighting-vmf.md §4.2).
+	float slice = saturate( roughness ) * 3;
+	float first = floor( slice );
+	float2 uv = float2( c * 0.5 + 0.5, v );
+	float a = t.SampleLevel( g_sLightmap, float3( uv, first ), 0 ).r;
+	float b = t.SampleLevel( g_sLightmap, float3( uv, min( first + 1, 3 ) ), 0 ).r;
+	return lerp( a, b, slice - first ) * 3;
+}
+
+// Lit colour of an opaque surface under Reach's vMF light (lighting-vmf.md §4): the lobe through the diffuse table, a quarter of the ambient and the analytic light (visibility squared) as diffuse; the area table's lobe plus a quarter of the ambient as area specular; Reach's Beckmann cook_torrance or two_lobe_phong for the analytic light; the environment map scaled by that local light.
+float3 H3VmfShade( H3Surface s, Halo3Light l, float ao )
+{
+	int model = (int)round( g_flMaterialModel );
+	g_flDebugRoughness = g_flRoughness;
+	if ( model == 5 )
+		return 0;
+
+	float3 n = s.Normal, v = s.View, ld = l.SunDirection;
+	float nv = dot( v, n );
+	float nl = dot( ld, n );
+	float3 r = 2 * nv * n - v;
+
+	// Foliage's analytic light wraps around the leaf.
+	float sunTerm = model == 4 ? ( 0.466392 * nl + 0.326475 ) * nl + 0.207133 : saturate( nl );
+	float3 diffuse = ( H3VmfIrradiance( l, n ) + sunTerm * l.SunIntensity * l.VmfVisibility ) / HaloPi * s.Prt;
+	float shadow = H3SunShadowFactor( l, n, s.SunVisibility );
+	float diffuseScale = g_flDiffuseCoefficient;
+	float fresnel = pow( 1 - saturate( nv ), g_flFresnelCurveSteepness );
+
+	float3 specular = 0;
+	float3 envLight = 0;
+	float envSpecular = 0;
+	float envRoughness = g_flRoughness;
+	if ( model == 2 )
+	{
+		// two_lobe_phong: (p + 1) (R.L)^p for the analytic light, the area table toward R, both tinted from the normal tint (toward the albedo) to the glancing tint.
+		float3 f = lerp( lerp( g_vNormalSpecularTint, s.Albedo, g_flAlbedoSpecularTintBlend ), g_vGlancingSpecularTint, fresnel );
+		float3 areaLight = H3VmfAreaTable( l, r, g_flRoughness ) * l.VmfLobe + 0.25 * l.VmfAmbient;
+		float3 analytic = max( l.SunIntensity * f * pow( saturate( dot( r, ld ) ), max( g_flAnalyticalPower, 1e-3 ) ) * ( g_flAnalyticalPower + 1 ), 0 );
+		specular = ( max( areaLight * f * g_flAreaSpecular, 0 ) + analytic * g_flAnalyticalSpecular ) * ( g_flSpecularCoefficient * s.SpecularMask );
+		envLight = max( areaLight * f, 0.001 );
+		envSpecular = g_flSpecularCoefficient * s.SpecularMask;
+		envRoughness = max( 1.01 - 0.005 * g_flAnalyticalPower, 0.01 );
+	}
+	else if ( model != 4 && model != 0 )
+	{
+		// cook_torrance (organism, glass and single_lobe_phong as their closest): Beckmann D at the analytical roughness, Cook-Torrance G, the fresnel tint from the specular tint (toward the albedo) to the fresnel colour; the material texture's alpha takes the roughness and coefficient toward their black values.
+		float m = max( 1e-5, g_flAnalyticalRoughness );
+		float coefficient = g_flSpecularCoefficient;
+		#if !HALO3_TERRAIN
+		if ( g_flUseMaterialTexture > 0.5 )
+		{
+			float a = SAMPLE( MaterialTexture, s.Uv ).a;
+			m = lerp( g_flMaterialTextureBlackRoughness, m, a );
+			coefficient *= lerp( g_flMaterialTextureBlackSpecular, 1, a );
+		}
+		#endif
+		float3 f = lerp( lerp( g_vSpecularTint, s.Albedo, g_flAlbedoBlend ), g_vFresnelColor, fresnel );
+		float3 areaLight = H3VmfAreaTable( l, r, g_flRoughness ) * l.VmfLobe + 0.25 * l.VmfAmbient;
+		float3 h = normalize( v + ld );
+		float nh = dot( n, h ), vh = max( dot( v, h ), 1e-5 );
+		float m2 = saturate( m );
+		m2 *= m2;
+		float nh2 = nh * nh;
+		float d = exp( -( 1 - nh2 ) / max( nh2 * m2, 1e-10 ) ) / ( m2 * nh2 * nh2 + 1e-5 );
+		float g = saturate( min( 2 * nh * nv / vh, 2 * nh * nl / vh ) );
+		float3 analytic = abs( nv ) > 1e-5 ? max( l.SunIntensity * f * ( d * g / nv ) / HaloPi, 0 ) : 0;
+		specular = ( max( areaLight * f, 0 ) * g_flAreaSpecular + analytic * g_flAnalyticalSpecular ) * ( coefficient * s.SpecularMask );
+		envLight = max( ( areaLight + saturate( nl * 0.45 + 0.55 ) * l.SunIntensity * 0.25 ) * f, 0.001 );
+		envSpecular = coefficient * s.SpecularMask;
+		envRoughness = m;
+		if ( model == 6 )
+			diffuseScale *= s.Alpha;
+	}
+
+	float3 color = diffuse * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) * s.Albedo * diffuseScale + specular * s.Prt * ao;
+	g_vDebugSpecular = specular;
+	g_flDebugRoughness = envRoughness;
+	if ( g_flEnvMode > 0.5 && envSpecular > 0 )
+	{
+		float3 env = H3EnvCube( r, envRoughness ) * envLight * g_vEnvTint * ( envSpecular * g_flEnvContribution ) * s.Prt * ao;
+		color += env;
+		g_vDebugEnv = env;
+	}
+	return color * shadow;
+}
+
 // Lit colour of an opaque surface: diffuse * albedo + specular (+ environment), all HDR.
 float3 H3Shade( H3Surface s, Halo3Light l, float ao = 1.0 )
 {
+	if ( l.Vmf > 0.5 )
+		return H3VmfShade( s, l, ao );
 	int model = (int)round( g_flMaterialModel );
 	float3 diffuse = H3DiffuseLight( l, s.Normal ) * s.Prt;
 	float shadow = H3SunShadowFactor( l, s.Normal, s.SunVisibility );
@@ -1501,28 +1723,10 @@ float3 H3Shade( H3Surface s, Halo3Light l, float ao = 1.0 )
 	if ( g_flEnvMode > 0.5 )
 	{
 		float3 r = 2 * dot( s.View, s.Normal ) * s.Normal - s.View;
-		float3 cube = 0.5;
+		float3 cube = H3EnvCube( r, envRoughness );
 		float3 scale = ( envArea.x >= 0 ? envArea : H3ShRadiance( l, r, g_flRoughness ) ) * s.SpecularMask * envSpecular * g_flEnvContribution;
 		if ( model == 6 )
 			scale = max( l.C0 + 0.282095 * l.Intensity, 0.001 ) * H3GlassFresnel( nv ) * g_flSpecularCoefficient * s.SpecularMask;
-		#if !HALO3_TERRAIN
-			if ( g_flHasEnvMap > 0.5 || g_flHasObjectEnvMap > 0.5 )
-			{
-				if ( g_flEnvMode < 1.5 )
-				{
-					// MCC's per_pixel reads its cube with a plain sample: the hardware's level, so bumpy glass reflects blurred.
-					cube = H3SampleEnvAuto( float3( r.x, -r.y, r.z ) );
-				}
-				else
-				{
-					float footprint = max( length( ddx( r ) ), length( ddy( r ) ) );
-					float lod = max( sqrt( footprint ) * 6 - 0.6, envRoughness * g_flEnvRoughnessScale * 4 );
-					// MCC's shader templates read their cubes at (x, -y, z) (static_per_pixel, per_pixel and dynamic alike: sample r7.xwzx with w = -y; water doesn't); matched against the editor's own views from Valhalla's cube point 0 (0.75 correlation, the identity 0.16).
-					float4 raw = H3SampleEnvRaw( float3( r.x, -r.y, r.z ), lod );
-					cube = raw.rgb * raw.a * 256;
-				}
-			}
-		#endif
 		color += cube * scale * g_vEnvTint * s.Prt * ao;
 		g_vDebugEnv = cube * scale * g_vEnvTint * s.Prt * ao;
 	}
@@ -1747,6 +1951,9 @@ float3 H3FinishColor( float3 c )
 		return float3( saturate( g_flHdr ), saturate( ( H3Stops() + 8 ) / 16 ), 0 );
 	if ( g_flHdr > 0.5 )
 		return min( x, 128 );
+	// Reach's composite without its grading: the exposed colour to the power of 0.5 shown as it is (fog-composite.md §4.2).
+	if ( g_flReachLook > 0.5 )
+		return GammaToLinear( saturate( sqrt( x * H3WhitePoint ) ) );
 	// MCC's identity colour grading LUT holds trunc( 255 i / 16 ) but is read as if it held i / 15: white lands at 15/16.
 	return H3ToneCurve( saturate( x ), g_vToneCurve ) * ( 15.0 / 16.0 );
 }
@@ -2041,11 +2248,14 @@ float4 H3ToolsVis( PixelInput i, H3Surface s, float3 tangentNormal, float3 diffu
 }
 
 #include "halo/halo3_atmosphere.slangh"
+#include "halo/reach_fog.slangh"
 
 // Rayleigh + Mie single scattering between the camera and a point (HDR, before exposure): returns the inscattered light, the extinction through out.
 float3 H3Atmosphere( float3 positionWs, out float3 extinction )
 {
 	extinction = 1;
+	if ( g_flReachLook > 0.5 )
+		return g_flNoFog > 0.5 ? 0 : ReachFog( positionWs, g_vCameraPositionWs, extinction );
 	bool scene = g_flSceneLook > 0.5 && g_flSkyFog < 0.5;
 	float4 fogSun = scene ? g_vSceneFogSun : g_vFogSun;
 	float4 fogSunColor = scene ? g_vSceneFogSunColor : g_vFogSunColor;
@@ -2386,7 +2596,8 @@ float4 H3MainPs( PixelInput i )
 		float3 shC0 = light.C0 + 0.282095 * light.Intensity;
 		float3 shift = 0.488602 * light.Direction;
 		float3 shL1 = float3( dot( r, light.L1r - shift * light.Intensity.r ), dot( r, light.L1g - shift * light.Intensity.g ), dot( r, light.L1b - shift * light.Intensity.b ) );
-		float3 area = max( 0.282095 * shC0 - 0.325735 * shL1, 0 );
+		// Reach's terrain reads the diffuse table toward the reflection instead, / pi.
+		float3 area = light.Vmf > 0.5 ? max( H3VmfIrradiance( light, r ) / HaloPi, 0 ) : max( 0.282095 * shC0 - 0.325735 * shL1, 0 );
 		float nl = dot( s.Normal, light.SunDirection );
 		float3 dominant = nv > 0 && nl > 0 ? light.SunIntensity * pow( saturate( dot( r, light.SunDirection ) ), power ) * ( power + 1 ) * 0.159155 : 0;
 
@@ -2487,8 +2698,9 @@ float4 H3MainPs( PixelInput i )
 
 		Halo3Light light = H3StaticLight( i );
 		// A level's baked light already holds its own shadows, so the sun only darkens inside a caster's volume; probe-lit objects and flat lighting take the whole shadow map.
-		s.SunVisibility = H3SunVisibility( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, vertexNormal, light, (int)round( g_flLightingMode ) != 3 && (int)round( g_flLightingMode ) != 5 );
-		s.Prt = (int)round( g_flLightingMode ) == 3 ? 1 - i.vSh1.w : 1;
+		int lightingMode = (int)round( g_flLightingMode );
+		s.SunVisibility = H3SunVisibility( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, vertexNormal, light, lightingMode != 3 && lightingMode != 5 && lightingMode != 7 );
+		s.Prt = lightingMode == 3 || lightingMode == 7 ? 1 - i.vSh1.w : 1;
 		if ( g_flShadowDebug > 13.5 )
 			return H3FogDebug( i, fogExtinction );
 		if ( g_flShadowDebug > 0.5 )
@@ -2521,7 +2733,7 @@ float4 H3MainPs( PixelInput i )
 		// Skip screen-space ambient occlusion on decorators (grass, weeds, ferns, plants) and foliage:
 		// thin intersecting cut-out blades crush depth-reconstructed GTAO to near black.
 		float ao = ( g_flAlphaTest > 1.5 || (int)round( g_flMaterialModel ) == 4 ) ? 1.0 : HaloAmbientOcclusion( i.vPositionSs );
-		bool useSceneLighting = (int)round( g_flLightingMode ) == 3 && g_flHasProbe < 0.5 && g_flSceneLook < 0.5 && g_flHdr < 0.5;
+		bool useSceneLighting = ( lightingMode == 3 || lightingMode == 7 ) && g_flHasProbe < 0.5 && g_flSceneLook < 0.5 && g_flHdr < 0.5;
 		float3 color;
 		[branch] if ( useSceneLighting )
 		{

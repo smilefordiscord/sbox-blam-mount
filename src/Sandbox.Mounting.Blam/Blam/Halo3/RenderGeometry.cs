@@ -164,8 +164,8 @@ public sealed class GeometryVertices
 // Static lighting of one vertex lit per vertex: the dominant light intensity and the L1 SH coefficients (RGB each).
 public readonly record struct VertexLighting( Vector3 Intensity, Vector3 C0, Vector3 C1, Vector3 C2, Vector3 C3 );
 
-// Reach per-vertex dual-vMF lighting (format 6, 6 bytes per vertex): index into direction_lut_1002, lobe bandwidth (0..1), and unscaled linear lobe and ambient colours.
-public readonly record struct ReachVertexLighting( byte DirectionIndex, float Bandwidth, Vector3 Lobe, Vector3 Ambient );
+// Reach per-vertex dual-vMF lighting (format 6, 6 bytes per vertex): index into direction_lut_1002, the analytic light's visibility (0, 1/9, 4/9, 1), and the lobe and ambient colours before the buffer's HDR scale.
+public readonly record struct ReachVertexLighting( byte DirectionIndex, float Visibility, Vector3 Lobe, Vector3 Ambient );
 
 // The render geometry struct (0x84) of a mode / sbsp / Lbsp / pmdf tag and its render_geometry_api_resource_definition (geometry.md §1).
 public sealed class RenderGeometry
@@ -606,7 +606,7 @@ public sealed class RenderGeometry
 		return result;
 	}
 
-	// Reach per-vertex lighting buffer (format 6, stride 4): 6 packed bytes per vertex (direction LUT index, 2-bit bandwidth, RGB555 ambient, RGB8 lobe).
+	// Reach per-vertex lighting buffer (format 6, stride 4): 6 packed bytes per vertex (direction LUT index, 2-bit visibility, RGB555 ambient, RGB8 lobe); the bandwidth is always 1.
 	public static ReachVertexLighting[] DecodeReachVertexLighting( VertexBuffer buffer, int vertexCount = -1 )
 	{
 		Expect( buffer, 6, 4 );
@@ -620,10 +620,10 @@ public sealed class RenderGeometry
 			var x = v[0];
 			var zw = BinaryPrimitives.ReadUInt16LittleEndian( v[1..] );
 			var dirIndex = (byte)(x & 0x7F);
-			var bw = (((zw & 1) << 1) | (x >> 7)) / 3f;
+			var vis = (((zw & 1) << 1) | (x >> 7)) / 3f;
 			var lobe = new Vector3( v[3] / 255f, v[4] / 255f, v[5] / 255f );
 			var ambient = new Vector3( ((zw >> 1) & 31) / 31f, ((zw >> 6) & 31) / 31f, ((zw >> 11) & 31) / 31f );
-			result[i] = new ReachVertexLighting( dirIndex, bw * bw, lobe * lobe, ambient * ambient );
+			result[i] = new ReachVertexLighting( dirIndex, vis * vis, lobe * lobe, ambient * ambient );
 		}
 		return result;
 	}

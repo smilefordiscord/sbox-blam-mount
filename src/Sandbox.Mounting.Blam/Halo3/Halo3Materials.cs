@@ -21,8 +21,14 @@ enum Halo3Lighting
 	// A colour per vertex (Halo3Vertex.Sh0.rgb) as the whole light, diffuse only: MCC's static_per_vertex_color, which lights sky models from their baked vertex colours.
 	VertexColor,
 
-	// A neutral ambient plus the s&box sun, for a game whose baked light the mount doesn't read yet (Reach's dual-vMF, Gen3StaticLighting).
+	// A neutral ambient plus the s&box sun, for baked light the mount doesn't read yet (Reach's vMF lightmaps).
 	Flat,
+
+	// Reach's dual-vMF light per vertex (Halo3Vertex.Sh0..Sh3 as ReachVmf lays it out).
+	VmfPerVertex,
+
+	// One Reach vMF probe for the whole mesh (Halo3Lightmap.SetProbe with a ReachVmf probe); s&box's lighting until then.
+	VmfProbe,
 }
 
 // Materials for Halo 3 render method tags (rmsh, rmtr, rmfl, rmhg, rmw, rmd, rmcs, rmct): halo3_shader.shader and its variants.
@@ -124,6 +130,8 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			Exposures.Clear();
 		lock ( Atmospheres )
 			Atmospheres.Clear();
+		lock ( VmfLights )
+			VmfLights.Clear();
 	}
 
 	// A material for a render method tag, or null for one that isn't drawn this way (particles, beams, light volumes...).
@@ -190,6 +198,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		if ( albedoDecal is not null && ShaderTag.Get( albedoDecal ) is { } decalTag )
 			AddModelDecalAlbedo( material, decalTag );
 		SetLighting( material, lighting, lightmap );
+		SetLook( material, shader.Cache );
 		material.SetParam( "g_flExposureStops", CameraExposure( shader.Cache ) );
 		if ( cubemap is not null && UsesDynamicCubemap( tag ) )
 			SetDynamicCubemap( material, cubemap );
@@ -231,12 +240,52 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			mount.Logger.Info( $"{tag.Definition.Tag.Path} render methods aren't world materials here, first {tag.Tag.Path}" );
 	}
 
-	// The lighting path a game's surfaces take: its baked light where the mount reads that game's format, flat otherwise.
+	// The lighting path a game's surfaces take: Reach's vMF form of the same path, flat where the mount doesn't read its baked light yet (lightmaps).
 	static Halo3Lighting StaticLighting( CacheFile cache, Halo3Lighting lighting ) => cache.Game.StaticLighting switch
 	{
-		Gen3StaticLighting.DualVmf => Halo3Lighting.Flat,
+		Gen3StaticLighting.DualVmf => lighting switch
+		{
+			Halo3Lighting.PerVertex => Halo3Lighting.VmfPerVertex,
+			Halo3Lighting.Probe => Halo3Lighting.VmfProbe,
+			Halo3Lighting.PerPixel => Halo3Lighting.Flat,
+			_ => lighting,
+		},
 		_ => lighting,
 	};
+
+	// Reach's materials: its fog and composite (Gen3Look.Reach), and for its vMF light the sky's sun as the analytic light and the area specular table.
+	void SetLook( Material material, CacheFile cache )
+	{
+		if ( cache.Game.Look == Gen3Look.Reach )
+			material.SetParam( "g_flReachLook", 1f );
+		if ( cache.Game.StaticLighting != Gen3StaticLighting.DualVmf || VmfLightFor( cache ) is not { } vmf )
+			return;
+		if ( vmf.Sun is { } sun )
+		{
+			material.SetParam( "g_vVmfSun", new Vector4( sun.DominantDirection.X, sun.DominantDirection.Y, sun.DominantDirection.Z, 1 ) );
+			material.SetParam( "g_vVmfSunColor", new Vector3( sun.DominantIntensity.X, sun.DominantIntensity.Y, sun.DominantIntensity.Z ) );
+		}
+		if ( vmf.DiffusePower is not null )
+			SetBindless( material, "g_flVmfDiffusePower", vmf.DiffusePower );
+	}
+
+	readonly Dictionary<CacheFile, (LightProbe Sun, Texture DiffusePower)> VmfLights = new();
+
+	// A map's sky lighting (its sun) and rasterizer\diffuse_power_specular\diffuse_power, read once.
+	(LightProbe Sun, Texture DiffusePower)? VmfLightFor( CacheFile cache )
+	{
+		lock ( VmfLights )
+		{
+			if ( VmfLights.TryGetValue( cache, out var known ) )
+				return known;
+		}
+		var sun = cache.Scenario is { } scenario && !scenario.Data.IsNull ? ScenarioObjectsBuilder.SkyLighting( new ScenarioTag( scenario ) ) : null;
+		var table = cache.FindTag( ReachVmf.DiffusePowerPath, "bitm" ) is { } tag ? Texture.Load( mount.TexturePath( tag.Path ) ) : null;
+		var found = (sun is { DominantIntensity: var i } && i != System.Numerics.Vector3.Zero ? sun : null, table is { IsError: false } ? table : null);
+		lock ( VmfLights )
+			VmfLights[cache] = found;
+		return found;
+	}
 
 	// Whether a shader's environment map is the dynamic one, the only one that reflects a BSP's baked cube map (decorator sets have none).
 	internal static bool UsesDynamicCubemap( TagEntry shader ) => shader is not null && shader.Class != DecoratorSetClass && UsesDynamicCubemap( ShaderTag.Get( shader ) );
@@ -272,6 +321,8 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			Halo3Lighting.Probe => 3,
 			Halo3Lighting.VertexColor => 4,
 			Halo3Lighting.Flat => 5,
+			Halo3Lighting.VmfPerVertex => 6,
+			Halo3Lighting.VmfProbe => 7,
 			_ => 0,
 		};
 		material.SetParam( "g_flLightingMode", (float)mode );
@@ -667,6 +718,10 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 		("fresnel_color", "g_vFresnelColor", 3),
 		("specular_tint", "g_vSpecularTint", 3),
 		("analytical_specular_contribution", "g_flAnalyticalSpecular", 1),
+		("analytical_roughness", "g_flAnalyticalRoughness", 1),
+		("material_texture_black_roughness", "g_flMaterialTextureBlackRoughness", 1),
+		("material_texture_black_specular_multiplier", "g_flMaterialTextureBlackSpecular", 1),
+		("analytical_power", "g_flAnalyticalPower", 1),
 		("area_specular_contribution", "g_flAreaSpecular", 1),
 		("analytical_anti_shadow_control", "g_flAntiShadowControl", 1),
 		("normal_specular_power", "g_flNormalSpecularPower", 1),
@@ -851,10 +906,10 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 
 	readonly Dictionary<CacheFile, Halo3Atmosphere> Atmospheres = new();
 
-	// The map's atmosphere fog (its most used skya setting), or null for none.
+	// The map's atmosphere fog (its most used skya setting), or null for none; Reach fogs with its fogg height fog instead (ReachFog).
 	public Halo3Atmosphere Atmosphere( CacheFile cache )
 	{
-		if ( cache is null )
+		if ( cache is null || cache.Game.Look != Gen3Look.Halo3 )
 			return null;
 		lock ( Atmospheres )
 		{

@@ -10,6 +10,10 @@ using Vector3 = System.Numerics.Vector3;
 public sealed record CameraFxOffsets
 {
 	public int Size { get; init; } = 0x170;
+
+	// Reach drops the anti-bloom block (+0x28), moving every field after it 8 bytes earlier.
+	public bool AntiBloom { get; init; } = true;
+	public int BloomShift { get; init; }
 }
 
 // A camera_fx_settings (cfxs, 0x170) tag's exposure, bloom and colour grading; a setting flagged "use default" (bit 0 of its flags) takes the next tag's in its chain (a cluster's: the scenario's, then globals\default's).
@@ -96,21 +100,23 @@ public sealed class CameraFxTag
 		ExposureDelay = exposure.F32( 0x1C );
 		ExposureMeasureMix = Scalar( 0x20, 0x24 );
 
-		AntiBloom = Scalar( 0x28, 0x2C );
-		BloomPoint = Scalar( 0x30, 0x34 );
-		InherentBloom = Scalar( 0x40, 0x44 );
-		BloomIntensity = Scalar( 0x50, 0x54 );
-		LargeColor = Source( 0x60 ).Vec3( 0x64 );
-		MediumColor = Source( 0x70 ).Vec3( 0x74 );
-		SmallColor = Source( 0x80 ).Vec3( 0x84 );
-		BlingIntensity = Scalar( 0x90, 0x94 );
-		BlingLength = Scalar( 0xA0, 0xA4 );
-		BlingSpikes = d.I16( 0xC2 );
-		SelfIllumPreferredExposure = Scalar( 0xC4, 0xC8 );
-		SelfIllumExposureChange = Scalar( 0xD4, 0xD8 );
+		var at = tag.Cache.Game.Offsets.CameraFx;
+		int B( int h3Offset ) => h3Offset + at.BloomShift;
+		AntiBloom = at.AntiBloom ? Scalar( 0x28, 0x2C ) : 0;
+		BloomPoint = Scalar( B( 0x30 ), B( 0x34 ) );
+		InherentBloom = Scalar( B( 0x40 ), B( 0x44 ) );
+		BloomIntensity = Scalar( B( 0x50 ), B( 0x54 ) );
+		LargeColor = Source( B( 0x60 ) ).Vec3( B( 0x64 ) );
+		MediumColor = Source( B( 0x70 ) ).Vec3( B( 0x74 ) );
+		SmallColor = Source( B( 0x80 ) ).Vec3( B( 0x84 ) );
+		BlingIntensity = Scalar( B( 0x90 ), B( 0x94 ) );
+		BlingLength = Scalar( B( 0xA0 ), B( 0xA4 ) );
+		BlingSpikes = d.I16( B( 0xC2 ) );
+		SelfIllumPreferredExposure = Scalar( B( 0xC4 ), B( 0xC8 ) );
+		SelfIllumExposureChange = Scalar( B( 0xD4 ), B( 0xD8 ) );
 
-		// ODST's camera fx end before the SSAO, colour grading and lightshafts.
-		if ( tag.Cache.Game.Offsets.CameraFx.Size <= 0xE4 )
+		// ODST's and Reach's camera fx end before the SSAO, colour grading and lightshafts.
+		if ( at.Size <= 0xE4 )
 		{
 			ColorGradingCounts = [0, 0, 0, 0, 0, 0];
 			BrightnessContrast = [];
