@@ -36,6 +36,9 @@ public enum ParticleInput : byte
 	ParticleCorrelation6 = 22,
 	ParticleCorrelation7 = 23,
 	ParticleCorrelation8 = 24,
+	ReachCorrelation8 = 25,
+	ReachSystemCorrelation3 = 26,
+	ReachSystemCorrelation4 = 27,
 }
 
 // A property of an emitter, particle or movement (0x20 bytes): u8 input, u8 range input, u8 output modifier (1 plus, 2 times), u8 modifier input, the function's data reference, a runtime constant and flags.
@@ -95,7 +98,17 @@ public enum EmissionShape : byte
 	Debris = 8,
 	Line = 9,
 	BreakableSurface = 10,
+	CustomPoints = 11,
+	BoatHullSurface = 12,
+	Cube = 13,
+	Cylinder = 14,
+	UnweightedLine = 15,
+	Plane = 16,
+	Jetwash = 17,
 }
+
+// One looping sound attached to an effect (effe +0x38 block in Reach, single reference in Halo 3 and ODST).
+public sealed record EffectLoopingSound( TagEntry Sound, int Location, int Event );
 
 // A particle movement (pmov, or an emitter's own copy): type 0 physics (parameters 0 gravity scale, 1 air friction, 2 rotational friction), 1 collider (0 friction, 1 elasticity), 2 swarm, 3 wind.
 public sealed record ParticleMovement( int Type, IReadOnlyDictionary<int, ParticleProperty> Parameters )
@@ -109,25 +122,67 @@ public sealed record ParticleMovement( int Type, IReadOnlyDictionary<int, Partic
 	public ParticleProperty Parameter( int id ) => Parameters.GetValueOrDefault( id ) ?? ParticleProperty.None;
 }
 
-// Where a game moved the effect fields from Halo 3's: the emitter element and its fields from the bounding radius on, and a particle system's location index.
+// Where a game moved the effect fields from Halo 3's.
 public sealed record EffectOffsets
 {
+	public int LoopStartEvent { get; init; } = 0x18;
+	public int LocationSize { get; init; } = 0xC;
+	public int EventSize { get; init; } = EffectEvent.Size;
+	public bool LoopingSoundsIsBlock { get; init; }
+	public int AlwaysPlayDistance { get; init; } = 0x4C;
+	public int NeverPlayDistance { get; init; } = 0x50;
+
+	public bool EventFlagsIsU16 { get; init; }
+	public int EventShift { get; init; }
+
+	public int PartSize { get; init; } = EffectPart.Size;
+	public int PartShift { get; init; }
+
+	public int ParticleSystemSize { get; init; } = EffectParticleSystem.Size;
+	public int ParticleSystemLocation { get; init; } = 0x14;
+	public int ParticleSystemFlags { get; init; } = 0x22;
+	public bool ParticleSystemFlagsIsU32 { get; init; }
+	public IReadOnlyList<(int From, int Shift)> ParticleSystemShifts { get; init; } = [];
+
 	public int EmitterSize { get; init; } = 0x2F0;
 	public IReadOnlyList<(int From, int Shift)> EmitterShifts { get; init; } = [];
-	public int ParticleSystemLocation { get; init; } = 0x14;
+	public int EmitterCustomShape { get; init; } = -1;
+	public int EmitterAxisScale { get; init; } = -1;
+	public bool EmitterDirectionIsVector { get; init; }
+	public bool EmitterMovementFlagsIsU16 { get; init; }
+	public int EmitterTurbulenceTexture { get; init; } = -1;
 
-	// The beam, contrail and light volume system elements, whose runtime tails differ.
+	public IReadOnlyList<(int From, int Shift)> ParticleShifts { get; init; } = [];
+	public int ParticlePalette { get; init; } = -1;
+	public int MovementTurbulenceTexture { get; init; } = -1;
+
+	// The beam, contrail and light volume system elements and shifts.
 	public int BeamSize { get; init; } = BeamSystem.Size;
+	public IReadOnlyList<(int From, int Shift)> BeamShifts { get; init; } = [];
 	public int ContrailSize { get; init; } = ContrailSystem.Size;
-	public int LightVolumeSize { get; init; } = LightVolume.Size;
+	public IReadOnlyList<(int From, int Shift)> ContrailShifts { get; init; } = [];
+	public int LightVolumeSize { get; init; } = Tags.LightVolume.Size;
+	public IReadOnlyList<(int From, int Shift)> LightVolumeShifts { get; init; } = [];
+	public int LightVolumeLodFlags { get; init; } = -1;
 
-	// A Halo 3 emitter offset in this game's emitter.
+	public int ParticleSystem( int offset ) => Gen3Offsets.Shift( ParticleSystemShifts, offset );
 	public int Emitter( int offset ) => Gen3Offsets.Shift( EmitterShifts, offset );
+	public int Particle( int offset ) => Gen3Offsets.Shift( ParticleShifts, offset );
+	public int Beam( int offset ) => Gen3Offsets.Shift( BeamShifts, offset );
+	public int Contrail( int offset ) => Gen3Offsets.Shift( ContrailShifts, offset );
+	public int LightVolume( int offset ) => Gen3Offsets.Shift( LightVolumeShifts, offset );
 }
 
-// An emitter of a particle system (0x2F0 in Halo 3).
+// An emitter of a particle system (0x2F0 in Halo 3, 0x2EC in ODST, 0x31C in Reach).
 public sealed class EffectEmitter
 {
+	readonly TagEntry _customShape;
+	readonly Vector3 _axisScale;
+	readonly bool _directionIsVector;
+	readonly Vector3 _directionVectorFrom;
+	readonly Vector3 _directionVectorTo;
+	readonly TagEntry _turbulenceTexture;
+
 	public string Name { get; }
 	public EmissionShape Shape { get; }
 	public int Flags { get; }
@@ -136,7 +191,7 @@ public sealed class EffectEmitter
 	public Vector3 OffsetTo { get; }
 	public ParticleProperty Direction { get; }
 
-	// The relative direction's two ends: (yaw, pitch) radians.
+	// The relative direction's two ends: (yaw, pitch) radians in Halo 3 and ODST.
 	public Vector2 DirectionFrom { get; }
 	public Vector2 DirectionTo { get; }
 	public ParticleProperty EmissionRadius { get; }
@@ -166,12 +221,23 @@ public sealed class EffectEmitter
 		Name = e.StringId( 0x0 ) ?? "";
 		Shape = (EmissionShape)e.U8( 0x4 );
 		Flags = e.U8( 0x5 );
+		_customShape = at.EmitterCustomShape >= 0 ? e.Reference( at.EmitterCustomShape ) : null;
+		_axisScale = at.EmitterAxisScale >= 0 ? e.Vec3( at.EmitterAxisScale ) : Vector3.One;
 		Offset = ParticleProperty.Read( e, at.Emitter( 0x18 ) );
 		OffsetFrom = e.Vec3( at.Emitter( 0x38 ) );
 		OffsetTo = e.Vec3( at.Emitter( 0x44 ) );
 		Direction = ParticleProperty.Read( e, at.Emitter( 0x50 ) );
-		DirectionFrom = e.Vec2( at.Emitter( 0x74 ) );
-		DirectionTo = e.Vec2( at.Emitter( 0x80 ) );
+		_directionIsVector = at.EmitterDirectionIsVector;
+		if ( _directionIsVector )
+		{
+			_directionVectorFrom = e.Vec3( at.Emitter( 0x70 ) );
+			_directionVectorTo = e.Vec3( at.Emitter( 0x7C ) );
+		}
+		else
+		{
+			DirectionFrom = e.Vec2( at.Emitter( 0x74 ) );
+			DirectionTo = e.Vec2( at.Emitter( 0x80 ) );
+		}
 		EmissionRadius = ParticleProperty.Read( e, at.Emitter( 0x88 ) );
 		EmissionAngle = ParticleProperty.Read( e, at.Emitter( 0xA8 ) );
 		EmissionAxisAngle = ParticleProperty.Read( e, at.Emitter( 0xC8 ) );
@@ -180,8 +246,9 @@ public sealed class EffectEmitter
 		EmissionRate = ParticleProperty.Read( e, at.Emitter( 0x128 ) );
 		Lifespan = ParticleProperty.Read( e, at.Emitter( 0x148 ) );
 		MovementTemplate = e.Reference( at.Emitter( 0x168 ) );
-		MovementFlags = e.I32( at.Emitter( 0x178 ) );
+		MovementFlags = at.EmitterMovementFlagsIsU16 ? e.U16( at.Emitter( 0x178 ) ) : e.I32( at.Emitter( 0x178 ) );
 		Movements = ParticleMovement.ReadBlock( e, at.Emitter( 0x17C ) );
+		_turbulenceTexture = at.EmitterTurbulenceTexture >= 0 ? e.Reference( at.EmitterTurbulenceTexture ) : null;
 		SelfAcceleration = ParticleProperty.Read( e, at.Emitter( 0x188 ) );
 		AccelerationFrom = e.Vec3( at.Emitter( 0x1A8 ) );
 		AccelerationTo = e.Vec3( at.Emitter( 0x1B4 ) );
@@ -194,6 +261,11 @@ public sealed class EffectEmitter
 		Alpha = ParticleProperty.Read( e, at.Emitter( 0x280 ) );
 		AlphaBlackPoint = ParticleProperty.Read( e, at.Emitter( 0x2A0 ) );
 	}
+
+	public TagEntry GetCustomShape() => _customShape;
+	public Vector3 GetAxisScale() => _axisScale;
+	public (bool IsVector, Vector3 From, Vector3 To) GetDirectionVectors() => (_directionIsVector, _directionVectorFrom, _directionVectorTo);
+	public TagEntry GetTurbulenceTexture() => _turbulenceTexture;
 
 	// Movement flags: 0 physics, 1 collide with structure, 2 media, 3 scenery, 4 vehicles, 5 bipeds, 6 swarm, 7 wind.
 	public bool HasPhysics => (MovementFlags & 0x1) != 0;
@@ -244,15 +316,15 @@ public sealed class EffectParticleSystem
 		Disposition = s.U16( 0x1C );
 		CameraMode = s.U16( 0x1E );
 		SortBias = s.I16( 0x20 );
-		Flags = s.U16( 0x22 );
-		NearFadeRange = s.F32( 0x28 );
-		NearFadeCutoff = s.F32( 0x2C );
-		LodIn = s.F32( 0x34 );
-		LodFeatherIn = s.F32( 0x38 );
-		LodOut = s.F32( 0x40 );
-		LodFeatherOut = s.F32( 0x44 );
-		Emitters = s.Block( 0x4C, at.EmitterSize ).Select( e => new EffectEmitter( e, at ) ).ToList();
-		MaximumLifespan = s.F32( 0x58 );
+		Flags = at.ParticleSystemFlagsIsU32 ? (int)s.U32( at.ParticleSystemFlags ) : s.U16( at.ParticleSystemFlags );
+		NearFadeRange = s.F32( at.ParticleSystem( 0x28 ) );
+		NearFadeCutoff = s.F32( at.ParticleSystem( 0x2C ) );
+		LodIn = s.F32( at.ParticleSystem( 0x34 ) );
+		LodFeatherIn = s.F32( at.ParticleSystem( 0x38 ) );
+		LodOut = s.F32( at.ParticleSystem( 0x40 ) );
+		LodFeatherOut = s.F32( at.ParticleSystem( 0x44 ) );
+		Emitters = s.Block( at.ParticleSystem( 0x4C ), at.EmitterSize ).Select( e => new EffectEmitter( e, at ) ).ToList();
+		MaximumLifespan = s.F32( at.ParticleSystem( 0x58 ) );
 	}
 
 	public bool IsLocal => CoordinateSystem != 0;
@@ -279,20 +351,22 @@ public sealed class EffectParticleSystem
 	}
 }
 
-// A part of an effect event (0x60): a tag (sound, light, decal, object, damage, beam, contrail, light volume...) made at a location.
+// A part of an effect event (0x60 in Halo 3, 0x64 in Reach): a tag (sound, light, decal, object, damage, beam, contrail, light volume...) made at a location.
 public sealed record EffectPart( int Environment, int Disposition, int Location, int SecondaryLocation, int Flags, int CameraMode, TagClass BaseGroup, TagEntry Type,
 	Vector2 VelocityBounds, Vector2 VelocityOrientation, float VelocityConeAngle, Vector2 AngularVelocityBounds, Vector2 RadiusModifierBounds, Vector3 RelativeOffset, Vector2 RelativeOrientation )
 {
 	public const int Size = 0x60;
 
-	public static EffectPart Read( TagView p ) => new( p.U16( 0x0 ), p.U16( 0x2 ), p.I16( 0x4 ), p.I16( 0x6 ), p.U16( 0x8 ), p.U8( 0xB ), p.Class( 0xC ), p.Reference( 0x10 ),
-		p.Vec2( 0x20 ), p.Vec2( 0x28 ), p.F32( 0x30 ), p.Vec2( 0x34 ), p.Vec2( 0x3C ), p.Vec3( 0x44 ), p.Vec2( 0x50 ) );
+	public static EffectPart Read( TagView p ) => Read( p, 0 );
+
+	public static EffectPart Read( TagView p, int shift ) => new( p.U16( 0x0 ), p.U16( 0x2 ), p.I16( 0x4 ), p.I16( 0x6 ), p.U16( 0x8 ), p.U8( 0xB ), p.Class( 0xC ), p.Reference( 0x10 + shift ),
+		p.Vec2( 0x20 + shift ), p.Vec2( 0x28 + shift ), p.F32( 0x30 + shift ), p.Vec2( 0x34 + shift ), p.Vec2( 0x3C + shift ), p.Vec3( 0x44 + shift ), p.Vec2( 0x50 + shift ) );
 }
 
 // An acceleration of an effect event (0x14): pushes nearby objects.
 public sealed record EffectAcceleration( int Location, float Acceleration, float InnerConeAngle, float OuterConeAngle );
 
-// An effect event (0x44): delay, then duration, through which its particle systems emit.
+// An effect event (0x44 in Halo 3, 0x40 in Reach): delay, then duration, through which its particle systems emit.
 public sealed class EffectEvent
 {
 	public const int Size = 0x44;
@@ -308,24 +382,27 @@ public sealed class EffectEvent
 
 	public EffectEvent( TagView e, EffectOffsets at )
 	{
+		var s = at.EventShift;
 		Name = e.StringId( 0x0 ) ?? "";
-		Flags = e.I32( 0x4 );
-		SkipFraction = e.F32( 0xC );
-		Delay = e.Vec2( 0x10 );
-		Duration = e.Vec2( 0x18 );
-		Parts = e.Block( 0x20, EffectPart.Size ).Select( EffectPart.Read ).ToList();
-		Accelerations = e.Block( 0x2C, 0x14 ).Select( a => new EffectAcceleration( a.I16( 0x4 ), a.F32( 0x8 ), a.F32( 0xC ), a.F32( 0x10 ) ) ).ToList();
-		ParticleSystems = e.Block( 0x38, EffectParticleSystem.Size ).Select( s => new EffectParticleSystem( s, at ) ).ToList();
+		Flags = at.EventFlagsIsU16 ? e.U16( 0x4 ) : e.I32( 0x4 );
+		SkipFraction = e.F32( 0xC + s );
+		Delay = e.Vec2( 0x10 + s );
+		Duration = e.Vec2( 0x18 + s );
+		Parts = e.Block( 0x20 + s, at.PartSize ).Select( p => EffectPart.Read( p, at.PartShift ) ).ToList();
+		Accelerations = e.Block( 0x2C + s, 0x14 ).Select( a => new EffectAcceleration( a.I16( 0x4 ), a.F32( 0x8 ), a.F32( 0xC ), a.F32( 0x10 ) ) ).ToList();
+		ParticleSystems = e.Block( 0x38 + s, at.ParticleSystemSize ).Select( ps => new EffectParticleSystem( ps, at ) ).ToList();
 	}
 
 	// Flags: 0 disabled for debugging, 1 particles die when the effect ends.
 	public bool Disabled => (Flags & 0x1) != 0;
 }
 
-// An effect tag (effe, 0x68; Assembly's Halo3 effe.xml as documentation, checked against the data by BlamInspect h3 effects).
+// An effect tag (effe, 0x68 in Halo 3, 0x60 in Reach).
 public sealed class EffectTag
 {
 	public static readonly TagClass Class = new( "effe" );
+
+	readonly IReadOnlyList<EffectLoopingSound> _loopingSounds;
 
 	public TagEntry Tag { get; }
 
@@ -348,20 +425,35 @@ public sealed class EffectTag
 	{
 		Tag = tag;
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.Effect;
 		Flags = d.I32( 0x0 );
 		FixedRandomSeed = d.I32( 0x4 );
 		RestartIfWithin = d.F32( 0x8 );
 		ContinueIfWithin = d.F32( 0xC );
 		DeathDelay = d.F32( 0x10 );
-		LoopStartEvent = d.I16( 0x18 );
-		Locations = d.Block( 0x20, 0xC ).Select( l => l.StringId( 0x0 ) ?? "" ).ToList();
-		Events = d.Block( 0x2C, EffectEvent.Size ).Select( e => new EffectEvent( e, tag.Cache.Game.Offsets.Effect ) ).ToList();
-		LoopingSound = d.Reference( 0x38 );
-		LoopingSoundLocation = d.I8( 0x48 );
-		BindScaleToEvent = d.I8( 0x49 );
-		AlwaysPlayDistance = d.F32( 0x4C );
-		NeverPlayDistance = d.F32( 0x50 );
+		LoopStartEvent = d.I16( at.LoopStartEvent );
+		Locations = d.Block( 0x20, at.LocationSize ).Select( l => l.StringId( 0x0 ) ?? "" ).ToList();
+		Events = d.Block( 0x2C, at.EventSize ).Select( e => new EffectEvent( e, at ) ).ToList();
+		if ( at.LoopingSoundsIsBlock )
+		{
+			_loopingSounds = d.Block( 0x38, 0x14 ).Select( l => new EffectLoopingSound( l.Reference( 0x0 ), l.I16( 0x10 ), l.I16( 0x12 ) ) ).ToList();
+			var first = _loopingSounds.FirstOrDefault( l => l.Sound is { Address: not 0 } );
+			LoopingSound = first?.Sound;
+			LoopingSoundLocation = first?.Location ?? -1;
+			BindScaleToEvent = first?.Event ?? -1;
+		}
+		else
+		{
+			LoopingSound = d.Reference( 0x38 );
+			LoopingSoundLocation = d.I8( 0x48 );
+			BindScaleToEvent = d.I8( 0x49 );
+			_loopingSounds = LoopingSound is { Address: not 0 } ? [new EffectLoopingSound( LoopingSound, LoopingSoundLocation, BindScaleToEvent )] : [];
+		}
+		AlwaysPlayDistance = d.F32( at.AlwaysPlayDistance );
+		NeverPlayDistance = d.F32( at.NeverPlayDistance );
 	}
+
+	public IReadOnlyList<EffectLoopingSound> GetLoopingSounds() => _loopingSounds;
 
 	public bool RunsEventsInParallel => (Flags & 0x2) != 0;
 	public bool DeletedWhenAttachmentDeactivates => (Flags & 0x1) != 0;
@@ -375,10 +467,13 @@ public sealed class EffectTag
 	public static bool IsEffect( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;
 
 	// The parts of the effect's enabled events (effe +0x2C) with their event's delay (lower bound, seconds), without reading the rest of the events.
-	public static IEnumerable<(EffectPart Part, float Delay)> EnabledParts( TagEntry tag ) =>
-		tag.Data.Block( 0x2C, EffectEvent.Size )
-			.Where( e => (e.I32( 4 ) & 1) == 0 )
-			.SelectMany( e => e.Block( 0x20, EffectPart.Size ).Select( p => (EffectPart.Read( p ), e.F32( 0x10 )) ) );
+	public static IEnumerable<(EffectPart Part, float Delay)> EnabledParts( TagEntry tag )
+	{
+		var at = tag.Cache.Game.Offsets.Effect;
+		return tag.Data.Block( 0x2C, at.EventSize )
+			.Where( e => ((at.EventFlagsIsU16 ? e.U16( 4 ) : e.I32( 4 )) & 1) == 0 )
+			.SelectMany( e => e.Block( 0x20 + at.EventShift, at.PartSize ).Select( p => (EffectPart.Read( p, at.PartShift ), e.F32( 0x10 + at.EventShift )) ) );
+	}
 
 	public override string ToString() => Tag.ToString();
 }
@@ -386,10 +481,12 @@ public sealed class EffectTag
 // An effect, particle or sound a particle makes at its birth, collision or death (prt3 attachments, 0x14).
 public sealed record ParticleAttachment( TagEntry Type, int Trigger, int Flags, ParticleInput PrimaryScale, ParticleInput SecondaryScale );
 
-// A particle tag (prt3, 0x194).
+// A particle tag (prt3, 0x194 in Halo 3, 0x1F0 in Reach).
 public sealed class ParticleTag
 {
 	public static readonly TagClass Class = new( "prt3" );
+
+	readonly TagEntry _palette;
 
 	public TagEntry Tag { get; }
 
@@ -400,7 +497,7 @@ public sealed class ParticleTag
 	// Appearance flags: 0 random U mirror, 1 random V mirror, 2 random starting rotation, 3 tint from lightmap, 4 tint from diffuse texture, 5 bitmap authored vertically, 6 intensity affects alpha, 7 fade when viewed edge-on, 8 motion blur, 9 double sided.
 	public int AppearanceFlags { get; }
 
-	// 0 screen facing, 1 camera facing, 2 parallel to direction, 3 perpendicular to direction, 4 vertical, 5 horizontal, 6 local vertical, 7 local horizontal, 8 world, 9 velocity horizontal.
+	// 0 screen facing, 1 camera facing, 2 parallel to direction, 3 perpendicular to direction, 4 vertical, 5 horizontal, 6 local vertical, 7 local horizontal, 8 world, 9 velocity horizontal, 10 local.
 	public int BillboardStyle { get; }
 	public int FirstSequence { get; }
 	public int SequenceCount { get; }
@@ -430,31 +527,35 @@ public sealed class ParticleTag
 	{
 		Tag = tag;
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.Effect;
 		Flags = d.I32( 0x0 );
 		Attachments = d.Block( 0x4, 0x14 ).Select( a => new ParticleAttachment( a.Reference( 0x0 ), a.U8( 0x10 ), a.U8( 0x11 ), (ParticleInput)a.U8( 0x12 ), (ParticleInput)a.U8( 0x13 ) ) ).ToList();
 		AppearanceFlags = d.I32( 0x10 );
 		BillboardStyle = d.U16( 0x14 );
 		FirstSequence = d.I16( 0x16 );
 		SequenceCount = d.I16( 0x18 );
-		CenterOffset = d.Vec2( 0x1C );
-		Curvature = d.F32( 0x24 );
-		AngleFadeRange = d.F32( 0x28 );
-		AngleFadeCutoff = d.F32( 0x2C );
-		AspectRatio = ParticleProperty.Read( d, 0x7C );
-		Color = ParticleProperty.Read( d, 0x9C );
-		Intensity = ParticleProperty.Read( d, 0xBC );
-		Alpha = ParticleProperty.Read( d, 0xDC );
-		AnimationFlags = d.I32( 0xFC );
-		FrameIndex = ParticleProperty.Read( d, 0x100 );
-		AnimationRate = ParticleProperty.Read( d, 0x120 );
-		PaletteAnimation = ParticleProperty.Read( d, 0x140 );
-		Model = d.Reference( 0x160 );
+		CenterOffset = d.Vec2( at.Particle( 0x1C ) );
+		Curvature = d.F32( at.Particle( 0x24 ) );
+		AngleFadeRange = d.F32( at.Particle( 0x28 ) );
+		AngleFadeCutoff = d.F32( at.Particle( 0x2C ) );
+		_palette = at.ParticlePalette >= 0 ? d.Reference( at.ParticlePalette ) : null;
+		AspectRatio = ParticleProperty.Read( d, at.Particle( 0x7C ) );
+		Color = ParticleProperty.Read( d, at.Particle( 0x9C ) );
+		Intensity = ParticleProperty.Read( d, at.Particle( 0xBC ) );
+		Alpha = ParticleProperty.Read( d, at.Particle( 0xDC ) );
+		AnimationFlags = d.I32( at.Particle( 0xFC ) );
+		FrameIndex = ParticleProperty.Read( d, at.Particle( 0x100 ) );
+		AnimationRate = ParticleProperty.Read( d, at.Particle( 0x120 ) );
+		PaletteAnimation = ParticleProperty.Read( d, at.Particle( 0x140 ) );
+		Model = d.Reference( at.Particle( 0x160 ) );
 
-		var sprite = d.Block( 0x17C, 0x10 );
+		var sprite = d.Block( at.Particle( 0x17C ), 0x10 );
 		SpriteRectangle = sprite.Count > 0 ? sprite[0].Vec4( 0 ) : new System.Numerics.Vector4( -1, -1, 2, 2 );
-		var frames = d.Block( 0x188, 0x10 );
+		var frames = d.Block( at.Particle( 0x188 ), 0x10 );
 		Frames = frames.Skip( 1 ).Select( f => f.Vec4( 0 ) ).ToList();
 	}
+
+	public TagEntry GetPalette() => _palette;
 
 	public bool DiesAtRest => (Flags & 0x1) != 0;
 	public bool DiesOnStructureCollision => (Flags & 0x2) != 0;
@@ -472,10 +573,12 @@ public sealed class ParticleTag
 	public override string ToString() => Tag.ToString();
 }
 
-// A particle movement tag (pmov, 0x20): its template, flags (as an emitter's movement flags) and movements.
+// A particle movement tag (pmov, 0x20 in Halo 3, 0x30 in Reach): its template, flags (as an emitter's movement flags) and movements.
 public sealed class ParticleMovementTag
 {
 	public static readonly TagClass Class = new( "pmov" );
+
+	readonly TagEntry _turbulenceTexture;
 
 	public TagEntry Tag { get; }
 	public TagEntry Template { get; }
@@ -486,13 +589,17 @@ public sealed class ParticleMovementTag
 	{
 		Tag = tag;
 		var d = tag.Data;
+		var at = tag.Cache.Game.Offsets.Effect;
 		Template = d.Reference( 0x0 );
 		Flags = d.I32( 0x10 );
 		Movements = ParticleMovement.ReadBlock( d, 0x14 );
+		_turbulenceTexture = at.MovementTurbulenceTexture >= 0 ? d.Reference( at.MovementTurbulenceTexture ) : null;
 	}
+
+	public TagEntry GetTurbulenceTexture() => _turbulenceTexture;
 }
 
-// An effect or other tag an object carries at a marker (Halo 3 obje attachments +0xBC, Reach +0x104, 0x20: type 0x0, marker 0x10, change colour 0x14, primary scale 0x18, secondary scale 0x1C).
+// An effect or other tag an object carries at a marker (obje attachments).
 public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeColor, string PrimaryScale, string SecondaryScale )
 {
 	public static IReadOnlyList<ObjectAttachment> Read( TagEntry objectTag )
@@ -500,12 +607,9 @@ public sealed record ObjectAttachment( TagEntry Type, string Marker, int ChangeC
 		if ( !ObjectTag.IsObject( objectTag ) )
 			return [];
 
-		var l = objectTag.Cache.Layouts.ObjectDefinition;
-		var e = l.Element( "attachments" );
-		var color = e.Field( "change color" );
-		return objectTag.Data.Block( l.Offset( "attachments" ), e.Size )
-			.Select( a => new ObjectAttachment( a.Reference( e.Offset( "type" ) ), a.StringId( e.Offset( "marker" ) ) ?? "", color.Width == 8 ? a.U8( color.Offset ) : a.U16( color.Offset ),
-				a.StringId( e.Offset( "primary scale" ) ) ?? "", a.StringId( e.Offset( "secondary scale" ) ) ?? "" ) )
+		var at = objectTag.Cache.Game.Offsets.SoundPlacements;
+		return objectTag.Data.Block( at.AttachmentsBlock, at.AttachmentSize )
+			.Select( a => new ObjectAttachment( a.Reference( at.AttachmentType ), a.StringId( at.AttachmentMarker ) ?? "", a.U16( at.AttachmentMarker + 4 ), a.StringId( at.AttachmentPrimaryScale ) ?? "", a.StringId( at.AttachmentSecondaryScale ) ?? "" ) )
 			.Where( a => a.Type is not null && a.Type.Address != 0 )
 			.ToList();
 	}

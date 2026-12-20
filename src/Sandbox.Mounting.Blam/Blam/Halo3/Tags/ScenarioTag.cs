@@ -323,6 +323,9 @@ public sealed record ScenarioOffsets
 	public int CubemapSize { get; init; } = 0x10;
 	public int CubemapPosition { get; init; } = 0x0;
 
+	// Reach's sLdT lists one Lbsp per BSP in BSP order, placeholders included.
+	public bool LightmapBspsInOrder { get; init; }
+
 	public PlacementBlock Placement( PlacementKind kind ) => Placements.First( b => b.Kind == kind );
 }
 

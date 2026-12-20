@@ -11,8 +11,9 @@ public sealed record LensFlareOffsets
 {
 	public IReadOnlyList<(int From, int Shift)> Shifts { get; init; } = [];
 
-	// A reflection: the element, its bitmap index and override (negative: none), rotation and axis offsets, colour, modulation factor and tint power.
+	// A reflection: the element, whether its flags are one byte (Reach), its bitmap index and override (negative: none), rotation and axis offsets, colour, modulation factor and tint power.
 	public int ReflectionSize { get; init; } = 0x9C;
+	public bool ReflectionFlagsIsByte { get; init; }
 	public int ReflectionBitmapIndex { get; init; } = 0x4;
 	public int ReflectionBitmapOverride { get; init; } = 0x8;
 	public int ReflectionRotationOffset { get; init; } = 0x18;
@@ -68,7 +69,7 @@ public sealed class LensFlareTag
 		FarFadeDistance = d.F32( at.Move( 0x20 ) );
 		Bitmap = d.Reference( at.Move( 0x24 ) );
 		Flags = d.U16( at.Move( 0x34 ) );
-		Reflections = d.Block( at.Move( 0x44 ), at.ReflectionSize ).Select( r => new LensFlareReflection( r.U16( 0 ), r.I16( at.ReflectionBitmapIndex ),
+		Reflections = d.Block( at.Move( 0x44 ), at.ReflectionSize ).Select( r => new LensFlareReflection( at.ReflectionFlagsIsByte ? r.U8( 0 ) : r.U16( 0 ), r.I16( at.ReflectionBitmapIndex ),
 			at.ReflectionBitmapOverride < 0 ? null : r.Reference( at.ReflectionBitmapOverride ), r.F32( at.ReflectionRotationOffset ), r.F32( at.ReflectionAxisOffset ),
 			Value( r, at.ReflectionRadius ), Value( r, at.ReflectionScaleX ), Value( r, at.ReflectionScaleY ), Value( r, at.ReflectionBrightness ),
 			r.Vec3( at.ReflectionColor ), r.F32( at.ReflectionModulationFactor ), r.F32( at.ReflectionTintPower ) ) ).ToList();
