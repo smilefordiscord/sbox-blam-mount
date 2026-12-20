@@ -162,6 +162,7 @@ public sealed class AnimationClip {
 		public List<FileFrame> Frames { get; set; } = new();
 		public List<float[]> FrameInfo { get; set; }
 		public FilePoseOverlay PoseOverlay { get; set; }
+		public List<int> ObjectSpace { get; set; }
 	}
 
 	sealed class FilePoseOverlay {
@@ -201,6 +202,9 @@ public sealed class AnimationClip {
 		public Rotation[] Rotation;
 		public Vector3[] Position;
 		public float[] Scale;
+
+		// Reach overlay node whose deltas apply to its model-space pose (jmad extra slot 3).
+		public bool ObjectSpace;
 	}
 
 	public int FrameCount { get; private init; }
@@ -256,6 +260,9 @@ public sealed class AnimationClip {
 				if ( track.Position is not null && k.Position is { Length: 3 } p ) track.Position[f] = new Vector3( p[0], p[1], p[2] );
 				if ( track.Scale is not null && k.Scale is { } s ) track.Scale[f] = s;
 			}
+		}
+		foreach ( var node in file.ObjectSpace ?? [] ) {
+			if ( node >= 0 && node < file.Nodes.Count && clip.Tracks.TryGetValue( file.Nodes[node].Name, out var track ) ) track.ObjectSpace = true;
 		}
 		return clip;
 	}

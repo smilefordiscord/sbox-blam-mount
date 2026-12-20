@@ -796,17 +796,29 @@ public sealed class SpartanAnimation {
 			_stage[i] = local;
 
 			// With both grids the raised one shows in full; the lowered one only before the grid has faded in at all.
-			if ( aimUp is not null && aimDown is not null ) {
-				if ( aimWeight < 0.0001f ) local = AimingGrid( local, _aimDown, aimDown[i], 1 );
-				else local = AimingGrid( local, _aimUp, aimUp[i], 1 );
-			}
-			else if ( aimUp is not null ) local = AimingGrid( local, _aimUp, aimUp[i], aimWeight );
-			else if ( aimDown is not null ) local = AimingGrid( local, _aimDown, aimDown[i], aimWeight );
+			var (aimClip, aimTrack, aimAt) = aimUp is not null && aimDown is not null
+				? aimWeight < 0.0001f ? (_aimDown, aimDown[i], 1f) : (_aimUp, aimUp[i], 1f)
+				: aimUp is not null ? (_aimUp, aimUp[i], aimWeight)
+				: aimDown is not null ? (_aimDown, aimDown[i], aimWeight)
+				: (null, null, 0f);
+			var throttleTrack = _throttleOverlay?.Frames.PoseOverlay is not null ? throttleTracks?[i] : null;
 
-			if ( throttleTracks?[i] is { } tt && _throttleOverlay.Frames.PoseOverlay is { } tpo ) {
-				const float MaxTiltRad = MathF.PI / 3f;
-				local = PoseOverlayGrid( local, _throttleOverlay, tt, tpo, -_flightThrottle.y * MaxTiltRad, _flightThrottle.x * MaxTiltRad, 1f );
+			// A Reach object-space node (jmad extra slot 3) takes its grids over its model-space pose before them, then goes back under its posed parent.
+			var objectSpace = aimTrack?.ObjectSpace == true || throttleTrack?.ObjectSpace == true;
+			var model = objectSpace ? ModelSpace( _stage, i ) : local;
+
+			if ( aimClip is not null ) {
+				ref var target = ref aimTrack?.ObjectSpace == true ? ref model : ref local;
+				target = AimingGrid( target, aimClip, aimTrack, aimAt );
 			}
+
+			if ( throttleTrack is not null ) {
+				const float MaxTiltRad = MathF.PI / 3f;
+				ref var target = ref throttleTrack.ObjectSpace ? ref model : ref local;
+				target = PoseOverlayGrid( target, _throttleOverlay, throttleTrack, _throttleOverlay.Frames.PoseOverlay, -_flightThrottle.y * MaxTiltRad, _flightThrottle.x * MaxTiltRad, 1f );
+			}
+
+			if ( objectSpace ) local = _parents[i] >= 0 ? ModelSpace( _current, _parents[i] ).ToLocal( model ) : model;
 
 			if ( grip?[i] is not null && (wholeGrip || _rightArm[i]) ) local = _grip.Frames.Replace( local, bones[i], 0, 0, 0 );
 			if ( leftGrip?[i] is not null && _leftArm[i] ) local = _leftGrip.Frames.Replace( local, bones[i], 0, 0, 0 );
@@ -1048,6 +1060,14 @@ public sealed class SpartanAnimation {
 		var node = _current[index];
 		for ( var parent = _parents[index]; parent >= 0; parent = _parents[parent] )
 			node = _current[parent].ToWorld( node );
+		return node;
+	}
+
+	// A bone's pose relative to the renderer from parent-relative poses.
+	Transform ModelSpace( Transform[] locals, int bone ) {
+		var node = locals[bone];
+		for ( var parent = _parents[bone]; parent >= 0; parent = _parents[parent] )
+			node = locals[parent].ToWorld( node );
 		return node;
 	}
 
