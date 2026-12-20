@@ -16,6 +16,16 @@ public sealed record RenderModelNode( int Index, string Name, int Parent, int Fi
 // A marker on a node; region / permutation -1 = any.
 public sealed record RenderModelMarker( string Name, int Region, int Permutation, int Node, Vector3 Translation, Quaternion Rotation, float Scale );
 
+// Per-game tag offsets for RenderModelTag; defaults are Halo 3.
+public sealed record RenderModelOffsets
+{
+	public int MarkerSize { get; init; } = 0x24;
+	public int MaterialSize { get; init; } = 0x24;
+	public int LightingRed { get; init; } = 0xF4;
+	public int LightingGreen { get; init; } = 0x134;
+	public int LightingBlue { get; init; } = 0x174;
+}
+
 // A render_model (mode) tag (geometry.md §3).
 public sealed class RenderModelTag
 {
@@ -55,11 +65,12 @@ public sealed class RenderModelTag
 		}
 		Nodes = nodes;
 
+		var o = tag.Cache.Game.Offsets.RenderModel;
 		var markers = new List<RenderModelMarker>();
 		foreach ( var g in d.Block( 0x3C, 0x10 ) )
 		{
 			var name = g.StringId( 0 ) ?? "";
-			foreach ( var m in g.Block( 4, 0x24 ) )
+			foreach ( var m in g.Block( 4, o.MarkerSize ) )
 			{
 				markers.Add( new RenderModelMarker( name, m.I8( 0 ), m.I8( 1 ), m.I8( 2 ), m.Vec3( 4 ),
 					new Quaternion( m.F32( 0x10 ), m.F32( 0x14 ), m.F32( 0x18 ), m.F32( 0x1C ) ), m.F32( 0x20 ) ) );
@@ -68,17 +79,17 @@ public sealed class RenderModelTag
 		Markers = markers;
 
 		var materials = new List<TagEntry>();
-		foreach ( var m in d.Block( 0x48, 0x24 ) )
+		foreach ( var m in d.Block( 0x48, o.MaterialSize ) )
 			materials.Add( m.Reference( 0 ) );
 		Materials = materials;
 
 		var sh = new Vector3[9];
 		for ( var k = 0; k < 9; k++ )
-			sh[k] = new Vector3( d.F32( 0xF4 + 4 * k ), d.F32( 0x134 + 4 * k ), d.F32( 0x174 + 4 * k ) );
+			sh[k] = new Vector3( d.F32( o.LightingRed + 4 * k ), d.F32( o.LightingGreen + 4 * k ), d.F32( o.LightingBlue + 4 * k ) );
 		Lighting = LightProbe.FromCoefficients( sh );
 	}
 
-	public RenderGeometry Geometry() => new( Tag.Data, RenderGeometry.RenderModelOffset );
+	public RenderGeometry Geometry() => new( Tag.Data, Tag.Cache.Game.Offsets.RenderGeometry.RenderModelOffset );
 
 	// The mesh a decorator set or other instanced model draws its instances with (mode +0x1C), or -1.
 	public int InstanceMeshIndex() => Tag.Data.I32( 0x1C );

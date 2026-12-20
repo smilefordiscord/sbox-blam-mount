@@ -220,11 +220,12 @@ public sealed record HudSprite( TagEntry Bitmap, int Image, int Width, int Heigh
 	{
 		if ( bitmap is null || bitmap.Address == 0 ) return null;
 		var data = bitmap.Data;
+		var o = bitmap.Cache.Game.Offsets.Bitmap;
 		var index = 0;
 		float left = 0, top = 0, right = 1, bottom = 1;
-		if ( data.Count( 0x54 ) > 0 )
+		if ( data.Count( o.Sequences ) > 0 )
 		{
-			var seq = data.Element( 0x54, 0x40, sequence );
+			var seq = data.Element( o.Sequences, 0x40, sequence );
 			if ( seq.IsNull ) return null;
 			var sprite = seq.Element( 0x34, 0x20, 0 );
 			index = sprite.IsNull ? seq.I16( 0x20 ) : sprite.I16( 0 );
@@ -236,10 +237,10 @@ public sealed record HudSprite( TagEntry Bitmap, int Image, int Width, int Heigh
 				bottom = sprite.F32( 20 );
 			}
 		}
-		var image = data.Element( 0x60, 0x38, index );
+		var image = data.Element( o.Images, 0x38, index );
 		if ( image.IsNull || !(right > left && bottom > top) ) return null;
-		return new( bitmap, index, (int)MathF.Round( (right - left) * image.U16( 4 ) ),
-			(int)MathF.Round( (bottom - top) * image.U16( 6 ) ), left, top, right, bottom )
+		return new( bitmap, index, (int)MathF.Round( (right - left) * image.U16( 4 + o.ImageEntryShift ) ),
+			(int)MathF.Round( (bottom - top) * image.U16( 6 + o.ImageEntryShift ) ), left, top, right, bottom )
 		{
 			Sequence = sequence,
 		};

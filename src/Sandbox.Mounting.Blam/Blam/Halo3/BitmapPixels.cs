@@ -6,17 +6,20 @@ using Blam.Halo3.Tags;
 
 namespace Blam.Halo3;
 
-// The 68 byte control data of a bitmap_texture_interop_resource (bitmaps.md section 2).
+// The control data of a bitmap_texture_interop_resource (68 bytes in Halo 3, 72 in Reach).
 public readonly record struct BitmapInterop( int PrimarySize, int SecondarySize, int Width, int Height, int Depth, int LevelCount, BitmapType Type, bool HighRes, DxgiFormat Format, BitmapCurve Curve )
 {
 	public const int Size = 68;
 
-	public static BitmapInterop? Parse( ReadOnlySpan<byte> control )
+	public static BitmapInterop? Parse( ReadOnlySpan<byte> control ) => Parse( control, Gen3Game.Halo3.Offsets.Bitmap );
+
+	public static BitmapInterop? Parse( ReadOnlySpan<byte> control, BitmapOffsets offsets )
 	{
-		if ( control.Length < Size )
+		if ( control.Length < offsets.InteropSize )
 			return null;
 		return new BitmapInterop( BitConverter.ToInt32( control ), BitConverter.ToInt32( control[0x14..] ), BitConverter.ToUInt16( control[0x28..] ), BitConverter.ToUInt16( control[0x2A..] ),
-			control[0x2C], control[0x2D], (BitmapType)control[0x2E], control[0x2F] != 0, (DxgiFormat)BitConverter.ToUInt32( control[0x30..] ), (BitmapCurve)control[0x35] );
+			control[0x2C], control[0x2D], (BitmapType)control[0x2E], control[0x2F] != 0,
+			(DxgiFormat)BitConverter.ToUInt32( control[offsets.InteropDxgiFormat..] ), (BitmapCurve)control[offsets.InteropCurve] );
 	}
 }
 
@@ -87,7 +90,7 @@ public sealed class BitmapAvailability
 			return BitmapState.NoResource;
 		if ( resources.Get( image.Handle ) is not { } entry )
 			return BitmapState.Stripped;
-		if ( BitmapInterop.Parse( resources.ControlData( entry ) ) is not { } parsed )
+		if ( BitmapInterop.Parse( resources.ControlData( entry ), _cache.Game.Offsets.Bitmap ) is not { } parsed )
 			return BitmapState.NoResource;
 
 		interop = parsed;
@@ -281,7 +284,7 @@ public static class BitmapLayout
 		DxgiFormat.BC1Unorm or DxgiFormat.BC1UnormSrgb or DxgiFormat.BC4Unorm or DxgiFormat.BC4Snorm => 8,
 		DxgiFormat.BC2Unorm or DxgiFormat.BC2UnormSrgb or DxgiFormat.BC3Unorm or DxgiFormat.BC3UnormSrgb or DxgiFormat.BC5Unorm or DxgiFormat.BC5Snorm => 16,
 		DxgiFormat.R32G32B32A32Float => 16,
-		DxgiFormat.R16G16B16A16Float => 8,
+		DxgiFormat.R16G16B16A16Float or DxgiFormat.R16G16B16A16Unorm or DxgiFormat.R16G16B16A16Snorm => 8,
 		DxgiFormat.R8G8B8A8Unorm or DxgiFormat.R8G8B8A8Snorm or DxgiFormat.B8G8R8A8Unorm or DxgiFormat.B8G8R8X8Unorm or DxgiFormat.B8G8R8A8UnormSrgb or DxgiFormat.B8G8R8X8UnormSrgb => 4,
 		DxgiFormat.R8G8Unorm or DxgiFormat.R8G8Snorm or DxgiFormat.B4G4R4A4Unorm => 2,
 		DxgiFormat.R8Unorm or DxgiFormat.A8Unorm => 1,
