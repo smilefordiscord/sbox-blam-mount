@@ -57,11 +57,27 @@ public sealed partial class HavokVehicleSimulation
 	Vector3 contactUp = Vector3.UnitZ;
 	int flipType, flipTicks;
 	bool flipping;
+	int? parentJeepGear, parentStopTicks;
 
 	public bool Braking => braking;
 
 	// Nobody powers the vehicle, nothing flips it, and it has no wheels or its parked damping is fully on: the host may put it to sleep once it is still.
-	public bool Resting => seatPower == 0f && !flipping && (Physics.FrictionPoints.Length == 0 || StopFraction >= 1f);
+	public bool Resting => seatPower == 0f && !flipping && (Physics.FrictionPoints.Length == 0 || EffectiveStopFraction >= 1f);
+
+	// Reach towed trailers mirror their parent jeep's current gear and parked-damping stop counter.
+	public void SyncParentJeep( HavokVehicleSimulation parent )
+	{
+		if ( parent is { Definition.Kind: HavokVehicleKind.HumanJeep } )
+		{
+			parentJeepGear = parent.Engine?.Gear;
+			parentStopTicks = parent.stopTicks;
+		}
+		else
+		{
+			parentJeepGear = null;
+			parentStopTicks = null;
+		}
+	}
 
 	// Each push the last tick's friction and anti-gravity points gave a dynamic body they stand on, opposite to the vehicle's.
 	public IReadOnlyList<VehicleReaction> Reactions => Physics.Reactions;
@@ -325,15 +341,16 @@ public sealed partial class HavokVehicleSimulation
 		stopTicks = quiet && !allLoose && slowEnough ? Math.Min( stopTicks + 1, Rules.IsHalo3 ? 254 : 126 ) : 0;
 	}
 
-	float StopFraction
+	float StopFraction => StopFractionFor( stopTicks );
+
+	float EffectiveStopFraction => parentStopTicks is { } ticks ? StopFractionFor( ticks ) : StopFraction;
+
+	float StopFractionFor( int ticks )
 	{
-		get
-		{
-			var slow = state.LinearVelocity.LengthSquared() < StopSpeedSquared;
-			var enabled = Rules.IsHalo3 ? seatPower == 0f || slow : !input.HasDriver || slow;
-			if ( stopTicks <= (int)MathF.Round( 0.45f * Rules.TicksPerSecond ) || !enabled ) return 0f;
-			return Math.Clamp( (stopTicks * Dt - 0.45f) / 0.8f, 0f, 1f );
-		}
+		var slow = state.LinearVelocity.LengthSquared() < StopSpeedSquared;
+		var enabled = Rules.IsHalo3 ? seatPower == 0f || slow : !input.HasDriver || slow;
+		if ( ticks <= (int)MathF.Round( 0.45f * Rules.TicksPerSecond ) || !enabled ) return 0f;
+		return Math.Clamp( (ticks * Dt - 0.45f) / 0.8f, 0f, 1f );
 	}
 
 	// Kinematic self-righting: angular velocity set about the flip axis each tick, for up to 2 s or until up.z > 0.9.
@@ -491,7 +508,7 @@ public sealed partial class HavokVehicleSimulation
 		o.Upending = flipping;
 		o.Braking = braking;
 		o.EBraking = EBrakeHeld && Definition.Jeep is { HasEBrake: true };
-		o.StopFraction = StopFraction;
+		o.StopFraction = EffectiveStopFraction;
 		o.AirborneTicks = airborneTicks;
 	}
 

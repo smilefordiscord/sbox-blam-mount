@@ -11,14 +11,47 @@ namespace HaloWeapons;
 public sealed partial class Gen3Weapon
 {
 	SpartanAnimation BodyAnimation => Body?.Halo2Animation;
+	bool _bodyIsElite;
 
-	protected override HaloBodyPose CreateBody() => HaloBodyPose.CreateGen3( GameIdent );
+	protected override string BodyGameIdent => GameIdent;
+
+	protected override HaloBodyPose CreateBody()
+	{
+		_bodyIsElite = HaloBodyPose.IsEliteModel( Owner?.Controller?.Renderer?.Model );
+		return HaloBodyPose.CreateGen3( GameIdent, Owner?.Controller?.Renderer?.Model );
+	}
+
+	protected override void SyncBodyForRenderer( SkinnedModelRenderer renderer )
+	{
+		if ( !string.Equals( GameIdent, "haloreach", StringComparison.OrdinalIgnoreCase ) ) return;
+		var elite = HaloBodyPose.IsEliteModel( renderer?.Model );
+		if ( Body is not null && elite != _bodyIsElite )
+			ResetBody();
+	}
 
 	// Without Halo 3's Spartan model mounted, weapons still fall back to Sandbox's hold bone.
 	protected override bool HoldsWithoutBody => true;
 
 	protected override bool ApplyBody( SkinnedModelRenderer renderer, Transform root, PlayerController controller, Vector2 throttle, float yaw, Vector3 local )
 	{
+		SpartanAnimation.AbilityInput ability = default;
+		var upperBody = true;
+		if ( string.Equals( GameIdent, "haloreach", StringComparison.OrdinalIgnoreCase )
+			&& ReachArmorAbilityController.For( controller ) is { } reachAbility
+			&& reachAbility.TryGetBodyAnimation( out var abilityInput, out var rootRotOverride ) )
+		{
+			ability = abilityInput;
+			upperBody = !ability.FullBody;
+			if ( rootRotOverride is { } rot )
+			{
+				root = root.WithRotation( rot );
+				yaw = ((controller.EyeAngles.yaw - rot.Yaw()) % 360 + 540) % 360 - 180;
+				local = rot.Inverse * controller.Velocity;
+				throttle = new Vector2( local.x, local.y ) / (2.25f * WorldUnits.WorldScale);
+				if ( throttle.Length > 1 ) throttle = throttle.Normal;
+			}
+		}
+
 		var input = new SpartanAnimation.Input(
 			throttle,
 			new Angles( controller.EyeAngles.pitch, yaw, 0 ),
@@ -28,8 +61,9 @@ public sealed partial class Gen3Weapon
 			Tag,
 			Overheated,
 			DualWielding ? LeftWeapon?.Tag : null,
-			DualWielding && LeftWeapon?.Overheated == true );
-		return Body.Apply( renderer, root, input );
+			DualWielding && LeftWeapon?.Overheated == true,
+			ability );
+		return Body.Apply( renderer, root, input, upperBody );
 	}
 
 	protected override void PlaceOnHand( SkinnedModelRenderer renderer )

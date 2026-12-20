@@ -20,12 +20,19 @@ sealed class PlayerBody
 			new( "spine_0", "spine", "spine_2", "spine1" ),
 			new( "spine_2", "spine1", "neck_0", "neck" ),
 			new( "neck_0", "neck", "head", "head" ),
+			// Halo: Reach bipeds use b_spine1..3 and b_neck0..1 (matched only when Halo 1/2/3's spine/neck are absent).
+			new( "pelvis", "pelvis", "spine_0", "spine1" ),
+			new( "spine_0", "spine1", "spine_1", "spine2" ),
+			new( "spine_1", "spine2", "spine_2", "spine3" ),
+			new( "spine_2", "spine3", "neck_0", "neck0" ),
+			new( "neck_0", "neck0", "head", "head" ),
 			new( "head", "head" ),
 		};
 
 		foreach ( var (side, halo) in new[] { ("L", "l"), ("R", "r") } )
 		{
 			links.Add( new( $"clavicle_{side}", $"{halo} clavicle", $"arm_upper_{side}", $"{halo} upperarm" ) );
+			links.Add( new( $"clavicle_{side}", $"{halo} clav", $"arm_upper_{side}", $"{halo} upperarm" ) );
 			links.Add( new( $"arm_upper_{side}", $"{halo} upperarm", $"arm_lower_{side}", $"{halo} forearm" ) );
 			links.Add( new( $"arm_lower_{side}", $"{halo} forearm", $"hand_{side}", $"{halo} hand" ) );
 			links.Add( new( $"hand_{side}", $"{halo} hand", $"finger_middle_0_{side}", $"{halo} middle low" ) );
@@ -60,6 +67,14 @@ sealed class PlayerBody
 				links.Add( new( $"finger_{finger}_2_{side}", $"{halo} {finger} tip" ) );
 			}
 
+			// Halo: Reach bipeds: five three-segment fingers numbered 1..3 (skipped on Halo 2/3 where middle1 / segment 3 are absent).
+			foreach ( var finger in new[] { "thumb", "index", "middle", "ring", "pinky" } )
+			{
+				links.Add( new( $"finger_{finger}_0_{side}", $"{halo} {finger}1", $"finger_{finger}_1_{side}", $"{halo} {finger}2" ) );
+				links.Add( new( $"finger_{finger}_1_{side}", $"{halo} {finger}2", $"finger_{finger}_2_{side}", $"{halo} {finger}3" ) );
+				links.Add( new( $"finger_{finger}_2_{side}", $"{halo} {finger}3" ) );
+			}
+
 			// Halo 2 and 3: thumb, index, ring and pinky fingers of two segments each, the middle finger following the ring.
 			foreach ( var (finger, source) in new[] { ("thumb", "thumb"), ("index", "index"), ("ring", "ring"), ("pinky", "pinky"), ("middle", "ring") } )
 			{
@@ -72,20 +87,22 @@ sealed class PlayerBody
 	}
 
 	// The nodes a body needs to be worth refitting: everything Sandbox's player animations move.
-	static readonly string[] Required = ["pelvis", "spine", "head", "l upperarm", "l forearm", "l hand", "r upperarm", "r forearm", "r hand", "l thigh", "l calf", "l foot", "r thigh", "r calf", "r foot"];
+	static readonly string[] Required = ["pelvis", "head", "l upperarm", "l forearm", "l hand", "r upperarm", "r forearm", "r hand", "l thigh", "l calf", "l foot", "r thigh", "r calf", "r foot"];
 
-	// "bip01 l upperarm", "Bip01_L_UpperArm" and "l upperarm" are the same node.
+	// "bip01 l upperarm", "Bip01_L_UpperArm", "b_l_upperarm" and "l upperarm" are the same node.
 	public static string Normalize( string name )
 	{
 		var n = name.Replace( '_', ' ' ).Trim().ToLowerInvariant();
-		return n.StartsWith( "bip01 " ) ? n[6..] : n;
+		if ( n.StartsWith( "bip01 " ) ) return n[6..];
+		if ( n.StartsWith( "b " ) ) return n[2..];
+		return n;
 	}
 
 	// Whether a skeleton has the nodes to refit, by name alone.
 	public static bool CanFit( IEnumerable<string> nodeNames )
 	{
 		var names = nodeNames.Select( Normalize ).ToHashSet();
-		return Required.All( names.Contains );
+		return (names.Contains( "spine" ) || names.Contains( "spine1" )) && Required.All( names.Contains );
 	}
 
 	public Model Human { get; private init; }

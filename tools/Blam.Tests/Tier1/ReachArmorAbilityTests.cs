@@ -255,4 +255,92 @@ public sealed class ReachArmorAbilityTests
 		Assert.Equal( 0.40f, track.TotalDisplacementWu.X, 4 );
 		Assert.Equal( 4.5f, track.SampleVelocityWuPerSec( 0.5f / 30f ).X, 3 );
 	}
+
+	[Fact]
+	public void PoseOverlayMeshDecodesType0AndType1Blobs()
+	{
+		// Type 1 (2D triangulation): 3 points + 1 triangle (8-byte prim: v0,v1,v2,adj0,adj1,adj2,pad,pad).
+		var tri = new byte[12 + 3 * 8 + 8];
+		tri[0] = 1;
+		tri[1] = 3;
+		tri[2] = 1;
+		BitConverter.TryWriteBytes( tri.AsSpan( 4, 4 ), 12 );
+		BitConverter.TryWriteBytes( tri.AsSpan( 8, 4 ), 36 );
+		BitConverter.TryWriteBytes( tri.AsSpan( 12, 4 ), -1.0f );
+		BitConverter.TryWriteBytes( tri.AsSpan( 16, 4 ), 0.0f );
+		BitConverter.TryWriteBytes( tri.AsSpan( 20, 4 ), 1.0f );
+		BitConverter.TryWriteBytes( tri.AsSpan( 24, 4 ), 0.0f );
+		BitConverter.TryWriteBytes( tri.AsSpan( 28, 4 ), 0.0f );
+		BitConverter.TryWriteBytes( tri.AsSpan( 32, 4 ), 1.5f );
+		tri[36] = 0; tri[37] = 1; tri[38] = 2; tri[39] = 255; tri[40] = 255; tri[41] = 255;
+
+		var decodedTri = PoseOverlayMesh.Decode( tri );
+		Assert.NotNull( decodedTri );
+		Assert.Equal( 1, decodedTri.Type );
+		Assert.Equal( 3, decodedTri.Points.Length );
+		Assert.Equal( -1.0f, decodedTri.Points[0].Yaw, 4 );
+		Assert.Equal( 1.5f, decodedTri.Points[2].Pitch, 4 );
+		Assert.Equal( [0, 1, 2], decodedTri.Indices );
+
+		// Type 0 (1D polyline): 2 points + 1 segment (4-byte prim: v0,v1,adj0,adj1).
+		var seg = new byte[12 + 2 * 8 + 4];
+		seg[0] = 0;
+		seg[1] = 2;
+		seg[2] = 1;
+		BitConverter.TryWriteBytes( seg.AsSpan( 4, 4 ), 12 );
+		BitConverter.TryWriteBytes( seg.AsSpan( 8, 4 ), 28 );
+		BitConverter.TryWriteBytes( seg.AsSpan( 12, 4 ), -0.5f );
+		BitConverter.TryWriteBytes( seg.AsSpan( 20, 4 ), 0.5f );
+		seg[28] = 0; seg[29] = 1; seg[30] = 255; seg[31] = 255;
+
+		var decodedSeg = PoseOverlayMesh.Decode( seg );
+		Assert.NotNull( decodedSeg );
+		Assert.Equal( 0, decodedSeg.Type );
+		Assert.Equal( [0, 1], decodedSeg.Indices );
+
+		// Truncated and out-of-range vertex index blobs must reject cleanly.
+		Assert.Null( PoseOverlayMesh.Decode( new byte[8] ) );
+		tri[38] = 9;
+		Assert.Null( PoseOverlayMesh.Decode( tri ) );
+	}
+
+	[Fact]
+	public void DropShieldThirdPersonRunningPhaseCoversWarmupActiveAndExit()
+	{
+		var def = new ReachEquipmentDefinition
+		{
+			TagPath = "objects/equipment/drop_shield/drop_shield",
+			WarmupTime = 0.50f,
+			EnergyRecoveryTime = 2.0f,
+			MinimumActivationEnergy = 1.0f,
+			RechargeRate = 0.054f,
+			Charges = -1,
+			ActivationType = ReachActivationType.Hold,
+			Flags = ReachEquipmentFlags.ThirdPersonCameraWhileActive | ReachEquipmentFlags.HidesWeaponOnActivation | ReachEquipmentFlags.CannotBeActiveWhileAirborne,
+			Spawner = new ReachSpawnerData( "objects/equipment/drop_shield/drop_shield_shield/drop_shield_shield", null, 0f, 0.05f, 0f, 0f, 2 ),
+			ActivationAnimation = "drop_shield_enter",
+			ActiveAnimation = "drop_shield_idle",
+			DeactivateAnimation = "drop_shield_exit",
+		};
+
+		var state = new ReachArmorAbilityState();
+		Assert.False( state.IsRunning );
+
+		state.Step( def, new ReachAbilityStepInput( 0.05f, Pressed: true, Held: true, Grounded: true, InVehicle: false, StandingOnBiped: false, HorizontalSpeedWu: 0f ) );
+		Assert.Equal( ReachAbilityPhase.Warmup, state.Phase );
+		Assert.True( state.IsRunning );
+
+		state.Step( def, new ReachAbilityStepInput( 0.50f, Pressed: false, Held: true, Grounded: true, InVehicle: false, StandingOnBiped: false, HorizontalSpeedWu: 0f ) );
+		Assert.Equal( ReachAbilityPhase.Active, state.Phase );
+		Assert.True( state.IsRunning );
+
+		// Instant dome deploy finishes active phase and enters Deactivating for drop_shield_exit (15f = 0.467s).
+		state.Step( def, new ReachAbilityStepInput( 0.05f, Pressed: false, Held: false, Grounded: true, InVehicle: false, StandingOnBiped: false, HorizontalSpeedWu: 0f, AbilityFinished: true, IgnoreRelease: true, DeactivateDuration: 0.467f ) );
+		Assert.Equal( ReachAbilityPhase.Deactivating, state.Phase );
+		Assert.True( state.IsRunning );
+
+		state.Step( def, new ReachAbilityStepInput( 0.50f, Pressed: false, Held: false, Grounded: true, InVehicle: false, StandingOnBiped: false, HorizontalSpeedWu: 0f ) );
+		Assert.Equal( ReachAbilityPhase.Idle, state.Phase );
+		Assert.False( state.IsRunning );
+	}
 }
