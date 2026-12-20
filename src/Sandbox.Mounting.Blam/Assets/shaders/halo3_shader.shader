@@ -203,6 +203,10 @@ float H3Wave( float4 wave )
 // The camera under water (Halo3SceneUpkeep.KeepUnderwater): x 1 when it's inside a water volume (the surfaces are seen from below), y 1 to fog them, z the murkiness; the fog colour (exposed, as the frame).
 float4 g_vCameraUnderwater < Attribute( "Halo3CameraUnderwater" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 float3 g_vUnderwaterFogColor < Attribute( "Halo3UnderwaterFog" ); Default3( 0.0, 0.0, 0.0 ); >;
+// Active Reach water ripples (Gen3ParticleWorld.WaterRipples): count, RGBA32F ripple table (32x3), and 2D array pattern texture.
+float g_flWaterRippleCount < Attribute( "Halo3WaterRippleCount" ); Default( 0.0 ); >;
+float g_flWaterRippleTable < Attribute( "Halo3WaterRippleTable" ); Default( -1.0 ); >;
+float g_flWaterRipplePattern < Attribute( "Halo3WaterRipplePattern" ); Default( -1.0 ); >;
 
 // The global shape at a water vertex's parameters (x depth, yz global texture coordinate) as MCC's water vertex shader reads it, at a mip level: x scales the waves, y their choppiness.
 float2 H3GlobalShape( float4 water, float lod )
@@ -1198,6 +1202,28 @@ Halo3Light H3FlatLight()
 	return l;
 }
 
+// Reach scrolling cloud shadow gel (scnr sky +0x10..0x2B), projected from the sky sun onto z = 0 in Halo world units.
+float g_flReachCloudTexture < Attribute( "Halo3ReachCloudTexture" ); Default( -1.0 ); >;
+float g_flReachCloudSrgb < Attribute( "Halo3ReachCloudSrgb" ); Default( 0.0 ); >;
+float4 g_vReachCloudXform0 < Attribute( "Halo3ReachCloudXform0" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vReachCloudXform1 < Attribute( "Halo3ReachCloudXform1" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vReachCloudSun < Attribute( "Halo3ReachCloudSun" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
+
+float3 H3ReachCloudGel( float3 positionWs )
+{
+	float4 p = float4( positionWs * g_vReachCloudSun.w, 1 );
+	float2 uv = float2( dot( p, g_vReachCloudXform0 ), dot( p, g_vReachCloudXform1 ) );
+	float3 c = Bindless::GetTexture2D( (int)round( g_flReachCloudTexture ) ).Sample( g_sWrap, uv ).rgb;
+	return g_flReachCloudSrgb > 0.5 ? GammaToLinearSaturated( c ) : c;
+}
+
+Halo3Light H3ApplyReachClouds( PixelInput i, Halo3Light l )
+{
+	if ( l.Vmf > 0.5 && g_flReachCloudTexture >= 0 && dot( l.SunDirection, g_vReachCloudSun.xyz ) > 0.99 )
+		l.SunIntensity *= H3ReachCloudGel( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz );
+	return l;
+}
+
 Halo3Light H3StaticLight( PixelInput i )
 {
 	int mode = (int)round( g_flLightingMode );
@@ -1217,19 +1243,27 @@ Halo3Light H3StaticLight( PixelInput i )
 		return H3FromL1( sh0, sh1, sh2, sh3, intensity );
 	}
 	if ( mode == 2 )
-		return H3FromL1( i.vSh0.xyz, i.vSh1.xyz, i.vSh2.xyz, i.vSh3.xyz, float3( i.vSh0.w, i.vSh1.w, i.vSh2.w ) );
+	{
+		float3 sh0 = i.vSh0.xyz;
+		if ( g_vDecoratorFade.y > g_vDecoratorFade.x && g_flReachCloudTexture >= 0 && i.vDecalTexCoords.w > 0.5 )
+		{
+			float cloud = H3ReachCloudGel( i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz ).r;
+			sh0 *= lerp( 1.0, cloud, i.vDecalTexCoords.rgb );
+		}
+		return H3FromL1( sh0, i.vSh1.xyz, i.vSh2.xyz, i.vSh3.xyz, float3( i.vSh0.w, i.vSh1.w, i.vSh2.w ) );
+	}
 	if ( mode == 6 )
-		return H3VmfLight( i.vSh0.xyz, i.vSh3.y, i.vSh1.xyz, i.vSh2.xyz, i.vSh3.x, g_vVmfSun.xyz, g_vVmfSun.w > 0.5 ? g_vVmfSunColor : 0 );
+		return H3ApplyReachClouds( i, H3VmfLight( i.vSh0.xyz, i.vSh3.y, i.vSh1.xyz, i.vSh2.xyz, i.vSh3.x, g_vVmfSun.xyz, g_vVmfSun.w > 0.5 ? g_vVmfSunColor : 0 ) );
 	if ( mode == 7 && g_flHasProbe > 0.5 )
 	{
 		Halo3Light l = H3VmfLight( g_vProbeSh0.xyz, g_vProbeSh3.y, g_vProbeSh1.xyz, g_vProbeSh2.xyz, g_vProbeSh3.x, g_vProbeSun.xyz, g_vProbeSun.w > 0.5 ? g_vProbeSunColor.rgb : 0 );
 		// A sampled object's probe carries its bounce light in Sh4 (direction) and Sh5 (intensity); baked probes leave them zero.
 		l.VmfBounceDirection = g_vProbeSh4.xyz;
 		l.VmfBounceIntensity = g_vProbeSh5.xyz;
-		return l;
+		return H3ApplyReachClouds( i, l );
 	}
 	if ( mode == 8 && g_flLightprobeArray >= 0 && g_flIntensityArray >= 0 )
-		return H3VmfLightmap( i.vTextureCoords.zw, i.vSh0.w < 0.5 );
+		return H3ApplyReachClouds( i, H3VmfLightmap( i.vTextureCoords.zw, i.vSh0.w < 0.5 ) );
 	if ( mode == 3 && g_flHasProbe > 0.5 )
 	{
 		// An L2 probe: no separate dominant light; its direction (for highlights) from the luminance-weighted L1.
@@ -2586,6 +2620,61 @@ float2 H3WaveSlope( Texture2DArray waves, float2 uv, float phase )
 }
 
 // Water (rmw) as MCC's water pixel shader (water_ps.txt): wave slopes for the normal, the static cube reflection by fresnel, a body of water colour lit by the lightmap through which the scene behind shows (bent by the waves, dimmed by the depth seen through it), faded at the banks, foam on top. It blends over the frame (premultiplied); dynamic refraction adds the waves' bend of it from a copy of the frame.
+// One tap of a Reach water ripple's height and foam from the 2D array pattern texture (water_ripple_pixl_0).
+float2 H3WaterRippleEval( Texture2DArray pat, float layers, float2 uv, float slice, float amp, float pendPhase, float pendRepeat, float foamW, float foamOut, float foamFade )
+{
+	float f = frac( slice ) * layers;
+	float l0 = floor( f );
+	float l1 = l0 + 1 >= layers ? 0 : l0 + 1;
+	float4 s = lerp( pat.SampleLevel( g_sBilinearClamp, float3( uv, l0 ), 0 ), pat.SampleLevel( g_sBilinearClamp, float3( uv, l1 ), 0 ), f - l0 );
+	float h = ( s.r - 0.5 ) * amp;
+	float r = length( uv * 2 - 1 );
+	if ( pendPhase > -0.01 )
+		h *= cos( pendPhase - r * pendRepeat );
+	float foam = foamW > 0.01 ? s.a * foamW * saturate( ( foamOut - r ) / max( foamFade, 0.001 ) ) : 0;
+	return float2( h, foam );
+}
+
+// Accumulates world-space wave slopes and foam from active rwrd water ripples at a water pixel.
+void H3WaterRipples( float2 worldXY, float3 tangentWs, float3 binormalWs, out float2 rippleSlope, out float rippleFoam )
+{
+	rippleSlope = 0;
+	rippleFoam = 0;
+	int count = min( (int)round( g_flWaterRippleCount ), 32 );
+	if ( count <= 0 || g_flWaterRippleTable < 0 || g_flWaterRipplePattern < 0 )
+		return;
+
+	Texture2D table = Bindless::GetTexture2D( (int)round( g_flWaterRippleTable ) );
+	Texture2DArray pat = Bindless::GetTexture2DArray( (int)round( g_flWaterRipplePattern ) );
+	float width, height, layers;
+	pat.GetDimensions( width, height, layers );
+
+	[loop]
+	for ( int k = 0; k < count; k++ )
+	{
+		float4 r0 = table.Load( int3( k, 0, 0 ) );
+		float2 rel = ( worldXY - r0.xy ) / max( r0.z, 1e-4 );
+		if ( abs( rel.x ) >= 1 || abs( rel.y ) >= 1 )
+			continue;
+
+		float4 r1 = table.Load( int3( k, 1, 0 ) );
+		float4 r2 = table.Load( int3( k, 2, 0 ) );
+		float2 ruv = rel * 0.5 + 0.5;
+		float edge = saturate( ( 1.0 - max( abs( rel.x ), abs( rel.y ) ) ) * 8.0 );
+
+		float2 c = H3WaterRippleEval( pat, layers, ruv, r1.x, r0.w, r1.y, r1.z, r1.w, r2.x, r2.y );
+		if ( abs( r0.w ) > 1e-4 )
+		{
+			const float du = 0.015;
+			float hx = H3WaterRippleEval( pat, layers, saturate( ruv + float2( du, 0 ) ), r1.x, r0.w, r1.y, r1.z, 0, 0, 1 ).x;
+			float hy = H3WaterRippleEval( pat, layers, saturate( ruv + float2( 0, du ) ), r1.x, r0.w, r1.y, r1.z, 0, 0, 1 ).x;
+			float2 grad = float2( hx - c.x, hy - c.x ) * ( 3.0 * edge );
+			rippleSlope += float2( dot( grad, tangentWs.xy ), dot( grad, -binormalWs.xy ) );
+		}
+		rippleFoam = max( rippleFoam, c.y * edge );
+	}
+}
+
 float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, float3 vertexNormal, float3 viewWs, float3 fogExtinction, float3 fogInscatter )
 {
 	bool reach = g_vWaterReach.x > 0.5;
@@ -2656,6 +2745,12 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 		slope = float2( b.x, -b.y ) / max( b.z, 0.1 );
 		disturbance = slope;
 	}
+
+	float2 rippleSlope;
+	float rippleFoam;
+	H3WaterRipples( positionWs.xy / g_flWorldScale, tangentWs, binormalWs, rippleSlope, rippleFoam );
+	slope += rippleSlope;
+	disturbance += rippleSlope;
 
 	// MCC's water: the normal is slope.x along the tangent, -slope.y along the binormal (its vertex shader negates the binormal), plus the vertex normal.
 	float3 nt = normalize( float3( slope.x, -slope.y, 1 ) );
@@ -2832,6 +2927,7 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 			float painted = Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).Sample( g_sTrilinearClamp, globalUv ).b;
 			foam = max( foam, g_flGlobalShapeSrgb > 0.5 ? GammaToLinearSaturated( painted.xxx ).x : painted );
 		}
+		foam = max( foam, rippleFoam );
 		foam *= g_vWaterReach.w * saturate( 20.0 / max( distance, 0.01 ) );
 	}
 	else
@@ -2843,6 +2939,7 @@ float4 H3Water( PixelInput i, float2 uv, float3 tangentWs, float3 binormalWs, fl
 			float painted = Bindless::GetTexture2D( (int)round( g_flGlobalShapeTexture ) ).Sample( g_sTrilinearClamp, globalUv ).b;
 			foam = max( foam, g_flGlobalShapeSrgb > 0.5 ? GammaToLinearSaturated( painted.xxx ).x : painted );
 		}
+		foam = max( foam, rippleFoam );
 	}
 	if ( foam > 0.002 )
 	{

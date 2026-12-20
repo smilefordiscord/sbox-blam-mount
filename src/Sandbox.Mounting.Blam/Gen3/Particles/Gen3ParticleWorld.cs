@@ -51,6 +51,8 @@ sealed partial class Gen3ParticleWorld : Component, Component.ExecuteInEditor, I
 		ClearLights();
 		ClearBeamsAndContrails();
 		ClearCheapParticles();
+		ClearWaterRipples();
+		ClearShieldImpacts();
 	}
 
 	// After the components' updates, so an effect spawned this frame starts this frame.
@@ -80,6 +82,8 @@ sealed partial class Gen3ParticleWorld : Component, Component.ExecuteInEditor, I
 				UpdateSystems( Tick );
 				UpdateBeamsAndContrails( Tick );
 				UpdateCheapParticles( Tick );
+				UpdateWaterRipples( Tick );
+				UpdateShieldImpacts( Tick );
 			}
 
 			Snapshot( _tickTime / Tick );

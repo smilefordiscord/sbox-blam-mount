@@ -8,7 +8,12 @@ using Vector4 = System.Numerics.Vector4;
 // The water physics volumes the camera can be under: each BSP's structure design (scnr +0x18 bsp element +0x10, sddt) water instances (+0x34, 0x2C: i16 group, +0x14 planes as normal and distance) inside all of whose planes a point is underwater, the group (+0x28 names) picking the sky atmosphere's underwater setting (skya +0x40, 0x14: name, murkiness, colour) or Halo 3's default murkiness 0.8 and colour (0.1, 0.2, 0.12).
 public sealed class WaterVolumes
 {
-	public sealed record Volume( IReadOnlyList<Vector4> Planes, float Murkiness, Vector3 Color );
+	public sealed record Volume( IReadOnlyList<Vector4> Planes, float Murkiness, Vector3 Color )
+	{
+		internal Vector3 FlowVelocityValue { get; init; }
+
+		internal Vector3 FlowVelocity() => FlowVelocityValue;
+	}
 
 	public const float DefaultMurkiness = 0.8f;
 	public static readonly Vector3 DefaultColor = new( 0.1f, 0.2f, 0.12f );
@@ -65,7 +70,7 @@ public sealed class WaterVolumes
 							color = instance.Vec3( at.WaterInstanceFogColor );
 						}
 					}
-					volumes.Add( new Volume( planes, murkiness, color ) );
+					volumes.Add( new Volume( planes, murkiness, color ) { FlowVelocityValue = instance.Vec3( 0x04 ) } );
 				}
 			}
 

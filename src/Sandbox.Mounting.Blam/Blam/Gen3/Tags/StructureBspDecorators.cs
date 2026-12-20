@@ -56,25 +56,34 @@ public readonly record struct DecoratorSun( Vector3 Direction, Vector3 Color )
 	// A Reach decorator vertex's light across all 7 Reach decorator shaders (decorators-water.md §1.2-1.3): 0/1/4 add flat analytical sun (0.65 / pi), 2/3 add analytical sun times N.L / pi, 5/6 use the radial offset from the instance origin for N.L / pi and then scale by DecoratorsPS.contrast (dctr +0x84).
 	public Vector3 LightReach( int renderShader, DecoratorInstance instance, Vector3 normal, Vector3 offset, float contrastOffset, float contrastScale )
 	{
-		var light = instance.Light;
+		var (ambient, sun) = LightReachSplit( renderShader, instance, normal, offset, contrastOffset, contrastScale );
+		return ambient + sun;
+	}
+
+	// Splits a Reach decorator vertex's light into ambient and analytical sun terms so cloud shadows modulate only the sun share.
+	internal (Vector3 Ambient, Vector3 Sun) LightReachSplit( int renderShader, DecoratorInstance instance, Vector3 normal, Vector3 offset, float contrastOffset, float contrastScale )
+	{
+		var ambient = instance.Light;
+		var sun = Vector3.Zero;
 		if ( renderShader is 5 or 6 )
 		{
 			var ndotl = offset.LengthSquared() > 1e-12f ? Math.Clamp( Vector3.Dot( Vector3.Normalize( offset ), Direction ), 0, 1 ) : 0;
 			if ( instance.SunVisibility > 0 )
-				light += Color * instance.Color * instance.SunVisibility * (ndotl / MathF.PI);
-			return light * Math.Max( 0f, contrastOffset + contrastScale * ndotl );
+				sun = Color * instance.Color * instance.SunVisibility * (ndotl / MathF.PI);
+			var contrast = Math.Max( 0f, contrastOffset + contrastScale * ndotl );
+			return (ambient * contrast, sun * contrast);
 		}
 		if ( instance.SunVisibility > 0 )
 		{
 			if ( renderShader is 2 or 3 )
 			{
 				var ndotl = normal.LengthSquared() > 1e-12f ? Math.Max( Vector3.Dot( Vector3.Normalize( normal ), Direction ), 0 ) : 0;
-				light += Color * instance.Color * instance.SunVisibility * (ndotl / MathF.PI);
+				sun = Color * instance.Color * instance.SunVisibility * (ndotl / MathF.PI);
 			}
 			else
-				light += Color * instance.Color * instance.SunVisibility * (0.65f / MathF.PI);
+				sun = Color * instance.Color * instance.SunVisibility * (0.65f / MathF.PI);
 		}
-		return light;
+		return (ambient, sun);
 	}
 }
 
