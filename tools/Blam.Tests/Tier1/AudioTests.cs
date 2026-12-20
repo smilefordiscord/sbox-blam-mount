@@ -408,6 +408,24 @@ public sealed class AudioTests
 			Assert.Equal( mixed.Select( v => (short)MathF.Round( v * scale ) ).ToArray(), pcm );
 		} );
 	}
+
+	[Fact]
+	public void Gen3DistanceInheritanceUsesFlagsForHalo3AndZeroForReach()
+	{
+		var cls = new Blam.Halo3.SoundClass( DistanceMin: 4, DistanceMax: 40, GainMin: 0, GainMax: 0, Multilingual: false, DontPlayDistance: 1, AttackDistance: 2 );
+
+		// Halo 3: DistanceFlags bits 0..3 decide inheritance, so bit 0 overrides DontPlayDistance=5 with class=1 while AttackDistance=0 stays 0.
+		var h3Playback = new Blam.Halo3.SoundPlayback( DistanceFlags: 1, DontPlayDistance: 5, AttackDistance: 0, MinimumDistance: 6, MaximumDistance: 0, SkipFraction: 0, GainBase: 0, GainVariance: 0, RandomPitchMin: 0, RandomPitchMax: 0 );
+		Assert.Equal( (1f, 0f, 6f, 40f), Blam.Halo3.SoundTag.ResolveDistances( h3Playback, cls, Blam.Halo3.Gen3Game.Halo3.Offsets.SoundTag.ZeroInheritsClassDistances ) );
+		Assert.Equal( (1f, 0f, 6f, 40f), Blam.Halo3.SoundTag.ResolveDistances( h3Playback, cls, Blam.Halo3.Gen3Game.Halo3Odst.Offsets.SoundTag.ZeroInheritsClassDistances ) );
+
+		// Reach: Internal Flags is always 1; nonzero playback distances win (DontPlayDistance=5) and zero distances inherit from the class (AttackDistance=2, MaximumDistance=40).
+		Assert.Equal( (5f, 2f, 6f, 40f), Blam.Halo3.SoundTag.ResolveDistances( h3Playback, cls, Blam.Halo3.Gen3Game.HaloReach.Offsets.SoundTag.ZeroInheritsClassDistances ) );
+
+		// Reach: all zeros inherit every field from the sound class.
+		var reachZero = new Blam.Halo3.SoundPlayback( DistanceFlags: 1, DontPlayDistance: 0, AttackDistance: 0, MinimumDistance: 0, MaximumDistance: 0, SkipFraction: 0, GainBase: 0, GainVariance: 0, RandomPitchMin: 0, RandomPitchMax: 0 );
+		Assert.Equal( (1f, 2f, 4f, 40f), Blam.Halo3.SoundTag.ResolveDistances( reachZero, cls, Blam.Halo3.Gen3Game.HaloReach.Offsets.SoundTag.ZeroInheritsClassDistances ) );
+	}
 }
 
 // Seeded bytes, the same on every run and machine.
