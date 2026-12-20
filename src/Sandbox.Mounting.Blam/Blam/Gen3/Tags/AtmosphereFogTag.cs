@@ -40,8 +40,43 @@ public sealed record AtmosphereFogTag( float DistanceBias, float DepthFadeFactor
 	}
 
 	// The fog a camera cluster uses with several entries (fog-composite.md §2.2, without the atmosphere volumes multiplayer maps don't have): the cluster's palette entry, else entry 0.
-	public static AtmosphereFogTag ForCluster( AtmosphereFogTag[] palette, int clusterFog ) =>
+	public static AtmosphereFogTag ForCluster( AtmosphereFogTag[] palette, int clusterFog ) => Pick( palette, clusterFog );
+
+	// The patchy fog a camera cluster uses, picked as ForCluster picks its fog.
+	public static ReachPatchyFog PatchyForCluster( ReachPatchyFog[] palette, int clusterFog ) => Pick( palette, clusterFog );
+
+	static T Pick<T>( T[] palette, int clusterFog ) where T : class =>
 		clusterFog >= 0 && clusterFog < palette.Length && palette[clusterFog] is { } fog ? fog : palette.FirstOrDefault( f => f is not null );
+
+	// Reach's patchy fog sheets from the scenario's atmosphere globals (atgf, scnr +0x6E8: +0x00 noise bitmap, +0x10 repeat, +0x14 sheet spacing, +0x18 depth fade, +0x1C sort distance), or null without them.
+	public static PatchyFogSheets PatchySheets( CacheFile cache )
+	{
+		if ( cache?.Scenario is not { } entry || entry.Data.IsNull || new ScenarioTag( entry ).AtmosphereGlobals() is not { Address: not 0 } atgf || atgf.Data.IsNull )
+			return null;
+		var d = atgf.Data;
+		return new PatchyFogSheets( d.Reference( 0x00 ), d.F32( 0x10 ), d.F32( 0x14 ), d.F32( 0x18 ), d.F32( 0x1C ) );
+	}
+
+	// Each fog palette entry's patchy fog (fogg +0x74 to +0xAB), in Palette's order: null where an entry has no fogg.
+	public static ReachPatchyFog[] PatchyPalette( CacheFile cache )
+	{
+		if ( cache?.Scenario is not { } entry || entry.Data.IsNull )
+			return [];
+		var scenario = new ScenarioTag( entry );
+		if ( scenario.AtmosphereGlobals() is not { Address: not 0 } )
+			return [];
+		return scenario.FogPalette().Select( p => p.Fog is { Address: not 0 } f && f.Class == Class ? ReachPatchyFog.Read( f.Data ) : null ).ToArray();
+	}
+}
+
+// A fogg's patchy fog: sheet density, tint where the sheets are thin and where they are thick, the heights of full and of half intensity (above the reference plane, world units here) and the wind it drifts in.
+public sealed record ReachPatchyFog( float Density, Vector3 Tint, Vector3 InnerTint, float FullHeight, float HalfHeight, Vector3 Wind )
+{
+	public static ReachPatchyFog Read( TagView d )
+	{
+		var reference = d.F32( 0xA8 );
+		return new ReachPatchyFog( d.F32( 0x74 ), d.Vec3( 0x78 ), d.Vec3( 0x84 ), reference + d.F32( 0x94 ), reference + d.F32( 0x98 ), d.Vec3( 0x9C ) );
+	}
 }
 
 // The fog table's constants for a camera height, as Reach packs them every frame (fog-composite.md §2.3): atmosphere (sky colour and extinction, sky heights and distance bias, ground colour and extinction, ground heights and depth fade), fog light, table bounds.
