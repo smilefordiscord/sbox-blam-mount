@@ -178,6 +178,47 @@ public sealed class ReachRenderModelAndBitmapTests
 		Assert.Equal( [128, 128, 255, 255], bc5Norm );
 	}
 
+	[Fact]
+	public void ReachBitmapFormatEnumMapsShiftedValues()
+	{
+		Assert.Equal( BitmapFormat.A8Y8, BitmapTag.MapReachFormat( 3 ) );
+		Assert.Equal( BitmapFormat.A8R8G8B8, BitmapTag.MapReachFormat( 11 ) );
+		Assert.Equal( BitmapFormat.Dxt5, BitmapTag.MapReachFormat( 16 ) );
+		Assert.Equal( BitmapFormat.Q8W8V8U8, BitmapTag.MapReachFormat( 28 ) );
+		Assert.Equal( BitmapFormat.A16B16G16R16, BitmapTag.MapReachFormat( 30 ) );
+		Assert.Equal( BitmapFormat.Q16W16V16U16, BitmapTag.MapReachFormat( 34 ) );
+		Assert.Equal( BitmapFormat.Dxt5A, BitmapTag.MapReachFormat( 36 ) );
+		Assert.Equal( BitmapFormat.Dxn, BitmapTag.MapReachFormat( 38 ) );
+		Assert.Equal( BitmapFormat.DxnMonoAlpha, BitmapTag.MapReachFormat( 44 ) );
+	}
+
+	[Fact]
+	public void ReachCollisionBspGuardsNegativeSurfacePlaneAndBadSupernodeChild()
+	{
+		// One supernode whose 16 child slots point to corrupt 3D node index 0x3FFFFFFF, and one large surface with plane 0xFFFFFFFF (-1).
+		var supernode = new byte[0x80];
+		for ( var i = 0; i < 16; i++ )
+			BinaryPrimitives.WriteUInt32LittleEndian( supernode.AsSpan( 0x3C + 4 * i ), 0x7FFFFFFFu );
+		var surface = new byte[16];
+		BinaryPrimitives.WriteUInt32LittleEndian( surface.AsSpan( 0 ), 0xFFFFFFFFu );
+		var plane = new byte[16];
+		BinaryPrimitives.WriteSingleLittleEndian( plane.AsSpan( 0 ), 1f );
+
+		var bsp = new CollisionBsp( ( k, _ ) => k switch
+		{
+			1 => supernode,
+			2 => plane,
+			6 => surface,
+			_ => ReadOnlyMemory<byte>.Empty,
+		}, CollisionBspFormat.Reach, large: true );
+
+		Assert.Equal( -2, bsp.Locate( Vector3.Zero ) );
+		Assert.Equal( -1, bsp.Surfaces[0].Plane );
+		var fallback = bsp.SurfacePlane( bsp.Surfaces[0] );
+		Assert.Equal( Vector3.UnitZ, fallback.Normal );
+		Assert.Equal( 0f, fallback.Distance );
+	}
+
 	static void WriteWorldVert( Span<byte> dst, float x, float y, float z, float w, float u, float v, Vector3 normal, Vector3 tangent )
 	{
 		BinaryPrimitives.WriteSingleLittleEndian( dst[0..], x );

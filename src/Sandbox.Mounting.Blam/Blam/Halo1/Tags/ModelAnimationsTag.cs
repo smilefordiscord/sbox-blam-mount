@@ -32,15 +32,24 @@ public enum AnimationFrameInfoType : ushort
 	DxDyDyaw = 2,
 	/// <summary>Movement along all three axes plus a turn about the up axis.</summary>
 	DxDyDzDyaw = 3,
+	// Reach: movement along all three axes plus a right-handed Rodrigues rotation vector (axis * angle in radians).
+	DxDyDzDangleAxis = 4,
 }
 
-/// <summary>
-/// One frame's root motion: how far the object moves over the frame (world units, in the object's
-/// own axes: x forward, y left, z up) and how far it turns about its up axis (radians, positive to
-/// the left). The movement is taken out of the nodes: the root node stays in place, so the
-/// animation walks on the spot unless whatever plays it moves the object by these.
-/// </summary>
-public readonly record struct AnimationFrameInfo( Vector3 Translation, float Yaw );
+// One frame's root motion: translation delta in world units (x forward, y left, z up) and right-handed Rodrigues rotation vector (axis * angle in radians; types 2-3 use (0, 0, yaw)).
+public readonly record struct AnimationFrameInfo( Vector3 Translation, Vector3 Rotation )
+{
+	public AnimationFrameInfo( Vector3 translation, float yaw ) : this( translation, new Vector3( 0, 0, yaw ) ) { }
+
+	public float Yaw => Rotation.Z;
+
+	// The frame's rotation as a unit quaternion (identity when the vector is zero).
+	public Quaternion DeltaRotation()
+	{
+		var angle = Rotation.Length();
+		return angle > 0 ? Quaternion.CreateFromAxisAngle( Rotation / angle, angle ) : Quaternion.Identity;
+	}
+}
 
 /// <summary>
 /// A node's pose relative to its parent. Rotations use the usual quaternion convention (see
