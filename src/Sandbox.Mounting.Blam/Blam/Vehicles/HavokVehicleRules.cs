@@ -11,6 +11,9 @@ public sealed record HavokVehicleRules
 	// Gain of the gripping (viscous) friction branch: 0.033 in Halo 3, 1/30 in Halo 2.
 	public float GripGain { get; init; }
 
+	// Gain of the sliding friction branch on top of its sqrt(0.9 * dynamic friction): Reach scales it by 0.033 like the gripping branch, Halo 2 and 3 don't.
+	public float SlidingFrictionGain { get; init; } = 1f;
+
 	// Halo 3 clamps the gripping branch's normal force by maximum friction acceleration times mass.
 	public bool ClampGripNormalForce { get; init; }
 
@@ -89,6 +92,13 @@ public sealed record HavokVehicleRules
 		FighterLiftIsForce = true,
 	};
 
-	// Every Gen3 game (Halo 3, ODST, Reach) drives by Halo 3's rules.
-	public static HavokVehicleRules For( string game ) => game == Halo2.Game ? Halo2 : Halo3;
+	// Reach keeps Halo 3's vehicle code except where its tags carry new data (gear functions, energy boost, split anti-gravity damping, the rewritten vtol), and scales sliding friction.
+	public static readonly HavokVehicleRules Reach = Halo3 with
+	{
+		Game = global::Blam.Halo3.Gen3Game.HaloReach.Ident,
+		SlidingFrictionGain = 0.033f,
+	};
+
+	// Halo 3 and ODST drive by Halo 3's rules.
+	public static HavokVehicleRules For( string game ) => game == Halo2.Game ? Halo2 : game == Reach.Game ? Reach : Halo3;
 }
