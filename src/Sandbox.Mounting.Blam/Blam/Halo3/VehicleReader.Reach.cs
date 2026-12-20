@@ -1,0 +1,429 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Blam.Halo3.Tags;
+using Blam.Vehicles;
+
+namespace Blam.Halo3;
+
+using Vector3 = System.Numerics.Vector3;
+
+// Which unit and vehicle layout a game's vehi tags use.
+public enum Gen3Vehicles { Halo3, Reach }
+
+// Reach's vehi: the unit block moved and grew, physics types sit in fifteen blocks from +0x4D0, gears store torque as functions and boost is an energy pool.
+public static partial class VehicleReader
+{
+	static UnitFields ReadReachUnit( TagEntry vehicleTag, IReadOnlyList<HavokMarkerPose> markers )
+	{
+		var data = vehicleTag.Data;
+		var unitFlags = MapReachUnitFlags( data.U32( 0x168 ) );
+		var vehFlags = data.U32( 0x4CC );
+
+		var cameraMarkerName = data.StringId( 0x19C ) ?? "";
+		var defaultCameraTrack = ReadCameraTrack( data.Block( 0x1AC, 0x20 ) );
+		var defaultHudPath = ReadFirstRefPath( data.Block( 0x400, 0x10 ) );
+		var (driverUp, driverDown, gunnerUp, gunnerDown) = ReadPoweredSeats( data.Block( 0x420, 0x8 ) );
+
+		var frictionPoints = ReadReachFrictionPoints( data, markers );
+		var hasEBrake = frictionPoints.Any( p => (p.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0 );
+		var (kind, jeep, tank, scout, fighter, vtol) = ReadReachPhysicsType( data, markers, hasEBrake );
+		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( 0x598 ), data.F32( 0x59C ) );
+		var energy = ReadEnergyBoost( data );
+
+		return new UnitFields
+		{
+			Kind = kind,
+			UnitFlags = unitFlags,
+			CausesCollisionDamage = (vehFlags & (1u << 9)) == 0,
+			NoFrictionWithDriver = (vehFlags & (1u << 0)) != 0,
+			AccelerationScale = data.F32( 0x1C ),
+			GroundFriction = data.F32( 0x588 ),
+			GroundDepth = data.F32( 0x58C ),
+			GroundDampFactor = data.F32( 0x590 ),
+			GroundMovingFriction = data.F32( 0x594 ),
+			MinimumSlopeK = minSlopeK,
+			MaximumSlopeK = maxSlopeK,
+			MaximumFrictionAcceleration = data.F32( 0x5A0 ),
+			MaximumUpdatePeriod = UpdatePeriod( data.U16( 0x5B0 ) ),
+			MaximumRemoteUpdatePeriod = UpdatePeriod( data.U16( 0x5B2 ) ),
+			AntiGravityBankLift = data.F32( 0x5A4 ),
+			SteeringBankReactionScale = data.F32( 0x5A8 ),
+			GravityScale = data.F32( 0x5AC ),
+			MinFlipAngularVelocity = data.F32( 0x5E8 ),
+			MaxFlipAngularVelocity = data.F32( 0x5EC ),
+			DriverPowerupTime = driverUp,
+			DriverPowerdownTime = driverDown,
+			GunnerPowerupTime = gunnerUp,
+			GunnerPowerdownTime = gunnerDown,
+			AimingVelocityMax = data.F32( 0x328 ),
+			AimingAccelerationMax = data.F32( 0x32C ),
+			CameraMarkerName = cameraMarkerName,
+			DefaultCameraTrack = defaultCameraTrack,
+			Jeep = jeep,
+			Tank = tank,
+			Scout = scout,
+			Fighter = fighter,
+			ReachVtol = vtol,
+			Boost = new HavokBoostParams( Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0 || energy.PeakPower > 0f, PeakPower: energy.PeakPower, RisePower: 0f, PeakTime: 0f, FallPower: 0f, DeadTime: 0f ),
+			EnergyBoost = energy,
+			Tricks = ReadTricks( data ),
+			AntiGravityPoints = ReadReachAntiGravityPoints( data, markers ),
+			FrictionPoints = frictionPoints,
+			Seats = ReadReachSeats( data, cameraMarkerName, defaultCameraTrack, defaultHudPath ),
+			WeaponPaths = ReadWeapons( data.Block( 0x42C, 0x14 ) ),
+			SuspensionSoundPath = TagPath( data.Reference( 0x608 ) ),
+			SpecialEffectPath = TagPath( data.Reference( 0x618 ) ),
+			MaterialEffectsPath = TagPath( data.Reference( 0xC0 ) ),
+			SweetenerSize = data.U8( 0x2A ),
+			Collision = ReadReachCollisionDamage( vehicleTag, data ),
+		};
+	}
+
+	// Reach stores the physics update period as game ticks, 0 meaning every other tick.
+	static float UpdatePeriod( ushort ticks ) => (ticks == 0 ? 2 : ticks) / (float)HavokVehicleRules.Reach.TicksPerSecond;
+
+	// Reach unit flags (+0x168) on the shared HavokUnitFlags bits; Reach dropped one flag below "acts as gunner for parent".
+	static HavokUnitFlags MapReachUnitFlags( uint raw )
+	{
+		var flags = HavokUnitFlags.None;
+		if ( (raw & (1u << 0)) != 0 ) flags |= HavokUnitFlags.CircularAiming;
+		if ( (raw & (1u << 3)) != 0 ) flags |= HavokUnitFlags.FiresFromCamera;
+		if ( (raw & (1u << 10)) != 0 ) flags |= HavokUnitFlags.HasNoAiming;
+		if ( (raw & (1u << 24)) != 0 ) flags |= HavokUnitFlags.ActsAsGunnerForParent;
+		if ( (raw & (1u << 25)) != 0 ) flags |= HavokUnitFlags.ControlledByParentGunner;
+		if ( (raw & (1u << 26)) != 0 ) flags |= HavokUnitFlags.ParentsPrimaryWeapon;
+		if ( (raw & (1u << 27)) != 0 ) flags |= HavokUnitFlags.UnitHasBoost;
+		return flags;
+	}
+
+	// Reach seat flags on Halo 3's bits: the first eight match, the rest moved down.
+	static HavokSeatFlags MapReachSeatFlags( uint raw )
+	{
+		var flags = (HavokSeatFlags)(raw & 0xFF);
+		if ( (raw & (1u << 8)) != 0 ) flags |= HavokSeatFlags.NotValidWithoutDriver;
+		if ( (raw & (1u << 10)) != 0 ) flags |= HavokSeatFlags.BoardingSeat;
+		if ( (raw & (1u << 12)) != 0 ) flags |= HavokSeatFlags.BoardingEntersSeat;
+		if ( (raw & (1u << 14)) != 0 ) flags |= HavokSeatFlags.InvalidForPlayer;
+		if ( (raw & (1u << 15)) != 0 ) flags |= HavokSeatFlags.InvalidForNonPlayer;
+		if ( (raw & (1u << 17)) != 0 ) flags |= HavokSeatFlags.GunnerPlayerOnly;
+		if ( (raw & (1u << 21)) != 0 ) flags |= HavokSeatFlags.AllowsExitAndDetach;
+		return flags;
+	}
+
+	// Seats keep the unit's HUD: Reach's chud is another structure that isn't exported.
+	static List<HavokSeatDefinition> ReadReachSeats( TagView data, string unitCameraMarker, IReadOnlyList<Vector3> defaultTrack, string defaultHud )
+	{
+		var block = data.Block( 0x444, 0x12C );
+		var seats = new List<HavokSeatDefinition>( block.Count );
+		for ( var i = 0; i < block.Count; i++ )
+		{
+			var s = block[i];
+			var camMarker = s.StringId( 0x74 ) is { Length: > 0 } marker ? marker : unitCameraMarker;
+			var track = ReadCameraTrack( s.Block( 0x84, 0x20 ) );
+			seats.Add( new HavokSeatDefinition(
+				Index: i,
+				Flags: MapReachSeatFlags( s.U32( 0x0 ) ),
+				Label: s.StringId( 0x4 ) ?? "",
+				MarkerName: s.StringId( 0x8 ) ?? "",
+				EntryMarkerName: s.StringId( 0xC ) ?? "",
+				CameraMarkerName: camMarker,
+				CameraTrackPoints: track.Count > 0 ? track : defaultTrack,
+				CameraPitchAutoLevel: s.F32( 0x78 ),
+				CameraPitchMin: s.F32( 0x7C ),
+				CameraPitchMax: s.F32( 0x80 ),
+				YawMin: s.F32( 0xF8 ),
+				YawMax: s.F32( 0xFC ),
+				EntryRadius: s.F32( 0x100 ),
+				EntryConeAngle: s.F32( 0x104 ),
+				EntryFacingAngle: s.F32( 0x108 ),
+				MaximumRelativeVelocity: s.F32( 0x10C ),
+				TurnoverTime: s.F32( 0x24 ),
+				HudTagPath: defaultHud ) );
+		}
+		return seats;
+	}
+
+	static HavokEnergyBoostParams ReadEnergyBoost( TagView data ) => new(
+		PeakPower: data.F32( 0x480 ),
+		RiseTime: data.F32( 0x484 ),
+		FallTime: data.F32( 0x488 ),
+		PowerPerSecond: data.F32( 0x48C ),
+		RechargeRate: data.F32( 0x490 ),
+		RechargeDelay: data.F32( 0x494 ),
+		PegsThrottle: (data.U32( 0x47C ) & 1) != 0,
+		TriggerFunction: data.Data( 0x498 ).ToArray() );
+
+	static List<HavokTrickDefinition> ReadTricks( TagView data ) =>
+		data.Block( 0x5D8, 0x20 ).Select( t => new HavokTrickDefinition(
+			AnimationName: t.StringId( 0x0 ) ?? "",
+			ActivationType: t.U8( 0x4 ),
+			VelocityPreservation: t.U8( 0x5 ),
+			Flags: t.U8( 0x6 ),
+			CameraInterpolationTime: t.F32( 0x8 ),
+			ExitTime: t.F32( 0xC ),
+			Cooldown: t.F32( 0x1C ) ) ).ToList();
+
+	// Reach damps compression (+0x14) and extension (+0x18) separately; flag bit 1 keeps a point on water only.
+	// Every point acts on the vehicle body (node 0): the Ghost hangs its back point on the seat bone, which animation moves over the pedestal body.
+	static List<HavokAntiGravityPointDefinition> ReadReachAntiGravityPoints( TagView data, IReadOnlyList<HavokMarkerPose> markers )
+	{
+		var block = data.Block( 0x5BC, 0x48 );
+		var result = new List<HavokAntiGravityPointDefinition>( block.Count );
+		foreach ( var p in block )
+		{
+			var marker = FindMarker( markers, p.StringId( 0x0 ) ?? "" );
+			var flags = p.U32( 0x4 );
+			result.Add( new HavokAntiGravityPointDefinition(
+				MarkerName: marker.Name,
+				LocalPosition: marker.Position,
+				LocalRotation: marker.Rotation,
+				Strength: p.F32( 0xC ),
+				Offset: 0f,
+				Height: p.F32( 0x10 ),
+				DampFactor: p.F32( 0x14 ),
+				NormalK1: p.F32( 0x1C ),
+				NormalK0: p.F32( 0x20 ),
+				Radius: p.F32( 0x24 ),
+				NodeIndex: marker.NodeIndex < 0 ? -1 : 0,
+				GetsDamageFromRegion: (flags & 1) != 0,
+				DamageRegionIndex: p.I16( 0x2E ),
+				DamageStateErrors: [p.F32( 0x34 ), p.F32( 0x38 ), p.F32( 0x3C ), p.F32( 0x40 ), p.F32( 0x44 )],
+				ExtensionDampFactor: p.F32( 0x18 ),
+				OnlyActiveOnWater: (flags & 2) != 0 ) );
+		}
+		return result;
+	}
+
+	// Reach dropped the friction type and moved "attached to e-brake" and "can be destroyed" up one bit.
+	static List<HavokFrictionPointDefinition> ReadReachFrictionPoints( TagView data, IReadOnlyList<HavokMarkerPose> markers )
+	{
+		var block = data.Block( 0x5C8, 0x34 );
+		var result = new List<HavokFrictionPointDefinition>( block.Count );
+		foreach ( var p in block )
+		{
+			var marker = FindMarker( markers, p.StringId( 0x0 ) ?? "" );
+			var raw = p.U32( 0x4 );
+			var flags = (HavokFrictionPointFlags)(raw & 0xF);
+			if ( (raw & (1u << 5)) != 0 ) flags |= HavokFrictionPointFlags.AttachedToEBrake;
+			if ( (raw & (1u << 6)) != 0 ) flags |= HavokFrictionPointFlags.CanBeDestroyed;
+			result.Add( new HavokFrictionPointDefinition(
+				MarkerName: marker.Name,
+				LocalPosition: marker.Position,
+				LocalRotation: marker.Rotation,
+				Flags: flags,
+				FractionOfTotalMass: p.F32( 0x8 ),
+				Radius: p.F32( 0xC ),
+				DamagedRadius: p.F32( 0x10 ),
+				FrictionType: HavokFrictionPointKind.Point,
+				MovingFrictionVelocityDiff: p.F32( 0x14 ),
+				EBrakeMovingFriction: p.F32( 0x18 ),
+				EBrakeFriction: p.F32( 0x1C ),
+				EBrakeMovingFrictionVelocityDiff: p.F32( 0x20 ),
+				CollisionMaterial: p.StringId( 0x24 ) ?? "",
+				DestroyedState: p.I16( 0x2A ),
+				DamageRegionIndex: p.I32( 0x30 ) ) );
+		}
+		return result;
+	}
+
+	static (HavokVehicleKind Kind, HumanJeepParams Jeep, HumanTankParams Tank, AlienScoutParams Scout, AlienFighterParams Fighter, ReachVtolParams Vtol) ReadReachPhysicsType(
+		TagView data, IReadOnlyList<HavokMarkerPose> markers, bool hasEBrake )
+	{
+		if ( data.Block( 0x4DC, 0x58 ) is { Count: > 0 } jeepBlock )
+		{
+			var b = jeepBlock[0];
+			var jeep = new HumanJeepParams(
+				Steering: new SteeringControlDefinition( b.F32( 0x0 ), b.F32( 0x4 ) ),
+				Turning: new TurningControlDefinition( b.F32( 0x8 ), b.F32( 0xC ), b.F32( 0x10 ) ),
+				Engine: ReadReachEngine( b, 0x14 ),
+				WheelCircumference: b.F32( 0x50 ),
+				GravityAdjust: b.F32( 0x54 ),
+				HasEBrake: hasEBrake );
+			return (HavokVehicleKind.HumanJeep, jeep, null, null, null, null);
+		}
+
+		if ( data.Block( 0x4D0, 0x70 ) is { Count: > 0 } tankBlock )
+		{
+			var b = tankBlock[0];
+			var tank = new HumanTankParams(
+				ForwardArc: b.F32( 0x0 ),
+				ForwardTurnScale: b.F32( 0x10 ),
+				ReverseTurnScale: b.F32( 0x14 ),
+				MaxLeftDifferential: b.F32( 0x18 ),
+				MaxRightDifferential: b.F32( 0x1C ),
+				DifferentialAcceleration: b.F32( 0x20 ),
+				DifferentialDeceleration: b.F32( 0x24 ),
+				MaxLeftReverseDifferential: b.F32( 0x28 ),
+				MaxRightReverseDifferential: b.F32( 0x2C ),
+				DifferentialReverseAcceleration: b.F32( 0x30 ),
+				DifferentialReverseDeceleration: b.F32( 0x34 ),
+				Engine: ReadReachEngine( b, 0x38 ),
+				WheelCircumference: b.F32( 0x68 ),
+				GravityAdjust: b.F32( 0x6C ),
+				PerpendicularForwardArc: b.F32( 0x4 ) );
+			return (HavokVehicleKind.HumanTank, null, tank, null, null, null);
+		}
+
+		if ( data.Block( 0x500, 0x74 ) is { Count: > 0 } scoutBlock )
+		{
+			var b = scoutBlock[0];
+			var scout = new AlienScoutParams(
+				Steering: new SteeringControlDefinition( b.F32( 0x0 ), b.F32( 0x4 ) ),
+				MaximumForwardSpeed: b.F32( 0x8 ),
+				MaximumReverseSpeed: b.F32( 0xC ),
+				SpeedAcceleration: b.F32( 0x10 ),
+				SpeedDeceleration: b.F32( 0x14 ),
+				MaximumLeftSlide: b.F32( 0x18 ),
+				MaximumRightSlide: b.F32( 0x1C ),
+				SlideAcceleration: b.F32( 0x20 ),
+				SlideDeceleration: b.F32( 0x24 ),
+				SpecificKind: (AlienScoutSpecificKind)b.U8( 0x2C ),
+				DragCoefficient: b.F32( 0x30 ),
+				ConstantDeceleration: b.F32( 0x34 ),
+				TurningScale: b.F32( 0x38 ),
+				EngineFunctionMinimum: b.F32( 0x40 ),
+				EngineFunctionMaximum: b.F32( 0x44 ),
+				EngineFunctionResponse: b.F32( 0x48 ),
+				EngineFunctionSpeedScale: b.F32( 0x4C ),
+				ContrailFunctionMinimum: b.F32( 0x54 ),
+				ContrailFunctionMaximum: b.F32( 0x58 ),
+				ContrailFunctionResponse: b.F32( 0x5C ),
+				ContrailFunctionSpeedScale: b.F32( 0x60 ),
+				SlideSpeedAtTopSpeed: b.F32( 0x28 ) );
+			return (HavokVehicleKind.AlienScout, null, null, scout, null, null);
+		}
+
+		// The fighter block kept Halo 3's layout.
+		if ( data.Block( 0x50C, 0x64 ) is { Count: > 0 } fighterBlock )
+		{
+			var b = fighterBlock[0];
+			var flyingTorque = b.F32( 0x34 );
+			var fighter = new AlienFighterParams(
+				Steering: new SteeringControlDefinition( b.F32( 0x0 ), b.F32( 0x4 ) ),
+				Turning: new TurningControlDefinition( b.F32( 0x8 ), b.F32( 0xC ), b.F32( 0x10 ) ),
+				MaximumForwardSpeed: b.F32( 0x14 ),
+				MaximumReverseSpeed: b.F32( 0x18 ),
+				SpeedAcceleration: b.F32( 0x1C ),
+				SpeedDeceleration: b.F32( 0x20 ),
+				MaximumLeftSlide: b.F32( 0x24 ),
+				MaximumRightSlide: b.F32( 0x28 ),
+				SlideAcceleration: b.F32( 0x2C ),
+				SlideDeceleration: b.F32( 0x30 ),
+				FlyingTorqueScale: flyingTorque > 0f ? flyingTorque : 1f,
+				FixedGunYaw: b.F32( 0x38 ),
+				FixedGunPitch: b.F32( 0x3C ),
+				MaximumTrickFrequency: b.F32( 0x40 ),
+				LoopTrickDuration: b.F32( 0x44 ),
+				RollTrickDuration: b.F32( 0x48 ),
+				ZeroGravitySpeed: b.F32( 0x4C ),
+				FullGravitySpeed: b.F32( 0x50 ),
+				StrafeBoostScale: b.F32( 0x54 ),
+				OffStickDecelerationScale: b.F32( 0x58 ),
+				CruisingThrottle: b.F32( 0x5C ),
+				DiveSpeedScale: b.F32( 0x60 ) );
+			return (HavokVehicleKind.AlienFighter, null, null, null, fighter, null);
+		}
+
+		if ( data.Block( 0x530, 0xD0 ) is { Count: > 0 } vtolBlock )
+		{
+			var b = vtolBlock[0];
+			var left = b.StringId( 0xC ) ?? "";
+			var right = b.StringId( 0x10 ) ?? "";
+			var speeds = b.Block( 0x9C, 0x20 );
+			VtolSpeedParameters Speed( int i ) => speeds.Count == 0 ? default : SpeedOf( speeds[Math.Min( i, speeds.Count - 1 )] );
+			var vtol = new ReachVtolParams(
+				Turning: new TurningControlDefinition( b.F32( 0x0 ), b.F32( 0x4 ), b.F32( 0x8 ) ),
+				LeftLiftMarker: left,
+				RightLiftMarker: right,
+				ThrustMarker: b.StringId( 0x14 ) ?? "",
+				LeftLiftPosition: ResolveMarker( markers, left ).Position,
+				RightLiftPosition: ResolveMarker( markers, right ).Position,
+				TriggerToThrottleFunction: b.Data( 0x18 ).ToArray(),
+				DescentToBoostFunction: b.Data( 0x2C ).ToArray(),
+				MaximumDownwardSpeed: b.F32( 0x40 ),
+				MaximumUpAcceleration: b.F32( 0x44 ),
+				MaximumDownAcceleration: b.F32( 0x48 ),
+				VerticalDecelerationTime: b.F32( 0x4C ),
+				LiftArmPivotLength: b.F32( 0x50 ),
+				MaximumTurnAcceleration: b.F32( 0x54 ),
+				TurnAccelerationGain: b.F32( 0x58 ),
+				InterpolationSpeedDomain: b.F32( 0x5C ),
+				SpeedThrottleCeilingFunction: b.Data( 0x60 ).ToArray(),
+				InterpolationAccelerationFunction: b.Data( 0x74 ).ToArray(),
+				InterpolationFunction: b.Data( 0x88 ).ToArray(),
+				Hover: Speed( 0 ),
+				Cruise: Speed( 1 ),
+				LiftAnglesAcceleration: b.F32( 0xA8 ),
+				RenderLiftAnglesAcceleration: b.F32( 0xAC ),
+				AltitudeLockOffsetCoefficient: b.F32( 0xB0 ),
+				AltitudeLockVelocityCoefficient: b.F32( 0xB4 ),
+				MinimumPropellerSpeed: b.F32( 0xB8 ),
+				MaximumPropellerSpeed: b.F32( 0xBC ),
+				LandingTime: b.F32( 0xC0 ),
+				TakeoffTime: b.F32( 0xC4 ),
+				LandingLinearVelocity: b.F32( 0xC8 ),
+				LandingAngularVelocity: b.F32( 0xCC ) );
+			return (HavokVehicleKind.Vtol, null, null, null, null, vtol);
+		}
+
+		return (HavokVehicleKind.Turret, null, null, null, null, null);
+	}
+
+	static VtolSpeedParameters SpeedOf( TagView s ) => new(
+		s.F32( 0x0 ), s.F32( 0x4 ), s.F32( 0x8 ), s.F32( 0xC ), s.F32( 0x10 ), s.F32( 0x14 ), s.F32( 0x18 ), s.F32( 0x1C ) );
+
+	// Moment, top speed, gears (0x48 each, torque as loaded and cruising functions) and shift sound, in that order.
+	static HavokVehicleEngineDefinition ReadReachEngine( TagView block, int at )
+	{
+		var gears = block.Block( at + 0x8, 0x48 ).Select( g => new HavokVehicleGearDefinition(
+			Loaded: default,
+			Cruising: default,
+			MinimumTimeToUpshift: g.F32( 0x30 ),
+			EngineUpshiftScale: g.F32( 0x34 ),
+			GearRatio: g.F32( 0x38 ),
+			MinimumTimeToDownshift: g.F32( 0x3C ),
+			EngineDownshiftScale: g.F32( 0x40 ),
+			LoadedFunction: g.Data( 0x0 ).ToArray(),
+			CruisingFunction: g.Data( 0x18 ).ToArray() ) ).ToList();
+		var soundPath = TagPath( block.Reference( at + 0x14 ) );
+		return new HavokVehicleEngineDefinition(
+			EngineMoment: block.F32( at ),
+			MaximumAngularVelocity: block.F32( at + 0x4 ),
+			Gears: gears,
+			GearShiftSoundPath: string.IsNullOrEmpty( soundPath ) ? null : soundPath );
+	}
+
+	// Reach's matg keeps the collision damage effect at +0x588 and the default cddf at +0x598; the player's cddf is its biped's.
+	static (CollisionDamageDefinition Own, CollisionDamageDefinition? Boost, CollisionDamageDefinition Player, CollisionDamageDefinition Default, float UpperBound) ReadReachCollisionDamage( TagEntry vehicleTag, TagView data )
+	{
+		var cache = vehicleTag.Cache;
+		var matg = cache.Globals is { Address: not 0 } globals ? globals : null;
+		var defaults = matg is null ? default : ReachCddf( matg.Data.Reference( 0x598 ) ) ?? default;
+		var effect = matg?.Data.Reference( 0x588 );
+		var upper = effect is { Address: not 0 } ? MathF.Max( effect.Data.F32( 0x20 ), effect.Data.F32( 0x24 ) ) : 100f;
+		var biped = PlayerRepresentation.SpartanUnit( cache );
+		var player = (biped is { Address: not 0 } ? ReachCddf( biped.Data.Reference( 0x84 ) ) : null) ?? default;
+		return ((ReachCddf( data.Reference( 0x84 ) ) ?? default).Resolve( defaults ), ReachCddf( data.Reference( 0x46C ) )?.Resolve( defaults ), player.Resolve( defaults ), defaults, upper);
+	}
+
+	// Reach's cddf has a game half and an absolute half, each an apply scale, a friendly scale, a minimum speed, a damage function and acceleration bounds; the function's ends stand in for Halo 3's scale bounds.
+	static CollisionDamageDefinition? ReachCddf( TagEntry tag )
+	{
+		if ( tag is not { Address: not 0 } || tag.Class != CollisionDamageClass ) return null;
+		var d = tag.Data;
+		var game = new Halo3Function( d.Data( 0xC ).ToArray() );
+		var absolute = new Halo3Function( d.Data( 0x34 ).ToArray() );
+		return new CollisionDamageDefinition(
+			ApplyDamageScale: d.F32( 0x0 ),
+			ApplyRecoilDamageScale: d.F32( 0x4 ),
+			GameAccelerationMinimum: d.F32( 0x20 ),
+			GameAccelerationMaximum: d.F32( 0x24 ),
+			GameScaleMinimum: game.Evaluate( 0f ),
+			GameScaleMaximum: game.Evaluate( 1f ),
+			AbsoluteAccelerationMinimum: d.F32( 0x48 ),
+			AbsoluteAccelerationMaximum: d.F32( 0x4C ),
+			AbsoluteScaleMinimum: absolute.Evaluate( 0f ),
+			AbsoluteScaleMaximum: absolute.Evaluate( 1f ) );
+	}
+}

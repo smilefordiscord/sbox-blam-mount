@@ -17,6 +17,8 @@ public sealed partial class HavokVehicleSimulation
 	{
 		var p = Definition.Scout;
 		UpdateBoost( ref throttle, false );
+		// Reach widens the slide stick toward its slide speed at top speed as boost power rises.
+		if ( p.SlideSpeedAtTopSpeed is { } topSlide && p.MaximumLeftSlide > 0f ) throttle.Y *= 1f + BoostFraction * (topSlide / p.MaximumLeftSlide - 1f);
 		scoutSteering = SteeringTarget( p.Steering, false );
 		scoutTrick = input.Jump;
 		// Halo 3 writes the stick turned into the hull frame to the physics instance; Halo 2 keeps the unit's throttle there (the pads bank by it) and turns it in the scout physics.

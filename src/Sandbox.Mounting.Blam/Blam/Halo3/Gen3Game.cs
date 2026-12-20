@@ -52,6 +52,9 @@ public sealed record Gen3Game
 	// How the game fogs and grades its frame.
 	public Gen3Look Look { get; init; } = Gen3Look.Halo3;
 
+	// How the game lays out its vehicle tags (Reach's units, seats and vehicle physics are a different structure, read by VehicleReader.Reach.cs).
+	public Gen3Vehicles Vehicles { get; init; } = Gen3Vehicles.Halo3;
+
 	// Whether players dual wield, and whether a weapon without its own zoom zooms through the player's binoculars; Reach does neither.
 	public bool DualWielding { get; init; } = true;
 	public bool WeaponBinoculars { get; init; } = true;
@@ -91,6 +94,7 @@ public sealed record Gen3Game
 		DllName = "haloreach.dll",
 		Layouts = new ReachTagLayouts(),
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
+		Vehicles = Gen3Vehicles.Reach,
 		StaticLighting = Gen3StaticLighting.DualVmf,
 		Look = Gen3Look.Reach,
 		DualWielding = false,
@@ -257,11 +261,10 @@ public sealed record Gen3Game
 				ExtraGroups = ["rmgl", "rmss", "rmfu", "rmfs", "rmmx"],
 			},
 
-			// Every device, scenery and crate field sits 0x70 later (obje grew from 0xF8 to 0x168); weapons, units and bipeds are read through ReachTagLayouts, vehicles not yet.
+			// Every device, scenery and crate field sits 0x70 later (obje grew from 0xF8 to 0x168); weapons, units and bipeds are read through ReachTagLayouts, vehicles by VehicleReader.Reach.cs.
 			Object = Halo3.Offsets.Object with
 			{
 				ObjectShifts = [(0xF8, 0x70)],
-				Halo3Vehicles = false,
 			},
 
 			// hlmt: an imposter model in place of the LOD model, variants at 0x84 with a 16-byte region index table, larger region, permutation and object elements, smaller permutation states; damage sections on the model itself.

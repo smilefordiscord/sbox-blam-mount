@@ -45,6 +45,16 @@ public sealed partial class HavokVehicleSimulation
 	// The tank's differential state (wu/s of tread split); a resumed vehicle needs it.
 	public float TankDifferential { get => differential; set => differential = value; }
 
+	// Reach blends the forward arc toward the perpendicular one by the squared cosine between the flat aim and the flat hull, unclamped.
+	float ReachForwardArc( float forwardArc, float perpendicularArc )
+	{
+		var flatAim = new Vector3( aim.X, aim.Y, 0f );
+		var flatForward = new Vector3( forward.X, forward.Y, 0f );
+		if ( flatAim.LengthSquared() == 0f || flatForward.LengthSquared() == 0f ) return forwardArc;
+		var c = Vector3.Dot( Vector3.Normalize( flatAim ), Vector3.Normalize( flatForward ) );
+		return forwardArc * c * c + perpendicularArc * (1f - c * c);
+	}
+
 	void TankControl( Vector3 throttle )
 	{
 		var p = Definition.Tank;
@@ -56,7 +66,7 @@ public sealed partial class HavokVehicleSimulation
 			stick *= seatPower;
 			var desired = Rotate( Horizontal( aim, Horizontal( forward, Vector3.UnitX ) ), MathF.Atan2( stick.Y, stick.X ) );
 			angle = MathF.Atan2( Vector3.Dot( desired, left ), Vector3.Dot( desired, forward ) );
-			var arc = Math.Clamp( p.ForwardArc, 0f, MathF.PI );
+			var arc = p.PerpendicularForwardArc is { } perpendicular ? ReachForwardArc( p.ForwardArc, perpendicular ) : Math.Clamp( p.ForwardArc, 0f, MathF.PI );
 			var limit = Engine?.Gear != 0 ? arc : MathF.PI - arc;
 			reverse = MathF.Abs( angle ) >= limit;
 			if ( reverse ) angle -= MathF.Sign( angle ) * MathF.PI;

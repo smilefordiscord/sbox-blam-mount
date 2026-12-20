@@ -280,7 +280,7 @@ public sealed class HavokVehiclePhysics
 				var fraction = d.FractionOfTotalMass;
 				if ( speed > threshold )
 				{
-					friction = -MathF.Sqrt( 0.9f * MathF.Max( dynamic, 0f ) ) * fraction * normalForce * slope * (slip / speed);
+					friction = -rules.SlidingFrictionGain * MathF.Sqrt( 0.9f * MathF.Max( dynamic, 0f ) ) * fraction * normalForce * slope * (slip / speed);
 					point.Sliding = true;
 				}
 				else
@@ -341,7 +341,8 @@ public sealed class HavokVehiclePhysics
 			var scale = 1f + m * definition.AntiGravityBankLift;
 			var radius = d.Radius * scale;
 			var height = d.Height * scale;
-			if ( d.NodeIndex != 0 || height <= 0f ) continue;
+			// Reach's water-only points query water alone, which a sandbox level doesn't have.
+			if ( d.NodeIndex != 0 || height <= 0f || d.OnlyActiveOnWater ) continue;
 
 			var length = radius + height;
 			var hit = world.Raycast( point.Position, point.Position - Vector3.UnitZ * length );
@@ -353,7 +354,9 @@ public sealed class HavokVehiclePhysics
 			var offset = point.Position - com;
 			var velocity = body.LinearVelocity + Vector3.Cross( body.AngularVelocity, offset ) - hit.ContactVelocity;
 			var normal = Vector3.Normalize( hit.Normal );
-			var magnitude = point.Strength * d.Strength * slope * definition.Mass * (Gravity * c * c - d.DampFactor * Vector3.Dot( velocity, normal ));
+			var closing = Vector3.Dot( velocity, normal );
+			var damp = d.ExtensionDampFactor is { } extension && closing >= 0f ? extension : d.DampFactor;
+			var magnitude = point.Strength * d.Strength * slope * definition.Mass * (Gravity * c * c - damp * closing);
 			if ( point.Oscillation > 0f )
 			{
 				var frequency = 0.1f * ((i + 1) / count) + 0.9f;

@@ -251,9 +251,6 @@ public sealed record ObjectOffsets
 	public IReadOnlyList<(int From, int Shift)> UnitShifts { get; init; } = [];
 	public IReadOnlyList<(int From, int Shift)> BipedShifts { get; init; } = [];
 
-	// Whether the vehicle reader's Halo 3 unit and vehicle physics fields apply; Reach's vehicles are a different structure, read only through ReachTagLayouts for now.
-	public bool Halo3Vehicles { get; init; } = true;
-
 	// A Halo 3 offset in this game's tag of that kind.
 	public int Object( int offset ) => Gen3Offsets.Shift( ObjectShifts, offset );
 	public int Weapon( int offset ) => Gen3Offsets.Shift( WeaponShifts, offset );

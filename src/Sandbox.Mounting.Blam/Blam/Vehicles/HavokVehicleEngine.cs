@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using Blam.Halo3.Tags;
 
 namespace Blam.Vehicles;
 
@@ -13,6 +15,7 @@ public sealed class HavokVehicleEngine
 	readonly bool fade;
 	readonly float Dt;
 	readonly int clutchTicks, fadeTicks, countScale;
+	readonly (Halo3Function Loaded, Halo3Function Cruising)[] functions;
 
 	public HavokVehicleEngine( HavokVehicleEngineDefinition definition, HavokVehicleRules rules )
 	{
@@ -22,6 +25,7 @@ public sealed class HavokVehicleEngine
 		countScale = rules.TickCountScale;
 		clutchTicks = 2 * countScale;
 		fadeTicks = 14 * countScale;
+		functions = definition.Gears.Select( g => g.LoadedFunction is null ? default : (new Halo3Function( g.LoadedFunction ), new Halo3Function( g.CruisingFunction ?? [] )) ).ToArray();
 	}
 
 	public HavokVehicleEngineDefinition Definition => definition;
@@ -61,6 +65,10 @@ public sealed class HavokVehicleEngine
 		if ( fraction is >= 0f and <= 1f ) fraction = MathF.Pow( fraction, curve.PastPeakTorqueExponent );
 		return fraction * curve.MaximumTorque;
 	}
+
+	// Reach's torque curve: a function of the engine speed fraction clamped to 0-1.
+	public static float EvaluateTorque( Halo3Function curve, float rpm, float maximumRpm ) =>
+		MathF.Abs( maximumRpm ) < 0.0001f ? 0f : curve.Evaluate( Math.Clamp( rpm / maximumRpm, 0f, 1f ) );
 
 	// The gear the engine should be in. Throttle is signed; locked keeps the current gear for any non-zero throttle (tanks).
 	public int DesiredGear( float throttle, bool braking, bool hasDriver, bool locked )
@@ -139,7 +147,9 @@ public sealed class HavokVehicleEngine
 		if ( Gear < definition.Gears.Count )
 		{
 			var gear = definition.Gears[Gear];
-			torque = float.Lerp( EvaluateTorque( gear.Cruising, AngularVelocity, max ), EvaluateTorque( gear.Loaded, AngularVelocity, max ), Throttle );
+			torque = functions[Gear].Loaded is { } loaded
+				? float.Lerp( EvaluateTorque( functions[Gear].Cruising, AngularVelocity, max ), EvaluateTorque( loaded, AngularVelocity, max ), Throttle )
+				: float.Lerp( EvaluateTorque( gear.Cruising, AngularVelocity, max ), EvaluateTorque( gear.Loaded, AngularVelocity, max ), Throttle );
 		}
 		AngularVelocity += (torque + oldRatio * LoadTorque) / MathF.Max( 0.001f, definition.EngineMoment ) * Dt;
 		AngularVelocity = Math.Clamp( AngularVelocity, 0.05f * max, 1.3f * max );

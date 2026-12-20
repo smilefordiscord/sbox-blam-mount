@@ -187,7 +187,7 @@ sealed record Gen3Profile
 		PlayerModelTitles = ReachPlayerModels,
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
-		// Every part has a Reach reader. Objects read through ReachTagLayouts; Reach vehicles have no physics reader yet (VehicleReader skips them).
+		// Every part has a Reach reader. Objects read through ReachTagLayouts; vehicles by VehicleReader.Reach.cs (the Falcon's rewritten vtol has no motor yet).
 		Pending = Gen3Parts.None,
 	};
 }

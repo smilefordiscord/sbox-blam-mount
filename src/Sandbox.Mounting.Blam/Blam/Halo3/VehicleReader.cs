@@ -14,7 +14,7 @@ using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 
 // Reads a Halo 3 (MCC) vehicle (vehi) tag and its referenced hlmt, mode, phmo and trak tags into an engine-free HavokVehicleDefinition.
-public static class VehicleReader
+public static partial class VehicleReader
 {
 	static readonly TagClass VehicleClass = new( "vehi" );
 	static readonly TagClass RenderModelClass = new( "mode" );
@@ -24,10 +24,9 @@ public static class VehicleReader
 
 	public static HavokVehicleDefinition Read( TagEntry vehicleTag, string variant = null )
 	{
-		if ( vehicleTag is not { Address: not 0 } || !vehicleTag.Is( VehicleClass ) || !vehicleTag.Cache.Game.Offsets.Object.Halo3Vehicles )
+		if ( vehicleTag is not { Address: not 0 } || !vehicleTag.Is( VehicleClass ) )
 			return null;
 
-		var data = vehicleTag.Data;
 		var obj = new ObjectTag( vehicleTag );
 		var resolvedVariant = string.IsNullOrEmpty( variant ) ? obj.DefaultVariant ?? "" : variant;
 
@@ -42,43 +41,7 @@ public static class VehicleReader
 		var markers = ReadMarkers( render, activeVariant );
 		var (body, hull) = ReadRigidBody( hlmt, render, activeVariant );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
-
-		var at = vehicleTag.Cache.Game.Offsets.Object;
-		var unitFlags = MapUnitFlags( data.U32( at.Unit( 0xF8 ) ) );
-		var vehFlags = data.U32( at.Unit( 0x2BC ) );
-		var noFrictionWithDriver = (vehFlags & (1u << 0)) != 0;
-		var causesCollisionDamage = (vehFlags & (1u << 10)) != 0;
-
-		var cameraMarkerName = data.StringId( at.Unit( 0x114 ) ) ?? "";
-		var defaultCameraTrack = ReadCameraTrack( data.Block( at.Unit( 0x128 ), 0x10 ) );
-		var defaultHudPath = ReadFirstRefPath( data.Block( at.Unit( 0x22C ), 0x10 ) );
-
-		var (driverUp, driverDown, gunnerUp, gunnerDown) = ReadPoweredSeats( data, at );
-		var weapons = ReadWeapons( data, at );
-		var seats = ReadSeats( data, at, cameraMarkerName, defaultCameraTrack, defaultHudPath );
-		var attachments = ReadAttachments( data, vehicleTag.Cache.Game.Offsets.SoundPlacements );
-
-		var boostPeakPower = data.F32( at.Unit( 0x288 ) );
-		var boost = new HavokBoostParams(
-			Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0 || boostPeakPower > 0f,
-			PeakPower: boostPeakPower,
-			RisePower: data.F32( at.Unit( 0x28C ) ),
-			PeakTime: data.F32( at.Unit( 0x290 ) ),
-			FallPower: data.F32( at.Unit( 0x294 ) ),
-			DeadTime: data.F32( at.Unit( 0x298 ) ) );
-
-		var antiGravityPoints = ReadAntiGravityPoints( data, at, markers );
-		var frictionPoints = ReadFrictionPoints( data, at, markers );
-		var hasEBrake = frictionPoints.Any( p => (p.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0 );
-
-		var (kind, jeep, tank, scout, fighter, chopper, vtol, plane) = ReadPhysicsType( data, at, markers, hasEBrake );
-
-		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( at.Unit( 0x34C ) ), data.F32( at.Unit( 0x350 ) ) );
-		var gravityScale = data.F32( at.Unit( 0x360 ) );
-		var accelScale = data.F32( 0x14 );
-		var aimingVelMax = data.F32( at.Unit( 0x188 ) );
-		var aimingAccelMax = data.F32( at.Unit( 0x18C ) );
-		var collision = ReadCollisionDamage( vehicleTag, data );
+		var u = vehicleTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? ReadReachUnit( vehicleTag, markers ) : ReadHalo3Unit( vehicleTag, markers );
 
 		return new HavokVehicleDefinition
 		{
@@ -89,10 +52,10 @@ public static class VehicleReader
 			Variant = resolvedVariant,
 			AnimationGraphPath = TagPath( hlmt?.Animation ),
 			AimingScreen = ReadAimingScreen( hlmt?.Animation ),
-			Kind = kind,
-			UnitFlags = unitFlags,
-			CausesCollisionDamage = causesCollisionDamage,
-			NoFrictionWithDriver = noFrictionWithDriver,
+			Kind = u.Kind,
+			UnitFlags = u.UnitFlags,
+			CausesCollisionDamage = u.CausesCollisionDamage,
+			NoFrictionWithDriver = u.NoFrictionWithDriver,
 			Mass = body.Mass,
 			CenterOfMass = body.Center,
 			InertiaDiagonal = body.Moments,
@@ -101,7 +64,120 @@ public static class VehicleReader
 			AngularDamping = body.AngularDamping,
 			HullShapes = hull,
 			BoundingRadius = obj.BoundingRadius > 0f ? obj.BoundingRadius : 2f,
-			AccelerationScale = accelScale > 0f ? accelScale : 1f,
+			AccelerationScale = u.AccelerationScale > 0f ? u.AccelerationScale : 1f,
+			GroundFriction = u.GroundFriction,
+			GroundDepth = u.GroundDepth,
+			GroundDampFactor = u.GroundDampFactor,
+			GroundMovingFriction = u.GroundMovingFriction,
+			MinimumSlopeK = u.MinimumSlopeK,
+			MaximumSlopeK = u.MaximumSlopeK,
+			MaximumFrictionAcceleration = u.MaximumFrictionAcceleration,
+			MaximumUpdatePeriod = u.MaximumUpdatePeriod,
+			MaximumRemoteUpdatePeriod = u.MaximumRemoteUpdatePeriod,
+			AntiGravityBankLift = u.AntiGravityBankLift,
+			SteeringBankReactionScale = u.SteeringBankReactionScale,
+			GravityScale = u.GravityScale > 0f ? u.GravityScale : 1f,
+			PhysicsRadius = u.PhysicsRadius,
+			MinFlipAngularVelocity = u.MinFlipAngularVelocity,
+			MaxFlipAngularVelocity = u.MaxFlipAngularVelocity,
+			DriverPowerupTime = u.DriverPowerupTime,
+			DriverPowerdownTime = u.DriverPowerdownTime,
+			GunnerPowerupTime = u.GunnerPowerupTime,
+			GunnerPowerdownTime = u.GunnerPowerdownTime,
+			AimingVelocityMax = u.AimingVelocityMax,
+			AimingAccelerationMax = u.AimingAccelerationMax,
+			CameraMarkerName = u.CameraMarkerName,
+			DefaultCameraTrack = u.DefaultCameraTrack,
+			Jeep = u.Jeep,
+			Tank = u.Tank,
+			Scout = u.Scout,
+			Fighter = u.Fighter,
+			Chopper = u.Chopper,
+			Vtol = u.Vtol,
+			Plane = u.Plane,
+			Boost = u.Boost,
+			EnergyBoost = u.EnergyBoost,
+			ReachVtol = u.ReachVtol,
+			Tricks = u.Tricks,
+			AntiGravityPoints = u.AntiGravityPoints,
+			FrictionPoints = u.FrictionPoints,
+			Seats = u.Seats,
+			WeaponPaths = u.WeaponPaths,
+			ChildTurrets = childTurrets,
+			Markers = markers,
+			Attachments = ReadAttachments( vehicleTag.Data, vehicleTag.Cache.Game.Offsets.SoundPlacements ),
+			Suspensions = ReadSuspensions( render, hlmt?.Animation ),
+			SuspensionSoundPath = u.SuspensionSoundPath,
+			CrashSoundPath = "",
+			SpecialEffectPath = u.SpecialEffectPath,
+			CollisionDamage = u.Collision.Own,
+			BoostCollisionDamage = u.Collision.Boost,
+			PlayerCollisionDamage = u.Collision.Player,
+			DefaultCollisionDamage = u.Collision.Default,
+			CollisionDamageUpperBound = u.Collision.UpperBound,
+			MaterialEffectsPath = u.MaterialEffectsPath,
+			SweetenerSize = u.SweetenerSize,
+			DamageInfo = DestructiblePropReader.ReadDamageInfo( obj.Model ),
+			RegionNames = render?.Regions.Select( r => r.Name ?? "" ).ToArray() ?? Array.Empty<string>(),
+		};
+	}
+
+	// The fields each game lays out its own way: unit flags, seats, weapons, boost, vehicle physics and collision damage.
+	sealed class UnitFields
+	{
+		public HavokVehicleKind Kind;
+		public HavokUnitFlags UnitFlags;
+		public bool CausesCollisionDamage, NoFrictionWithDriver;
+		public float AccelerationScale, GroundFriction, GroundDepth, GroundDampFactor, GroundMovingFriction, MinimumSlopeK, MaximumSlopeK, MaximumFrictionAcceleration;
+		public float MaximumUpdatePeriod, MaximumRemoteUpdatePeriod, AntiGravityBankLift, SteeringBankReactionScale, GravityScale, PhysicsRadius, MinFlipAngularVelocity, MaxFlipAngularVelocity;
+		public float DriverPowerupTime, DriverPowerdownTime, GunnerPowerupTime, GunnerPowerdownTime, AimingVelocityMax, AimingAccelerationMax;
+		public string CameraMarkerName = "";
+		public IReadOnlyList<Vector3> DefaultCameraTrack = Array.Empty<Vector3>();
+		public HumanJeepParams Jeep;
+		public HumanTankParams Tank;
+		public AlienScoutParams Scout;
+		public AlienFighterParams Fighter;
+		public ChopperParams Chopper;
+		public VtolParams Vtol;
+		public HumanPlaneParams Plane;
+		public HavokBoostParams Boost;
+		public HavokEnergyBoostParams EnergyBoost;
+		public ReachVtolParams ReachVtol;
+		public IReadOnlyList<HavokTrickDefinition> Tricks = Array.Empty<HavokTrickDefinition>();
+		public IReadOnlyList<HavokAntiGravityPointDefinition> AntiGravityPoints = Array.Empty<HavokAntiGravityPointDefinition>();
+		public IReadOnlyList<HavokFrictionPointDefinition> FrictionPoints = Array.Empty<HavokFrictionPointDefinition>();
+		public IReadOnlyList<HavokSeatDefinition> Seats = Array.Empty<HavokSeatDefinition>();
+		public IReadOnlyList<string> WeaponPaths = Array.Empty<string>();
+		public string SuspensionSoundPath = "", SpecialEffectPath = "", MaterialEffectsPath = "";
+		public int SweetenerSize;
+		public (CollisionDamageDefinition Own, CollisionDamageDefinition? Boost, CollisionDamageDefinition Player, CollisionDamageDefinition Default, float UpperBound) Collision;
+	}
+
+	static UnitFields ReadHalo3Unit( TagEntry vehicleTag, IReadOnlyList<HavokMarkerPose> markers )
+	{
+		var data = vehicleTag.Data;
+		var at = vehicleTag.Cache.Game.Offsets.Object;
+		var unitFlags = MapUnitFlags( data.U32( at.Unit( 0xF8 ) ) );
+		var vehFlags = data.U32( at.Unit( 0x2BC ) );
+
+		var cameraMarkerName = data.StringId( at.Unit( 0x114 ) ) ?? "";
+		var defaultCameraTrack = ReadCameraTrack( data.Block( at.Unit( 0x128 ), 0x10 ) );
+		var defaultHudPath = ReadFirstRefPath( data.Block( at.Unit( 0x22C ), 0x10 ) );
+		var (driverUp, driverDown, gunnerUp, gunnerDown) = ReadPoweredSeats( data.Block( at.Unit( 0x240 ), 0x8 ) );
+
+		var boostPeakPower = data.F32( at.Unit( 0x288 ) );
+		var frictionPoints = ReadFrictionPoints( data, at, markers );
+		var hasEBrake = frictionPoints.Any( p => (p.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0 );
+		var (kind, jeep, tank, scout, fighter, chopper, vtol, plane) = ReadPhysicsType( data, at, markers, hasEBrake );
+		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( at.Unit( 0x34C ) ), data.F32( at.Unit( 0x350 ) ) );
+
+		return new UnitFields
+		{
+			Kind = kind,
+			UnitFlags = unitFlags,
+			CausesCollisionDamage = (vehFlags & (1u << 10)) != 0,
+			NoFrictionWithDriver = (vehFlags & (1u << 0)) != 0,
+			AccelerationScale = data.F32( 0x14 ),
 			GroundFriction = data.F32( at.Unit( 0x33C ) ),
 			GroundDepth = data.F32( at.Unit( 0x340 ) ),
 			GroundDampFactor = data.F32( at.Unit( 0x344 ) ),
@@ -113,7 +189,7 @@ public static class VehicleReader
 			MaximumRemoteUpdatePeriod = data.F32( at.Unit( 0x370 ) ),
 			AntiGravityBankLift = data.F32( at.Unit( 0x358 ) ),
 			SteeringBankReactionScale = data.F32( at.Unit( 0x35C ) ),
-			GravityScale = gravityScale > 0f ? gravityScale : 1f,
+			GravityScale = data.F32( at.Unit( 0x360 ) ),
 			PhysicsRadius = data.F32( at.Unit( 0x364 ) ),
 			MinFlipAngularVelocity = data.F32( at.Unit( 0x39C ) ),
 			MaxFlipAngularVelocity = data.F32( at.Unit( 0x3A0 ) ),
@@ -121,8 +197,8 @@ public static class VehicleReader
 			DriverPowerdownTime = driverDown,
 			GunnerPowerupTime = gunnerUp,
 			GunnerPowerdownTime = gunnerDown,
-			AimingVelocityMax = aimingVelMax,
-			AimingAccelerationMax = aimingAccelMax,
+			AimingVelocityMax = data.F32( at.Unit( 0x188 ) ),
+			AimingAccelerationMax = data.F32( at.Unit( 0x18C ) ),
 			CameraMarkerName = cameraMarkerName,
 			DefaultCameraTrack = defaultCameraTrack,
 			Jeep = jeep,
@@ -132,27 +208,22 @@ public static class VehicleReader
 			Chopper = chopper,
 			Vtol = vtol,
 			Plane = plane,
-			Boost = boost,
-			AntiGravityPoints = antiGravityPoints,
+			Boost = new HavokBoostParams(
+				Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0 || boostPeakPower > 0f,
+				PeakPower: boostPeakPower,
+				RisePower: data.F32( at.Unit( 0x28C ) ),
+				PeakTime: data.F32( at.Unit( 0x290 ) ),
+				FallPower: data.F32( at.Unit( 0x294 ) ),
+				DeadTime: data.F32( at.Unit( 0x298 ) ) ),
+			AntiGravityPoints = ReadAntiGravityPoints( data, at, markers ),
 			FrictionPoints = frictionPoints,
-			Seats = seats,
-			WeaponPaths = weapons,
-			ChildTurrets = childTurrets,
-			Markers = markers,
-			Attachments = attachments,
-			Suspensions = ReadSuspensions( render, hlmt?.Animation ),
+			Seats = ReadSeats( data, at, cameraMarkerName, defaultCameraTrack, defaultHudPath ),
+			WeaponPaths = ReadWeapons( data.Block( at.Unit( 0x24C ), 0x10 ) ),
 			SuspensionSoundPath = TagPath( data.Reference( at.Unit( 0x3BC ) ) ),
-			CrashSoundPath = "",
 			SpecialEffectPath = TagPath( data.Reference( at.Unit( 0x3CC ) ) ),
-			CollisionDamage = collision.Own,
-			BoostCollisionDamage = collision.Boost,
-			PlayerCollisionDamage = collision.Player,
-			DefaultCollisionDamage = collision.Default,
-			CollisionDamageUpperBound = collision.UpperBound,
 			MaterialEffectsPath = TagPath( data.Reference( 0x80 ) ),
 			SweetenerSize = data.U8( 0x1A ),
-			DamageInfo = DestructiblePropReader.ReadDamageInfo( obj.Model ),
-			RegionNames = render?.Regions.Select( r => r.Name ?? "" ).ToArray() ?? Array.Empty<string>(),
+			Collision = ReadCollisionDamage( vehicleTag, data ),
 		};
 	}
 
@@ -352,9 +423,8 @@ public static class VehicleReader
 		return result;
 	}
 
-	static (float DriverUp, float DriverDown, float GunnerUp, float GunnerDown) ReadPoweredSeats( TagView data, ObjectOffsets at )
+	static (float DriverUp, float DriverDown, float GunnerUp, float GunnerDown) ReadPoweredSeats( IReadOnlyList<TagView> block )
 	{
-		var block = data.Block( at.Unit( 0x240 ), 0x8 );
 		var driverUp = block.Count > 0 ? block[0].F32( 0x0 ) : 0.5f;
 		var driverDown = block.Count > 0 ? block[0].F32( 0x4 ) : 0.5f;
 		var gunnerUp = block.Count > 1 ? block[1].F32( 0x0 ) : 0.5f;
@@ -362,10 +432,10 @@ public static class VehicleReader
 		return (driverUp, driverDown, gunnerUp, gunnerDown);
 	}
 
-	static List<string> ReadWeapons( TagView data, ObjectOffsets at )
+	static List<string> ReadWeapons( IReadOnlyList<TagView> block )
 	{
 		var list = new List<string>();
-		foreach ( var w in data.Block( at.Unit( 0x24C ), 0x10 ) )
+		foreach ( var w in block )
 		{
 			var path = TagPath( w.Reference( 0x0 ) );
 			if ( !string.IsNullOrEmpty( path ) )

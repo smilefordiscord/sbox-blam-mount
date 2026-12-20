@@ -145,6 +145,7 @@ public readonly record struct TorqueCurveDefinition(
 	float TorqueAt2xMaxAngularVelocity );
 
 // One gear of Halo 2 / Halo 3's automatic vehicle transmission (gear 0 = reverse, 1..N-1 = forward).
+// Reach stores each torque curve as a function blob evaluated at the engine speed fraction clamped to 0-1; the six-float curves are then unused.
 public sealed record HavokVehicleGearDefinition(
 	TorqueCurveDefinition Loaded,
 	TorqueCurveDefinition Cruising,
@@ -152,7 +153,9 @@ public sealed record HavokVehicleGearDefinition(
 	float EngineUpshiftScale,
 	float GearRatio,
 	float MinimumTimeToDownshift,
-	float EngineDownshiftScale );
+	float EngineDownshiftScale,
+	byte[] LoadedFunction = null,
+	byte[] CruisingFunction = null );
 
 // Shared engine block for jeeps, tanks and choppers.
 public sealed record HavokVehicleEngineDefinition(
@@ -181,6 +184,7 @@ public sealed record HavokSuspensionDefinition(
 public sealed record HavokSuspensionTrack( int NodeIndex, string NodeName, Vector3[] Translations, Quaternion[] Rotations );
 
 // One anti-gravity point. Offset is read but Halo never uses it; DamageStateErrors are the oscillation per region damage state.
+// Reach damps with DampFactor while the point moves toward the ground and ExtensionDampFactor while it moves away; water-only points touch only water.
 public sealed record HavokAntiGravityPointDefinition(
 	string MarkerName,
 	Vector3 LocalPosition,
@@ -195,7 +199,9 @@ public sealed record HavokAntiGravityPointDefinition(
 	int NodeIndex = 0,
 	bool GetsDamageFromRegion = false,
 	int DamageRegionIndex = -1,
-	IReadOnlyList<float> DamageStateErrors = null );
+	IReadOnlyList<float> DamageStateErrors = null,
+	float? ExtensionDampFactor = null,
+	bool OnlyActiveOnWater = false );
 
 // One wheel or tread friction point. FractionOfTotalMass is the raw tag value, which Halo uses as a friction multiplier.
 public sealed record HavokFrictionPointDefinition(
@@ -234,6 +240,7 @@ public sealed record HumanJeepParams(
 	bool HasEBrake );
 
 // Tank (Scorpion, Elephant). Halo 2 has one differential block, so its reverse fields repeat the forward ones.
+// Reach blends the forward arc toward PerpendicularForwardArc as the aim turns away from the hull.
 public sealed record HumanTankParams(
 	float ForwardArc,
 	float ForwardTurnScale,
@@ -248,9 +255,11 @@ public sealed record HumanTankParams(
 	float DifferentialReverseDeceleration,
 	HavokVehicleEngineDefinition Engine,
 	float WheelCircumference,
-	float GravityAdjust );
+	float GravityAdjust,
+	float? PerpendicularForwardArc = null );
 
 // Alien scout (Ghost, Wraith, Spectre, Prowler). The engine function fields only shape the cosmetic engine value.
+// Reach scales the slide stick toward SlideSpeedAtTopSpeed / MaximumLeftSlide by the boost power.
 public sealed record AlienScoutParams(
 	SteeringControlDefinition Steering,
 	float MaximumForwardSpeed,
@@ -272,7 +281,8 @@ public sealed record AlienScoutParams(
 	float ContrailFunctionMinimum = 0,
 	float ContrailFunctionMaximum = 0,
 	float ContrailFunctionResponse = 0,
-	float ContrailFunctionSpeedScale = 0 )
+	float ContrailFunctionSpeedScale = 0,
+	float? SlideSpeedAtTopSpeed = null )
 {
 	public ScoutThrottleFunction EngineFunction => new( EngineFunctionMinimum, EngineFunctionMaximum, EngineFunctionResponse, EngineFunctionSpeedScale );
 	public ScoutThrottleFunction ContrailFunction => new( ContrailFunctionMinimum, ContrailFunctionMaximum, ContrailFunctionResponse, ContrailFunctionSpeedScale );
@@ -362,6 +372,51 @@ public sealed record VtolParams(
 	float MinimumRotorSpeed,
 	float MaximumRotorSpeed );
 
+// One end of Reach's VTOL flight envelope: hover (slow) or cruise (fast), blended by the speed state.
+public readonly record struct VtolSpeedParameters(
+	float RotorDamping,
+	float MaximumLeftAcceleration,
+	float MaximumForwardAcceleration,
+	float DragCoefficient,
+	float ConstantDeceleration,
+	float MagicAngularAccelerationExponent,
+	float MagicAngularAccelerationScale,
+	float MagicAngularAccelerationK );
+
+// Reach's VTOL (Falcon): two lift rotors whose flight envelope blends from hover to cruise with speed, a vertical throttle, an altitude lock and a landing state. Functions are Gen3 function blobs.
+public sealed record ReachVtolParams(
+	TurningControlDefinition Turning,
+	string LeftLiftMarker,
+	string RightLiftMarker,
+	string ThrustMarker,
+	Vector3 LeftLiftPosition,
+	Vector3 RightLiftPosition,
+	byte[] TriggerToThrottleFunction,
+	byte[] DescentToBoostFunction,
+	float MaximumDownwardSpeed,
+	float MaximumUpAcceleration,
+	float MaximumDownAcceleration,
+	float VerticalDecelerationTime,
+	float LiftArmPivotLength,
+	float MaximumTurnAcceleration,
+	float TurnAccelerationGain,
+	float InterpolationSpeedDomain,
+	byte[] SpeedThrottleCeilingFunction,
+	byte[] InterpolationAccelerationFunction,
+	byte[] InterpolationFunction,
+	VtolSpeedParameters Hover,
+	VtolSpeedParameters Cruise,
+	float LiftAnglesAcceleration,
+	float RenderLiftAnglesAcceleration,
+	float AltitudeLockOffsetCoefficient,
+	float AltitudeLockVelocityCoefficient,
+	float MinimumPropellerSpeed,
+	float MaximumPropellerSpeed,
+	float LandingTime,
+	float TakeoffTime,
+	float LandingLinearVelocity,
+	float LandingAngularVelocity );
+
 // Human plane (Pelican, Phantom). Halo 2 ships no plane; its reader maps the flat speed fields onto these.
 public sealed record HumanPlaneParams(
 	VariableSpeedDefinition Forward,
@@ -381,6 +436,27 @@ public readonly record struct HavokBoostParams(
 	float PeakTime,
 	float FallPower,
 	float DeadTime );
+
+// Reach's boost: a power fraction that rises and falls over fixed times toward the trigger, drains an energy pool, and refills it after a delay.
+public sealed record HavokEnergyBoostParams(
+	float PeakPower,
+	float RiseTime,
+	float FallTime,
+	float PowerPerSecond,
+	float RechargeRate,
+	float RechargeDelay,
+	bool PegsThrottle,
+	byte[] TriggerFunction );
+
+// Reach's animation-driven vehicle trick (Banshee rolls, Falcon slides): the vehicle graph's animation it plays and how it starts.
+public sealed record HavokTrickDefinition(
+	string AnimationName,
+	int ActivationType,
+	int VelocityPreservation,
+	int Flags,
+	float CameraInterpolationTime,
+	float ExitTime,
+	float Cooldown );
 
 // One seat on a vehicle or child turret. Angles in radians.
 public sealed record HavokSeatDefinition(
@@ -503,6 +579,11 @@ public sealed class HavokVehicleDefinition
 	public VtolParams Vtol { get; init; }
 	public HumanPlaneParams Plane { get; init; }
 	public HavokBoostParams Boost { get; init; }
+	// Reach's energy pool boost, which replaces Halo 3's boost timer; null for Halo 2 and Halo 3.
+	public HavokEnergyBoostParams EnergyBoost { get; init; }
+	// Reach's VTOL (Falcon), which replaces Halo 3's Vtol parameters.
+	public ReachVtolParams ReachVtol { get; init; }
+	public IReadOnlyList<HavokTrickDefinition> Tricks { get; init; } = Array.Empty<HavokTrickDefinition>();
 
 	// Physics contact points, seats, weapons, child turrets, markers, attachments.
 	public IReadOnlyList<HavokAntiGravityPointDefinition> AntiGravityPoints { get; init; } = Array.Empty<HavokAntiGravityPointDefinition>();
