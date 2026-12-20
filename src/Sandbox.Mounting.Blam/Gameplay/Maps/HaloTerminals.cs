@@ -30,11 +30,13 @@ public sealed class HaloTerminals : GameObjectSystem<HaloTerminals> {
 		foreach ( var go in Scene.FindAllWithTag( "halo3_terminal" ) ) {
 			if ( !go.IsValid() || !go.Active ) continue;
 			if ( !go.Tags.Has( "halo3_terminal", false ) ) continue;
-			if ( !_attached.Add( go ) ) continue;
+			if ( _attached.Contains( go ) ) continue;
 
-			// Only games whose profile asks for interactive terminals.
+			// Looked at again on the next scan until its map's marker and mount are there; only games whose profile asks for interactive terminals.
 			var game = HaloSceneMarkers.GameAt( go );
-			if ( Gen3Mount.Find( game ) is not { Profile.Terminals: true } ) continue;
+			if ( Gen3Mount.Find( game ) is not { } mount ) continue;
+			_attached.Add( go );
+			if ( !mount.Profile.Terminals ) continue;
 
 			if ( go.Components.Get<HaloTerminal>() is null ) {
 				var terminal = go.AddComponent<HaloTerminal>();
