@@ -1,10 +1,11 @@
 using Blam.Halo3;
+using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// A Halo 3 level's ambient sound, as Halo2/LevelSounds.cs builds Halo 2's out of engine components and the looping sound resources Halo3Sounds registers:
-// sound scenery (a sound point per track of each looping sound the ssce attaches, a repeating one per detail, the placement's override distances above 0 replacing the sounds' own) and per BSP cluster the acoustics palette's background sound as a soundscape trigger over the cluster's box.
-// Not done: objects' attached looping sounds (needs object placements and model markers, see the TODO in Build), sound environments (DSP), inside-cluster sounds, cylinder volumes, adjacent-cluster fades.
+// A Gen3 level's ambient sound, as Halo2/LevelSounds.cs builds Halo 2's out of engine components and the looping sound resources Halo3Sounds registers:
+// sound scenery (a sound point per track of each looping sound the ssce attaches, a repeating one per detail, with the placement's override distance envelope) and per BSP cluster the acoustics palette's background sound as a soundscape trigger over the cluster's box.
+// Not done: objects' attached looping sounds (needs object placements and model markers, see the TODO in Build), sound environments (DSP), inside-cluster sounds, cylinder/pill volumes, adjacent-cluster fades.
 static class LevelSounds
 {
 	// bspIndices: the scenario's structure BSPs the scene has (a zone set's); null for all of them.
@@ -16,29 +17,19 @@ static class LevelSounds
 		var scenario = cache.Scenario;
 		var root = new GameObject( true, "sounds" );
 		var counts = (Scenery: 0, Clusters: 0, Points: 0);
-		uint? bspMask = null;
-		if ( bspIndices is not null )
-		{
-			var mask = 0u;
-			foreach ( var b in bspIndices )
-			{
-				if ( b >= 0 && b < 32 )
-					mask |= 1u << b;
-			}
-			bspMask = mask;
-		}
-		bool PlacedHere( SoundSceneryPlacement p ) => p.IsPlaced && (bspMask is null || p.InBsps( bspMask.Value ));
+		List<SoundSceneryPlacement> scenery = [];
+		List<(int BspIndex, ClusterSound Cluster)> clusters = [];
 
 		// Decode what the level plays in parallel up front; loading the events one by one below would decode them one after another.
 		try
 		{
-			foreach ( var attachment in SoundPlacements.ReadSoundScenery( scenario ).Where( PlacedHere ).SelectMany( p => p.Sounds ) )
+			scenery = SoundPlacements.ReadSoundScenery( scenario ).Where( p => p.IsPlaced && p.InAnyBsp( bspIndices ) ).ToList();
+			foreach ( var attachment in scenery.SelectMany( p => p.Sounds ) )
 				mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path )?.Prefetch();
 
-			var bsps = SoundPlacements.StructureBsps( scenario );
-			var backgrounds = Enumerable.Range( 0, bsps.Count ).Where( b => bsps[b] is not null && (bspIndices is null || bspIndices.Contains( b )) )
-				.SelectMany( b => SoundPlacements.ReadClusterSounds( scenario, bsps[b] ) ).Select( c => c.BackgroundSound?.Path ).Distinct();
-			foreach ( var path in backgrounds )
+			var bsps = new ScenarioStructureBsps( cache ).Bsps.Where( b => b.Bsp is not null && (bspIndices is null || bspIndices.Contains( b.Index )) );
+			clusters = bsps.SelectMany( b => SoundPlacements.ReadClusterSounds( scenario, b.Bsp ).Select( c => (b.Index, c) ) ).ToList();
+			foreach ( var path in clusters.Select( c => c.Cluster.BackgroundSound?.Path ).Distinct() )
 				mount.Sounds.GetLoopingSound( path )?.Prefetch( background: true );
 		}
 		catch ( Exception e )
@@ -48,12 +39,8 @@ static class LevelSounds
 
 		try
 		{
-			foreach ( var placement in SoundPlacements.ReadSoundScenery( scenario ) )
+			foreach ( var placement in scenery )
 			{
-				if ( !PlacedHere( placement ) )
-					continue;
-
-				var distances = (placement.DistanceMin, placement.DistanceMax);
 				foreach ( var attachment in placement.Sounds )
 				{
 					var resources = mount.Sounds.GetLoopingSound( attachment.LoopingSound.Path );
@@ -63,7 +50,7 @@ static class LevelSounds
 					var go = new GameObject( root, true, System.IO.Path.GetFileName( attachment.LoopingSound.Path ) );
 					go.WorldPosition = (Vector3)placement.Position * Halo3Mount.WorldScale;
 					go.Tags.Add( "sound_scenery" );
-					counts.Points += LevelSoundPoints.AddLoopingSound( go, resources, distances, placement.Index );
+					counts.Points += LevelSoundPoints.AddLoopingSound( go, resources, placement.OverrideDistances, placement.Index );
 					counts.Scenery++;
 				}
 			}
@@ -77,12 +64,7 @@ static class LevelSounds
 
 		try
 		{
-			var bsps = SoundPlacements.StructureBsps( scenario );
-			for ( var b = 0; b < bsps.Count; b++ )
-			{
-				if ( bsps[b] is not null && (bspIndices is null || bspIndices.Contains( b )) )
-					counts.Clusters += AddClusters( mount, scenario, bsps[b], b, root );
-			}
+			counts.Clusters += AddClusters( mount, clusters, root );
 		}
 		catch ( Exception e )
 		{
@@ -92,11 +74,11 @@ static class LevelSounds
 		mount.Logger.Info( $"{cache.Name}: {counts.Scenery} sound scenery sounds ({counts.Points} sound points), {counts.Clusters} cluster background sounds" );
 	}
 
-	// Each cluster's background sound as a soundscape trigger over its box; smaller boxes are added later so they win where boxes overlap.
-	static int AddClusters( Gen3Mount mount, TagEntry scenario, TagEntry bsp, int bspIndex, GameObject root )
+	// Each cluster's background sound as a soundscape trigger over its box; sorted across all BSPs so smaller playable boxes are added after giant shared vista boxes and win where boxes overlap.
+	static int AddClusters( Gen3Mount mount, IEnumerable<(int BspIndex, ClusterSound Cluster)> clusters, GameObject root )
 	{
 		var count = 0;
-		foreach ( var cluster in SoundPlacements.ReadClusterSounds( scenario, bsp ).OrderByDescending( Volume ) )
+		foreach ( var (bspIndex, cluster) in clusters.OrderByDescending( c => Volume( c.Cluster ) ) )
 		{
 			var background = mount.Sounds.GetLoopingSound( cluster.BackgroundSound?.Path );
 			if ( background?.Soundscape is null )

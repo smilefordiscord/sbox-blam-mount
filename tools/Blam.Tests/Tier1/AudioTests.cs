@@ -426,6 +426,105 @@ public sealed class AudioTests
 		var reachZero = new Blam.Halo3.SoundPlayback( DistanceFlags: 1, DontPlayDistance: 0, AttackDistance: 0, MinimumDistance: 0, MaximumDistance: 0, SkipFraction: 0, GainBase: 0, GainVariance: 0, RandomPitchMin: 0, RandomPitchMax: 0 );
 		Assert.Equal( (1f, 2f, 4f, 40f), Blam.Halo3.SoundTag.ResolveDistances( reachZero, cls, Blam.Halo3.Gen3Game.HaloReach.Offsets.SoundTag.ZeroInheritsClassDistances ) );
 	}
+
+	[Fact]
+	public void ReachSoundDistancesMergePitchRangeAndSustain()
+	{
+		var cls = new Blam.Halo3.SoundClass( DistanceMin: 7, DistanceMax: 20, GainMin: -3, GainMax: -3, Multilingual: false );
+		var pb = new Blam.Halo3.SoundPlayback( DistanceFlags: 1, DontPlayDistance: 0, AttackDistance: 0, MinimumDistance: 0, MaximumDistance: 0,
+			SkipFraction: 0, GainBase: 0, GainVariance: 0, RandomPitchMin: 0, RandomPitchMax: 0 );
+
+		// Per-pitch-range override (like falcon/turbine1): hi gets max=30, low inherits class max=20.
+		var hiPrd = new Blam.Halo3.SoundDistances( 0, 0, 0, 0, 0, 30, 0 );
+		var hi = Blam.Halo3.SoundTag.ResolveRangeDistances( pb, cls, zeroInherits: true, hiPrd );
+		var low = Blam.Halo3.SoundTag.ResolveRangeDistances( pb, cls, zeroInherits: true, Blam.Halo3.SoundDistances.Zero );
+		Assert.Equal( (7f, 30f), (hi.Minimum, hi.Maximum) );
+		Assert.Equal( (7f, 20f), (low.Minimum, low.Maximum) );
+
+		// Negative sustain_db on pitch range overrides 0.0 from playback (like target_laser/cap_proj_loop).
+		var laserPb = new Blam.Halo3.SoundPlayback( 1, 0, 0, 500, 1500, 0, 0, 0, 0, 0, 0, 675, 725, 0 );
+		var laserPrd = new Blam.Halo3.SoundDistances( 0, 0, 500, 675, 725, 1500, -6 );
+		var laser = Blam.Halo3.SoundTag.ResolveRangeDistances( laserPb, cls, zeroInherits: true, laserPrd );
+		Assert.Equal( (500f, 675f, 725f, 1500f, -6f), (laser.Minimum, laser.SustainBegin, laser.SustainEnd, laser.Maximum, laser.SustainDecibels) );
+
+		// Positive sustain_db without sustain distances does not trigger an override.
+		var bogusPos = new Blam.Halo3.SoundDistances( 0, 0, 0, 0, 0, 0, 9f );
+		Assert.False( bogusPos.Overrides( low ) );
+		Assert.False( bogusPos.Overrides( laser ) );
+	}
+
+	[Fact]
+	public void ReachSustainPlateauAttenuationMatchesEngineCurve()
+	{
+		// Two-point Reach curve matches Halo 3 linear * inverse exactly.
+		var twoPoint = new Blam.Halo3.SoundDistances( 0, 0, 8, 0, 0, 50, 0 );
+		Assert.Equal( 1f, twoPoint.EvaluateReach( 4f ), 5 );
+		Assert.Equal( (50f - 20f) / (50f - 8f) * (8f / 20f), twoPoint.EvaluateReach( 20f ), 5 );
+		Assert.Equal( 0f, twoPoint.EvaluateReach( 50f ), 5 );
+
+		// Reach class 4 weapon fire: min=8, sustain=15..25 @ -6 dB, max=50.
+		var weaponFire = new Blam.Halo3.SoundDistances( 0, 0, 8, 15, 25, 50, -6 );
+		var sustainAmp = MathF.Pow( 10f, -6f / 20f );
+		Assert.Equal( 1f, weaponFire.EvaluateReach( 8f ), 5 );
+		Assert.Equal( sustainAmp, weaponFire.EvaluateReach( 15f ), 5 );
+		Assert.Equal( sustainAmp, weaponFire.EvaluateReach( 20f ), 5 );
+		Assert.Equal( sustainAmp, weaponFire.EvaluateReach( 25f ), 5 );
+		Assert.Equal( 0f, weaponFire.EvaluateReach( 50f ), 5 );
+		var frames = weaponFire.ReachFalloffFrames();
+		Assert.Equal( (0f, 1f), frames[0] );
+		Assert.Equal( (1f, 0f), frames[^1] );
+		for ( var i = 1; i < frames.Count; i++ )
+			Assert.True( frames[i].Time >= frames[i - 1].Time );
+
+		// Zero-dB sustain extends full volume to sustain_end before rolling off.
+		var zeroDbSustain = new Blam.Halo3.SoundDistances( 0, 0, 10, 10, 40, 100, 0 );
+		Assert.Equal( 1f, zeroDbSustain.EvaluateReach( 25f ), 5 );
+		Assert.Equal( 1f, zeroDbSustain.EvaluateReach( 40f ), 5 );
+		Assert.True( zeroDbSustain.EvaluateReach( 70f ) is > 0f and < 1f );
+
+		// Degenerate -64 dB at max and min==max both produce monotonic curves ending at (1, 0).
+		var degen = new Blam.Halo3.SoundDistances( 0, 0, 5, 50, 50, 50, -64 ).ReachFalloffFrames();
+		Assert.Equal( (1f, 0f), degen[^1] );
+		for ( var i = 1; i < degen.Count; i++ )
+			Assert.True( degen[i].Time >= degen[i - 1].Time );
+
+		var step = new Blam.Halo3.SoundDistances( 0, 0, 10, 0, 0, 10, 0 ).ReachFalloffFrames();
+		Assert.Equal( [(0f, 1f), (0.999f, 1f), (1f, 0f)], step );
+	}
+
+	[Fact]
+	public void SoundSceneryPlacementFlagsAndBspMaskFollowGameRules()
+	{
+		var h3Mask = Blam.Halo3.Gen3Game.Halo3.Offsets.Scenario.PlacementNeverPlacedMask;
+		var reachMask = Blam.Halo3.Gen3Game.HaloReach.Offsets.Scenario.PlacementNeverPlacedMask;
+
+		// Halo 3: bit 3 (0x8) is NeverPlaced; bit 6 (0x40) is not.
+		Assert.False( new Blam.Halo3.SoundSceneryPlacement( 0, null, 0x8, default, 0, 0, [], NeverPlacedMask: h3Mask ).IsPlaced );
+		Assert.True( new Blam.Halo3.SoundSceneryPlacement( 0, null, 0x40, default, 0, 0, [], NeverPlacedMask: h3Mask ).IsPlaced );
+
+		// Reach: bit 3 (0x8) is NotOnHard (still placed); bit 6 (0x40) is NeverPlaced; bit 0 (0x1) is NotAutomatically.
+		Assert.True( new Blam.Halo3.SoundSceneryPlacement( 0, null, 0x8, default, 0, 0, [], NeverPlacedMask: reachMask ).IsPlaced );
+		Assert.False( new Blam.Halo3.SoundSceneryPlacement( 0, null, 0x40, default, 0, 0, [], NeverPlacedMask: reachMask ).IsPlaced );
+		Assert.False( new Blam.Halo3.SoundSceneryPlacement( 0, null, 0x1, default, 0, 0, [], NeverPlacedMask: reachMask ).IsPlaced );
+
+		// BspMask: 0 matches every BSP, non-zero matches only its bits.
+		var hiddenOnly = new Blam.Halo3.SoundSceneryPlacement( 0, null, 0, default, 0, 0, [], BspMask: 1 << 3, NeverPlacedMask: reachMask );
+		Assert.False( hiddenOnly.InAnyBsp( [0, 1, 2] ) );
+		Assert.True( hiddenOnly.InAnyBsp( [0, 3] ) );
+		Assert.True( new Blam.Halo3.SoundSceneryPlacement( 0, null, 0, default, 0, 0, [], BspMask: 0, NeverPlacedMask: reachMask ).InAnyBsp( [0] ) );
+	}
+
+	[Fact]
+	public void Gen3CombatMakeupUsesHalo3BoostOnlyForHalo3AndOdst()
+	{
+		Assert.Equal( 10f, Blam.Halo3.Gen3Game.Halo3.SoundMakeupDecibels( 4 ) );
+		Assert.Equal( 10f, Blam.Halo3.Gen3Game.Halo3Odst.SoundMakeupDecibels( 4 ) );
+		Assert.Equal( 0f, Blam.Halo3.Gen3Game.Halo3.SoundMakeupDecibels( 30 ) );
+		Assert.Equal( 0f, Blam.Halo3.Gen3Game.HaloReach.SoundMakeupDecibels( 4 ) );
+		Assert.Equal( 0f, Blam.Halo3.Gen3Game.HaloReach.SoundMakeupDecibels( 56 ) );
+		Assert.True( Blam.Halo3.Gen3Game.HaloReach.IsCombatSoundClass( 56 ) );
+		Assert.False( Blam.Halo3.Gen3Game.Halo3.IsCombatSoundClass( 56 ) );
+	}
 }
 
 // Seeded bytes, the same on every run and machine.

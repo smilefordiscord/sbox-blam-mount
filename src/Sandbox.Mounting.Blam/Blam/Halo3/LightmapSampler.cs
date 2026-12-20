@@ -102,7 +102,8 @@ public sealed class LightmapSampler
 	// A map's sampler (built once, kept with the cache file); null for a map without lightmaps.
 	public static LightmapSampler For( CacheFile cache )
 	{
-		if ( cache is null || cache.Scenario is null )
+		// Reach's vMF lightmaps aren't SH: its objects take baked probes or the sky's light.
+		if ( cache is null || cache.Scenario is null || cache.Game.StaticLighting != Gen3StaticLighting.SphericalHarmonics )
 			return null;
 		var sampler = Cache.GetValue( cache, c => new Lazy<LightmapSampler>( () => new LightmapSampler( c ) ) ).Value;
 		return sampler._bsps.Count == 0 ? null : sampler;

@@ -48,6 +48,7 @@ static class Halo3DecalBuilder
 		var bsps = new ScenarioStructureBsps( cache );
 		var placed = new HashSet<(TagEntry, System.Numerics.Vector3)>();
 		var systems = new Dictionary<TagEntry, DecalSystemTag>();
+		var vmf = StructureBspBuilder.Vmf( cache, scenario );
 		var prepared = new List<PreparedBsp>();
 		foreach ( var reference in bspMask is { } mask ? bsps.BspsInMask( mask ) : bsps.SceneBsps )
 		{
@@ -57,7 +58,7 @@ static class Halo3DecalBuilder
 
 			try
 			{
-				if ( PrepareBsp( mount, scenario, bsps, reference, placed, systems ) is { } bsp )
+				if ( PrepareBsp( mount, scenario, bsps, reference, placed, systems, vmf ) is { } bsp )
 					prepared.Add( bsp );
 			}
 			catch ( Exception e )
@@ -68,7 +69,7 @@ static class Halo3DecalBuilder
 		return prepared;
 	}
 
-	static PreparedBsp PrepareBsp( Gen3Mount mount, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems )
+	static PreparedBsp PrepareBsp( Gen3Mount mount, ScenarioTag scenario, ScenarioStructureBsps bsps, ScenarioStructureBsp reference, HashSet<(TagEntry, System.Numerics.Vector3)> placed, Dictionary<TagEntry, DecalSystemTag> systems, VmfBake vmf )
 	{
 		var bsp = new StructureBspTag( reference.Bsp );
 		var decals = BspDecals.Read( bsp, scenario );
@@ -89,7 +90,7 @@ static class Halo3DecalBuilder
 		// Only the level triangles near a decal are kept.
 		var regions = decals.Select( d => DecalProjector.Region( SystemOf( d.Decal ), d.Position, d.Scale ) ).ToList();
 		var lightmapBsp = new LightmapBspTag( reference.Lightmap );
-		if ( DecalSurfaces.Build( bsp, lightmapBsp, lightmapBsp.Geometry(), bsp.LoadResources(), regions ) is not { } surfaces )
+		if ( DecalSurfaces.Build( bsp, lightmapBsp, lightmapBsp.Geometry(), bsp.LoadResources(), regions, vmf ) is not { } surfaces )
 			return null;
 
 		var path = Halo3Mount.ResourcePath( reference.Bsp.Path );
@@ -300,12 +301,7 @@ static class Halo3DecalBuilder
 		renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
 	}
 
-	static Halo3Lighting Lighting( DecalSurfaceGroup group ) => group.Lighting switch
-	{
-		DecalSurfaceLighting.PerPixel => Halo3Lighting.PerPixel,
-		DecalSurfaceLighting.PerVertex => Halo3Lighting.PerVertex,
-		_ => Halo3Lighting.Unlit,
-	};
+	static Halo3Lighting Lighting( DecalSurfaceGroup group ) => StructureBspBuilder.LightingOf( group.Lighting );
 
 	// A point's (s, t) in a triangle: p = a + s (b - a) + t (c - a).
 	static System.Numerics.Vector2 Barycentric( System.Numerics.Vector3 p, System.Numerics.Vector3 a, System.Numerics.Vector3 b, System.Numerics.Vector3 c )

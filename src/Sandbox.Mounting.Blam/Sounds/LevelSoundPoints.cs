@@ -1,4 +1,5 @@
 using CeLoopingSoundDetail = global::Blam.Halo1.Tags.LoopingSoundDetail;
+using SoundDistances = global::Blam.Halo3.SoundDistances;
 
 namespace Sandbox.Mounting.Blam;
 
@@ -6,11 +7,11 @@ namespace Sandbox.Mounting.Blam;
 static class LevelSoundPoints
 {
 	// As AddLoopingSound with a random from the seed, which picks the details' offsets the same on every load.
-	public static int AddLoopingSound( GameObject go, LoopingSoundResources resources, (float Minimum, float Maximum)? distances, int seed ) =>
+	public static int AddLoopingSound( GameObject go, LoopingSoundResources resources, SoundDistances? distances, int seed ) =>
 		AddLoopingSound( go, resources, distances, new Random( seed * 7919 + 17 ) );
 
-	// A sound point per track and a repeating one per detail sound; returns how many. Each fades the way its sound event does unless distances (world units) above 0 replace the sound's own.
-	public static int AddLoopingSound( GameObject go, LoopingSoundResources resources, (float Minimum, float Maximum)? distances, Random random )
+	// A sound point per track and a repeating one per detail sound; returns how many. Each fades the way its sound event does unless override distances replace the sound's own.
+	public static int AddLoopingSound( GameObject go, LoopingSoundResources resources, SoundDistances? distances, Random random )
 	{
 		var count = 0;
 		foreach ( var track in resources.Tracks )
@@ -55,21 +56,20 @@ static class LevelSoundPoints
 		return count;
 	}
 
-	// The placement's override distances above 0 replace the sound's own minimum and/or maximum.
-	static void OverrideDistances( SoundPointComponent component, (float Minimum, float Maximum)? distances, SoundEventLoader sound )
+	// The placement's non-zero override distance fields merge onto the sound's own distance envelope.
+	static void OverrideDistances( SoundPointComponent component, SoundDistances? distances, SoundEventLoader sound )
 	{
-		if ( distances is not { } d || (d.Minimum <= 0 && d.Maximum <= 0) )
+		if ( distances is not { } d || !d.Overrides( sound.Distances ) )
 			return;
 
-		var minimum = d.Minimum > 0 ? d.Minimum : sound.MinimumDistance;
-		var maximum = d.Maximum > 0 ? d.Maximum : sound.MaximumDistance;
-		if ( maximum <= 0 )
+		var merged = sound.Distances.Merge( d ).Clamped();
+		if ( merged.Maximum <= 0 )
 			return;
 
 		component.DistanceAttenuationOverride = true;
 		component.DistanceAttenuation = true;
-		component.Distance = maximum * MccMount.WorldScale;
-		component.Falloff = SoundEventLoader.Falloff( Math.Clamp( minimum / maximum, 0, 1 ) );
+		component.Distance = merged.Maximum * MccMount.WorldScale;
+		component.Falloff = sound.BuildFalloff( merged );
 	}
 
 	// A detail's offset from its looping sound: a direction within its yaw and pitch bounds at a distance within its distance bounds; none when the distance bounds are 0 (any distance).

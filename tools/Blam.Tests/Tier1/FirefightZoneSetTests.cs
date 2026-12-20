@@ -110,15 +110,15 @@ public sealed class FirefightZoneSetTests
 	[Fact]
 	public void SoundSceneryRespectsBspMaskAndGameNeverPlacedBit()
 	{
-		var inBsp3 = new SoundSceneryPlacement( 0, null, Flags: 0, Vector3.Zero, 0, 0, [] ) { BspMask = 1 << 3 };
-		var unmasked = new SoundSceneryPlacement( 1, null, Flags: 0, Vector3.Zero, 0, 0, [] ) { BspMask = 0 };
-		var reachNotHard = new SoundSceneryPlacement( 2, null, Flags: 0x08, Vector3.Zero, 0, 0, [] ) { NeverPlacedMask = 0x40 };
-		var reachNever = new SoundSceneryPlacement( 3, null, Flags: 0x40, Vector3.Zero, 0, 0, [] ) { NeverPlacedMask = 0x40 };
+		var inBsp3 = new SoundSceneryPlacement( 0, null, Flags: 0, Vector3.Zero, 0, 0, [], BspMask: 1 << 3 );
+		var unmasked = new SoundSceneryPlacement( 1, null, Flags: 0, Vector3.Zero, 0, 0, [], BspMask: 0 );
+		var reachNotHard = new SoundSceneryPlacement( 2, null, Flags: 0x08, Vector3.Zero, 0, 0, [], NeverPlacedMask: 0x40 );
+		var reachNever = new SoundSceneryPlacement( 3, null, Flags: 0x40, Vector3.Zero, 0, 0, [], NeverPlacedMask: 0x40 );
 		var h3Never = new SoundSceneryPlacement( 4, null, Flags: 0x08, Vector3.Zero, 0, 0, [] );
 
-		Assert.True( inBsp3.InBsps( 0x108u ) );
-		Assert.False( inBsp3.InBsps( 0x180u ) );
-		Assert.True( unmasked.InBsps( 0x180u ) );
+		Assert.True( inBsp3.InAnyBsp( [3, 8] ) );
+		Assert.False( inBsp3.InAnyBsp( [7, 8] ) );
+		Assert.True( unmasked.InAnyBsp( [7, 8] ) );
 		Assert.True( reachNotHard.IsPlaced );
 		Assert.False( reachNever.IsPlaced );
 		Assert.False( h3Never.IsPlaced );
