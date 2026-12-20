@@ -211,6 +211,8 @@ static class ScenarioObjectsBuilder
 					lighting?.Light( go, placement );
 				if ( placement.Kind != PlacementKind.Terminal || mount.Profile.Terminals )
 					go.Tags.Add( Halo3Tag( placement.Kind.ToString() ) );
+				else
+					go.Tags.Add( Halo3Visr.ObjectiveTag );
 				if ( planned.Role is not null )
 					ScenarioMultiplayer.TagObject( go, placement, planned.Role, teleporterRechargeTime );
 
