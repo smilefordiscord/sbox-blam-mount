@@ -30,7 +30,7 @@ public sealed record CollisionBspFormat( bool Supernodes, bool PlaneIndexFlips )
 	public int Size => Supernodes ? 0x6C : 0x60;
 
 	// The format of a map's collision BSPs; ODST's are Halo 3's.
-	public static CollisionBspFormat Of( CacheFile cache ) => Halo3;
+	public static CollisionBspFormat Of( CacheFile cache ) => cache.Game == Gen3Game.HaloReach ? Reach : Halo3;
 }
 
 // A Gen3 collision BSP: in the structure BSP's tag resources (arrays in page data), in each instanced geometry definition, and per permutation in coll tags (geometry.md §2.4).
