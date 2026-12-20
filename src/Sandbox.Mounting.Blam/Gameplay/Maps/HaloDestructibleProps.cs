@@ -262,7 +262,7 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 			if ( !col.IsValid() || !col.Enabled ) continue;
 
 			var boneName = bones is not null && body.Bone >= 0 && body.Bone < bones.AllBones.Count ? bones.AllBones[body.Bone].Name : null;
-			var surfMat = StripHaloSurfacePrefix( col.Surface?.ResourceName );
+			var surfMat = HaloGames.StripSurfacePrefix( col.Surface?.ResourceName );
 			var vulnerable = IsBoneOrMaterialVulnerable( boneName, surfMat );
 			if ( vulnerable ) hasVulnerableBody = true;
 			else hasInvulnerableBody = true;
@@ -289,7 +289,7 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 		if ( !string.IsNullOrEmpty( globalMaterial ) )
 			return (globalMaterial, strict);
 
-		return (StripHaloSurfacePrefix( bestCollider.Surface?.ResourceName ), strict);
+		return (HaloGames.StripSurfacePrefix( bestCollider.Surface?.ResourceName ), strict);
 	}
 
 	bool IsBoneOrMaterialVulnerable( string boneName, string surfMat ) {
@@ -319,14 +319,6 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 				return true;
 		}
 		return false;
-	}
-
-	static string StripHaloSurfacePrefix( string surfName ) {
-		if ( string.IsNullOrEmpty( surfName ) ) return null;
-		if ( surfName.StartsWith( "halo3_", StringComparison.OrdinalIgnoreCase ) ) return surfName[6..];
-		if ( surfName.StartsWith( "halo2_", StringComparison.OrdinalIgnoreCase ) ) return surfName[6..];
-		if ( surfName.StartsWith( "haloreach_", StringComparison.OrdinalIgnoreCase ) ) return surfName[10..];
-		return surfName;
 	}
 
 	// Host only. Applies Halo damage points directly (used by Halo CE weapons, Halo 2 weapons, Halo 3 weapons, Sandbox damage and physics impacts).

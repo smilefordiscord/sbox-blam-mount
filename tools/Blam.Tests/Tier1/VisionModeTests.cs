@@ -101,6 +101,54 @@ public sealed class VisionModeTests
 		Assert.Equal( VisionModeTag.CategoryItem, VisionModeTag.ClassifyBipedName( "unknown_biped" ) );
 	}
 
+	[Fact]
+	public void DamageTrackerSplitsStaminaAndBodyAndDecaysCleanly()
+	{
+		var damage = new VisionDamageState();
+		// First sample initializes without spiking.
+		damage.Step( 0.016f, health: 100f, maxHealth: 100f, armour: 50f, maxArmour: 100f );
+		Assert.Equal( 0f, damage.StaminaDamage, 4 );
+		Assert.Equal( 0f, damage.HealthDamage, 4 );
+		Assert.Equal( 1f, damage.HealthFraction, 4 );
+
+		// Armour loss and upper-health loss drive stamina damage only.
+		damage.Step( 0.016f, health: 70f, maxHealth: 100f, armour: 25f, maxArmour: 100f );
+		Assert.True( damage.StaminaDamage > 0.5f );
+		Assert.Equal( 0f, damage.HealthDamage, 4 );
+		Assert.Equal( 1f, damage.HealthFraction, 4 );
+
+		// Drop crossing below ODST's 45/115 body threshold drives body health damage too.
+		damage.Step( 0.016f, health: 20f, maxHealth: 100f, armour: 25f, maxArmour: 100f );
+		Assert.True( damage.HealthDamage > 0.4f );
+		Assert.True( damage.HealthFraction > 0.4f && damage.HealthFraction < 0.6f );
+
+		// Decays back to zero over DecaySeconds.
+		for ( var i = 0; i < 10; i++ )
+			damage.Step( 0.10f, health: 20f, maxHealth: 100f, armour: 25f, maxArmour: 100f );
+		Assert.Equal( 0f, damage.StaminaDamage, 4 );
+		Assert.Equal( 0f, damage.HealthDamage, 4 );
+
+		// Respawn from 0 -> 100 clears damage without spiking.
+		damage.Step( 0.016f, health: 0f, maxHealth: 100f, armour: 0f, maxArmour: 100f );
+		damage.Step( 0.016f, health: 100f, maxHealth: 100f, armour: 0f, maxArmour: 100f );
+		Assert.Equal( 0f, damage.StaminaDamage, 4 );
+		Assert.Equal( 0f, damage.HealthDamage, 4 );
+	}
+
+	[Fact]
+	public void OdstArgDeviceOffsetsGateToOdstOnly()
+	{
+		Assert.Null( Gen3Game.Halo3.Offsets.Scenario.ArgDevices );
+		Assert.Null( Gen3Game.HaloReach.Offsets.Scenario.ArgDevices );
+		var argd = Gen3Game.Halo3Odst.Offsets.Scenario.ArgDevices;
+		Assert.NotNull( argd );
+		Assert.Equal( PlacementKind.Terminal, argd.Kind );
+		Assert.Equal( 0x184, argd.Block );
+		Assert.Equal( 0xB8, argd.Size );
+		Assert.Equal( 0x190, argd.Palette );
+		Assert.Equal( "argd", argd.Group );
+	}
+
 	static Gen3Function ConstantFunction( float value )
 	{
 		var bytes = new byte[0x20];

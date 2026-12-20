@@ -31,4 +31,24 @@ public abstract class GameMount<TGame> where TGame : IHaloGame {
 public static class HaloGames {
 	// Halo 3, ODST or Reach: the MCC Gen3 games, which share one runtime.
 	public static bool IsGen3( string ident ) => Blam.Gen3.Gen3Game.IsGen3( ident );
+
+	// Strips a Gen3 game's <ident>_ physics surface prefix (halo3_, halo3odst_, haloreach_), or returns null.
+	public static string StripGen3SurfacePrefix( string surfaceName ) {
+		if ( string.IsNullOrEmpty( surfaceName ) ) return null;
+		foreach ( var game in Blam.Gen3.Gen3Game.All ) {
+			var len = game.Ident.Length;
+			if ( surfaceName.Length > len && surfaceName[len] == '_'
+				&& surfaceName.StartsWith( game.Ident, System.StringComparison.OrdinalIgnoreCase ) )
+				return surfaceName[(len + 1)..];
+		}
+		return null;
+	}
+
+	// Strips halo2_ or any Gen3 <ident>_ physics surface prefix, leaving unprefixed names intact.
+	public static string StripSurfacePrefix( string surfaceName ) {
+		if ( string.IsNullOrEmpty( surfaceName ) ) return null;
+		if ( StripGen3SurfacePrefix( surfaceName ) is { } gen3 ) return gen3;
+		if ( surfaceName.StartsWith( "halo2_", System.StringComparison.OrdinalIgnoreCase ) ) return surfaceName[6..];
+		return surfaceName;
+	}
 }
