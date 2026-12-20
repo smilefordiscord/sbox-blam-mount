@@ -1,3 +1,4 @@
+using Blam;
 using Blam.Halo3;
 using Blam.Halo3.Tags;
 
