@@ -146,7 +146,7 @@ public sealed class FirstPersonWeapon
 	{
 		var graph = clip.Graph.Tag.Data;
 		var animation = graph.Element( 0x50, 0x88, clip.Index );
-		foreach ( var e in animation.Block( 0x44, 8 ) )
+		foreach ( var e in animation.Block( 0x44, clip.Graph.Tag.Cache.Game.Offsets.AnimationGraph.EffectEventSize ) )
 		{
 			var effect = graph.Element( 0x2C, 0x14, e.I16( 0 ) );
 			if ( !effect.IsNull && effect.Reference( 0 ) is { Address: not 0 } tag && tag.Is( new TagClass( "effe" ) ) )

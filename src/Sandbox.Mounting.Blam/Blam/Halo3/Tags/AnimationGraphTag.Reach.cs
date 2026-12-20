@@ -6,7 +6,7 @@ using Blam.Halo1.Tags;
 
 namespace Blam.Halo3.Tags;
 
-// How a Gen3 game lays out its jmad tags: Halo 3's (ODST's is the same) or Reach's.
+// How a Gen3 game lays out its jmad tags: Halo 3's (ODST's too, apart from AnimationGraphOffsets) or Reach's.
 public enum Gen3AnimationGraph
 {
 	Halo3,

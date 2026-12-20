@@ -352,6 +352,8 @@ public sealed record Gen3Game
 			},
 
 			CameraFx = h3.CameraFx with { Size = 0xE4 },
+			// jmad: an animation's effect events carry 4 more bytes (checked on all 11 maps).
+			AnimationGraph = h3.AnimationGraph with { EffectEventSize = 0xC },
 			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override or scale curves.
 			LensFlare = h3.LensFlare with
 			{
