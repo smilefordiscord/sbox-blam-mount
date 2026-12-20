@@ -63,6 +63,7 @@ public static class AnimationCodecs
 			UncompressedAnimated or QuantizedRotationOnly or BlendScreen => FullFrames( block, codec, rotated, translated, scaled, frames ),
 			ByteKeyframe or ReverseByteKeyframe => Keyframes( block, codec, rotated, translated, scaled, frames, 1 ),
 			WordKeyframe or ReverseWordKeyframe => Keyframes( block, codec, rotated, translated, scaled, frames, 2 ),
+			Curve => Curves( block, rotated, translated, scaled, frames ),
 			_ => throw new InvalidDataException( $"unsupported codec {Name( codec )}" ),
 		};
 	}
@@ -177,6 +178,173 @@ public static class AnimationCodecs
 		}
 
 		return new CodecTracks { Codec = codec, Rotations = r, Translations = t, Scales = s };
+	}
+
+	// Reach's curve codec: +0xC translation table, +0x10 scale table (both from the payload), +0x14 payload offset, +0x18 block size; the rotation table (a u32 per node, from the payload) opens the payload.
+	// A track is u16, u16 key count, u8 flags (bit 0: a value per frame), u8, i16, then for translations offset xyz and scale, for scales offset and scale (value = scale * int16 / 32767 + offset).
+	// A keyed track has its key count of frame steps (keys at 0 and their running sums), then values with tangent bytes between them (v0 t0 v1 ... vk), a nibble per component for each segment end.
+	static CodecTracks Curves( ReadOnlySpan<byte> b, int rotated, int translated, int scaled, int frames )
+	{
+		var translationTable = (int)U32( b, 0xC );
+		var scaleTable = (int)U32( b, 0x10 );
+		var payload = (int)U32( b, 0x14 );
+		var size = (int)U32( b, 0x18 );
+		if ( size < 0x20 || size > b.Length )
+			throw new InvalidDataException( $"curve: block size {size} in a {b.Length} byte block" );
+
+		// A table's offset is junk when it has no nodes (0xFF in a few blocks).
+		b = b[..size];
+		Check( b, payload, rotated * 4 );
+		if ( translated > 0 )
+			Check( b, payload + translationTable, translated * 4 );
+		if ( scaled > 0 )
+			Check( b, payload + scaleTable, scaled * 4 );
+
+		Span<float> value = stackalloc float[4];
+		var r = new Quaternion[rotated][];
+		for ( var n = 0; n < rotated; n++ )
+		{
+			r[n] = new Quaternion[frames];
+			var track = new CurveTrack( b, payload + (int)U32( b, payload + n * 4 ), 8, 3, true, frames );
+			for ( var f = 0; f < frames; f++ )
+			{
+				track.Next( b, value );
+				r[n][f] = Quaternion.Normalize( new Quaternion( value[0], value[1], value[2], value[3] ) );
+			}
+		}
+
+		var t = new Vector3[translated][];
+		for ( var n = 0; n < translated; n++ )
+		{
+			t[n] = new Vector3[frames];
+			var at = payload + (int)U32( b, payload + translationTable + n * 4 );
+			var track = new CurveTrack( b, at, 24, 3, false, frames );
+			var offset = Vec3( b, at + 8 );
+			var scale = F32( b, at + 20 );
+			for ( var f = 0; f < frames; f++ )
+			{
+				track.Next( b, value );
+				t[n][f] = new Vector3( value[0], value[1], value[2] ) * scale + offset;
+			}
+		}
+
+		var s = new float[scaled][];
+		for ( var n = 0; n < scaled; n++ )
+		{
+			s[n] = new float[frames];
+			var at = payload + (int)U32( b, payload + scaleTable + n * 4 );
+			var track = new CurveTrack( b, at, 16, 1, false, frames );
+			var offset = F32( b, at + 8 );
+			var scale = F32( b, at + 12 );
+			for ( var f = 0; f < frames; f++ )
+			{
+				track.Next( b, value );
+				s[n][f] = value[0] * scale + offset;
+			}
+		}
+
+		return new CodecTracks { Codec = Curve, Rotations = r, Translations = t, Scales = s };
+	}
+
+	// One curve track read frame by frame from the first: Stored is the int16s per value; a rotation's three become x, y, z, w, which its four tangent bytes cover.
+	struct CurveTrack
+	{
+		readonly int _keys, _values, _keyCount, _stored, _stride;
+		readonly bool _perFrame, _rotation;
+		int _frame, _segment, _start, _end;
+
+		public CurveTrack( ReadOnlySpan<byte> b, int at, int header, int stored, bool rotation, int frames )
+		{
+			Check( b, at, header );
+			_keyCount = BinaryPrimitives.ReadUInt16LittleEndian( b[(at + 2)..] );
+			_perFrame = (b[at + 4] & 1) != 0;
+			_stored = stored;
+			_rotation = rotation;
+			_stride = stored * 2 + (rotation ? 4 : stored);
+			_keys = at + header;
+			_values = _perFrame ? _keys : _keys + _keyCount;
+			if ( _perFrame )
+				Check( b, _values, frames * stored * 2 );
+			else
+				Check( b, _keys, _keyCount + _keyCount * _stride + stored * 2 );
+			_end = !_perFrame && _keyCount > 0 ? b[_keys] : 0;
+		}
+
+		// The value at the next frame.
+		public void Next( ReadOnlySpan<byte> b, Span<float> value )
+		{
+			var frame = _frame++;
+			if ( _perFrame )
+			{
+				Read( b, _values + frame * _stored * 2, value );
+				return;
+			}
+
+			if ( _keyCount == 0 )
+			{
+				Read( b, _values, value );
+				return;
+			}
+
+			// The segment holding the frame; past the last key the last segment holds its end value.
+			while ( _segment + 1 < _keyCount && _end <= frame )
+			{
+				_start = _end;
+				_end += b[_keys + ++_segment];
+			}
+
+			var at = _values + _segment * _stride;
+			Span<float> next = stackalloc float[4];
+			Read( b, at, value );
+			Read( b, at + _stride, next );
+			var x = _end > _start ? Math.Clamp( (float)(frame - _start) / (_end - _start), 0, 1 ) : 0;
+			var tangents = at + _stored * 2;
+			var count = _rotation ? 4 : _stored;
+			for ( var c = 0; c < count; c++ )
+			{
+				int nibbles = b[tangents + c];
+				var p0 = value[c];
+				var p1 = next[c];
+				value[c] = Hermite( x, p0, Tangent( nibbles >> 4, p0, p1 ), p1, Tangent( nibbles & 15, p0, p1 ) );
+			}
+		}
+
+		readonly void Read( ReadOnlySpan<byte> b, int at, Span<float> value )
+		{
+			for ( var i = 0; i < _stored; i++ )
+				value[i] = BinaryPrimitives.ReadInt16LittleEndian( b[(at + i * 2)..] ) / 32767f;
+			if ( _rotation )
+				CurveRotation( value );
+		}
+
+		// A nibble's tangent: the chord plus a signed adjustment, s = nibble - 7.
+		static float Tangent( int nibble, float p0, float p1 )
+		{
+			var s = (nibble - 7) / 7f;
+			return MathF.Abs( s ) * s * 0.3f + (p1 - p0);
+		}
+
+		static float Hermite( float t, float p0, float m0, float p1, float m1 )
+		{
+			var t2 = t * t;
+			var t3 = t2 * t;
+			return (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * p1 + (t3 - t2) * m1;
+		}
+	}
+
+	// A curve rotation from three int16s a, b, c (in q[0..2], already / 32767): z = sqrt(1 - a^2 - b^2) with c's sign, w = 2|c| - 1, and (a, b, z) scaled by sqrt(1 - w^2).
+	static void CurveRotation( Span<float> q )
+	{
+		float a = q[0], b = q[1], c = q[2];
+		var z = MathF.Sqrt( MathF.Max( 0, 1 - a * a - b * b ) );
+		if ( c < 0 )
+			z = -z;
+		var w = MathF.Abs( c ) * 2 - 1;
+		var s = MathF.Sqrt( MathF.Max( 0, 1 - w * w ) );
+		q[0] = a * s;
+		q[1] = b * s;
+		q[2] = z * s;
+		q[3] = w;
 	}
 
 	// The key at or before a frame and how far the frame is towards the next key (0 at a key, and outside the keys, which hold their value).
