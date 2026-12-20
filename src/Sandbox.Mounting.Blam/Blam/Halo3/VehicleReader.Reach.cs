@@ -14,7 +14,7 @@ public enum Gen3Vehicles { Halo3, Reach }
 // Reach's vehi: the unit block moved and grew, physics types sit in fifteen blocks from +0x4D0, gears store torque as functions and boost is an energy pool.
 public static partial class VehicleReader
 {
-	static UnitFields ReadReachUnit( TagEntry vehicleTag, IReadOnlyList<HavokMarkerPose> markers, Func<int, bool> ridesChassis )
+	static UnitFields ReadReachUnit( TagEntry vehicleTag, IReadOnlyList<HavokMarkerPose> markers )
 	{
 		var data = vehicleTag.Data;
 		var unitFlags = MapReachUnitFlags( data.U32( 0x168 ) );
@@ -68,7 +68,7 @@ public static partial class VehicleReader
 			Boost = new HavokBoostParams( Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0 || energy.PeakPower > 0f, PeakPower: energy.PeakPower, RisePower: 0f, PeakTime: 0f, FallPower: 0f, DeadTime: 0f ),
 			EnergyBoost = energy,
 			Tricks = ReadTricks( data ),
-			AntiGravityPoints = ReadReachAntiGravityPoints( data, markers, ridesChassis ),
+			AntiGravityPoints = ReadReachAntiGravityPoints( data, markers ),
 			FrictionPoints = frictionPoints,
 			Seats = ReadReachSeats( data, cameraMarkerName, defaultCameraTrack, defaultHudPath ),
 			WeaponPaths = ReadWeapons( data.Block( 0x42C, 0x14 ) ),
@@ -165,8 +165,8 @@ public static partial class VehicleReader
 			Cooldown: t.F32( 0x1C ) ) ).ToList();
 
 	// Reach damps compression (+0x14) and extension (+0x18) separately; flag bit 1 keeps a point on water only.
-	// Reach hangs some points on child nodes of the chassis (the Ghost's), so a point that rides the chassis body reports node 0.
-	static List<HavokAntiGravityPointDefinition> ReadReachAntiGravityPoints( TagView data, IReadOnlyList<HavokMarkerPose> markers, Func<int, bool> ridesChassis )
+	// Every point acts on the vehicle body (node 0): the Ghost hangs its back point on the seat bone, which animation moves over the pedestal body.
+	static List<HavokAntiGravityPointDefinition> ReadReachAntiGravityPoints( TagView data, IReadOnlyList<HavokMarkerPose> markers )
 	{
 		var block = data.Block( 0x5BC, 0x48 );
 		var result = new List<HavokAntiGravityPointDefinition>( block.Count );
@@ -185,7 +185,7 @@ public static partial class VehicleReader
 				NormalK1: p.F32( 0x1C ),
 				NormalK0: p.F32( 0x20 ),
 				Radius: p.F32( 0x24 ),
-				NodeIndex: ridesChassis( marker.NodeIndex ) ? 0 : marker.NodeIndex,
+				NodeIndex: marker.NodeIndex < 0 ? -1 : 0,
 				GetsDamageFromRegion: (flags & 1) != 0,
 				DamageRegionIndex: p.I16( 0x2E ),
 				DamageStateErrors: [p.F32( 0x34 ), p.F32( 0x38 ), p.F32( 0x3C ), p.F32( 0x40 ), p.F32( 0x44 )],

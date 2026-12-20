@@ -39,9 +39,9 @@ public static partial class VehicleReader
 			resolvedVariant = activeVariant.Name ?? "";
 
 		var markers = ReadMarkers( render, activeVariant );
-		var (body, hull, bodyNodes) = ReadRigidBody( hlmt, render, activeVariant );
+		var (body, hull) = ReadRigidBody( hlmt, render, activeVariant );
 		var childTurrets = ReadChildTurrets( activeVariant, render );
-		var u = vehicleTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? ReadReachUnit( vehicleTag, markers, node => RidesChassis( render, bodyNodes, node ) ) : ReadHalo3Unit( vehicleTag, markers );
+		var u = vehicleTag.Cache.Game.Vehicles == Gen3Vehicles.Reach ? ReadReachUnit( vehicleTag, markers ) : ReadHalo3Unit( vehicleTag, markers );
 
 		return new HavokVehicleDefinition
 		{
@@ -339,11 +339,11 @@ public static partial class VehicleReader
 
 	// The chassis body with every body rigidly constrained to it (the Warthog's bumper), and those bodies' solid shapes, in model space.
 	// The physics bodies follow the variant's permutation of each region (the Banshee's default variant flies the r_rudder "base" body, not the region's first).
-	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull, BodyNodes Nodes) ReadRigidBody( ObjectModel hlmt, RenderModelTag render, ObjectModel.Variant variant )
+	static (VehicleMass Mass, IReadOnlyList<HavokHullShape> Hull) ReadRigidBody( ObjectModel hlmt, RenderModelTag render, ObjectModel.Variant variant )
 	{
 		var fallback = new VehicleMass( 1000f, Vector3.Zero, new Vector3( 500f ), Quaternion.Identity, 0f, 0f, [] );
 		if ( hlmt?.PhysicsModel is not { Address: not 0 } phmoTag || PhysicsModelTag.For( phmoTag ) is not { } phmo )
-			return (fallback, [], BodyNodes.None);
+			return (fallback, []);
 		var permutations = variant?.Regions.Where( r => r.Permutations.Count > 0 ).GroupBy( r => r.Name ).ToDictionary( g => g.Key, g => g.First().Permutations[0].Name );
 		var plan = PhysicsModelPlan.For( phmo, render, permutations );
 		var places = plan.Bodies.Select( b => Place( phmo, b ) ).ToList();
@@ -358,7 +358,7 @@ public static partial class VehicleReader
 		}
 		var links = plan.Joints.Where( j => j.Rigid && j.BodyA >= 0 && j.BodyB >= 0 ).Select( j => (j.BodyA, j.BodyB) );
 		if ( VehicleMassProperties.Merge( parts, links ) is not { } merged )
-			return (fallback with { Mass = phmo.Mass > 0f ? phmo.Mass : 1000f }, [], BodyNodes.None);
+			return (fallback with { Mass = phmo.Mass > 0f ? phmo.Mass : 1000f }, []);
 
 		var hull = new List<HavokHullShape>();
 		foreach ( var index in merged.Parts )
@@ -368,27 +368,7 @@ public static partial class VehicleReader
 			foreach ( var shape in b.Shapes )
 				if ( HullShape( shape ) is { } placed ) hull.Add( placed.Placed( at, SafeNormalize( turn ) ) );
 		}
-		var nodes = new BodyNodes( plan.Bodies.Select( b => b.RenderNode ).ToHashSet(), merged.Parts.Select( i => plan.Bodies[i].RenderNode ).ToHashSet() );
-		return (IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) }, hull, nodes);
-	}
-
-	// The render nodes that carry a physics body, and those of the merged chassis.
-	sealed record BodyNodes( HashSet<int> All, HashSet<int> Chassis )
-	{
-		public static readonly BodyNodes None = new( [], [] );
-	}
-
-	// A node moves with its nearest ancestor that carries a body; true when that is the chassis.
-	static bool RidesChassis( RenderModelTag render, BodyNodes nodes, int node )
-	{
-		if ( node == 0 ) return true;
-		for ( var guard = 0; render is not null && node >= 0 && node < render.Nodes.Count && guard < 256; guard++ )
-		{
-			if ( nodes.Chassis.Contains( node ) ) return true;
-			if ( nodes.All.Contains( node ) ) return false;
-			node = render.Nodes[node].Parent;
-		}
-		return false;
+		return (IsPositiveFinite( merged.Moments ) ? merged : merged with { Moments = new Vector3( 500f ) }, hull);
 	}
 
 	// Bodies on node -1 are stored in model space; the plan hangs them on node 0, whose default pose must not move them.
