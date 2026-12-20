@@ -55,8 +55,10 @@ public sealed partial class Halo3Shots
 		{
 			var point = closest.Hit ? closest.HitPosition + closest.Normal : eye + aim * reach;
 			var normal = closest.Hit ? closest.Normal : -aim;
-			Halo3Weapon.Play( source.Game, HammerImpact, point, normal );
-			EffectParts( source, HammerImpact, point, normal, ref random, 0, 1 );
+			// Reach names the impact in the weapon's melee block; Halo 3 leaves it to the hammer's one effect.
+			var impact = tag.LungeMeleeExplosiveDamage ?? HammerImpact;
+			Halo3Weapon.Play( source.Game, impact, point, normal );
+			EffectParts( source, impact, point, normal, ref random, 0, 1 );
 		}
 		return closest.Hit;
 	}
@@ -220,8 +222,12 @@ public sealed partial class Halo3Shots
 		var unit = Halo2Unit.For( target );
 		var area = kind == "explosion";
 		var attacker = source.Attacker.IsValid() ? source.Attacker : null;
+		if ( unit is not null && ReachArmorAbilityController.HandleIncomingDamage( unit.GameObject, attacker, kind, point, direction ) )
+			return;
 		if ( tag.SideEffect == "emp" && target.GetComponentInParent<HaloVehicle>() is { } vehicle )
 			Halo3VehicleEmp.Apply( vehicle, 3.5f );
+		if ( tag.SideEffect == "emp" && target.GetComponentInParent<HavokVehicle>() is { } havokVehicle )
+			Halo3VehicleEmp.Apply( havokVehicle, 3.5f );
 
 		if ( unit is not null && data.Spartan is { } spartan )
 		{

@@ -130,14 +130,17 @@ sealed class Halo3Sounds( Gen3Mount mount )
 	{
 		var tag = sound.Tag;
 		var soundClass = classes?.Get( sound.SoundClass );
-		var (rangeFiles, skipFractions) = _registry.AddFiles( context, tag.Path, sound.PitchRanges, r => r.Permutations, p => p.SkipFraction, p => new Halo3SoundFileLoader( this, tag.Path, p ) );
+		var (rangeFiles, skipFractions) = _registry.AddFiles( context, tag.Path, sound.PitchRanges, r => r.Permutations, p => p.SkipFraction,
+			p => _banks.Contains( p.Hash ) ? new Halo3SoundFileLoader( this, tag.Path, p ) : null );
 
 		// As Halo 2 plays a sound (Halo2Sounds): gain = base + r * variance + the class's gain at the scale (at most 0 dB), pitch = random pitch + the scale's pitch from the first pitch range whose maximum gain bounds hold it. The event is the sound at scale 0.
 		var playback = sound.Playback;
-		var (dontPlayDistance, attackDistance, minimumDistance, maximumDistance) = sound.GetFullDistances( soundClass );
 		var playing = sound.ChoosePitchRange( sound.Scale.PitchAt( 0 ) + (playback.RandomPitchMin + playback.RandomPitchMax) * 0.5f, r => rangeFiles[r].Count > 0 );
 		if ( playing < 0 )
 			return;
+
+		var reachFalloff = sound.Tag.Cache.Game.Offsets.SoundTag.ZeroInheritsClassDistances;
+		var distances = sound.GetRangeDistances( soundClass, playing );
 
 		SoundRegistry.Playing At( float scale )
 		{
@@ -154,13 +157,14 @@ sealed class Halo3Sounds( Gen3Mount mount )
 
 		// What looping sounds play it with: scale 1, tracks at the random pitch's lower bound (as Halo 2).
 		var skip = Math.Clamp( playback.SkipFraction * sound.Scale.SkipMax, 0, 0.95f );
-		_registry.AddSound( context, tag.Path, rangeFiles, skipFractions, playing, At, sound.ClassGainAt( soundClass, 1 ), skip, minimumDistance, maximumDistance,
+		_registry.AddSound( context, tag.Path, rangeFiles, skipFractions, playing, At, sound.ClassGainAt( soundClass, 1 ), skip,
+			r => sound.GetRangeDistances( soundClass, r ),
 			r => (sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMin ), sound.PitchRanges[r].RateAt( sound.PitchRanges[r].NaturalPitch + playback.RandomPitchMax )),
-			dontPlayDistance, attackDistance, LoopPart( sound, soundClass, rangeFiles ) );
+			reachFalloff, LoopPart( sound, soundClass, rangeFiles ) );
 
 		var skips = skipFractions[playing];
 		lock ( _lock )
-			_meta[tag.Path] = new SoundMeta( sound.SoundClass, soundClass, sound.AlwaysSpatialize, dontPlayDistance, attackDistance, maximumDistance, playback, sound.Scale, skips );
+			_meta[tag.Path] = new SoundMeta( sound.SoundClass, soundClass, sound.AlwaysSpatialize, distances.DontPlay, distances.Attack, distances.Maximum, playback, sound.Scale, skips );
 	}
 
 	// The sound as a looping sound plays it (LoopingSoundPlayback).

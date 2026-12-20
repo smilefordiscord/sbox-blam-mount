@@ -72,7 +72,7 @@ static class LevelSounds
 
 				// Halo 2 hands each override above 0 to every track and detail the sound scenery's looping
 				// sounds start, replacing their own minimum or maximum distance; the ssce's own bounds (+0xBC) aren't used.
-				var distances = (placement.DistanceMin, placement.DistanceMax);
+				var distances = new global::Blam.Halo3.SoundDistances( 0, 0, placement.DistanceMin, 0, 0, placement.DistanceMax, 0 );
 
 				foreach ( var attachment in placement.Sounds )
 				{

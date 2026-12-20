@@ -43,7 +43,7 @@ public sealed partial class HavokVehicle
 	}
 
 	// Host: Halo damage points against the damage info; responses play, regions change and the vehicle may die.
-	void ApplyHaloDamage( float points, bool areaOfEffect, GameObject attacker )
+	internal void ApplyHaloDamage( float points, bool areaOfEffect, GameObject attacker )
 	{
 		if ( !Networking.IsHost || !(points > 0) || DamageState is not { Destroyed: false } state ) return;
 		if ( attacker.IsValid() ) _lastAttacker = attacker.Id;

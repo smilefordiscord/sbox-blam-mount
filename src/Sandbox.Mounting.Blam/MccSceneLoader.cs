@@ -3,19 +3,20 @@ using System.Threading;
 namespace Sandbox.Mounting.Blam;
 
 // Base for every mount's map scene loaders: the map's name and picture from MCC's menus, the code-built models owned by each scene loader, the level's Source visibility and its player starts.
-abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps ) : SceneLoader<BaseGameMount>, ISceneModels where TMount : MccMount
+abstract class MccSceneLoader<TMount>( string mapPath, MccMaps maps, string mapKey = null ) : SceneLoader<BaseGameMount>, ISceneModels where TMount : MccMount
 {
 	// The mount that registered this loader, set by the engine in MountContext.Add.
 	public new TMount Host => (TMount)base.Host;
 
 	protected string MapPath => mapPath;
+	protected string MapKey => mapKey ?? System.IO.Path.GetFileNameWithoutExtension( mapPath );
 
-	public override string Title => maps.Title( mapPath );
+	public override string Title => maps.TitleForKey( MapKey );
 
 	// MCC's own picture of the map, else the one s&box's mount_generatethumbs rendered (written to mounts/blam/Mounts/<ident>/thumbs/, which s&box itself only reads once compiled).
 	protected override Texture GetThumbnail()
 	{
-		if ( maps.Picture( mapPath ) is { } picture )
+		if ( maps.PictureForKey( mapPath, MapKey ) is { } picture )
 			return picture;
 
 		// s&box's working directory is its install folder.

@@ -32,9 +32,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	Halo3ScreenEffects _screenEffects;
 	Halo3Visr _visr;
 	TagEntry _visrCameraFx;
-	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg height fog.
+	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg palette, one entry of which the camera's cluster picks.
 	ReachGrading? _reachGrading;
-	AtmosphereFogTag _reachFog;
+	AtmosphereFogTag[] _reachFogs;
 	Halo3Distortion _distortion;
 	Halo3PatchyFog _patchyFog;
 	WaterVolumes _water;
@@ -99,9 +99,12 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	} );
 
 	// Leaves the marker in the scene being built and starts watching for it.
-	public static void Mark( CacheFile cache )
+	public static void Mark( CacheFile cache, bool fixedZoneSet = false )
 	{
-		Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) ).Tags.Add( HaloSceneMarkers.GameTag( cache.Game.Ident ) );
+		var marker = Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) );
+		marker.Tags.Add( HaloSceneMarkers.GameTag( cache.Game.Ident ) );
+		if ( fixedZoneSet )
+			marker.Tags.Add( HaloSceneMarkers.FixedZoneSetTag );
 		Watch();
 	}
 
@@ -135,7 +138,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// The level scripts at the tick the shared clock has reached, which a late joiner's first frame fast-forwards to.
 	void RunScripts()
 	{
-		if ( _scriptClock.Elapsed( Time.NowDouble ) is not { } seconds )
+		if ( _scriptClock?.Elapsed( Time.NowDouble ) is not { } seconds )
 			return;
 		_scriptSeconds = seconds;
 		try
@@ -176,13 +179,14 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			if ( _cameraFx is not null )
 				CameraFxs.AddOrUpdate( Scene, _cameraFx );
 			_atmospherics = new ClusterAtmospherics( cache );
-			_zoneSets = new ZoneSetSwitcher( cache, _atmospherics );
+			var fixedZoneSet = marker.Tags.Has( HaloSceneMarkers.FixedZoneSetTag );
+			_zoneSets = fixedZoneSet ? null : new ZoneSetSwitcher( cache, _atmospherics );
 			_weather = new Halo3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );
 			var reach = cache.Game.Look == Gen3Look.Reach;
 			_screenEffects = new Halo3ScreenEffects( reach ? null : ScreenEffectTag.ForScenario( cache ) );
 			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
-			_reachFog = reach ? AtmosphereFogTag.ForScenario( cache ) : null;
+			_reachFogs = reach ? AtmosphereFogTag.Palette( cache ) : null;
 			Halo3ScreenEffects.Register( Scene, _screenEffects );
 			_visr = Halo3Visr.For( cache, Scene, marker );
 			_distortion = new Halo3Distortion();
@@ -190,7 +194,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
 			_water = new WaterVolumes( cache );
 			ReadMotionBlur( cache );
-			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
+			_scriptClock = fixedZoneSet ? null : new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		catch ( Exception e )
 		{
@@ -242,7 +246,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		if ( _scriptClock is null && FindMap() is (var marker, var cache) )
 		{
 			(_marker, _cache) = (marker, cache);
-			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
+			if ( !marker.Tags.Has( HaloSceneMarkers.FixedZoneSetTag ) )
+				_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		_scriptClock?.Elapsed( Time.NowDouble );
 	}
@@ -369,9 +374,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// Reach's fog table constants for the camera's height (ReachFogConstants), on the scene for halo3_shader's ReachFog.
 	void KeepReachFog( Vector3 eye )
 	{
-		if ( _reachFog is null )
+		if ( _reachFogs is null || AtmosphereFogTag.ForCluster( _reachFogs, _atmospherics.FogOf( _cluster ) ) is not { } fog )
 			return;
-		var c = ReachFogConstants.Build( _reachFog, eye.z / Halo3Mount.WorldScale );
+		var c = ReachFogConstants.Build( fog, eye.z / Halo3Mount.WorldScale );
 		var a = Scene.RenderAttributes;
 		static Vector4 V( System.Numerics.Vector4 v ) => new( v.X, v.Y, v.Z, v.W );
 		a.Set( "Halo3ReachFogAtm0", V( c.Atm0 ) );
@@ -423,7 +428,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	{
 		if ( global::Blam.Halo3.Tags.RasterizerMotionBlur.Read( cache ) is not { } d )
 			return;
-		_blur = new MotionBlurFrame( false, 1, Math.Clamp( d.Taps, 2, 20 ), new Vector2( d.MaximumBlur.X, d.MaximumBlur.Y ), new Vector2( d.BlurScale.X, d.BlurScale.Y ), d.CenterFalloff, Vector2.Zero );
+		// ODST and Reach store no tap count; Halo 3's 6 stands in.
+		_blur = new MotionBlurFrame( false, 1, d.Taps > 0 ? Math.Clamp( d.Taps, 2, 20 ) : 6, new Vector2( d.MaximumBlur.X, d.MaximumBlur.Y ), new Vector2( d.BlurScale.X, d.BlurScale.Y ), d.CenterFalloff, Vector2.Zero );
 		_expectedFrameTime = d.ExpectedDt > 0 ? d.ExpectedDt : 0.03f;
 	}
 

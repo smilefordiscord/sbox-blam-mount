@@ -3,8 +3,8 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// One BSP's static lighting (its Lbsp): the SH lightmap texture arrays with their decode scales, and its probes.
-// halo3_shader decodes the arrays per pixel; both must be registered as 2D array textures at Gen3Mount.TexturePath( path ) by the textures loader.
+// One BSP's static lighting (its Lbsp): the SH lightmap texture arrays with their decode scales, and its probes; Reach's vMF intensity array, direction map and compress constant in their places.
+// halo3_shader decodes the arrays per pixel; both must be registered at Gen3Mount.TexturePath( path ) by the textures loader, as 2D array textures but for Reach's 2D direction map.
 sealed class Halo3Lightmap
 {
 	public LightmapBspSh Data { get; }
@@ -34,15 +34,15 @@ sealed class Halo3Lightmap
 	}
 
 	// The arrays (loaded through the resource system each time, not held here, so they go with the scenes using them), or null where a texture is missing or not an array (so halo3_shader falls back to neutral light).
-	public Texture LightprobeArray => LoadArray( LightprobeArrayPath );
-	public Texture IntensityArray => LoadArray( IntensityArrayPath );
+	public Texture LightprobeArray => Load( LightprobeArrayPath, 2 );
+	public Texture IntensityArray => Load( IntensityArrayPath, Data.Tag.Cache.Game.StaticLighting == Gen3StaticLighting.DualVmf ? 1 : 2 );
 
-	static Texture LoadArray( string path )
+	static Texture Load( string path, int depth )
 	{
 		if ( path is null )
 			return null;
 		var texture = Texture.Load( path );
-		return texture is null || texture.IsError || texture.Depth < 2 ? null : texture;
+		return texture is null || texture.IsError || texture.Depth < depth ? null : texture;
 	}
 
 	// An instance's probe (Lbsp instances +0x118 → probes +0x124), for instances lit by a single probe; null for none.
@@ -147,18 +147,11 @@ sealed class Halo3ObjectLighting
 	// The sky model's lighting: MCC lights an object with no lightmap under it (out over Zanzibar's sea) by it.
 	readonly LightProbe _sky;
 
-	Halo3ObjectLighting( ScenarioLightmapProbes probes, ScenarioPlan plan, LightmapSampler sampler )
+	Halo3ObjectLighting( ScenarioLightmapProbes probes, ScenarioPlan plan, LightmapSampler sampler, LightProbe sky )
 	{
 		_probes = probes;
 		_sampler = sampler;
-		try
-		{
-			_sky = ScenarioObjectsBuilder.SkyLighting( plan );
-		}
-		catch ( Exception )
-		{
-			// Without a readable sky model such objects take the nearest probe.
-		}
+		_sky = sky;
 		foreach ( var air in probes.AirProbes )
 		{
 			if ( !air.Probe.IsZero )
@@ -195,8 +188,20 @@ sealed class Halo3ObjectLighting
 	public Halo3Cubemap CubemapFor( System.Numerics.Vector3 position ) =>
 		_cubemaps.Count == 0 ? null : _cubemaps.MinBy( c => System.Numerics.Vector3.DistanceSquared( c.Position, position ) ).Cubemap;
 
-	// The scenario's object lighting, or null without a lightmap.
-	public static Halo3ObjectLighting For( ScenarioPlan plan ) => ScenarioLightmapProbes.For( plan.Scenario ) is { } probes ? new Halo3ObjectLighting( probes, plan, LightmapSampler.For( plan.Scenario.Tag.Cache ) ) : null;
+	// The scenario's object lighting, or null without a lightmap; the sky's lighting is Reach's probes' analytic light.
+	public static Halo3ObjectLighting For( ScenarioPlan plan )
+	{
+		LightProbe sky = null;
+		try
+		{
+			sky = ScenarioObjectsBuilder.SkyLighting( plan );
+		}
+		catch ( Exception )
+		{
+			// Without a readable sky model such objects take the nearest probe.
+		}
+		return ScenarioLightmapProbes.For( plan.Scenario, sky ) is { } probes ? new Halo3ObjectLighting( probes, plan, LightmapSampler.For( plan.Scenario.Tag.Cache ), sky ) : null;
+	}
 
 	public LightProbe ProbeFor( ScenarioPlacement placement )
 	{

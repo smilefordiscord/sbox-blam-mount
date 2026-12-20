@@ -333,7 +333,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	static readonly float FlareBlindRadius = WorldUnits.ToInches( 10.5f );
 
 	static readonly string[] SightSkip = ["playercontroller", "player", "npc", "trigger", "projectile", "debris", "ragdoll", "viewmodel"];
-	static Model _bubbleShellColliderModel;
+	static readonly Dictionary<float, Model> _bubbleShellColliderModels = new();
 	internal static readonly HashSet<Halo3DeployedEquipment> ActiveFlares = new();
 
 	[Sync( SyncFlags.FromHost )] public string GameIdent { get; set; } = "halo3";
@@ -654,10 +654,13 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		}
 	}
 
-	// Builds a hollow double-sided geodesic shell mesh at BubbleRadius so traces from inside to inside pass freely,
+	// Builds a hollow double-sided geodesic shell mesh at the requested radius so traces from inside to inside pass freely,
 	// while traces crossing the dome wall (in->out or out->in) hit the surface cleanly with StartedSolid == false.
-	static Model GetBubbleShellColliderModel() {
-		if ( _bubbleShellColliderModel is not null ) return _bubbleShellColliderModel;
+	static Model GetBubbleShellColliderModel() => GetBubbleShellColliderModel( BubbleRadius );
+
+	internal static Model GetBubbleShellColliderModel( float radius ) {
+		var key = MathF.Round( radius * 10f ) * 0.1f;
+		if ( _bubbleShellColliderModels.TryGetValue( key, out var cached ) ) return cached;
 		const int rings = 10;
 		const int sectors = 20;
 		var verts = new List<Vector3>( (rings + 1) * (sectors + 1) );
@@ -668,9 +671,9 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 			for ( var s = 0; s <= sectors; s++ ) {
 				var theta = 2f * MathF.PI * s / sectors;
 				verts.Add( new Vector3(
-					MathF.Cos( theta ) * sinPhi * BubbleRadius,
-					MathF.Sin( theta ) * sinPhi * BubbleRadius,
-					cosPhi * BubbleRadius ) );
+					MathF.Cos( theta ) * sinPhi * radius,
+					MathF.Sin( theta ) * sinPhi * radius,
+					cosPhi * radius ) );
 			}
 		}
 		var indices = new List<int>( rings * sectors * 12 );
@@ -689,10 +692,11 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 				indices.Add( a ); indices.Add( d ); indices.Add( c );
 			}
 		}
-		_bubbleShellColliderModel = Model.Builder
+		var model = Model.Builder
 			.AddCollisionMesh( verts.ToArray(), indices.ToArray() )
 			.Create();
-		return _bubbleShellColliderModel;
+		_bubbleShellColliderModels[key] = model;
+		return model;
 	}
 
 	// Protective Bubble Shield dome: nocollide_props lets players walk freely through while the hollow shell blocks
@@ -1208,7 +1212,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		foreach ( var player in Scene.GetAllComponents<PlayerController>().ToArray() ) {
 			if ( !player.IsValid() || !player.Active || player.Health <= 0f ) continue;
 			var go = player.GameObject;
-			if ( !damaged.Add( go ) ) continue;
+			if ( !damaged.Add( go ) || ReachArmorAbilityController.IsInvulnerable( go ) ) continue;
 
 			var center = go.WorldPosition + Vector3.Up * 36f;
 			var dist = center.Distance( epicenter );
@@ -1339,25 +1343,29 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	}
 }
 
-// Damage receiver for Bubble Shield dome (absorbs damage with impact flash) and Deployable Cover barrier (destructible shield).
+// Damage receiver for Bubble Shield dome, Deployable Cover barrier, and Reach Drop Shield dome.
 public sealed class Halo3ShieldWall : Component, Component.IDamageable {
 	public Halo3DeployedEquipment OwnerEquipment { get; set; }
+	public Action<float, GameObject> OnShieldDamage { get; set; }
 	public bool Destructible { get; set; }
 
 	public void OnDamage( in DamageInfo damage ) {
 		if ( !(damage.Damage > 0f) ) return;
 		var hitPos = damage.Position != Vector3.Zero ? damage.Position : WorldPosition;
 		HaloMountAssets.FlashLight( Scene, hitPos, Destructible ? new Color( 0.3f, 0.85f, 1f ) : new Color( 1f, 0.82f, 0.35f ), 90f, 0.12f );
-		if ( Destructible && Networking.IsHost && OwnerEquipment.IsValid() )
-			OwnerEquipment.ReceiveCoverShieldDamage( damage.Damage, damage.Attacker );
+		if ( Destructible && Networking.IsHost ) {
+			if ( OnShieldDamage is not null ) OnShieldDamage( damage.Damage, damage.Attacker );
+			else if ( OwnerEquipment.IsValid() ) OwnerEquipment.ReceiveCoverShieldDamage( damage.Damage, damage.Attacker );
+		}
 	}
 }
 
-// Temporary EMP stall applied to HaloVehicle by Halo 3 Power Drain.
+// Temporary EMP stall applied to HaloVehicle or HavokVehicle by Power Drain or Reach Armor Lock EMP.
 public sealed class Halo3VehicleEmp : Component {
 	[Sync( SyncFlags.FromHost )] public float Remaining { get; set; }
 
 	HaloVehicle _vehicle;
+	HavokVehicle _havokVehicle;
 	bool _frozeVehicle;
 	PointLight _sparkLight;
 
@@ -1367,8 +1375,23 @@ public sealed class Halo3VehicleEmp : Component {
 		emp.Refresh( vehicle, seconds );
 	}
 
+	public static void Apply( HavokVehicle vehicle, float seconds ) {
+		if ( !Networking.IsHost || !vehicle.IsValid() ) return;
+		var emp = vehicle.GameObject.Components.Get<Halo3VehicleEmp>() ?? vehicle.GameObject.AddComponent<Halo3VehicleEmp>();
+		emp.Refresh( vehicle, seconds );
+	}
+
 	void Refresh( HaloVehicle vehicle, float seconds ) {
 		_vehicle = vehicle;
+		Remaining = MathF.Max( Remaining, seconds );
+		if ( !vehicle.Frozen ) {
+			vehicle.Frozen = true;
+			_frozeVehicle = true;
+		}
+	}
+
+	void Refresh( HavokVehicle vehicle, float seconds ) {
+		_havokVehicle = vehicle;
 		Remaining = MathF.Max( Remaining, seconds );
 		if ( !vehicle.Frozen ) {
 			vehicle.Frozen = true;
@@ -1417,10 +1440,10 @@ public sealed class Halo3VehicleEmp : Component {
 	}
 
 	void Release() {
-		if ( Networking.IsHost && _frozeVehicle && _vehicle.IsValid() ) {
-			_vehicle.Frozen = false;
-			_frozeVehicle = false;
-		}
+		if ( !Networking.IsHost || !_frozeVehicle ) return;
+		if ( _vehicle.IsValid() ) _vehicle.Frozen = false;
+		if ( _havokVehicle.IsValid() ) _havokVehicle.Frozen = false;
+		_frozeVehicle = false;
 	}
 }
 

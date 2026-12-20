@@ -296,6 +296,10 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Reference( 0xA4, "empty rider response" )
 		.Reference( 0xB4, "optional secondary firing rider damage" );
 
+	// Reach's bloom: each shot adds the function of the barrel's error to it.
+	TagStruct WeaponBarrelPenaltyFunction => field ??= new TagStruct( "weapon barrel penalty function", 0x14 )
+		.ByteData( 0x0, "function" );
+
 	TagStruct WeaponBarrel => field ??= new TagStruct( "weapon barrel", 0x184 )
 		.Flags32( 0x0, "flags", ["random firing effects", "can fire with partial ammo", "projectiles use weapon origin", "ejects during chamber", "projectile vector cannot be adjusted", "projectiles have identical error", "projectiles fire parallel", "can't fire when others firing", "can't fire when others recovering", "don't clear fire bit after recovering", "stagger fire across multiple markers", "can fire at maximum age", "use 1 firing effect per burst", "prevent marker deviation", "error ignores zoom", "bit 15", "bit 16", "beam follows child marker"] )
 		.FloatBounds( 0x4, "rounds per second" )
@@ -333,6 +337,10 @@ public sealed class ReachTagLayouts : TagLayouts
 		.Float( 0x80, "switch penalty" )
 		.Float( 0x84, "zoom penalty" )
 		.Float( 0x88, "jump penalty" )
+		.Block( 0x8C, "firing penalty function", WeaponBarrelPenaltyFunction )
+		.Block( 0x98, "firing crouched penalty function", WeaponBarrelPenaltyFunction )
+		.Block( 0xA4, "moving penalty function", WeaponBarrelPenaltyFunction )
+		.Block( 0xB0, "turning penalty function", WeaponBarrelPenaltyFunction )
 		.Float( 0xBC, "error angle maximum rotation" )
 		.Float( 0xF0, "dual wield penalties error angle maximum rotation" )
 		.Block( 0xF4, "first person offsets", WeaponFirstPersonOffset )

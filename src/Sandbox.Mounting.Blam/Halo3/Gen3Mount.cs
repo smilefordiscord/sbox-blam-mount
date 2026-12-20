@@ -29,6 +29,29 @@ public abstract class Gen3Mount : MccMount
 	internal Halo3Materials Materials { get; }
 	internal Halo3ParticleLibrary Particles { get; }
 	internal LevelEffects Effects { get; }
+	FontPackage _iconFont;
+	bool _iconFontLoaded;
+
+	// Reach's icon_x3 font package for PUA weapon silhouettes, loaded lazily once per mount.
+	internal FontPackage IconFont
+	{
+		get
+		{
+			if ( _iconFontLoaded || IsClosed ) return _iconFont;
+			lock ( _skeletons )
+			{
+				if ( _iconFontLoaded ) return _iconFont;
+				_iconFontLoaded = true;
+				var path = System.IO.Path.Combine( MapsDirectory, "fonts", "font_package_icon_x3.bin" );
+				if ( File.Exists( path ) )
+				{
+					try { _iconFont = new FontPackage( path ); }
+					catch ( Exception e ) { Log.Warning( e, $"{Title}: couldn't read {path}: {e.Message}" ); }
+				}
+				return _iconFont;
+			}
+		}
+	}
 
 	// This mount's shared.map / campaign.map and inflated pages, replaced after a close.
 	ResourceStore _store = new();
@@ -142,6 +165,11 @@ public abstract class Gen3Mount : MccMount
 						Step( "props", context, _ => DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: sandboxSource ) );
 					}
 					context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath, Profile.Maps ) );
+					foreach ( var sub in Profile.ZoneSetScenes )
+					{
+						if ( sub.Matches( cache.Name ) )
+							context.Add( ResourceType.Scene, $"maps/{sub.SceneKey}", new ScenarioSceneLoader( mapPath, Profile.Maps, zoneSet: sub ) );
+					}
 					// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
 					context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, Profile.Maps, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
 					if ( sandboxSource && objects )
@@ -162,6 +190,8 @@ public abstract class Gen3Mount : MccMount
 				Log.Warning( e, $"Skipping {mapPath}: {e.Message}" );
 			}
 		}
+
+		CollectVehicleCombat();
 
 		models.Register( context );
 		_models = models;
@@ -200,9 +230,29 @@ public abstract class Gen3Mount : MccMount
 				|| !RenderGeometry.IsRenderModelLive( renderModel ) )
 				continue;
 
-			var icon = WeaponGlyph.Find( tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph ) : null;
+			ResourceLoader<BaseGameMount> icon = WeaponGlyph.Find( tag ) is { } glyph
+				? new WeaponIconLoader( cache.FilePath, glyph )
+				: Game.Offsets.HudInterface.ReachHud && WeaponGlyph.FindReachCodePoint( tag ) is { } codePoint
+					? new ReachWeaponIconLoader( codePoint ) : null;
 			SandboxWeapons.Register<Halo3Weapon>( context, entry, ModelPath( model.Path ), icon, setup: weapon => weapon.GameIdent = Ident );
 			registered.Add( entry.Tag );
+		}
+	}
+
+	// A listed vehicle no sandbox source holds (ODST's Shade) takes its weapons, projectiles and HUDs from the map that supplies it; the sandbox sources' copies stay first.
+	void CollectVehicleCombat()
+	{
+		var maps = Profile.Vehicles.Select( v => _vehicles.Find( v.Tag ) ).Where( s => s is { Preferred: false } ).Select( s => s.MapPath ).Distinct( StringComparer.OrdinalIgnoreCase );
+		foreach ( var mapPath in maps )
+		{
+			try
+			{
+				Combat.Collect( GetCache( mapPath ) );
+			}
+			catch ( Exception e )
+			{
+				Log.Warning( e, $"Couldn't read vehicle combat data from {mapPath}: {e.Message}" );
+			}
 		}
 	}
 
@@ -345,6 +395,8 @@ public abstract class Gen3Mount : MccMount
 	{
 		_caches.Close();
 		_vehicles = null;
+		_iconFont = null;
+		_iconFontLoaded = false;
 		_store.Dispose();
 	}
 }

@@ -7,10 +7,11 @@ namespace Sandbox.Mounting.Blam.Halo3;
 static class ScenarioObjectsBuilder
 {
 	// What of the scenario goes into the scene; the scene build reads it once and hands it to each builder (its object and model lookups are cached, so main thread only).
-	public static ScenarioPlan Plan( CacheFile cache )
+	public static ScenarioPlan Plan( CacheFile cache, ushort? bspMask = null, ZoneSetScene zoneSet = null )
 	{
 		var scenario = new ScenarioTag( cache.Scenario );
-		return new ScenarioPlan( scenario, ShownBspMask( scenario ) );
+		var mask = bspMask ?? (zoneSet is not null ? (ushort)new ScenarioStructureBsps( cache ).BspMaskFor( zoneSet ) : ShownBspMask( scenario ));
+		return new ScenarioPlan( scenario, mask, zoneSet );
 	}
 
 	// Collects the mounted model paths that Build (or BuildSkyScene) loads for this scenario's placed objects and attachments.
@@ -90,7 +91,7 @@ static class ScenarioObjectsBuilder
 	}
 
 	// The textures (mount paths) the scene's level, decals and objects load, lightmap arrays first, for prewarming on workers: the level's lightmaps and shaders, its baked cube maps, its decals' render methods and these render models' shaders. Any thread.
-	public static List<string> CollectTexturePaths( Gen3Mount mount, CacheFile cache, IReadOnlyList<TagEntry> renderModels )
+	public static List<string> CollectTexturePaths( Gen3Mount mount, CacheFile cache, IReadOnlyList<TagEntry> renderModels, uint? bspMask = null )
 	{
 		var paths = new List<string>();
 		var seen = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
@@ -123,7 +124,8 @@ static class ScenarioObjectsBuilder
 		try
 		{
 			var scenario = new ScenarioTag( cache.Scenario );
-			var references = new ScenarioStructureBsps( cache ).SceneBsps.Where( r => r.Bsp is not null && r.Lightmap is not null ).ToList();
+			var bsps = new ScenarioStructureBsps( cache );
+			var references = (bspMask is { } mask ? bsps.BspsInMask( mask ) : bsps.SceneBsps).Where( r => r.Bsp is not null && r.Lightmap is not null ).ToList();
 			foreach ( var reference in references )
 			{
 				if ( Halo3Lightmap.ForBsp( cache, reference.Lightmap ) is { } lightmap )
@@ -147,9 +149,9 @@ static class ScenarioObjectsBuilder
 						AddBitmap( cubemaps, i );
 				}
 
-				foreach ( var decal in BspDecals.Read( bsp, scenario ) )
+				foreach ( var system in BspDecals.Read( bsp, scenario ).Select( d => d.Decal ).Concat( PreplacedDecals.Systems( bsp ) ) )
 				{
-					if ( decal.Decal is { } system && system.Class == DecalSystemTag.Class && decalSystems.Add( system ) )
+					if ( system is not null && system.Class == DecalSystemTag.Class && decalSystems.Add( system ) )
 					{
 						foreach ( var entry in new DecalSystemTag( system ).Decals )
 							AddRenderMethod( entry.RenderMethod );
@@ -473,8 +475,7 @@ static class ScenarioObjectsBuilder
 		ScenarioPlan plan;
 		try
 		{
-			var scenario = new ScenarioTag( cache.Scenario );
-			plan = new ScenarioPlan( scenario, ShownBspMask( scenario ) );
+			plan = Plan( cache, (ushort)new ScenarioStructureBsps( cache ).SceneBspMask );
 		}
 		catch ( Exception e )
 		{

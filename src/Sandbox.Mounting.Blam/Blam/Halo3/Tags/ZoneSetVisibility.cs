@@ -55,6 +55,15 @@ public sealed class ZoneSetVisibility
 		return sets;
 	}
 
+	// Reads only the PVS entry belonging to a specific zone set when its PVS index is valid, else all of them.
+	public static List<ZoneSetVisibility> ReadFor( CacheFile cache, ScenarioZoneSet zoneSet )
+	{
+		var sets = Read( cache );
+		if ( zoneSet is not null && zoneSet.PvsIndex() is var index && index >= 0 && index < sets.Count )
+			return [sets[index]];
+		return sets;
+	}
+
 	// Maps a raw scenario BSP index to its packed slot in Sees when PVS packs slots by IncludedBsps bits.
 	public int SlotOf( int bsp )
 	{

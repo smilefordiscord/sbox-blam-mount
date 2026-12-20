@@ -102,7 +102,8 @@ public sealed class LightmapSampler
 	// A map's sampler (built once, kept with the cache file); null for a map without lightmaps.
 	public static LightmapSampler For( CacheFile cache )
 	{
-		if ( cache is null || cache.Scenario is null )
+		// Reach's vMF lightmaps aren't SH: its objects take baked probes or the sky's light.
+		if ( cache is null || cache.Scenario is null || cache.Game.StaticLighting != Gen3StaticLighting.SphericalHarmonics )
 			return null;
 		var sampler = Cache.GetValue( cache, c => new Lazy<LightmapSampler>( () => new LightmapSampler( c ) ) ).Value;
 		return sampler._bsps.Count == 0 ? null : sampler;
@@ -139,6 +140,10 @@ public sealed class LightmapSampler
 
 	// Each sampled BSP's box, world units.
 	public IEnumerable<(Vector3 Min, Vector3 Max)> Extents => _bsps.Select( b => (b.Min, b.Max) );
+
+	// Each sampled BSP's box for BSPs in bspMask (all sampled BSPs when null), world units.
+	public IEnumerable<(Vector3 Min, Vector3 Max)> ExtentsFor( uint? bspMask ) =>
+		bspMask is not { } mask ? Extents : _bsps.Where( b => b.Index < 32 && (mask & 1u << b.Index) != 0 ).Select( b => (b.Min, b.Max) );
 	public int TriangleCount => _bsps.Sum( b => b.Indices.Count / 3 );
 
 	LightmapSampler( CacheFile cache )

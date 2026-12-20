@@ -42,6 +42,9 @@ sealed record Gen3Profile
 	// Which *.map files in the maps folder the mount reads, by file path.
 	public Func<string, bool> MapFile { get; init; } = _ => true;
 
+	// Fixed zone-set scenes inside campaign maps (ODST's Firefight arenas), registered as their own picker entries.
+	public IReadOnlyList<ZoneSetScene> ZoneSetScenes { get; init; } = [];
+
 	// The maps sandbox weapons, first-person views, combat data and game.json/hud.json come from.
 	public required Func<CacheFile, bool> SandboxSource { get; init; }
 
@@ -121,6 +124,7 @@ sealed record Gen3Profile
 		Game = Gen3Game.Halo3Odst,
 		GameFolder = "halo3odst",
 		Maps = MccMaps.Halo3Odst,
+		ZoneSetScenes = ZoneSetScene.Halo3OdstFirefight,
 		// ODST has no multiplayer maps; the Mombasa Streets hub holds every sandbox weapon and the multiplayer ODST's first-person arms.
 		SandboxSource = cache => string.Equals( cache.Name, "h100", StringComparison.OrdinalIgnoreCase ),
 		Weapons = SandboxWeapons.Halo3Odst,
@@ -183,7 +187,7 @@ sealed record Gen3Profile
 		PlayerModelTitles = ReachPlayerModels,
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
-		// Every part has a Reach reader. Objects read through ReachTagLayouts; vehicles by VehicleReader.Reach.cs (the Falcon's rewritten vtol has no motor yet), and the structure BSP's baked decal strips (PreplacedDecals) still need a builder.
+		// Every part has a Reach reader. Objects read through ReachTagLayouts; vehicles by VehicleReader.Reach.cs (the Falcon's rewritten vtol has no motor yet).
 		Pending = Gen3Parts.None,
 	};
 }

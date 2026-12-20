@@ -14,9 +14,13 @@ static class Halo3ProbeVolume
 	const int MaxLayers = 64;
 
 	// Samples and packs the map's light probe volume off the main thread for ScenarioSceneLoader to upload.
-	public static LightProbeGrid.Prepared Prepare( Gen3Mount host, CacheFile cache, CancellationToken cancel )
+	public static LightProbeGrid.Prepared Prepare( Gen3Mount host, CacheFile cache, CancellationToken cancel, uint? bspMask = null )
 	{
 		if ( host is null || cache is null || LightmapSampler.For( cache ) is not { BspCount: > 0 } sampler )
+			return null;
+
+		var extents = sampler.ExtentsFor( bspMask ).ToList();
+		if ( extents.Count == 0 )
 			return null;
 
 		// Halo's lit colour x is c * 2^stops / white point before its tone curve (halo3_shader's H3FinishColor); s&box's is albedo * light, so the light goes in at that scale.
@@ -24,7 +28,7 @@ static class Halo3ProbeVolume
 
 		var min = new System.Numerics.Vector3( float.MaxValue );
 		var max = new System.Numerics.Vector3( float.MinValue );
-		foreach ( var (a, b) in sampler.Extents )
+		foreach ( var (a, b) in extents )
 		{
 			min = System.Numerics.Vector3.Min( min, a );
 			max = System.Numerics.Vector3.Max( max, b );

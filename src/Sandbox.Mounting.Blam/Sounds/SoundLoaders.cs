@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Blam.Halo1;
 using Blam.Halo1.Tags;
 using Blam.Audio;
+using SoundDistances = global::Blam.Halo3.SoundDistances;
 
 namespace Sandbox.Mounting.Blam;
 
@@ -242,51 +243,76 @@ sealed class LoopTrackFileLoader( SoundEventLoader start, SoundEventLoader loop,
 	}
 }
 
-/// <summary>
-/// A sound event that plays one of a set of sound files at random.
-/// </summary>
-/// <param name="files">The sound files: a sound tag's variations for the pitch it plays at.</param>
-/// <param name="skipFractions">Each file's skip fraction (looping sounds use them), or null.</param>
-/// <param name="minRate">Lowest playback rate (Halo's random pitch times the pitch range's playback rate).</param>
-/// <param name="minimumDistance">Distance in world units within which it plays at full volume.</param>
-/// <param name="maximumDistance">Distance in world units at which it has faded out, or 0 for s&amp;box's default.</param>
-/// <param name="gain">Volume: the sound tag's gain modifier, times a looping sound's own gain.</param>
-/// <param name="maxGain">Highest volume, for a gain picked at random per play from <paramref name="gain"/> up to it
-/// (Halo 2's gain variance); 0 or less for a fixed gain.</param>
-sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnlyList<float> skipFractions, float minRate, float maxRate, float minimumDistance, float maximumDistance, float gain, float maxGain = 0, float dontPlayDistance = 0, float attackDistance = 0 ) : ResourceLoader<BaseGameMount>
+// A sound event that plays one of a set of sound files at random, with Halo's pitch, gain and distance falloff.
+sealed class SoundEventLoader : ResourceLoader<BaseGameMount>
 {
-	public float MaxGain => maxGain > gain ? maxGain : gain;
+	readonly IReadOnlyList<DecodedSoundLoader> _files;
+	readonly IReadOnlyList<float> _skipFractions;
+	readonly float _minRate;
+	readonly float _maxRate;
+	readonly SoundDistances _distances;
+	readonly float _gain;
+	readonly float _maxGain;
+	readonly bool _reachFalloff;
+
+	public SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnlyList<float> skipFractions, float minRate, float maxRate,
+		float minimumDistance, float maximumDistance, float gain, float maxGain = 0, float dontPlayDistance = 0, float attackDistance = 0 )
+		: this( files, skipFractions, minRate, maxRate, new SoundDistances( dontPlayDistance, attackDistance, minimumDistance, 0, 0, maximumDistance, 0 ), gain, maxGain, false )
+	{
+	}
+
+	public SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnlyList<float> skipFractions, float minRate, float maxRate,
+		SoundDistances distances, float gain, float maxGain = 0, bool reachFalloff = false )
+	{
+		_files = files;
+		_skipFractions = skipFractions;
+		_minRate = minRate;
+		_maxRate = maxRate;
+		_distances = distances;
+		_gain = gain;
+		_maxGain = maxGain;
+		_reachFalloff = reachFalloff;
+	}
+
+	public float MaxGain => _maxGain > _gain ? _maxGain : _gain;
 
 	List<PermutationFileLoader> _permutations;
 
-	/// <summary>
-	/// The files that are a sound tag's permutations (all of them, except for looping sound tracks).
-	/// </summary>
-	public IReadOnlyList<PermutationFileLoader> Files => _permutations ??= files.OfType<PermutationFileLoader>().ToList();
+	// The files that are a sound tag's permutations (all of them, except for looping sound tracks).
+	public IReadOnlyList<PermutationFileLoader> Files => _permutations ??= _files.OfType<PermutationFileLoader>().ToList();
 
-	public IReadOnlyList<float> SkipFractions => skipFractions;
-	public float MinRate => minRate;
-	public float MaxRate => maxRate;
-	public float MidRate => (minRate + maxRate) * 0.5f;
-	public float DontPlayDistance => dontPlayDistance;
-	public float AttackDistance => attackDistance;
-	public float MinimumDistance => minimumDistance;
-	public float MaximumDistance => maximumDistance;
-	public float Gain => gain;
+	public IReadOnlyList<float> SkipFractions => _skipFractions;
+	public float MinRate => _minRate;
+	public float MaxRate => _maxRate;
+	public float MidRate => (_minRate + _maxRate) * 0.5f;
+	public SoundDistances Distances => _distances;
+	public bool ReachFalloff => _reachFalloff;
+	public float DontPlayDistance => _distances.DontPlay;
+	public float AttackDistance => _distances.Attack;
+	public float MinimumDistance => _distances.Minimum;
+	public float MaximumDistance => _distances.Maximum;
+	public float Gain => _gain;
 
-	/// <summary>
-	/// Length of the longest permutation in seconds.
-	/// </summary>
+	// Length of the longest permutation in seconds.
 	public float LongestSeconds => Files.Count == 0 ? 0 : (float)Files.Max( f => f.Seconds );
+
+	public Curve BuildFalloff( SoundDistances distances )
+	{
+		if ( _reachFalloff || distances.HasSustain )
+			return Falloff( distances );
+		if ( distances.DontPlay > 0 || distances.Attack > 0 )
+			return Falloff( Math.Clamp( distances.DontPlay / distances.Maximum, 0, 1 ), Math.Clamp( distances.Attack / distances.Maximum, 0, 1 ), Math.Clamp( distances.Minimum / distances.Maximum, 0, 1 ) );
+		return Falloff( Math.Clamp( distances.Minimum / distances.Maximum, 0, 1 ) );
+	}
 
 	protected override object Load()
 	{
 		// Decode all permutations at once rather than one after another.
-		foreach ( var file in files )
+		foreach ( var file in _files )
 			file.Prefetch();
 
 		var sounds = new List<SoundFile>();
-		foreach ( var file in files )
+		foreach ( var file in _files )
 		{
 			var sound = SoundFile.Load( file.Path );
 			if ( sound is not null )
@@ -305,25 +331,33 @@ sealed class SoundEventLoader( IReadOnlyList<DecodedSoundLoader> files, IReadOnl
 		};
 
 		// A random pitch for every play, as Halo picks one for every sound it starts.
-		if ( minRate != 1 || maxRate != 1 )
-			soundEvent.Pitch = new RangedFloat( MathF.Min( minRate, maxRate ), MathF.Max( minRate, maxRate ) );
+		if ( _minRate != 1 || _maxRate != 1 )
+			soundEvent.Pitch = new RangedFloat( MathF.Min( _minRate, _maxRate ), MathF.Max( _minRate, _maxRate ) );
 
 		// Halo multiplies a sound's gain by its tag's gain modifier.
-		if ( maxGain > gain && gain > 0 )
-			soundEvent.Volume = new RangedFloat( gain, maxGain );
-		else if ( gain > 0 && gain != 1 )
-			soundEvent.Volume = gain;
+		if ( _maxGain > _gain && _gain > 0 )
+			soundEvent.Volume = new RangedFloat( _gain, _maxGain );
+		else if ( _gain > 0 && _gain != 1 )
+			soundEvent.Volume = _gain;
 
-		if ( maximumDistance > 0 )
+		if ( _distances.Maximum > 0 )
 		{
-			soundEvent.Distance = maximumDistance * MccMount.WorldScale;
-			soundEvent.Falloff = dontPlayDistance > 0 || attackDistance > 0
-				? Falloff( Math.Clamp( dontPlayDistance / maximumDistance, 0, 1 ), Math.Clamp( attackDistance / maximumDistance, 0, 1 ), Math.Clamp( minimumDistance / maximumDistance, 0, 1 ) )
-				: Falloff( Math.Clamp( minimumDistance / maximumDistance, 0, 1 ) );
+			soundEvent.Distance = _distances.Maximum * MccMount.WorldScale;
+			soundEvent.Falloff = BuildFalloff( _distances );
 			soundEvent.FalloffMode = SoundFalloffMode.Curve;
 		}
 
 		return soundEvent;
+	}
+
+	// Reach's piecewise distance attenuation curve, including attack and sustain plateau.
+	public static Curve Falloff( SoundDistances distances )
+	{
+		var samples = distances.ReachFalloffFrames();
+		var frames = new Curve.Frame[samples.Count];
+		for ( var i = 0; i < samples.Count; i++ )
+			frames[i] = new Curve.Frame( samples[i].Time, samples[i].Value ) { Mode = Curve.HandleMode.Linear };
+		return new Curve( frames );
 	}
 
 	/// <summary>

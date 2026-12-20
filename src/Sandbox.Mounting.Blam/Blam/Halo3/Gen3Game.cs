@@ -55,6 +55,25 @@ public sealed record Gen3Game
 	// How the game lays out its vehicle tags (Reach's units, seats and vehicle physics are a different structure, read by VehicleReader.Reach.cs).
 	public Gen3Vehicles Vehicles { get; init; } = Gen3Vehicles.Halo3;
 
+	// Whether players dual wield, and whether a weapon without its own zoom zooms through the player's binoculars; Reach does neither.
+	public bool DualWielding { get; init; } = true;
+	public bool WeaponBinoculars { get; init; } = true;
+
+	// Horizontal reference FOV the weapon projection and HUD reticles are authored for (70 in Halo 3/ODST, 78 in Reach).
+	public float ReferenceFovDegrees { get; init; } = 70f;
+
+	// Combat-class makeup gain in dB (Halo 3/ODST author combat classes at -12..-15 dB so +10 dB restores headroom; Reach authors them at -3..-9 dB so 0 dB uses them as authored).
+	public float CombatMakeupDb { get; init; } = 10f;
+
+	// Whether Reach's extra combat sound classes (54..64, 67..69) count as combat classes.
+	public bool HasReachCombatSoundClasses { get; init; }
+
+	public bool IsCombatSoundClass( int soundClass ) =>
+		soundClass is (>= 0 and <= 15) or (>= 20 and <= 26) or 37 or 50 or 51
+		|| (HasReachCombatSoundClasses && soundClass is (>= 54 and <= 64) or (>= 67 and <= 69));
+
+	public float SoundMakeupDecibels( int soundClass ) => IsCombatSoundClass( soundClass ) ? CombatMakeupDb : 0f;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -78,6 +97,11 @@ public sealed record Gen3Game
 		Vehicles = Gen3Vehicles.Reach,
 		StaticLighting = Gen3StaticLighting.DualVmf,
 		Look = Gen3Look.Reach,
+		DualWielding = false,
+		WeaponBinoculars = false,
+		ReferenceFovDegrees = 78f,
+		CombatMakeupDb = 0f,
+		HasReachCombatSoundClasses = true,
 		Offsets = Halo3.Offsets with
 		{
 			SoundClasses = Halo3.Offsets.SoundClasses with
@@ -89,7 +113,10 @@ public sealed record Gen3Game
 				DontPlayDistance = 0x40,
 				AttackDistance = 0x44,
 				MinimumDistance = 0x48,
+				SustainBeginDistance = 0x4C,
+				SustainEndDistance = 0x50,
 				MaximumDistance = 0x54,
+				SustainDecibels = 0x58,
 				GainMin = 0x5C,
 				GainMax = 0x60,
 			},
@@ -101,12 +128,17 @@ public sealed record Gen3Game
 				PlaybackDontPlayDistance = 0x10,
 				PlaybackAttackDistance = 0x14,
 				PlaybackMinimumDistance = 0x18,
+				PlaybackSustainBeginDistance = 0x1C,
+				PlaybackSustainEndDistance = 0x20,
 				PlaybackMaximumDistance = 0x24,
+				PlaybackSustainDecibels = 0x28,
 				PlaybackGainBase = 0x2C,
 				PlaybackGainVariance = 0x30,
 				PlaybackRandomPitchBounds = 0x34,
+				PitchRangeDistancesBlock = 0x34,
 				PitchRangeParametersBlock = 0x40,
 				PitchRangeParameterSize = 0x10,
+				PitchRangeParameterDistanceIndex = 0x02,
 				PitchRangeParameterBendBounds = 0x04,
 				PitchRangeParameterMaxGainBounds = 0x08,
 				PitchRangesBlock = 0x4C,
@@ -153,6 +185,9 @@ public sealed record Gen3Game
 				AcousticsInsideSound = 0x30,
 				BspClustersBlock = 0x138,
 				BspClusterSize = 0x8C,
+				SoundSceneryDistanceMin = 0x78,
+				SoundSceneryDistanceMax = 0x84,
+				SoundSceneryDistances = 0x6C,
 			},
 			RenderGeometry = Halo3.Offsets.RenderGeometry with
 			{
@@ -281,10 +316,13 @@ public sealed record Gen3Game
 				SharedDataSize = 0xD4,
 				SharedGraph = 0x1C,
 				SharedIndex = 0x2C,
+				FrameEventPrimaryKey = 1,
+				FrameEventSecondaryKey = 2,
+				FrameEventAllowInterruption = 6,
 			},
 
 
-			// chdt: widgets (0xDC) hold bitmap widgets at 0x98 (0x9C: bitmap 0x80, sprite index 0x90).
+			// chdt: widgets (0xDC) hold bitmap widgets at 0x98 (0x9C) and text widgets at 0xA4 (0x84).
 			HudInterface = new HudInterfaceOffsets
 			{
 				WidgetSize = 0xDC,
@@ -292,7 +330,12 @@ public sealed record Gen3Game
 				BitmapWidgetSize = 0x9C,
 				Bitmap = 0x80,
 				Sprite = 0x90,
-				WeaponHud = false,
+				TextWidgets = 0xA4,
+				TextWidgetSize = 0x84,
+				TextFont = 0x7E,
+				TextString = 0x80,
+				WeaponHud = true,
+				ReachHud = true,
 			},
 
 			// Reach scnr (0x858): top-level sddt block, RuntimeBspMask zone sets, dense 0x48 PVS, 0x58 placement header with 0x58 Megalo MP struct, 0x7C sector trigger volumes, 0x18 scripts.
@@ -442,6 +485,7 @@ public sealed record Gen3Game
 				ClusterMesh = 0x40,
 				ClusterDecoratorGrids = 0x50,
 				ClusterCubemaps = 0x80,
+				ClusterFog = 0x19,
 				CubemapIndex = 0x2,
 				CubemapReferencePoints = 0x4,
 				Materials = 0x144,
@@ -473,15 +517,39 @@ public sealed record Gen3Game
 				Instances = 0x60,
 				InstanceSize = 0xC,
 				Probes = -1,
+				Scales = [0x18],
+				LightprobeArray = 0x2C,
+				IntensityArray = 0x1C,
+				SceneryProbes = -1,
+				ClusterPerVertexOffset = 4,
+				InstanceAnalyticLight = 8,
+				VmfProbes = 0x6C,
+				VmfAirProbes = 0x12C,
+				VmfSceneryProbes = 0x138,
+				VmfMachineProbes = 0x144,
+			},
+			ScenarioLightmap = Halo3.Offsets.ScenarioLightmap with
+			{
+				AirProbes = 0x10,
+				AirProbeSize = 0x38,
+				SceneryProbes = 0x1C,
+				SceneryProbeSize = 0x2C,
+				MachineProbes = 0x28,
+				MachinePointSize = 0x30,
 			},
 			DecoratorSet = Halo3.Offsets.DecoratorSet with
 			{
 				TypeCount = 0x4C,
 				Texture = 0x50,
+				RenderFlags = 0x60,
 				RenderShader = 0x61,
+				Contrast = 0x84,
+				MaxValidLod = 0xB0,
 				FadeStart = 0xB4,
 				FadeEnd = 0xB8,
 				SkyModelLights = 0x118,
+				AlphaCutoff = 0.5f,
+				ReachShaders = true,
 			},
 			Effect = Halo3.Offsets.Effect with
 			{
@@ -635,6 +703,7 @@ public sealed record Gen3Game
 				Prismatics = 0x184,
 				Phantoms = 0x190,
 			},
+			RasterizerGlobals = Tags.RasterizerGlobalsOffsets.OdstAndReach,
 		},
 	};
 
@@ -666,6 +735,8 @@ public sealed record Gen3Game
 			MapVariantPalettes = [.. h3.Scenario.MapVariantPalettes.Select( p => (p.Name, Scenario( p.Block )) )],
 			PlayerStartingLocations = 0x280,
 			PlayerStartingLocationSize = 0x1C,
+			PlayerStartingLocationIsInsertionPoint = true,
+			PlayerStartingLocationHasSurvivalType = true,
 			TriggerVolumes = 0x28C,
 			TriggerVolumeSize = 0x7C,
 			TriggerVolumeBox = 0x10,
@@ -747,6 +818,8 @@ public sealed record Gen3Game
 				AttachmentSize = 0x24,
 				AttachmentType = 0x4,
 				AttachmentMarker = 0x14,
+				AttachmentChangeColor = 0x18,
+				AttachmentChangeColorIsByte = true,
 				AttachmentPrimaryScale = 0x1C,
 				AttachmentSecondaryScale = 0x20,
 				AcousticsBlock = 0x500,
@@ -793,12 +866,11 @@ public sealed record Gen3Game
 				TextureTransform = 0x15,
 			},
 
-			// effe emitters gained a custom emitter points reference at 0x8; a particle system's location index is the second of two shorts.
+			// effe emitters gained a custom emitter points reference at 0x8.
 			Effect = h3.Effect with
 			{
 				EmitterSize = 0x2EC,
 				EmitterShifts = [(0x8, 0x10)],
-				ParticleSystemLocation = 0x16,
 				BeamSize = 0x1F4,
 				ContrailSize = 0x258,
 				LightVolumeSize = 0x168,
@@ -813,17 +885,28 @@ public sealed record Gen3Game
 			},
 
 			CameraFx = h3.CameraFx with { Size = 0xE4 },
+			RasterizerGlobals = Tags.RasterizerGlobalsOffsets.OdstAndReach,
+			// chdt: state data gained skull, survival and PDA state before the unit masks, render data texture coordinates at the end; chgd has one ODST palette row; the unit HUD is the ODST's.
+			Hud = h3.Hud with
+			{
+				StateSize = 0x3C,
+				StateUnitShift = 0x10,
+				StatePda = 0x20,
+				RenderSize = 0x48,
+				GlobalsRowSize = 0x1FC,
+				UnitHud = @"ui\chud\odst_recon",
+			},
 			// jmad: an animation's effect events carry 4 more bytes (checked on all 11 maps).
 			AnimationGraph = h3.AnimationGraph with { EffectEventSize = 0xC },
-			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override or scale curves.
+			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override, axis offset or scale curves.
 			LensFlare = h3.LensFlare with
 			{
 				Shifts = [(0x8, -0x4)],
 				ReflectionSize = 0x30,
-				ReflectionBitmapIndex = 0x2,
+				ReflectionBitmapIndex = 0x4,
 				ReflectionBitmapOverride = -1,
-				ReflectionRotationOffset = 0x4,
-				ReflectionAxisOffset = 0x8,
+				ReflectionRotationOffset = 0x8,
+				ReflectionAxisOffset = -1,
 				ReflectionColor = 0x20,
 				ReflectionModulationFactor = 0x1C,
 				ReflectionTintPower = 0x2C,

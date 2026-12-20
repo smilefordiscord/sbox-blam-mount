@@ -47,6 +47,8 @@ public sealed class ClusterAtmospherics
 	// Scene BSPs whose cluster data doesn't have one entry per cluster.
 	public int Mismatched { get; }
 
+	readonly Dictionary<(int Bsp, int Cluster), int> _fogs = new();
+
 	public ClusterAtmospherics( CacheFile cache )
 	{
 		var scenario = cache.Scenario.Data;
@@ -72,11 +74,14 @@ public sealed class ClusterAtmospherics
 			var atmosphere = data.IsNull ? [] : data.Block( 0x50, 4 );
 			var cameraFx = data.IsNull ? [] : data.Block( 0x5C, 4 );
 			var sbsp = new StructureBspTag( bsp.Bsp );
+			var bspAt = cache.Game.Offsets.StructureBsp;
 			foreach ( var c in sbsp.Clusters )
 			{
 				var a = c.Index < atmosphere.Count ? atmosphere[c.Index].I16( 0 ) : -1;
 				var f = c.Index < cameraFx.Count ? cameraFx[c.Index].I16( 0 ) : -1;
 				clusters.Add( new AtmosphereCluster( bsp.Index, c.Index, c.Min, c.Max, a, f ) );
+				if ( bspAt.ClusterFog >= 0 && bsp.Bsp.Data.Element( bspAt.Clusters, bspAt.ClusterSize, c.Index ) is { IsNull: false } element )
+					_fogs[(bsp.Index, c.Index)] = element.I8( bspAt.ClusterFog );
 			}
 			if ( atmosphere.Count != sbsp.Clusters.Count )
 				Mismatched++;
@@ -107,6 +112,9 @@ public sealed class ClusterAtmospherics
 		var setting = AtmospherePalette[cluster.Atmosphere].Setting;
 		return setting >= 0 && setting < Settings.Count ? Settings[setting] : null;
 	}
+
+	// A cluster's atmosphere fog palette index (Reach's fogg, scnr +0x534), -1 unset or where the game has none.
+	public int FogOf( AtmosphereCluster cluster ) => cluster is not null && _fogs.TryGetValue( (cluster.Bsp, cluster.Cluster), out var fog ) ? fog : -1;
 
 	public TagEntry WeatherOf( AtmosphereCluster cluster ) => SettingOf( cluster )?.Effect is { } e && !e.Data.IsNull ? e : null;
 

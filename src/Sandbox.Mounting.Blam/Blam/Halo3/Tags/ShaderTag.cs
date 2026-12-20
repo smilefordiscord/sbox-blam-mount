@@ -109,11 +109,11 @@ public readonly record struct ShaderWave( float Offset, float Scale, int Kind, f
 	};
 }
 
-// A render method tag (rmsh, rmtr, rmfl, rmhg, rmd, rmcs, rmct, rmw, prt3...) with the options it picked and the parameter values its template binds.
+// A render method tag (rmsh, rmtr, rmfl, rmhg, rmd, rmcs, rmct, rmw, ODST's rmbk, prt3...) with the options it picked and the parameter values its template binds.
 // Values come from the postprocess block (the artist parameter block is stripped in cache maps), named by the template's (rmt2) parameter name lists.
 public sealed class ShaderTag
 {
-	public static readonly string[] Groups = ["rmsh", "rmtr", "rmfl", "rmhg", "rmd ", "rmcs", "rmct", "rmw ", "rmlv", "rmsk", "rmb ", "prt3"];
+	public static readonly string[] Groups = ["rmsh", "rmtr", "rmfl", "rmhg", "rmd ", "rmcs", "rmct", "rmw ", "rmlv", "rmsk", "rmb ", "rmbk", "prt3"];
 
 	public TagEntry Tag { get; }
 	public string Group { get; }

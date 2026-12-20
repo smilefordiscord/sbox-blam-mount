@@ -4,8 +4,9 @@ using Blam.Halo3.Tags;
 
 namespace Sandbox.Mounting.Blam.Halo3;
 
-// Builds the scene of a Halo 3 map: its structure BSPs (geometry, instances, collision), the scenario's objects and spawns, and the sky; or (sky) the map's sky scene, which its 3D skybox draws.
-sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false ) : MccSceneLoader<Gen3Mount>( mapPath, maps )
+// Builds the scene of a Gen3 map: its structure BSPs (geometry, instances, collision), the scenario's objects and spawns, and the sky; or (sky) the map's sky scene, which its 3D skybox draws.
+sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false, ZoneSetScene zoneSet = null )
+	: MccSceneLoader<Gen3Mount>( mapPath, maps, zoneSet?.SceneKey )
 {
 	public override string Title => sky ? null : base.Title;
 
@@ -54,27 +55,38 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 		var buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		KeepModels();
 
+		var sceneKey = zoneSet?.SceneKey ?? cache.Name;
+		var scenarioBsps = new ScenarioStructureBsps( cache );
+		var resolvedZoneSet = zoneSet?.Resolve( scenarioBsps );
+		if ( zoneSet is not null && resolvedZoneSet is null )
+			Host.Logger.Warning( $"{sceneKey}: zone set '{zoneSet.ZoneSetName}' wasn't found in {cache.Name}; falling back to whole-map BSP mask" );
+		var bspMask = scenarioBsps.BspMaskFor( zoneSet );
+		var bspIndices = BspIndicesOf( bspMask );
+
 		// Parts whose readers don't cover this game yet are left out (Gen3Profile.Pending).
 		var bsp = Host.Reads( Gen3Parts.StructureBsp );
 		var objects = Host.Reads( Gen3Parts.Objects );
 		var effects = Host.Reads( Gen3Parts.Effects );
 		if ( Host.Profile.Pending != Gen3Parts.None )
-			Host.Logger.Info( $"{cache.Name}: skipping {Host.Profile.Pending & ~Gen3Parts.Shaders} (no {Host.Title} readers yet)" );
-		var probes = bsp ? StartProbes( cancel => Halo3ProbeVolume.Prepare( Host, cache, cancel ) ) : null;
+			Host.Logger.Info( $"{sceneKey}: skipping {Host.Profile.Pending & ~Gen3Parts.Shaders} (no {Host.Title} readers yet)" );
+		var probes = bsp ? StartProbes( cancel => Halo3ProbeVolume.Prepare( Host, cache, cancel, zoneSet is not null ? bspMask : null ) ) : null;
 
 		// The scenario plan, read once for every builder that places objects (null if it can't be read: ScenarioObjectsBuilder.Build reports it).
 		ScenarioPlan plan = null;
-		try
+		if ( objects )
 		{
-			plan = ScenarioObjectsBuilder.Plan( cache );
-		}
-		catch ( Exception )
-		{
+			try
+			{
+				plan = ScenarioObjectsBuilder.Plan( cache, (ushort)bspMask, zoneSet );
+			}
+			catch ( Exception )
+			{
+			}
 		}
 
 		// Decode placed objects' models and the scene's textures on workers while BSP geometry and decals build.
 		var prewarm = objects ? StartModelPrewarm( ScenarioObjectsBuilder.CollectModelPaths( Host, cache, plan: plan ) ) : null;
-		var textures = bsp && Host.Reads( Gen3Parts.Shaders ) ? StartTexturePrewarm( cache, objects ? ScenarioObjectsBuilder.CollectRenderModels( plan ) : [] ) : Task.FromResult<ModelPrewarm>( null );
+		var textures = bsp && Host.Reads( Gen3Parts.Shaders ) ? StartTexturePrewarm( cache, objects ? ScenarioObjectsBuilder.CollectRenderModels( plan ) : [], bspMask ) : Task.FromResult<ModelPrewarm>( null );
 
 		// The level's and the decals' CPU work starts on workers now; their builds below make the materials, models and objects on this thread.
 		var cancelPrepare = new CancellationTokenSource();
@@ -84,8 +96,8 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 		{
 			if ( bsp )
 			{
-				level = StructureBspBuilder.Start( Host, cache, plan, cancelPrepare.Token );
-				decals = Halo3DecalBuilder.Start( Host, cache, cancelPrepare.Token );
+				level = StructureBspBuilder.Start( Host, cache, plan, cancelPrepare.Token, bspMask );
+				decals = Halo3DecalBuilder.Start( Host, cache, cancelPrepare.Token, bspMask );
 			}
 
 			// Level geometry and collision (StructureBspBuilder.cs).
@@ -93,7 +105,7 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 			if ( bsp )
 			{
 				StructureBspBuilder.Build( Host, cache, Models, level );
-				WaterVolumeTriggers.Build( Host, cache );
+				WaterVolumeTriggers.Build( Host, cache, bspMask );
 			}
 			var bspMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
@@ -107,45 +119,47 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			if ( objects )
 				ScenarioObjectsBuilder.Build( Host, cache, Models, plan );
+			else
+				ScenarioMultiplayer.BuildPlayerStarts( Host, cache, (ushort)bspMask, zoneSet );
 			var objectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Static lens flares and light volumes of the placed objects and effect scenery (Halo3FlareBuilder.cs).
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			if ( objects && effects )
-				Halo3FlareBuilder.Build( Host, cache, Models );
+				Halo3FlareBuilder.Build( Host, cache, Models, plan, sceneKey );
 			var flaresMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-			// Sound scenery and cluster background sounds (LevelSounds.cs).
+			// Sound scenery and cluster background sounds (LevelSounds.cs), filtered to the scene's active BSPs.
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			LevelSounds.Build( Host, cache );
+			LevelSounds.Build( Host, cache, bspIndices );
 			var soundsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			if ( effects )
-				Host.Effects.Build( cache, Models );
+			if ( effects && objects )
+				Host.Effects.Build( cache, Models, plan );
 			var effectsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Screen effects + weather: bloom from the camera fx, weather by camera cluster (Halo3SceneUpkeep.cs).
 			if ( bsp )
-				Halo3SceneUpkeep.Mark( cache );
+				Halo3SceneUpkeep.Mark( cache, fixedZoneSet: zoneSet is not null );
 			AddPostProcessing();
 
 			// Source 2 visibility for the level (see SourceVisibility), built the first time on this thread: it reads the BSPs' tag resources.
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			if ( bsp )
-				AddVisibility( () => BuildVisibility( cache ), cache.Name );
+				AddVisibility( () => BuildVisibility( cache, scenarioBsps, bspMask, resolvedZoneSet, sceneKey ), sceneKey );
 			var visibilityMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
 			if ( probes is not null )
-				AddProbes( probes, Halo3ProbeVolume.ObjectName, Host.BuiltName( $"{cache.Name}/light_probes" ), cache.Name );
+				AddProbes( probes, Halo3ProbeVolume.ObjectName, Host.BuiltName( $"{sceneKey}/light_probes" ), sceneKey );
 			var probesMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			var totalMs = System.Diagnostics.Stopwatch.GetElapsedTime( buildStart ).TotalMilliseconds;
 			var texturePrewarm = textures.IsCompletedSuccessfully ? textures.Result : null;
 			var texturesPrewarmed = texturePrewarm is null ? "0 textures" : $"{texturePrewarm.Prepared}/{texturePrewarm.Queued} textures in {texturePrewarm.ElapsedMilliseconds:0} ms";
-			Host.Logger.Info( $"{cache.Name} scene built in {totalMs:0} ms: bsp {bspMs:0}, decals {decalsMs:0}, objects {objectsMs:0}, flares {flaresMs:0}, sounds {soundsMs:0}, effects {effectsMs:0}, visibility {visibilityMs:0}, probes {probesMs:0} ({FormatPrewarm( prewarm )}, prewarmed {texturesPrewarmed})" );
+			Host.Logger.Info( $"{sceneKey} scene built in {totalMs:0} ms: bsp {bspMs:0}, decals {decalsMs:0}, objects {objectsMs:0}, flares {flaresMs:0}, sounds {soundsMs:0}, effects {effectsMs:0}, visibility {visibilityMs:0}, probes {probesMs:0} ({FormatPrewarm( prewarm )}, prewarmed {texturesPrewarmed})" );
 		}
 		catch
 		{
@@ -171,27 +185,39 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 	}
 
 	// Collects and starts preparing the scene's textures on a worker (the collection reads tags too), alongside the model prewarm.
-	Task<ModelPrewarm> StartTexturePrewarm( CacheFile cache, List<TagEntry> renderModels )
+	Task<ModelPrewarm> StartTexturePrewarm( CacheFile cache, List<TagEntry> renderModels, uint bspMask )
 	{
 		var host = Host;
 		if ( host is null )
 			return Task.FromResult<ModelPrewarm>( null );
 		var mount = host.RegisteredMount;
-		return Task.Run( () => host.Read( () => ModelPrewarm.Start( mount, ScenarioObjectsBuilder.CollectTexturePaths( host, cache, renderModels ), ModelPrewarm.TextureConcurrency ) ) );
+		return Task.Run( () => host.Read( () => ModelPrewarm.Start( mount, ScenarioObjectsBuilder.CollectTexturePaths( host, cache, renderModels, bspMask ), ModelPrewarm.TextureConcurrency ) ) );
 	}
 
-	string BuildVisibility( CacheFile cache )
+	static HashSet<int> BspIndicesOf( uint bspMask )
 	{
-		var scenario = new ScenarioStructureBsps( cache );
-		var references = scenario.SceneBsps.Where( b => b.Bsp is not null && b.Lightmap is not null ).ToList();
-		return PackageVisibility( $"{Host.Ident}_{cache.Name.ToLowerInvariant()}", references.Select( r => r.Index ), () =>
+		if ( bspMask == 0 )
+			return null;
+		var indices = new HashSet<int>();
+		for ( var b = 0; b < 32; b++ )
+		{
+			if ( (bspMask & 1u << b) != 0 )
+				indices.Add( b );
+		}
+		return indices;
+	}
+
+	string BuildVisibility( CacheFile cache, ScenarioStructureBsps scenario, uint bspMask, ScenarioZoneSet resolvedZoneSet, string sceneKey )
+	{
+		var references = scenario.BspsInMask( bspMask ).Where( b => b.Bsp is not null && b.Lightmap is not null ).ToList();
+		return PackageVisibility( $"{Host.Ident}_{sceneKey.ToLowerInvariant()}", references.Select( r => r.Index ), () =>
 		{
 			var bsps = references.Select( r =>
 			{
 				var tag = new StructureBspTag( r.Bsp );
 				return new global::Blam.Halo3.WorldVisibility.Bsp( r.Index, tag, tag.LoadResources()?.Collision );
 			} ).ToList();
-			return (global::Blam.Halo3.WorldVisibility.Build( bsps, ZoneSetVisibility.Read( cache ), Halo3Mount.WorldScale, out var stats ), stats);
+			return (global::Blam.Halo3.WorldVisibility.Build( bsps, ZoneSetVisibility.ReadFor( cache, resolvedZoneSet ), Halo3Mount.WorldScale, out var stats ), stats);
 		} );
 	}
 }

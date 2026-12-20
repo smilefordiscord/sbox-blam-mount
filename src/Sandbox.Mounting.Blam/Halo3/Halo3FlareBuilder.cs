@@ -12,13 +12,13 @@ static class Halo3FlareBuilder
 	const float SunDistance = 300;
 
 	// The scenario's static flares in the scene under a "lens flares" object; models keeps the models built in code. Light volumes are drawn by the effect runtime (LevelEffects, Halo3ParticleWorld.LightVolumes).
-	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models )
+	public static void Build( Gen3Mount mount, CacheFile cache, List<Model> models, ScenarioPlan plan = null, string sceneKey = null )
 	{
 		StaticAttachments found;
 		try
 		{
-			var scenario = new ScenarioTag( cache.Scenario );
-			found = StaticAttachments.Gather( new ScenarioPlan( scenario, ScenarioObjectsBuilder.ShownBspMask( scenario ) ), Halo3LevelScript.AnimatedObjects( cache ) );
+			plan ??= ScenarioObjectsBuilder.Plan( cache );
+			found = StaticAttachments.Gather( plan, Halo3LevelScript.AnimatedObjects( cache ) );
 		}
 		catch ( Exception e )
 		{
@@ -28,7 +28,7 @@ static class Halo3FlareBuilder
 
 		try
 		{
-			if ( found.Flares.Count > 0 && Build( mount, mount.BuiltName( $"{cache.Name}/lens_flares.vmdl" ), found.Flares ) is { } model )
+			if ( found.Flares.Count > 0 && Build( mount, mount.BuiltName( $"{sceneKey ?? cache.Name}/lens_flares.vmdl" ), found.Flares ) is { } model )
 			{
 				models.Add( model );
 				var renderer = new GameObject( true, "lens flares" ).AddComponent<ModelRenderer>();

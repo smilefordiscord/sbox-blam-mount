@@ -49,6 +49,8 @@ public record struct BarrelState {
 	public bool DryFired;
 	// Shots of the current fire, for bursts.
 	public short Shots;
+	// Shots a charged release asks for at once (Reach's plasma launcher), 0 for the barrel's own.
+	public short ReleaseShots;
 	// 0 to 1 along the rate of fire spin up, the error and the recoil kick.
 	public float RateOfFire;
 	public float Error;
@@ -920,7 +922,11 @@ public sealed class CombatSim {
 	// Under the recovery threshold it recovers.
 	void HeatUpdate( int index, WeaponTag tag ) {
 		ref var slot = ref Slot( index );
-		if ( slot.Heat <= 0 ) return;
+		if ( slot.Heat <= 0 ) {
+			// A weapon that recovers at no heat, like Reach's vented plasma repeater, recovers once cool.
+			if ( slot.Overheated && tag.HeatRecoveryThreshold <= 0 ) slot.Overheated = false;
+			return;
+		}
 
 		if ( slot.Heat >= tag.OverheatedThreshold && !slot.Overheated ) {
 			slot.Overheated = true;
@@ -930,7 +936,7 @@ public sealed class CombatSim {
 			if ( _s.HandOf( index ) is { } hand ) _events?.Overheated( hand, index, superRecoil );
 		}
 
-		var rate = slot.Overheated && tag.OverheatedHeatLossPerSecond > 0 ? tag.OverheatedHeatLossPerSecond : tag.HeatLossPerSecond;
+		var rate = tag.HeatLoss( slot.Overheated, slot.Heat, slot.Age );
 		var loss = rate * HaloUnits.TickInterval;
 		if ( tag.AgeHeatRecoveryPenalty > 0 ) loss *= 1 - slot.Age * tag.AgeHeatRecoveryPenalty;
 		slot.Heat = MathF.Max( slot.Heat - loss, 0 );
@@ -981,8 +987,10 @@ public sealed class CombatSim {
 						}
 						break;
 
+					// Reach's grenade launcher fires as a latch; holding it to tether the grenade isn't simulated.
 					case "latch":
 					case "latch-rocketlauncher":
+					case "latch-tether":
 						Latch( index, tag, ref t, held, primary, secondary );
 						break;
 
@@ -1021,7 +1029,8 @@ public sealed class CombatSim {
 					t.Timer = (short)Ticks( trigger.ChargedTime );
 				}
 				else if ( !held ) {
-					RequestFire( index, primary );
+					if ( trigger.FireFractions is [_, ..] ) RequestRelease( index, primary, trigger.ShotsAtCharge( 1 - t.Timer / MathF.Max( Ticks( trigger.ChargingTime ), 1 ) ) );
+					else RequestFire( index, primary );
 					t.Phase = TriggerPhase.Idle;
 					t.Timer = 0;
 				}
@@ -1147,9 +1156,10 @@ public sealed class CombatSim {
 		UnzoomBinoculars();
 	}
 
-	// The charged shot goes from the secondary barrel whatever its state.
+	// The charged shot goes from the secondary barrel whatever its state; a trigger with fire fractions fires them all from its primary.
 	void ReleaseCharge( int index, ref TriggerState t, TriggerTag trigger ) {
-		RequestFire( index, trigger.SecondaryBarrel );
+		if ( trigger.FireFractions is [_, ..] ) RequestRelease( index, trigger.PrimaryBarrel, trigger.ShotsAtCharge( 1 ) );
+		else RequestFire( index, trigger.SecondaryBarrel );
 		t.Phase = TriggerPhase.Idle;
 		t.PrimaryDone = t.SecondaryDone = false;
 	}
@@ -1157,6 +1167,14 @@ public sealed class CombatSim {
 	void RequestFire( int index, int? barrel ) {
 		if ( barrel is not int b || b < 0 || b > 1 ) return;
 		CombatState.Barrel( ref Slot( index ), b ).FireRequest = true;
+	}
+
+	// A burst of this many shots, whatever the barrel's shots per fire.
+	void RequestRelease( int index, int? barrel, int shots ) {
+		if ( barrel is not int b || b < 0 || b > 1 ) return;
+		ref var state = ref CombatState.Barrel( ref Slot( index ), b );
+		state.FireRequest = true;
+		state.ReleaseShots = (short)shots;
 	}
 
 	// Letting go of the trigger clears a dry fire, unless the barrel is mid fire.
@@ -1248,6 +1266,11 @@ public sealed class CombatSim {
 
 		var dt = HaloUnits.TickInterval;
 		b.RateOfFire = firing ? MathF.Min( dt * barrel.RateOfFireAccelerationRate + b.RateOfFire, 1 ) : MathF.Max( b.RateOfFire - dt * barrel.RateOfFireDecelerationRate, 0 );
+		// Reach can heat a firing barrel every tick by a weapon function, and set its rate of fire by others, the plasma repeater's from its heat.
+		if ( firing && tag.FunctionValue( barrel.HeatGeneratedPerRoundFunction, slot.Heat, slot.Age ) is { } heat )
+			slot.Heat = MathF.Min( slot.Heat + heat, 1 );
+		if ( tag.FunctionValue( firing ? barrel.RateOfFireAcceleration : barrel.RateOfFireDeceleration, slot.Heat, slot.Age ) is { } rateOfFire )
+			b.RateOfFire = Math.Clamp( rateOfFire, 0, 1 );
 		if ( firing ) {
 			b.AngleChange = MathF.Min( dt * barrel.AngleChangeAccelerationRate + b.AngleChange, 1 );
 			b.Error = MathF.Min( dt * ((1 - dual) * barrel.ErrorAccelerationRate + dual * barrel.DualErrorAccelerationRate) + b.Error, 1 );
@@ -1268,6 +1291,9 @@ public sealed class CombatSim {
 			var error = _s.ZoomLevel >= 0 && barrel.HasFlag( "use error when unzoomed" ) ? NoError : b.Error;
 			_events?.Fired( hand, index, barrelIndex, b.Shots, error, dual, RecoilKick( barrel, recoil ) );
 		}
+
+		// Reach's bloom: a shot adds its barrel's penalty for the error so far, which the next shot carries.
+		if ( shot ) b.Error = Math.Clamp( b.Error + barrel.FiringPenalty( b.Error ), 0, 1 );
 	}
 
 	// The recoil a shot kicks the view up by: the kick per shot at the recoil built so far, along its function.
@@ -1293,8 +1319,8 @@ public sealed class CombatSim {
 		var ticks = barrel.TicksPerShot( b.RateOfFire, slot.Age, tag.AgeRateOfFirePenalty );
 		var now = !OtherBarrelStops( slot, tag, barrelIndex ) && (b.Shots == 0 || b.TicksSinceShot + 1f >= ticks);
 
-		var lo = barrel.ShotsPerFireMinimum;
-		var hi = barrel.ShotsPerFireMaximum;
+		var lo = b.ReleaseShots > 0 ? b.ReleaseShots : barrel.ShotsPerFireMinimum;
+		var hi = b.ReleaseShots > 0 ? b.ReleaseShots : barrel.ShotsPerFireMaximum;
 		if ( lo > 0 && b.Shots < lo ) {
 			canStop = false;
 			mustStop = false;
@@ -1388,6 +1414,7 @@ public sealed class CombatSim {
 
 	static void EndRecovery( ref BarrelState b, BarrelTag barrel ) {
 		b.Shots = 0;
+		b.ReleaseShots = 0;
 		b.Phase = BarrelPhase.Idle;
 		b.Timer = 1;
 		if ( !barrel.HasFlag( "don't clear fire bit after recovering" ) ) b.FireRequest = false;

@@ -99,7 +99,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		if ( _holsteredAt >= 0 && Heat > 0 && Tag is { } tag )
 		{
 			var elapsed = MathF.Max( 0f, Time.Now - _holsteredAt );
-			var rate = Overheated && tag.OverheatedHeatLossPerSecond > 0 ? tag.OverheatedHeatLossPerSecond : tag.HeatLossPerSecond;
+			var rate = tag.HeatLoss( Overheated, Heat, Age );
 			if ( tag.AgeHeatRecoveryPenalty > 0 ) rate *= MathF.Max( 0f, 1f - Age * tag.AgeHeatRecoveryPenalty );
 			Heat = MathF.Max( 0f, Heat - rate * elapsed );
 			if ( Overheated && Heat <= tag.HeatRecoveryThreshold ) Overheated = false;
@@ -247,6 +247,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 
 	public override void DrawCrosshair( Painter painter, Vector2 center )
 	{
+		if ( ReachArmorAbilityController.HidesReticule( Owner ) ) return;
 		if ( Halo3.UI.Halo3WeaponHud.DrawsCrosshair ) return;
 		if ( _state.ZoomLevel >= 0 && (Tag?.MagnificationLevels ?? 0) > 0 ) return;
 		DrawPlainCrosshair( painter, center, _state.Slot0.Barrel0.Error );
@@ -254,6 +255,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 
 	void ICombatEvents.Fired( Hand hand, int slot, int barrel, int shotCount, float error, float dual, float recoil )
 	{
+		ReachArmorAbilityController.NotifyCombatAction( Owner, fired: true );
 		var tag = Data.Weapon( _sim.Current.SlotWeapon( slot ) );
 		if ( tag is null ) return;
 		var aim = EyeAngles.Forward;
@@ -390,6 +392,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 
 	void ICombatEvents.MeleeStarted( MeleeAnimation animation, int strike )
 	{
+		ReachArmorAbilityController.NotifyCombatAction( Owner, melee: true );
 		var airborne = _sim.Current.MeleeAirborne;
 		var label = animation switch {
 			MeleeAnimation.Dash => airborne ? "melee_dash_airborne" : "melee_dash",
@@ -475,6 +478,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	}
 	void ICombatEvents.ThrowStarted( int type )
 	{
+		ReachArmorAbilityController.NotifyCombatAction( Owner, grenade: true );
 		ViewMessage( "throw_grenade" );
 		BodyAction( BodyAct.Throw );
 		if ( Data?.GrenadeThrowingEffects is { Length: > 0 } effects && (uint)type < effects.Length && !string.IsNullOrEmpty( effects[type] ) )

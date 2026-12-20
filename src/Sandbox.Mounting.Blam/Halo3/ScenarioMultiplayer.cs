@@ -72,13 +72,29 @@ static class ScenarioMultiplayer
 	static string RoleTag( MultiplayerObjectType type ) => ScenarioObjectsBuilder.Halo3Tag( type.ToString() ).Replace( "halo3_", "halo3_mp_" ).Replace( "_destination_", "_dest_" );
 
 	// A spawn point at each of the plan's spawns (initial multiplayer spawns tagged initial_spawn), and a map preview point looking out from the first at eye height (as in the other mounts).
-	public static void BuildSpawns( ScenarioPlan plan )
+	public static void BuildSpawns( ScenarioPlan plan ) => BuildSpawns( plan.Spawns );
+
+	// Places scenario player starting locations without reading object tags (used while a game's Objects reader is still pending).
+	public static void BuildPlayerStarts( Gen3Mount mount, CacheFile cache, ushort shownBsps, ZoneSetScene zoneSet = null )
 	{
-		if ( plan.Spawns.Count == 0 )
+		try
+		{
+			var scenario = new ScenarioTag( cache.Scenario );
+			BuildSpawns( ScenarioPlan.PlayerStarts( scenario, shownBsps, zoneSet ) );
+		}
+		catch ( Exception e )
+		{
+			mount.Logger.Warning( e, $"{cache.Name}: couldn't read player starts: {e.Message}" );
+		}
+	}
+
+	static void BuildSpawns( IReadOnlyList<PlannedSpawn> spawns )
+	{
+		if ( spawns.Count == 0 )
 			return;
 
 		var root = new GameObject( true, "spawns" );
-		foreach ( var spawn in plan.Spawns )
+		foreach ( var spawn in spawns )
 		{
 			var name = spawn.Placement is null ? "player start" : spawn.Initial ? $"initial spawn ({System.IO.Path.GetFileName( spawn.Placement.Object.Path )})" : "respawn point";
 			var go = new GameObject( root, true, name );
@@ -93,6 +109,6 @@ static class ScenarioMultiplayer
 				go.Tags.Add( "initial_spawn" );
 		}
 
-		LevelStarts.AddMapPreview( plan.Spawns[0].Position, plan.Spawns[0].Yaw );
+		LevelStarts.AddMapPreview( spawns[0].Position, spawns[0].Yaw );
 	}
 }

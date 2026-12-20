@@ -136,6 +136,17 @@ sealed class MccMaps
 		["l200"] = ("Data Hive", "H3ODST_C09_DATAHIVE_LARGE"),
 		["l300"] = ("Coastal Highway", "H3ODST_C10_COASTALHIGHWAY_LARGE"),
 		["c200"] = ("Epilogue", "H3ODST_C11_EPILOGUE_LARGE"),
+		// Firefight arenas (set_survival* zone sets inside the campaign maps above).
+		["ff_crater"] = ("Crater", "ODSTFIREFIGHT_CRATERDAY_LARGE"),
+		["ff_crater_night"] = ("Crater (Night)", "ODSTFIREFIGHT_CRATERNIGHT_LARGE"),
+		["ff_lost_platoon"] = ("Lost Platoon", "ODSTFIREFIGHT_LOSTPLATOON_LARGE"),
+		["ff_rally_point"] = ("Rally Point", "ODSTFIREFIGHT_RALLYPOINTDAY_LARGE"),
+		["ff_rally_point_night"] = ("Rally Point (Night)", "ODSTFIREFIGHT_RALLYPOINTNIGHT_LARGE"),
+		["ff_security_zone"] = ("Security Zone", "ODSTFIREFIGHT_SECURITYZONE_LARGE"),
+		["ff_alpha_site"] = ("Alpha Site", "ODSTFIREFIGHT_ALPHASITE_LARGE"),
+		["ff_windward"] = ("Windward", "ODSTFIREFIGHT_WINDWARD_LARGE"),
+		["ff_chasm_ten"] = ("Chasm Ten", "ODSTFIREFIGHT_CHASMTEN_LARGE"),
+		["ff_last_exit"] = ("Last Exit", "ODSTFIREFIGHT_LASTEXIT_LARGE"),
 	} );
 
 	// Reach's multiplayer maps (the Noble, Defiant and Anniversary packs too), then firefight, then the campaign in mission order.
@@ -189,12 +200,16 @@ sealed class MccMaps
 
 	MccMaps( Dictionary<string, (string Title, string Image)> maps ) => _maps = new( maps, StringComparer.OrdinalIgnoreCase );
 
-	public string Title( string mapPath ) => _maps.TryGetValue( System.IO.Path.GetFileNameWithoutExtension( mapPath ), out var map ) ? map.Title : null;
+	public string Title( string mapPath ) => TitleForKey( System.IO.Path.GetFileNameWithoutExtension( mapPath ) );
+
+	public string TitleForKey( string key ) => _maps.TryGetValue( key, out var map ) ? map.Title : null;
 
 	// The map's picture, the large one MCC's map and mission menus show (668x292); null when MCC has none.
-	public Texture Picture( string mapPath )
+	public Texture Picture( string mapPath ) => PictureForKey( mapPath, System.IO.Path.GetFileNameWithoutExtension( mapPath ) );
+
+	public Texture PictureForKey( string mapPath, string key )
 	{
-		if ( !_maps.TryGetValue( System.IO.Path.GetFileNameWithoutExtension( mapPath ), out var map ) )
+		if ( !_maps.TryGetValue( key, out var map ) )
 			return null;
 
 		try
@@ -205,7 +220,7 @@ sealed class MccMaps
 		}
 		catch ( Exception e )
 		{
-			Log.Warning( e, $"Couldn't read MCC's picture for {mapPath}: {e.Message}" );
+			Log.Warning( e, $"Couldn't read MCC's picture for {key} ({mapPath}): {e.Message}" );
 			return null;
 		}
 	}
