@@ -64,6 +64,8 @@ public static class ExplosiveBarrelReader
 	{
 		var hd = hlmt.Data;
 		var at = hlmt.Cache.Game.Offsets.Model;
+		if ( at.DamageModel >= 0 )
+			return TryReadReach( hlmt, modelPath );
 		if ( at.DamageInfo < 0 )
 			return null;
 		var dmgInfos = hd.Block( at.DamageInfo, 0xA4 );
@@ -187,6 +189,65 @@ public static class ExplosiveBarrelReader
 			effects );
 	}
 
+	// Reach's damage info through the same test: a response destroys the object and one deals area damage.
+	static ExplosiveBarrelDefinition TryReadReach( TagEntry hlmt, string modelPath )
+	{
+		var damageEffects = new Dictionary<string, BarrelDamageEffect>( StringComparer.OrdinalIgnoreCase );
+		var effects = new Dictionary<string, BarrelEffectMeta>( StringComparer.OrdinalIgnoreCase );
+		if ( ReachModelDamage.Read( hlmt, e => Effect( e, effects ), d => DamageEffect( d, damageEffects ) ) is not { } damage )
+			return null;
+
+		var responses = damage.Sections.SelectMany( s => s.InstantResponses ).ToList();
+		var destroys = responses.Any( r => r.Flags.HasFlag( BarrelInstantResponseFlags.DestroysObject ) );
+		var explodes = responses.Any( r => r.TransitionDamageEffect is { } jpt && damageEffects[jpt] is { DamageUpperBoundMax: > 0, CutoffRadius: > 0 } );
+		if ( !destroys || !explodes )
+			return null;
+
+		var at = hlmt.Cache.Game.Offsets.Model;
+		var materials = new List<BarrelMaterial>();
+		foreach ( var m in hlmt.Data.Block( at.Materials, 0x14 ) )
+			materials.Add( new BarrelMaterial( m.StringId( 0x0 ) ?? "", m.StringId( 0xC ) ?? "", m.I16( 0x6 ) ) );
+
+		return new ExplosiveBarrelDefinition(
+			hlmt.Cache.Game.Ident,
+			modelPath,
+			damage.MaximumVitality,
+			damage.IndirectSection,
+			damage.IndirectMaterial,
+			damage.MinimumStunDamage,
+			damage.StunTime,
+			damage.RechargeFraction,
+			damage.HealthRechargeVelocity,
+			damage.CannotDie,
+			materials,
+			damage.Sections,
+			ReadVariantStates( hlmt.Data, at, effects ),
+			damageEffects,
+			effects );
+	}
+
+	// An effect a response names, recorded with its debris and accelerations; null when it isn't one.
+	internal static string Effect( TagEntry tag, Dictionary<string, BarrelEffectMeta> effects )
+	{
+		if ( !EffectTag.IsEffect( tag ) || string.IsNullOrEmpty( tag.Path ) )
+			return null;
+		var path = NormalizePath( tag.Path );
+		if ( !effects.ContainsKey( path ) )
+			effects[path] = ReadEffectMeta( tag, path );
+		return path;
+	}
+
+	// A damage effect a response names, recorded; null when it isn't one.
+	internal static string DamageEffect( TagEntry tag, Dictionary<string, BarrelDamageEffect> damageEffects )
+	{
+		if ( tag is not { Address: not 0 } || tag.Class != DamageEffectClass || string.IsNullOrEmpty( tag.Path ) )
+			return null;
+		var path = NormalizePath( tag.Path );
+		if ( !damageEffects.ContainsKey( path ) )
+			damageEffects[path] = ReadDamageEffect( tag, path );
+		return path;
+	}
+
 	static List<BarrelVariantState> ReadVariantStates( TagView hd, ModelOffsets at, Dictionary<string, BarrelEffectMeta> effects )
 	{
 		var list = new List<BarrelVariantState>();
@@ -202,13 +263,13 @@ public static class ExplosiveBarrelReader
 					foreach ( var s in p.Block( 0xC, at.PermutationStateSize ) )
 					{
 						var state = s.I16( 0x6 );
-						var loopEff = s.Reference( 0x8 );
+						var loopEff = at.PermutationStateLoopingEffect >= 0 ? s.Reference( at.PermutationStateLoopingEffect ) : null;
 						if ( state <= 0 || !EffectTag.IsEffect( loopEff ) || string.IsNullOrEmpty( loopEff.Path ) )
 							continue;
 						if ( !seen.Add( (rName.ToLowerInvariant(), state) ) )
 							continue;
 
-						var marker = s.StringId( 0x18 ) ?? "";
+						var marker = at.PermutationStateMarker >= 0 ? s.StringId( at.PermutationStateMarker ) ?? "" : "";
 						var loopPath = NormalizePath( loopEff.Path );
 						if ( !effects.ContainsKey( loopPath ) )
 							effects[loopPath] = ReadEffectMeta( loopEff, loopPath );
@@ -221,7 +282,7 @@ public static class ExplosiveBarrelReader
 		return list;
 	}
 
-	static BarrelDamageEffect ReadDamageEffect( TagEntry tag, string path )
+	internal static BarrelDamageEffect ReadDamageEffect( TagEntry tag, string path )
 	{
 		var d = tag.Data;
 		var l = tag.Cache.Layouts.DamageEffect;
@@ -233,21 +294,24 @@ public static class ExplosiveBarrelReader
 		var accel = d.F32( l.Offset( "instantaneous acceleration" ) );
 		var shakeRadius = d.F32( l.Offset( "shake radius" ) );
 
-		var impulseDur = d.F32( l.Offset( "temporary camera impulse duration" ) );
-		var impulseFade = EnumName( TagLayouts.Options.TransitionFunction, d.I16( l.Offset( "temporary camera impulse fade function" ) ) );
-		var impulseRot = d.F32( l.Offset( "temporary camera impulse rotation" ) ) * RadToDeg;
-		var impulsePush = d.F32( l.Offset( "temporary camera impulse pushback" ) );
-		var impulseJitter = d.Vec2( l.Offset( "temporary camera impulse jitter" ) );
+		// Reach's jpt! keeps no camera impulse, shake or sound (they moved to its damage response and damage sounds), so they read as none.
+		float F( string name ) => l.Has( name ) ? d.F32( l.Offset( name ) ) : 0;
+		int I( string name ) => l.Has( name ) ? d.I16( l.Offset( name ) ) : 0;
+		var impulseDur = F( "temporary camera impulse duration" );
+		var impulseFade = EnumName( TagLayouts.Options.TransitionFunction, I( "temporary camera impulse fade function" ) );
+		var impulseRot = F( "temporary camera impulse rotation" ) * RadToDeg;
+		var impulsePush = F( "temporary camera impulse pushback" );
+		var impulseJitter = l.Has( "temporary camera impulse jitter" ) ? d.Vec2( l.Offset( "temporary camera impulse jitter" ) ) : default;
 
-		var shakeDur = d.F32( l.Offset( "camera shaking duration" ) );
-		var shakeFalloff = EnumName( TagLayouts.Options.TransitionFunction, d.I16( l.Offset( "camera shaking falloff function" ) ) );
-		var shakeTrans = d.F32( l.Offset( "camera shaking random translation" ) );
-		var shakeRot = d.F32( l.Offset( "camera shaking random rotation" ) ) * RadToDeg;
-		var shakeWobble = EnumName( TagLayouts.Options.WaveFunction, d.I16( l.Offset( "camera shaking wobble function" ) ) );
-		var shakePeriod = d.F32( l.Offset( "camera shaking wobble function period" ) );
-		var shakeWeight = d.F32( l.Offset( "camera shaking wobble weight" ) );
+		var shakeDur = F( "camera shaking duration" );
+		var shakeFalloff = EnumName( TagLayouts.Options.TransitionFunction, I( "camera shaking falloff function" ) );
+		var shakeTrans = F( "camera shaking random translation" );
+		var shakeRot = F( "camera shaking random rotation" ) * RadToDeg;
+		var shakeWobble = EnumName( TagLayouts.Options.WaveFunction, I( "camera shaking wobble function" ) );
+		var shakePeriod = F( "camera shaking wobble function period" );
+		var shakeWeight = F( "camera shaking wobble weight" );
 
-		var sound = d.Reference( l.Offset( "sound" ) );
+		var sound = l.Has( "sound" ) ? d.Reference( l.Offset( "sound" ) ) : null;
 		var soundPath = sound is { Address: not 0 } && !string.IsNullOrEmpty( sound.Path ) ? NormalizePath( sound.Path ) : null;
 
 		return new BarrelDamageEffect(
@@ -276,7 +340,7 @@ public static class ExplosiveBarrelReader
 			soundPath );
 	}
 
-	static BarrelEffectMeta ReadEffectMeta( TagEntry tag, string path )
+	internal static BarrelEffectMeta ReadEffectMeta( TagEntry tag, string path )
 	{
 		var eff = new EffectTag( tag );
 		var loopingSound = eff.LoopingSound is { Address: not 0 } && !string.IsNullOrEmpty( eff.LoopingSound.Path )

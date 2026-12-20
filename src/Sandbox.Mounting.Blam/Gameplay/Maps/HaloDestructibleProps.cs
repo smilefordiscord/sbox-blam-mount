@@ -325,6 +325,7 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 		if ( string.IsNullOrEmpty( surfName ) ) return null;
 		if ( surfName.StartsWith( "halo3_", StringComparison.OrdinalIgnoreCase ) ) return surfName[6..];
 		if ( surfName.StartsWith( "halo2_", StringComparison.OrdinalIgnoreCase ) ) return surfName[6..];
+		if ( surfName.StartsWith( "haloreach_", StringComparison.OrdinalIgnoreCase ) ) return surfName[10..];
 		return surfName;
 	}
 
@@ -381,6 +382,10 @@ public sealed class HaloDestructibleProp : Component, Component.IDamageable, Com
 
 				case DestructibleActionKind.DestroyConstraint:
 					BroadcastConstraint( action.ConstraintName, destroy: true );
+					break;
+
+				case DestructibleActionKind.LoopingEffect:
+					StartAttachedEffect( action.GenericEffect, action.EffectMarker, looping: true );
 					break;
 			}
 		}

@@ -21,12 +21,16 @@ public sealed record ModelOffsets
 	public int PermutationStateSize { get; init; } = 0x20;
 	public int ObjectSize { get; init; } = 0x1C;
 
+	// A permutation state's looping effect and its marker; -1 where states have none (Reach puts looping effects on instant responses).
+	public int PermutationStateLoopingEffect { get; init; } = 0x8;
+	public int PermutationStateMarker { get; init; } = 0x18;
+
 	public int Materials { get; init; } = 0x7C;
 
 	// Halo 3's new damage info block (0xA4); -1 where the game keeps its damage model elsewhere (Reach's damage sections).
 	public int DamageInfo { get; init; } = 0x88;
 
-	// Reach's damage model on the hlmt itself (flags, maximum vitality +0x4, indirect material +0x8, damage sections +0x14); -1 where the game has none.
+	// Reach's damage info on the hlmt itself, read by ReachModelDamage; -1 where the game has none.
 	public int DamageModel { get; init; } = -1;
 }
 
@@ -57,6 +61,12 @@ public sealed class ModelTag( TagEntry tag )
 	public IEnumerable<(string Region, int State)> RegionStateResponses()
 	{
 		var at = Tag.Cache.Game.Offsets.Model;
+		if ( at.DamageModel >= 0 )
+		{
+			foreach ( var state in ReachModelDamage.RegionStates( Tag ) )
+				yield return state;
+			yield break;
+		}
 		if ( at.DamageInfo < 0 )
 			yield break;
 		var infos = Tag.Data.Block( at.DamageInfo, 0xA4 );

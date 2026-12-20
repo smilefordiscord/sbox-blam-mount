@@ -304,7 +304,13 @@ public sealed class TagStruct
 	/// <summary>
 	/// The field with this (Halo) name.
 	/// </summary>
-	public TagField Field( string name )
+	public TagField Field( string name ) =>
+		ByName().TryGetValue( name, out var found ) ? found : throw new ArgumentException( $"{Name} has no field \"{name}\"", nameof( name ) );
+
+	// Whether the layout has a field with this (Halo) name, for fields one game dropped.
+	public bool Has( string name ) => ByName().ContainsKey( name );
+
+	Dictionary<string, TagField> ByName()
 	{
 		var byName = _byName;
 		if ( byName is null )
@@ -314,8 +320,7 @@ public sealed class TagStruct
 				byName.TryAdd( field.Name, field );
 			_byName = byName;
 		}
-
-		return byName.TryGetValue( name, out var found ) ? found : throw new ArgumentException( $"{Name} has no field \"{name}\"", nameof( name ) );
+		return byName;
 	}
 
 	// A field's offset, by its Halo name; readers take their offsets from the layout this way, so the JSON and the reader can't disagree.
