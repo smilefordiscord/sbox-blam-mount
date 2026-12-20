@@ -99,7 +99,8 @@ public sealed class ScenarioLightmapProbes
 		var cache = tag.Cache;
 		var at = cache.Game.Offsets.ScenarioLightmap;
 		var vmf = cache.Game.StaticLighting == Gen3StaticLighting.DualVmf;
-		LightProbe Probe( TagView e, int field ) => vmf ? ReachVmf.ReadProbe( e, field, sky ) : LightProbe.Read( e, field );
+		var lights = vmf ? ReachAnalyticLights.For( cache ) : null;
+		LightProbe Probe( TagView e, int field, Vector3 pos = default ) => vmf ? ReachVmf.ReadProbe( e, field, sky, lights, pos ) : LightProbe.Read( e, field );
 
 		var air = new List<AirProbe>();
 		var scenery = new List<SceneryProbe>();
@@ -107,13 +108,13 @@ public sealed class ScenarioLightmapProbes
 		void ReadBlocks( TagView data, int airBlock, int sceneryBlock, int machineBlock )
 		{
 			if ( airBlock >= 0 )
-				air.AddRange( data.Block( airBlock, at.AirProbeSize ).Select( e => new AirProbe( e.Vec3( 0 ), e.StringId( 0xC ), e.U16( 0x10 ), Probe( e, 0x14 ) ) ) );
+				air.AddRange( data.Block( airBlock, at.AirProbeSize ).Select( e => { var pos = e.Vec3( 0 ); return new AirProbe( pos, e.StringId( 0xC ), e.U16( 0x10 ), Probe( e, 0x14, pos ) ); } ) );
 			if ( sceneryBlock >= 0 )
 				scenery.AddRange( data.Block( sceneryBlock, at.SceneryProbeSize ).Select( e => new SceneryProbe( ObjectId( e ), Probe( e, 8 ) ) ) );
 			if ( machineBlock >= 0 )
 				machines.AddRange( data.Block( machineBlock, 0x2C ).Select( e => new MachineProbes( ObjectId( e ),
 					new Vector3( e.F32( 0x08 ), e.F32( 0x10 ), e.F32( 0x18 ) ), new Vector3( e.F32( 0x0C ), e.F32( 0x14 ), e.F32( 0x1C ) ),
-					e.Block( 0x20, at.MachinePointSize ).Select( p => (p.Vec3( 0 ), Probe( p, 0xC ))).ToList() ) ) );
+					e.Block( 0x20, at.MachinePointSize ).Select( p => { var pos = p.Vec3( 0 ); return (pos, Probe( p, 0xC, pos )); } ).ToList() ) ) );
 		}
 
 		var data = tag.Data;

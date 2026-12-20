@@ -131,6 +131,7 @@ public sealed partial class HavokVehicleSimulation
 			case HavokVehicleKind.Vtol when Definition.Vtol is not null: VtolControl( ref throttle ); break;
 			case HavokVehicleKind.Vtol when Definition.ReachVtol is not null: ReachVtolControl(); break;
 			case HavokVehicleKind.HumanPlane: PlaneControl( ref throttle ); break;
+			case HavokVehicleKind.SpaceFighter: SpaceFighterControl( ref throttle ); break;
 		}
 		UpdateBrakingCounter( throttle );
 		Flip();
@@ -155,6 +156,7 @@ public sealed partial class HavokVehicleSimulation
 			case HavokVehicleKind.Vtol when Definition.Vtol is not null: VtolPhysics( world, throttle ); break;
 			case HavokVehicleKind.Vtol when Definition.ReachVtol is not null: ReachVtolPhysics( world, throttle ); break;
 			case HavokVehicleKind.HumanPlane: PlanePhysics( world, throttle ); break;
+			case HavokVehicleKind.SpaceFighter: SpaceFighterPhysics( world ); break;
 			default: ApplyForces( world, 0f, Vector3.Zero, Vector3.Zero ); break;
 		}
 
@@ -190,6 +192,8 @@ public sealed partial class HavokVehicleSimulation
 				if ( Rules.IsHalo3 ) g *= 1f - seatPower * fighterLift;
 				else if ( BoostFraction > 0f ) g *= 1f - MathF.Abs( input.Throttle.X );
 			}
+			// Reach's space fighter cancels its scaled gravity by the seat power.
+			else if ( Definition.Kind == HavokVehicleKind.SpaceFighter ) g *= 1f - seatPower;
 		}
 		AppliedGravity = g;
 		state.LinearVelocity += g * Dt;

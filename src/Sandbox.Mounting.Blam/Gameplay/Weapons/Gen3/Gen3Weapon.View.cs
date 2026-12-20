@@ -42,11 +42,12 @@ public sealed partial class Gen3Weapon
 	const float NeedlerRampTicks = 5f;
 
 	// Per-hand first-person animation, posing, cue and attachment state.
-	sealed class HandView( FirstPersonViews views, string weapon, bool dual, bool left )
+	sealed class HandView( FirstPersonViews views, string weapon, bool dual, bool left, bool elite )
 	{
 		public readonly FirstPersonViews Views = views;
 		public readonly string Weapon = weapon;
 		public readonly bool Left = left;
+		public readonly bool Elite = elite;
 		public bool Dual = dual;
 		public GameObject Root;
 		public SkinnedModelRenderer Arms, Gun;
@@ -78,7 +79,7 @@ public sealed partial class Gen3Weapon
 		public readonly List<SoundHandle> Sounds = new();
 		public readonly CarriedEffects Effects = new( '_' );
 
-		public FirstPersonViews.ActionClip Clip( string label ) => Views?.Action( Weapon, label, Dual );
+		public FirstPersonViews.ActionClip Clip( string label ) => Views?.Action( Weapon, label, Dual, Elite );
 
 		public Transform AnimationRoot()
 		{
@@ -213,11 +214,17 @@ public sealed partial class Gen3Weapon
 		}
 	}
 
+	bool WantEliteHands( string weapon ) =>
+		string.Equals( GameIdent, "haloreach", StringComparison.OrdinalIgnoreCase )
+		&& Views?.HasElite( weapon ) == true
+		&& HaloBodyPose.IsEliteModel( Owner?.Controller?.Renderer?.Model );
+
 	void SyncHands()
 	{
 		SyncAttachments();
 		if ( _rightView is null ) return;
-		if ( _rightView.Weapon != WeaponTag )
+		var wantElite = WantEliteHands( WeaponTag );
+		if ( _rightView.Weapon != WeaponTag || _rightView.Elite != wantElite )
 		{
 			_rightView.Destroy();
 			_rightView = CreateHand( WeaponTag, DualWielding, false );
@@ -237,12 +244,13 @@ public sealed partial class Gen3Weapon
 	HandView CreateHand( string weapon, bool dual, bool left )
 	{
 		if ( Data?.Weapon( weapon ) is not { } tag ) return null;
-		var part = new HandView( Views, weapon, dual, left );
+		var elite = !dual && WantEliteHands( weapon );
+		var part = new HandView( Views, weapon, dual, left, elite );
 		Model arms = null, gun = null;
 		if ( part.Clip( "idle" ) is not null )
 		{
-			var armsPath = Views.ModelPath( weapon, true );
-			var gunPath = Views.ModelPath( weapon, false );
+			var armsPath = Views.ModelPath( weapon, true, elite );
+			var gunPath = Views.ModelPath( weapon, false, elite );
 			using var prewarm = ModelPrewarm.Start( [armsPath, gunPath] );
 			arms = Model.Load( armsPath );
 			gun = Model.Load( gunPath );
@@ -259,7 +267,7 @@ public sealed partial class Gen3Weapon
 		part.Gun = AddPart( part.Root, gun, "weapon" );
 		part.Gun.CreateAttachments = true;
 		part.Display = new WeaponDisplay( part.Gun );
-		part.ViewData = Views?.DataFor( weapon );
+		part.ViewData = Views?.DataFor( weapon, elite );
 		if ( animated && part.ViewData is not null )
 			part.Pose = Gen3FirstPersonPose.Create( part.Arms, part.Gun, part.ViewData, dual, left );
 		part.Root.Enabled = true;
@@ -335,10 +343,8 @@ public sealed partial class Gen3Weapon
 		UpdateHandAttachments( _leftAttachments, Hand.Left, leftSlot, inFirstPerson ? _leftView?.Gun : _leftModel?.GetComponent<ModelRenderer>(), visualsEnabled: inFirstPerson );
 	}
 
-	void UpdateHandAttachments( Gen3WeaponAttachments attachments, Hand hand, in WeaponSlotState slot, ModelRenderer renderer, bool visualsEnabled = true )
+	Gen3WeaponAttachments.Inputs BuildAttachmentInputs( Hand hand, in WeaponSlotState slot, WeaponTag tag )
 	{
-		if ( attachments is null ) return;
-		var tag = Data?.Weapon( attachments.WeaponPath );
 		var isLeft = hand == Hand.Left;
 		var fireBit = isLeft ? CombatButtons.FireLeft : HaloButtons.Fire;
 		var triggerDown = (_state.Buttons & fireBit) != 0;
@@ -350,7 +356,8 @@ public sealed partial class Gen3Weapon
 		var venting = slot.Venting != VentingState.None;
 		var ventingTime = venting && tag?.HeatVentingTime > 0
 			? Math.Clamp( slot.VentingTicks * WorldUnits.TickInterval / tag.HeatVentingTime, 0f, 1f ) : 0f;
-		var inputs = new Gen3WeaponAttachments.Inputs(
+		var tether = !isLeft ? TetherStatus : default;
+		return new Gen3WeaponAttachments.Inputs(
 			PrimaryFiring: primaryFiring,
 			DualWielding: DualWielding,
 			IsLeft: isLeft,
@@ -363,7 +370,17 @@ public sealed partial class Gen3Weapon
 			SinceReadied: _sinceReadied,
 			TurnOnTime: tag?.TurnOnTime ?? 0f,
 			Venting: venting,
-			VentingTime: ventingTime );
+			VentingTime: ventingTime,
+			PrimaryRateOfFire: b.RateOfFire,
+			TetherActive: tether.Active,
+			TetherArmed: tether.Armed );
+	}
+
+	void UpdateHandAttachments( Gen3WeaponAttachments attachments, Hand hand, in WeaponSlotState slot, ModelRenderer renderer, bool visualsEnabled = true )
+	{
+		if ( attachments is null ) return;
+		var tag = Data?.Weapon( attachments.WeaponPath );
+		var inputs = BuildAttachmentInputs( hand, slot, tag );
 		attachments.Update( inputs, EyePosition, EyeAngles.Forward, renderer, Owner?.GameObject ?? GameObject, visualsEnabled: visualsEnabled );
 	}
 
@@ -498,8 +515,18 @@ public sealed partial class Gen3Weapon
 			}
 		}
 
-		// Step procedural pose (moving bob, overcharged_jitter, state blend).
-		part.Pose?.Tick( throttle, grounded, part.Action == "idle", part.Action == "overcharged", charge );
+		// Step procedural pose (moving bob, overcharged_jitter, Reach New Function Overlays, state blend).
+		Func<string, float> evalFunction = null;
+		if ( part.ViewData?.FunctionOverlays is { Length: > 0 } )
+		{
+			var att = hand == Hand.Left ? _leftAttachments : _rightAttachments;
+			if ( att is not null )
+			{
+				var fnInputs = BuildAttachmentInputs( hand, slot, tag );
+				evalFunction = name => att.Evaluate( name, fnInputs );
+			}
+		}
+		part.Pose?.Tick( throttle, grounded, part.Action == "idle", part.Action == "overcharged", charge, evalFunction );
 	}
 
 	static string NextStateAfter( HandView part, in WeaponSlotState slot )
@@ -730,7 +757,9 @@ public sealed partial class Gen3Weapon
 			part.Pose.Apply( layers, part.Variant?.Name, part.Sequence, part.DrawFrom, part.Frame, part.Action == "overcharged", charge );
 		}
 
-		part.Display.Update( slot.Loaded, at.Rotation.Angles().yaw );
+		var tether = !part.Left ? TetherStatus : default;
+		var tetherDist = tether.Active ? Math.Clamp( (int)MathF.Round( tether.DistanceMeters ), 0, 999 ) : 0;
+		part.Display.Update( slot.Loaded, at.Rotation.Angles().yaw, tetherDist, tether.Active ? 1 : 0 );
 		part.PlaceMarkers( at );
 		part.Effects.Follow();
 		(hand == Hand.Left ? _leftAttachments : _rightAttachments)?.Follow( part.Gun, EyePosition, EyeAngles.Forward );

@@ -89,7 +89,7 @@ public sealed class Gen3WeaponHud : Component
 	static readonly Color Warning = new( 1, 0.23f, 0.16f );
 
 	// The values a HUD's widgets read, from a held weapon or a vehicle gun.
-	readonly record struct HudWeapon( Gen3Weapon Held, int Zoom, int Loaded, float Age, float Heat, bool Overheated, float Charge, float ErrorRad, Angles Eye )
+	readonly record struct HudWeapon( Gen3Weapon Held, int Zoom, int Loaded, float Age, float Heat, bool Overheated, float Charge, float ErrorRad, Angles Eye, float RemoteDetonate = 0f )
 	{
 		public static HudWeapon Of( Gen3Weapon weapon )
 		{
@@ -99,7 +99,7 @@ public sealed class Gen3WeaponHud : Component
 				var (low, high) = barrel.ErrorAngleBounds( 0f );
 				errorRad = (low + (high - low) * Math.Clamp( weapon.WeaponError, 0f, 1f )).DegreeToRadian();
 			}
-			return new( weapon, weapon.ZoomLevel, weapon.Loaded, weapon.Age, weapon.Heat, weapon.Overheated, weapon.ChargeLevel, errorRad, weapon.EyeAngles );
+			return new( weapon, weapon.ZoomLevel, weapon.Loaded, weapon.Age, weapon.Heat, weapon.Overheated, weapon.ChargeLevel, errorRad, weapon.EyeAngles, weapon.IsRemoteDetonateActive ? 1f : 0f );
 		}
 
 		public static HudWeapon Of( HavokVehicle gun, PlayerController rider )
@@ -386,7 +386,7 @@ public sealed class Gen3WeaponHud : Component
 					HudInput.UnitShield => _reachShield * 255f,
 					HudInput.BoostEnergy => _reachBoostEnergy,
 					HudInput.EquipmentEnergy => _reachAbilityEnergy * 255f,
-					HudInput.RemoteDetonate => 0f,
+					HudInput.RemoteDetonate => weapon.RemoteDetonate,
 					_ => w.IsReach ? 0f : 1f,
 				};
 				var timeMs = anim.SampleTimeMs( inputVal, activeMs );
@@ -725,6 +725,7 @@ public sealed class Gen3WeaponHud : Component
 		(int)HudInput.Charge => Math.Clamp( weapon.Charge, 0f, 1f ),
 		(int)HudInput.Heat => Math.Clamp( Math.Max( weapon.Heat, weapon.Charge ), 0f, 1f ),
 		(int)HudInput.Battery => Math.Clamp( 1f - weapon.Age, 0f, 1f ),
+		(int)HudInput.RemoteDetonate => weapon.RemoteDetonate,
 		(int)HudInput.UnitHealth => _reachHealth,
 		(int)HudInput.UnitShield => Math.Clamp( _reachShield, 0f, 1f ),
 		(int)HudInput.UnitShieldTrailing => Math.Clamp( _reachShieldTrailing, 0f, 1f ),

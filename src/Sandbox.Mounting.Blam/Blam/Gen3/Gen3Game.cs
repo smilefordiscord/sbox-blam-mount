@@ -347,6 +347,7 @@ public sealed record Gen3Game
 				StructureBsps = 0x50,
 				StructureBspSize = 0xAC,
 				StructureBspDesign = -1,
+				StructureBspLightingInfo = 0x20,
 				StructureBspDefaultSky = 0x52,
 				StructureBspCubemaps = 0x58,
 				StructureDesigns = 0x5C,

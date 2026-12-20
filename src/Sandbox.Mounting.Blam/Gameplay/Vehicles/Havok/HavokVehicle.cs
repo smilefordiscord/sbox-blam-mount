@@ -21,6 +21,8 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 	[Sync( SyncFlags.FromHost )] public bool BoostHeld { get; set; }
 	[Sync( SyncFlags.FromHost )] public int AirborneTicks { get; set; }
 	[Sync( SyncFlags.FromHost )] public int TrickType { get; set; }
+	// Where a Reach trick turns the driver's look, zero when it doesn't (the driver's machine applies it).
+	[Sync( SyncFlags.FromHost )] public Vector3 TrickDriverFacing { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool Grounded { get; set; }
 	[Sync( SyncFlags.FromHost )] public bool IsUpending { get; set; }
 	[Sync( SyncFlags.FromHost )] public Vector3 GunAimDirection { get; set; }
@@ -361,6 +363,7 @@ public sealed partial class HavokVehicle : Component, Component.IPressable, Comp
 		Gear = output.Gear;
 		BoostHeld = output.BoostHeld;
 		TrickType = output.TrickType;
+		TrickDriverFacing = (Vector3)output.TrickDriverFacing;
 		Grounded = output.Grounded;
 		IsUpending = output.Upending;
 		AirborneTicks = output.AirborneTicks;

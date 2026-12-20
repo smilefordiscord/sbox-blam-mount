@@ -89,6 +89,8 @@ public sealed partial class HavokVehicleSimulation
 		var spin = turn * perSecond;
 		var rate = spin.Length();
 		var delta = rate > 0f ? Quaternion.CreateFromAxisAngle( spin / rate, rate * Dt ) : Quaternion.Identity;
+		// Without flags bit 1 the driver's look is set to the trick frame's forward every tick, as the frame stood before this tick's turn.
+		Current.TrickDriverFacing = (trick.Flags & 2) == 0 && input.HasDriver ? Vector3.Transform( Vector3.UnitX, Quaternion.Normalize( animatedTrickBase * animatedTrickTurn ) ) : Vector3.Zero;
 		animatedTrickTurn = Quaternion.Normalize( animatedTrickTurn * delta );
 
 		// The animation turns the model about its origin; the body's velocity is its centre of mass's, so the swing of the centre is added.
@@ -108,6 +110,7 @@ public sealed partial class HavokVehicleSimulation
 	// The first physics update after the animation: the cooldown starts.
 	void EndAnimatedTrick()
 	{
+		Current.TrickDriverFacing = Vector3.Zero;
 		if ( !animatedTrickRunning ) return;
 		animatedTrickCooldown = SecondsToTicks( Definition.Tricks[animatedTrick].Cooldown );
 		animatedTrick = -1;

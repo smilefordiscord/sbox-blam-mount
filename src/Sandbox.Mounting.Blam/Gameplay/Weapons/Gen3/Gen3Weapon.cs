@@ -34,6 +34,18 @@ public sealed partial class Gen3Weapon : HaloSandboxWeapon, ICombatEvents
 	public float ChargeLevel { get; private set; }
 	public bool IsLocked => _state.Slot0.Tracking.Locked;
 	public bool IsTracking => _state.Slot0.Tracking.Phase != TrackingPhase.None;
+	public bool IsRemoteDetonateActive => TetherStatus.Active;
+
+	internal (bool Active, bool Armed, float DistanceMeters) TetherStatus
+	{
+		get
+		{
+			if ( !_state.Slot0.Trigger0.Tethered ) return default;
+			if ( Gen3Shots.Get( Scene )?.TetheredStatus( GameObject, EyePosition, out var dist, out var armed ) == true )
+				return (true, armed, dist);
+			return default;
+		}
+	}
 
 	Gen3Mount Mount => Gen3Mount.Find( GameIdent );
 	Gen3CombatData Data => Mount?.Combat;

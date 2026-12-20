@@ -82,6 +82,7 @@ internal sealed class Gen3FirstPersonPose
 	bool _movingActive;
 	float _movingFrame, _movingStep;
 	float _jitterFrame, _jitterStep;
+	float[] _fnFrame, _fnStep, _fnWeight;
 
 	bool _primed;
 	int _misses;
@@ -187,7 +188,7 @@ internal sealed class Gen3FirstPersonPose
 		CameraControl = null;
 	}
 
-	public void Tick( float throttle, bool grounded, bool idle, bool overcharged, float jitter )
+	public void Tick( float throttle, bool grounded, bool idle, bool overcharged, float jitter, Func<string, float> evalFunction = null )
 	{
 		if ( _interpCount > 0 && ++_interpIndex >= _interpCount ) _interpCount = 0;
 
@@ -227,6 +228,51 @@ internal sealed class Gen3FirstPersonPose
 		{
 			_jitterFrame = 0;
 			_jitterStep = 0;
+		}
+
+		// Reach jmad New Function Overlays (barrel spin, flaps, vibration, charge buildup, laser lens focus).
+		var fnOverlays = _data?.FunctionOverlays;
+		if ( fnOverlays is { Length: > 0 } )
+		{
+			if ( _fnFrame is null || _fnFrame.Length != fnOverlays.Length )
+			{
+				_fnFrame = new float[fnOverlays.Length];
+				_fnStep = new float[fnOverlays.Length];
+				_fnWeight = new float[fnOverlays.Length];
+			}
+			for ( var k = 0; k < fnOverlays.Length; k++ )
+			{
+				var ov = fnOverlays[k];
+				if ( evalFunction is null || ov.FrameCount <= 0 )
+				{
+					_fnWeight[k] = 0f;
+					_fnStep[k] = 0f;
+					continue;
+				}
+				var w = string.IsNullOrEmpty( ov.WeightFunction ) ? 1f : Math.Clamp( evalFunction( ov.WeightFunction ), 0f, 1f );
+				if ( !string.IsNullOrEmpty( ov.FrameFunction ) )
+				{
+					var f = Math.Clamp( evalFunction( ov.FrameFunction ), 0f, 1f ) * Math.Max( 0, ov.FrameCount - 1 );
+					_fnStep[k] = f - _fnFrame[k];
+					_fnFrame[k] = f;
+					if ( string.IsNullOrEmpty( ov.WeightFunction ) && !ov.IsReplacement )
+						w = f > 0.001f ? 1f : 0f;
+				}
+				else if ( !string.IsNullOrEmpty( ov.SpeedFunction ) )
+				{
+					var s = Math.Max( 0f, evalFunction( ov.SpeedFunction ) );
+					_fnStep[k] = s;
+					_fnFrame[k] = (_fnFrame[k] + s) % ov.FrameCount;
+					if ( string.IsNullOrEmpty( ov.WeightFunction ) )
+						w = s > 0.001f ? 1f : 0f;
+				}
+				else
+				{
+					_fnFrame[k] = 0f;
+					_fnStep[k] = 0f;
+				}
+				_fnWeight[k] = w;
+			}
 		}
 	}
 
@@ -293,6 +339,7 @@ internal sealed class Gen3FirstPersonPose
 
 			local = ApplyOverlays( local, true, i, fade, moving, movingFrame, jitterClip, jitterFrame, jitterWeight,
 				pitchAndTurn, screen, column, row, swayOverlays, layers );
+			local = ApplyFunctionOverlays( local, true, i, fraction );
 
 			if ( interpolate < 1f && _primed ) local = Blend( _armsSnapshot[i], local, interpolate );
 			if ( jumped ) local = Blend( _armsJumped[i], local, fraction );
@@ -342,6 +389,7 @@ internal sealed class Gen3FirstPersonPose
 
 			local = ApplyOverlays( local, false, i, fade, moving, movingFrame, jitterClip, jitterFrame, jitterWeight,
 				pitchAndTurn, screen, column, row, swayOverlays, layers );
+			local = ApplyFunctionOverlays( local, false, i, fraction );
 
 			if ( i > 0 && ammo is { Length: > 0 } && i < ammo[0].Length )
 			{
@@ -464,6 +512,51 @@ internal sealed class Gen3FirstPersonPose
 			local = Sway( local, swayOverlays, arms, bone, layers.PushBack * fade, 8, 8 );
 		}
 
+		return local;
+	}
+
+	Transform ApplyFunctionOverlays( Transform local, bool arms, int bone, float fraction )
+	{
+		var fnOverlays = _data?.FunctionOverlays;
+		if ( fnOverlays is not { Length: > 0 } || _fnWeight is null || _fnWeight.Length != fnOverlays.Length )
+			return local;
+		for ( var k = 0; k < fnOverlays.Length; k++ )
+		{
+			var w = _fnWeight[k];
+			if ( w <= 0.0001f ) continue;
+			var ov = fnOverlays[k];
+			var count = ov.FrameCount;
+			if ( count <= 0 ) continue;
+			float at;
+			if ( !string.IsNullOrEmpty( ov.SpeedFunction ) )
+				at = (_fnFrame[k] - _fnStep[k] * (1f - fraction) + count) % count;
+			else if ( !string.IsNullOrEmpty( ov.FrameFunction ) )
+				at = Math.Clamp( _fnFrame[k] - _fnStep[k] * (1f - fraction), 0f, count - 1 );
+			else
+				at = 0f;
+
+			if ( ov.IsReplacement )
+			{
+				if ( arms || bone <= 0 || ov.ReplacementFrames is not { Length: > 0 } frames || bone >= frames[0].Length )
+					continue;
+				var f0 = Math.Clamp( (int)at, 0, count - 1 );
+				var f1 = Math.Min( f0 + 1, count - 1 );
+				var t = at - f0;
+				var a0 = frames[f0][bone];
+				var a1 = frames[f1][bone];
+				var pos = ov.SetsPos is not null && bone < ov.SetsPos.Length && ov.SetsPos[bone] ? a0.Position.LerpTo( a1.Position, t ) : local.Position;
+				var rot = ov.SetsRot is not null && bone < ov.SetsRot.Length && ov.SetsRot[bone] ? HaloRotation.Nlerp( a0.Rotation, a1.Rotation, t ) : local.Rotation;
+				var scl = ov.SetsScale is not null && bone < ov.SetsScale.Length && ov.SetsScale[bone] ? a0.Scale.LerpTo( a1.Scale, t ) : local.Scale;
+				var replaced = new Transform( pos, rot, scl );
+				local = w >= 0.999f ? replaced : Blend( local, replaced, w );
+			}
+			else if ( ov.Overlay is { } clip )
+			{
+				var f0 = Math.Clamp( (int)at, 0, count - 1 );
+				var f1 = !string.IsNullOrEmpty( ov.SpeedFunction ) ? (f0 + 1) % count : Math.Min( f0 + 1, count - 1 );
+				local = Overlay( local, clip.Sample( arms, bone, f0, f1, at - f0 ), w );
+			}
+		}
 		return local;
 	}
 

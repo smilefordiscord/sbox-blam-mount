@@ -31,7 +31,7 @@ public static partial class VehicleReader
 
 		var frictionPoints = ReadReachFrictionPoints( data, markers );
 		var hasEBrake = frictionPoints.Any( p => (p.Flags & HavokFrictionPointFlags.AttachedToEBrake) != 0 );
-		var (kind, jeep, tank, scout, fighter, vtol) = ReadReachPhysicsType( data, markers, hasEBrake );
+		var (kind, jeep, tank, scout, fighter, vtol, plane, spaceFighter) = ReadReachPhysicsType( data, markers, hasEBrake );
 		var (minSlopeK, maxSlopeK) = ReadSlopeBounds( data.F32( 0x598 ), data.F32( 0x59C ) );
 		var energy = ReadEnergyBoost( data );
 
@@ -70,7 +70,10 @@ public static partial class VehicleReader
 			Scout = scout,
 			Fighter = fighter,
 			ReachVtol = vtol,
-			Boost = new HavokBoostParams( Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0 || energy.PeakPower > 0f, PeakPower: energy.PeakPower, RisePower: 0f, PeakTime: 0f, FallPower: 0f, DeadTime: 0f ),
+			Plane = plane,
+			SpaceFighter = spaceFighter,
+			// Every type's control boosts only with the unit's has-boost flag (the Pelican carries a peak power but no flag).
+			Boost = new HavokBoostParams( Enabled: (unitFlags & HavokUnitFlags.UnitHasBoost) != 0, PeakPower: energy.PeakPower, RisePower: 0f, PeakTime: 0f, FallPower: 0f, DeadTime: 0f ),
 			EnergyBoost = energy,
 			Tricks = ReadTricks( data, graphTag ),
 			AntiGravityPoints = ReadReachAntiGravityPoints( data, markers ),
@@ -266,7 +269,7 @@ public static partial class VehicleReader
 		return result;
 	}
 
-	static (HavokVehicleKind Kind, HumanJeepParams Jeep, HumanTankParams Tank, AlienScoutParams Scout, AlienFighterParams Fighter, ReachVtolParams Vtol) ReadReachPhysicsType(
+	static (HavokVehicleKind Kind, HumanJeepParams Jeep, HumanTankParams Tank, AlienScoutParams Scout, AlienFighterParams Fighter, ReachVtolParams Vtol, HumanPlaneParams Plane, SpaceFighterParams SpaceFighter) ReadReachPhysicsType(
 		TagView data, IReadOnlyList<HavokMarkerPose> markers, bool hasEBrake )
 	{
 		if ( data.Block( 0x4DC, 0x58 ) is { Count: > 0 } jeepBlock )
@@ -279,7 +282,7 @@ public static partial class VehicleReader
 				WheelCircumference: b.F32( 0x50 ),
 				GravityAdjust: b.F32( 0x54 ),
 				HasEBrake: hasEBrake );
-			return (HavokVehicleKind.HumanJeep, jeep, null, null, null, null);
+			return (HavokVehicleKind.HumanJeep, jeep, null, null, null, null, null, null);
 		}
 
 		if ( data.Block( 0x4D0, 0x70 ) is { Count: > 0 } tankBlock )
@@ -301,7 +304,7 @@ public static partial class VehicleReader
 				WheelCircumference: b.F32( 0x68 ),
 				GravityAdjust: b.F32( 0x6C ),
 				PerpendicularForwardArc: b.F32( 0x4 ) );
-			return (HavokVehicleKind.HumanTank, null, tank, null, null, null);
+			return (HavokVehicleKind.HumanTank, null, tank, null, null, null, null, null);
 		}
 
 		if ( data.Block( 0x500, 0x74 ) is { Count: > 0 } scoutBlock )
@@ -330,7 +333,7 @@ public static partial class VehicleReader
 				ContrailFunctionResponse: b.F32( 0x5C ),
 				ContrailFunctionSpeedScale: b.F32( 0x60 ),
 				SlideSpeedAtTopSpeed: b.F32( 0x28 ) );
-			return (HavokVehicleKind.AlienScout, null, null, scout, null, null);
+			return (HavokVehicleKind.AlienScout, null, null, scout, null, null, null, null);
 		}
 
 		// The fighter block kept Halo 3's layout.
@@ -361,7 +364,7 @@ public static partial class VehicleReader
 				OffStickDecelerationScale: b.F32( 0x58 ),
 				CruisingThrottle: b.F32( 0x5C ),
 				DiveSpeedScale: b.F32( 0x60 ) );
-			return (HavokVehicleKind.AlienFighter, null, null, null, fighter, null);
+			return (HavokVehicleKind.AlienFighter, null, null, null, fighter, null, null, null);
 		}
 
 		if ( data.Block( 0x530, 0xD0 ) is { Count: > 0 } vtolBlock )
@@ -403,10 +406,56 @@ public static partial class VehicleReader
 				TakeoffTime: b.F32( 0xC4 ),
 				LandingLinearVelocity: b.F32( 0xC8 ),
 				LandingAngularVelocity: b.F32( 0xCC ) );
-			return (HavokVehicleKind.Vtol, null, null, null, null, vtol);
+			return (HavokVehicleKind.Vtol, null, null, null, null, vtol, null, null);
 		}
 
-		return (HavokVehicleKind.Turret, null, null, null, null, null);
+		// The plane (Pelican, Phantom) kept Halo 3's layout; the second block (+0x4F4) is the unused wolverine.
+		if ( data.Block( 0x4E8, 0x4C ) is { Count: > 0 } planeBlock )
+		{
+			var b = planeBlock[0];
+			VariableSpeedDefinition Speed( int at ) => new( b.F32( at ), b.F32( at + 4 ), b.F32( at + 8 ), b.F32( at + 0xC ) );
+			var plane = new HumanPlaneParams(
+				Forward: Speed( 0x0 ),
+				Left: Speed( 0x10 ),
+				Vertical: Speed( 0x20 ),
+				AngularAcceleration: b.F32( 0x30 ),
+				Drag: b.F32( 0x34 ),
+				VelocityScale: b.F32( 0x38 ),
+				BoostedTurnScale: b.F32( 0x3C ),
+				MaximumBankAngle: b.F32( 0x40 ) );
+			return (HavokVehicleKind.HumanPlane, null, null, null, null, null, plane, null);
+		}
+
+		if ( data.Block( 0x56C, 0xC4 ) is { Count: > 0 } spaceBlock )
+		{
+			var b = spaceBlock[0];
+			var spaceFighter = new SpaceFighterParams(
+				Steering: new SteeringControlDefinition( b.F32( 0x0 ), b.F32( 0x4 ) ),
+				Turning: new TurningControlDefinition( b.F32( 0x8 ), b.F32( 0xC ), b.F32( 0x10 ) ),
+				FullThrottleSpeed: b.F32( 0x14 ),
+				NeutralThrottleSpeed: b.F32( 0x18 ),
+				ReverseThrottleSpeed: b.F32( 0x1C ),
+				SpeedAcceleration: b.F32( 0x20 ),
+				SpeedDeceleration: b.F32( 0x24 ),
+				MaximumLeftSlide: b.F32( 0x28 ),
+				MaximumRightSlide: b.F32( 0x2C ),
+				SlideAcceleration: b.F32( 0x30 ),
+				SlideDeceleration: b.F32( 0x34 ),
+				FlyingTorqueScale: b.F32( 0x38 ),
+				OffStickDecelerationScale: b.F32( 0x54 ),
+				DiveSpeedScale: b.F32( 0x58 ),
+				CosmeticRollScale: b.F32( 0x88 ),
+				CosmeticRollMaximumBank: b.F32( 0x8C ),
+				CosmeticRollAccelerationLimit: b.F32( 0x90 ),
+				CosmeticRollVelocityLimit: b.F32( 0x94 ),
+				CosmeticRollSpringK: b.F32( 0x98 ),
+				CosmeticRollSpringC: b.F32( 0x9C ),
+				TurnDecelerationThreshold: b.F32( 0xA0 ),
+				TurnDecelerationFraction: b.F32( 0xA4 ) );
+			return (HavokVehicleKind.SpaceFighter, null, null, null, null, null, null, spaceFighter);
+		}
+
+		return (HavokVehicleKind.Turret, null, null, null, null, null, null, null);
 	}
 
 	static VtolSpeedParameters SpeedOf( TagView s ) => new(
