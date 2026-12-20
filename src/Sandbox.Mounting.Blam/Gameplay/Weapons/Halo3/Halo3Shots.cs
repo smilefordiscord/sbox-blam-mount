@@ -23,8 +23,8 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		public Guid Target;
 		public Vector3 Position, PrevPosition, Velocity, Normal, Offset;
 		public float Distance, Elapsed, Fuse, Timer, TurnRate, DamageScale, Limit;
-		public bool TimerRunning, Resting, Contact, Floor, Super, Spent, FlybyPlayed;
-		public int Generation;
+		public bool TimerRunning, Resting, Contact, Floor, Super, Spent, FlybyPlayed, Tethered;
+		public int Generation, LatchTicks;
 		public HaloRandom Random;
 		public string Burn;
 		public ProjectileDrawing Drawing;
@@ -206,6 +206,27 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 			if ( _flying[i].Target == id ) _flying[i].Target = default;
 	}
 
+	// Releases a weapon's tethered grenade: armed holds super-detonate with EMP, short taps unlatch to their normal bounce fuse.
+	internal void ReleaseTether( GameObject weapon, int heldTicks )
+	{
+		if ( !weapon.IsValid() ) return;
+		for ( var i = _flying.Count - 1; i >= 0; i-- )
+		{
+			var shot = _flying[i];
+			if ( shot.Spent || !shot.Tethered || shot.Source.Weapon != weapon ) continue;
+			shot.Tethered = false;
+			var armTicks = WorldUnits.SecondsToTicks( shot.Projectile.MaximumLatchTimeToArm );
+			if ( Math.Max( shot.LatchTicks, heldTicks ) > armTicks )
+			{
+				shot.Super = true;
+				Detonate( shot, shot.Resting );
+				shot.Spent = true;
+				shot.Destroy( finish: true );
+				_flying.RemoveAt( i );
+			}
+		}
+	}
+
 	internal void Grenade( Halo3Weapon weapon, int type, Vector3 aim, int seed )
 	{
 		if ( (uint)type >= Grenades.Length ) return;
@@ -270,9 +291,14 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	{
 		if ( DataOf( source ) is not { } data ) return;
 		var random = new HaloRandom( seed );
+		if ( p.SupportsTethering && source.Weapon.IsValid() )
+		{
+			for ( var i = 0; i < _flying.Count; i++ )
+				if ( _flying[i].Source.Weapon == source.Weapon && _flying[i].Tethered ) _flying[i].Tethered = false;
+		}
 		var shot = new Shot {
 			Source = source, Projectile = p, Position = position, PrevPosition = position, Velocity = velocity,
-			DamageScale = scale, Target = target, Generation = generation,
+			DamageScale = scale, Target = target, Generation = generation, Tethered = p.SupportsTethering,
 			Limit = p.MaximumRange > 0 ? WorldUnits.ToInches( p.MaximumRange ) : float.PositiveInfinity,
 			TurnRate = random.Float( p.GuidedAngularVelocityLower, p.GuidedAngularVelocityUpper ),
 			Fuse = p.Fuse( random.Float(), false ), Random = random
@@ -334,19 +360,27 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	{
 		var p = shot.Projectile;
 		shot.Elapsed += Dt;
+		shot.LatchTicks++;
 		if ( shot.Elapsed > 20 ) return false; // A zero-range thrown object may fall out of the level.
+		if ( shot.Tethered && p.MaximumLatchTimeToDetonate > 0 && shot.Elapsed >= p.MaximumLatchTimeToDetonate )
+		{
+			shot.Super = true;
+			shot.Tethered = false;
+			return Detonate( shot, shot.Resting );
+		}
 		if ( shot.Attached.IsValid() )
 			shot.Position = shot.Attached.WorldPosition + shot.Attached.WorldRotation * shot.Offset;
 
-		if ( !shot.TimerRunning && shot.Fuse > 0 && p.StartsTimer( shot.Contact, shot.Floor, shot.Resting ) )
+		var canTickTimer = !shot.Tethered;
+		if ( canTickTimer && !shot.TimerRunning && shot.Fuse > 0 && p.StartsTimer( shot.Contact, shot.Floor, shot.Resting ) )
 		{
 			shot.TimerRunning = true;
 			shot.Countdown = Halo3Weapon.Play( shot.Source.Game, p.DetonationStarted, shot.Position, shot.Normal );
 		}
-		if ( shot.TimerRunning ) shot.Timer += Dt;
+		if ( shot.TimerRunning && canTickTimer ) shot.Timer += Dt;
 		if ( shot.Burn is not null && shot.Resting )
 			Area( shot.Source, shot.Burn, shot.Position, shot.Normal, shot.DamageScale, (int)shot.Random.NextUInt() );
-		if ( shot.TimerRunning && shot.Timer >= shot.Fuse && (shot.Super || shot.Elapsed >= p.ArmingTime) )
+		if ( shot.TimerRunning && canTickTimer && shot.Timer >= shot.Fuse && (shot.Super || shot.Elapsed >= p.ArmingTime) )
 			return Detonate( shot, shot.Resting );
 		if ( shot.Resting ) return true;
 
@@ -388,17 +422,40 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		return true;
 	}
 
-	static void Guide( Shot shot )
+	void Guide( Shot shot )
 	{
-		if ( shot.TurnRate <= 0 || Halo2Unit.Find( shot.Target ) is not { IsAlive: true } target ) return;
-		if ( ReachArmorAbilityController.BlocksTracking( target.GameObject ) )
+		if ( shot.TurnRate <= 0 || shot.Target == Guid.Empty ) return;
+		Vector3 center, moveVelocity;
+		if ( Halo2Unit.Find( shot.Target ) is { IsAlive: true } target )
 		{
-			shot.Target = default;
-			return;
+			if ( ReachArmorAbilityController.BlocksTracking( target.GameObject ) )
+			{
+				shot.Target = default;
+				return;
+			}
+			center = target.Center;
+			moveVelocity = target.MoveVelocity;
 		}
-		var delta = target.Center - shot.Position;
+		else if ( Scene?.Directory.FindByGuid( shot.Target ) is { } go && go.IsValid() )
+		{
+			if ( go.GetComponent<HavokVehicle>() is { IsValid: true } havok )
+			{
+				center = havok.Center;
+				moveVelocity = havok.SimVelocity;
+			}
+			else if ( go.GetComponent<HaloVehicle>() is { IsValid: true } halo )
+			{
+				center = halo.WorldPosition + Vector3.Up * 36f;
+				moveVelocity = halo.GetComponent<Rigidbody>()?.Velocity ?? Vector3.Zero;
+			}
+			else return;
+		}
+		else return;
+
+		var delta = center - shot.Position;
 		var speed = shot.Velocity.Length;
-		var desired = (delta + target.MoveVelocity * (shot.Projectile.TargetedLeadingFraction * delta.Length / speed)).Normal;
+		if ( speed <= 0.001f ) return;
+		var desired = (delta + moveVelocity * (shot.Projectile.TargetedLeadingFraction * delta.Length / speed)).Normal;
 		var heading = shot.Velocity.Normal;
 		var dot = Math.Clamp( Vector3.Dot( heading, desired ), -1, 1 );
 		if ( dot < 0 && !shot.Projectile.ProjectileFlags.Contains( "can track behind itself" ) ) return;
@@ -426,17 +483,19 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 		var data = DataOf( shot.Source );
 		var unit = Halo2Unit.For( hit.GameObject );
 		var vehicle = hit.GameObject?.GetComponentInParent<HaloVehicle>();
-		var target = unit?.GameObject ?? vehicle?.GameObject ?? hit.GameObject;
+		var havokVehicle = hit.GameObject?.GetComponentInParent<HavokVehicle>();
+		var isVehicle = vehicle.IsValid() || havokVehicle.IsValid();
+		var target = unit?.GameObject ?? havokVehicle?.GameObject ?? vehicle?.GameObject ?? hit.GameObject;
 		var velocity = shot.Velocity;
 		var direction = velocity.Normal;
 		var normal = hit.Normal.LengthSquared > 0 ? hit.Normal : -direction;
 		var point = hit.HitPosition;
 		var scale = shot.DamageScale * p.DamageScale( WorldUnits.ToWorldUnits( shot.Distance ) );
 		var material = Surface( data, hit, unit );
-		var rule = p.Material( material, data.ParentMaterial );
 		var angle = MathF.Asin( Math.Clamp( -Vector3.Dot( direction, normal ), 0, 1 ) ).RadianToDegree();
-		var action = rule?.Select( unit is not null || vehicle.IsValid(), unit is not null,
-			WorldUnits.ToWorldUnits( velocity.Length ), angle, shot.Random.Float() ) ?? "impact (detonate)";
+		var rule = p.MatchResponse( material, data.ParentMaterial, unit is not null || isVehicle, unit is not null, isVehicle,
+			WorldUnits.ToWorldUnits( velocity.Length ), angle, shot.Random.Float(), shot.Tethered );
+		var action = rule.Action;
 		// Spike grenades have a separate attachment probe in addition to the biped response.
 		if ( action == "bounce" && p.BruteGrenade is [{ AttachSampleRadius: > 0 }, ..] )
 			action = "attach";
@@ -477,11 +536,12 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 					shot.Attached = target;
 					shot.Offset = target.WorldRotation.Inverse * (shot.Position - target.WorldPosition);
 					if ( p.ProjectileFlags.Contains( "detonation maximum time if attached" ) ) shot.Fuse = p.Fuse( 1, true );
-					if ( unit is not null || vehicle.IsValid() ) Combine( shot );
+					if ( unit is not null || isVehicle ) Combine( shot );
 				}
 				return shot.Fuse > 0 || Detonate( shot, true );
 			case "bounce":
 			case "bounce (dud)":
+			case "turn physical":
 				shot.Floor |= normal.z > 0.5f;
 				shot.Target = default;
 				if ( action == "bounce (dud)" ) shot.DamageScale = 0;

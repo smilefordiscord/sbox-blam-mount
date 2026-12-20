@@ -83,4 +83,21 @@ public sealed class Halo3ProjectileTests
 		cone.DistributionExponent = 0;
 		Assert.Equal( cone.Spread, cone.Sample( 0, 0.5f, 0.5f ).Radius );
 	}
+
+	[Fact]
+	public void ReachResponsesFilterByTetherStateAndOrder()
+	{
+		var p = new WeaponProjectile
+		{
+			MaterialResponse =
+			[
+				new() { GlobalMaterialName = "default_material", Response = "impact (detonate)", ChanceFraction = 1, ResponseFlags = ["only against units (except giants)", "only when not tethered"] },
+				new() { GlobalMaterialName = "default_material", Response = "bounce", ChanceFraction = 1, ParallelFriction = 0.42f, PerpendicularFriction = 0.42f },
+			]
+		};
+		Assert.Equal( "impact (detonate)", p.MatchResponse( "hard_metal", _ => "default_material", true, true, false, 10, 80, 0, tethered: false ).Action );
+		var tethered = p.MatchResponse( "hard_metal", _ => "default_material", true, true, false, 10, 80, 0, tethered: true );
+		Assert.Equal( "bounce", tethered.Action );
+		Assert.Equal( 0.42f, tethered.ParallelFriction );
+	}
 }

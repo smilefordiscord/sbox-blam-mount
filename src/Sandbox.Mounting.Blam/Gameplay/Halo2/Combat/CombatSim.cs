@@ -11,6 +11,10 @@ public enum TriggerPhase : byte { Idle, Charging, Charged }
 
 public enum BarrelPhase : byte { Idle, Firing, Recovering, DryRecovering, SoftRecovering }
 
+public enum VentingState : byte { None, Held, Released, ExitingWait, Exiting }
+
+public enum TrackingPhase : byte { None, Acquiring, Locked, Decaying }
+
 public enum MeleeAnimation : byte { None, Strike, Dash, Lunge }
 
 // The animation the weapon's own model plays, in Halo 2's order. It only changes when the model has that animation.
@@ -37,6 +41,19 @@ public record struct TriggerState {
 	public byte PressStart;
 	public sbyte PressPhase;
 	public byte HoldTicks;
+	// Reach's latch-tether: holding the trigger after firing tethers the grenade until release.
+	public bool Tethered;
+	public short TetherTicks;
+}
+
+// Reach's target tracking lock-on state for one weapon slot.
+public record struct TrackingState {
+	public TrackingPhase Phase;
+	public int Target;
+	public short Timer;
+	public short GraceTimer;
+
+	public readonly bool Locked => Phase is TrackingPhase.Locked or TrackingPhase.Decaying && Target != 0;
 }
 
 // One barrel's runtime state.
@@ -70,6 +87,11 @@ public record struct WeaponSlotState {
 	public bool Overheated;
 	// The last shot was a charged plasma pistol bolt, so its overheat is the super recoil.
 	public bool ChargedShot;
+	// Reach's manual venting state and elapsed ticks.
+	public VentingState Venting;
+	public short VentingTicks;
+	// Reach's target tracking lock-on state.
+	public TrackingState Tracking;
 	// Ticks the ready or put away animation still holds the triggers.
 	public int ReadyTicks;
 	public MagazineState Magazine;
@@ -201,6 +223,7 @@ public record struct CombatState {
 	// The unit can't zoom while it throws, melees, switches or either hand's magazine is busy.
 	// The right hand's weapon gives the zoom levels, or the helmet's binoculars for one without, dual wielding too.
 	public readonly bool CanZoom => !Throwing && !Meleeing && !PuttingAway && SlotOf( ActiveSlot ).Magazine == MagazineState.Idle
+		&& SlotOf( ActiveSlot ).Venting == VentingState.None
 		&& (LeftSlot < 0 || SlotOf( LeftSlot ).Magazine == MagazineState.Idle);
 	public readonly int ZoomLevel => CanZoom ? DesiredZoom : -1;
 
@@ -279,6 +302,8 @@ public struct CombatEnvironment {
 	public int StrikeTarget;
 	// The capsule id of the aim assist's target if a melee only weapon's trigger would dash at it, 0 for none.
 	public int DashTarget;
+	// The target id in full autoaim matching a weapon's target tracking block, 0 for none.
+	public int TrackTarget;
 	// The ticks the melee movement expects to reach its target in this tick, -1 when the unit isn't in it.
 	public int MeleeEta;
 	// The unit is in the air, for the airborne dash and lunge.
@@ -316,6 +341,11 @@ public interface ICombatEvents {
 	void Swap();
 	// The switch key held long enough to pick up or swap a weapon for the left hand, every tick it stays held.
 	void DualPickup();
+	// Reach's latch-tether trigger released (or weapon put away) after holding the fired grenade for heldTicks ticks.
+	void TetherReleased( Hand hand, int slot, int heldTicks ) { }
+	// Reach's manual venting started or entered its exit animation.
+	void VentStarted( Hand hand, int slot ) { }
+	void VentEnding( Hand hand, int slot ) { }
 }
 
 // One 30 Hz tick of a Spartan's weapons, grenades, melee and zoom, by Halo 2's rules.
@@ -417,6 +447,7 @@ public sealed class CombatSim {
 		_events = null;
 		CompleteSwitches();
 		CancelReloads();
+		StopVenting( _s.ActiveSlot );
 		EndMelee();
 		state = _s;
 	}
@@ -749,8 +780,13 @@ public sealed class CombatSim {
 	// A weapon leaving the hand at once, for a drop or a holster: triggers reset, every barrel in a fresh hard recovery.
 	void ForcedPutAway( int index ) {
 		ref var slot = ref Slot( index );
+		if ( slot.Trigger0.Tethered ) ReleaseTether( index, ref slot.Trigger0 );
+		if ( slot.Trigger1.Tethered ) ReleaseTether( index, ref slot.Trigger1 );
 		slot.Trigger0 = default;
 		slot.Trigger1 = default;
+		slot.Venting = VentingState.None;
+		slot.VentingTicks = 0;
+		slot.Tracking = default;
 		var tag = TagOf( index );
 		for ( var b = 0; b < 2; b++ )
 			if ( tag?.Barrel( b ) is { } barrel ) Recover( ref CombatState.Barrel( ref slot, b ), barrel, soft: false );
@@ -815,6 +851,7 @@ public sealed class CombatSim {
 		TakeRounds( _s.ActiveSlot, _s.LeftSlot );
 		CompleteSwitches();
 		CancelReloads();
+		StopVenting( _s.ActiveSlot );
 		EndMelee();
 
 		var index = _s.LeftSlot;
@@ -834,6 +871,7 @@ public sealed class CombatSim {
 		TakeRounds( _s.LeftSlot, _s.ActiveSlot );
 		CompleteSwitches();
 		CancelReloads();
+		StopVenting( _s.ActiveSlot );
 		EndMelee();
 
 		var index = _s.ActiveSlot;
@@ -879,6 +917,7 @@ public sealed class CombatSim {
 		var fire = hand is { } held && Down( FireButton( held ) ) && !tag.MeleeOnly;
 
 		MagazineUpdate( index, tag, fire );
+		TrackingUpdate( index, tag, hand, blocked );
 
 		for ( var t = 0; t < (tag.NewTriggers?.Count ?? 0) && t < 2; t++ )
 			TriggerUpdate( index, tag, t, fire && !blocked, blocked );
@@ -918,17 +957,18 @@ public sealed class CombatSim {
 	static readonly string[] ModelLabels = { "idle", "fire_1", "fire_2", "chamber_1", "chamber_2", "reload_1", "reload_2", "charged_1", "charged_2", "ready", "put_away" };
 
 	// At the overheated threshold the weapon overheats, which drops any zoom.
-	// Heat falls every tick, at another rate once overheated and slower as the battery ages.
+	// Heat falls every tick, at another rate once overheated or manually venting and slower as the battery ages.
 	// Under the recovery threshold it recovers.
 	void HeatUpdate( int index, WeaponTag tag ) {
 		ref var slot = ref Slot( index );
 		if ( slot.Heat <= 0 ) {
-			// A weapon that recovers at no heat, like Reach's vented plasma repeater, recovers once cool.
+			// A weapon that recovers at no heat recovers once cool.
 			if ( slot.Overheated && tag.HeatRecoveryThreshold <= 0 ) slot.Overheated = false;
+			VentingUpdate( index, tag );
 			return;
 		}
 
-		if ( slot.Heat >= tag.OverheatedThreshold && !slot.Overheated ) {
+		if ( slot.Heat >= tag.OverheatedThreshold && !slot.Overheated && !tag.NeverOverheats ) {
 			slot.Overheated = true;
 			_s.DesiredZoom = -1;
 			var superRecoil = slot.ChargedShot;
@@ -936,13 +976,144 @@ public sealed class CombatSim {
 			if ( _s.HandOf( index ) is { } hand ) _events?.Overheated( hand, index, superRecoil );
 		}
 
-		var rate = tag.HeatLoss( slot.Overheated, slot.Heat, slot.Age );
+		var rate = tag.HeatLoss( slot.Overheated, slot.Heat, slot.Age, slot.Venting != VentingState.None, slot.VentingTicks );
 		var loss = rate * HaloUnits.TickInterval;
 		if ( tag.AgeHeatRecoveryPenalty > 0 ) loss *= 1 - slot.Age * tag.AgeHeatRecoveryPenalty;
 		slot.Heat = MathF.Max( slot.Heat - loss, 0 );
 
 		if ( slot.Overheated && tag.HeatRecoveryThreshold > slot.Heat )
 			slot.Overheated = false;
+		VentingUpdate( index, tag );
+	}
+
+	// Reach's manual venting: cools through the venting function until exit heat or a trigger pull interrupts it.
+	void VentingUpdate( int index, WeaponTag tag ) {
+		ref var slot = ref Slot( index );
+		if ( slot.Venting == VentingState.None ) return;
+		var fireHeld = _s.HandOf( index ) is { } h && Down( FireButton( h ) );
+		switch ( slot.Venting ) {
+			case VentingState.Held:
+				if ( !fireHeld ) slot.Venting = VentingState.Released;
+				if ( slot.Heat <= tag.HeatVentingExitHeat ) slot.Venting = VentingState.ExitingWait;
+				slot.VentingTicks++;
+				break;
+
+			case VentingState.Released:
+				if ( fireHeld || slot.Heat <= tag.HeatVentingExitHeat ) slot.Venting = VentingState.ExitingWait;
+				slot.VentingTicks++;
+				break;
+
+			case VentingState.ExitingWait: {
+				var enterFrames = Data.FirstPerson( _s.SlotWeapon( index ), "vent_enter", _s.Dual )?.Frames ?? 0;
+				if ( slot.VentingTicks >= enterFrames ) {
+					slot.Venting = VentingState.Exiting;
+					slot.VentingTicks = 0;
+					if ( _s.HandOf( index ) is { } hand ) _events?.VentEnding( hand, index );
+				}
+				else {
+					slot.VentingTicks++;
+				}
+				break;
+			}
+
+			case VentingState.Exiting: {
+				var exitFrames = Data.FirstPerson( _s.SlotWeapon( index ), "vent_exit", _s.Dual )?.Frames ?? 0;
+				if ( slot.VentingTicks >= exitFrames ) {
+					slot.Venting = VentingState.None;
+					slot.VentingTicks = 0;
+				}
+				else {
+					slot.VentingTicks++;
+				}
+				break;
+			}
+		}
+	}
+
+	void StopVenting( int index ) {
+		ref var slot = ref Slot( index );
+		slot.Venting = VentingState.None;
+		slot.VentingTicks = 0;
+	}
+
+	// Reach's target tracking lock-on: acquires over acquire_time, holds through grace_time and decays over decay_time.
+	void TrackingUpdate( int index, WeaponTag tag, Hand? hand, bool blocked ) {
+		if ( tag.TargetTracking is not [var tracking, ..] ) return;
+		ref var slot = ref Slot( index );
+		if ( hand is null ) {
+			slot.Tracking = default;
+			return;
+		}
+		if ( hand != Hand.Right ) return;
+
+		var target = blocked ? 0 : _env.TrackTarget;
+		var acquireTicks = (short)Ticks( tracking.AcquireTime );
+		var graceTicks = (short)Ticks( tracking.GraceTime );
+		var decayTicks = (short)Ticks( tracking.DecayTime );
+		ref var tr = ref slot.Tracking;
+
+		TrackingState BeginAcquire() => target == 0 ? default : new TrackingState {
+			Phase = acquireTicks <= 0 ? TrackingPhase.Locked : TrackingPhase.Acquiring,
+			Target = target,
+			Timer = acquireTicks,
+			GraceTimer = graceTicks,
+		};
+
+		switch ( tr.Phase ) {
+			case TrackingPhase.None:
+				if ( target != 0 ) tr = BeginAcquire();
+				break;
+
+			case TrackingPhase.Acquiring:
+				if ( target != 0 && target == tr.Target ) {
+					tr.GraceTimer = graceTicks;
+					if ( tr.Timer <= 1 ) {
+						tr.Phase = TrackingPhase.Locked;
+						tr.Timer = 0;
+					}
+					else tr.Timer--;
+				}
+				else if ( tr.GraceTimer > 0 ) {
+					tr.GraceTimer--;
+				}
+				else {
+					tr = BeginAcquire();
+				}
+				break;
+
+			case TrackingPhase.Locked:
+				if ( target != 0 && target == tr.Target ) {
+					tr.GraceTimer = graceTicks;
+				}
+				else if ( tr.GraceTimer > 0 ) {
+					tr.GraceTimer--;
+				}
+				else if ( decayTicks > 0 ) {
+					tr.Phase = TrackingPhase.Decaying;
+					tr.Timer = decayTicks;
+				}
+				else {
+					tr = BeginAcquire();
+				}
+				break;
+
+			case TrackingPhase.Decaying:
+				if ( target != 0 && target == tr.Target ) {
+					tr.GraceTimer = graceTicks;
+					if ( tr.Timer >= decayTicks ) tr.Phase = TrackingPhase.Locked;
+					else tr.Timer++;
+				}
+				else if ( tr.GraceTimer > 0 ) {
+					tr.GraceTimer--;
+				}
+				else if ( tr.Timer > 0 ) {
+					tr.Timer--;
+				}
+				else {
+					tr = BeginAcquire();
+				}
+				break;
+		}
 	}
 
 	// triggers
@@ -987,11 +1158,25 @@ public sealed class CombatSim {
 						}
 						break;
 
-					// Reach's grenade launcher fires as a latch; holding it to tether the grenade isn't simulated.
 					case "latch":
 					case "latch-rocketlauncher":
-					case "latch-tether":
 						Latch( index, tag, ref t, held, primary, secondary );
+						break;
+
+					// Reach's grenade launcher: fires on pull, holds a tether while kept down, and signals release for EMP detonation.
+					case "latch-tether":
+						if ( t.Tethered ) {
+							if ( held ) {
+								if ( t.TetherTicks < short.MaxValue ) t.TetherTicks++;
+							}
+							else {
+								ReleaseTether( index, ref t );
+								Latch( index, tag, ref t, false, primary, secondary );
+							}
+						}
+						else {
+							Latch( index, tag, ref t, held, primary, secondary );
+						}
 						break;
 
 					// Zoomed, the zoom barrel fires: the BR's two are the same, so it's one burst a press either way.
@@ -1064,6 +1249,13 @@ public sealed class CombatSim {
 		t.Armed = true;
 		DryReset( index, barrel );
 		DryReset( index, secondary );
+	}
+
+	void ReleaseTether( int index, ref TriggerState t ) {
+		var heldTicks = t.TetherTicks;
+		t.Tethered = false;
+		t.TetherTicks = 0;
+		if ( _s.HandOf( index ) is { } hand ) _events?.TetherReleased( hand, index, heldTicks );
 	}
 
 	// Latch-autofire, the plasma pistol: a press let go before the autofire time is a tap, the primary action.
@@ -1191,7 +1383,7 @@ public sealed class CombatSim {
 		ref var slot = ref Slot( index );
 		ref var state = ref CombatState.Barrel( ref slot, b );
 		if ( slot.Age >= 1 && tag.HasFlag( "cannot fire at maximum age" ) && state.DryFired ) return false;
-		if ( state.Phase == BarrelPhase.Recovering || slot.Overheated ) return false;
+		if ( state.Phase == BarrelPhase.Recovering || slot.Overheated || slot.Venting != VentingState.None ) return false;
 
 		if ( tag.Magazine( barrel.Magazine ) is null ) return true;
 		var partial = barrel.HasFlag( "can fire with partial ammo" );
@@ -1384,6 +1576,13 @@ public sealed class CombatSim {
 		b.TicksSinceShot = 0;
 		if ( index == _s.ActiveSlot ) _s.RightShotTicks = (byte)Ticks( DualShotSeconds );
 		else _s.LeftShotTicks = (byte)Ticks( DualShotSeconds );
+		for ( var ti = 0; ti < (tag.NewTriggers?.Count ?? 0) && ti < 2; ti++ ) {
+			if ( tag.Trigger( ti ) is { Behavior: "latch-tether" } trig && trig.PrimaryBarrel == barrelIndex ) {
+				ref var ts = ref CombatState.Trigger( ref slot, ti );
+				ts.Tethered = true;
+				ts.TetherTicks = 0;
+			}
+		}
 		UnzoomBinoculars();
 		return true;
 	}
@@ -1451,9 +1650,16 @@ public sealed class CombatSim {
 	// A reload that starts unzooms, and the zoom stays off until the player zooms again.
 	void ReloadRequest( int index ) {
 		var tag = TagOf( index );
-		var magazine = tag?.Magazine( 0 );
-		if ( magazine is null ) return;
+		if ( tag is null ) return;
 		ref var slot = ref Slot( index );
+		if ( slot.Trigger0.Tethered || slot.Trigger1.Tethered ) return;
+		if ( tag.HeatVentingTime > 0 && slot.Heat > 0 && slot.Venting == VentingState.None ) {
+			if ( slot.Trigger0.Phase != TriggerPhase.Idle || slot.Trigger1.Phase != TriggerPhase.Idle ) return;
+			StartVenting( index, tag );
+			return;
+		}
+		var magazine = tag.Magazine( 0 );
+		if ( magazine is null ) return;
 
 		var shotgun = tag.WeaponType == "shotgun";
 		var next = shotgun ? (slot.Magazine is MagazineState.Continuing or MagazineState.BetweenRounds ? MagazineState.Continuing : MagazineState.Entering) : MagazineState.Reloading;
@@ -1474,6 +1680,25 @@ public sealed class CombatSim {
 		SetMagazine( index, tag, next );
 		SetModel( index, WeaponModelState.Reload1 );
 		if ( _s.HandOf( index ) is { } hand ) _events?.ReloadStarted( hand, index, next, empty );
+	}
+
+	// Starts Reach's manual venting on the reload key, resetting triggers and barrel recoveries.
+	void StartVenting( int index, WeaponTag tag ) {
+		ref var slot = ref Slot( index );
+		var hand = _s.HandOf( index );
+		var fireHeld = hand is { } h && Down( FireButton( h ) );
+		slot.Venting = fireHeld ? VentingState.Held : VentingState.Released;
+		slot.VentingTicks = 0;
+		slot.Trigger0 = default;
+		slot.Trigger1 = default;
+		for ( var b = 0; b < 2; b++ ) {
+			if ( tag.Barrel( b ) is not { } barrel ) continue;
+			ref var state = ref CombatState.Barrel( ref slot, b );
+			state.DryFired = false;
+			EndRecovery( ref state, barrel );
+		}
+		_s.DesiredZoom = -1;
+		if ( hand is { } heldHand ) _events?.VentStarted( heldHand, index );
 	}
 
 	// A reload state's timer is its first person animation; the rounds go in at its primary keyframe, else at its end.
@@ -1643,6 +1868,7 @@ public sealed class CombatSim {
 		if ( _s.Meleeing && (_s.MeleeAgainTick < 0 || _s.MeleeElapsed < _s.MeleeAgainTick) ) return false;
 
 		CancelReloads();
+		StopVenting( _s.ActiveSlot );
 		CompleteSwitches();
 		DropLeft( out _ );
 		_s.DesiredZoom = -1;
@@ -1741,6 +1967,7 @@ public sealed class CombatSim {
 		if ( GrenadeCount( _s.SelectedGrenade ) <= 0 ) return false;
 
 		CancelReloads();
+		StopVenting( _s.ActiveSlot );
 		EndMelee();
 		CompleteSwitches();
 		DropLeft( out _ );

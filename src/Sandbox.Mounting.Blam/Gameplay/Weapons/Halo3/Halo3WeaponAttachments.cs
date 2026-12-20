@@ -74,7 +74,9 @@ internal sealed class Halo3WeaponAttachments
 		bool Overheated,
 		float SinceReadied,
 		float TurnOnTime,
-		bool Stowed = false );
+		bool Stowed = false,
+		bool Venting = false,
+		float VentingTime = 0f );
 
 	float Evaluate( string name, in Inputs input )
 	{
@@ -90,6 +92,8 @@ internal sealed class Halo3WeaponAttachments
 			"primary_ammunition" => i.Ammunition,
 			"primary_charged" => i.Charge,
 			"overheated" => i.Overheated ? 1f : 0f,
+			"is_venting" => i.Venting ? 1f : 0f,
+			"venting_time" => i.VentingTime,
 			"heat" => i.Heat,
 			"age" => i.Age,
 			"weapon_battery_empty" => i.Age >= 0.9999f ? 1f : 0f,

@@ -28,6 +28,7 @@ public sealed partial class Halo3Weapon
 		"idle" => true,
 		"overheated" => slot.Overheated,
 		"overheating" => slot.Overheated && part.Clip( "overheated" ) is null,
+		"vent_loop" => slot.Venting is VentingState.Held or VentingState.Released,
 		"overcharged" => slot.Trigger0.Phase == TriggerPhase.Charged || slot.Trigger1.Phase == TriggerPhase.Charged,
 		"fire_1" or "fire_2" => tag?.HasFlag( "loop fp firing animation" ) == true && part.FireHold > 0,
 		_ => false,
@@ -346,6 +347,9 @@ public sealed partial class Halo3Weapon
 		var mag = tag?.Magazine( 0 );
 		var ammo = mag is { RoundsLoadedMaximum: > 0 } ? (float)slot.Loaded / mag.RoundsLoadedMaximum : (slot.Age < 0.9999f ? 1f : 0f);
 		var charge = HandChargeLevel( hand, slot, tag );
+		var venting = slot.Venting != VentingState.None;
+		var ventingTime = venting && tag?.HeatVentingTime > 0
+			? Math.Clamp( slot.VentingTicks * WorldUnits.TickInterval / tag.HeatVentingTime, 0f, 1f ) : 0f;
 		var inputs = new Halo3WeaponAttachments.Inputs(
 			PrimaryFiring: primaryFiring,
 			DualWielding: DualWielding,
@@ -357,7 +361,9 @@ public sealed partial class Halo3Weapon
 			Age: slot.Age,
 			Overheated: slot.Overheated,
 			SinceReadied: _sinceReadied,
-			TurnOnTime: tag?.TurnOnTime ?? 0f );
+			TurnOnTime: tag?.TurnOnTime ?? 0f,
+			Venting: venting,
+			VentingTime: ventingTime );
 		attachments.Update( inputs, EyePosition, EyeAngles.Forward, renderer, Owner?.GameObject ?? GameObject, visualsEnabled: visualsEnabled );
 	}
 
@@ -508,6 +514,14 @@ public sealed partial class Halo3Weapon
 		if ( part.Action == "overheated" && part.Clip( "o_h_exit" ) is not null ) return "o_h_exit";
 		// The exit starts a tick or two before the weapon recovers, so it never falls back into the overheated loop.
 		if ( part.Action == "o_h_exit" ) return "idle";
+		if ( part.Action == "vent_enter" )
+		{
+			if ( slot.Venting is VentingState.Held or VentingState.Released && part.Clip( "vent_loop" ) is not null ) return "vent_loop";
+			if ( part.Clip( "vent_exit" ) is not null ) return "vent_exit";
+			return "idle";
+		}
+		if ( part.Action == "vent_loop" ) return part.Clip( "vent_exit" ) is not null ? "vent_exit" : "idle";
+		if ( part.Action == "vent_exit" ) return "idle";
 		if ( slot.Overheated )
 		{
 			if ( part.Clip( "overheated" ) is not null ) return "overheated";
@@ -580,8 +594,8 @@ public sealed partial class Halo3Weapon
 
 		// Stop active animation sounds when interrupted by a different state (preserving continuous reload/overheat transitions).
 		var keepSounds = label == previousAction
-			|| label is "reload_continue_empty" or "reload_continue_full" or "reload_exit" or "overheated" or "o_h_exit"
-			|| previousAction == "overheating";
+			|| label is "reload_continue_empty" or "reload_continue_full" or "reload_exit" or "overheated" or "o_h_exit" or "vent_loop" or "vent_exit"
+			|| previousAction is "overheating" or "vent_enter";
 		if ( !keepSounds )
 		{
 			foreach ( var sound in part.Sounds ) if ( sound.IsValid ) sound.Stop( 0.04f );

@@ -32,6 +32,8 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		0 => _state.Frags, 1 => _state.Plasmas, 2 => _state.Spikes, 3 => _state.Firebombs, _ => 0
 	};
 	public float ChargeLevel { get; private set; }
+	public bool IsLocked => _state.Slot0.Tracking.Locked;
+	public bool IsTracking => _state.Slot0.Tracking.Phase != TrackingPhase.None;
 
 	Gen3Mount Mount => Gen3Mount.Find( GameIdent );
 	Halo3CombatData Data => Mount?.Combat;
@@ -62,6 +64,8 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	float _lastHealth = -1;
 	int _airborneTicks;
 	int _soundedZoom = -1;
+	Halo3SoundPlayer.ActiveLoop _trackingLoop;
+	string _trackingLoopTag;
 
 	bool IsAirborne => !(Owner?.Controller?.IsOnGround ?? true);
 
@@ -121,6 +125,13 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	{
 		// Only rounds already transferred at the keyframe survive a switch.
 		if ( !IsProxy && _state.ZoomLevel >= 0 ) PlayZoomSound( -1 );
+		if ( !IsProxy && _state.Slot0.Trigger0.Tethered )
+		{
+			var heldTicks = _state.Slot0.Trigger0.TetherTicks;
+			Halo3Shots.Get( Scene )?.ReleaseTether( GameObject, heldTicks );
+			ReleaseTetherRemote( heldTicks );
+		}
+		StopTrackingSound();
 		if ( !IsProxy ) Unpair();
 		_holsteredAt = Time.Now;
 		_pendingAge = 0;
@@ -186,6 +197,38 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 			_soundedZoom = _state.ZoomLevel;
 			PlayZoomSound( _soundedZoom );
 		}
+		UpdateTrackingSound();
+	}
+
+	void UpdateTrackingSound()
+	{
+		if ( IsProxy || Application.IsDedicatedServer ) return;
+		var tracking = Tag?.TargetTracking.FirstOrDefault();
+		var want = tracking is null ? null : _state.Slot0.Tracking.Phase switch
+		{
+			TrackingPhase.Locked or TrackingPhase.Decaying => tracking.LockedSound,
+			TrackingPhase.Acquiring => tracking.TrackingSound,
+			_ => null,
+		};
+		if ( string.IsNullOrEmpty( want ) )
+		{
+			StopTrackingSound();
+			return;
+		}
+		if ( _trackingLoopTag != want || _trackingLoop is not { IsActive: true } )
+		{
+			StopTrackingSound();
+			_trackingLoopTag = want;
+			_trackingLoop = Halo3SoundPlayer.StartLoop( GameIdent, want, EyePosition, firstPerson: true, source: (GameObject.Id, "tracking") );
+		}
+		_trackingLoop?.Update( EyePosition, 1f );
+	}
+
+	void StopTrackingSound()
+	{
+		_trackingLoop?.Stop( EyePosition, playEnd: false );
+		_trackingLoop = null;
+		_trackingLoopTag = null;
 	}
 
 	void PlayZoomSound( int level )
@@ -262,7 +305,18 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		var target = Halo2.Combat.AutoAim.FindTarget( Halo2Unit.For( Owner.GameObject ), tag, _sim.Current.ZoomLevel,
 			EyePosition, aim, RewindContext.None, out var direction, Data.Spartan?.AutoaimWidth ?? 0 );
 		var barrelTag = tag.Barrel( barrel );
-		var targetId = barrelTag?.HasFlag( "tracks fired projectile" ) == true ? target?.GameObject.Id ?? Guid.Empty : Guid.Empty;
+		Guid targetId;
+		if ( tag.TargetTracking is [_, ..] )
+		{
+			var proj = Data.Projectile( barrelTag?.Projectile );
+			var guided = proj is not null && (proj.GuidedAngularVelocityLower > 0 || proj.GuidedAngularVelocityUpper > 0);
+			var tracking = _sim.Current.SlotOf( slot ).Tracking;
+			targetId = guided && tracking.Locked ? FindTrackTarget( Scene, tracking.Target ) : Guid.Empty;
+		}
+		else
+		{
+			targetId = barrelTag?.HasFlag( "tracks fired projectile" ) == true ? target?.GameObject.Id ?? Guid.Empty : Guid.Empty;
+		}
 		var seed = CombatSim.ShotSeed( (int)HaloTick.Count, Shooter, (int)hand * 2 + barrel );
 		var effectIndex = _firingEffects[Math.Clamp( (int)hand * 2 + barrel, 0, 3 )].Next( barrelTag );
 		Shoot( hand, barrel, shotCount, direction, seed, error, dual, targetId, effectIndex );
@@ -502,6 +556,22 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	void ICombatEvents.ThrowEnded() { }
 	void ICombatEvents.Swap() { }
 	void ICombatEvents.DualPickup() { }
+
+	void ICombatEvents.TetherReleased( Hand hand, int slot, int heldTicks )
+	{
+		Halo3Shots.Get( Scene )?.ReleaseTether( GameObject, heldTicks );
+		ReleaseTetherRemote( heldTicks );
+	}
+
+	[Rpc.Broadcast]
+	void ReleaseTetherRemote( int heldTicks )
+	{
+		if ( RemoteOwner )
+			Halo3Shots.Get( Scene )?.ReleaseTether( GameObject, Math.Clamp( heldTicks, 0, 3600 ) );
+	}
+
+	void ICombatEvents.VentStarted( Hand hand, int slot ) => ViewMessage( "vent_enter", hand );
+	void ICombatEvents.VentEnding( Hand hand, int slot ) => ViewMessage( "vent_exit", hand );
 
 	// Plays one of a Gen3 game's effect or sound tags.
 	internal static GameObject Play( string game, string tag, Vector3 position, Vector3 forward, Vector3 velocity = default,
