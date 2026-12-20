@@ -188,6 +188,6 @@ sealed record Gen3Profile
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
 		// TODO: drop each part from Pending as its Reach reader lands. Objects needs Reach TagLayouts too, with matg's player representations at +0x474 (0x6C, third person unit +0x34) for PlayerRepresentation.
-		Pending = Gen3Parts.Scenario | Gen3Parts.StructureBsp | Gen3Parts.Objects | Gen3Parts.Effects,
+		Pending = Gen3Parts.StructureBsp | Gen3Parts.Objects | Gen3Parts.Effects,
 	};
 }

@@ -21,28 +21,34 @@ public sealed class WaterVolumes
 		var scenario = cache?.Scenario?.Data ?? default;
 		if ( !scenario.IsNull )
 		{
+			var at = cache.Game.Offsets.Scenario;
 			var settings = new Dictionary<string, (float Murkiness, Vector3 Color)>();
-			var skya = scenario.Reference( cache.Game.Offsets.Scenario.SkyParameters );
+			var atgf = at.AtmosphereGlobals >= 0 ? scenario.Reference( at.AtmosphereGlobals ) : null;
+			if ( atgf is not null && !atgf.Data.IsNull )
+			{
+				foreach ( var u in atgf.Data.Block( 0x24, 0x14 ) )
+					settings.TryAdd( u.StringId( 0x00 ) ?? "", (u.F32( 0x04 ), u.Vec3( 0x08 )) );
+			}
+			var skya = scenario.Reference( at.SkyParameters );
 			if ( skya is not null && !skya.Data.IsNull )
 			{
-				foreach ( var u in skya.Data.Block( 0x40, 0x14 ) )
+				foreach ( var u in skya.Data.Block( at.AtmosphereGlobals >= 0 ? 0x38 : 0x40, 0x14 ) )
 					settings.TryAdd( u.StringId( 0x00 ) ?? "", (u.F32( 0x04 ), u.Vec3( 0x08 )) );
 			}
 
-			foreach ( var bsp in scenario.Block( 0x18, 0x6C ) )
+			void ReadDesign( TagEntry design )
 			{
-				var design = bsp.Reference( 0x10 );
 				if ( design is null || design.Data.IsNull )
-					continue;
+					return;
 
 				var groups = new List<string>();
-				foreach ( var g in design.Data.Block( 0x28, 0x4 ) )
+				foreach ( var g in design.Data.Block( at.WaterGroups, 0x4 ) )
 					groups.Add( g.StringId( 0x00 ) ?? "" );
 
-				foreach ( var instance in design.Data.Block( 0x34, 0x2C ) )
+				foreach ( var instance in design.Data.Block( at.WaterInstances, at.WaterInstanceSize ) )
 				{
 					var planes = new List<Vector4>();
-					foreach ( var p in instance.Block( 0x14, 0x10 ) )
+					foreach ( var p in instance.Block( at.WaterInstancePlanes, 0x10 ) )
 						planes.Add( new Vector4( p.Vec3( 0x00 ), p.F32( 0x0C ) ) );
 					if ( planes.Count == 0 )
 						continue;
@@ -50,8 +56,28 @@ public sealed class WaterVolumes
 					var group = instance.I16( 0x00 );
 					var name = group >= 0 && group < groups.Count ? groups[group] : "";
 					var (murkiness, color) = settings.TryGetValue( name, out var setting ) ? setting : (DefaultMurkiness, DefaultColor);
+					if ( at.WaterInstanceHasFog )
+					{
+						var instMurkiness = instance.F32( 0x20 );
+						if ( instMurkiness > 0 )
+						{
+							murkiness = instMurkiness;
+							color = instance.Vec3( 0x10 );
+						}
+					}
 					volumes.Add( new Volume( planes, murkiness, color ) );
 				}
+			}
+
+			if ( at.StructureDesigns >= 0 )
+			{
+				foreach ( var d in scenario.Block( at.StructureDesigns, at.StructureDesignSize ) )
+					ReadDesign( d.Reference( 0 ) );
+			}
+			else if ( at.StructureBspDesign >= 0 )
+			{
+				foreach ( var bsp in scenario.Block( at.StructureBsps, at.StructureBspSize ) )
+					ReadDesign( bsp.Reference( at.StructureBspDesign ) );
 			}
 		}
 		Volumes = volumes;

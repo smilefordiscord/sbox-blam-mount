@@ -19,6 +19,7 @@ public sealed class ScenarioScripts
 	}
 
 	public const uint None = uint.MaxValue;
+	public const int FreeSlotFlags = 0xBABA;
 
 	// Value types of primitives (hs types).
 	public const int Boolean = 5, Real = 6, Short = 7, Long = 8;
@@ -27,24 +28,29 @@ public sealed class ScenarioScripts
 	public IReadOnlyList<Global> Globals { get; }
 	public IReadOnlyList<Node> Nodes => _nodes;
 	readonly Node[] _nodes;
+	internal bool IsReachTypes { get; }
 
 	// Internal so the headless tests can build scripts without a map.
-	internal ScenarioScripts( IReadOnlyList<Script> scripts, IReadOnlyList<Global> globals, Node[] nodes )
+	internal ScenarioScripts( IReadOnlyList<Script> scripts, IReadOnlyList<Global> globals, Node[] nodes, bool isReachTypes = false )
 	{
 		Scripts = scripts;
 		Globals = globals;
 		_nodes = nodes;
+		IsReachTypes = isReachTypes;
 	}
 
 	public bool IsEmpty => Scripts.Count == 0;
 
-	// The node a datum names (its low 16 bits), or null for none.
+	// The node a datum names (its low 16 bits), or null for none or a Reach 0xBABA free slot.
 	public Node? Get( uint datum )
 	{
 		if ( datum == None )
 			return null;
 		var index = (int)(datum & 0xFFFF);
-		return index < _nodes.Length ? _nodes[index] : null;
+		if ( index >= _nodes.Length )
+			return null;
+		var node = _nodes[index];
+		return node.Flags == FreeSlotFlags ? null : node;
 	}
 
 	// A call's arguments, after its function name node.
@@ -99,6 +105,8 @@ public sealed class ScenarioScripts
 		var names = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		foreach ( var node in _nodes )
 		{
+			if ( node.Flags == FreeSlotFlags )
+				continue;
 			if ( FunctionName( node ) is { } function && function.StartsWith( "scenery_animation_start", StringComparison.Ordinal ) && Arguments( node ) is [var first, ..] && Get( first ) is { Text.Length: > 0 } target )
 				names.Add( target.Text );
 		}
@@ -137,10 +145,18 @@ public sealed class ScenarioScripts
 		}
 		static string Name( TagView v ) => System.Text.Encoding.Latin1.GetString( v.Bytes( 0, 0x20 ) ).Split( '\0' )[0];
 
-		var nodes = d.Block( at.ScriptExpressions, 0x18 ).Select( e => new Node( e.U16( 0x2 ), e.U16( 0x4 ), e.U16( 0x6 ), e.U32( 0x8 ), Text( e.U32( 0xC ) ), e.U32( 0x10 ) ) ).ToArray();
-		var scripts = d.Block( at.Scripts, 0x34 ).Select( s => new Script( Name( s ), (ScriptType)s.U16( 0x20 ), s.U16( 0x22 ), s.U32( 0x24 ), s.Block( 0x28, 0x24 ).Select( Name ).ToList(), s.Block( 0x28, 0x24 ).Select( p => (int)p.U16( 0x20 ) ).ToList() ) ).ToList();
+		var nodes = d.Block( at.ScriptExpressions, 0x18 ).Select( e =>
+		{
+			var flags = e.U16( 0x6 );
+			if ( at.ScriptHasFreeSlots && flags == FreeSlotFlags )
+				return new Node( 0, 0, FreeSlotFlags, None, "", None );
+			return new Node( e.U16( 0x2 ), e.U16( 0x4 ), flags, e.U32( 0x8 ), Text( e.U32( 0xC ) ), e.U32( 0x10 ) );
+		} ).ToArray();
+		var scripts = at.ScriptNameIsStringId
+			? d.Block( at.Scripts, at.ScriptSize ).Select( s => new Script( s.StringId( 0 ) ?? "", (ScriptType)s.U16( 0x4 ), s.U16( 0x6 ), s.U32( 0x8 ), s.Block( 0xC, 0x24 ).Select( Name ).ToList(), s.Block( 0xC, 0x24 ).Select( p => (int)p.U16( 0x20 ) ).ToList() ) ).ToList()
+			: d.Block( at.Scripts, at.ScriptSize ).Select( s => new Script( Name( s ), (ScriptType)s.U16( 0x20 ), s.U16( 0x22 ), s.U32( 0x24 ), s.Block( 0x28, 0x24 ).Select( Name ).ToList(), s.Block( 0x28, 0x24 ).Select( p => (int)p.U16( 0x20 ) ).ToList() ) ).ToList();
 		var globals = d.Block( at.ScriptGlobals, 0x28 )
-.Select( g => new Global( Name( g ), g.U16( 0x20 ), g.U32( 0x24 ) ) ).ToList();
-		return new ScenarioScripts( scripts, globals, nodes );
+			.Select( g => new Global( Name( g ), g.U16( 0x20 ), g.U32( 0x24 ) ) ).ToList();
+		return new ScenarioScripts( scripts, globals, nodes, at.ScriptNameIsStringId );
 	}
 }

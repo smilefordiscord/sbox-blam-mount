@@ -14,10 +14,19 @@ namespace Blam
 	/// </summary>
 	public sealed record KillVolumeBox( string Name, Vector3 Forward, Vector3 Left, Vector3 Up, Vector3 Position, Vector3 Extents )
 	{
+		public SectorVolume Sector { get; init; }
+		public bool IsSector => Sector is not null;
+		public bool IsSoftKill { get; init; }
+
 		public bool IsValid =>
-			float.IsFinite( Position.X ) && float.IsFinite( Position.Y ) && float.IsFinite( Position.Z )
-			&& float.IsFinite( Extents.X ) && float.IsFinite( Extents.Y ) && float.IsFinite( Extents.Z )
-			&& MathF.Abs( Extents.X ) > 1e-4f && MathF.Abs( Extents.Y ) > 1e-4f && MathF.Abs( Extents.Z ) > 1e-4f;
+			Sector is not null
+				? Sector.IsValid
+				: float.IsFinite( Position.X ) && float.IsFinite( Position.Y ) && float.IsFinite( Position.Z )
+					&& float.IsFinite( Extents.X ) && float.IsFinite( Extents.Y ) && float.IsFinite( Extents.Z )
+					&& MathF.Abs( Extents.X ) > 1e-4f && MathF.Abs( Extents.Y ) > 1e-4f && MathF.Abs( Extents.Z ) > 1e-4f;
+
+		public static KillVolumeBox FromSector( SectorVolume sector ) =>
+			new( sector.Name, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, sector.Min, sector.Max - sector.Min ) { Sector = sector };
 
 		public static KillVolumeBox Create( string name, Vector3 forward, Vector3 up, Vector3 position, Vector3 extents )
 		{
@@ -44,6 +53,8 @@ namespace Blam
 		/// </summary>
 		public bool Contains( Vector3 point )
 		{
+			if ( Sector is not null )
+				return Sector.Contains( point );
 			if ( !IsValid )
 				return false;
 
