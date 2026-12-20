@@ -20,10 +20,6 @@ public static class WorldVisibility
 	{
 		readonly Stack<int> _nodes = new();
 
-		// Nodes pushed in this walk, by stamp: Reach forge_halo's tree reaches nodes more than once, and walking them again grew the stack past 2^30 entries.
-		int[] _pushed = new int[64];
-		int _stamp;
-
 		public bool Reach( Vector3 min, Vector3 max, ClusterSet clusters )
 		{
 			var center = (min + max) * 0.5f / scale;
@@ -36,16 +32,8 @@ public static class WorldVisibility
 					continue;
 
 				var before = clusters.Count;
-				if ( _pushed.Length < nodes.Count )
-					_pushed = new int[nodes.Count];
-				if ( ++_stamp == int.MaxValue )
-				{
-					Array.Clear( _pushed );
-					_stamp = 1;
-				}
 				_nodes.Clear();
 				_nodes.Push( 0 );
-				_pushed[0] = _stamp;
 				while ( _nodes.Count > 0 )
 				{
 					var (plane, back, front) = nodes[_nodes.Pop()];
@@ -73,11 +61,8 @@ public static class WorldVisibility
 					clusters.Add( first + leaves[leaf] + 1 );
 				return;
 			}
-			if ( child < nodeCount && _pushed[child] != _stamp )
-			{
-				_pushed[child] = _stamp;
+			if ( child < nodeCount )
 				_nodes.Push( child );
-			}
 		}
 	}
 
