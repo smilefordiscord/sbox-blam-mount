@@ -37,7 +37,8 @@ public sealed class DecalSurfaces
 	HashSet<(int, int, int)> _wanted;
 
 	// Null when the lightmap BSP's geometry is stripped. With regions (world boxes around the decals), only triangles in their cells are kept.
-	public static DecalSurfaces Build( StructureBspTag bsp, LightmapBspTag lightmapBsp, RenderGeometry geometry, StructureBspResources resources, IEnumerable<(Vector3 Min, Vector3 Max)> regions = null )
+	// vmf: Reach's inputs to its BSP light, null elsewhere.
+	public static DecalSurfaces Build( StructureBspTag bsp, LightmapBspTag lightmapBsp, RenderGeometry geometry, StructureBspResources resources, IEnumerable<(Vector3 Min, Vector3 Max)> regions = null, VmfBake vmf = null )
 	{
 		if ( !geometry.IsLoaded && !geometry.Load() )
 			return null;
@@ -65,8 +66,8 @@ public sealed class DecalSurfaces
 			if ( cluster.Mesh < 0 || cluster.Mesh >= geometry.Meshes.Count )
 				continue;
 			var mesh = geometry.Meshes[cluster.Mesh];
-			var uv = geometry.Buffer( mesh.VertexBuffers[GeometryMesh.SlotLightmapTexCoord] ) is { Format: 4 } b ? RenderGeometry.DecodeLightmapTexCoords( b ) : null;
-			surfaces.Add( geometry, mesh, null, null, uv is null ? DecalSurfaceLighting.Unlit : DecalSurfaceLighting.PerPixel, uv, null );
+			var (lighting, uv, light) = BspSurfaceLighting.Cluster( geometry, mesh, lightmapBsp, cluster.Index, vmf );
+			surfaces.Add( geometry, mesh, null, null, lighting, uv, light );
 		}
 
 		if ( resources is not null )
@@ -79,32 +80,12 @@ public sealed class DecalSurfaces
 				if ( definition.Mesh < 0 || definition.Mesh >= geometry.Meshes.Count )
 					continue;
 				var compression = definition.Compression >= 0 && definition.Compression < geometry.Compression.Count ? geometry.Compression[definition.Compression] : GeometryCompression.Identity;
-				var (lighting, uv, light) = InstanceLighting( geometry, lightmapBsp, instance );
+				var (lighting, uv, light) = BspSurfaceLighting.Instance( geometry, lightmapBsp, instance, vmf );
 				surfaces.Add( geometry, geometry.Meshes[definition.Mesh], compression, instance, lighting, uv, light );
 			}
 		}
 
 		return surfaces;
-	}
-
-	// The same rule as StructureBspBuilder.InstanceLighting: lightmap texcoords, else per-vertex SH, else the probe as constant SH.
-	static (DecalSurfaceLighting, Vector2[], VertexLighting[]) InstanceLighting( RenderGeometry geometry, LightmapBspTag lightmapBsp, StructureInstance instance )
-	{
-		if ( instance.Index >= lightmapBsp.Instances.Count )
-			return (DecalSurfaceLighting.Unlit, null, null);
-
-		var lit = lightmapBsp.Instances[instance.Index];
-		if ( lit.LightprobeTexture >= 0 && instance.LightmapTexCoords >= 0 && instance.LightmapTexCoords < geometry.PerInstanceLightmapTexCoords.Count
-			&& geometry.Buffer( geometry.PerInstanceLightmapTexCoords[instance.LightmapTexCoords] ) is { Format: 4 } uv )
-			return (DecalSurfaceLighting.PerPixel, RenderGeometry.DecodeLightmapTexCoords( uv ), null);
-
-		if ( lit.PerVertex >= 0 && lit.PerVertex < lightmapBsp.PerVertexBuffers.Count && geometry.Buffer( lightmapBsp.PerVertexBuffers[lit.PerVertex] ) is { Format: 6 } sh )
-			return (DecalSurfaceLighting.PerVertex, null, RenderGeometry.DecodeVertexLighting( sh ));
-
-		if ( lit.Probe >= 0 && lightmapBsp.Probe( lit.Probe ) is { } probe )
-			return (DecalSurfaceLighting.PerVertex, null, [probe]);
-
-		return (DecalSurfaceLighting.Unlit, null, null);
 	}
 
 	void Add( RenderGeometry geometry, GeometryMesh mesh, GeometryCompression? compression, StructureInstance instance, DecalSurfaceLighting lighting, Vector2[] uv, VertexLighting[] light )

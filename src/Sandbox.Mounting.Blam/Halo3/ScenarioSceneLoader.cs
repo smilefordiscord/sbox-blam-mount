@@ -115,9 +115,9 @@ sealed class ScenarioSceneLoader( string mapPath, MccMaps maps, bool sky = false
 				Halo3FlareBuilder.Build( Host, cache, Models );
 			var flaresMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
-			// Sound scenery and cluster background sounds (LevelSounds.cs).
+			// Sound scenery and cluster background sounds (LevelSounds.cs), filtered to the scene's active BSPs.
 			lapStart = System.Diagnostics.Stopwatch.GetTimestamp();
-			LevelSounds.Build( Host, cache );
+			LevelSounds.Build( Host, cache, new ScenarioStructureBsps( cache ).SceneBsps.Select( b => b.Index ).ToHashSet() );
 			var soundsMs = System.Diagnostics.Stopwatch.GetElapsedTime( lapStart ).TotalMilliseconds;
 
 			// Effect scenery and objects' effects at rest (Halo3Effects.cs). h3-effects

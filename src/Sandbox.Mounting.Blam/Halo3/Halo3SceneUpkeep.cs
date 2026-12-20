@@ -32,9 +32,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	Halo3ScreenEffects _screenEffects;
 	Halo3Visr _visr;
 	TagEntry _visrCameraFx;
-	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg height fog.
+	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg palette, one entry of which the camera's cluster picks.
 	ReachGrading? _reachGrading;
-	AtmosphereFogTag _reachFog;
+	AtmosphereFogTag[] _reachFogs;
 	Halo3Distortion _distortion;
 	Halo3PatchyFog _patchyFog;
 	WaterVolumes _water;
@@ -182,7 +182,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			var reach = cache.Game.Look == Gen3Look.Reach;
 			_screenEffects = new Halo3ScreenEffects( reach ? null : ScreenEffectTag.ForScenario( cache ) );
 			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
-			_reachFog = reach ? AtmosphereFogTag.ForScenario( cache ) : null;
+			_reachFogs = reach ? AtmosphereFogTag.Palette( cache ) : null;
 			Halo3ScreenEffects.Register( Scene, _screenEffects );
 			_visr = Halo3Visr.For( cache, Scene, marker );
 			_distortion = new Halo3Distortion();
@@ -369,9 +369,9 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// Reach's fog table constants for the camera's height (ReachFogConstants), on the scene for halo3_shader's ReachFog.
 	void KeepReachFog( Vector3 eye )
 	{
-		if ( _reachFog is null )
+		if ( _reachFogs is null || AtmosphereFogTag.ForCluster( _reachFogs, _atmospherics.FogOf( _cluster ) ) is not { } fog )
 			return;
-		var c = ReachFogConstants.Build( _reachFog, eye.z / Halo3Mount.WorldScale );
+		var c = ReachFogConstants.Build( fog, eye.z / Halo3Mount.WorldScale );
 		var a = Scene.RenderAttributes;
 		static Vector4 V( System.Numerics.Vector4 v ) => new( v.X, v.Y, v.Z, v.W );
 		a.Set( "Halo3ReachFogAtm0", V( c.Atm0 ) );

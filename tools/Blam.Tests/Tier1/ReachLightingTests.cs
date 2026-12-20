@@ -100,5 +100,31 @@ public sealed class ReachLightingTests
 		Assert.Equal( new Vector3( 0.5f, 0, 2 ), lit[0].C2 );
 		Assert.Equal( new Vector3( 4f / 9f, 1, 1 ), lit[0].C3 );
 		Assert.Equal( Vector3.Zero, lit[0].Intensity );
+
+		var unlit = ReachVmf.PerVertex( [new ReachVertexLighting( 1, 1, Vector3.One, Vector3.One )], 1, directions, analytic: false );
+		Assert.Equal( new Vector3( 0, 1, 1 ), unlit[0].C3 );
+	}
+
+	[Fact]
+	public void SkySunIdsAreTheBeefWordWithAnySkyIndex()
+	{
+		Assert.True( ReachVmf.IsSkySun( ReachVmf.SkySunLight ) );
+		Assert.True( ReachVmf.IsSkySun( 0xFFBEEF01 ) );
+		Assert.False( ReachVmf.IsSkySun( 0 ) );
+		Assert.False( ReachVmf.IsSkySun( 0xFF000072 ) );
+		Assert.Equal( 1f, ReachVmf.NoAnalyticLight.Intensity.X );
+	}
+
+	[Fact]
+	public void ClusterFogPicksItsPaletteEntryElseTheFirst()
+	{
+		var interior = SwordSlayerFog with { DistanceBias = 0 };
+		AtmosphereFogTag[] palette = [SwordSlayerFog, interior];
+		Assert.Same( interior, AtmosphereFogTag.ForCluster( palette, 1 ) );
+		Assert.Same( SwordSlayerFog, AtmosphereFogTag.ForCluster( palette, 0 ) );
+		Assert.Same( SwordSlayerFog, AtmosphereFogTag.ForCluster( palette, -1 ) );
+		Assert.Same( SwordSlayerFog, AtmosphereFogTag.ForCluster( palette, 2 ) );
+		Assert.Same( interior, AtmosphereFogTag.ForCluster( [null, interior], -1 ) );
+		Assert.Null( AtmosphereFogTag.ForCluster( [], 0 ) );
 	}
 }

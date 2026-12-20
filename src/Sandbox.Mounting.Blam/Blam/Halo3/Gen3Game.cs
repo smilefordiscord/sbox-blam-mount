@@ -55,6 +55,18 @@ public sealed record Gen3Game
 	// Horizontal reference FOV the weapon projection and HUD reticles are authored for (70 in Halo 3/ODST, 78 in Reach).
 	public float ReferenceFovDegrees { get; init; } = 70f;
 
+	// Combat-class makeup gain in dB (Halo 3/ODST author combat classes at -12..-15 dB so +10 dB restores headroom; Reach authors them at -3..-9 dB so 0 dB uses them as authored).
+	public float CombatMakeupDb { get; init; } = 10f;
+
+	// Whether Reach's extra combat sound classes (54..64, 67..69) count as combat classes.
+	public bool HasReachCombatSoundClasses { get; init; }
+
+	public bool IsCombatSoundClass( int soundClass ) =>
+		soundClass is (>= 0 and <= 15) or (>= 20 and <= 26) or 37 or 50 or 51
+		|| (HasReachCombatSoundClasses && soundClass is (>= 54 and <= 64) or (>= 67 and <= 69));
+
+	public float SoundMakeupDecibels( int soundClass ) => IsCombatSoundClass( soundClass ) ? CombatMakeupDb : 0f;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -78,6 +90,8 @@ public sealed record Gen3Game
 		StaticLighting = Gen3StaticLighting.DualVmf,
 		Look = Gen3Look.Reach,
 		ReferenceFovDegrees = 78f,
+		CombatMakeupDb = 0f,
+		HasReachCombatSoundClasses = true,
 		Offsets = Halo3.Offsets with
 		{
 			SoundClasses = Halo3.Offsets.SoundClasses with
@@ -89,7 +103,10 @@ public sealed record Gen3Game
 				DontPlayDistance = 0x40,
 				AttackDistance = 0x44,
 				MinimumDistance = 0x48,
+				SustainBeginDistance = 0x4C,
+				SustainEndDistance = 0x50,
 				MaximumDistance = 0x54,
+				SustainDecibels = 0x58,
 				GainMin = 0x5C,
 				GainMax = 0x60,
 			},
@@ -101,12 +118,17 @@ public sealed record Gen3Game
 				PlaybackDontPlayDistance = 0x10,
 				PlaybackAttackDistance = 0x14,
 				PlaybackMinimumDistance = 0x18,
+				PlaybackSustainBeginDistance = 0x1C,
+				PlaybackSustainEndDistance = 0x20,
 				PlaybackMaximumDistance = 0x24,
+				PlaybackSustainDecibels = 0x28,
 				PlaybackGainBase = 0x2C,
 				PlaybackGainVariance = 0x30,
 				PlaybackRandomPitchBounds = 0x34,
+				PitchRangeDistancesBlock = 0x34,
 				PitchRangeParametersBlock = 0x40,
 				PitchRangeParameterSize = 0x10,
+				PitchRangeParameterDistanceIndex = 0x02,
 				PitchRangeParameterBendBounds = 0x04,
 				PitchRangeParameterMaxGainBounds = 0x08,
 				PitchRangesBlock = 0x4C,
@@ -153,6 +175,9 @@ public sealed record Gen3Game
 				AcousticsInsideSound = 0x30,
 				BspClustersBlock = 0x138,
 				BspClusterSize = 0x8C,
+				SoundSceneryDistanceMin = 0x78,
+				SoundSceneryDistanceMax = 0x84,
+				SoundSceneryDistances = 0x6C,
 			},
 			RenderGeometry = Halo3.Offsets.RenderGeometry with
 			{
@@ -451,6 +476,7 @@ public sealed record Gen3Game
 				ClusterMesh = 0x40,
 				ClusterDecoratorGrids = 0x50,
 				ClusterCubemaps = 0x80,
+				ClusterFog = 0x19,
 				CubemapIndex = 0x2,
 				CubemapReferencePoints = 0x4,
 				Materials = 0x144,
@@ -482,6 +508,25 @@ public sealed record Gen3Game
 				Instances = 0x60,
 				InstanceSize = 0xC,
 				Probes = -1,
+				Scales = [0x18],
+				LightprobeArray = 0x2C,
+				IntensityArray = 0x1C,
+				SceneryProbes = -1,
+				ClusterPerVertexOffset = 4,
+				InstanceAnalyticLight = 8,
+				VmfProbes = 0x6C,
+				VmfAirProbes = 0x12C,
+				VmfSceneryProbes = 0x138,
+				VmfMachineProbes = 0x144,
+			},
+			ScenarioLightmap = Halo3.Offsets.ScenarioLightmap with
+			{
+				AirProbes = 0x10,
+				AirProbeSize = 0x38,
+				SceneryProbes = 0x1C,
+				SceneryProbeSize = 0x2C,
+				MachineProbes = 0x28,
+				MachinePointSize = 0x30,
 			},
 			DecoratorSet = Halo3.Offsets.DecoratorSet with
 			{
