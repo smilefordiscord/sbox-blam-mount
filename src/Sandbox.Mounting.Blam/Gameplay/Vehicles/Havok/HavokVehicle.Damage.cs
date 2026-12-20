@@ -91,6 +91,17 @@ public sealed partial class HavokVehicle
 						if ( string.Equals( Definition.RegionNames[i], action.Region, StringComparison.OrdinalIgnoreCase ) ) _sim?.SetRegionDamageState( i, action.NewState );
 					SetRegionState( action.Region ?? "", action.NewState, action.PermutationName ?? "", action.GenericEffect ?? "", action.EffectMarker ?? "" );
 					break;
+				case DestructibleActionKind.LoopingEffect:
+					SetSectionLoop( action.NewState, action.GenericEffect ?? "", action.EffectMarker ?? "" );
+					break;
+				case DestructibleActionKind.EjectSeat:
+					foreach ( var seat in AllSeats().ToArray() )
+					{
+						if ( !string.Equals( seat.Tag?.Label, action.Region, StringComparison.OrdinalIgnoreCase ) || seat.GetOccupant() is not { IsValid: true } rider ) continue;
+						seat.PlaceExits( rider );
+						seat.Eject( rider );
+					}
+					break;
 			}
 		}
 		_damageActions.Clear();
@@ -133,6 +144,18 @@ public sealed partial class HavokVehicle
 		var frame = DamageMarker( marker );
 		var effect = HaloExplosiveBarrel.SpawnEffectPrefab( GameIdent, loopingEffect, frame.Position, frame.Rotation, looping: true, muteSounds: false, parent: _renderer.GameObject );
 		if ( effect.IsValid() ) _regionLoops[region] = effect;
+	}
+
+	// Reach: a damage section's looping effect on every machine, replacing the one before; an empty effect stops it.
+	[Rpc.Broadcast( NetFlags.HostOnly )]
+	void SetSectionLoop( int section, string loopingEffect, string marker )
+	{
+		var key = $"#section{section}";
+		if ( _regionLoops.Remove( key, out var previous ) && previous.IsValid() ) previous.Destroy();
+		if ( string.IsNullOrEmpty( loopingEffect ) || Application.IsHeadless || !_renderer.IsValid() ) return;
+		var frame = DamageMarker( marker );
+		var effect = HaloExplosiveBarrel.SpawnEffectPrefab( GameIdent, loopingEffect, frame.Position, frame.Rotation, looping: true, muteSounds: false, parent: _renderer.GameObject );
+		if ( effect.IsValid() ) _regionLoops[key] = effect;
 	}
 
 	void CleanupDamage()

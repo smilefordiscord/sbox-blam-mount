@@ -14,7 +14,6 @@ using Vector3 = System.Numerics.Vector3;
 // Explicitly skips models that qualify as explosive barrels (handled by ExplosiveBarrelReader).
 public static class DestructiblePropReader
 {
-	const float RadToDeg = 180f / MathF.PI;
 	static readonly TagClass CrateClass = new( "bloc" );
 	static readonly TagClass SceneryClass = new( "scen" );
 	static readonly TagClass DamageEffectClass = new( "jpt!" );
@@ -74,6 +73,8 @@ public static class DestructiblePropReader
 	{
 		var hd = hlmt.Data;
 		var at = hlmt.Cache.Game.Offsets.Model;
+		if ( at.DamageModel >= 0 )
+			return TryReadReach( hlmt, modelPath, filter );
 		if ( at.DamageInfo < 0 )
 			return null;
 		var dmgInfos = hd.Block( at.DamageInfo, 0xA4 );
@@ -146,7 +147,7 @@ public static class DestructiblePropReader
 					genEffPath = NormalizePath( rGenEff.Path );
 					hasBreakEffect = true;
 					if ( !effects.ContainsKey( genEffPath ) )
-						effects[genEffPath] = ReadEffectMeta( rGenEff, genEffPath );
+						effects[genEffPath] = ExplosiveBarrelReader.ReadEffectMeta( rGenEff, genEffPath );
 				}
 
 				string specEffPath = null;
@@ -155,7 +156,7 @@ public static class DestructiblePropReader
 					specEffPath = NormalizePath( rSpecEff.Path );
 					hasBreakEffect = true;
 					if ( !effects.ContainsKey( specEffPath ) )
-						effects[specEffPath] = ReadEffectMeta( rSpecEff, specEffPath );
+						effects[specEffPath] = ExplosiveBarrelReader.ReadEffectMeta( rSpecEff, specEffPath );
 				}
 
 				string delayEffPath = null;
@@ -164,7 +165,7 @@ public static class DestructiblePropReader
 					delayEffPath = NormalizePath( rDelayEff.Path );
 					hasBreakEffect = true;
 					if ( !effects.ContainsKey( delayEffPath ) )
-						effects[delayEffPath] = ReadEffectMeta( rDelayEff, delayEffPath );
+						effects[delayEffPath] = ExplosiveBarrelReader.ReadEffectMeta( rDelayEff, delayEffPath );
 				}
 
 				string dmgPath = null;
@@ -172,7 +173,7 @@ public static class DestructiblePropReader
 				{
 					dmgPath = NormalizePath( rDmg.Path );
 					if ( !damageEffects.TryGetValue( dmgPath, out var jpt ) )
-						damageEffects[dmgPath] = jpt = ReadDamageEffect( rDmg, dmgPath );
+						damageEffects[dmgPath] = jpt = ExplosiveBarrelReader.ReadDamageEffect( rDmg, dmgPath );
 					if ( jpt.DamageUpperBoundMax > 0 && jpt.CutoffRadius > 0 )
 						hasDamagingExplosion = true;
 				}
@@ -236,6 +237,59 @@ public static class DestructiblePropReader
 			damageConstraints.Count > 0 ? damageConstraints : null,
 			physicsConstraints,
 			regionExclusiveBones );
+	}
+
+	// Reach's damage info through the same filters and outputs.
+	static DestructiblePropDefinition TryReadReach( TagEntry hlmt, string modelPath, bool filter )
+	{
+		var damageEffects = new Dictionary<string, BarrelDamageEffect>( StringComparer.OrdinalIgnoreCase );
+		var effects = new Dictionary<string, BarrelEffectMeta>( StringComparer.OrdinalIgnoreCase );
+		if ( ReachModelDamage.Read( hlmt, e => ExplosiveBarrelReader.Effect( e, effects ), d => ExplosiveBarrelReader.DamageEffect( d, damageEffects ) ) is not { } damage )
+			return null;
+
+		var responses = damage.Sections.SelectMany( s => s.InstantResponses ).ToList();
+		var destroys = responses.Any( r => r.Flags.HasFlag( BarrelInstantResponseFlags.DestroysObject ) );
+		var explodes = responses.Any( r => r.TransitionDamageEffect is { } jpt && damageEffects[jpt] is { DamageUpperBoundMax: > 0, CutoffRadius: > 0 } );
+		var regions = responses.Any( r => (!string.IsNullOrEmpty( r.Region ) && r.NewState > 0) || (!string.IsNullOrEmpty( r.SecondaryRegion ) && r.SecondaryNewState > 0) || r.MoreRegions?.Any( t => t.NewState > 0 ) == true );
+		var breaks = responses.Any( r => r.TransitionEffect is not null || r.SpecificTransitionEffect is not null || r.DelayEffect is not null || r.LoopingEffect is not null );
+		var constraintDamage = responses.Any( r => r.ConstraintDamageType != DestructibleConstraintDamageType.None && !string.IsNullOrEmpty( r.ConstraintName ) );
+		if ( filter && destroys && explodes )
+			return null;
+		if ( filter && !destroys && !regions && !breaks && !constraintDamage )
+			return null;
+
+		var at = hlmt.Cache.Game.Offsets.Model;
+		var materials = new List<BarrelMaterial>();
+		foreach ( var m in hlmt.Data.Block( at.Materials, 0x14 ) )
+			materials.Add( new BarrelMaterial( m.StringId( 0x0 ) ?? "", m.StringId( 0xC ) ?? "", m.I16( 0x6 ) ) );
+
+		List<DestructiblePhysicsConstraint> physicsConstraints = null;
+		Dictionary<string, IReadOnlyList<string>> regionExclusiveBones = null;
+		if ( constraintDamage || damage.DamageConstraints.Count > 0 || regions )
+			ReadPhysicsConstraintsAndRegions( hlmt, out physicsConstraints, out regionExclusiveBones );
+
+		return new DestructiblePropDefinition(
+			hlmt.Cache.Game.Ident,
+			modelPath,
+			damage.MaximumVitality,
+			damage.IndirectSection,
+			damage.IndirectMaterial,
+			damage.MinimumStunDamage,
+			damage.StunTime,
+			damage.RechargeFraction,
+			damage.HealthRechargeVelocity,
+			damage.CannotDie,
+			false,
+			materials,
+			damage.Sections,
+			ReadVariantStates( hlmt.Data, at, effects ),
+			damageEffects,
+			effects,
+			damage.DamageConstraints.Count > 0 ? damage.DamageConstraints : null,
+			physicsConstraints,
+			regionExclusiveBones,
+			damage.BodySection,
+			damage.RechargeFractions );
 	}
 
 	static void ReadPhysicsConstraintsAndRegions(
@@ -391,19 +445,19 @@ public static class DestructiblePropReader
 							continue;
 
 						var permName = s.StringId( 0x0 ) ?? "";
-						var loopEff = s.Reference( 0x8 );
+						var loopEff = at.PermutationStateLoopingEffect >= 0 ? s.Reference( at.PermutationStateLoopingEffect ) : null;
 						string loopPath = null;
 						if ( EffectTag.IsEffect( loopEff ) && !string.IsNullOrEmpty( loopEff.Path ) )
 						{
 							loopPath = NormalizePath( loopEff.Path );
 							if ( !effects.ContainsKey( loopPath ) )
-								effects[loopPath] = ReadEffectMeta( loopEff, loopPath );
+								effects[loopPath] = ExplosiveBarrelReader.ReadEffectMeta( loopEff, loopPath );
 						}
 
 						if ( string.IsNullOrEmpty( permName ) && string.IsNullOrEmpty( loopPath ) )
 							continue;
 
-						var marker = s.StringId( 0x18 ) ?? "";
+						var marker = at.PermutationStateMarker >= 0 ? s.StringId( at.PermutationStateMarker ) ?? "" : "";
 						var key = (rName.ToLowerInvariant(), (int)state);
 
 						if ( !byKey.TryGetValue( key, out var existing ) )
@@ -428,119 +482,6 @@ public static class DestructiblePropReader
 			list.Add( byKey[key] );
 		return list;
 	}
-
-	static BarrelDamageEffect ReadDamageEffect( TagEntry tag, string path )
-	{
-		var d = tag.Data;
-		var l = tag.Cache.Layouts.DamageEffect;
-
-		var radius = d.Vec2( l.Offset( "radius" ) );
-		var flags = d.U32( l.Offset( "effect flags" ) );
-		var lower = d.F32( l.Offset( "damage lower bound" ) );
-		var upper = d.Vec2( l.Offset( "damage upper bound" ) );
-		var accel = d.F32( l.Offset( "instantaneous acceleration" ) );
-		var shakeRadius = d.F32( l.Offset( "shake radius" ) );
-
-		var impulseDur = d.F32( l.Offset( "temporary camera impulse duration" ) );
-		var impulseFade = EnumName( TagLayouts.Options.TransitionFunction, d.I16( l.Offset( "temporary camera impulse fade function" ) ) );
-		var impulseRot = d.F32( l.Offset( "temporary camera impulse rotation" ) ) * RadToDeg;
-		var impulsePush = d.F32( l.Offset( "temporary camera impulse pushback" ) );
-		var impulseJitter = d.Vec2( l.Offset( "temporary camera impulse jitter" ) );
-
-		var shakeDur = d.F32( l.Offset( "camera shaking duration" ) );
-		var shakeFalloff = EnumName( TagLayouts.Options.TransitionFunction, d.I16( l.Offset( "camera shaking falloff function" ) ) );
-		var shakeTrans = d.F32( l.Offset( "camera shaking random translation" ) );
-		var shakeRot = d.F32( l.Offset( "camera shaking random rotation" ) ) * RadToDeg;
-		var shakeWobble = EnumName( TagLayouts.Options.WaveFunction, d.I16( l.Offset( "camera shaking wobble function" ) ) );
-		var shakePeriod = d.F32( l.Offset( "camera shaking wobble function period" ) );
-		var shakeWeight = d.F32( l.Offset( "camera shaking wobble weight" ) );
-
-		var sound = d.Reference( l.Offset( "sound" ) );
-		var soundPath = sound is { Address: not 0 } && !string.IsNullOrEmpty( sound.Path ) ? NormalizePath( sound.Path ) : null;
-
-		return new BarrelDamageEffect(
-			path,
-			radius.X,
-			radius.Y > 0 ? radius.Y : radius.X,
-			(flags & 1u) != 0,
-			lower,
-			upper.X,
-			MathF.Max( upper.X, upper.Y ),
-			accel,
-			shakeRadius,
-			shakeDur,
-			shakeFalloff,
-			shakeTrans,
-			shakeRot,
-			shakeWobble,
-			shakePeriod,
-			shakeWeight,
-			impulseDur,
-			impulseFade,
-			impulseRot,
-			impulsePush,
-			impulseJitter.X,
-			impulseJitter.Y,
-			soundPath );
-	}
-
-	static BarrelEffectMeta ReadEffectMeta( TagEntry tag, string path )
-	{
-		var eff = new EffectTag( tag );
-		var loopingSound = eff.LoopingSound is { Address: not 0 } && !string.IsNullOrEmpty( eff.LoopingSound.Path )
-			? NormalizePath( eff.LoopingSound.Path )
-			: null;
-
-		var debris = new List<BarrelDebrisPart>();
-		var accelerations = new List<BarrelAcceleration>();
-		var parallel = (eff.Flags & 0x2) != 0;
-		var cursor = 0f;
-
-		foreach ( var ev in eff.Events )
-		{
-			if ( ev.Disabled )
-				continue;
-
-			var delay = parallel ? ev.Delay.X : cursor + ev.Delay.X;
-			var duration = MathF.Max( ev.Duration.X, 1f / 30f );
-			if ( !parallel )
-				cursor = delay + duration;
-
-			foreach ( var part in ev.Parts )
-			{
-				if ( part.Type is null || !ObjectTag.IsObject( part.Type ) )
-					continue;
-
-				var obj = new ObjectTag( part.Type );
-				if ( obj.Model is not { Address: not 0 } fragHlmt || string.IsNullOrEmpty( fragHlmt.Path ) )
-					continue;
-
-				var loc = part.Location >= 0 && part.Location < eff.Locations.Count ? eff.Locations[part.Location] : "";
-				debris.Add( new BarrelDebrisPart(
-					NormalizePath( fragHlmt.Path ),
-					loc,
-					part.VelocityBounds.X,
-					part.VelocityBounds.Y,
-					part.VelocityConeAngle,
-					part.AngularVelocityBounds.X,
-					part.AngularVelocityBounds.Y ) );
-			}
-
-			foreach ( var ac in ev.Accelerations )
-			{
-				if ( MathF.Abs( ac.Acceleration ) < 1e-5f )
-					continue;
-
-				var loc = ac.Location >= 0 && ac.Location < eff.Locations.Count ? eff.Locations[ac.Location] : "";
-				accelerations.Add( new BarrelAcceleration( loc, delay, duration, ac.Acceleration, ac.InnerConeAngle, ac.OuterConeAngle ) );
-			}
-		}
-
-		return new BarrelEffectMeta( path, loopingSound, debris, accelerations );
-	}
-
-	static string EnumName( string[] options, int value ) =>
-		value >= 0 && value < options.Length ? options[value] : options[0];
 
 	static string NormalizePath( string path ) => path.Replace( '\\', '/' );
 }

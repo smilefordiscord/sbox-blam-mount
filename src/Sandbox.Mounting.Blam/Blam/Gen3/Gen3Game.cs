@@ -265,7 +265,7 @@ public sealed record Gen3Game
 				ObjectShifts = [(0xF8, 0x70)],
 			},
 
-			// hlmt: an imposter model in place of the LOD model, variants at 0x84 with a 16-byte region index table, larger region, permutation and object elements, smaller permutation states; damage sections on the model itself.
+			// hlmt: an imposter model in place of the LOD model, variants at 0x84 with a 16-byte region index table, larger region, permutation and object elements, smaller permutation states without looping effects; damage info on the model itself.
 			Model = Halo3.Offsets.Model with
 			{
 				LodRenderModel = -1,
@@ -278,6 +278,8 @@ public sealed record Gen3Game
 				PermutationSize = 0x24,
 				PermutationStateSize = 0xC,
 				ObjectSize = 0x20,
+				PermutationStateLoopingEffect = -1,
+				PermutationStateMarker = -1,
 				Materials = 0xB4,
 				DamageInfo = -1,
 				DamageModel = 0xCC,

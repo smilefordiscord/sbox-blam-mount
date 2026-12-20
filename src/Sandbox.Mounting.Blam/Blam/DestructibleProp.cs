@@ -61,6 +61,7 @@ public sealed record DestructiblePhysicsConstraint(
 // Engine-free definition of a non-explosive destructible Halo 2 or Halo 3 crate/scenery object
 // (barricades, glass panels, bridge latches, shutters, pallets, crates, shields), read from its hlmt, jpt!, effe and phmo tags.
 // Explosive barrels (objects that both destroy themselves and detonate a damaging jpt!) are explicitly excluded.
+// Reach keeps the body in a damage section: BodySection names it, its health is the body's, and RechargeFractions are the steps the body recharges up to.
 public sealed record DestructiblePropDefinition(
 	string GameIdent,
 	string ModelPath,
@@ -80,7 +81,9 @@ public sealed record DestructiblePropDefinition(
 	IReadOnlyDictionary<string, BarrelEffectMeta> Effects,
 	IReadOnlyList<DestructibleDamageConstraint> DamageConstraints = null,
 	IReadOnlyList<DestructiblePhysicsConstraint> PhysicsConstraints = null,
-	IReadOnlyDictionary<string, IReadOnlyList<string>> RegionExclusiveBones = null );
+	IReadOnlyDictionary<string, IReadOnlyList<string>> RegionExclusiveBones = null,
+	int BodySection = -1,
+	IReadOnlyList<float> RechargeFractions = null );
 
 // What DestructiblePropState asks its host to perform on a tick or hit.
 public enum DestructibleActionKind
@@ -95,6 +98,10 @@ public enum DestructibleActionKind
 	LoosenConstraint,
 	// Destroys/breaks a Havok constraint so the bodies detach freely.
 	DestroyConstraint,
+	// Reach: a section's looping effect, replacing the one before (NewState is the section, GenericEffect null stops it).
+	LoopingEffect,
+	// Reach: the rider of the seat labelled Region gets out.
+	EjectSeat,
 }
 
 public readonly record struct DestructibleAction(
@@ -131,9 +138,11 @@ public sealed class DestructiblePropState
 	readonly HashSet<string> _loosenedConstraints = new( StringComparer.OrdinalIgnoreCase );
 	readonly HashSet<string> _destroyedConstraints = new( StringComparer.OrdinalIgnoreCase );
 	readonly Func<float> _nextRandom;
+	readonly bool[] _looping;
 	float _body = 1f;
 	int _bodyStunTicks;
 	bool _destroying;
+	bool _skipEffects;
 
 	public DestructiblePropDefinition Definition => _def;
 	public bool Dead { get; private set; }
@@ -148,6 +157,7 @@ public sealed class DestructiblePropState
 		_def = definition ?? throw new ArgumentNullException( nameof( definition ) );
 		_nextRandom = nextRandom ?? (() => 0.5f);
 		_sections = new SectionState[definition.DamageSections.Count];
+		_looping = new bool[_sections.Length];
 		for ( var i = 0; i < _sections.Length; i++ )
 			_sections[i] = new SectionState { Health = 1f, Pending = -1 };
 	}
@@ -169,6 +179,7 @@ public sealed class DestructiblePropState
 			return;
 
 		var fraction = damagePoints / _def.MaximumVitality;
+		var bodyFraction = 0f;
 		var sectionIndex = ResolveSection( areaOfEffect, globalMaterial, strictMaterial );
 		if ( sectionIndex >= 0 && sectionIndex < _sections.Length )
 		{
@@ -191,6 +202,13 @@ public sealed class DestructiblePropState
 				if ( Destroyed )
 					return;
 			}
+
+			if ( section.Transfers is { Count: > 0 } )
+			{
+				bodyFraction = Transfer( sectionIndex, fraction, areaOfEffect, specialDeath, actions );
+				if ( Destroyed )
+					return;
+			}
 		}
 
 		if ( Dead )
@@ -199,8 +217,10 @@ public sealed class DestructiblePropState
 		var absorbs = sectionIndex >= 0 && sectionIndex < _def.DamageSections.Count
 			&& _def.DamageSections[sectionIndex].Flags.HasFlag( BarrelDamageSectionFlags.AbsorbsBodyDamage );
 		if ( !absorbs )
+			bodyFraction += fraction;
+		if ( bodyFraction > 0 )
 		{
-			_body -= fraction;
+			_body -= bodyFraction;
 			if ( _def.CannotDieFromDamage )
 				_body = MathF.Max( _body, BodyEpsilon );
 			if ( damagePoints > _def.MinimumStunDamage )
@@ -211,16 +231,77 @@ public sealed class DestructiblePropState
 			Kill( areaOfEffect, specialDeath, actions );
 	}
 
+	// Reach: the hit section passes shares of the hit on to other sections; returns the share that reaches the body.
+	float Transfer( int from, float fraction, bool areaOfEffect, bool specialDeath, List<DestructibleAction> actions )
+	{
+		var body = 0f;
+		foreach ( var transfer in _def.DamageSections[from].Transfers )
+		{
+			if ( !(areaOfEffect ? transfer.AreaOfEffect : transfer.Direct) || transfer.Section == from || !IsValidSection( transfer.Section ) )
+				continue;
+
+			var share = fraction * transfer.Amount;
+			var target = _def.DamageSections[transfer.Section];
+			if ( target.VitalityPercentage > 0 )
+			{
+				DamageSection( transfer.Section, share / target.VitalityPercentage, areaOfEffect, specialDeath, actions );
+				if ( Destroyed )
+					return 0;
+			}
+			if ( !target.Flags.HasFlag( BarrelDamageSectionFlags.AbsorbsBodyDamage ) )
+				body += share;
+		}
+		return body;
+	}
+
+	// Reach: a response caps a section's health; the body follows when that section is the body.
+	void Ceil( int index, float health, bool specialDeath, List<DestructibleAction> actions )
+	{
+		if ( !IsValidSection( index ) || _sections[index].Health <= health )
+			return;
+
+		var delta = _sections[index].Health - health;
+		var target = _def.DamageSections[index];
+		DamageSection( index, delta, areaOfEffect: false, specialDeath, actions );
+		if ( Destroyed || Dead || target.Flags.HasFlag( BarrelDamageSectionFlags.AbsorbsBodyDamage ) )
+			return;
+
+		_body -= delta * target.VitalityPercentage;
+		if ( _def.CannotDieFromDamage )
+			_body = MathF.Max( _body, BodyEpsilon );
+		if ( _body <= 0 )
+			Kill( areaOfEffect: false, specialDeath, actions );
+	}
+
+	// Halo 3 recharges the body up to one fraction; Reach up to the next of its steps.
+	float RechargeLimit()
+	{
+		if ( _def.RechargeFractions is not { Count: > 0 } steps )
+			return _def.RechargeFraction;
+		var limit = 0f;
+		foreach ( var step in steps )
+		{
+			if ( step >= _body - 1e-5f && (limit <= 0 || step < limit) )
+				limit = step;
+		}
+		return limit;
+	}
+
 	// Advances one 30 Hz Halo tick: body recharge and delayed response timers.
 	public void Tick( List<DestructibleAction> actions )
 	{
 		if ( Destroyed )
 			return;
 
-		if ( !Dead && _def.RechargeFraction > _body && _def.HealthRechargeVelocity > 0 )
+		var limit = RechargeLimit();
+		if ( !Dead && limit > _body && _def.HealthRechargeVelocity > 0 )
 		{
 			if ( _bodyStunTicks == 0 )
-				_body = MathF.Min( _body + _def.HealthRechargeVelocity / TicksPerSecond, _def.RechargeFraction );
+			{
+				_body = MathF.Min( _body + _def.HealthRechargeVelocity / TicksPerSecond, limit );
+				if ( IsValidSection( _def.BodySection ) )
+					_sections[_def.BodySection].Health = MathF.Max( _sections[_def.BodySection].Health, _body );
+			}
 			else
 				_bodyStunTicks--;
 		}
@@ -336,8 +417,11 @@ public sealed class DestructiblePropState
 		s.Health = MathF.Max( 0f, s.Health - sectionFraction );
 
 		var responses = section.InstantResponses;
+		var previousFired = false;
 		for ( var r = 0; r < responses.Count; r++ )
 		{
+			var fired = previousFired;
+			previousFired = false;
 			if ( Fired( _sections[index], r ) || _sections[index].Pending == r )
 				continue;
 
@@ -347,7 +431,10 @@ public sealed class DestructiblePropState
 			if ( !MatchesContext( resp, areaOfEffect, specialDeath ) )
 				continue;
 
+			_skipEffects = fired && resp.SkipsEffectsAfterPrevious;
 			Trigger( index, r, specialDeath, actions );
+			_skipEffects = false;
+			previousFired = true;
 			if ( Destroyed )
 				return;
 		}
@@ -503,15 +590,17 @@ public sealed class DestructiblePropState
 		if ( r < 32 )
 			_sections[index].Fired |= 1u << r;
 
-		var hasEffect = !string.IsNullOrEmpty( response.TransitionEffect )
-			|| !string.IsNullOrEmpty( response.SpecificTransitionEffect )
+		var generic = _skipEffects ? null : response.TransitionEffect;
+		var specific = _skipEffects ? null : response.SpecificTransitionEffect;
+		var hasEffect = !string.IsNullOrEmpty( generic )
+			|| !string.IsNullOrEmpty( specific )
 			|| !string.IsNullOrEmpty( response.TransitionDamageEffect );
 		if ( hasEffect )
 		{
 			actions.Add( new DestructibleAction(
 				DestructibleActionKind.Transition,
-				response.TransitionEffect,
-				response.SpecificTransitionEffect,
+				generic,
+				specific,
 				response.Flags.HasFlag( BarrelInstantResponseFlags.SkipSoundsOnGenericEffect ),
 				response.EffectMarker,
 				response.TransitionDamageEffect,
@@ -522,12 +611,31 @@ public sealed class DestructiblePropState
 		}
 
 		if ( response.ResponseDelay <= 0 )
-		{
-			EmitRegionState( response.Region, response.NewState, response.DelayEffect, actions );
-			EmitRegionState( response.SecondaryRegion, response.SecondaryNewState, response.DelayEffect, actions );
-		}
+			EmitRegionState( response, actions );
 
 		EmitConstraintDamage( response, actions );
+
+		if ( !string.IsNullOrEmpty( response.LoopingEffect ) || _looping[index] )
+		{
+			_looping[index] = !string.IsNullOrEmpty( response.LoopingEffect );
+			actions.Add( new DestructibleAction( DestructibleActionKind.LoopingEffect, response.LoopingEffect, null, false, response.EffectMarker, null, null, null, index, null ) );
+		}
+
+		if ( response.EjectedSeats is { } seats )
+		{
+			foreach ( var seat in seats )
+				actions.Add( new DestructibleAction( DestructibleActionKind.EjectSeat, null, null, false, null, null, null, seat, 0, null ) );
+		}
+
+		if ( response.Ceilings is { } ceilings )
+		{
+			foreach ( var ceiling in ceilings )
+			{
+				Ceil( ceiling.Section, ceiling.Health, specialDeath, actions );
+				if ( Destroyed )
+					return;
+			}
+		}
 
 		if ( response.Flags.HasFlag( BarrelInstantResponseFlags.KillsObject ) )
 			Kill( areaOfEffect: false, specialDeath, actions );
@@ -540,6 +648,11 @@ public sealed class DestructiblePropState
 	{
 		EmitRegionState( response.Region, response.NewState, response.DelayEffect, actions );
 		EmitRegionState( response.SecondaryRegion, response.SecondaryNewState, response.DelayEffect, actions );
+		if ( response.MoreRegions is { } more )
+		{
+			foreach ( var transition in more )
+				EmitRegionState( transition.Region, transition.NewState, response.DelayEffect, actions );
+		}
 	}
 
 	void EmitRegionState( string region, int newState, string delayEffect, List<DestructibleAction> actions )

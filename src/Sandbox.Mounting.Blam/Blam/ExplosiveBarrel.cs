@@ -39,7 +39,17 @@ public sealed record BarrelDamageSection(
 	string Name,
 	BarrelDamageSectionFlags Flags,
 	float VitalityPercentage,
-	IReadOnlyList<BarrelInstantResponse> InstantResponses );
+	IReadOnlyList<BarrelInstantResponse> InstantResponses,
+	IReadOnlyList<BarrelDamageTransfer> Transfers = null );
+
+// Reach: a share of the damage a section takes that another section takes too (Amount 1 = all of it).
+public sealed record BarrelDamageTransfer( int Section, float Amount, bool Direct, bool AreaOfEffect );
+
+// Reach: a section a response caps at a health fraction.
+public sealed record BarrelSectionCeiling( int Section, float Health );
+
+// A region a response moves to a damage state.
+public sealed record BarrelRegionTransition( string Region, int NewState );
 
 [Flags]
 public enum BarrelInstantResponseFlags : uint
@@ -65,6 +75,7 @@ public enum DestructibleConstraintDamageType
 }
 
 // One instant response of a damage section: Halo 2 uses TransitionEffect; Halo 3 uses GenericTransitionEffect and SpecificTransitionEffect.
+// Reach adds a looping effect, more region transitions, seat ejection, section ceilings and skipping effects when the previous response fired in the same hit.
 public sealed record BarrelInstantResponse(
 	int ResponseType,
 	BarrelInstantResponseFlags Flags,
@@ -83,7 +94,12 @@ public sealed record BarrelInstantResponse(
 	DestructibleConstraintDamageType ConstraintDamageType = DestructibleConstraintDamageType.None,
 	string ConstraintName = null,
 	string SecondaryRegion = null,
-	int SecondaryNewState = 0 );
+	int SecondaryNewState = 0,
+	string LoopingEffect = null,
+	IReadOnlyList<BarrelRegionTransition> MoreRegions = null,
+	IReadOnlyList<string> EjectedSeats = null,
+	IReadOnlyList<BarrelSectionCeiling> Ceilings = null,
+	bool SkipsEffectsAfterPrevious = false );
 
 // A region's damaged state looping effect from hlmt variants (e.g. Halo 2 fusion_coil_major, battery_damage_perm).
 public sealed record BarrelVariantState( string Region, int State, string LoopingEffect, string Marker );
