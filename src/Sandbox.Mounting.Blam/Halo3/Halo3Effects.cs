@@ -141,7 +141,7 @@ sealed class LevelEffects( Gen3Mount mount )
 		var count = 0;
 		var scripted = Halo3LevelScript.AnimatedObjects( cache );
 		var placements = plan.Objects.Where( o => !o.Marker ).Select( o => o.Placement )
-			.Concat( plan.Scenario.PlacementsOf( PlacementKind.EffectScenery ).Where( p => p.Object is not null && !p.NotAutomatically && !p.NeverPlaced && plan.Shown( p ) ) );
+			.Concat( plan.Scenario.PlacementsOf( PlacementKind.EffectScenery ).Where( p => p.Object is not null && plan.IsPlaced( p ) && plan.Shown( p ) ) );
 
 		foreach ( var placement in placements )
 		{

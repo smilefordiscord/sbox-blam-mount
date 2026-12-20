@@ -18,6 +18,15 @@ public static class HaloSceneMarkers
 	// Marks a fixed zone-set scene (ODST Firefight) so upkeep skips dynamic zone-set switching and campaign scripts.
 	public const string FixedZoneSetTag = "halo_fixed_zoneset";
 
+	// Names the fixed zone-set scene key so upkeep rebuilds the matching ScenarioPlan for object lighting and change colours.
+	public const string ZoneSetTagPrefix = "halo_zoneset_";
+
+	public static string ZoneSetTag( string sceneKey ) => ZoneSetTagPrefix + sceneKey;
+
+	// The fixed zone-set scene key tagged on the marker, or null.
+	public static string ZoneSetOf( GameObject go ) =>
+		go?.Tags.TryGetAll().FirstOrDefault( t => t.Length > ZoneSetTagPrefix.Length && t.StartsWith( ZoneSetTagPrefix, StringComparison.Ordinal ) )?[ZoneSetTagPrefix.Length..];
+
 	// Names the game of a Gen3 scene object: its map marker and its effect roots.
 	public const string GameTagPrefix = "halo_game_";
 

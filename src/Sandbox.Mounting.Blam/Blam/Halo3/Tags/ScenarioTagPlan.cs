@@ -31,6 +31,9 @@ public sealed class ScenarioPlan
 
 	readonly Dictionary<TagEntry, ObjectTag> _objects = new();
 	readonly Dictionary<TagEntry, ObjectModel> _models = new();
+	readonly SurvivalDressing _dressing;
+	readonly HashSet<int> _destroyedParents;
+	readonly Dictionary<int, ScenarioPlacement> _byName;
 
 	public ScenarioTag Scenario { get; }
 	public ushort ShownBsps { get; }
@@ -48,6 +51,20 @@ public sealed class ScenarioPlan
 	{
 		Scenario = scenario;
 		ShownBsps = shownBsps;
+		_dressing = SurvivalDressing.Read( scenario, zoneSet );
+		if ( _dressing is not null )
+		{
+			_byName = new Dictionary<int, ScenarioPlacement>();
+			_destroyedParents = new HashSet<int>();
+			foreach ( var placement in scenario.Placements )
+			{
+				if ( placement.NameIndex < 0 || placement.Object is null )
+					continue;
+				_byName.TryAdd( placement.NameIndex, placement );
+				if ( !_dressing.IsPlaced( scenario, placement ) )
+					_destroyedParents.Add( placement.NameIndex );
+			}
+		}
 
 		Sky = SkyFor( scenario, shownBsps );
 		_shownSky = Sky is null ? -1 : IndexOf( scenario.Skies, Sky );
@@ -56,28 +73,29 @@ public sealed class ScenarioPlan
 		var spawns = new List<PlannedSpawn>();
 		foreach ( var placement in scenario.Placements )
 		{
-			if ( !PlacedKinds.Contains( placement.Kind ) || !PlacedAtStart( placement ) || !Shown( placement ) )
+			if ( !PlacedKinds.Contains( placement.Kind ) || !IsPlaced( placement ) || !Shown( placement ) )
 				continue;
 
 			// Skies are placed on their own (050_floodvoi also places its sky as scenery).
 			if ( !ObjectTag.IsObject( placement.Object ) || skyObjects.Contains( placement.Object ) )
 				continue;
 
-			var objectTag = Object( placement.Object );
+			var effective = _dressing is not null ? _dressing.ApplyDevicePosition( scenario, placement ) : placement;
+			var objectTag = Object( effective.Object );
 			var role = scenario.IsMultiplayer && objectTag.Multiplayer is { Type: not MultiplayerObjectType.Ordinary } mp ? mp : null;
 			if ( role is { IsPlayerSpawn: true } )
 			{
-				spawns.Add( new PlannedSpawn( placement.Position, placement.Angles.X, placement, objectTag, role.ValidInitialSpawn ) );
+				spawns.Add( new PlannedSpawn( effective.Position, effective.Angles.X, effective, objectTag, role.ValidInitialSpawn ) );
 				continue;
 			}
 
 			// Reach placements hidden unless Megalo requires them (Invasion gates, CTF stands, KOTH hills, etc.) are skipped in Sandbox scenes.
-			if ( placement.Multiplayer is { } placementMp && placementMp.HideUnlessMegaloRequired() )
+			if ( effective.Multiplayer is { } placementMp && placementMp.HideUnlessMegaloRequired() )
 				continue;
 
 			// Goals of particular game types (hills, flags, territories...) only appear in those games, and a scene has none.
 			var marker = role is { EditorOnly: true } || role is { GameEngines: not GameEngines.None };
-			objects.Add( new PlannedObject( placement, objectTag, Model( objectTag.Model ), role, marker ) );
+			objects.Add( new PlannedObject( effective, objectTag, Model( objectTag.Model ), role, marker ) );
 		}
 
 		// Initial spawns first, so the map preview looks out from one.
@@ -158,6 +176,26 @@ public sealed class ScenarioPlan
 
 	// Placed when the level loads, not only by a script and not flagged never placed (DeviceReader runs the same devices the scene places).
 	public static bool PlacedAtStart( ScenarioPlacement placement ) => !placement.NotAutomatically && !placement.NeverPlaced;
+
+	// Whether a placement is spawned in this scene, applying survival script dressing when active and dropping children of destroyed parents.
+	public bool IsPlaced( ScenarioPlacement placement ) =>
+		(_dressing is not null ? _dressing.IsPlaced( Scenario, placement ) : PlacedAtStart( placement )) && !ParentDestroyed( placement );
+
+	bool ParentDestroyed( ScenarioPlacement placement )
+	{
+		if ( _destroyedParents is null || placement.Parent < 0 || placement.Sky >= 0 )
+			return false;
+		var current = placement.Parent;
+		for ( var depth = 0; depth < 8 && current >= 0; depth++ )
+		{
+			if ( _destroyedParents.Contains( current ) )
+				return true;
+			if ( !_byName.TryGetValue( current, out var parent ) )
+				break;
+			current = parent.Parent;
+		}
+		return false;
+	}
 
 	// With one of the BSPs in a mask and not hung on nothing.
 	public static bool InBsps( ScenarioPlacement placement, ushort bsps ) => (placement.BspMask == 0 || (placement.BspMask & bsps) != 0) && !placement.Orphaned;

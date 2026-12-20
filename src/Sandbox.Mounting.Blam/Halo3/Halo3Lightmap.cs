@@ -279,7 +279,7 @@ sealed class Halo3ObjectLighting
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, Halo3ObjectRecords> Lit = new();
 
 	// Lights a live scene's placed objects (once per scene): each renderer under an object tagged by Light gets its placement's probe, in its record (Halo3ObjectRecords) or else its attributes.
-	public static void ApplyOnce( Scene scene, CacheFile cache )
+	public static void ApplyOnce( Scene scene, CacheFile cache, ZoneSetScene zoneSet = null )
 	{
 		if ( scene is null || cache is null || Lit.TryGetValue( scene, out _ ) || Gen3Mount.Of( cache ) is not { } mount )
 			return;
@@ -301,7 +301,8 @@ sealed class Halo3ObjectLighting
 		}
 
 		var scenario = new ScenarioTag( cache.Scenario );
-		var plan = new ScenarioPlan( scenario, ScenarioObjectsBuilder.ShownBspMask( scenario ) );
+		var mask = zoneSet is not null ? (ushort)new ScenarioStructureBsps( cache ).BspMaskFor( zoneSet ) : ScenarioObjectsBuilder.ShownBspMask( scenario );
+		var plan = new ScenarioPlan( scenario, mask, zoneSet );
 		if ( For( plan ) is not { } lighting )
 		{
 			records.Commit( scene );
