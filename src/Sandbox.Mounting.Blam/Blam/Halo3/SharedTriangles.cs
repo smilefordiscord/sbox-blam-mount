@@ -83,25 +83,8 @@ public static class SharedTriangles
 	// The cluster of a point by a BSP's collision tree and its leaves' clusters, or -1.
 	public static int ClusterAt( StructureBspTag bsp, CollisionBsp tree, Vector3 point )
 	{
-		if ( tree is null || tree.Nodes.Count == 0 )
-			return -1;
-		var child = 0;
-		for ( var guard = 0; guard <= tree.Nodes.Count && child >= 0 && child < tree.Nodes.Count; guard++ )
-		{
-			var (plane, back, front) = tree.Nodes[child];
-			var index = plane & 0x7FFF;
-			if ( index >= tree.Planes.Count )
-				return -1;
-			var (normal, distance) = tree.Planes[index];
-			var d = Vector3.Dot( normal, point ) - distance;
-			if ( (plane & 0x8000) != 0 )
-				d = -d;
-			child = d >= 0 ? front : back;
-		}
-		if ( child >= -1 )
-			return -1;
-		var leaf = child & 0x7FFFFF;
-		return leaf < bsp.LeafClusters.Count ? bsp.LeafClusters[leaf] : -1;
+		var leaf = tree?.Locate( point ) ?? -1;
+		return leaf >= 0 && leaf < bsp.LeafClusters.Count ? bsp.LeafClusters[leaf] : -1;
 	}
 
 	// A BSP's drawn triangles in world units: its clusters' meshes, and its instances' placed.

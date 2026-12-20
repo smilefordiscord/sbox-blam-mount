@@ -31,9 +31,13 @@ public static class BitmapDecoder
 				Blocks( source, destination, width, height, 8, ( block, texels ) => Bc4Grey( block, texels, signed4 ) );
 				break;
 
-			case DxgiFormat.BC5Unorm or DxgiFormat.BC5Snorm:
-				var signed5 = format == DxgiFormat.BC5Snorm;
-				Blocks( source, destination, width, height, 16, ( block, texels ) => Bc5( block, texels, signed5 ) );
+			case DxgiFormat.BC5Snorm:
+				Blocks( source, destination, width, height, 16, Bc5Normal );
+				break;
+
+			// Reach lightmap direction maps (DXN_mono_alpha) are unsigned two-channel values, not tangent-space normals.
+			case DxgiFormat.BC5Unorm:
+				Blocks( source, destination, width, height, 16, Bc5Unorm );
 				break;
 
 			// Black with alpha, as MCC's A8_UNORM resources sample under D3D11: Orbital's ad screens add only their cube's reflection through glass_light_sign_f_dif, not a white sheet.
@@ -52,9 +56,13 @@ public static class BitmapDecoder
 					Normal( destination, i, Snorm( source[i * 2] ), Snorm( source[i * 2 + 1] ) );
 				break;
 
+			// Reach A8Y8 UI bitmaps store luminance in R and alpha in G, not a normal map.
 			case DxgiFormat.R8G8Unorm:
 				for ( var i = 0; i < count; i++ )
-					Normal( destination, i, source[i * 2] / 255.0 * 2 - 1, source[i * 2 + 1] / 255.0 * 2 - 1 );
+				{
+					var y = source[i * 2];
+					Set( destination, i, y, y, y, source[i * 2 + 1] );
+				}
 				break;
 
 			case DxgiFormat.R8G8B8A8Unorm:
@@ -83,6 +91,16 @@ public static class BitmapDecoder
 			case DxgiFormat.R16G16B16A16Float:
 				for ( var i = 0; i < count * 4; i++ )
 					destination[i] = To8( (double)BinaryPrimitives.ReadHalfLittleEndian( source[(i * 2)..] ) );
+				break;
+
+			case DxgiFormat.R16G16B16A16Unorm:
+				for ( var i = 0; i < count * 4; i++ )
+					destination[i] = To8( BinaryPrimitives.ReadUInt16LittleEndian( source[(i * 2)..] ) / 65535.0 );
+				break;
+
+			case DxgiFormat.R16G16B16A16Snorm:
+				for ( var i = 0; i < count * 4; i++ )
+					destination[i] = To8( Math.Max( BinaryPrimitives.ReadInt16LittleEndian( source[(i * 2)..] ) / 32767.0, -1 ) * 0.5 + 0.5 );
 				break;
 
 			case DxgiFormat.R32G32B32A32Float:
@@ -216,14 +234,24 @@ public static class BitmapDecoder
 		}
 	}
 
-	static void Bc5( ReadOnlySpan<byte> block, Span<byte> texels, bool signed )
+	static void Bc5Normal( ReadOnlySpan<byte> block, Span<byte> texels )
 	{
 		Span<double> x = stackalloc double[16];
 		Span<double> y = stackalloc double[16];
-		Bc4Values( block, signed, x );
-		Bc4Values( block[8..], signed, y );
+		Bc4Values( block, true, x );
+		Bc4Values( block[8..], true, y );
 		for ( var i = 0; i < 16; i++ )
-			Normal( texels, i, signed ? x[i] : x[i] * 2 - 1, signed ? y[i] : y[i] * 2 - 1 );
+			Normal( texels, i, x[i], y[i] );
+	}
+
+	static void Bc5Unorm( ReadOnlySpan<byte> block, Span<byte> texels )
+	{
+		Span<double> r = stackalloc double[16];
+		Span<double> g = stackalloc double[16];
+		Bc4Values( block, false, r );
+		Bc4Values( block[8..], false, g );
+		for ( var i = 0; i < 16; i++ )
+			Set( texels, i, To8( r[i] ), To8( g[i] ), 0, 255 );
 	}
 
 	static void Normal( Span<byte> destination, int i, double x, double y )
