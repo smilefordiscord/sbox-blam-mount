@@ -35,13 +35,16 @@ public sealed partial class HavokVehicle
 			return;
 		}
 		var set = Sandbox.Mounting.Blam.Gen3.Gen3Mount.Find( GameIdent )?.ReadVehicleFunctions( VehicleTag );
+		// Reach functions that ease toward their value keep their state per vehicle.
+		var interpolation = new Blam.Gen3.Tags.ObjectFunctionInterpolation();
 		_function = name =>
 		{
 			// Reach child turrets inherit parent object functions (e.g. wraith_turret_open_mapped, revenant_turret_open_mapped) when not defined locally.
 			if ( Definition?.IsReach == true && IsAttachedTurret && ParentVehicle.IsValid()
 				&& AudioInput( name ) is null && (set is null || !set.Exports( name )) )
 				return ParentVehicle.FunctionValue( name );
-			return set?.Evaluate( name, AudioInput ) ?? (0, false);
+			interpolation.Time = Time.Now;
+			return set?.Evaluate( name, AudioInput, interpolation ) ?? (0, false);
 		};
 	}
 

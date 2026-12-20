@@ -33,6 +33,7 @@ internal sealed class Gen3WeaponAttachments
 	readonly Gen3CombatData _data;
 	readonly string _weaponPath;
 	readonly ObjectFunctionSet _functions;
+	readonly ObjectFunctionInterpolation _interpolation = new();
 	readonly Entry[] _entries;
 	readonly object _soundSource;
 	readonly bool _firstPerson;
@@ -115,7 +116,8 @@ internal sealed class Gen3WeaponAttachments
 			"active_camouflage" => 0f,
 			_ => null,
 		};
-		return _functions is not null ? Math.Clamp( _functions.Value( name, ReadInput ), 0f, 1f ) : (ReadInput( name ) ?? 0f);
+		_interpolation.Time = Time.Now;
+		return _functions is not null ? Math.Clamp( _functions.Value( name, ReadInput, _interpolation ), 0f, 1f ) : (ReadInput( name ) ?? 0f);
 	}
 
 	void BindShaderFunctions( ModelRenderer visualRenderer )

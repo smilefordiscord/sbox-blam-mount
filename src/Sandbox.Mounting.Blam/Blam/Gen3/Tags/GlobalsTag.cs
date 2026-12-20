@@ -29,6 +29,7 @@ public sealed record GlobalsOffsets
 	// How PlayerRepresentation finds the multiplayer Spartan: Halo 3 and ODST tag each representation's model (+0x04, 0 Spartan) and class (+0x05, 1 multiplayer); Reach has neither and lists its Spartan first.
 	public bool PlayerRepresentationModelAndClass { get; init; } = true;
 	public int PlayerRepresentationFirstPersonHands { get; init; } = 0x08;
+	internal int SoftCeilings { get; init; } = -1;
 
 	// A Halo 3 offset in this game's globals.
 	public int Move( int offset ) => Gen3Offsets.Shift( Shifts, offset );

@@ -29,6 +29,7 @@ sealed class Gen3ScriptHost : IHaloScriptHost
 		public SkinnedModelRenderer Renderer;
 		public GameObject Effects;
 		public ObjectFunctionSet Functions;
+		public readonly ObjectFunctionInterpolation Interpolation = new();
 		public Playing Playing;
 		public bool IsDevice;
 		public bool DeviceDriven;
@@ -245,7 +246,8 @@ sealed class Gen3ScriptHost : IHaloScriptHost
 		{
 			if ( !site.IsValid() )
 				continue;
-			var on = !obj.Hidden && obj.Functions.Value( function, v => VariableValue( obj, v ) ) > 0;
+			obj.Interpolation.Time = Seconds;
+			var on = !obj.Hidden && obj.Functions.Value( function, v => VariableValue( obj, v ), obj.Interpolation ) > 0;
 			if ( site.Enabled != on )
 				site.Enabled = on;
 		}

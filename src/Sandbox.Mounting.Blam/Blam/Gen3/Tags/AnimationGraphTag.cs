@@ -158,6 +158,8 @@ public sealed class GraphAnimation
 		result.ReadMovement( blob.Slice( flagsAt + member.StaticFlagsSize + member.AnimatedFlagsSize, member.MovementSize ), (AnimationFrameInfoType)member.MovementType );
 		if ( !member.PoseOverlayData.IsEmpty )
 			result.ReadPoseOverlay( member.PoseOverlayData.Span );
+		if ( !member.ObjectSpaceData.IsEmpty )
+			result.ReadObjectSpace( member.ObjectSpaceData.Span );
 		return _data = result;
 	}
 
@@ -186,6 +188,47 @@ public sealed record AnimationResourceMember( uint Checksum, int FrameCount, int
 {
 	// Reach extra slot 2 pose-overlay triangulation bytes; internal so Halo 3 snapshots stay unchanged.
 	internal ReadOnlyMemory<byte> PoseOverlayData { get; init; }
+
+	// Reach extra slot 3 object-space node transforms.
+	internal ReadOnlyMemory<byte> ObjectSpaceData { get; init; }
+}
+
+// A Reach overlay node whose delta applies in object space (extra slot 3): a rotation and translation per frame that replace the node's codec tracks.
+internal sealed record ObjectSpaceTrack( int Node, Quaternion[] Rotations, Vector3[] Translations )
+{
+	// u8 node count, i32 node index list offset 0x4 (i16 each, -1 none), i32 transform offset 0x8: per node, per frame, 0x20 bytes (quaternion xyzw, position, scale unused).
+	public static ObjectSpaceTrack[] Decode( ReadOnlySpan<byte> bytes, int frames )
+	{
+		if ( bytes.Length < 12 || frames <= 0 )
+			return [];
+		int count = bytes[0];
+		var nodesAt = BinaryPrimitives.ReadInt32LittleEndian( bytes[4..] );
+		var transformsAt = BinaryPrimitives.ReadInt32LittleEndian( bytes[8..] );
+		if ( count == 0 || nodesAt < 12 || nodesAt + count * 2 > bytes.Length || transformsAt < 12 || transformsAt + (long)count * frames * 0x20 > bytes.Length )
+			return [];
+
+		var tracks = new List<ObjectSpaceTrack>( count );
+		for ( var i = 0; i < count; i++ )
+		{
+			int node = BinaryPrimitives.ReadInt16LittleEndian( bytes[(nodesAt + i * 2)..] );
+			if ( node < 0 )
+				continue;
+			var rotations = new Quaternion[frames];
+			var translations = new Vector3[frames];
+			for ( var f = 0; f < frames; f++ )
+			{
+				var v = bytes[(transformsAt + (i * frames + f) * 0x20)..];
+				var q = new Quaternion( F( v, 0 ), F( v, 4 ), F( v, 8 ), F( v, 12 ) );
+				var length = q.Length();
+				rotations[f] = length > 1e-6f ? Quaternion.Multiply( q, 1 / length ) : Quaternion.Identity;
+				translations[f] = new Vector3( F( v, 16 ), F( v, 20 ), F( v, 24 ) );
+			}
+			tracks.Add( new ObjectSpaceTrack( node, rotations, translations ) );
+		}
+		return tracks.ToArray();
+
+		static float F( ReadOnlySpan<byte> v, int at ) => BinaryPrimitives.ReadSingleLittleEndian( v[at..] );
+	}
 }
 
 // Reach pose-overlay blend triangulation decoded from resource extra slot 2.
@@ -259,6 +302,9 @@ public sealed class AnimationData
 
 	// Reach pose-overlay triangulation mesh (null on Halo 3 and ODST).
 	internal PoseOverlayMesh PoseOverlay { get; private set; }
+
+	// Reach overlay nodes set in object space instead of by their codec tracks (empty on Halo 3 and ODST).
+	internal ObjectSpaceTrack[] ObjectSpace { get; private set; } = [];
 
 	internal AnimationData( GraphAnimation animation, int nodes, bool[][] staticFlags, bool[][] animatedFlags, CodecTracks still, CodecTracks moving )
 	{
@@ -348,6 +394,19 @@ public sealed class AnimationData
 	}
 
 	internal void ReadPoseOverlay( ReadOnlySpan<byte> bytes ) => PoseOverlay = PoseOverlayMesh.Decode( bytes );
+
+	// Reach replaces an object-space node's codec tracks, so they stop counting as set.
+	internal void ReadObjectSpace( ReadOnlySpan<byte> bytes )
+	{
+		ObjectSpace = ObjectSpaceTrack.Decode( bytes, Animation.FrameCount );
+		foreach ( var track in ObjectSpace )
+		{
+			if ( track.Node >= NodeCount )
+				continue;
+			_rotations[track.Node] = null;
+			_translations[track.Node] = null;
+		}
+	}
 
 	public bool IsStatic( int component, int node ) => node < _static[component].Length && _static[component][node];
 	public bool IsAnimated( int component, int node ) => node < _animated[component].Length && _animated[component][node];

@@ -1,5 +1,6 @@
 using System;
 using Blam.Audio;
+using Blam.Gen3;
 using Sandbox.Mounting.Blam;
 
 namespace HaloShared;
@@ -18,7 +19,7 @@ interface ILoopingSoundGame
 	// Takes one of Halo's channels for a track's loop, false if its class's limits refuse it.
 	bool Admit( string loopTag, object source, IChannelSound sound );
 
-	void PlayDetail( string soundTag, Vector3 position, float scale, object source );
+	void PlayDetail( string soundTag, Vector3 position, float scale, object source, float volume = 1f, SoundDistances? overrideDistances = null, bool applyMakeup = true );
 }
 
 // Plays a looping sound (LoopingSoundPlayback) as s&box sound handles: one per voice and cue, each at the rate and amplitude the playback gives it.
@@ -63,9 +64,19 @@ sealed class LoopingSoundPlayer
 	// Handles parented to this object follow it instead of Position.
 	public GameObject Follow { get; init; }
 
+	// Additional linear gain multiplier (e.g. directional cone attenuation) and optional per-track overrides.
+	public float GainScale { get; set; } = 1f;
+	public float[] TrackGainScales { get; set; }
+
+	// Whether combat makeup gain applies (false for ambient sound scenery and object loops).
+	public bool ApplyMakeup { get; init; } = true;
+
+	// Optional placement distance envelope merged over each track's and detail's own distances.
+	public SoundDistances? OverrideDistances { get; init; }
+
 	public bool Finished => _released && Playback.Finished && _oneShots.Count == 0;
 
-	public LoopingSoundPlayer( ILoopingSoundGame game, LoopingSoundAsset asset, object source )
+	public LoopingSoundPlayer( ILoopingSoundGame game, LoopingSoundAsset asset, object source, Scene scene = null )
 	{
 		_game = game;
 		_asset = asset;
@@ -75,7 +86,7 @@ sealed class LoopingSoundPlayer
 		_refused = new bool[asset.Definition.Tracks.Count];
 		_trackActive = new bool[asset.Definition.Tracks.Count];
 		Preload( game.Events, asset );
-		LoopingSoundPlayers.Register( this );
+		LoopingSoundPlayers.Register( scene, this );
 	}
 
 	// Starts loading every event the looping sound can play.
@@ -194,12 +205,12 @@ sealed class LoopingSoundPlayer
 				}
 				handle = SoundEvents.PlayPermutation( e, e.Sounds?.FirstOrDefault(), 0 );
 				if ( handle is null ) continue;
-				Configure( handle, voice.Track );
+				Configure( handle, voice.Track, voice.Range );
 				_voices[voice] = handle;
 			}
 
 			if ( !IsLocal( voice.Track ) && !Follow.IsValid() ) handle.Position = Position;
-			handle.Volume = Volume( voice.Amplitude, part.SoundClass );
+			handle.Volume = Volume( voice.Amplitude, part.SoundClass, voice.Track );
 			handle.Pitch = voice.Rate * Doppler( doppler, part.SoundClass );
 		}
 
@@ -221,7 +232,7 @@ sealed class LoopingSoundPlayer
 			{
 				var detail = Playback.Definition.Details[cue.Index];
 				var offset = new Vector3( MathF.Cos( cue.Pitch ) * MathF.Cos( cue.Yaw ), MathF.Cos( cue.Pitch ) * MathF.Sin( cue.Yaw ), MathF.Sin( cue.Pitch ) ) * WorldUnits.ToInches( cue.Distance );
-				_game.PlayDetail( detail.SoundPath, Position + offset, Playback.Scale, _source );
+				_game.PlayDetail( detail.SoundPath, Position + offset, Playback.Scale, _source, Math.Clamp( GainScale, 0f, 1f ), OverrideDistances, ApplyMakeup );
 				continue;
 			}
 
@@ -231,8 +242,8 @@ sealed class LoopingSoundPlayer
 			if ( paths.ElementAtOrDefault( cue.Range ) is not { } path || !_game.Events.TryLoaded( path, out var e ) ) continue;
 			var handle = SoundEvents.PlayPermutation( e, _game.Events.NextPermutation( e, (List<float>)null, static s => s ), 0 );
 			if ( handle is null ) continue;
-			Configure( handle, cue.Index );
-			handle.Volume = Volume( cue.Amplitude, part.SoundClass );
+			Configure( handle, cue.Index, cue.Range );
+			handle.Volume = Volume( cue.Amplitude, part.SoundClass, cue.Index );
 			handle.Pitch = cue.Rate;
 			_oneShots.Add( handle );
 			if ( cue.Kind == LoopCueKind.Start ) _starts.Add( (handle, cue.Index) );
@@ -251,7 +262,12 @@ sealed class LoopingSoundPlayer
 		_starts.Clear();
 	}
 
-	float Volume( float amplitude, int soundClass ) => MathF.Min( 1, amplitude * SoundRegistry.Decibels( _game.MakeupDecibels( soundClass ) ) );
+	float Volume( float amplitude, int soundClass, int track )
+	{
+		var makeup = ApplyMakeup ? SoundRegistry.Decibels( _game.MakeupDecibels( soundClass ) ) : 1f;
+		var scale = TrackGainScales is { } ts && (uint)track < (uint)ts.Length ? ts[track] : GainScale;
+		return MathF.Min( 1f, amplitude * makeup ) * Math.Clamp( scale, 0f, 1f );
+	}
 
 	float Doppler( float ratio, int soundClass )
 	{
@@ -274,7 +290,7 @@ sealed class LoopingSoundPlayer
 
 	bool IsLocal( int track ) => Local && !_asset.Spatialized[track];
 
-	void Configure( SoundHandle handle, int track )
+	void Configure( SoundHandle handle, int track, int range )
 	{
 		handle.OcclusionEnabled = false;
 		if ( IsLocal( track ) )
@@ -285,6 +301,17 @@ sealed class LoopingSoundPlayer
 			handle.SpacialBlend = DualPan != 0 ? 0.35f : 0;
 			if ( DualPan != 0 ) handle.Position = new Vector3( 16, -DualPan * 14, 0 );
 			return;
+		}
+		if ( OverrideDistances is { } over && _asset.RangeDistances is { } rd && (uint)track < (uint)rd.Length && rd[track] is { } ranges && (uint)range < (uint)ranges.Length && over.Overrides( ranges[range] ) )
+		{
+			var merged = ranges[range].Merge( over ).Clamped();
+			if ( merged.Maximum > 0f )
+			{
+				handle.DistanceAttenuation = true;
+				handle.Distance = merged.Maximum * MccMount.WorldScale;
+				handle.Falloff = SoundEventLoader.BuildFalloff( merged, _asset.ReachFalloff );
+				handle.FalloffMode = SoundFalloffMode.Curve;
+			}
 		}
 		handle.Position = Follow.IsValid() ? Follow.WorldPosition : Position;
 		if ( Follow.IsValid() )
@@ -320,9 +347,11 @@ sealed class LoopingSoundPlayers : GameObjectSystem<LoopingSoundPlayers>
 		Listen( Stage.FinishUpdate, 0, Tick, "Halo.LoopingSounds" );
 	}
 
-	public static void Register( LoopingSoundPlayer player )
+	public static void Register( LoopingSoundPlayer player ) => Register( null, player );
+
+	public static void Register( Scene scene, LoopingSoundPlayer player )
 	{
-		if ( Game.ActiveScene is { } scene && Get( scene ) is { } system ) system._players.Add( player );
+		if ( (scene ?? Game.ActiveScene) is { } target && Get( target ) is { } system ) system._players.Add( player );
 		else Pending.Add( player );
 	}
 

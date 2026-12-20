@@ -135,6 +135,9 @@ public sealed record Gen3Game
 				PlaybackGainBase = 0x2C,
 				PlaybackGainVariance = 0x30,
 				PlaybackRandomPitchBounds = 0x34,
+				PlaybackInnerConeAngle = 0x38,
+				PlaybackOuterConeAngle = 0x3C,
+				PlaybackOuterConeGain = 0x40,
 				PitchRangeDistancesBlock = 0x34,
 				PitchRangeParametersBlock = 0x40,
 				PitchRangeParameterSize = 0x10,
@@ -186,6 +189,11 @@ public sealed record Gen3Game
 				SoundSceneryDistanceMin = 0x78,
 				SoundSceneryDistanceMax = 0x84,
 				SoundSceneryDistances = 0x6C,
+				SoundSceneryVolumeType = 0x58,
+				SoundSceneryHeight = 0x5C,
+				SoundSceneryInnerCone = 0x60,
+				SoundSceneryOuterCone = 0x64,
+				SoundSceneryOuterConeGain = 0x68,
 			},
 			RenderGeometry = Halo3.Offsets.RenderGeometry with
 			{
@@ -299,6 +307,7 @@ public sealed record Gen3Game
 				GrenadeThrowingEffect = 0x8,
 				PlayerRepresentationModelAndClass = false,
 				PlayerRepresentationFirstPersonHands = 0x14,
+				SoftCeilings = 0x450,
 			},
 
 			// jmad: events live in each animation's shared data block (0xD4), which an animation may borrow from another graph.
@@ -428,6 +437,8 @@ public sealed record Gen3Game
 				TriggerVolumeKillIndex = 0x78,
 				TriggerVolumeHasType = true,
 				TriggerVolumePrismSize = SectorVolume.ReachPrismSize,
+				SoftCeilingMetadata = 0x25C,
+				AtmosphereDumplings = 0x2A4,
 				ZoneSetSwitchVolumes = 0x2C8,
 				ZoneSetSwitchVolumeSize = 0x08,
 				Decals = 0x35C,
@@ -764,6 +775,7 @@ public sealed record Gen3Game
 			TriggerVolumeKillIndex = 0x78,
 			TriggerVolumeHasType = true,
 			TriggerVolumePrismSize = SectorVolume.OdstPrismSize,
+			SoftCeilingMetadata = 0x268,
 			ZoneSetSwitchVolumes = 0x2A4,
 			ZoneSetSwitchVolumeSize = 0xC,
 			Decals = 0x37C,
