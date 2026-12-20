@@ -386,8 +386,10 @@ public sealed record Gen3Game
 				PlacementActiveChangeColors = 0x5C,
 				PlacementActiveChangeColorsIsByte = true,
 				PlacementChangeColors = 0x60,
+				PlacementDevicePowerGroup = 0x70,
 				PlacementDevicePositionGroup = 0x72,
 				PlacementDeviceFlags = 0x74,
+				PlacementDeviceSpecificFlags = 0x78,
 				PlacementMultiplayerIsReach = true,
 				Placements =
 				[

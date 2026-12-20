@@ -52,10 +52,10 @@ public static class DeviceReader
 				continue;
 
 			var e = machineElements[i];
-			var powerGroup = e.I16( 0x6C );
-			var positionGroup = e.I16( 0x6E );
-			var deviceFlags = (DevicePlacementFlags)e.U32( 0x70 );
-			var machineFlags = (MachinePlacementFlags)e.U32( 0x74 );
+			var powerGroup = e.I16( at.PlacementDevicePowerGroup );
+			var positionGroup = e.I16( at.PlacementDevicePositionGroup );
+			var deviceFlags = (DevicePlacementFlags)e.U32( at.PlacementDeviceFlags );
+			var machineFlags = (MachinePlacementFlags)e.U32( at.PlacementDeviceSpecificFlags );
 
 			var mach = MachineTag.Read( tag );
 			var posRate = mach?.PositionRate ?? 0f;
@@ -98,10 +98,10 @@ public static class DeviceReader
 				continue;
 
 			var e = controlElements[i];
-			var powerGroup = e.I16( 0x6C );
-			var positionGroup = e.I16( 0x6E );
-			var deviceFlags = (DevicePlacementFlags)e.U32( 0x70 );
-			var controlFlags = (ControlPlacementFlags)e.U32( 0x74 );
+			var powerGroup = e.I16( at.PlacementDevicePowerGroup );
+			var positionGroup = e.I16( at.PlacementDevicePositionGroup );
+			var deviceFlags = (DevicePlacementFlags)e.U32( at.PlacementDeviceFlags );
+			var controlFlags = (ControlPlacementFlags)e.U32( at.PlacementDeviceSpecificFlags );
 
 			var td = tag.Data;
 			var objects = tag.Cache.Game.Offsets.Object;

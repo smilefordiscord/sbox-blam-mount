@@ -25,6 +25,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		// The mount's prefab for it; a CE vehicle without one gets a bare HaloVehicle for VehicleTag. Neither: it stays a model.
 		public GameObject Prefab;
 		public string VehicleTag;
+		public string Variant;
 		public Transform At;
 		// Halo leaves the item hanging where it's placed until something pushes it.
 		public bool AtRest;
@@ -176,14 +177,17 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		}
 		else if ( vehicle ) {
 			var file = PlacementName( placed );
+			var variant = VariantOf( placed );
 			// Halo 2 uses one Warthog tag and places the variant's turret as a named child.
 			if ( game == "halo2" && file.Contains( "warthog", StringComparison.OrdinalIgnoreCase )
-				&& (placed.Name.Contains( "gauss", StringComparison.OrdinalIgnoreCase ) || placed.Tags.Has( "variant_gauss" )
+				&& (placed.Name.Contains( "gauss", StringComparison.OrdinalIgnoreCase ) || string.Equals( variant, "gauss", StringComparison.OrdinalIgnoreCase )
 					|| placed.Children.Any( child => child.Tags.Has( "attached" ) && child.Name.Equals( "gauss", StringComparison.OrdinalIgnoreCase ) )) )
 				file = "warthog_gauss";
 
-			var path = SandboxVehicles.PrefabPath( file );
+			var path = SandboxVehicles.PrefabPathFor( game, file, variant );
 			item.Prefab = Prefab( game, path );
+			if ( gen3 && !string.IsNullOrEmpty( variant ) )
+				item.Variant = variant;
 		}
 		else if ( game == "halo2" ) {
 			if ( weapon )
@@ -205,6 +209,15 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	static string PlacementName( GameObject placed ) {
 		var suffix = placed.Name.IndexOf( " (", StringComparison.Ordinal );
 		return suffix < 0 ? placed.Name : placed.Name[..suffix];
+	}
+
+	// Returns the placed vehicle's variant name from its variant_<name> tag, or null.
+	static string VariantOf( GameObject placed ) {
+		const string prefix = "variant_";
+		foreach ( var tag in placed.Tags.TryGetAll() )
+			if ( tag.StartsWith( prefix, StringComparison.Ordinal ) && tag.Length > prefix.Length )
+				return tag[prefix.Length..];
+		return null;
 	}
 
 	// Maps a placed Halo CE, Halo 2 or Halo 3 equipment/powerup tag or object name to its SandboxEquipment prefab path, or null.
@@ -317,6 +330,9 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		var go = item.Prefab is not null
 			? item.Prefab.Clone( new CloneConfig { Transform = item.At, StartEnabled = false } )
 			: Create( item );
+
+		if ( !string.IsNullOrEmpty( item.Variant ) && go.GetComponent<HavokVehicle>() is { } havok )
+			havok.Variant = item.Variant;
 
 		// The map brings them back on load, so a save keeps none.
 		go.Flags |= GameObjectFlags.NotSaved;

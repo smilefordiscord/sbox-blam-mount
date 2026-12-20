@@ -692,6 +692,8 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 			("haloce", HaloPowerupKind.ActiveCamo) => "mount://haloce/powerups/active camoflage/active camoflage.vmdl",
 			("halo2", HaloPowerupKind.Overshield) => "mount://halo2/objects/powerups/overshield/overshield.vmdl",
 			("halo2", HaloPowerupKind.ActiveCamo) => "mount://halo2/objects/powerups/active_camouflage/active_camouflage.vmdl",
+			("halo3odst", HaloPowerupKind.HealthPack) => "mount://halo3odst/objects/gear/atlas/military/health_pack/health_pack.vmdl",
+			("haloreach", HaloPowerupKind.HealthPack) => "mount://haloreach/objects/equipment/health_pack/health_pack.vmdl",
 			(_, HaloPowerupKind.Overshield) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_red/powerup_red.vmdl",
 			(_, HaloPowerupKind.ActiveCamo) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl",
 			(_, HaloPowerupKind.HealthPack) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_yellow/powerup_yellow.vmdl",
@@ -866,8 +868,12 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 		};
 		HaloMountAssets.FlashLight( Game.ActiveScene, position + Vector3.Up * 12f, flashColor, 130f, 0.25f );
 
-		// The Gen3 active camo pickup effect when mounted.
-		if ( kind == HaloPowerupKind.ActiveCamo && gen3 )
-			HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/invisibility_equipment/fx/equipment", position, Rotation.Identity, looping: false, muteSounds: true, parent: null );
+		// Reach lacks Halo 3's invisibility_equipment/fx/equipment tag and uses its powerup core burst instead.
+		if ( kind == HaloPowerupKind.ActiveCamo && gen3 ) {
+			var fx = string.Equals( game, "haloreach", StringComparison.OrdinalIgnoreCase )
+				? "objects/multi/powerups/fx/core"
+				: "objects/equipment/invisibility_equipment/fx/equipment";
+			HaloExplosiveBarrel.SpawnEffectPrefab( game, fx, position, Rotation.Identity, looping: false, muteSounds: true, parent: null );
+		}
 	}
 }

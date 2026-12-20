@@ -94,6 +94,32 @@ static class SandboxVehicles
 
 	public static string HavokPrefabPath( HavokEntry entry ) => PrefabPath( entry.PrefabName ?? entry.Tag );
 
+	// Resolves a placed vehicle's prefab path, picking the matching variant entry when the game registers variants separately.
+	public static string PrefabPathFor( string game, string file, string variant )
+	{
+		if ( !string.IsNullOrEmpty( variant ) )
+		{
+			var entries = game.ToLowerInvariant() switch
+			{
+				"halo2" => Halo2,
+				"halo3" => Halo3,
+				"halo3odst" => Halo3Odst,
+				"haloreach" => HaloReach,
+				_ => null,
+			};
+			if ( entries is not null )
+			{
+				foreach ( var entry in entries )
+				{
+					if ( string.Equals( Name( entry.Tag ), file, StringComparison.OrdinalIgnoreCase )
+						&& string.Equals( entry.Variant, variant, StringComparison.OrdinalIgnoreCase ) )
+						return HavokPrefabPath( entry );
+				}
+			}
+		}
+		return PrefabPath( file );
+	}
+
 	public static void RegisterHavok( MountContext context, string gameIdent, HavokEntry entry, string previewModel, bool listed )
 	{
 		var loader = new HavokVehiclePrefabLoader( gameIdent, entry, previewModel );

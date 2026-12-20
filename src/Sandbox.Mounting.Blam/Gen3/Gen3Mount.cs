@@ -21,6 +21,8 @@ public abstract class Gen3Mount : MccMount
 	readonly Dictionary<string, HaloShared.HaloSkeleton> _skeletons = new( StringComparer.OrdinalIgnoreCase );
 	Gen3Models _models;
 	SandboxVehicles.HavokSources _vehicles;
+	string _bodyModel;
+	string _eliteBodyModel;
 	internal Gen3CombatData Combat { get; private set; }
 	internal FirstPersonViews FirstPerson { get; private set; }
 
@@ -102,11 +104,14 @@ public abstract class Gen3Mount : MccMount
 		var playerModels = new PlayerModels( Profile.PlayerModelTitles );
 		var firstPerson = new FirstPersonViews( Ident, Profile.Weapons );
 		var sandboxWeapons = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+		var fallbackWeapons = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase );
 		var animationData = new Gen3AnimationData();
 		var tagData = new TagDataResources( Profile.SandboxSource );
 		FirstPerson = firstPerson;
 		Combat = new( firstPerson, Ident );
 		_vehicles = new();
+		_bodyModel = null;
+		_eliteBodyModel = null;
 		foreach ( var mapPath in System.IO.Directory.EnumerateFiles( MapsDirectory, "*.map" ).Where( Profile.MapFile ).Order() )
 		{
 			try
@@ -174,9 +179,15 @@ public abstract class Gen3Mount : MccMount
 					context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, Profile.Maps, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
 					if ( sandboxSource && objects )
 					{
+						_bodyModel ??= HlmtPath( PlayerRepresentation.SpartanModel( cache ) );
+						_eliteBodyModel ??= HlmtPath( PlayerRepresentation.EliteModel( cache ) );
 						Step( "first-person views", context, _ => firstPerson.Collect( cache ) );
 						Step( "sandbox weapons", context, c => RegisterSandboxWeapons( c, cache, sandboxWeapons ) );
 						Step( "combat data", context, _ => Combat.Collect( cache ) );
+					}
+					else if ( objects )
+					{
+						Step( "fallback weapons", context, _ => FindFallbackWeapons( cache, sandboxWeapons, fallbackWeapons ) );
 					}
 				}
 				finally
@@ -191,6 +202,8 @@ public abstract class Gen3Mount : MccMount
 			}
 		}
 
+		if ( Reads( Gen3Parts.Objects ) )
+			CollectFallbackWeapons( context, firstPerson, sandboxWeapons, fallbackWeapons );
 		CollectVehicleCombat();
 
 		models.Register( context );
@@ -236,6 +249,47 @@ public abstract class Gen3Mount : MccMount
 					? new ReachWeaponIconLoader( codePoint ) : null;
 			SandboxWeapons.Register<Gen3Weapon>( context, entry, ModelPath( model.Path ), icon, setup: weapon => weapon.GameIdent = Ident );
 			registered.Add( entry.Tag );
+		}
+	}
+
+	// Records the first non-sandbox map holding a listed weapon with live geometry (e.g. Reach's machinegun_turret_jorge).
+	void FindFallbackWeapons( CacheFile cache, HashSet<string> registered, Dictionary<string, string> fallbacks )
+	{
+		foreach ( var entry in Profile.Weapons )
+		{
+			if ( registered.Contains( entry.Tag ) || fallbacks.ContainsKey( entry.Tag ) )
+				continue;
+
+			var tag = cache.FindTag( SandboxWeapons.CachePath( entry.Tag ), "weap" );
+			if ( tag is null || !TagExport.CanExport( tag ) || new ObjectTag( tag ).Model is not { Address: not 0, Path.Length: > 0 } model
+				|| new ModelTag( model ).RenderModel is not { } renderModel
+				|| !RenderGeometry.IsRenderModelLive( renderModel ) )
+				continue;
+
+			fallbacks[entry.Tag] = cache.FilePath;
+		}
+	}
+
+	// Registers listed weapons absent from sandbox source maps so sandbox sources keep priority for everything they hold.
+	void CollectFallbackWeapons( MountContext context, FirstPersonViews firstPerson, HashSet<string> registered, Dictionary<string, string> fallbacks )
+	{
+		var maps = Profile.Weapons
+			.Where( e => !registered.Contains( e.Tag ) && fallbacks.ContainsKey( e.Tag ) )
+			.Select( e => fallbacks[e.Tag] )
+			.Distinct( StringComparer.OrdinalIgnoreCase );
+		foreach ( var mapPath in maps )
+		{
+			try
+			{
+				var cache = GetCache( mapPath );
+				firstPerson.Collect( cache );
+				RegisterSandboxWeapons( context, cache, registered );
+				Combat.Collect( cache );
+			}
+			catch ( Exception e )
+			{
+				Log.Warning( e, $"Couldn't read fallback weapon data from {mapPath}: {e.Message}" );
+			}
 		}
 	}
 
@@ -302,6 +356,11 @@ public abstract class Gen3Mount : MccMount
 			return global::Blam.Gen3.VehicleReader.Read( tag, variant );
 		} );
 	}
+
+	// The game's third-person player model (hlmt) from matg player representation, or null.
+	internal string BodyModelPath( bool elite = false ) => elite && _eliteBodyModel is not null ? _eliteBodyModel : _bodyModel;
+
+	static string HlmtPath( TagEntry tag ) => tag is { Address: not 0, Path.Length: > 0 } ? $"{ResourcePath( tag.Path )}.hlmt" : null;
 
 	// The resource path of an object model (an hlmt's path).
 	internal string ModelPath( string tagPath ) => $"mount://{Ident}/{ResourcePath( tagPath )}.vmdl";
@@ -379,6 +438,8 @@ public abstract class Gen3Mount : MccMount
 		Combat = null;
 		FirstPerson = null;
 		_models = null;
+		_bodyModel = null;
+		_eliteBodyModel = null;
 		lock ( _skeletons )
 			_skeletons.Clear();
 		ExplosiveBarrelCatalog.Clear( Ident );

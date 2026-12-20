@@ -247,6 +247,14 @@ static class ScenarioObjectsBuilder
 		if ( go is null )
 			return null;
 
+		// Preserve placed vehicle variants so HaloMapItems spawns the matching variant prefab.
+		if ( placement.Kind == PlacementKind.Vehicle && !string.IsNullOrEmpty( variant ) )
+		{
+			var variantTag = $"variant_{variant.ToLowerInvariant()}";
+			if ( variantTag.IsValidTag() )
+				go.Tags.Add( variantTag );
+		}
+
 		SetTransform( go, placement );
 
 		var cratePlan = placement.Kind == PlacementKind.Crate && planned.Model?.PhysicsModel is { } phmo && PhysicsModelTag.For( phmo ) is { } phmoTag

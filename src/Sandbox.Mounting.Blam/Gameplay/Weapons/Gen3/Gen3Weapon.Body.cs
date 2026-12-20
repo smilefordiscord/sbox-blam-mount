@@ -6,8 +6,7 @@ using HaloShared;
 
 namespace HaloWeapons;
 
-// Third-person body animation retargeting (for ALL Halo 3 weapons via mp_masterchief.jmad over HaloBodyPose)
-// and Halo 3's over-the-shoulder support-weapon camera (camera\biped_support_camera.trak via HaloObserver).
+// Third-person body animation retargeting via the game's matg player biped over HaloBodyPose and the over-the-shoulder support-weapon camera.
 public sealed partial class Gen3Weapon
 {
 	SpartanAnimation BodyAnimation => Body?.Halo2Animation;

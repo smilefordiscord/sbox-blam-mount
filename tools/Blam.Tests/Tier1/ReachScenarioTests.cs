@@ -227,5 +227,9 @@ public sealed class ReachScenarioTests
 		Assert.Equal( (0x68, 0x50, 0x5C, 0x34), (Gen3Game.Halo3.Offsets.Scenario.ClusterDataSize, Gen3Game.Halo3.Offsets.Scenario.ClusterDataAtmosphere, Gen3Game.Halo3.Offsets.Scenario.ClusterDataCameraFx, Gen3Game.Halo3.Offsets.Scenario.SkyParametersSettings) );
 		Assert.Equal( (0x68, 0x50, 0x5C, 0x34), (Gen3Game.Halo3Odst.Offsets.Scenario.ClusterDataSize, Gen3Game.Halo3Odst.Offsets.Scenario.ClusterDataAtmosphere, Gen3Game.Halo3Odst.Offsets.Scenario.ClusterDataCameraFx, Gen3Game.Halo3Odst.Offsets.Scenario.SkyParametersSettings) );
 		Assert.Equal( (0x54, 0x30, 0x3C, -1), (Gen3Game.HaloReach.Offsets.Scenario.ClusterDataSize, Gen3Game.HaloReach.Offsets.Scenario.ClusterDataAtmosphere, Gen3Game.HaloReach.Offsets.Scenario.ClusterDataCameraFx, Gen3Game.HaloReach.Offsets.Scenario.SkyParametersSettings) );
+
+		Assert.Equal( (0x6C, 0x6E, 0x70, 0x74), (Gen3Game.Halo3.Offsets.Scenario.PlacementDevicePowerGroup, Gen3Game.Halo3.Offsets.Scenario.PlacementDevicePositionGroup, Gen3Game.Halo3.Offsets.Scenario.PlacementDeviceFlags, Gen3Game.Halo3.Offsets.Scenario.PlacementDeviceSpecificFlags) );
+		Assert.Equal( (0x6C, 0x6E, 0x70, 0x74), (Gen3Game.Halo3Odst.Offsets.Scenario.PlacementDevicePowerGroup, Gen3Game.Halo3Odst.Offsets.Scenario.PlacementDevicePositionGroup, Gen3Game.Halo3Odst.Offsets.Scenario.PlacementDeviceFlags, Gen3Game.Halo3Odst.Offsets.Scenario.PlacementDeviceSpecificFlags) );
+		Assert.Equal( (0x70, 0x72, 0x74, 0x78), (Gen3Game.HaloReach.Offsets.Scenario.PlacementDevicePowerGroup, Gen3Game.HaloReach.Offsets.Scenario.PlacementDevicePositionGroup, Gen3Game.HaloReach.Offsets.Scenario.PlacementDeviceFlags, Gen3Game.HaloReach.Offsets.Scenario.PlacementDeviceSpecificFlags) );
 	}
 }
