@@ -29,6 +29,9 @@ sealed class Gen3DynamicObjectLights
 		public System.Numerics.Vector3 DominantIntensity;
 		public Gen3Cubemap Cubemap;
 		public Gen3Cubemap AppliedCubemap;
+
+		// The light objects resting on this one take (Gen3ObjectHits).
+		public Gen3ObjectHits.Light Light;
 	}
 
 	readonly Dictionary<ModelRenderer, Entry> _lit = new();
@@ -167,7 +170,7 @@ sealed class Gen3DynamicObjectLights
 
 		if ( jumped || System.Numerics.Vector3.Distance( center, entry.SampledAt ) >= ResampleDistance )
 		{
-			if ( SampleProbe( center, radius ) is { } probe )
+			if ( SampleProbe( renderer, overlay, center, radius ) is { } probe )
 			{
 				entry.Target = probe;
 				entry.HasTarget = true;
@@ -212,6 +215,10 @@ sealed class Gen3DynamicObjectLights
 				var hasSun = nextDir.LengthSquared() > 1e-6f && nextInt.LengthSquared() > 0 ? 1f : 0f;
 				renderer.Attributes.Set( "Halo3ProbeSun", new Vector4( nextDir.X, nextDir.Y, nextDir.Z, hasSun ) );
 				renderer.Attributes.Set( "Halo3ProbeSunColor", new Vector4( nextInt.X, nextInt.Y, nextInt.Z, 0f ) );
+				entry.Light ??= Gen3ObjectHits.Of( renderer );
+				entry.Light.Coefficients = entry.Coefficients;
+				entry.Light.DominantDirection = nextDir;
+				entry.Light.DominantIntensity = nextInt;
 			}
 			entry.Built = true;
 		}
@@ -223,8 +230,11 @@ sealed class Gen3DynamicObjectLights
 		}
 	}
 
-	LightProbe SampleProbe( System.Numerics.Vector3 center, float radius )
+	LightProbe SampleProbe( ModelRenderer renderer, bool overlay, System.Numerics.Vector3 center, float radius )
 	{
+		// A ray that meets another lit Halo object first takes that object's light; view models keep the lightmap.
+		if ( !overlay && Gen3ObjectHits.Probe( renderer.Scene, _cache, _sampler, renderer.GameObject, center, radius ) is { } hit )
+			return hit;
 		if ( _sampler?.SampleObject( center, radius ) is { } sample )
 			return sample.ToProbe();
 		if ( _sky is not null )

@@ -11,6 +11,9 @@ public sealed class ObjectFunctionSet
 	{
 		// Reach's easing of the output over time, rising then falling (empty: none, and always on Halo 3 and ODST); internal so Halo 3's tag snapshots stay as they were.
 		internal IReadOnlyList<FunctionInterpolation> Interpolation { get; init; } = [];
+
+		// Reach's "ranged interpolation name" (+0x10), the value used as the curve's range input (0 when empty, as on Halo 3 and ODST).
+		internal string RangedName { get; init; } = "";
 	}
 
 	public IReadOnlyList<Function> Functions { get; }
@@ -26,10 +29,12 @@ public sealed class ObjectFunctionSet
 		var l = objectTag.Cache.Layouts.ObjectDefinition;
 		var e = l.Element( "functions" );
 		var interpolation = e.Has( "interpolation" ) ? e.Offset( "interpolation" ) : -1;
+		var ranged = e.Has( "ranged interpolation name" ) ? e.Offset( "ranged interpolation name" ) : -1;
 		Functions = objectTag.Data.Block( l.Offset( "functions" ), e.Size ).Select( f => new Function( f.I32( e.Offset( "flags" ) ), f.StringId( e.Offset( "import name" ) ) ?? "", f.StringId( e.Offset( "export name" ) ) ?? "",
 			f.StringId( e.Offset( "turn off with" ) ) ?? "", f.F32( e.Offset( "minimum value" ) ), new Gen3Function( f.Data( e.Offset( "default function" ) ).ToArray() ), f.StringId( e.Offset( "scale by" ) ) ?? "" )
 		{
 			Interpolation = interpolation >= 0 ? FunctionInterpolation.Read( f, interpolation ) : [],
+			RangedName = ranged >= 0 ? f.StringId( ranged ) ?? "" : "",
 		} ).ToList();
 	}
 
@@ -54,7 +59,7 @@ public sealed class ObjectFunctionSet
 
 		var function = Functions[index];
 		var x = string.Equals( function.Import, name, StringComparison.OrdinalIgnoreCase ) ? Input( name, input ) : Value( function.Import, input, interpolation, depth + 1 );
-		var v = function.Curve.IsEmpty ? x : function.Curve.Evaluate( x );
+		var v = function.Curve.IsEmpty ? x : function.Curve.Evaluate( x, RangeInput( function, input, interpolation, depth ) );
 		if ( (function.Flags & 1) != 0 )
 			v = 1 - v;
 		if ( !string.IsNullOrEmpty( function.ScaleBy ) )
@@ -91,7 +96,7 @@ public sealed class ObjectFunctionSet
 		var value = x;
 		if ( active || mappingDecides )
 		{
-			value = function.Curve.IsEmpty ? x : function.Curve.Evaluate( x );
+			value = function.Curve.IsEmpty ? x : function.Curve.Evaluate( x, string.IsNullOrEmpty( function.RangedName ) || !function.Curve.IsRange ? 0 : Evaluate( function.RangedName, input, interpolation, depth + 1 ).Value );
 			if ( (function.Flags & 1) != 0 )
 				value = 1 - value;
 			if ( mappingDecides )
@@ -116,6 +121,10 @@ public sealed class ObjectFunctionSet
 		var eased = Math.Clamp( interpolation.Step( index, function.Interpolation, result ), 0, 1 );
 		return (eased, eased > 0 || (function.Flags & 4) != 0);
 	}
+
+	// The range input of a function's curve: its ranged name's value clamped to 0..1, 0 without one.
+	float RangeInput( Function function, Func<string, float?> input, ObjectFunctionInterpolation interpolation, int depth ) =>
+		string.IsNullOrEmpty( function.RangedName ) || !function.Curve.IsRange ? 0 : Math.Clamp( Value( function.RangedName, input, interpolation, depth + 1 ), 0, 1 );
 
 	int IndexOf( string export )
 	{
