@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using Halo2.Data;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 
 namespace HaloWeapons;
 

@@ -1,7 +1,7 @@
 using System;
 using System.Numerics;
-using Blam.Halo3;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.Tags;
 using Xunit;
 
 namespace Blam.Tests.Tier1;
@@ -12,7 +12,7 @@ public sealed class ReachArmorAbilityTests
 	{
 		// Header 0x20 (type 8 piecewise, flags 4 clamp) + u32 count=1 + segment kind 4 (16 bytes: kind, endX, a, b).
 		var data = new byte[0x20 + 4 + 16];
-		data[0] = Halo3Function.Piecewise;
+		data[0] = Gen3Function.Piecewise;
 		data[1] = 4;
 		BitConverter.TryWriteBytes( data.AsSpan( 0x4, 4 ), min );
 		BitConverter.TryWriteBytes( data.AsSpan( 0x8, 4 ), max );
@@ -129,7 +129,7 @@ public sealed class ReachArmorAbilityTests
 			Charges = -1,
 			ActivationType = ReachActivationType.Hold,
 			Flags = ReachEquipmentFlags.CannotBeActiveWhileAirborne | ReachEquipmentFlags.HidesWeaponOnActivation | ReachEquipmentFlags.ThirdPersonCameraWhileActive,
-			Invincibility = new ReachInvincibilityData( "energy_shield_invulnerable", 198, 0f, 0f, null, null, null, "armor_lock_shield_loop", "armor_lock_shield_post", Halo3Function.Empty, 0f, Halo3Function.Empty, thresholds ),
+			Invincibility = new ReachInvincibilityData( "energy_shield_invulnerable", 198, 0f, 0f, null, null, null, "armor_lock_shield_loop", "armor_lock_shield_post", Gen3Function.Empty, 0f, Gen3Function.Empty, thresholds ),
 		};
 
 		var state = new ReachArmorAbilityState();
@@ -160,7 +160,7 @@ public sealed class ReachArmorAbilityTests
 	public void ActiveCamoSpeedCurveDrainsFasterWhenRunning()
 	{
 		// Matches active_camouflage.eqip: min=-0.067, max=0, linear curve 0.33..1.0 -> -0.02211 standing, -0.067 running.
-		var fn = new Halo3Function( LinearFunctionBytes( 0f, -0.067f, 0.67f, 0.33f ) );
+		var fn = new Gen3Function( LinearFunctionBytes( 0f, -0.067f, 0.67f, 0.33f ) );
 		var def = new ReachEquipmentDefinition
 		{
 			TagPath = "objects/equipment/active_camouflage/active_camouflage",

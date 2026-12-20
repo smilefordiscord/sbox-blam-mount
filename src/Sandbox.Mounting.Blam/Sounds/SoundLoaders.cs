@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Blam.Halo1;
 using Blam.Halo1.Tags;
 using Blam.Audio;
-using SoundDistances = global::Blam.Halo3.SoundDistances;
+using SoundDistances = global::Blam.Gen3.SoundDistances;
 
 namespace Sandbox.Mounting.Blam;
 

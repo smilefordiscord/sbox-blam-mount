@@ -224,13 +224,13 @@ public sealed partial class HavokVehicle
 			var (effect, sound) = game?.MaterialEffect( foot, kind, index ) ?? default;
 			return (sound, effect);
 		}
-		return Sandbox.Mounting.Blam.Halo3.Gen3Mount.Find( GameIdent )?.Combat?.Impact( foot, string.IsNullOrEmpty( material ) ? null : material, kind ) ?? default;
+		return Sandbox.Mounting.Blam.Gen3.Gen3Mount.Find( GameIdent )?.Combat?.Impact( foot, string.IsNullOrEmpty( material ) ? null : material, kind ) ?? default;
 	}
 
 	void PlayVehicleEffect( string tag, Vector3 point, Vector3 normal, Vector3 velocity )
 	{
 		if ( !IsGen3 ) Halo2.Combat.HaloEffects.Play( tag, point, normal, velocity );
-		else Halo3Weapon.Play( GameIdent, tag, point, normal, velocity );
+		else Gen3Weapon.Play( GameIdent, tag, point, normal, velocity );
 	}
 
 	// Every machine, each frame: the scrape (grinding) or roll loop: its sound from kind 14, as Halo resolves grinding's sounds as rolling's.
@@ -245,7 +245,7 @@ public sealed partial class HavokVehicle
 			_impactLoop = null;
 			_impactLoopKey = key;
 			if ( kind != VehicleImpactLoop.None && MaterialEffect( def.MaterialEffectsPath, 14, ImpactLoopMaterial ).Sound?.Tag is { } tag && tag.EndsWith( ".lsnd", StringComparison.OrdinalIgnoreCase ) )
-				_impactLoop = !IsGen3 ? Halo2.Combat.HaloSounds.CreateLoop( tag, this ) : Halo3SoundPlayer.CreateLoop( GameIdent, tag, this );
+				_impactLoop = !IsGen3 ? Halo2.Combat.HaloSounds.CreateLoop( tag, this ) : Gen3SoundPlayer.CreateLoop( GameIdent, tag, this );
 		}
 		if ( _impactLoop is null ) return;
 		_impactLoop.Active = true;

@@ -1,10 +1,10 @@
 using System.Threading;
 using Blam.HaloScript;
-using Blam.Halo3.Tags;
+using Blam.Gen3.Tags;
 using Blam.Tests.Support;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using Xunit;
-using Kind = Blam.Halo3.Tags.ScenarioScripts.ScriptType;
+using Kind = Blam.Gen3.Tags.ScenarioScripts.ScriptType;
 
 namespace Blam.Tests.Tier1;
 

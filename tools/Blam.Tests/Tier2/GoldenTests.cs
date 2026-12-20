@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Blam.Halo3;
+using Blam.Gen3;
 using Blam.Tests.Support;
 using Xunit;
 using Xunit.Abstractions;

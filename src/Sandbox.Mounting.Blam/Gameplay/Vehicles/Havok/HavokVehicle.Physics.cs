@@ -99,7 +99,7 @@ public sealed partial class HavokVehicle : Component.ICollisionListener
 	}
 
 	Surface SurfaceOf( string material ) => string.IsNullOrEmpty( material ) ? null
-		: !IsGen3 ? Sandbox.Mounting.Blam.Halo2.Halo2Surfaces.Get( material ) : Sandbox.Mounting.Blam.Halo3.Gen3Mount.Find( GameIdent )?.Surfaces.Get( material );
+		: !IsGen3 ? Sandbox.Mounting.Blam.Halo2.Halo2Surfaces.Get( material ) : Sandbox.Mounting.Blam.Gen3.Gen3Mount.Find( GameIdent )?.Surfaces.Get( material );
 
 	// Halo's tensor in the engine's units, set again whenever a rebuild of the body put the collider-derived one back.
 	void ApplyInertia()

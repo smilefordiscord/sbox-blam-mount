@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Blam.Halo3.Tags;
+using Blam.Gen3.Tags;
 
 namespace Blam.Vehicles;
 
@@ -53,7 +53,7 @@ public sealed partial class HavokVehicleSimulation
 	bool braking, boosting, boostWanted;
 	float boostTimer, boostMark;
 	float energyPower, energyDelay, energyLevel = 1f;
-	Halo3Function energyTrigger;
+	Gen3Function energyTrigger;
 	Vector3 contactUp = Vector3.UnitZ;
 	int flipType, flipTicks;
 	bool flipping;
@@ -271,7 +271,7 @@ public sealed partial class HavokVehicleSimulation
 	// Reach's unit boost: power rises toward the trigger's value and drains an energy pool, which recharges after a delay once the trigger is let go.
 	float UpdateEnergyBoost( bool want, HavokEnergyBoostParams b )
 	{
-		energyTrigger ??= new Halo3Function( b.TriggerFunction ?? [] );
+		energyTrigger ??= new Gen3Function( b.TriggerFunction ?? [] );
 		var target = want && energyLevel > 0f ? energyTrigger.Evaluate( 1f ) : 0f;
 		if ( target > 0f ) energyDelay = 0f;
 		else if ( b.RechargeDelay > 0.0001f ) energyDelay = Math.Clamp( energyDelay + Dt / b.RechargeDelay, 0f, 1f );

@@ -3,7 +3,7 @@ using Blam;
 using HaloShared;
 using Sandbox.Mounting.Blam;
 using Sandbox.Mounting.Blam.Halo2;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using WorldUnits = HaloShared.WorldUnits;
 
 namespace HaloWeapons;

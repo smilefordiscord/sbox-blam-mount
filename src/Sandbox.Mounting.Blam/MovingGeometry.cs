@@ -513,7 +513,7 @@ sealed class MovingGeometry : Component, IFixedUpdateSubscriber, IUpdateSubscrib
 
 				if ( !unchanged && so.IsValid() )
 				{
-					// Externally driven animations (e.g. Halo3ScriptHost) write Sequence.Time: ensure bone transforms reflect it.
+					// Externally driven animations (e.g. Gen3ScriptHost) write Sequence.Time: ensure bone transforms reflect it.
 					so.Update( 0 );
 				}
 			}

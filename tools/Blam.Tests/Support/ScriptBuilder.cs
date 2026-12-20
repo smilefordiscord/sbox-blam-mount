@@ -1,5 +1,5 @@
-using Blam.Halo3.Tags;
-using Node = Blam.Halo3.Tags.ScenarioScripts.Node;
+using Blam.Gen3.Tags;
+using Node = Blam.Gen3.Tags.ScenarioScripts.Node;
 
 namespace Blam.Tests.Support;
 

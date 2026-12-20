@@ -25,7 +25,7 @@ public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle, float la
 		var hit = Run( scene.Trace.Ray( from, to ) );
 		if ( !hit.Hit || hit.StartedSolid ) return default;
 		// The engine's ray meets the BSP polygon; Havok's meets it sunk, so the ray goes again through the sunk copy.
-		if ( Sandbox.Mounting.Blam.Halo3.Halo3SoftSurfaces.Any && hit.Shape is { IsMeshShape: true } shape && hit.Body is { } body && Meshes.GetValue( shape, Build ) is { Sunk: true } sunk )
+		if ( Sandbox.Mounting.Blam.Gen3.Gen3SoftSurfaces.Any && hit.Shape is { IsMeshShape: true } shape && hit.Body is { } body && Meshes.GetValue( shape, Build ) is { Sunk: true } sunk )
 		{
 			var transform = body.Transform;
 			var localFrom = (Point)transform.PointToLocal( from );
@@ -80,12 +80,12 @@ public sealed class HavokVehicleWorld( Scene scene, GameObject vehicle, float la
 		shape.Triangulate( out var positions, out var indices );
 		var vertices = new Point[positions.Length];
 		var sunk = false;
-		var sinks = shape.IsMeshShape && Sandbox.Mounting.Blam.Halo3.Halo3SoftSurfaces.Any;
+		var sinks = shape.IsMeshShape && Sandbox.Mounting.Blam.Gen3.Gen3SoftSurfaces.Any;
 		for ( var i = 0; i < positions.Length; i++ )
 		{
 			vertices[i] = positions[i];
 			// Havok lowers a Halo 3 structure vertex straight down by its sink, found by the position the level model was built with.
-			var depth = sinks ? Sandbox.Mounting.Blam.Halo3.Halo3SoftSurfaces.At( positions[i] ) : 0f;
+			var depth = sinks ? Sandbox.Mounting.Blam.Gen3.Gen3SoftSurfaces.At( positions[i] ) : 0f;
 			if ( depth == 0f ) continue;
 			vertices[i].Z -= WorldUnits.ToInches( depth );
 			sunk = true;

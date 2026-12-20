@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
-using Blam.Halo3.Tags;
+using Blam.Gen3.Tags;
 using Xunit;
 
 namespace Blam.Tests.Tier1;
@@ -325,7 +325,7 @@ public sealed class ScriptHostAndZoneSetTests
 	static byte[] ConstantScalarBlob( float value )
 	{
 		var blob = new byte[0x20];
-		blob[0] = Halo3Function.Constant;
+		blob[0] = Gen3Function.Constant;
 		BinaryPrimitives.WriteSingleLittleEndian( blob.AsSpan( 0x4, 4 ), value );
 		BinaryPrimitives.WriteSingleLittleEndian( blob.AsSpan( 0x8, 4 ), value );
 		return blob;
@@ -334,7 +334,7 @@ public sealed class ScriptHostAndZoneSetTests
 	static byte[] IdentityScalarBlob( float min, float max )
 	{
 		var blob = new byte[0x20];
-		blob[0] = Halo3Function.Identity;
+		blob[0] = Gen3Function.Identity;
 		BinaryPrimitives.WriteSingleLittleEndian( blob.AsSpan( 0x4, 4 ), min );
 		BinaryPrimitives.WriteSingleLittleEndian( blob.AsSpan( 0x8, 4 ), max );
 		return blob;
@@ -343,7 +343,7 @@ public sealed class ScriptHostAndZoneSetTests
 	static byte[] ConstantColorBlob( uint argb )
 	{
 		var blob = new byte[0x20];
-		blob[0] = Halo3Function.Constant;
+		blob[0] = Gen3Function.Constant;
 		blob[2] = 1; // 1 color stop
 		BinaryPrimitives.WriteUInt32LittleEndian( blob.AsSpan( 0x4, 4 ), argb );
 		return blob;

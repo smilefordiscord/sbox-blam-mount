@@ -1,5 +1,5 @@
 using System;
-using Blam.Halo3.Tags;
+using Blam.Gen3.Tags;
 
 namespace Blam.Vehicles;
 
@@ -25,7 +25,7 @@ public sealed partial class HavokVehicleSimulation
 	bool reachFrameSeeded;
 	Vector2 reachLeftAngles, reachLeftRenderAngles, reachRightAngles, reachRightRenderAngles;
 	Vector2 reachLeftAngleSpeed, reachLeftRenderAngleSpeed, reachRightAngleSpeed, reachRightRenderAngleSpeed;
-	Halo3Function reachTrigger, reachDescentBoost, reachSpeedCeiling, reachSpeedAcceleration, reachBlend;
+	Gen3Function reachTrigger, reachDescentBoost, reachSpeedCeiling, reachSpeedAcceleration, reachBlend;
 
 	// The landing state and the altitude lock target (world z of the centre of mass), for hosts and tests.
 	public ReachVtolLanding ReachLanding => reachLanding;
@@ -53,8 +53,8 @@ public sealed partial class HavokVehicleSimulation
 		var gravity = Gravity;
 		var real = state;
 		var com = real.CenterOfMass( Definition );
-		reachTrigger ??= new Halo3Function( p.TriggerToThrottleFunction ?? [] );
-		reachDescentBoost ??= new Halo3Function( p.DescentToBoostFunction ?? [] );
+		reachTrigger ??= new Gen3Function( p.TriggerToThrottleFunction ?? [] );
+		reachDescentBoost ??= new Gen3Function( p.DescentToBoostFunction ?? [] );
 
 		var parameters = ReachSpeedParameters( p, unitThrottle.X );
 		// The vtol computes on its reference frame and, while powered, its own spin; a new vtol's frame starts at its body.
@@ -211,9 +211,9 @@ public sealed partial class HavokVehicleSimulation
 	// The speed state climbs by the acceleration function of the throttle (capped by the forward speed's ceiling) and picks the hover/cruise blend.
 	VtolSpeedParameters ReachSpeedParameters( ReachVtolParams p, float throttle )
 	{
-		reachSpeedCeiling ??= new Halo3Function( p.SpeedThrottleCeilingFunction ?? [] );
-		reachSpeedAcceleration ??= new Halo3Function( p.InterpolationAccelerationFunction ?? [] );
-		reachBlend ??= new Halo3Function( p.InterpolationFunction ?? [] );
+		reachSpeedCeiling ??= new Gen3Function( p.SpeedThrottleCeilingFunction ?? [] );
+		reachSpeedAcceleration ??= new Gen3Function( p.InterpolationAccelerationFunction ?? [] );
+		reachBlend ??= new Gen3Function( p.InterpolationFunction ?? [] );
 		if ( reachLanding != ReachVtolLanding.Flying ) throttle = 0f;
 		if ( MathF.Abs( p.InterpolationSpeedDomain ) >= 0.0001f )
 		{

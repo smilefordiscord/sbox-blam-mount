@@ -1,7 +1,7 @@
 using System;
 using System.Numerics;
-using Blam.Halo3;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.Tags;
 using Blam.Tests.Support;
 using Xunit;
 
@@ -85,7 +85,7 @@ public sealed class HazardsAndWaterTests
 		var pit = KillVolumeBox.Create( "kill_bottom", Vector3.UnitX, Vector3.UnitZ, new Vector3( -10f, -10f, -5f ), new Vector3( 20f, 20f, 4f ) );
 		var h1 = new Blam.Halo1.KillVolumes( [pit], abyssZ: -40f );
 		var h2 = new Blam.Halo2.KillVolumes( [pit], abyssZ: -40f );
-		var h3 = new Blam.Halo3.KillVolumes( [pit], [], [], abyssZ: -40f );
+		var h3 = new Blam.Gen3.KillVolumes( [pit], [], [], abyssZ: -40f );
 
 		var safePoint = new Vector3( 0f, 0f, 5f );
 		var inPit = new Vector3( 0f, 0f, -3f );

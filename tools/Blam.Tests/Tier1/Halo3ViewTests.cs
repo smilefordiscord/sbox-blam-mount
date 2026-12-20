@@ -1,5 +1,5 @@
-using Blam.Halo3;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.Tags;
 using Xunit;
 
 namespace Blam.Tests.Tier1;

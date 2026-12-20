@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
-using Blam.Halo3;
+using Blam.Gen3;
 using Xunit;
 
 namespace Blam.Tests.Tier1;

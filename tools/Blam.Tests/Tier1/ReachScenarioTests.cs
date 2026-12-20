@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Blam;
-using Blam.Halo3;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.Tags;
 using Blam.HaloScript;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using Xunit;
-using Kind = Blam.Halo3.Tags.ScenarioScripts.ScriptType;
-using Node = Blam.Halo3.Tags.ScenarioScripts.Node;
+using Kind = Blam.Gen3.Tags.ScenarioScripts.ScriptType;
+using Node = Blam.Gen3.Tags.ScenarioScripts.Node;
 
 namespace Blam.Tests.Tier1;
 
@@ -85,7 +85,7 @@ public sealed class ReachScenarioTests
 		var killBox = KillVolumeBox.FromSector( sector ) with { IsSoftKill = true };
 		Assert.True( killBox.IsSector );
 		Assert.True( killBox.IsSoftKill );
-		var kv = new Blam.Halo3.KillVolumes( [killBox], [], [], abyssZ: -100f );
+		var kv = new Blam.Gen3.KillVolumes( [killBox], [], [], abyssZ: -100f );
 		Assert.True( kv.IsFatal( new Vector3( 5, 1, 11 ) ) );
 		Assert.False( kv.IsFatal( new Vector3( 4, 4, 11 ) ) );
 

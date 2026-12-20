@@ -1,4 +1,4 @@
-using Blam.Halo3;
+using Blam.Gen3;
 using Xunit;
 
 namespace Blam.Tests.Tier1;

@@ -1,8 +1,8 @@
 using System;
 using System.Linq;
-using Blam.Halo3;
+using Blam.Gen3;
 using HaloShared;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using WorldUnits = HaloShared.WorldUnits;
 
 namespace HaloWeapons;
@@ -24,7 +24,7 @@ public sealed class ReachDropShieldDome : Component, Component.IDamageable
 	GameObject _shellGo;
 	GameObject _activeFx;
 	PointLight _glowLight;
-	Halo3SoundPlayer.ActiveLoop _loopSound;
+	Gen3SoundPlayer.ActiveLoop _loopSound;
 	float _shieldHp;
 	float _maxShieldHp;
 	float _stunTimer;
@@ -120,7 +120,7 @@ public sealed class ReachDropShieldDome : Component, Component.IDamageable
 			}
 			else if ( att.TagClass == "lsnd" && _loopSound is null && !Application.IsHeadless )
 			{
-				_loopSound = Halo3SoundPlayer.StartLoop( GameIdent, att.TagPath, WorldPosition, firstPerson: false, source: this );
+				_loopSound = Gen3SoundPlayer.StartLoop( GameIdent, att.TagPath, WorldPosition, firstPerson: false, source: this );
 			}
 		}
 

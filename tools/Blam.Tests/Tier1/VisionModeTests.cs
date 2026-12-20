@@ -1,8 +1,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Numerics;
-using Blam.Halo3;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.Tags;
 using Blam.Tests.Support;
 using Xunit;
 
@@ -101,12 +101,12 @@ public sealed class VisionModeTests
 		Assert.Equal( VisionModeTag.CategoryItem, VisionModeTag.ClassifyBipedName( "unknown_biped" ) );
 	}
 
-	static Halo3Function ConstantFunction( float value )
+	static Gen3Function ConstantFunction( float value )
 	{
 		var bytes = new byte[0x20];
-		bytes[0] = Halo3Function.Constant;
+		bytes[0] = Gen3Function.Constant;
 		BinaryPrimitives.WriteSingleLittleEndian( bytes.AsSpan( 4 ), value );
 		BinaryPrimitives.WriteSingleLittleEndian( bytes.AsSpan( 8 ), value );
-		return new Halo3Function( bytes );
+		return new Gen3Function( bytes );
 	}
 }

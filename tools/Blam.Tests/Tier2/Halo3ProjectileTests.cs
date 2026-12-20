@@ -1,7 +1,7 @@
 ﻿using System.Text.Json;
-using Blam.Halo3;
-using Blam.Halo3.TagData;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.TagData;
+using Blam.Gen3.Tags;
 using Blam.Tests.Support;
 using Xunit;
 

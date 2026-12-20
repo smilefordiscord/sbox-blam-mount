@@ -16,9 +16,9 @@ public sealed class VehicleSuspensionTests( ITestOutputHelper output )
 		var path = Path.Combine( Mcc.MapsDirectory( game ), $"{map}.map" );
 		if ( game == "halo3" )
 		{
-			using var store = new Halo3.ResourceStore();
-			using var cache = Halo3.CacheFile.Open( path, Halo3.Gen3Game.Halo3, store );
-			return Halo3.VehicleReader.Read( cache.TagsOf( "vehi" ).First( t => t.Path?.EndsWith( vehicle, StringComparison.OrdinalIgnoreCase ) == true ) );
+			using var store = new Gen3.ResourceStore();
+			using var cache = Gen3.CacheFile.Open( path, Gen3.Gen3Game.Halo3, store );
+			return Gen3.VehicleReader.Read( cache.TagsOf( "vehi" ).First( t => t.Path?.EndsWith( vehicle, StringComparison.OrdinalIgnoreCase ) == true ) );
 		}
 		var h2 = Halo2.CacheFile.Open( path );
 		return Halo2.VehicleReader.Read( h2.Tags.First( t => t.Class == new TagClass( "vehi" ) && t.Path?.EndsWith( vehicle, StringComparison.OrdinalIgnoreCase ) == true ) );

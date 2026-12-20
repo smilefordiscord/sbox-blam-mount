@@ -119,8 +119,8 @@ Saved console variables: `halo_decals` (bullet holes and scorch marks), `halo_ca
 
 ## Repository layout
 
-- `src/Sandbox.Mounting.Blam/Blam/` — standalone Blam format readers (`Halo1/`, `Halo2/`, `Halo3/`, `Audio/` decoders, `Unreal/` pak reader for MCC weapon skins, `HaloScript/` translator and script runtime, `Visibility/` builder of the levels' network visibility maps) with no s&box dependency.
-- `src/Sandbox.Mounting.Blam/Halo1/`, `Halo2/`, `Halo3/` — the s&box mounts that convert tags into scenes, models, materials, textures, effects, and sounds.
+- `src/Sandbox.Mounting.Blam/Blam/` — standalone Blam format readers (`Halo1/`, `Halo2/`, `Gen3/` (Halo 3, ODST and Reach), `Audio/` decoders, `Unreal/` pak reader for MCC weapon skins, `HaloScript/` translator and script runtime, `Visibility/` builder of the levels' network visibility maps) with no s&box dependency.
+- `src/Sandbox.Mounting.Blam/Halo1/`, `Halo2/`, `Gen3/` — the s&box mounts that convert tags into scenes, models, materials, textures, effects, and sounds.
 - `src/Sandbox.Mounting.Blam/*.cs` — shared mount code: MCC install and map discovery, Borealis helpers, per-material parameter textures, ordered stage draws, and the levels' generated network visibility.
 - `src/Sandbox.Mounting.Blam/Gameplay/` — Sandbox weapons, combat simulation, HUD, and player pose components for Halo CE, Halo 2 and Halo 3.
 - `src/Sandbox.Mounting.Blam/Assets/shaders/` — custom shaders for Halo CE, Halo 2, and Halo 3 rendering.
