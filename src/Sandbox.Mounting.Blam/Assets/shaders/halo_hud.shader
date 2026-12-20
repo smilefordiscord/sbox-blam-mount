@@ -34,7 +34,9 @@
 //     times its colour and the mask, truncated to bytes as on the CPU;
 //   4 a Halo 3 gradient meter, as Halo 3's meter gradient shader draws it: lit where the sprite's u
 //     is within the meter's value, in two colours mixed by the bitmap's green plus a third towards
-//     the leading edge, and past the value a fourth colour at a fraction of the bitmap's alpha.
+//     the leading edge, and past the value a fourth colour at a fraction of the bitmap's alpha;
+//   5 a Reach shield meter: lit up to current value in ColorA..ColorB by green, trailing damage lag
+//     from current to trailing value towards ColorC, and unlit past trailing in ColorE at unlit alpha.
 // Modes 1-3 filter their texels bilinearly by hand, clamped at the edges: what sampling the CPU's
 // texture (no mips) did.
 //
@@ -230,6 +232,22 @@ float4 GradientMeter( float2 uv, float4 bounds )
 	return float4( sqrt( max( c, 0.0 ) ), saturate( a ) );
 }
 
+// Reach's shield meter at uv, in gamma space with straight alpha.
+// A: current and trailing fractions (0..1), lag alpha and unlit alpha; B-E: ColorA, ColorB, lag ColorC and unlit color, linear.
+float4 ShieldMeter( float2 uv, float4 bounds )
+{
+	float4 map = g_tHud.SampleLevel( g_sHud, clamp( uv, bounds.xy, bounds.zw ), 0 );
+	float b = map.b;
+	float valA = g_vA.x;
+	float valB = g_vA.y;
+	float diff = valB - valA;
+	float lag = ( b > valA && diff > 0.00001 ) ? saturate( ( b - valA ) / ( 0.25 * diff ) ) : 0.0;
+	bool lit = valB >= b;
+	float3 c = lit ? lerp( lerp( g_vB.rgb, g_vC.rgb, map.g ), g_vD.rgb, lag ) : g_vE.rgb;
+	float a = map.a * ( lit ? lerp( 1.0, g_vA.z, lag ) : g_vA.w );
+	return float4( sqrt( max( c, 0.0 ) ), saturate( a ) );
+}
+
 float4 Texel( int mode, int2 p )
 {
 	if ( mode == 1 ) return MeterTexel( p );
@@ -259,6 +277,7 @@ float4 Filtered( int mode, float2 uv, int2 size )
 	if ( mode == 1 ) map = Filtered( 1, i.vUv, Size( g_tHud ) );
 	else if ( mode == 2 || mode == 3 ) map = Filtered( mode, i.vUv, (int2)g_vD.xy );
 	else if ( mode == 4 ) map = GradientMeter( i.vUv, i.vRegionBounds );
+	else if ( mode == 5 ) map = ShieldMeter( i.vUv, i.vRegionBounds );
 	else if ( i.vRegion > 0.5 ) map = g_tHud.SampleLevel( g_sHud, clamp( i.vUv, i.vRegionBounds.xy, i.vRegionBounds.zw ), 0 );
 	else map = g_tHud.Sample( g_sHud, i.vUv );
 	if ( i.vOpaque > 0.5 ) map.a = 1.0;

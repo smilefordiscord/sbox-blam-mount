@@ -640,7 +640,10 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 			UpdateStowedPackTransform();
 			UpdateActiveAudioAndVisuals();
 			if ( !_player.IsProxy && HasAbility )
+			{
 				ReachArmorAbilityHud.Ensure( Scene );
+				global::Gen3.UI.Gen3WeaponHud.Ensure( Scene );
+			}
 		}
 
 		if ( !_player.IsProxy && HasAbility && Game.IsPlaying && !Scene.IsEditor )
@@ -1848,7 +1851,7 @@ public sealed class ReachArmorAbilityHud : PanelComponent
 
 		var player = PlayerController.FindLocalPlayer();
 		var ctrl = player.IsValid() && player.Health > 0f ? ReachArmorAbilityController.For( player ) : null;
-		if ( ctrl is null || !ctrl.HasAbility || ctrl.Definition is not { } def )
+		if ( ctrl is null || !ctrl.HasAbility || ctrl.Definition is not { } def || global::Gen3.UI.Gen3WeaponHud.DrawsReachAbilityMeter )
 		{
 			_root.Style.Display = DisplayMode.None;
 			return;
