@@ -20,14 +20,19 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	[ConVar( "halo_kill_volumes", ConVarFlags.Replicated | ConVarFlags.Saved, Help = "Kills players, NPCs and vehicles entering Halo map kill trigger volumes or falling below the map abyss floor." )]
 	public static bool KillVolumesEnabled { get; set; } = true;
 
+	[ConVar( "halo_soft_ceilings", ConVarFlags.Replicated | ConVarFlags.Saved, Help = "Applies Halo structure design acceleration push-back barriers and unwalkable slip surfaces." )]
+	public static bool SoftCeilingsEnabled { get; set; } = true;
+
 	sealed class MapHazards {
 		public global::Blam.Gen3.KillVolumes KillVolumes { get; }
+		public SoftCeilings SoftCeilings { get; }
 		public bool EnforceSafeZones { get; }
 		public bool HasSoftKill { get; }
 		public bool HasAny => KillVolumes.Volumes.Count > 0 || (EnforceSafeZones && KillVolumes.SafeZones.Count > 0) || KillVolumes.AbyssZ.HasValue;
 
-		public MapHazards( global::Blam.Gen3.KillVolumes killVolumes, bool enforceSafeZones ) {
+		public MapHazards( global::Blam.Gen3.KillVolumes killVolumes, bool enforceSafeZones, SoftCeilings softCeilings = null ) {
 			KillVolumes = killVolumes;
+			SoftCeilings = softCeilings;
 			EnforceSafeZones = enforceSafeZones;
 			HasSoftKill = killVolumes.HasSoftKillRules( enforceSafeZones );
 		}
@@ -45,17 +50,26 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		public int LastSentSeconds = -1;
 	}
 
+	sealed class SoftCeilingMover {
+		public System.Numerics.Vector3 PrevPosWu;
+		public bool WasInside;
+	}
+
 	const float FatalDamage = 100_000f;
 	const float MapScanInterval = 0.5f;
 	const float ShieldDoorScanInterval = 1.0f;
 	const float RetryDamageInterval = 0.25f;
+	static readonly string[] SlipProbeSkipTags = ["player", "playercontroller", "trigger", "projectile", "debris", "ragdoll", "viewmodel"];
 
 	// Cache loaded map hazard data across map reloads (keyed by "<game>:<mapName>").
 	static readonly Dictionary<string, MapHazards> Cache = new( StringComparer.OrdinalIgnoreCase );
 
 	readonly Dictionary<GameObject, float> _lastDamageAt = new();
 	readonly Dictionary<PlayerController, PlayerSoftKill> _softKills = new();
+	readonly Dictionary<GameObject, SoftCeilingMover> _softCeilingMovers = new();
+	readonly HashSet<Rigidbody> _playerBodies = new();
 	readonly List<PlayerController> _playerBuffer = new();
+	readonly List<Rigidbody> _bodyBuffer = new();
 	readonly List<Sandbox.Npcs.BaseNpc> _npcBuffer = new();
 	readonly List<HaloVehicle> _vehicleBuffer = new();
 	readonly List<HavokVehicle> _havokVehicleBuffer = new();
@@ -115,6 +129,10 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 			ConfigureShieldDoors();
 		}
 
+		// Acceleration barriers and slip surfaces act on whichever peer simulates each player or physics body.
+		if ( SoftCeilingsEnabled && _hazards?.SoftCeilings is { HasAny: true } softCeilings )
+			ApplySoftCeilings( softCeilings );
+
 		if ( !Networking.IsHost ) return;
 
 		if ( !KillVolumesEnabled || _hazards is not { HasAny: true } ) {
@@ -141,6 +159,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		_shieldDoorsConfigured = false;
 		_nextDoorScan = 0;
 		_lastDamageAt.Clear();
+		_softCeilingMovers.Clear();
 		_localSoftKillActive = false;
 		if ( Networking.IsHost )
 			ClearAllSoftKills();
@@ -215,9 +234,10 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					mounted = mount is not null;
 					if ( mount?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Gen3.KillVolumes.Read( cache );
+						var sc = SoftCeilings.Read( cache );
 						// Games with 4-byte trigger entries (Reach) carry per-trigger soft-kill flags and enforce scenario safe zones.
 						var enforceSafeZones = cache.Game.Offsets.Scenario.SafeZoneTriggerSize >= 4;
-						loaded = new MapHazards( kv, enforceSafeZones );
+						loaded = new MapHazards( kv, enforceSafeZones, sc.HasAny ? sc : null );
 						if ( kv.ScriptDisabled.Count > 0 )
 							Log.Info( $"HaloMapHazards: {key} leaves out {kv.ScriptDisabled.Count} kill volumes its campaign scripts turn off" );
 					}
@@ -504,6 +524,140 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		for ( var i = 0; i < _pruneBuffer.Count; i++ ) _lastDamageAt.Remove( _pruneBuffer[i] );
 		_pruneBuffer.Clear();
 	}
+
+	void ApplySoftCeilings( SoftCeilings softCeilings ) {
+		var dt = Time.Delta;
+		if ( dt <= 0f ) return;
+
+		var toWu = WorldUnits.ToWorldUnits( 1f );
+		var toInches = 1f / toWu;
+		var gravity = Scene.PhysicsWorld.Gravity;
+		var gravityNum = new System.Numerics.Vector3( gravity.x, gravity.y, gravity.z );
+
+		_playerBodies.Clear();
+		_playerBuffer.Clear();
+		foreach ( var player in Scene.GetAllComponents<PlayerController>() )
+			_playerBuffer.Add( player );
+
+		for ( var i = 0; i < _playerBuffer.Count; i++ ) {
+			var player = _playerBuffer[i];
+			if ( !player.IsValid() ) continue;
+			if ( player.Body.IsValid() )
+				_playerBodies.Add( player.Body );
+			if ( player.IsProxy || !player.Active || player.Health <= 0 || player.IsSeated || !player.Body.IsValid() || !player.Body.MotionEnabled )
+				continue;
+			if ( player.Body.Tags.Has( "noclip" ) )
+				continue;
+
+			var body = player.Body;
+			var centerWu = ToWorldUnits( player.WorldPosition + Vector3.Up * (player.CurrentHeight * 0.5f) );
+			if ( !_softCeilingMovers.TryGetValue( player.GameObject, out var mover ) ) {
+				mover = new SoftCeilingMover { PrevPosWu = centerWu };
+				_softCeilingMovers[player.GameObject] = mover;
+			}
+
+			if ( softCeilings.HasAcceleration ) {
+				var velWu = ToWorldUnits( body.Velocity );
+				if ( softCeilings.EvaluateAcceleration( centerWu, mover.PrevPosWu, velWu, dt, isBiped: true, mover.WasInside, out var newVelWu, out var pushNormal ) ) {
+					var newVel = FromWorldUnits( newVelWu, toInches );
+					if ( pushNormal.Z > 0.2f || newVel.z > 40f )
+						player.PreventGrounding( 0.1f );
+					body.Velocity = newVel;
+					mover.WasInside = true;
+				}
+				else {
+					mover.WasInside = false;
+				}
+			}
+			mover.PrevPosWu = centerWu;
+
+			if ( softCeilings.HasSlip ) {
+				var feetWu = ToWorldUnits( player.WorldPosition );
+				if ( softCeilings.TryEvaluateSlip( feetWu, out var triNormal )
+					|| softCeilings.TryEvaluateSlip( feetWu + new System.Numerics.Vector3( 0f, 0f, 0.05f ), out triNormal ) ) {
+					var wasGrounded = player.IsOnGround;
+					var slope = wasGrounded ? player.GroundNormal : default;
+					var nearSurface = wasGrounded;
+					if ( !nearSurface ) {
+						var tr = Scene.Trace.Ray( player.WorldPosition + Vector3.Up * 8f, player.WorldPosition + Vector3.Down * 18f )
+							.WithoutTags( SlipProbeSkipTags )
+							.IgnoreGameObjectHierarchy( player.GameObject )
+							.Run();
+						if ( tr.Hit && !tr.StartedSolid ) {
+							nearSurface = true;
+							slope = tr.Normal;
+						}
+					}
+					if ( nearSurface ) {
+						if ( slope.LengthSquared < 1e-4f )
+							slope = new Vector3( triNormal.X, triNormal.Y, triNormal.Z );
+						player.PreventGrounding( 0.12f );
+						var vel = body.Velocity;
+						var slid = SoftCeilings.ComputeSlipVelocity(
+							new System.Numerics.Vector3( vel.x, vel.y, vel.z ),
+							new System.Numerics.Vector3( slope.x, slope.y, slope.z ),
+							gravityNum,
+							dt );
+						body.Velocity = new Vector3( slid.X, slid.Y, slid.Z );
+					}
+				}
+			}
+		}
+		_playerBuffer.Clear();
+
+		if ( softCeilings.HasAcceleration ) {
+			_bodyBuffer.Clear();
+			foreach ( var body in Scene.GetAllComponents<Rigidbody>() )
+				_bodyBuffer.Add( body );
+
+			for ( var i = 0; i < _bodyBuffer.Count; i++ ) {
+				var body = _bodyBuffer[i];
+				if ( !body.IsValid() || body.IsProxy || !body.MotionEnabled || _playerBodies.Contains( body ) )
+					continue;
+				if ( body.PhysicsBody is not { IsValid: true } physics )
+					continue;
+
+				var posWu = ToWorldUnits( physics.MassCenter );
+				if ( posWu.X < softCeilings.AccelMin.X - SoftCeilings.VehicleMaxSearchWu || posWu.X > softCeilings.AccelMax.X + SoftCeilings.VehicleMaxSearchWu
+					|| posWu.Y < softCeilings.AccelMin.Y - SoftCeilings.VehicleMaxSearchWu || posWu.Y > softCeilings.AccelMax.Y + SoftCeilings.VehicleMaxSearchWu
+					|| posWu.Z < softCeilings.AccelMin.Z - SoftCeilings.VehicleMaxSearchWu || posWu.Z > softCeilings.AccelMax.Z + SoftCeilings.VehicleMaxSearchWu ) {
+					if ( _softCeilingMovers.TryGetValue( body.GameObject, out var farMover ) ) {
+						farMover.PrevPosWu = posWu;
+						farMover.WasInside = false;
+					}
+					continue;
+				}
+
+				if ( !_softCeilingMovers.TryGetValue( body.GameObject, out var mover ) ) {
+					mover = new SoftCeilingMover { PrevPosWu = posWu };
+					_softCeilingMovers[body.GameObject] = mover;
+				}
+
+				var velWu = ToWorldUnits( body.Velocity );
+				if ( softCeilings.EvaluateAcceleration( posWu, mover.PrevPosWu, velWu, dt, isBiped: false, mover.WasInside, out var newVelWu, out _ ) ) {
+					body.Velocity = FromWorldUnits( newVelWu, toInches );
+					mover.WasInside = true;
+				}
+				else {
+					mover.WasInside = false;
+				}
+				mover.PrevPosWu = posWu;
+			}
+			_bodyBuffer.Clear();
+		}
+
+		if ( _softCeilingMovers.Count > 0 ) {
+			_pruneBuffer.Clear();
+			foreach ( var go in _softCeilingMovers.Keys ) {
+				if ( !go.IsValid() ) _pruneBuffer.Add( go );
+			}
+			for ( var i = 0; i < _pruneBuffer.Count; i++ ) _softCeilingMovers.Remove( _pruneBuffer[i] );
+			_pruneBuffer.Clear();
+		}
+	}
+
+	static Vector3 FromWorldUnits( System.Numerics.Vector3 wu, float toInches ) =>
+		new( wu.X * toInches, wu.Y * toInches, wu.Z * toInches );
 
 	static System.Numerics.Vector3 ToWorldUnits( Vector3 inches ) {
 		var s = WorldUnits.ToWorldUnits( 1f );

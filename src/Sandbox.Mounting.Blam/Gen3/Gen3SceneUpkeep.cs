@@ -33,10 +33,24 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	Gen3ScreenEffects _screenEffects;
 	Gen3Visr _visr;
 	TagEntry _visrCameraFx;
-	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg palette, one entry of which the camera's cluster picks.
+	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg palette, blended spatially by dumplings and smoothly across cluster changes.
 	ReachGrading? _reachGrading;
 	AtmosphereFogTag[] _reachFogs;
 	ReachPatchyFog[] _reachPatchy;
+	AtmosphereDumpling[] _reachDumplings;
+	float[] _reachTargetWeights;
+	float[] _reachFinalWeights;
+	int _reachFallbackFog = -1;
+	ReachPatchyFog _blendedReachPatchy;
+	// Halo 3 and ODST cluster atmosphere blending (skya portal distances + smooth fallback).
+	AtmosphereSetting[] _halo3Settings;
+	SkyAtmosphereBlend _halo3Blend;
+	ClusterPortalGraph _portalGraph;
+	float[] _halo3TargetWeights;
+	Gen3Atmosphere _blendedHalo3Atmosphere;
+	readonly FogWeightSmoother _fogSmoother = new();
+	float _fogBlendTime = 0.85f;
+	bool _hasMultiFog;
 	// Reach's scrolling sky cloud shadow gel (scnr sky +0x10..0x2B): texture, sRGB handling, parameters and sky sun direction.
 	SkyClouds? _reachClouds;
 	Texture _reachCloudTexture;
@@ -215,8 +229,29 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
 			_reachFogs = reach ? AtmosphereFogTag.Palette( cache ) : null;
 			_reachPatchy = reach ? AtmosphereFogTag.PatchyPalette( cache ) : null;
+			_reachDumplings = reach ? AtmosphereDumpling.ReadAll( cache ) : null;
+			_fogSmoother.Reset();
 			if ( reach )
+			{
 				LoadReachClouds( cache );
+				_fogBlendTime = FogWeightSmoother.TimeConstantFromCameraFx( _cameraFx );
+				_reachFallbackFog = _reachFogs is not null ? Array.FindIndex( _reachFogs, f => f is not null ) : -1;
+				if ( _reachFogs is { Length: > 0 } )
+				{
+					_reachTargetWeights = new float[_reachFogs.Length];
+					_reachFinalWeights = new float[_reachFogs.Length];
+				}
+				_hasMultiFog = (_reachFogs is { Length: > 1 }) || (_reachDumplings is { Length: > 0 });
+			}
+			else if ( _atmospherics.Settings.Count > 1 )
+			{
+				_halo3Settings = Enumerable.Range( 0, _atmospherics.Settings.Count ).Select( i => SkyAtmosphereTag.Setting( cache, i ) ).ToArray();
+				_halo3Blend = SkyAtmosphereBlend.Read( cache );
+				_portalGraph = new ClusterPortalGraph( cache, _atmospherics );
+				_halo3TargetWeights = new float[_halo3Settings.Length];
+				_fogBlendTime = FogWeightSmoother.TimeConstantFromCameraFx( _cameraFx, fallbackSeconds: 0.5f );
+				_hasMultiFog = true;
+			}
 			var measure = cache.Game.Offsets.CameraFx;
 			_postFx.MeasureRule = new Vector2( float.IsFinite( measure.MeasureClamp ) ? measure.MeasureClamp : 1e9f, measure.MeasureStops );
 			Gen3ScreenEffects.Register( Scene, _screenEffects );
@@ -328,24 +363,32 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			return;
 		}
 
-		KeepReachFog( eye );
-		KeepReachClouds( now );
+		// Update the camera cluster immediately when crossing clusters on multi-fog maps, or on LocateInterval otherwise.
+		var eyeWu = new System.Numerics.Vector3( eye.x / Halo3Mount.WorldScale, eye.y / Halo3Mount.WorldScale, eye.z / Halo3Mount.WorldScale );
+		var timedLocate = now >= _nextLocate;
+		if ( timedLocate || _cluster is null || _hasMultiFog || !_cluster.Contains( eyeWu ) )
+		{
+			if ( timedLocate )
+				_nextLocate = now + LocateInterval;
+			var located = _atmospherics.Locate( eyeWu ) ?? _cluster;
+			if ( located != _cluster || timedLocate )
+			{
+				_cluster = located;
+				_weather.SetActive( _atmospherics.WeatherOf( _cluster ) );
+				_bloomSettings = EffectiveBloomSettings();
+			}
+		}
+
 		Gen3ObjectLighting.ApplyOnce( Scene, _cache, _zoneSet );
 		Gen3ObjectLighting.Keep( Scene );
+		KeepReachFog( eyeWu, dt );
+		KeepHalo3Fog( eyeWu, dt );
+		KeepReachClouds( now );
 		_ceObjectLights.Update( Scene, _cache, camera );
 		_dynamicObjectLights.Update( Scene, _cache, camera );
 		UploadShadowCasters( eye );
 		_zoneSets?.Update( Scene, eye );
 		EnsureFallbackEnvmap( camera, eye );
-
-		if ( now >= _nextLocate )
-		{
-			_nextLocate = now + LocateInterval;
-			var p = eye / Halo3Mount.WorldScale;
-			_cluster = _atmospherics.Locate( new System.Numerics.Vector3( p.x, p.y, p.z ) ) ?? _cluster;
-			_weather.SetActive( _atmospherics.WeatherOf( _cluster ) );
-			_bloomSettings = EffectiveBloomSettings();
-		}
 
 		try
 		{
@@ -375,9 +418,9 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_visr?.KeepPass( Scene, camera, _postFx, _bloomSettings );
 			KeepUnderwater( camera, frame );
 			if ( _reachPatchy is not null )
-				_patchyFog?.Update( camera, AtmosphereFogTag.PatchyForCluster( _reachPatchy, _atmospherics.FogOf( _cluster ) ), dt );
+				_patchyFog?.Update( camera, _blendedReachPatchy ?? AtmosphereFogTag.PatchyForCluster( _reachPatchy, _atmospherics.FogOf( _cluster ) ), dt );
 			else
-				_patchyFog?.Update( camera, SettingOf( _cluster ), dt );
+				_patchyFog?.Update( camera, _blendedHalo3Atmosphere ?? SettingOf( _cluster ), dt );
 		}
 		ShareHdrWithSky();
 		// The map's fixed exposure for what draws without the post-processing (halo3_weather's fallback; halo3_shader takes it per renderer).
@@ -408,12 +451,36 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		return atmosphere;
 	}
 
-	// Reach's fog table constants for the camera's height (ReachFogConstants), on the scene for halo3_shader's ReachFog.
-	void KeepReachFog( Vector3 eye )
+	// Reach's fog table constants for the camera's height (ReachFogConstants), blending atmosphere dumplings spatially and cluster fog switches smoothly over time.
+	void KeepReachFog( System.Numerics.Vector3 eyeWu, float dt )
 	{
-		if ( _reachFogs is null || AtmosphereFogTag.ForCluster( _reachFogs, _atmospherics.FogOf( _cluster ) ) is not { } fog )
+		if ( _reachFogs is not { Length: > 0 } )
 			return;
-		var c = ReachFogConstants.Build( fog, eye.z / Halo3Mount.WorldScale );
+
+		AtmosphereFogTag fog;
+		if ( !_hasMultiFog )
+		{
+			var clusterFog = _atmospherics.FogOf( _cluster );
+			fog = AtmosphereFogTag.ForCluster( _reachFogs, clusterFog );
+			_blendedReachPatchy = _reachPatchy is not null ? AtmosphereFogTag.PatchyForCluster( _reachPatchy, clusterFog ) : null;
+		}
+		else
+		{
+			Array.Clear( _reachTargetWeights );
+			var clusterFog = _atmospherics.FogOf( _cluster );
+			var targetIndex = clusterFog >= 0 && clusterFog < _reachFogs.Length && _reachFogs[clusterFog] is not null ? clusterFog : _reachFallbackFog;
+			if ( targetIndex >= 0 )
+				_reachTargetWeights[targetIndex] = 1f;
+
+			var smoothedCluster = _fogSmoother.Step( _reachTargetWeights, dt, _fogBlendTime );
+			FogBlending.CombineReachWeights( _reachDumplings, eyeWu, smoothedCluster, _reachFallbackFog, _reachFinalWeights );
+			fog = FogBlending.BlendReachFog( _reachFogs, _reachFinalWeights );
+			_blendedReachPatchy = _reachPatchy is not null ? FogBlending.BlendReachPatchy( _reachPatchy, _reachFinalWeights ) : null;
+		}
+		if ( fog is null )
+			return;
+
+		var c = ReachFogConstants.Build( fog, eyeWu.Z );
 		var a = Scene.RenderAttributes;
 		static Vector4 V( System.Numerics.Vector4 v ) => new( v.X, v.Y, v.Z, v.W );
 		a.Set( "Halo3ReachFogAtm0", V( c.Atm0 ) );
@@ -427,6 +494,51 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		a.Set( "Halo3ReachFogLut1", V( c.Lut1 ) );
 		a.Set( "Halo3ReachFogLut2", V( c.Lut2 ) );
 		a.Set( "Halo3ReachFogScale", new Vector4( 1 / Halo3Mount.WorldScale, 1, c.HasFogLight ? 1 : 0, 0 ) );
+	}
+
+	// Halo 3 and ODST cluster-to-cluster skya fog blending using portal distances from skya +0x20..+0x28 with smooth fallback across non-portal transitions.
+	void KeepHalo3Fog( System.Numerics.Vector3 eyeWu, float dt )
+	{
+		if ( _halo3Settings is not { Length: > 1 } || _portalGraph is null )
+			return;
+
+		var found = _portalGraph.ComputeWeights( _cluster, eyeWu, _halo3Blend, c => _atmospherics.SettingOf( c )?.Index ?? -1, _halo3TargetWeights );
+		if ( !found )
+		{
+			Array.Clear( _halo3TargetWeights );
+			var fallback = _atmospherics.SettingOf( _cluster )?.Index ?? 0;
+			if ( fallback >= 0 && fallback < _halo3TargetWeights.Length )
+				_halo3TargetWeights[fallback] = 1f;
+		}
+
+		// Maps with valid portal blend distances blend spatially with light smoothing for BSP jumps; degenerate Min>=Max maps use the full temporal blend.
+		var smoothTau = _halo3Blend.MinDistance >= _halo3Blend.MaxDistance ? _fogBlendTime : MathF.Min( _fogBlendTime, 0.2f );
+		var weights = _fogSmoother.Step( _halo3TargetWeights, dt, smoothTau );
+
+		var singleIndex = -1;
+		var activeCount = 0;
+		for ( var i = 0; i < weights.Length; i++ )
+		{
+			if ( weights[i] > 1e-5f )
+			{
+				singleIndex = i;
+				activeCount++;
+			}
+		}
+
+		Gen3Atmosphere atmosphere;
+		if ( activeCount == 1 )
+		{
+			if ( !_settings.TryGetValue( singleIndex, out atmosphere ) )
+				_settings[singleIndex] = atmosphere = Gen3Atmosphere.FromSetting( _halo3Settings[singleIndex] );
+		}
+		else
+		{
+			atmosphere = Gen3Atmosphere.FromSetting( FogBlending.BlendHalo3Atmosphere( _halo3Settings, weights ) );
+		}
+
+		_blendedHalo3Atmosphere = atmosphere;
+		atmosphere?.Apply( Scene.RenderAttributes );
 	}
 
 	// Loads the scenario sky's scrolling cloud shadow texture and sun direction (scnr sky +0x10..0x2B).
@@ -583,7 +695,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 				if ( IsSkyObject( renderer.GameObject ) )
 				{
 					// Objects hung on the sky (Standoff's dishes) are fogged as the level's objects are, at their true distance.
-					Mount?.Materials.SetSceneLook( renderer.Attributes, _cache, ScenarioObjectsBuilder.SkyboxScale );
+					Mount?.Materials.SetSceneLook( renderer.Attributes, _cache, ScenarioObjectsBuilder.SkyboxScale, atmosphereOverride: _blendedHalo3Atmosphere );
 					KeepSkyAnimation( renderer );
 				}
 			}

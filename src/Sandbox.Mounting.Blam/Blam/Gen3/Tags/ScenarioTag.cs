@@ -295,6 +295,9 @@ public sealed record ScenarioOffsets
 	public bool TriggerVolumeHasType { get; init; }
 	public int TriggerVolumePrismSize { get; init; } = SectorVolume.ReachPrismSize;
 
+	internal int SoftCeilingMetadata { get; init; } = 0x234;
+	internal int AtmosphereDumplings { get; init; } = -1;
+
 	public int ZoneSetSwitchVolumes { get; init; } = 0x270;
 	public int ZoneSetSwitchVolumeSize { get; init; } = 0x8;
 	public int Decals { get; init; } = 0x348;
