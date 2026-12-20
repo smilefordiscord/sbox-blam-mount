@@ -19,11 +19,12 @@ public sealed record CollisionSurface( int Plane, bool PlaneFlipped, int Flags, 
 }
 
 // How a game lays out its collision BSPs (geometry.md §4, verification.md §7).
-// Reach inserts a supernode block (0x80 each) at block 1 that roots the tree, and marks a flipped surface plane with flags 0x80; Halo 3 and ODST use the plane index's top bit.
-public sealed record CollisionBspFormat( bool Supernodes, bool FlipInFlags )
+// Reach inserts a supernode block (0x80 each) at block 1 that roots the tree.
+// Halo 3 and ODST flip a node or surface plane by the plane index's top bit; Reach's indices use every bit, and a surface flags 0x80 for a flipped plane.
+public sealed record CollisionBspFormat( bool Supernodes, bool PlaneIndexFlips )
 {
-	public static readonly CollisionBspFormat Halo3 = new( false, false );
-	public static readonly CollisionBspFormat Reach = new( true, true );
+	public static readonly CollisionBspFormat Halo3 = new( false, true );
+	public static readonly CollisionBspFormat Reach = new( true, false );
 
 	// The BSP struct: 8 blocks of 12 bytes, 9 with supernodes.
 	public int Size => Supernodes ? 0x6C : 0x60;
@@ -34,7 +35,7 @@ public sealed record CollisionBspFormat( bool Supernodes, bool FlipInFlags )
 
 // A Gen3 collision BSP: in the structure BSP's tag resources (arrays in page data), in each instanced geometry definition, and per permutation in coll tags (geometry.md §2.4).
 // Blocks: 3D nodes, [Reach: supernodes 0x80], planes 16, leaves 8, 2D refs, 2D nodes, surfaces, edges, vertices.
-// The small variant has 16-bit indices (nodes 8 with 24-bit children, refs 4, 2D nodes 16, surfaces 12, edges 12, vertices 16); the large one, used by 23 ODST and 9 Reach structure BSPs, has 32-bit ones (12, 8, 20, 16, 24, 20).
+// The small variant has 16-bit indices (nodes 8 with 24-bit children, refs 4, 2D nodes 16, surfaces 12, edges 12, vertices 16); the large one, used by 23 ODST and 8 runtime Reach structure BSPs, has 32-bit ones (12, 8, 20, 16, 24, 20).
 public sealed class CollisionBsp
 {
 	// The element sizes that differ between the variants (the 2D blocks aren't read).
@@ -55,7 +56,7 @@ public sealed class CollisionBsp
 	public IReadOnlyList<(Vector3 Normal, float Distance)> Planes { get; }
 	public IReadOnlyList<Vector3> Vertices { get; }
 
-	// Each vertex's soft-surface sink (u16 after the first edge): Havok's copy of the surface sits 0.2 * sink / 32767 lower, capped by the scenario's maximum for the body's sink class.
+	// Each vertex's soft-surface sink (after the first edge, 0..32767 in either variant): Havok's copy of the surface sits 0.2 * sink / 32767 lower, capped by the scenario's maximum for the body's sink class.
 	public IReadOnlyList<ushort> Sinks { get; }
 	public IReadOnlyList<CollisionSurface> Surfaces { get; }
 
@@ -64,7 +65,7 @@ public sealed class CollisionBsp
 	{
 		var e = large ? Large : Small;
 		var width = large ? 4 : 2;
-		var top = large ? 0x80000000u : 0x8000u;
+		var flip = !format.PlaneIndexFlips ? 0u : large ? 0x80000000u : 0x8000u;
 		var none = large ? uint.MaxValue : 0xFFFFu;
 		uint Index( ReadOnlySpan<byte> b, int offset ) => large ? BinaryPrimitives.ReadUInt32LittleEndian( b[offset..] ) : (uint)U16( b, offset );
 		ReadOnlyMemory<byte> Block( int k, int size ) => block( format.Supernodes && k > 0 ? k + 1 : k, size );
@@ -104,7 +105,7 @@ public sealed class CollisionBsp
 				back = SmallChild( Child24( n[2..] ) );
 				front = SmallChild( Child24( n[5..] ) );
 			}
-			_nodes[i] = (PlaneOf( plane & ~top, (plane & top) != 0 ), back >= 0 ? back + first : back, front >= 0 ? front + first : front);
+			_nodes[i] = (PlaneOf( plane & ~flip, (plane & flip) != 0 ), back >= 0 ? back + first : back, front >= 0 ? front + first : front);
 		}
 
 		for ( var s = 0; s < supernodeCount; s++ )
@@ -178,8 +179,8 @@ public sealed class CollisionBsp
 
 			var plane = Index( surface, 0 );
 			int flags = surface[large ? 14 : 10];
-			var flipped = format.FlipInFlags ? (flags & 0x80) != 0 : (plane & top) != 0;
-			surfaces[s] = new CollisionSurface( (int)(format.FlipInFlags ? plane : plane & ~top), flipped, flags, BinaryPrimitives.ReadInt16LittleEndian( surface[(2 * width)..] ),
+			var flipped = format.PlaneIndexFlips ? (plane & flip) != 0 : (flags & 0x80) != 0;
+			surfaces[s] = new CollisionSurface( (int)(plane & ~flip), flipped, flags, BinaryPrimitives.ReadInt16LittleEndian( surface[(2 * width)..] ),
 				corners.Select( c => (int)c ).ToArray(), neighbours.Select( n => n == none || n >= surfaceCount ? -1 : (int)n ).ToArray() );
 		}
 		Surfaces = surfaces;
