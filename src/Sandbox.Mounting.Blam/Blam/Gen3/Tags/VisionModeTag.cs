@@ -238,6 +238,9 @@ public sealed class VisionModeTag
 	}
 }
 
+// Inputs for evaluating an ODST rmss screen shader's animated overlays.
+public readonly record struct VisionShaderInputs( float FlashlightIntensity, float Health = 1f, float StaminaDamage = 0f, float HealthDamage = 0f, float Alpha = 1f );
+
 // An ODST screen shader (rmss, 0x48 bytes): wraps the render method at +0x00 and its three screen control bytes at +0x44..+0x46.
 public sealed class ScreenShaderTag
 {
@@ -283,7 +286,11 @@ public sealed class ScreenShaderTag
 	public static bool IsScreenShader( TagEntry tag ) => tag is not null && tag.Address != 0 && tag.Class == Class;
 
 	// Evaluates the animated warp/detail UV transforms and scalar strengths for the current time and flashlight intensity.
-	public (Vector4 WarpXform, Vector4 DetailXform, float WarpAmount, float DetailFadeA) Evaluate( float time, float flashlightIntensity )
+	public (Vector4 WarpXform, Vector4 DetailXform, float WarpAmount, float DetailFadeA) Evaluate( float time, float flashlightIntensity ) =>
+		Evaluate( time, new VisionShaderInputs( flashlightIntensity ) );
+
+	// Evaluates the animated warp/detail UV transforms and scalar strengths for the current time and ODST VISR inputs.
+	public (Vector4 WarpXform, Vector4 DetailXform, float WarpAmount, float DetailFadeA) Evaluate( float time, in VisionShaderInputs inputs )
 	{
 		var warpXform = WarpMap?.Transform ?? new Vector4( 1, 1, 0, 0 );
 		var detailXform = DetailMapA?.Transform ?? new Vector4( 1, 1, 0, 0 );
@@ -299,44 +306,140 @@ public sealed class ScreenShaderTag
 			if ( fn.IsEmpty )
 				continue;
 
-			float x;
-			if ( string.IsNullOrEmpty( ov.Input ) || string.Equals( ov.Input, "render_time", StringComparison.OrdinalIgnoreCase ) )
-			{
-				var period = ov.Period > 0f ? ov.Period : 1f;
-				x = time / period;
-				x -= MathF.Floor( x );
-			}
-			else if ( string.Equals( ov.Input, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) )
-			{
-				x = Math.Clamp( flashlightIntensity, 0f, 1f );
-			}
-			else
-			{
+			if ( !TryResolveInput( ov.Input, ov.Period, time, inputs, out var x ) )
 				continue;
-			}
+			var y = !string.IsNullOrEmpty( ov.Range ) && TryResolveInput( ov.Range, ov.Period, time, inputs, out var ry ) ? ry : 0f;
 
-			var v = fn.Evaluate( x, 0f );
+			var v = fn.Evaluate( x, y );
 			if ( ov.Target == "warp_map" )
-			{
-				if ( ov.Type == 5 ) warpXform.Z = v;
-				else if ( ov.Type == 6 ) warpXform.W = v;
-			}
+				ApplyTransform( ref warpXform, ov.Type, v );
 			else if ( ov.Target == "detail_map_a" )
-			{
-				if ( ov.Type == 5 ) detailXform.Z = v;
-				else if ( ov.Type == 6 ) detailXform.W = v;
-			}
+				ApplyTransform( ref detailXform, ov.Type, v );
 			else if ( ov.Target == "warp_amount" && ov.Type == 0 )
-			{
 				warpAmount = v;
-			}
 			else if ( ov.Target == "detail_fade_a" && ov.Type == 0 )
-			{
 				detailFade = v;
-			}
 		}
 
 		return (warpXform, detailXform, warpAmount, detailFade);
+	}
+
+	static bool TryResolveInput( string name, float period, float time, in VisionShaderInputs inputs, out float value )
+	{
+		if ( string.IsNullOrEmpty( name ) || string.Equals( name, "render_time", StringComparison.OrdinalIgnoreCase ) )
+		{
+			var p = period > 0f ? period : 1f;
+			var t = time / p;
+			value = t - MathF.Floor( t );
+			return true;
+		}
+		if ( string.Equals( name, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) )
+		{
+			value = Math.Clamp( inputs.FlashlightIntensity, 0f, 1f );
+			return true;
+		}
+		if ( string.Equals( name, "odst_health", StringComparison.OrdinalIgnoreCase ) )
+		{
+			value = Math.Clamp( inputs.Health, 0f, 1f );
+			return true;
+		}
+		if ( string.Equals( name, "odst_damage_stamina", StringComparison.OrdinalIgnoreCase ) )
+		{
+			value = Math.Clamp( inputs.StaminaDamage, 0f, 1f );
+			return true;
+		}
+		if ( string.Equals( name, "odst_damage_health", StringComparison.OrdinalIgnoreCase ) )
+		{
+			value = Math.Clamp( inputs.HealthDamage, 0f, 1f );
+			return true;
+		}
+		if ( string.Equals( name, "alpha", StringComparison.OrdinalIgnoreCase ) )
+		{
+			value = Math.Clamp( inputs.Alpha, 0f, 1f );
+			return true;
+		}
+		value = 0f;
+		return false;
+	}
+
+	static void ApplyTransform( ref Vector4 xform, int type, float v )
+	{
+		if ( type == 2 ) { xform.X = v; xform.Y = v; }
+		else if ( type == 3 ) xform.X = v;
+		else if ( type == 4 ) xform.Y = v;
+		else if ( type == 5 ) xform.Z = v;
+		else if ( type == 6 ) xform.W = v;
+	}
+}
+
+// Engine-free tracker for ODST's current_shield_damage (stamina) and current_body_damage (health) VISR overlay pulses.
+public struct VisionDamageState
+{
+	// ODST splits total vitality into 45 body health and 70 stamina (45/115 body fraction).
+	public const float BodyFraction = 45f / 115f;
+	public const float DecaySeconds = 0.80f;
+
+	public float HealthFraction;
+	public float StaminaDamage;
+	public float HealthDamage;
+
+	bool _initialized;
+	float _prevHealth;
+	float _prevArmour;
+
+	// Updates remaining health fraction and recent stamina/health damage pulses from the player's current vitals.
+	public void Step( float dt, float health, float maxHealth, float armour, float maxArmour )
+	{
+		dt = Math.Clamp( dt, 0f, 0.25f );
+		StaminaDamage = MathF.Max( 0f, StaminaDamage - dt / DecaySeconds );
+		HealthDamage = MathF.Max( 0f, HealthDamage - dt / DecaySeconds );
+
+		var safeMax = maxHealth > 0f ? maxHealth : 100f;
+		var clampedHealth = Math.Clamp( health, 0f, safeMax );
+		var clampedArmour = MathF.Max( 0f, armour );
+		var bodyMax = safeMax * BodyFraction;
+		var staminaMax = MathF.Max( safeMax - bodyMax, 1f );
+		HealthFraction = Math.Clamp( clampedHealth / MathF.Max( bodyMax, 1f ), 0f, 1f );
+
+		if ( !_initialized || (_prevHealth <= 0f && clampedHealth > 0f) )
+		{
+			_initialized = true;
+			_prevHealth = clampedHealth;
+			_prevArmour = clampedArmour;
+			if ( clampedHealth > 0f )
+			{
+				StaminaDamage = 0f;
+				HealthDamage = 0f;
+			}
+			return;
+		}
+
+		if ( clampedArmour < _prevArmour )
+		{
+			var armourScale = maxArmour > 0f ? maxArmour : 100f;
+			StaminaDamage = MathF.Min( 1f, StaminaDamage + (_prevArmour - clampedArmour) / armourScale );
+		}
+
+		if ( clampedHealth < _prevHealth )
+		{
+			var staminaDrop = MathF.Max( 0f, _prevHealth - MathF.Max( clampedHealth, bodyMax ) );
+			var bodyDrop = MathF.Max( 0f, MathF.Min( _prevHealth, bodyMax ) - clampedHealth );
+			if ( staminaDrop > 0f )
+				StaminaDamage = MathF.Min( 1f, StaminaDamage + staminaDrop / staminaMax );
+			if ( bodyDrop > 0f )
+				HealthDamage = MathF.Min( 1f, HealthDamage + bodyDrop / MathF.Max( bodyMax, 1f ) );
+		}
+
+		_prevHealth = clampedHealth;
+		_prevArmour = clampedArmour;
+	}
+
+	public void Reset()
+	{
+		_initialized = false;
+		HealthFraction = 1f;
+		StaminaDamage = 0f;
+		HealthDamage = 0f;
 	}
 }
 

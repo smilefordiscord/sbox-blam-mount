@@ -35,23 +35,24 @@ sealed class Gen3Visr
 	static readonly float[] BucketValues = [0f / 255f, 63f / 255f, 127f / 255f, 191f / 255f];
 	const int MaxClassifiedRenderers = 256;
 
+	sealed record ScreenShaderSlot( ScreenShaderTag Shader, ScreenEffect Effect, Texture Warp, Texture Detail, Texture DetailMask );
+
 	readonly CacheFile _cache;
 	readonly GameObject _marker;
 	readonly VisionModeTag _vmdx;
 	readonly ScreenEffectTag _screenEffect;
-	readonly ScreenShaderTag _noiseShader;
+	readonly ScreenShaderSlot _preHudNoise;
+	readonly List<ScreenShaderSlot> _postHudOverlays = new();
 	readonly LightTag _flashlight;
 	readonly TagEntry _soundOn;
 	readonly TagEntry _soundOff;
 	readonly HashSet<string> _scavengerHuntNames;
 
 	readonly Texture _maskTexture;
-	readonly Texture _warpTexture;
-	readonly Texture _detailTexture;
-	readonly Texture _detailMaskTexture;
 	readonly Texture _flashlightCookie;
 
 	VisionModeState _state;
+	VisionDamageState _damage;
 	VisionPingParams _ping;
 	bool _userEnabled;
 	bool _toggleRequested;
@@ -63,6 +64,7 @@ sealed class Gen3Visr
 	Texture _params;
 
 	CommandList _commands;
+	CommandList _postHudCommands;
 	readonly CameraLists _lists = new();
 	readonly List<(ModelRenderer Renderer, int Bucket, float DistSq)> _classified = new();
 
@@ -89,25 +91,24 @@ sealed class Gen3Visr
 		{
 			foreach ( var e in _screenEffect.Effects )
 			{
-				if ( e.GetScreenShader() is { } st && ScreenShaderTag.IsScreenShader( st ) )
-				{
-					var ss = new ScreenShaderTag( st );
-					if ( ss.Layer == 0 )
-					{
-						_noiseShader = ss;
-						break;
-					}
-				}
+				if ( e.Disabled || e.GetScreenShader() is not { } st || !ScreenShaderTag.IsScreenShader( st ) )
+					continue;
+				var ss = new ScreenShaderTag( st );
+				var warp = LoadTexture( ss.WarpMap?.Bitmap, ss.WarpMap?.BitmapIndex ?? 0 );
+				var detail = LoadTexture( ss.DetailMapA?.Bitmap, ss.DetailMapA?.BitmapIndex ?? 0 );
+				if ( warp is null || detail is null )
+					continue;
+				var mask = LoadTexture( ss.DetailMaskA?.Bitmap, ss.DetailMaskA?.BitmapIndex ?? 0 );
+				var slot = new ScreenShaderSlot( ss, e, warp, detail, mask );
+				if ( ss.Layer == 0 )
+					_preHudNoise ??= slot;
+				else
+					_postHudOverlays.Add( slot );
 			}
+			_postHudOverlays.Sort( static ( a, b ) => a.Shader.SortOrder.CompareTo( b.Shader.SortOrder ) );
 		}
 
 		_maskTexture = LoadTexture( _vmdx.Mask );
-		if ( _noiseShader is not null )
-		{
-			_warpTexture = LoadTexture( _noiseShader.WarpMap?.Bitmap, _noiseShader.WarpMap?.BitmapIndex ?? 0 );
-			_detailTexture = LoadTexture( _noiseShader.DetailMapA?.Bitmap, _noiseShader.DetailMapA?.BitmapIndex ?? 0 );
-			_detailMaskTexture = LoadTexture( _noiseShader.DetailMaskA?.Bitmap, _noiseShader.DetailMaskA?.BitmapIndex ?? 0 );
-		}
 		if ( _flashlight?.Gel is { Address: not 0 } gel && gel.Class == BitmapTag.Class )
 			_flashlightCookie = LoadTexture( gel );
 	}
@@ -149,7 +150,18 @@ sealed class Gen3Visr
 		if ( _state.Step( dt, _ping ) && _vmdx.PingSound is { } pingSound )
 			PlaySound( pingSound, camera?.WorldPosition ?? Vector3.Zero );
 
-		screenEffects?.SetVisionEffect( _screenEffect, _state.Intensity );
+		if ( !scene.IsEditor && SandboxPlayer.FindLocalPlayer() is { } localPlayer && localPlayer.IsValid() )
+		{
+			_damage.Step( dt,
+				HaloPlayerVitals.GetHealth( localPlayer ), HaloPlayerVitals.GetMaxHealth( localPlayer ),
+				HaloPlayerVitals.GetArmour( localPlayer ), HaloPlayerVitals.GetMaxArmour( localPlayer ) );
+		}
+		else
+		{
+			_damage.Reset();
+		}
+
+		screenEffects?.SetVisionEffect( _screenEffect, _state.Intensity, _damage.StaminaDamage, _damage.HealthDamage );
 		VisionWeight = EvaluateVisionWeight();
 		UpdateHeadLight( scene, camera, exposureStops );
 	}
@@ -170,15 +182,15 @@ sealed class Gen3Visr
 		EnsureBucketMaterials();
 
 		_maskTexture?.MarkUsed( 65535 );
-		_warpTexture?.MarkUsed( 65535 );
-		_detailTexture?.MarkUsed( 65535 );
-		_detailMaskTexture?.MarkUsed( 65535 );
+		MarkSlotUsed( _preHudNoise );
+		for ( var i = 0; i < _postHudOverlays.Count; i++ )
+			MarkSlotUsed( _postHudOverlays[i] );
 
 		_classified.Clear();
 		if ( _bucketMaterials is not null && scene is not null )
 			GatherClassified( scene, camera );
 
-		var hasNoise = _noiseShader is not null && _warpTexture is not null && _detailTexture is not null;
+		var hasNoise = _preHudNoise is not null;
 		var hasClassMask = _classified.Count > 0 && _bucketMaterials is not null;
 		UpdateParams( postFx, bloom, hasNoise, hasClassMask );
 
@@ -186,12 +198,24 @@ sealed class Gen3Visr
 		{
 			RemovePass();
 			_commands = new CommandList( "Halo 3: ODST VISR" ) { Flags = CommandList.Flag.PostProcess };
+			_postHudCommands = new CommandList( "Halo 3: ODST VISR Damage" ) { Flags = CommandList.Flag.PostProcess };
 			_lists.Attach( camera );
 			// Runs right after Gen3PostFx (Stage.BeforePostProcess, order 0) and before HaloScreenEffect/HUD.
 			_lists.Add( _commands, Stage.BeforePostProcess, 10 );
+			// Post-HUD rmss damage overlays (vision_mode_damage, vision_mode_health) run after Halo HUD (order 10000).
+			_lists.Add( _postHudCommands, Stage.AfterPostProcess, 20000 );
 		}
 
 		RecordCommands( postFx?.State, hasNoise, hasClassMask );
+		RecordPostHudOverlays();
+	}
+
+	static void MarkSlotUsed( ScreenShaderSlot slot )
+	{
+		if ( slot is null ) return;
+		slot.Warp?.MarkUsed( 65535 );
+		slot.Detail?.MarkUsed( 65535 );
+		slot.DetailMask?.MarkUsed( 65535 );
 	}
 
 	static void EnsureBucketMaterials()
@@ -251,11 +275,8 @@ sealed class Gen3Visr
 
 			_commands.ClearRenderTarget();
 			_commands.Attributes.Set( "Halo3VisrSource", outlined.ColorTexture );
-			_commands.Attributes.Set( "Halo3VisrWarpMap", _warpTexture );
-			_commands.Attributes.Set( "Halo3VisrDetailMap", _detailTexture );
-			if ( _detailMaskTexture is not null )
-				_commands.Attributes.Set( "Halo3VisrDetailMask", _detailMaskTexture );
-			_commands.Attributes.Set( "Halo3VisrPass", 1 );
+			var inputs = new VisionShaderInputs( _state.Intensity, _damage.HealthFraction, _damage.StaminaDamage, _damage.HealthDamage, 1f );
+			BindNoisePass( _commands, _preHudNoise, inputs );
 			_commands.Blit( _material );
 			_commands.ReleaseRenderTarget( outlined );
 		}
@@ -269,6 +290,75 @@ sealed class Gen3Visr
 
 		if ( hasClassMask )
 			_commands.ReleaseRenderTarget( classMask );
+	}
+
+	void RecordPostHudOverlays()
+	{
+		if ( _postHudCommands is null )
+			return;
+		_postHudCommands.Reset();
+		if ( _postHudOverlays.Count == 0 || (_damage.StaminaDamage <= 1e-4f && _damage.HealthDamage <= 1e-4f) )
+			return;
+
+		for ( var i = 0; i < _postHudOverlays.Count; i++ )
+		{
+			var slot = _postHudOverlays[i];
+			var alpha = EvaluateEffectWeight( slot.Effect );
+			if ( alpha <= 1e-4f )
+				continue;
+
+			var inputs = new VisionShaderInputs( _state.Intensity, _damage.HealthFraction, _damage.StaminaDamage, _damage.HealthDamage, alpha );
+			var (warpXform, detailXform, warpAmount, detailFade) = slot.Shader.Evaluate( Time.Now, inputs );
+			if ( MathF.Abs( warpAmount ) <= 1e-5f && detailFade <= 1e-4f )
+				continue;
+
+			var frame = _postHudCommands.Attributes.GrabFrameTexture( "Halo3VisrSource" );
+			_postHudCommands.ClearRenderTarget();
+			_postHudCommands.Attributes.Set( "Halo3VisrSource", frame.ColorTexture );
+			BindNoisePass( _postHudCommands, slot, warpXform, detailXform, warpAmount, detailFade );
+			_postHudCommands.Blit( _material );
+		}
+	}
+
+	void BindNoisePass( CommandList commands, ScreenShaderSlot slot, in VisionShaderInputs inputs )
+	{
+		var (warpXform, detailXform, warpAmount, detailFade) = slot.Shader.Evaluate( Time.Now, inputs );
+		BindNoisePass( commands, slot, warpXform, detailXform, warpAmount, detailFade );
+	}
+
+	static void BindNoisePass( CommandList commands, ScreenShaderSlot slot, System.Numerics.Vector4 warpXform, System.Numerics.Vector4 detailXform, float warpAmount, float detailFade )
+	{
+		commands.Attributes.Set( "Halo3VisrWarpMap", slot.Warp );
+		commands.Attributes.Set( "Halo3VisrDetailMap", slot.Detail );
+		if ( slot.DetailMask is not null )
+			commands.Attributes.Set( "Halo3VisrDetailMask", slot.DetailMask );
+		commands.Attributes.Set( "Halo3VisrNoiseConfig", new Vector4( slot.Shader.WarpIsSigned ? 1f : 0f, warpAmount, detailFade, slot.Shader.DetailMultiplierA ) );
+		commands.Attributes.Set( "Halo3VisrNoiseFlags", new Vector4( slot.DetailMask is not null ? 1f : 0f, 0f, 0f, 0f ) );
+		commands.Attributes.Set( "Halo3VisrNoiseWarpXform", new Vector4( warpXform.X, warpXform.Y, warpXform.Z, warpXform.W ) );
+		commands.Attributes.Set( "Halo3VisrNoiseDetailXform", new Vector4( detailXform.X, detailXform.Y, detailXform.Z, detailXform.W ) );
+		commands.Attributes.Set( "Halo3VisrPass", 1 );
+	}
+
+	float EvaluateEffectWeight( ScreenEffect effect )
+	{
+		var input = effect.GetInputVariable();
+		var range = effect.GetRangeVariable();
+		float x;
+		if ( string.Equals( input, "odst_damage_stamina", StringComparison.OrdinalIgnoreCase ) )
+			x = _damage.StaminaDamage;
+		else if ( string.Equals( input, "odst_damage_health", StringComparison.OrdinalIgnoreCase ) )
+			x = _damage.HealthDamage;
+		else if ( string.Equals( input, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) )
+			x = _state.Intensity;
+		else
+			return 0f;
+
+		if ( x <= 0f )
+			return 0f;
+
+		var y = string.Equals( range, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) ? _state.Intensity : 0f;
+		var falloff = effect.GetObjectFalloff();
+		return falloff.IsEmpty ? x : Math.Clamp( falloff.Evaluate( x, y ), 0f, 1f );
 	}
 
 	void GatherClassified( Scene scene, CameraComponent camera )
@@ -364,6 +454,9 @@ sealed class Gen3Visr
 		if ( go.GetComponentInParent<PlayerController>() is { } player )
 			return ClassifyPlayer( player, localPlayer );
 
+		if ( go.GetComponentInParent<Sandbox.Npcs.BaseNpc>() is { } npc )
+			return ClassifyNpc( npc, localPlayer );
+
 		// Scenario-placed objects: scavenger hunt objectives, items/devices, and placed bipeds/giants.
 		for ( var cur = go; cur.IsValid(); cur = cur.Parent )
 		{
@@ -413,6 +506,39 @@ sealed class Gen3Visr
 		return player.GameObject.Tags.Has( "enemy" ) ? VisionModeTag.CategoryEnemy : VisionModeTag.CategoryAlly;
 	}
 
+	// Classifies a Sandbox BaseNpc by its live disposition toward the local player, then by its faction and tags.
+	static int ClassifyNpc( Sandbox.Npcs.BaseNpc npc, PlayerController localPlayer )
+	{
+		if ( !npc.IsValid() || npc.Health <= 0f )
+			return -1;
+		if ( localPlayer.IsValid() )
+		{
+			var disposition = npc.GetDisposition( localPlayer.GameObject );
+			if ( disposition == Sandbox.Npcs.Disposition.Hostile )
+				return VisionModeTag.CategoryEnemy;
+			if ( disposition == Sandbox.Npcs.Disposition.Friendly )
+				return VisionModeTag.CategoryAlly;
+		}
+
+		var faction = npc.Faction;
+		if ( !string.IsNullOrEmpty( faction ) )
+		{
+			if ( string.Equals( faction, "enemy", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( faction, "monster", StringComparison.OrdinalIgnoreCase ) )
+				return VisionModeTag.CategoryEnemy;
+			if ( string.Equals( faction, "ally", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( faction, "player", StringComparison.OrdinalIgnoreCase )
+				|| string.Equals( faction, "citizen", StringComparison.OrdinalIgnoreCase ) )
+				return VisionModeTag.CategoryAlly;
+		}
+
+		if ( npc.GameObject.Tags.Has( "enemy" ) )
+			return VisionModeTag.CategoryEnemy;
+		if ( npc.GameObject.Tags.Has( "ally" ) || npc.GameObject.Tags.Has( "friendly" ) )
+			return VisionModeTag.CategoryAlly;
+		return VisionModeTag.CategoryItem;
+	}
+
 	void UpdateParams( Gen3PostFx postFx, BloomSettings bloom, bool hasNoise, bool hasClassMask )
 	{
 		void Row( int texel, Vector4 v )
@@ -437,19 +563,10 @@ sealed class Gen3Visr
 		Row( 10, new Vector4( _ping.MaxDistance, _state.PingTime, _ping.PingWidth, _ping.PingSpeed * _ping.PingDelay ) );
 		Row( 11, new Vector4( 1f / Halo3Mount.WorldScale, bloom.Exposure.Min, postFx?.State is not null ? 1f : 0f, hasClassMask ? 1f : 0f ) );
 
-		var warpXform = new System.Numerics.Vector4( 1, 1, 0, 0 );
-		var detailXform = new System.Numerics.Vector4( 1, 1, 0, 0 );
-		float warpAmount = 0f, detailFade = 0f, detailMult = 1f;
-		if ( hasNoise )
-		{
-			(warpXform, detailXform, warpAmount, detailFade) = _noiseShader.Evaluate( Time.Now, _state.Intensity );
-			detailMult = _noiseShader.DetailMultiplierA;
-		}
-
-		Row( 12, new Vector4( _maskTexture is not null ? 1f : 0f, hasNoise ? 1f : 0f, _noiseShader?.WarpIsSigned == true ? 1f : 0f, warpAmount ) );
-		Row( 13, new Vector4( warpXform.X, warpXform.Y, warpXform.Z, warpXform.W ) );
-		Row( 14, new Vector4( detailXform.X, detailXform.Y, detailXform.Z, detailXform.W ) );
-		Row( 15, new Vector4( detailFade, detailMult, _detailMaskTexture is not null ? 1f : 0f, w ) );
+		Row( 12, new Vector4( _maskTexture is not null ? 1f : 0f, hasNoise ? 1f : 0f, 0f, 0f ) );
+		Row( 13, Vector4.Zero );
+		Row( 14, Vector4.Zero );
+		Row( 15, new Vector4( 0f, 1f, 0f, w ) );
 
 		if ( _params is null )
 			_params = Texture.Create( ParamTexels, 1, ImageFormat.RGBA32323232F ).WithData( new ReadOnlySpan<float>( _paramData ) ).WithDynamicUsage().Finish();
@@ -606,6 +723,7 @@ sealed class Gen3Visr
 	{
 		_lists.Detach();
 		_commands = null;
+		_postHudCommands = null;
 	}
 
 	public void Delete()

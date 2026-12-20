@@ -693,6 +693,7 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 			("halo2", HaloPowerupKind.Overshield) => "mount://halo2/objects/powerups/overshield/overshield.vmdl",
 			("halo2", HaloPowerupKind.ActiveCamo) => "mount://halo2/objects/powerups/active_camouflage/active_camouflage.vmdl",
 			("halo3odst", HaloPowerupKind.HealthPack) => "mount://halo3odst/objects/gear/atlas/military/health_pack/health_pack.vmdl",
+			("halo3odst", HaloPowerupKind.ActiveCamo) => "mount://halo3odst/objects/equipment/invisibility_equipment/invisibility_equipment.vmdl",
 			("haloreach", HaloPowerupKind.HealthPack) => "mount://haloreach/objects/equipment/health_pack/health_pack.vmdl",
 			(_, HaloPowerupKind.Overshield) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_red/powerup_red.vmdl",
 			(_, HaloPowerupKind.ActiveCamo) when gen3 => $"mount://{GameIdent}/objects/multi/powerups/powerup_blue/powerup_blue.vmdl",
@@ -845,6 +846,10 @@ public sealed class HaloPowerupPickup : Component, Component.IPressable {
 			(HaloPowerupKind.Overshield, _) => [
 				"mount://haloce/sound/sfx/ui/pickup_dbl_shield.sound",
 				"mount://halo3/sound/weapons/equipment/equipment_pickup.sound",
+			],
+			(HaloPowerupKind.ActiveCamo, true) when string.Equals( game, "halo3odst", StringComparison.OrdinalIgnoreCase ) => [
+				$"mount://{game}/sound/weapons/equipment/invisibility/invisibility_activate.sound",
+				$"mount://{game}/sound/weapons/equipment/equipment_pickup.sound",
 			],
 			(HaloPowerupKind.ActiveCamo, true) => [
 				$"mount://{game}/sound/game_sfx/multiplayer/pickup_invis.sound",
