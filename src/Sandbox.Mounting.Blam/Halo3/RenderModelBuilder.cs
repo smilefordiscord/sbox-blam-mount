@@ -1415,6 +1415,9 @@ sealed class RenderModelLoader( IReadOnlyList<(string MapPath, uint TagId)> sour
 
 	sealed record State( int Index, TagEntry Tag, RenderModelBuilder.Prepared Model );
 
+	// The hlmt for variants, collision, physics and animations; without an object reader for the game the model is its render geometry alone.
+	ModelTag ObjectParts( TagEntry hlmt ) => Host.Reads( Gen3Parts.Objects ) ? new ModelTag( hlmt ) : null;
+
 	protected override object Prepare()
 	{
 		for ( var i = 0; i < sources.Count; i++ )
@@ -1426,7 +1429,7 @@ sealed class RenderModelLoader( IReadOnlyList<(string MapPath, uint TagId)> sour
 
 			try
 			{
-				if ( RenderModelBuilder.Prepare( Path, new RenderModelTag( renderModel ), new ModelTag( tag ), Halo3Mount.WorldScale ) is { } prepared )
+				if ( RenderModelBuilder.Prepare( Path, new RenderModelTag( renderModel ), ObjectParts( tag ), Halo3Mount.WorldScale ) is { } prepared )
 					return new State( i, tag, prepared );
 			}
 			catch ( Exception e )
@@ -1461,7 +1464,7 @@ sealed class RenderModelLoader( IReadOnlyList<(string MapPath, uint TagId)> sour
 
 			try
 			{
-				if ( RenderModelBuilder.Build( Path, new RenderModelTag( renderModel ), new ModelTag( tag ), Halo3Mount.WorldScale ) is { } model )
+				if ( RenderModelBuilder.Build( Path, new RenderModelTag( renderModel ), ObjectParts( tag ), Halo3Mount.WorldScale ) is { } model )
 					return model;
 			}
 			catch ( Exception e )
