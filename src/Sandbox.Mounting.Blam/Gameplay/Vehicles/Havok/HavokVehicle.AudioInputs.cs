@@ -62,6 +62,8 @@ public sealed partial class HavokVehicle
 				if ( HavokSeatOpen.Export( seats[i], _seatOpen[i], _seatTarget[i], name ) is { } seatOpen )
 					return seatOpen;
 		}
+		if ( def.IsReach && HavokUnitOpen.Export( _unitOpen, name ) is { } unitOpen )
+			return unitOpen;
 		return name switch
 		{
 			"driver_seat_occupied" => Driver.IsValid() ? 1 : 0,

@@ -61,6 +61,8 @@ public static partial class VehicleReader
 			DriverPowerdownTime = driverDown,
 			GunnerPowerupTime = gunnerUp,
 			GunnerPowerdownTime = gunnerDown,
+			UnitOpenTime = data.F32( 0x450 ),
+			UnitCloseTime = data.F32( 0x454 ),
 			AimingVelocityMax = data.F32( 0x328 ),
 			AimingAccelerationMax = data.F32( 0x32C ),
 			CameraMarkerName = cameraMarkerName,

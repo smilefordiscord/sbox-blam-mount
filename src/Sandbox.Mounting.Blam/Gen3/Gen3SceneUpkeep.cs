@@ -50,11 +50,16 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 
 	// Each Halo 3 scene's camera fx, for what lights at its self-illumination exposure from the CPU (Gen3ParticleWorld's effect lights).
 	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, CameraFxTag> CameraFxs = new();
+	sealed class NorthHolder( float radians ) { public float Radians { get; } = radians; }
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Scene, NorthHolder> LocalNorths = new();
 
 	// A scene's self-illumination exposure (preferred stops, change) as halo3_shader's g_vSelfIllumExposure has it; (0, 1), the scene's own exposure, without a camera fx.
 	public static Vector2 SelfIllumExposure( Scene scene ) => scene is not null && CameraFxs.TryGetValue( scene, out var fx )
 		? new Vector2( fx.SelfIllumPreferredExposure, fx.SelfIllumExposureChange )
 		: new Vector2( 0, 1 );
+
+	// Reach scenario compass north offset in radians, or zero when none applies.
+	public static float LocalNorth( Scene scene ) => scene is not null && LocalNorths.TryGetValue( scene, out var n ) ? n.Radians : 0f;
 
 	// The mount the scene's map comes from, while it's active.
 	Gen3Mount Mount => Gen3Mount.Of( _cache );
@@ -193,6 +198,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_weather = new Gen3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );
 			var reach = cache.Game.Look == Gen3Look.Reach;
+			LocalNorths.AddOrUpdate( Scene, new( reach && cache.Scenario is { Address: not 0 } scnr ? scnr.Data.F32( 0x20 ) : 0f ) );
 			_screenEffects = new Gen3ScreenEffects( reach ? null : ScreenEffectTag.ForScenario( cache ) );
 			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
 			_reachFogs = reach ? AtmosphereFogTag.Palette( cache ) : null;

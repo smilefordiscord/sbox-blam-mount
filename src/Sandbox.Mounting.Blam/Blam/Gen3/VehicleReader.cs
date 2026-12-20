@@ -87,6 +87,8 @@ public static partial class VehicleReader
 			DriverPowerdownTime = u.DriverPowerdownTime,
 			GunnerPowerupTime = u.GunnerPowerupTime,
 			GunnerPowerdownTime = u.GunnerPowerdownTime,
+			UnitOpenTime = u.UnitOpenTime,
+			UnitCloseTime = u.UnitCloseTime,
 			AimingVelocityMax = u.AimingVelocityMax,
 			AimingAccelerationMax = u.AimingAccelerationMax,
 			CameraMarkerName = u.CameraMarkerName,
@@ -143,6 +145,7 @@ public static partial class VehicleReader
 		public float AccelerationScale, GroundFriction, GroundDepth, GroundDampFactor, GroundMovingFriction, MinimumSlopeK, MaximumSlopeK, MaximumFrictionAcceleration;
 		public float MaximumUpdatePeriod, MaximumRemoteUpdatePeriod, AntiGravityBankLift, SteeringBankReactionScale, GravityScale, PhysicsRadius, MinFlipAngularVelocity, MaxFlipAngularVelocity;
 		public float DriverPowerupTime, DriverPowerdownTime, GunnerPowerupTime, GunnerPowerdownTime, AimingVelocityMax, AimingAccelerationMax;
+		public float UnitOpenTime, UnitCloseTime;
 		public string CameraMarkerName = "";
 		public IReadOnlyList<Vector3> DefaultCameraTrack = Array.Empty<Vector3>();
 		public HumanJeepParams Jeep;
