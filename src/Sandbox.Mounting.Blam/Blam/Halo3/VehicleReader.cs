@@ -24,7 +24,7 @@ public static class VehicleReader
 
 	public static HavokVehicleDefinition Read( TagEntry vehicleTag, string variant = null )
 	{
-		if ( vehicleTag is not { Address: not 0 } || !vehicleTag.Is( VehicleClass ) )
+		if ( vehicleTag is not { Address: not 0 } || !vehicleTag.Is( VehicleClass ) || !vehicleTag.Cache.Game.Offsets.Object.Halo3Vehicles )
 			return null;
 
 		var data = vehicleTag.Data;

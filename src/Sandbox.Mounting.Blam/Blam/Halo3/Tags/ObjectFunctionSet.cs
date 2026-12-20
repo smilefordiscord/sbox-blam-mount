@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Blam.Halo3.Tags;
 
-// An object's functions (obje +0xAC, 0x2C: flags +0x0 (1 invert), import +0x4, export +0x8, turn off with +0xC, min value +0x10, function data +0x14, scale by +0x28): what its attachments' scales read, from the object's inputs (a script's function variables, "one", "zero") and each other.
+// An object's functions (Halo 3 obje +0xAC, 0x2C: flags +0x0 (1 invert), import +0x4, export +0x8, turn off with +0xC, min value +0x10, function data +0x14, scale by +0x28; Reach's by its layout): what its attachments' scales read, from the object's inputs (a script's function variables, "one", "zero") and each other.
 public sealed class ObjectFunctionSet
 {
 	public sealed record Function( int Flags, string Import, string Export, string TurnOffWith, float MinValue, Halo3Function Curve, string ScaleBy );
@@ -13,9 +13,16 @@ public sealed class ObjectFunctionSet
 
 	public ObjectFunctionSet( TagEntry objectTag )
 	{
-		Functions = ObjectTag.IsObject( objectTag )
-			? objectTag.Data.Block( 0xAC, 0x2C ).Select( f => new Function( f.I32( 0x0 ), f.StringId( 0x4 ) ?? "", f.StringId( 0x8 ) ?? "", f.StringId( 0xC ) ?? "", f.F32( 0x10 ), new Halo3Function( f.Data( 0x14 ).ToArray() ), f.StringId( 0x28 ) ?? "" ) ).ToList()
-			: [];
+		if ( !ObjectTag.IsObject( objectTag ) )
+		{
+			Functions = [];
+			return;
+		}
+
+		var l = objectTag.Cache.Layouts.ObjectDefinition;
+		var e = l.Element( "functions" );
+		Functions = objectTag.Data.Block( l.Offset( "functions" ), e.Size ).Select( f => new Function( f.I32( e.Offset( "flags" ) ), f.StringId( e.Offset( "import name" ) ) ?? "", f.StringId( e.Offset( "export name" ) ) ?? "",
+			f.StringId( e.Offset( "turn off with" ) ) ?? "", f.F32( e.Offset( "minimum value" ) ), new Halo3Function( f.Data( e.Offset( "default function" ) ).ToArray() ), f.StringId( e.Offset( "scale by" ) ) ?? "" ) ).ToList();
 	}
 
 	internal ObjectFunctionSet( IReadOnlyList<Function> functions ) => Functions = functions;

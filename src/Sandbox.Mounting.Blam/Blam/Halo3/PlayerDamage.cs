@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
@@ -77,34 +78,63 @@ public sealed class PlayerDamage
 	{
 		if ( PlayerRepresentation.SpartanUnit( cache ) is not { Address: not 0 } unit ) return null;
 		if ( unit.Data.Reference( cache.Layouts.ObjectDefinition.Offset( "model" ) ) is not { Address: not 0 } model ) return null;
-		var info = model.Data.Element( cache.Game.Offsets.Model.DamageInfo, 0xA4, 0 ); // hlmt new damage info
-		if ( info.IsNull || !(info.F32( 0xC ) > 0) ) return null;
-		return new PlayerDamage( cache.Globals.Data, unit.Data, info );
+		var at = cache.Game.Offsets.Model;
+		var vitality = at.DamageModel >= 0 ? Sections( model.Data.At( at.DamageModel ) ) : Info( model.Data.Element( at.DamageInfo, 0xA4, 0 ) );
+		if ( vitality is not { Body: > 0 } v ) return null;
+		return new PlayerDamage( cache.Globals.Data, unit.Data, v );
 	}
 
-	PlayerDamage( TagView globals, TagView unit, TagView info )
+	readonly record struct Vitality( float Body, float Shield, float StunTime, float ShieldStunTime, float HealthRecharge, float ShieldRecharge, float RechargeFraction, string BodyMaterial, string ShieldMaterial );
+
+	// Halo 3's new damage info (0xA4).
+	static Vitality? Info( TagView info ) => info.IsNull ? null :
+		new Vitality( info.F32( 0xC ), info.F32( 0x20 ), info.F32( 0x14 ), info.F32( 0x2C ), info.F32( 0x88 ), info.F32( 0x84 ), info.F32( 0x1C ), info.StringId( 0x4 ), info.StringId( 0x24 ) );
+
+	// Reach's damage sections (0xC0: name, vitality percentage 0x8, shield material 0xC, stun time 0x10, recharge time 0x18, recharge fractions 0x28) share the model's vitality; the one with a shield material is the shield.
+	// Health recharges in steps up to each fraction; the first, the highest, stands for all of them.
+	static Vitality? Sections( TagView model )
+	{
+		var maximum = model.F32( 0x4 );
+		TagView body = default, shield = default;
+		foreach ( var section in model.Block( 0x14, 0xC0 ) )
+		{
+			if ( string.IsNullOrEmpty( section.StringId( 0xC ) ) )
+				body = body.IsNull ? section : body;
+			else
+				shield = shield.IsNull ? section : shield;
+		}
+		if ( body.IsNull ) return null;
+
+		static float Velocity( TagView section ) => section.IsNull || !(section.F32( 0x18 ) > 0) ? 0 : 1 / section.F32( 0x18 );
+		var fraction = body.Element( 0x28, 4, 0 ) is { IsNull: false } f ? f.F32( 0 ) : 1;
+		return new Vitality( maximum * body.F32( 0x8 ), shield.IsNull ? 0 : maximum * shield.F32( 0x8 ), body.F32( 0x10 ), shield.IsNull ? 0 : shield.F32( 0x10 ),
+			Velocity( body ), Velocity( shield ), fraction, model.StringId( 0x8 ), shield.IsNull ? null : shield.StringId( 0xC ) );
+	}
+
+	PlayerDamage( TagView globals, TagView unit, Vitality v )
 	{
 		AutoaimWidth = unit.F32( unit.Cache.Layouts.Biped.Offset( "autoaim width" ) );
-		BodyMaterial = info.StringId( 0x4 ); // the Spartan's indirect, body and head materials agree
-		MaximumVitality = info.F32( 0xC );
-		StunTime = info.F32( 0x14 );
-		RechargeFraction = info.F32( 0x1C );
-		MaximumShieldVitality = info.F32( 0x20 );
-		ShieldMaterial = info.StringId( 0x24 );
-		ShieldStunTime = info.F32( 0x2C );
-		ShieldRechargeVelocity = info.F32( 0x84 );
-		HealthRechargeVelocity = info.F32( 0x88 );
+		BodyMaterial = v.BodyMaterial; // the Spartan's indirect, body and head materials agree
+		MaximumVitality = v.Body;
+		StunTime = v.StunTime;
+		RechargeFraction = v.RechargeFraction;
+		MaximumShieldVitality = v.Shield;
+		ShieldMaterial = v.ShieldMaterial;
+		ShieldStunTime = v.ShieldStunTime;
+		ShieldRechargeVelocity = v.ShieldRecharge;
+		HealthRechargeVelocity = v.HealthRecharge;
 
 		// matg damage table 0 is the normal one. The second is for the Tilt skull.
 		var at = globals.Cache.Game.Offsets.Globals;
 		var table = globals.Element( at.Move( 0x3EC ), 0xC, 0 );
 		if ( table.IsNull ) return;
-		foreach ( var material in globals.Block( at.Move( 0x464 ), at.MaterialSize ) )
+		var materials = globals.Block( at.Move( 0x464 ), at.MaterialSize );
+		foreach ( var material in materials )
 		{
 			var name = material.StringId( 0 );
 			if ( name != BodyMaterial && name != ShieldMaterial ) continue;
-			var general = material.StringId( 0xC );
-			var specific = material.StringId( 0x10 );
+			var general = Armor( materials, material, 0xC );
+			var specific = Armor( materials, material, 0x10 );
 			foreach ( var group in table.Block( 0, 0x10 ) )
 			{
 				var damage = group.StringId( 0 );
@@ -120,5 +150,18 @@ public sealed class PlayerDamage
 				if ( name == ShieldMaterial ) _shield[damage] = scale;
 			}
 		}
+	}
+
+	// A material's general (0xC) or specific (0x10) armor; an empty one comes from its parents (Reach's Spartan materials name only their specific armor).
+	static string Armor( IReadOnlyList<TagView> materials, TagView material, int field )
+	{
+		for ( var depth = 0; depth < 8 && !material.IsNull; depth++ )
+		{
+			if ( material.StringId( field ) is { Length: > 0 } armor )
+				return armor;
+			var parent = material.StringId( 4 );
+			material = string.IsNullOrEmpty( parent ) ? default : materials.FirstOrDefault( m => m.StringId( 0 ) == parent );
+		}
+		return null;
 	}
 }

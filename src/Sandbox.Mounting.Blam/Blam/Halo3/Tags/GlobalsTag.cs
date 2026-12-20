@@ -17,6 +17,14 @@ public sealed record GlobalsOffsets
 	public int PlayerInformationBinoculars { get; init; } = 0x84;
 
 	public int MaterialSize { get; init; } = 0x170;
+	public int MaterialFriction { get; init; } = 0x18;
+
+	// A grenade type: the element and its throwing effect.
+	public int GrenadeSize { get; init; } = 0x34;
+	public int GrenadeThrowingEffect { get; init; } = 0x4;
+
+	// Whether the binoculars sounds follow the zoom range in the player information; Reach keeps them in each player representation.
+	public bool PlayerInformationSounds { get; init; } = true;
 
 	// How PlayerRepresentation finds the multiplayer Spartan: Halo 3 and ODST tag each representation's model (+0x04, 0 Spartan) and class (+0x05, 1 multiplayer); Reach has neither and lists its Spartan first.
 	public bool PlayerRepresentationModelAndClass { get; init; } = true;
@@ -40,7 +48,7 @@ public static class GlobalsTag
 	public static IReadOnlyList<GlobalMaterial> Materials( CacheFile cache )
 	{
 		var at = cache.Game.Offsets.Globals;
-		return cache.Globals?.Data.Block( at.Move( 0x464 ), at.MaterialSize ).Select( m => new GlobalMaterial( m.StringId( 0 ), m.StringId( 4 ), m.F32( 0x18 ) ) ).ToList() ?? [];
+		return cache.Globals?.Data.Block( at.Move( 0x464 ), at.MaterialSize ).Select( m => new GlobalMaterial( m.StringId( 0 ), m.StringId( 4 ), m.F32( at.MaterialFriction ) ) ).ToList() ?? [];
 	}
 
 	public static PlayerInformation PlayerInformation( CacheFile cache )
@@ -50,15 +58,49 @@ public static class GlobalsTag
 		var at = cache.Game.Offsets.Globals;
 		var pi = globals.Data.Element( at.Move( 0x434 ), at.PlayerInformationSize, 0 );
 		var binoculars = at.PlayerInformationBinoculars;
-		return pi.IsNull ? null : new PlayerInformation( pi.F32( 0x4 ), pi.Vec2( 0x48 ), pi.F32( 0x50 ), pi.I32( binoculars ), pi.Vec2( binoculars + 0x4 ), pi.Reference( binoculars + 0xC ), pi.Reference( binoculars + 0x1C ) );
+		if ( pi.IsNull )
+			return null;
+		if ( at.PlayerInformationSounds )
+			return new PlayerInformation( pi.F32( 0x4 ), pi.Vec2( 0x48 ), pi.F32( 0x50 ), pi.I32( binoculars ), pi.Vec2( binoculars + 0x4 ), pi.Reference( binoculars + 0xC ), pi.Reference( binoculars + 0x1C ) );
+
+		var player = PlayerRepresentation.Spartan( cache );
+		var r = cache.Layouts.Globals.Element( "player representation" );
+		return new PlayerInformation( pi.F32( 0x4 ), pi.Vec2( 0x48 ), pi.F32( 0x50 ), pi.I32( binoculars ), pi.Vec2( binoculars + 0x4 ),
+			player.IsNull ? null : player.Reference( r.Offset( "binoculars zoom in sound" ) ), player.IsNull ? null : player.Reference( r.Offset( "binoculars zoom out sound" ) ) );
 	}
 
-	// Each grenade type's throwing effect (matg grenades, 0x34 each, +0x4), null where it has none; empty without globals.
-	public static IReadOnlyList<TagEntry> GrenadeThrowingEffects( CacheFile cache ) =>
-		cache.Globals is { Address: not 0 } globals ? globals.Data.Block( cache.Game.Offsets.Globals.Move( 0x41C ), 0x34 ).Select( g => g.Reference( 0x4 ) ).ToList() : [];
+	// Each grenade type's throwing effect (matg grenades, Halo 3 0x34 each, +0x4), null where it has none; empty without globals.
+	public static IReadOnlyList<TagEntry> GrenadeThrowingEffects( CacheFile cache )
+	{
+		var at = cache.Game.Offsets.Globals;
+		return cache.Globals is { Address: not 0 } globals ? globals.Data.Block( at.Move( 0x41C ), at.GrenadeSize ).Select( g => g.Reference( at.GrenadeThrowingEffect ) ).ToList() : [];
+	}
 }
 
-// The motion blur the rasterizer globals (globals\rasterizer_globals) set: taps, maximum blur and blur scale (screen fractions), centre falloff and the frame time it's tuned for.
+// Where a game keeps the rasterizer globals' motion blur: Halo 3 has taps and x/y maximum blur and scale; ODST and Reach put a reference at 0x88 and keep one maximum blur and one scale, with x/y centre falloff (the reader takes x).
+public sealed record RasterizerGlobalsOffsets
+{
+	// Negative: the game stores no tap count.
+	public int MotionBlurTaps { get; init; } = 0x88;
+	public int MotionBlurMaximum { get; init; } = 0x8C;
+	public int MotionBlurScale { get; init; } = 0x94;
+	public bool MotionBlurSingleMaximumAndScale { get; init; }
+	public int MotionBlurCenterFalloff { get; init; } = 0x9C;
+	public int MotionBlurExpectedDt { get; init; } = 0xA0;
+
+	// ODST's default vision mode and Reach's material library reference sit where Halo 3's taps were (checked on h100 and 20_sword_slayer).
+	public static RasterizerGlobalsOffsets OdstAndReach { get; } = new()
+	{
+		MotionBlurTaps = -1,
+		MotionBlurMaximum = 0x98,
+		MotionBlurScale = 0x9C,
+		MotionBlurSingleMaximumAndScale = true,
+		MotionBlurCenterFalloff = 0xA0,
+		MotionBlurExpectedDt = 0xA8,
+	};
+}
+
+// The motion blur the rasterizer globals (globals\rasterizer_globals) set: taps (0 where the game stores none), maximum blur and blur scale (screen fractions), centre falloff and the frame time it's tuned for.
 public sealed record RasterizerMotionBlur( int Taps, Vector2 MaximumBlur, Vector2 BlurScale, float CenterFalloff, float ExpectedDt )
 {
 	public static RasterizerMotionBlur Read( CacheFile cache )
@@ -67,7 +109,10 @@ public sealed record RasterizerMotionBlur( int Taps, Vector2 MaximumBlur, Vector
 		if ( rasg is null || rasg.Data.IsNull )
 			return null;
 		var d = rasg.Data;
-		return new RasterizerMotionBlur( d.I32( 0x88 ), d.Vec2( 0x8C ), d.Vec2( 0x94 ), d.F32( 0x9C ), d.F32( 0xA0 ) );
+		var at = cache.Game.Offsets.RasterizerGlobals;
+		Vector2 Pair( int field ) => at.MotionBlurSingleMaximumAndScale ? new Vector2( d.F32( field ) ) : d.Vec2( field );
+		return new RasterizerMotionBlur( at.MotionBlurTaps < 0 ? 0 : d.I32( at.MotionBlurTaps ), Pair( at.MotionBlurMaximum ), Pair( at.MotionBlurScale ),
+			d.F32( at.MotionBlurCenterFalloff ), d.F32( at.MotionBlurExpectedDt ) );
 	}
 }
 

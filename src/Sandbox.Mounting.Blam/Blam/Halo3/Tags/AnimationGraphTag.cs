@@ -55,6 +55,21 @@ public sealed record BlendScreen( string Label, AimingScreenBounds Bounds );
 public sealed record AnimationGraphOffsets
 {
 	public int EffectEventSize { get; init; } = 8;
+
+	// The graph's animations and sound and effect lists; an animation's frame, sound and effect event blocks.
+	public int Animations { get; init; } = 0x50;
+	public int AnimationSize { get; init; } = 0x88;
+	public int SoundReferences { get; init; } = 0x20;
+	public int EffectReferences { get; init; } = 0x2C;
+	public int FrameEvents { get; init; } = 0x2C;
+	public int SoundEvents { get; init; } = 0x38;
+	public int EffectEvents { get; init; } = 0x44;
+
+	// Where the events sit in an animation's shared data block instead (-1: in the animation), and the graph and index an animation without one borrows it from.
+	public int SharedData { get; init; } = -1;
+	public int SharedDataSize { get; init; }
+	public int SharedGraph { get; init; }
+	public int SharedIndex { get; init; }
 }
 
 // One animation of a Halo 3 graph (0x88 bytes): its header and, in a model_animation_tag_resource member, its data.

@@ -144,11 +144,8 @@ sealed record Gen3Profile
 	static readonly Dictionary<string, string> ReachPlayerModels = new( StringComparer.OrdinalIgnoreCase )
 	{
 		["spartans"] = "Spartan",
-		["spartans_ai"] = "Spartan (AI)",
-		["spartans_female_ai"] = "Spartan (Female AI)",
 		["spartan_jorge"] = "Jorge",
 		["elite"] = "Elite",
-		["elite_ai"] = "Elite (AI)",
 		["marine"] = "Trooper",
 		["marine_female"] = "Trooper (Female)",
 		["civilian_male"] = "Civilian",
@@ -158,7 +155,6 @@ sealed record Gen3Profile
 		["cortana"] = "Cortana",
 		["sara"] = "Sara",
 		["brute"] = "Brute",
-		["brute_chieftain"] = "Brute Chieftain",
 		["grunt"] = "Grunt",
 		["jackal"] = "Jackal",
 		["hunter"] = "Hunter",
@@ -187,7 +183,7 @@ sealed record Gen3Profile
 		PlayerModelTitles = ReachPlayerModels,
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
-		// TODO: drop Objects from Pending when its Reach reader lands; it needs Reach TagLayouts too, with matg's player representations at +0x474 (0x6C, third person unit +0x34) for PlayerRepresentation. The structure BSP's baked decal strips (PreplacedDecals) still need a builder.
-		Pending = Gen3Parts.Objects,
+		// Every part has a Reach reader. Objects read through ReachTagLayouts; Reach vehicles have no physics reader yet (VehicleReader skips them), and the structure BSP's baked decal strips (PreplacedDecals) still need a builder.
+		Pending = Gen3Parts.None,
 	};
 }

@@ -70,7 +70,7 @@ public sealed record Gen3Game
 		TagPointerBase = 0x50000000,
 		TagsMarkerOffset = 0x48,
 		DllName = "haloreach.dll",
-		Layouts = new TagLayouts(),
+		Layouts = new ReachTagLayouts(),
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
 		StaticLighting = Gen3StaticLighting.DualVmf,
 		Look = Gen3Look.Reach,
@@ -221,12 +221,77 @@ public sealed record Gen3Game
 				PixelParameterRegister = 0x8F,
 				ExtraGroups = ["rmgl", "rmss", "rmfu", "rmfs", "rmmx"],
 			},
-			// matg +0x474 (0x6C): the Spartan is player representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
+
+			// Every device, scenery and crate field sits 0x70 later (obje grew from 0xF8 to 0x168); weapons, units and bipeds are read through ReachTagLayouts, vehicles not yet.
+			Object = Halo3.Offsets.Object with
+			{
+				ObjectShifts = [(0xF8, 0x70)],
+				Halo3Vehicles = false,
+			},
+
+			// hlmt: an imposter model in place of the LOD model, variants at 0x84 with a 16-byte region index table, larger region, permutation and object elements, smaller permutation states; damage sections on the model itself.
+			Model = Halo3.Offsets.Model with
+			{
+				LodRenderModel = -1,
+				Variants = 0x84,
+				VariantSize = 0x38,
+				VariantRegions = 0x14,
+				VariantObjects = 0x20,
+				VariantInstanceGroup = 0x2C,
+				RegionSize = 0x18,
+				PermutationSize = 0x24,
+				PermutationStateSize = 0xC,
+				ObjectSize = 0x20,
+				Materials = 0xB4,
+				DamageInfo = -1,
+				DamageModel = 0xCC,
+			},
+
+			// matg: the damage table +0x4, grenades (0x38, effect +0x8) +0x28, player information (0xF4, no binoculars sounds) +0x34, materials (0x1A8, a wet material before the friction) +0x28.
+			// Player representations (+0x474, 0x6C): the Spartan is representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
 			Globals = Halo3.Offsets.Globals with
 			{
+				Shifts = [(0x3EC, 0x4), (0x41C, 0x28), (0x434, 0x34), (0x464, 0x28)],
+				PlayerInformationSize = 0xF4,
+				PlayerInformationBinoculars = 0x94,
+				PlayerInformationSounds = false,
+				MaterialSize = 0x1A8,
+				MaterialFriction = 0x24,
+				GrenadeSize = 0x38,
+				GrenadeThrowingEffect = 0x8,
 				PlayerRepresentationModelAndClass = false,
 				PlayerRepresentationFirstPersonHands = 0x14,
 			},
+
+			// jmad: events live in each animation's shared data block (0xD4), which an animation may borrow from another graph.
+			AnimationGraph = Halo3.Offsets.AnimationGraph with
+			{
+				Animations = 0x94,
+				AnimationSize = 0x3C,
+				SoundReferences = 0x54,
+				EffectReferences = 0x60,
+				FrameEvents = 0x38,
+				SoundEvents = 0x44,
+				EffectEvents = 0x50,
+				EffectEventSize = 0xC,
+				SharedData = 0x30,
+				SharedDataSize = 0xD4,
+				SharedGraph = 0x1C,
+				SharedIndex = 0x2C,
+			},
+
+
+			// chdt: widgets (0xDC) hold bitmap widgets at 0x98 (0x9C: bitmap 0x80, sprite index 0x90).
+			HudInterface = new HudInterfaceOffsets
+			{
+				WidgetSize = 0xDC,
+				BitmapWidgets = 0x98,
+				BitmapWidgetSize = 0x9C,
+				Bitmap = 0x80,
+				Sprite = 0x90,
+				WeaponHud = false,
+			},
+
 			// Reach scnr (0x858): top-level sddt block, RuntimeBspMask zone sets, dense 0x48 PVS, 0x58 placement header with 0x58 Megalo MP struct, 0x7C sector trigger volumes, 0x18 scripts.
 			Scenario = Halo3.Offsets.Scenario with
 			{
@@ -246,7 +311,6 @@ public sealed record Gen3Game
 				BspClusters = 0x138,
 				BspClusterSize = 0x8C,
 				BspInstancesInTag = false,
-				ObjectModelOffset = 0x64,
 				Skies = 0x88,
 				SkySize = 0x30,
 				SkyNameIndex = 0x2C,
@@ -588,6 +652,7 @@ public sealed record Gen3Game
 				Prismatics = 0x184,
 				Phantoms = 0x190,
 			},
+			RasterizerGlobals = Tags.RasterizerGlobalsOffsets.OdstAndReach,
 		},
 	};
 
@@ -700,6 +765,8 @@ public sealed record Gen3Game
 				AttachmentSize = 0x24,
 				AttachmentType = 0x4,
 				AttachmentMarker = 0x14,
+				AttachmentChangeColor = 0x18,
+				AttachmentChangeColorIsByte = true,
 				AttachmentPrimaryScale = 0x1C,
 				AttachmentSecondaryScale = 0x20,
 				AcousticsBlock = 0x500,
@@ -746,12 +813,11 @@ public sealed record Gen3Game
 				TextureTransform = 0x15,
 			},
 
-			// effe emitters gained a custom emitter points reference at 0x8; a particle system's location index is the second of two shorts.
+			// effe emitters gained a custom emitter points reference at 0x8.
 			Effect = h3.Effect with
 			{
 				EmitterSize = 0x2EC,
 				EmitterShifts = [(0x8, 0x10)],
-				ParticleSystemLocation = 0x16,
 				BeamSize = 0x1F4,
 				ContrailSize = 0x258,
 				LightVolumeSize = 0x168,
@@ -766,17 +832,28 @@ public sealed record Gen3Game
 			},
 
 			CameraFx = h3.CameraFx with { Size = 0xE4 },
+			RasterizerGlobals = Tags.RasterizerGlobalsOffsets.OdstAndReach,
+			// chdt: state data gained skull, survival and PDA state before the unit masks, render data texture coordinates at the end; chgd has one ODST palette row; the unit HUD is the ODST's.
+			Hud = h3.Hud with
+			{
+				StateSize = 0x3C,
+				StateUnitShift = 0x10,
+				StatePda = 0x20,
+				RenderSize = 0x48,
+				GlobalsRowSize = 0x1FC,
+				UnitHud = @"ui\chud\odst_recon",
+			},
 			// jmad: an animation's effect events carry 4 more bytes (checked on all 11 maps).
 			AnimationGraph = h3.AnimationGraph with { EffectEventSize = 0xC },
-			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override or scale curves.
+			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override, axis offset or scale curves.
 			LensFlare = h3.LensFlare with
 			{
 				Shifts = [(0x8, -0x4)],
 				ReflectionSize = 0x30,
-				ReflectionBitmapIndex = 0x2,
+				ReflectionBitmapIndex = 0x4,
 				ReflectionBitmapOverride = -1,
-				ReflectionRotationOffset = 0x4,
-				ReflectionAxisOffset = 0x8,
+				ReflectionRotationOffset = 0x8,
+				ReflectionAxisOffset = -1,
 				ReflectionColor = 0x20,
 				ReflectionModulationFactor = 0x1C,
 				ReflectionTintPower = 0x2C,

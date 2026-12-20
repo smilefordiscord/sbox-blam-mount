@@ -163,6 +163,8 @@ public abstract class Gen3Mount : MccMount
 			}
 		}
 
+		CollectVehicleCombat();
+
 		models.Register( context );
 		_models = models;
 		if ( Reads( Gen3Parts.Objects ) )
@@ -203,6 +205,23 @@ public abstract class Gen3Mount : MccMount
 			var icon = WeaponGlyph.Find( tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph ) : null;
 			SandboxWeapons.Register<Halo3Weapon>( context, entry, ModelPath( model.Path ), icon, setup: weapon => weapon.GameIdent = Ident );
 			registered.Add( entry.Tag );
+		}
+	}
+
+	// A listed vehicle no sandbox source holds (ODST's Shade) takes its weapons, projectiles and HUDs from the map that supplies it; the sandbox sources' copies stay first.
+	void CollectVehicleCombat()
+	{
+		var maps = Profile.Vehicles.Select( v => _vehicles.Find( v.Tag ) ).Where( s => s is { Preferred: false } ).Select( s => s.MapPath ).Distinct( StringComparer.OrdinalIgnoreCase );
+		foreach ( var mapPath in maps )
+		{
+			try
+			{
+				Combat.Collect( GetCache( mapPath ) );
+			}
+			catch ( Exception e )
+			{
+				Log.Warning( e, $"Couldn't read vehicle combat data from {mapPath}: {e.Message}" );
+			}
 		}
 	}
 

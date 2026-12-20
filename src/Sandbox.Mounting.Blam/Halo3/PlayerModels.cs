@@ -125,7 +125,7 @@ sealed class PlayerClothingLoader( string title, string model ) : Halo3Loader
 {
 	protected override object Load() => new Clothing
 	{
-		Title = $"{title} (Halo 3)",
+		Title = $"{title} ({Host.Title})",
 		Type = Clothing.ClothingType.PlayerModel,
 		BodyModel = model,
 		AllowedSlots = Clothing.Slots.None,

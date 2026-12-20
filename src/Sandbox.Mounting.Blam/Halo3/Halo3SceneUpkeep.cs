@@ -423,7 +423,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	{
 		if ( global::Blam.Halo3.Tags.RasterizerMotionBlur.Read( cache ) is not { } d )
 			return;
-		_blur = new MotionBlurFrame( false, 1, Math.Clamp( d.Taps, 2, 20 ), new Vector2( d.MaximumBlur.X, d.MaximumBlur.Y ), new Vector2( d.BlurScale.X, d.BlurScale.Y ), d.CenterFalloff, Vector2.Zero );
+		// ODST and Reach store no tap count; Halo 3's 6 stands in.
+		_blur = new MotionBlurFrame( false, 1, d.Taps > 0 ? Math.Clamp( d.Taps, 2, 20 ) : 6, new Vector2( d.MaximumBlur.X, d.MaximumBlur.Y ), new Vector2( d.BlurScale.X, d.BlurScale.Y ), d.CenterFalloff, Vector2.Zero );
 		_expectedFrameTime = d.ExpectedDt > 0 ? d.ExpectedDt : 0.03f;
 	}
 

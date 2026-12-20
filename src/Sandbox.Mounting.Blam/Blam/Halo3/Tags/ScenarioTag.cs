@@ -198,7 +198,6 @@ public sealed record ScenarioOffsets
 	public int BspClusters { get; init; } = -1;
 	public int BspClusterSize { get; init; } = 0x118;
 	public bool BspInstancesInTag { get; init; } = true;
-	public int ObjectModelOffset { get; init; } = -1;
 
 	public int Skies { get; init; } = 0x34;
 	public int SkySize { get; init; } = 0x14;
@@ -596,19 +595,6 @@ public sealed class ScenarioTag
 
 	static string NullIfEmpty( string s ) => string.IsNullOrEmpty( s ) ? null : s;
 
-	static RenderModelTag RenderModelForAttach( TagEntry objectTag, ScenarioOffsets at )
-	{
-		if ( at.ObjectModelOffset < 0 )
-			return AttachedObjects.RenderModelOf( objectTag );
-		if ( !ObjectTag.IsObject( objectTag ) )
-			return null;
-		var hlmt = objectTag.Data.Reference( at.ObjectModelOffset );
-		if ( hlmt is null || hlmt.Address == 0 || hlmt.Class != ObjectModel.Class )
-			return null;
-		var mode = hlmt.Data.Reference( 0 );
-		return mode is { Address: not 0 } && mode.Class == new TagClass( "mode" ) ? new RenderModelTag( mode ) : null;
-	}
-
 	// Objects attached to a parent (object datum +0x46 parent name, +0x48 its marker, +0x4C the child's connection marker) go where Halo attaches them: the child's connection marker (else its origin) on the parent's marker (else its origin), both models in their default pose.
 	// The position the placement stores is stale (Standoff's dishes, hung on the sky's markers hundreds of world units out, all store one spot in the middle of the map). Skies are at the origin.
 	List<ScenarioPlacement> Attach( List<ScenarioPlacement> placements, ScenarioOffsets at )
@@ -672,10 +658,10 @@ public sealed class ScenarioTag
 				return p;
 
 			var frame = parentFrame;
-			if ( AttachedObjects.FindMarker( RenderModelForAttach( parentObject, at ), p.ParentMarker ) is { } marker )
+			if ( AttachedObjects.FindMarker( AttachedObjects.RenderModelOf( parentObject ), p.ParentMarker ) is { } marker )
 				frame = frame.Then( marker.Rotation, marker.Translation );
 			frame = new ObjectFrame( frame.Position, frame.Rotation, p.Scale );
-			if ( AttachedObjects.FindMarker( RenderModelForAttach( p.Object, at ), p.ConnectionMarker ) is { } connection )
+			if ( AttachedObjects.FindMarker( AttachedObjects.RenderModelOf( p.Object ), p.ConnectionMarker ) is { } connection )
 			{
 				var inverse = Quaternion.Conjugate( connection.Rotation );
 				frame = frame.Then( inverse, -Vector3.Transform( connection.Translation, inverse ) );
