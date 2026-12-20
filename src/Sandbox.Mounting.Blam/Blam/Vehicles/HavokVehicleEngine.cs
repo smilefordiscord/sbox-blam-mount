@@ -1,6 +1,6 @@
 using System;
 using System.Linq;
-using Blam.Halo3.Tags;
+using Blam.Gen3.Tags;
 
 namespace Blam.Vehicles;
 
@@ -15,7 +15,7 @@ public sealed class HavokVehicleEngine
 	readonly bool fade;
 	readonly float Dt;
 	readonly int clutchTicks, fadeTicks, countScale;
-	readonly (Halo3Function Loaded, Halo3Function Cruising)[] functions;
+	readonly (Gen3Function Loaded, Gen3Function Cruising)[] functions;
 
 	public HavokVehicleEngine( HavokVehicleEngineDefinition definition, HavokVehicleRules rules )
 	{
@@ -25,7 +25,7 @@ public sealed class HavokVehicleEngine
 		countScale = rules.TickCountScale;
 		clutchTicks = 2 * countScale;
 		fadeTicks = 14 * countScale;
-		functions = definition.Gears.Select( g => g.LoadedFunction is null ? default : (new Halo3Function( g.LoadedFunction ), new Halo3Function( g.CruisingFunction ?? [] )) ).ToArray();
+		functions = definition.Gears.Select( g => g.LoadedFunction is null ? default : (new Gen3Function( g.LoadedFunction ), new Gen3Function( g.CruisingFunction ?? [] )) ).ToArray();
 	}
 
 	public HavokVehicleEngineDefinition Definition => definition;
@@ -67,7 +67,7 @@ public sealed class HavokVehicleEngine
 	}
 
 	// Reach's torque curve: a function of the engine speed fraction clamped to 0-1.
-	public static float EvaluateTorque( Halo3Function curve, float rpm, float maximumRpm ) =>
+	public static float EvaluateTorque( Gen3Function curve, float rpm, float maximumRpm ) =>
 		MathF.Abs( maximumRpm ) < 0.0001f ? 0f : curve.Evaluate( Math.Clamp( rpm / maximumRpm, 0f, 1f ) );
 
 	// The gear the engine should be in. Throttle is signed; locked keeps the current gear for any non-zero throttle (tanks).

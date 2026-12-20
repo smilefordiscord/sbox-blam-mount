@@ -4,8 +4,8 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Text;
-using Blam.Halo3.Tags;
-using Kind = Blam.Halo3.Tags.ScenarioScripts.ScriptType;
+using Blam.Gen3.Tags;
+using Kind = Blam.Gen3.Tags.ScenarioScripts.ScriptType;
 
 namespace Blam.HaloScript;
 

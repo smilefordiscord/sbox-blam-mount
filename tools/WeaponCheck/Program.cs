@@ -1,11 +1,11 @@
 using System.Reflection;
 using System.Runtime.Loader;
-using Blam.Halo3;
+using Blam.Gen3;
 using Blam.Tests.Support;
 using Halo2.Combat;
 using HaloShared;
 using HaloWeapons;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 
 // The mount leaves s&box assemblies in the engine directory.
 var managed = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>()
@@ -34,7 +34,7 @@ static int CheckMaps( string ident, bool table )
 		if ( !map.HasTags || !profile.SandboxSource( map ) ) continue;
 		var views = new FirstPersonViews( profile.Ident, profile.Weapons );
 		views.Collect( map );
-		var data = new Halo3CombatData( views, profile.Ident );
+		var data = new Gen3CombatData( views, profile.Ident );
 		data.Collect( map );
 		var failed = new List<string>();
 		foreach ( var entry in profile.Weapons )
@@ -63,7 +63,7 @@ static int CheckMaps( string ident, bool table )
 }
 
 // Runs every check on one weapon, so one failure doesn't hide the others; returns the failed actions.
-static List<string> Check( Halo3CombatData data, string path )
+static List<string> Check( Gen3CombatData data, string path )
 {
 	var failures = new List<string>();
 	var tag = data.Weapon( path );

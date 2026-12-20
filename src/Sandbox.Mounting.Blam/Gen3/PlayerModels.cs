@@ -1,0 +1,133 @@
+using Blam.Gen3;
+using Blam.Gen3.Tags;
+
+namespace Sandbox.Mounting.Blam.Gen3;
+
+// Every Halo 3 biped model with a human-like skeleton as a player model: players/<model>.vmdl refitted onto s&box's human skeleton, and players/<model>.clothing wearing it.
+// Campaign maps strip geometry for unused models, so Find collects every map's copy and Register orders live geometry first, then the most variants, then map order (matching Gen3Models).
+// titles: readable names for well-known bipeds; the rest are titled after their render model tag.
+sealed class PlayerModels( IReadOnlyDictionary<string, string> titles )
+{
+	public const string Folder = "players";
+
+	sealed record Source( string MapPath, uint HlmtTagId, string DefaultVariant, bool Live, int Variants, int Order );
+
+	readonly Dictionary<string, List<Source>> _bipeds = new( StringComparer.OrdinalIgnoreCase );
+	int _order;
+
+	public static string ModelName( string biped ) => $"{Folder}/{biped}";
+	public static string ClothingName( string biped ) => $"{Folder}/{biped}.clothing";
+
+	public string Title( string biped ) => titles.TryGetValue( biped, out var title )
+		? title
+		: string.Join( ' ', biped.Split( ['_', ' '], StringSplitOptions.RemoveEmptyEntries ).Select( w => char.ToUpperInvariant( w[0] ) + w[1..] ) );
+
+	// Collects candidate bipeds from a map (reads only tag data, no resource pages).
+	public void Find( CacheFile cache )
+	{
+		foreach ( var tag in cache.TagsOf( "bipd" ) )
+		{
+			if ( tag.Address == 0 || string.IsNullOrEmpty( tag.Path ) || !ObjectTag.IsObject( tag ) )
+				continue;
+
+			var obje = new ObjectTag( tag );
+			if ( obje.Model is not { Address: not 0 } hlmtTag || string.IsNullOrEmpty( hlmtTag.Path ) )
+				continue;
+
+			var hlmt = new ModelTag( hlmtTag );
+			if ( hlmt.RenderModel is not { Address: not 0 } modeTag || string.IsNullOrEmpty( modeTag.Path ) )
+				continue;
+
+			var biped = System.IO.Path.GetFileName( Halo3Mount.ResourcePath( modeTag.Path ) );
+			if ( string.IsNullOrEmpty( biped ) )
+				continue;
+
+			try
+			{
+				if ( !PlayerBody.CanFit( new RenderModelTag( modeTag ).Nodes.Select( n => n.Name ) ) )
+					continue;
+			}
+			catch
+			{
+				continue;
+			}
+
+			var live = RenderGeometry.IsRenderModelLive( modeTag );
+			AddSource( biped, new Source( cache.FilePath, hlmtTag.Id, obje.DefaultVariant, live, hlmt.VariantCount, _order++ ) );
+
+			// Sergeant Johnson is a named variant of the marine hlmt in Halo 3.
+			if ( string.Equals( biped, "marine", StringComparison.OrdinalIgnoreCase )
+				&& new ObjectModel( hlmtTag ).Variants.Any( v => string.Equals( v.Name, "johnson", StringComparison.OrdinalIgnoreCase ) ) )
+			{
+				AddSource( "johnson", new Source( cache.FilePath, hlmtTag.Id, "johnson", live, hlmt.VariantCount, _order++ ) );
+			}
+		}
+	}
+
+	void AddSource( string biped, Source source )
+	{
+		if ( !_bipeds.TryGetValue( biped, out var sources ) )
+			_bipeds[biped] = sources = new();
+		sources.Add( source );
+	}
+
+	public void Register( MountContext context, string ident )
+	{
+		foreach ( var (biped, sources) in _bipeds )
+		{
+			var ordered = sources
+				.OrderByDescending( s => s.Live )
+				.ThenByDescending( s => s.Variants )
+				.ThenBy( s => s.Order )
+				.Select( s => (s.MapPath, s.HlmtTagId, s.DefaultVariant) )
+				.ToList();
+
+			context.Add( ResourceType.Model, ModelName( biped ), new PlayerModelLoader( ordered ) );
+			context.Add( ResourceType.GameResource, ClothingName( biped ), new PlayerClothingLoader( Title( biped ), $"mount://{ident}/{ModelName( biped )}.vmdl" ) );
+		}
+	}
+}
+
+// A Halo 3 biped's model refitted as a player model, trying maps with live geometry first on the main thread.
+sealed class PlayerModelLoader( IReadOnlyList<(string MapPath, uint HlmtTagId, string DefaultVariant)> sources ) : Gen3Loader
+{
+	protected override bool BuildsOnMainThread => true;
+
+	protected override object Load()
+	{
+		foreach ( var (mapPath, hlmtTagId, defaultVariant) in sources )
+		{
+			var tag = Host.GetCache( mapPath ).GetTag( hlmtTagId );
+			if ( tag is null )
+				continue;
+
+			var hlmt = new ModelTag( tag );
+			if ( hlmt.RenderModel is not { } renderModel )
+				continue;
+
+			try
+			{
+				if ( RenderModelBuilder.BuildPlayer( Path, new RenderModelTag( renderModel ), hlmt, Halo3Mount.WorldScale, Host.Logger, defaultVariant ) is { } built )
+					return built;
+			}
+			catch ( Exception e )
+			{
+				Host.Logger.Warning( e, $"Couldn't build player model {tag}: {e.Message}" );
+			}
+		}
+
+		return null;
+	}
+}
+
+// The player model as something to wear: it replaces the body and takes no other clothing.
+sealed class PlayerClothingLoader( string title, string model ) : Gen3Loader
+{
+	protected override object Load() => new Clothing
+	{
+		Title = $"{title} ({Host.Title})",
+		Type = Clothing.ClothingType.PlayerModel,
+		BodyModel = model,
+		AllowedSlots = Clothing.Slots.None,
+	};
+}

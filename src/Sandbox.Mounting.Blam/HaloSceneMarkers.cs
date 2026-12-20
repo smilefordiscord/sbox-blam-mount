@@ -11,7 +11,7 @@ public static class HaloSceneMarkers
 	public const string Halo2Tag = "halo2_map";
 	public const string Halo2Prefix = "halo2 map: ";
 
-	// A Gen3 game's marker (Halo3SceneUpkeep), named "halo3 screen effects: <map>" and tagged halo_game_<ident>.
+	// A Gen3 game's marker (Gen3SceneUpkeep), named "halo3 screen effects: <map>" and tagged halo_game_<ident>.
 	public const string Gen3Tag = "halo3_screen_effects";
 	public const string Gen3Prefix = "halo3 screen effects: ";
 

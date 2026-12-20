@@ -2,7 +2,7 @@ using System;
 using System.Reflection;
 using HaloShared;
 using Sandbox.Mounting.Blam;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using Sandbox.UI;
 
 namespace HaloWeapons;

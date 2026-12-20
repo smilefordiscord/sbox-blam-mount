@@ -1,5 +1,5 @@
 using Blam.Audio;
-using Blam.Halo3.Tags;
+using Blam.Gen3.Tags;
 using Xunit;
 
 namespace Blam.Tests.Tier1;
@@ -204,8 +204,8 @@ public sealed class LoopingSoundTests
 	public void VehicleFunctionsDecideActive()
 	{
 		var functions = new ObjectFunctionSet( [
-			new ObjectFunctionSet.Function( 0x4, "engine_power", "sound_engine_power", "driver_seat_occupied", 0, Halo3Function.Empty, "" ),
-			new ObjectFunctionSet.Function( 0x1, "alive", "destroyed_audio", "", 0, Halo3Function.Empty, "" ),
+			new ObjectFunctionSet.Function( 0x4, "engine_power", "sound_engine_power", "driver_seat_occupied", 0, Gen3Function.Empty, "" ),
+			new ObjectFunctionSet.Function( 0x1, "alive", "destroyed_audio", "", 0, Gen3Function.Empty, "" ),
 		] );
 		var inputs = new Dictionary<string, float> { ["driver_seat_occupied"] = 0, ["engine_power"] = 0, ["alive"] = 1 };
 		float? Input( string name ) => inputs.TryGetValue( name, out var v ) ? v : null;

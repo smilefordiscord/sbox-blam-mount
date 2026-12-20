@@ -1,0 +1,110 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Linq;
+using Blam.Gen3.Tags;
+
+namespace Blam.Gen3;
+
+// Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
+using Vector3 = System.Numerics.Vector3;
+using Vector4 = System.Numerics.Vector4;
+
+// Reach's baked light as dual-vMF bundles (docs/reach/lighting-vmf.md §3), carried in the records Halo 3's SH light already travels in.
+// A vMF LightProbe holds Coefficients[0] = lobe direction, [1] = lobe colour, [2] = ambient, [3] = (analytic visibility, bandwidth, gel blend), the rest zero, and the analytic light (the sky's sun) as its dominant light.
+// A vMF VertexLighting holds C0 = direction, C1 = lobe, C2 = ambient, C3 = (visibility, bandwidth, gel blend) and no intensity.
+public static class ReachVmf
+{
+	// The analytic light id Reach gives a probe lit by the sky's sun; the low byte picks the sky.
+	public const uint SkySunLight = 0xFFBEEF00;
+
+	// Whether an analytic light id names a sky's sun; other non-zero ids are scenario lights, not resolved here.
+	public static bool IsSkySun( uint id ) => (id & SkySunLight) == SkySunLight;
+
+	// The size of a probe: 16 halves and the analytic light id.
+	public const int ProbeSize = 0x24;
+
+	// A probe from its four constants (c0 = direction, visibility; c1 = lobe, bandwidth; c3 = ambient) and the analytic light: without one the visibility and gel blend are 0, with one the gel blend is 1.
+	public static LightProbe Probe( Vector4 c0, Vector4 c1, Vector4 c2, Vector4 c3, bool analytic, Vector3 sunDirection, Vector3 sunIntensity )
+	{
+		var visibility = analytic ? c0.W : 0;
+		var gel = analytic ? 1f : 0f;
+		var coefficients = new Vector3[9];
+		coefficients[0] = new Vector3( c0.X, c0.Y, c0.Z );
+		coefficients[1] = new Vector3( c1.X, c1.Y, c1.Z );
+		coefficients[2] = new Vector3( c3.X, c3.Y, c3.Z );
+		coefficients[3] = new Vector3( visibility, c1.W, gel );
+		return analytic ? new LightProbe( sunDirection, sunIntensity, coefficients ) : new LightProbe( Vector3.Zero, Vector3.Zero, coefficients );
+	}
+
+	// A 0x24-byte probe (Lbsp instances, air, scenery, machines): 16 halves c0..c3, then the u32 analytic light id (0 none).
+	public static (Vector4 C0, Vector4 C1, Vector4 C2, Vector4 C3, uint LightId) ReadProbe( TagView view, int field )
+	{
+		Vector4 C( int k ) => new( Half( view, field + 8 * k ), Half( view, field + 8 * k + 2 ), Half( view, field + 8 * k + 4 ), Half( view, field + 8 * k + 6 ) );
+		return (C( 0 ), C( 1 ), C( 2 ), C( 3 ), view.U32( field + 0x20 ));
+	}
+
+	// A 0x24-byte probe as a vMF LightProbe whose analytic light is the sky's sun (the sky probe's dominant light) where its id names the sky, else none.
+	public static LightProbe ReadProbe( TagView view, int field, LightProbe sky )
+	{
+		var (c0, c1, c2, c3, id) = ReadProbe( view, field );
+		var analytic = IsSkySun( id ) && sky is not null;
+		return Probe( c0, c1, c2, c3, analytic, analytic ? sky.DominantDirection : Vector3.Zero, analytic ? sky.DominantIntensity : Vector3.Zero );
+	}
+
+	static float Half( TagView view, int field ) => (float)BitConverter.UInt16BitsToHalf( view.U16( field ) );
+
+	// A probe as constant per-vertex lighting.
+	public static VertexLighting Vertex( LightProbe probe )
+	{
+		var c = probe.Coefficients;
+		return new VertexLighting( Vector3.Zero, c[0], c[1], c[2], c[3] );
+	}
+
+	// Format 6 per-vertex lighting with its buffer's HDR scale (Lbsp per-vertex buffer +0x02, a half): squared lobe and ambient times the scale, bandwidth 1, gel blend 1; the analytic visibility is 0 where the surface has no analytic light.
+	public static VertexLighting[] PerVertex( IReadOnlyList<ReachVertexLighting> lit, float hdrScale, IReadOnlyList<Vector3> directions, bool analytic = true )
+	{
+		var result = new VertexLighting[lit.Count];
+		for ( var i = 0; i < result.Length; i++ )
+		{
+			var v = lit[i];
+			var direction = directions is not null && v.DirectionIndex < directions.Count ? directions[v.DirectionIndex] : Vector3.UnitZ;
+			result[i] = new VertexLighting( Vector3.Zero, direction, v.Lobe * hdrScale, v.Ambient * hdrScale, new Vector3( analytic ? v.Visibility : 0, 1, 1 ) );
+		}
+		return result;
+	}
+
+	// What a lightmapped surface without an analytic light carries per vertex: Sh0.w = 1 tells halo3_shader's lightmap mode to leave the sun out.
+	public static readonly VertexLighting NoAnalyticLight = new( new Vector3( 1, 0, 0 ), Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero );
+
+	public const string DirectionTablePath = @"rasterizer\direction_lut_1002";
+	public const string DiffusePowerPath = @"rasterizer\diffuse_power_specular\diffuse_power";
+
+	// rasterizer\direction_lut_1002: 92 R16G16B16A16 snorm texels whose (A, B, G) is the per-vertex lobe direction; null when the map lacks it.
+	public static Vector3[] Directions( CacheFile cache )
+	{
+		var tag = cache?.FindTag( DirectionTablePath, "bitm" );
+		if ( tag is null || BitmapTag.ImagesOf( tag ).FirstOrDefault() is not { } image )
+			return null;
+		BitmapPixels pixels;
+		try
+		{
+			pixels = BitmapPixels.Read( image );
+		}
+		catch ( BitmapUnavailableException )
+		{
+			return null;
+		}
+		var level = pixels.Levels[0][0].Span;
+		var count = Math.Min( pixels.Width, level.Length / 8 );
+		var result = new Vector3[count];
+		for ( var i = 0; i < count; i++ )
+		{
+			var t = level[(i * 8)..];
+			result[i] = new Vector3( Snorm( t, 3 ), Snorm( t, 2 ), Snorm( t, 1 ) );
+		}
+		return result;
+	}
+
+	static float Snorm( ReadOnlySpan<byte> texel, int channel ) => Math.Max( BinaryPrimitives.ReadInt16LittleEndian( texel[(2 * channel)..] ) / 32767f, -1 );
+}

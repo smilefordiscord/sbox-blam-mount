@@ -136,7 +136,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	// IPreRenderSubscriber is what gets OnPreRender called (see MirrorReflections).
 	protected override void OnPreRender()
 	{
-		// A Halo 2 or Halo 3 map lights the CE models on it itself (Halo2.MovingObjectLights, Halo3CeObjectLights), so they're left to it, not released: that would take away its lighting.
+		// A Halo 2 or Halo 3 map lights the CE models on it itself (Halo2.MovingObjectLights, Gen3CeObjectLights), so they're left to it, not released: that would take away its lighting.
 		if ( IsOtherGamesMap( Scene ) )
 		{
 			_tracked.Clear();
@@ -661,7 +661,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 		public double OtherCheckedAt = double.MinValue;
 	}
 
-	// Whether the scene shows a Halo 2 or Halo 3 map (its marker, see Halo2.SceneUpkeep and Halo3SceneUpkeep), looked for again every couple of seconds while it has none.
+	// Whether the scene shows a Halo 2 or Halo 3 map (its marker, see Halo2.SceneUpkeep and Gen3SceneUpkeep), looked for again every couple of seconds while it has none.
 	static bool IsOtherGamesMap( Scene scene )
 	{
 		if ( !scene.IsValid() )

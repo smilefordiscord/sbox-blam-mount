@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using Blam.Halo3;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.Tags;
 using Blam.Tests.Support;
 using Xunit;
 

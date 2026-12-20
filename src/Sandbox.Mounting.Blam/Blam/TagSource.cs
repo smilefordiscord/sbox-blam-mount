@@ -17,7 +17,7 @@ public interface ITagEntry
 }
 
 // One cache's tag data as layouts read it: 32 bit addresses, and how the game stores blocks, tag references, data references and string ids.
-// Halo CE and Halo 2 address their tag data directly; Halo 3 maps its packed pointers to offsets in the tag section (see Halo3.TagData.CacheTagSource).
+// Halo CE and Halo 2 address their tag data directly; Halo 3 maps its packed pointers to offsets in the tag section (see Gen3.TagData.CacheTagSource).
 public abstract class TagSource
 {
 	// Blocks claiming more elements than this are treated as corrupt and read as empty.

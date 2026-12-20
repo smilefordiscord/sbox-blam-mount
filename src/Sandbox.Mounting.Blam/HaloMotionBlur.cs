@@ -169,7 +169,7 @@ sealed class HaloMotionBlurPass
 	}
 }
 
-// Runs Halo 3's custom per-pixel motion blur on every live Halo CE and Halo 2 scene (Halo 3 runs it inside Halo3PostFx).
+// Runs Halo 3's custom per-pixel motion blur on every live Halo CE and Halo 2 scene (Halo 3 runs it inside Gen3PostFx).
 sealed class HaloMotionBlurScene : Component, Component.ExecuteInEditor, IPreRenderSubscriber
 {
 	readonly HaloMotionBlurPass _pass = new();

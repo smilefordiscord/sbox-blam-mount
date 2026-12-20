@@ -64,7 +64,7 @@ public static class VehicleMassProperties
 		if ( chassis.BoxInertia )
 			return new VehicleMass( mass, center, new Vector3( (float)tensor[0], (float)tensor[4], (float)tensor[8] ), Quaternion.Identity, chassis.LinearDamping, chassis.AngularDamping,
 				merged.Select( p => p.Id ).ToList() );
-		var (principal, rotation) = Halo3.Tags.PhysicsModelPlan.PrincipalInertia(
+		var (principal, rotation) = Gen3.Tags.PhysicsModelPlan.PrincipalInertia(
 			new Vector3( (float)tensor[0], (float)tensor[1], (float)tensor[2] ),
 			new Vector3( (float)tensor[3], (float)tensor[4], (float)tensor[5] ),
 			new Vector3( (float)tensor[6], (float)tensor[7], (float)tensor[8] ) );

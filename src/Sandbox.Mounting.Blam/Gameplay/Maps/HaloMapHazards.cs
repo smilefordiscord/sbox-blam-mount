@@ -5,7 +5,7 @@ using HaloShared;
 using Sandbox.Mounting.Blam;
 using Sandbox.Mounting.Blam.Halo1;
 using Sandbox.Mounting.Blam.Halo2;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using WorldUnits = HaloShared.WorldUnits;
 
 namespace HaloWeapons;
@@ -160,7 +160,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					var mount = Gen3Mount.Find( game );
 					mounted = mount is not null;
 					if ( mount?.GetMap( mapName ) is { } cache ) {
-						var kv = global::Blam.Halo3.KillVolumes.Read( cache );
+						var kv = global::Blam.Gen3.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
 						if ( kv.ScriptDisabled.Count > 0 )
 							Log.Info( $"HaloMapHazards: {key} leaves out {kv.ScriptDisabled.Count} kill volumes its campaign scripts turn off" );

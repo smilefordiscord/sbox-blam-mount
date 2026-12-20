@@ -215,19 +215,19 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		// Reach armor abilities before the generic camo powerup check so active_camouflage maps to the ability instead of powerup_blue.
 		if ( string.Equals( game, "haloreach", StringComparison.OrdinalIgnoreCase ) ) {
 			if ( key.Contains( "sprint" ) )
-				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Sprint );
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Gen3.ReachArmorAbilityKind.Sprint );
 			if ( key.Contains( "jet_pack" ) || key.Contains( "jetpack" ) )
-				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Jetpack );
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Gen3.ReachArmorAbilityKind.Jetpack );
 			if ( key.Contains( "armor_lock" ) )
-				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.ArmorLock );
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Gen3.ReachArmorAbilityKind.ArmorLock );
 			if ( key.Contains( "active_camouflage" ) || (key.Contains( "equipment" ) && key.Contains( "camo" )) )
-				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.ActiveCamo );
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Gen3.ReachArmorAbilityKind.ActiveCamo );
 			if ( key.Contains( "hologram" ) )
-				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Hologram );
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Gen3.ReachArmorAbilityKind.Hologram );
 			if ( key.Contains( "drop_shield" ) && !key.Contains( "drop_shield_shield" ) )
-				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.DropShield );
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Gen3.ReachArmorAbilityKind.DropShield );
 			if ( key.Contains( "evade" ) )
-				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Halo3.ReachArmorAbilityKind.Evade );
+				return SandboxEquipment.ReachAbilityPrefabPath( global::Blam.Gen3.ReachArmorAbilityKind.Evade );
 		}
 
 		// Powerups (Health Pack, Overshield, Active Camouflage) across CE, Halo 2 and Halo 3.

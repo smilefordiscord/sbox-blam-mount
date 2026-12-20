@@ -557,7 +557,7 @@ public static class ExplosiveBarrelPaths
 			return false;
 
 		var ident = s[..slash].ToLowerInvariant();
-		if ( ident != "halo2" && !Blam.Halo3.Gen3Game.IsGen3( ident ) )
+		if ( ident != "halo2" && !Blam.Gen3.Gen3Game.IsGen3( ident ) )
 			return false;
 
 		var path = s[(slash + 1)..];

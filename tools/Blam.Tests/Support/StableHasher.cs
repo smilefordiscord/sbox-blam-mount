@@ -219,13 +219,13 @@ public sealed class StableHasher
 	static string Leaf( object value )
 	{
 		var type = value.GetType();
-		if ( type.Name == "TagEntry" && type.Namespace is "Blam.Halo1" or "Blam.Halo2" or "Blam.Halo3" )
+		if ( type.Name == "TagEntry" && type.Namespace is "Blam.Halo1" or "Blam.Halo2" or "Blam.Gen3" )
 		{
 			var path = type.GetProperty( "Path" )?.GetValue( value );
 			var cls = type.GetProperty( "Class" )?.GetValue( value );
 			return $"{path}.{cls}";
 		}
-		if ( type.Name == "TagView" && type.Namespace == "Blam.Halo3" )
+		if ( type.Name == "TagView" && type.Namespace == "Blam.Gen3" )
 			return $"@{type.GetProperty( "Offset" )?.GetValue( value )}";
 		if ( type.FullName == "Blam.TagClass" )
 			return value.ToString();

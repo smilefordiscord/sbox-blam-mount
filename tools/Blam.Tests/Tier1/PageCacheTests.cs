@@ -2,7 +2,7 @@ using System.Buffers;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Threading;
-using Blam.Halo3;
+using Blam.Gen3;
 using Blam.IO;
 using Xunit;
 

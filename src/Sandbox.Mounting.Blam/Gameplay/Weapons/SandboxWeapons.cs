@@ -156,7 +156,7 @@ sealed class WeaponPrefabLoader<TWeapon>( SandboxWeapons.Entry entry, string pre
 		// Avoid yielding inside a scene deserialization callback batch where SyncContext.RunBlocking would pump the main thread queue.
 		// A Halo 3 template only needs its tag and preview path. The spawned
 		// component loads the model and icon once the prefab is registered.
-		if ( EngineInternals.IsCallbackBatchOpen() || (ThreadSafe.IsMainThread && typeof( TWeapon ) == typeof( Halo3Weapon )) )
+		if ( EngineInternals.IsCallbackBatchOpen() || (ThreadSafe.IsMainThread && typeof( TWeapon ) == typeof( Gen3Weapon )) )
 			return Task.FromResult<object>( BuildPrefab() );
 
 		return LoadPreparedPrefabAsync();

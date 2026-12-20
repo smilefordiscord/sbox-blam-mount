@@ -4,7 +4,7 @@ using Blam.Halo2.Tags;
 namespace Sandbox.Mounting.Blam.Halo2;
 
 // The sun of a Halo 2 scene: a directional light whose only job is its shadow map, which halo2_opaque reads for objects' shadows (on the level and on each other, themselves included).
-// MCC draws each object's shadow along its own lightmap-sampled direction (shadow_dir = normalize(-n.x, -n.y, min(-n.z, -0.75))) into a shadow buffer and darkens the frame inside the object's bounds; here one directional light stands for them all, as the CE and Halo 3 mounts do (Halo1/ScenarioSceneLoader.BuildLighting, Halo3SunLight).
+// MCC draws each object's shadow along its own lightmap-sampled direction (shadow_dir = normalize(-n.x, -n.y, min(-n.z, -0.75))) into a shadow buffer and darkens the frame inside the object's bounds; here one directional light stands for them all, as the CE and Halo 3 mounts do (Halo1/ScenarioSceneLoader.BuildLighting, Gen3SunLight).
 // Its direction comes from the BSPs' baked floor incident light (area- and directionality-weighted), so outdoor maps follow the sun while indoor/skylight maps like Ivory Tower, Midship and Warlock cast from overhead instead of a blocked sky sun.
 static class Halo2SunLight
 {

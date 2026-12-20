@@ -58,7 +58,7 @@ public sealed record HavokVehicleRules
 
 	public static readonly HavokVehicleRules Halo3 = new()
 	{
-		Game = global::Blam.Halo3.Gen3Game.Halo3.Ident,
+		Game = global::Blam.Gen3.Gen3Game.Halo3.Ident,
 		IsHalo3 = true,
 		TicksPerSecond = 60,
 		GripGain = 0.033f,
@@ -95,7 +95,7 @@ public sealed record HavokVehicleRules
 	// Reach keeps Halo 3's vehicle code except where its tags carry new data (gear functions, energy boost, split anti-gravity damping, the rewritten vtol), and scales sliding friction.
 	public static readonly HavokVehicleRules Reach = Halo3 with
 	{
-		Game = global::Blam.Halo3.Gen3Game.HaloReach.Ident,
+		Game = global::Blam.Gen3.Gen3Game.HaloReach.Ident,
 		SlidingFrictionGain = 0.033f,
 	};
 

@@ -467,7 +467,7 @@ sealed class MaterialParamTable
 }
 
 // SetParam for shared code that doesn't know the material's shader: a name the material's parameter table holds goes into its texture, anything else to material.Set.
-// Halo3MaterialParams has its own SetParam that wins inside Sandbox.Mounting.Blam.Halo3 and makes Halo 3's blocks on first write.
+// Gen3MaterialParams has its own SetParam that wins inside Sandbox.Mounting.Blam.Gen3 and makes Halo 3's blocks on first write.
 static class MaterialParams
 {
 	static void LogMissing( MaterialParamTable table, Material material, string name )

@@ -3,7 +3,7 @@ using Blam;
 using HaloShared;
 using Sandbox.Mounting.Blam;
 using Sandbox.Mounting.Blam.Halo2;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using WorldUnits = HaloShared.WorldUnits;
 
 namespace HaloWeapons;
@@ -615,7 +615,7 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 		go.NetworkMode = NetworkMode.Never;
 		go.Tags.Add( LocalObjects.Tag );
 		if ( muteSounds && HaloGames.IsGen3( gameIdent ) )
-			go.Tags.Add( Halo3ParticleEffects.MuteSoundsTag );
+			go.Tags.Add( Gen3ParticleEffects.MuteSoundsTag );
 
 		go.Enabled = true;
 		if ( parent.IsValid() ) {

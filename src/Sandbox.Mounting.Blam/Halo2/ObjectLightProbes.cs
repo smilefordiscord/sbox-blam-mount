@@ -68,7 +68,7 @@ static class ObjectLightProbes
 		public readonly HitCache[] Corners = [new(), new(), new(), new()];
 	}
 
-	// The light over each Z layer of a cell column (2 x 2 sub-cell samples, those on the centre's floor), as Halo3ProbeVolume's: each vertical line is intersected and sampled once per (x, y) column.
+	// The light over each Z layer of a cell column (2 x 2 sub-cell samples, those on the centre's floor), as Gen3ProbeVolume's: each vertical line is intersected and sampled once per (x, y) column.
 	static void SampleColumn( ObjectLightingSampler sampler, GlobalLightingElement element, float cx, float cy, float minZ, float cellZ, int nz, System.Numerics.Vector3 cell, ColumnScratch scratch, Span<Vector3> columnFaces, Span<float> columnFloors, Span<byte> columnFilled )
 	{
 		sampler.SampleColumn( cx, cy, scratch.Centre.Hits );

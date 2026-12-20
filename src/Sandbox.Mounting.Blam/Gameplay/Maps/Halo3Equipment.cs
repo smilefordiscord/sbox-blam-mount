@@ -2,7 +2,7 @@ using System;
 using System.Runtime.CompilerServices;
 using HaloShared;
 using Sandbox.Mounting.Blam;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using Sandbox.UI;
 using WorldUnits = HaloShared.WorldUnits;
 
@@ -353,7 +353,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	GameObject _activeEffect;
 	PointLight _glowLight;
 	Rigidbody _body;
-	Halo3SoundPlayer.ActiveLoop _loopSound;
+	Gen3SoundPlayer.ActiveLoop _loopSound;
 	string _deployAnimName;
 	string _loopAnimName;
 	bool _deployAnimDone;
@@ -774,7 +774,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 	void StartLoopingSound( string lsndPath ) {
 		if ( Application.IsHeadless || _loopSound is not null ) return;
-		_loopSound = Halo3SoundPlayer.StartLoop( GameIdent, lsndPath, WorldPosition, firstPerson: false, source: this );
+		_loopSound = Gen3SoundPlayer.StartLoop( GameIdent, lsndPath, WorldPosition, firstPerson: false, source: this );
 	}
 
 	void CleanupLocalVisuals() {

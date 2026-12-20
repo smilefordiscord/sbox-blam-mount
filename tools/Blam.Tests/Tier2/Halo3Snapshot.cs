@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using Blam.Audio;
-using Blam.Halo3;
-using Blam.Halo3.Tags;
+using Blam.Gen3;
+using Blam.Gen3.Tags;
 using Blam.Tests.Support;
 
 namespace Blam.Tests.Tier2;

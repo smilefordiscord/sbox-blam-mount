@@ -17,7 +17,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\Sandbox.Mounting.Blam\Blam\**\*.cs" Link="Blam\%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- The mount compiles level scripts with this; it only uses Roslyn and Blam.HaloScript, so the translation tests compile the way the mount does. -->
-    <Compile Include="..\..\src\Sandbox.Mounting.Blam\Halo3\LevelScriptCompiler.cs" Link="Mount\LevelScriptCompiler.cs" />
+    <Compile Include="..\..\src\Sandbox.Mounting.Blam\Gen3\LevelScriptCompiler.cs" Link="Mount\LevelScriptCompiler.cs" />
   </ItemGroup>
 
   <ItemGroup>

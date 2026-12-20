@@ -1,6 +1,6 @@
 using global::Blam.Audio;
 using CeLoopingSoundDetail = global::Blam.Halo1.Tags.LoopingSoundDetail;
-using SoundDistances = global::Blam.Halo3.SoundDistances;
+using SoundDistances = global::Blam.Gen3.SoundDistances;
 
 namespace Sandbox.Mounting.Blam;
 

@@ -1,5 +1,5 @@
 using System;
-using Blam.Halo3;
+using Blam.Gen3;
 using HaloShared;
 using Sandbox.Mounting.Blam;
 using WorldUnits = HaloShared.WorldUnits;

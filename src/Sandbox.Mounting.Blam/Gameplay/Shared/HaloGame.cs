@@ -30,5 +30,5 @@ public abstract class GameMount<TGame> where TGame : IHaloGame {
 // Which family of Halo games a mount ident belongs to, for code that serves several.
 public static class HaloGames {
 	// Halo 3, ODST or Reach: the MCC Gen3 games, which share one runtime.
-	public static bool IsGen3( string ident ) => Blam.Halo3.Gen3Game.IsGen3( ident );
+	public static bool IsGen3( string ident ) => Blam.Gen3.Gen3Game.IsGen3( ident );
 }

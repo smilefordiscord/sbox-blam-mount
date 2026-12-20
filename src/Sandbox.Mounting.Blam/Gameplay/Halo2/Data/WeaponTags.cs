@@ -370,7 +370,7 @@ public sealed class FiringEffectTag : FiringEffectEntry { }
 public sealed class PenaltyFunctionTag {
 	public string Function { get; set; }
 
-	Blam.Halo3.Tags.Halo3Function _curve;
+	Blam.Gen3.Tags.Gen3Function _curve;
 	public float Evaluate( float x ) => (_curve ??= new( Function is { Length: > 0 } f ? Convert.FromBase64String( f ) : null )).Evaluate( x );
 }
 
@@ -389,7 +389,7 @@ public sealed class ObjectFunctionTag {
 	public bool HasFlag( string flag ) => Flags?.Contains( flag ) ?? false;
 
 	// A Gen3 function's value at x: the default function is a Halo 3 function blob there.
-	Blam.Halo3.Tags.Halo3Function _gen3;
+	Blam.Gen3.Tags.Gen3Function _gen3;
 	public float Gen3Value( float x ) {
 		_gen3 ??= new( DefaultFunction is { Length: > 0 } f ? Convert.FromBase64String( f ) : null );
 		var value = _gen3.Evaluate( x );

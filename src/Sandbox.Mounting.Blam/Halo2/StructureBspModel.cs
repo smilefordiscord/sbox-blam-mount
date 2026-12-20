@@ -16,7 +16,7 @@ namespace Sandbox.Mounting.Blam.Halo2;
 /// </remarks>
 static class StructureBspModel
 {
-	// The BSP as built: its collision (and the part sound passes through, see AcousticCollision; null if none), and the aggregates drawing it, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Halo3/StructureBspBuilder draws Halo 3's level).
+	// The BSP as built: its collision (and the part sound passes through, see AcousticCollision; null if none), and the aggregates drawing it, one or more per material, each cluster's and instance's triangles a fragment the GPU culls on its own (as Gen3/StructureBspBuilder draws Halo 3's level).
 	public sealed record Parts( Model Collision, Model OpenCollision, List<(Model Model, List<AggregateFragmentInfo> Fragments)> Aggregates, BBox Bounds );
 
 	/// <param name="globals">The map's globals, which name the collision surfaces' materials; null for none.</param>

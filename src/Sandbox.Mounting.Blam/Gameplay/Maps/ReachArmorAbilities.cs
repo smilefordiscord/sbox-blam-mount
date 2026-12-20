@@ -2,11 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using Blam.Halo3;
+using Blam.Gen3;
 using Halo.Vehicles;
 using Halo2.Combat;
 using HaloShared;
-using Sandbox.Mounting.Blam.Halo3;
+using Sandbox.Mounting.Blam.Gen3;
 using Sandbox.UI;
 using WorldUnits = HaloShared.WorldUnits;
 
@@ -147,7 +147,7 @@ public sealed class ReachArmorAbilityItem : BaseCombatWeapon
 
 		var pickupSound = Definition?.PickupSoundTag;
 		if ( !string.IsNullOrEmpty( pickupSound ) )
-			Halo3SoundPlayer.Play( GameIdent, pickupSound, WorldPosition, firstPerson: !IsProxy, source: GameObject.Id );
+			Gen3SoundPlayer.Play( GameIdent, pickupSound, WorldPosition, firstPerson: !IsProxy, source: GameObject.Id );
 	}
 
 	protected override void CreateWorldModel()
@@ -303,7 +303,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	GameObject _stowedPack;
 	int _stowedPackKind = -1;
 	readonly List<GameObject> _activeEffects = new();
-	Halo3SoundPlayer.ActiveLoop _activeLoopSound;
+	Gen3SoundPlayer.ActiveLoop _activeLoopSound;
 	PointLight _activeLight;
 
 	public static ReachArmorAbilityController For( GameObject go ) =>
@@ -739,7 +739,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 
 	void DropSupportWeaponHost()
 	{
-		if ( _player.GameObject.GetComponentInChildren<BaseInventoryComponent>() is { IsValid: true, ActiveItem: Halo3Weapon { IsSupportWeapon: true } support } inv )
+		if ( _player.GameObject.GetComponentInChildren<BaseInventoryComponent>() is { IsValid: true, ActiveItem: Gen3Weapon { IsSupportWeapon: true } support } inv )
 			inv.Drop( support );
 	}
 
@@ -747,7 +747,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	{
 		_lockedHealth = health;
 		_lockedArmour = armour;
-		Halo3Shots.Get( Scene )?.DetachFrom( GameObject );
+		Gen3Shots.Get( Scene )?.DetachFrom( GameObject );
 	}
 
 	void OnAbilityActivatedHost( ReachEquipmentDefinition def, float health, float armour )
@@ -783,7 +783,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 				EvadeDirection = _inputEvadeDir;
 				EvadeYaw = _inputEyeYaw;
 				EvadeElapsed = 0f;
-				Halo3Shots.Get( Scene )?.BreakTrackingOn( GameObject );
+				Gen3Shots.Get( Scene )?.BreakTrackingOn( GameObject );
 				break;
 		}
 	}
@@ -1413,7 +1413,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 				// Prefer spartan/human jetpack loop when multiple variants are listed.
 				if ( AbilityKind == ReachArmorAbilityKind.Jetpack && att.TagPath.Contains( "elite", StringComparison.OrdinalIgnoreCase ) )
 					continue;
-				_activeLoopSound = Halo3SoundPlayer.StartLoop( GameIdent, att.TagPath, pos, firstPerson: !_player.IsProxy, source: this, follow: GameObject );
+				_activeLoopSound = Gen3SoundPlayer.StartLoop( GameIdent, att.TagPath, pos, firstPerson: !_player.IsProxy, source: this, follow: GameObject );
 			}
 			else if ( att.TagClass == "effe" )
 			{
@@ -1499,7 +1499,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		if ( string.IsNullOrEmpty( effectTag ) ) return;
 		if ( effectTag.StartsWith( "sound/", StringComparison.OrdinalIgnoreCase ) )
 		{
-			Halo3SoundPlayer.Play( game, effectTag, position, firstPerson: false );
+			Gen3SoundPlayer.Play( game, effectTag, position, firstPerson: false );
 			return;
 		}
 		HaloExplosiveBarrel.SpawnEffectPrefab( game, effectTag, position, rotation, looping: false, muteSounds: false, parent: null );
@@ -1513,10 +1513,10 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		{
 			var local = PlayerController.FindLocalPlayer();
 			if ( !local.IsValid() || local.GameObject != localOnlyFor ) return;
-			Halo3SoundPlayer.Play( game, soundTag, position, firstPerson: true, source: localOnlyFor.Id );
+			Gen3SoundPlayer.Play( game, soundTag, position, firstPerson: true, source: localOnlyFor.Id );
 			return;
 		}
-		Halo3SoundPlayer.Play( game, soundTag, position, firstPerson: false );
+		Gen3SoundPlayer.Play( game, soundTag, position, firstPerson: false );
 	}
 }
 
