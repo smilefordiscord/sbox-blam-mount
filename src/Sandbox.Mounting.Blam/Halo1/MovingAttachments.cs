@@ -123,7 +123,7 @@ static class MovingAttachments
 			}
 			catch ( Exception e )
 			{
-				HaloCeMount.Current?.Logger.Warning( $"{placement.Object}: couldn't build attachment {type}: {e.Message}" );
+				MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"{placement.Object}: couldn't build attachment {type}: {e.Message}" );
 			}
 
 			built.Add( child.Index );

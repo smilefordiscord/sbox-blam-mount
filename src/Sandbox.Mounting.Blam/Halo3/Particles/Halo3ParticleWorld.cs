@@ -86,7 +86,7 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Halo 3 particles: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Halo 3 particles: {e.Message}" );
 		}
 	}
 

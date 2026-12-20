@@ -47,9 +47,9 @@ sealed class Halo2AnimationData : AnimationDocuments<Halo2Mount, Halo2AnimationD
 			? ModelAnimationSet.For( new RenderModelTag( renderModel ), hlmt )
 			: null;
 
-	protected override Source Read( string mapPath, uint id )
+	protected override Source Read( Halo2Mount mount, string mapPath, uint id )
 	{
-		var tag = Halo2Mount.Current.GetCache( mapPath ).GetTag( id );
+		var tag = mount.GetCache( mapPath ).GetTag( id );
 		return Set( new ModelTag( tag ) ) is { } set ? new Source( tag, set ) : null;
 	}
 

@@ -544,12 +544,12 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<HaloCeMount>
 	/// the rest are sealed off and would draw fullbright, so BSPs without any lightmap are left out
 	/// when others have them.
 	/// </summary>
-	static List<(string Name, StructureBspReference Reference, StructureBspTag Bsp)> LevelBsps( CacheFile cache, ScenarioTag scenario )
+	List<(string Name, StructureBspReference Reference, StructureBspTag Bsp)> LevelBsps( CacheFile cache, ScenarioTag scenario )
 	{
 		var all = scenario.StructureBsps.Select( r => (Name: r.Tag?.Path.Replace( '\\', '/' ) ?? $"{cache.Name}/bsp{r.Index}", Reference: r, Bsp: new StructureBspTag( cache, r )) ).ToList();
 		var anyLit = all.Any( x => IsLit( x.Bsp ) );
 		foreach ( var x in all.Where( x => anyLit && !IsLit( x.Bsp ) ) )
-			HaloCeMount.Current.Logger.Info( $"{cache.Name}: leaving out {x.Name}, which has no lightmaps (not visited in this mission)" );
+			Host.Logger.Info( $"{cache.Name}: leaving out {x.Name}, which has no lightmaps (not visited in this mission)" );
 		return all.Where( x => !anyLit || IsLit( x.Bsp ) ).ToList();
 	}
 

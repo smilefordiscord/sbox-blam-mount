@@ -1,7 +1,7 @@
 namespace Sandbox.Mounting.Blam;
 
 // A game's global materials as s&box physics surfaces, mount://<ident>/surfaces/<prefix>_<material>.surface, so traces say what they hit: each takes its physical properties and kind from the first entry of the game's table its name starts with.
-sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfaces<TMount>.Kind[] kinds ) where TMount : MccMount<TMount>
+sealed class MaterialSurfaces<TMount>( string ident, string game, string prefix, MaterialSurfaces<TMount>.Kind[] kinds ) where TMount : MccMount
 {
 	public readonly record struct Kind( string Prefix, float Friction, float Elasticity, float Density, AudioSurface Audio, string Name );
 
@@ -24,7 +24,7 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 
 	// The surface of a global material, or null (the default surface) for none. Main thread only.
 	public Surface Get( string material ) =>
-		string.IsNullOrEmpty( material ) || MccMount<TMount>.Current is not { } host ? null : Surface.FindByName( $"mount://{host.Ident}/{ResourcePath( material )}" );
+		string.IsNullOrEmpty( material ) || MccMount.Find<TMount>( ident ) is not { } host ? null : Surface.FindByName( $"mount://{host.Ident}/{ResourcePath( material )}" );
 
 	// Adds the surfaces these triangles are made of to a model and returns each triangle's index into them, for AddCollisionMesh. Main thread only.
 	public List<byte> AddSurfaces( ModelBuilder builder, IEnumerable<string> triangleMaterials )
@@ -56,7 +56,7 @@ sealed class MaterialSurfaces<TMount>( string game, string prefix, MaterialSurfa
 	// Only materials with a registered surface: anything else never loads the sounds a prefetch would decode.
 	void PrefetchFootsteps( List<string> materials )
 	{
-		if ( MccMount<TMount>.Current is not { } host || !Footsteps.IsSet )
+		if ( MccMount.Find<TMount>( ident ) is not { } host || !Footsteps.IsSet )
 			return;
 		Footsteps.Prefetch( materials.Where( m => !string.IsNullOrEmpty( m ) && MccMount.FindLoaderByPath( $"mount://{host.Ident}/{ResourcePath( m )}" ) is not null ) );
 	}

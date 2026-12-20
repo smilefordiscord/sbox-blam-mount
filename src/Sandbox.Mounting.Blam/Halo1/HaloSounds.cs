@@ -479,7 +479,7 @@ sealed class HaloSounds : IDisposable
 /// </summary>
 sealed class SoundFileLoader( HaloSounds sounds, Fsb5Bank bank, IReadOnlyList<FsbSample> samples, IReadOnlyList<float> gains, string tagPath ) : PermutationFileLoader
 {
-	protected internal override MccMount Reader => HaloCeMount.Current;
+	protected internal override MccMount Reader => Host as MccMount;
 
 	public override double Seconds => samples.Sum( s => s.SampleRate > 0 ? (double)s.SampleCount / s.SampleRate : 0 );
 

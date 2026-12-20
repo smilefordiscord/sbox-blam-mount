@@ -136,7 +136,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"{_cache.Name}'s level scripts: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"{_cache.Name}'s level scripts: {e.Message}" );
 			_script?.Dispose();
 			_script = null;
 		}
@@ -177,7 +177,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read the Halo 3 screen effects: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the Halo 3 screen effects: {e.Message}" );
 			_atmospherics = null;
 		}
 		return _atmospherics is not null;
@@ -186,7 +186,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	(GameObject Marker, CacheFile Cache)? FindMap()
 	{
 		var marker = Marker.Find( Scene );
-		return marker is not null && Halo3Mount.Current is { } mount && mount.GetMap( Marker.MapOf( marker ) ) is { } cache ? (marker, cache) : null;
+		return marker is not null && MccMount.Find<Halo3Mount>( "halo3" ) is { } mount && mount.GetMap( Marker.MapOf( marker ) ) is { } cache ? (marker, cache) : null;
 	}
 
 	// A map changed under a MapInstance takes its marker with it: going too lets Watch add a fresh upkeep for the next map.
@@ -297,7 +297,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( $"Couldn't update the Halo 3 weather: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't update the Halo 3 weather: {e.Message}" );
 		}
 
 		if ( camera is not null )
@@ -479,7 +479,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't light the Halo 3 sky: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't light the Halo 3 sky: {e.Message}" );
 		}
 		return _skyProbe;
 	}

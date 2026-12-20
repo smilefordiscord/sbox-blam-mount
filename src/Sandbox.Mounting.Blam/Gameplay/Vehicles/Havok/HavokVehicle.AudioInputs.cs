@@ -33,7 +33,7 @@ public sealed partial class HavokVehicle
 			_function = functions.Get;
 			return;
 		}
-		var set = Sandbox.Mounting.Blam.Halo3.Halo3Mount.Current?.ReadVehicleFunctions( VehicleTag );
+		var set = Sandbox.Mounting.Blam.MccMount.Find<Sandbox.Mounting.Blam.Halo3.Halo3Mount>( "halo3" )?.ReadVehicleFunctions( VehicleTag );
 		_function = name => set?.Evaluate( name, AudioInput ) ?? (0, false);
 	}
 

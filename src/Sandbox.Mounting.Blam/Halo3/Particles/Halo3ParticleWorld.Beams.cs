@@ -758,7 +758,7 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( $"Couldn't draw Halo 3 beam/contrail: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't draw Halo 3 beam/contrail: {e.Message}" );
 		}
 	}
 
@@ -927,7 +927,7 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read Halo 3 beam {tag.Path}: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read Halo 3 beam {tag.Path}: {e.Message}" );
 		}
 
 		var result = list.ToArray();
@@ -962,7 +962,7 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read Halo 3 contrail {tag.Path}: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read Halo 3 contrail {tag.Path}: {e.Message}" );
 		}
 
 		var result = list.ToArray();

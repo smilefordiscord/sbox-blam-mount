@@ -320,14 +320,14 @@ static class HaloEffectLibrary
 		object result = null;
 		try
 		{
-			var cache = HaloCeMount.Current?.GetCache( source.Map );
+			var cache = MccMount.Find<HaloCeMount>( "haloce" )?.GetCache( source.Map );
 			var tag = cache?.GetTag( source.Id );
 			if ( tag is not null )
 				result = tag.Class == EffectTagClasses.Effect ? CompileEffect( cache, tag ) : tag.Class == EffectTagClasses.ParticleSystem ? System( cache, tag ) : null;
 		}
 		catch ( Exception e )
 		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Couldn't read the effect {token}: {e.Message}" );
+			MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( e, $"Couldn't read the effect {token}: {e.Message}" );
 		}
 
 		lock ( Compiled )

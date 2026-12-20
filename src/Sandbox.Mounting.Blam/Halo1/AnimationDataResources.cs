@@ -40,9 +40,9 @@ sealed class AnimationDataResources : AnimationDocuments<HaloCeMount, AnimationS
 	}
 
 	// The skeleton a graph is written for.
-	protected override AnimationSkeleton Read( string mapPath, uint id )
+	protected override AnimationSkeleton Read( HaloCeMount mount, string mapPath, uint id )
 	{
-		var cache = HaloCeMount.Current.GetCache( mapPath );
+		var cache = mount.GetCache( mapPath );
 		return AnimationSkeleton.Find( cache, new ModelAnimationsTag( cache, cache.GetTag( id ) ) );
 	}
 

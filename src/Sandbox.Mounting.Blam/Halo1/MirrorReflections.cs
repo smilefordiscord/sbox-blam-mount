@@ -204,7 +204,7 @@ sealed class MirrorReflections : Component, Component.ExecuteInEditor, IPreRende
 			mirrors.Add( mirror );
 
 			if ( log )
-				HaloCeMount.Current?.Logger.Info( $"Halo mirror in {Scene.Name}: {marker.Name}, plane normal {mirror.Normal:F2} distance {mirror.Distance:F1}, {mirror.Glass.Count} glass objects in {mirror.Bounds.Mins:F0} .. {mirror.Bounds.Maxs:F0}" );
+				MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Info( $"Halo mirror in {Scene.Name}: {marker.Name}, plane normal {mirror.Normal:F2} distance {mirror.Distance:F1}, {mirror.Glass.Count} glass objects in {mirror.Bounds.Mins:F0} .. {mirror.Bounds.Maxs:F0}" );
 		}
 
 		foreach ( var gone in old.Where( m => m.Texture is not null && !mirrors.Any( n => n.Texture == m.Texture ) ) )

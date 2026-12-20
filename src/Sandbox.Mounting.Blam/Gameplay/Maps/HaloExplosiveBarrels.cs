@@ -564,7 +564,7 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 			var resources = gameIdent == "halo3"
 				? Halo3Sounds.GetLoopingSound( meta.LoopingSound )
 				: gameIdent == "halo2"
-					? Halo2Mount.Current?.Sounds?.GetLoopingSound( meta.LoopingSound )
+					? MccMount.Find<Halo2Mount>( "halo2" )?.Sounds?.GetLoopingSound( meta.LoopingSound )
 					: null;
 			if ( resources is not null )
 				LevelSoundPoints.AddLoopingSound( spawned, resources, null, Random.Shared );

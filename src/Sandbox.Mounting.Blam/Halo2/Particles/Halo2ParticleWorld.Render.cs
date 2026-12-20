@@ -268,7 +268,7 @@ sealed partial class Halo2ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			Halo2Mount.Current?.Logger.Warning( $"Couldn't draw Halo 2 particles: {e.Message}" );
+			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"Couldn't draw Halo 2 particles: {e.Message}" );
 		}
 	}
 
@@ -444,5 +444,5 @@ sealed partial class Halo2ParticleWorld
 	static Material ClampWhite() => _clampWhite is not null && _clampWhite.IsValid() ? _clampWhite : null;
 
 	// The frame behind the sprites, for halo1_sprite.shader's gamma space blend (see FrameBehind).
-	static readonly FrameBehind Behind = new( "Halo 2 particles", BehindAttribute, 6, () => Halo2Mount.Current?.Logger );
+	static readonly FrameBehind Behind = new( "Halo 2 particles", BehindAttribute, 6, () => MccMount.Find<Halo2Mount>( "halo2" )?.Logger );
 }

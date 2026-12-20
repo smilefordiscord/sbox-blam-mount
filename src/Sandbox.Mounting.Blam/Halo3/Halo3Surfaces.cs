@@ -7,7 +7,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 static class Halo3Surfaces
 {
 	// Physical properties and kind by material name prefix, the first match; as Halo2Surfaces.
-	static readonly MaterialSurfaces<Halo3Mount> Surfaces = new( "Halo 3", "halo3",
+	static readonly MaterialSurfaces<Halo3Mount> Surfaces = new( "halo3", "Halo 3", "halo3",
 	[
 		new( "liquid", 0.1f, 0.00f, 1000, AudioSurface.Water, "water" ),
 		new( "soft_organic_flesh", 0.6f, 0.05f, 1000, AudioSurface.Leather, "flesh" ),

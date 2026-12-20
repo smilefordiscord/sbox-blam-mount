@@ -22,7 +22,7 @@ static class Halo3ObjectPhantoms
 			}
 			catch ( Exception e )
 			{
-				Halo3Mount.Current?.Logger.Warning( e, $"{cache.Name}: couldn't read the phantoms of {tag.Path}: {e.Message}" );
+				MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"{cache.Name}: couldn't read the phantoms of {tag.Path}: {e.Message}" );
 			}
 		}
 		return table;

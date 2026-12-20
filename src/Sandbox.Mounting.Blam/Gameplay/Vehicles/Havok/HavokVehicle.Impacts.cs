@@ -222,7 +222,7 @@ public sealed partial class HavokVehicle
 			var (effect, sound) = game?.MaterialEffect( foot, kind, index ) ?? default;
 			return (sound, effect);
 		}
-		return Sandbox.Mounting.Blam.Halo3.Halo3Mount.Current?.Combat?.Impact( foot, string.IsNullOrEmpty( material ) ? null : material, kind ) ?? default;
+		return Sandbox.Mounting.Blam.MccMount.Find<Sandbox.Mounting.Blam.Halo3.Halo3Mount>( "halo3" )?.Combat?.Impact( foot, string.IsNullOrEmpty( material ) ? null : material, kind ) ?? default;
 	}
 
 	void PlayVehicleEffect( string tag, Vector3 point, Vector3 normal, Vector3 velocity )

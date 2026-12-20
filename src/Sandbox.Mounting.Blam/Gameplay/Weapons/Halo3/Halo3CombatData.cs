@@ -85,7 +85,7 @@ sealed class Halo3CombatData : ICombatData {
 	public Blam.Halo3.Tags.WeaponHudData Hud { get; } = new();
 	public bool Halo2CancelsAndBuffering => false;
 	public int GrenadeTypes => 4;
-	public readonly MountPrefabs Effects = new( () => Halo3Mount.Current, Halo3Game.Ident, waitsForMount: true );
+	public readonly MountPrefabs Effects = new( () => Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" ), Halo3Game.Ident, waitsForMount: true );
 
 	public void Collect( CacheFile cache ) {
 		Hud.Collect( cache );

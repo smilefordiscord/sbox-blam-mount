@@ -75,7 +75,7 @@ sealed class Halo3ScriptHost : IHaloScriptHost
 	void LogOnce( string key, string message )
 	{
 		if ( _logged.Add( key ) )
-			Halo3Mount.Current?.Logger.Info( $"{_cache.Name}: {message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Info( $"{_cache.Name}: {message}" );
 	}
 
 	// Binds the objects the scripts animate; false while one isn't ready to be measured yet.
@@ -382,7 +382,7 @@ sealed class Halo3ScriptHost : IHaloScriptHost
 	{
 	}
 
-	public void ThreadFailed( string thread, Exception e ) => Halo3Mount.Current?.Logger.Warning( e, $"{_cache.Name}: script {thread} stopped: {e.Message}" );
+	public void ThreadFailed( string thread, Exception e ) => MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"{_cache.Name}: script {thread} stopped: {e.Message}" );
 
 	public void Call( string function, params object[] args )
 	{

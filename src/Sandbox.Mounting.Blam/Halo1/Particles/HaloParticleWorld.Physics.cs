@@ -357,7 +357,7 @@ sealed partial class HaloParticleWorld
 		}
 		catch ( Exception e )
 		{
-			HaloCeMount.Current?.Logger.Warning( $"{cache.Name}: couldn't read the wind: {e.Message}" );
+			MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"{cache.Name}: couldn't read the wind: {e.Message}" );
 		}
 
 		return wind;

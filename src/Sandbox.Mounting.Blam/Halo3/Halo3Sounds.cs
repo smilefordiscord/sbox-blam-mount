@@ -57,9 +57,8 @@ static class Halo3Sounds
 	// A looping sound as LoopingSoundPlayback plays it, or null.
 	internal static LoopingSoundAsset GetPlayable( string tagPath ) => _registry.GetPlayable( NormalizeTagKey( tagPath ) );
 
-	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
+	public static void Register( Halo3Mount mount, MountContext context, CacheFile cache, HashSet<string> registered )
 	{
-		var mount = Halo3Mount.Current;
 		if ( !OpenBanks( mount ) )
 			return;
 
@@ -201,7 +200,7 @@ static class Halo3Sounds
 	// One permutation as a sound file, its gain baked in; sounds a looping sound plays as its loop loop seamlessly.
 	sealed class Halo3SoundFileLoader( string tagPath, SoundPermutation permutation ) : PermutationFileLoader
 	{
-		protected internal override MccMount Reader => Halo3Mount.Current;
+		protected internal override MccMount Reader => Host as MccMount;
 
 		public override double Seconds
 		{
