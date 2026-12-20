@@ -17,6 +17,8 @@ public record struct HavokVehicleControls
 	public bool Boost { get; set; }
 	public bool EBrake { get; set; }
 	public bool Brake { get; set; }
+	// Reach's vtol altitude lock button (unit control bit 2), toggled on its press.
+	public bool AltitudeLock { get; set; }
 	public Vector3 DesiredFacing { get; set; }
 	// Halo 3's unit aiming vector where the host tracks it apart from the facing (the VTOL's thrust frame reads it); zero uses the facing.
 	public Vector3 AimingVector { get; set; }
