@@ -3,6 +3,13 @@ using Blam.Halo3.TagData;
 
 namespace Blam.Halo3;
 
+// How a Gen3 game bakes static light: Halo 3 and ODST as L1 SH lightmaps, per-vertex SH and L2 probes; Reach as dual-vMF lobes (docs/reach/lighting.md).
+public enum Gen3StaticLighting
+{
+	SphericalHarmonics,
+	DualVmf,
+}
+
 // One game that stores its maps as MCC Gen3 caches: what its container header and tag layouts look like, and the names it goes by.
 // All three games say cache version 13, so the game comes from the mount folder, never from the file.
 public sealed record Gen3Game
@@ -32,6 +39,9 @@ public sealed record Gen3Game
 	// How the game lays out its jmad tags and their resource members (Reach's are a different structure, read by AnimationGraphTag.Reach.cs).
 	public Tags.Gen3AnimationGraph AnimationGraph { get; init; } = Tags.Gen3AnimationGraph.Halo3;
 
+	// How the game bakes its static light, which picks the mount's lighting path.
+	public Gen3StaticLighting StaticLighting { get; init; } = Gen3StaticLighting.SphericalHarmonics;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -52,6 +62,7 @@ public sealed record Gen3Game
 		DllName = "haloreach.dll",
 		Layouts = new TagLayouts(),
 		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
+		StaticLighting = Gen3StaticLighting.DualVmf,
 		Offsets = Halo3.Offsets with
 		{
 			SoundClasses = Halo3.Offsets.SoundClasses with
@@ -175,13 +186,10 @@ public sealed record Gen3Game
 				InteropSize = 72,
 				InteropDxgiFormat = 0x34,
 				InteropCurve = 0x39,
+				// Reach's format enum moves up 5 from 0x1F (DXN is 38); its DXN mono alpha (44) is the unsigned lightmap direction.
+				SignedFormats = [22, 26, 29, 38],
 			},
-			// matg +0x474 (0x6C): the Spartan is player representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
-			Globals = Halo3.Offsets.Globals with
-			{
-				PlayerRepresentationModelAndClass = false,
-				PlayerRepresentationFirstPersonHands = 0x14,
-			},
+			// Render methods gain a base tagref and template locks before the options; the postprocess grows to 0xB4 with a packed 0x18 texture element (docs/reach/shader_system.md).
 			RenderMethod = Halo3.Offsets.RenderMethod with
 			{
 				Options = 0x20,
@@ -191,10 +199,150 @@ public sealed record Gen3Game
 				SortLayer = 0x5A,
 				CustomFog = 0x5C,
 				GlobalMaterial = 0x64,
-				ParticleOffset = 0x40,
+				ParticleRenderMethod = 0x40,
 				TextureSize = 0x18,
 				TextureExternMode = 0x14,
 				TextureTransform = 0x15,
+				TextureFilterNibble = true,
+				PixelParameterRegister = 0x8F,
+				ExtraGroups = ["rmgl", "rmss", "rmfu", "rmfs", "rmmx"],
+			},
+			// matg +0x474 (0x6C): the Spartan is player representation 0 on all 42 maps, with its arms at +0x14 and its biped at +0x34.
+			Globals = Halo3.Offsets.Globals with
+			{
+				PlayerRepresentationModelAndClass = false,
+				PlayerRepresentationFirstPersonHands = 0x14,
+			},
+			// Reach scnr (0x858): top-level sddt block, RuntimeBspMask zone sets, dense 0x48 PVS, 0x58 placement header with 0x58 Megalo MP struct, 0x7C sector trigger volumes, 0x18 scripts.
+			Scenario = Halo3.Offsets.Scenario with
+			{
+				CampaignId = 0x0C,
+				MapId = 0x10,
+				SandboxBudget = 0x38,
+				StructureBsps = 0x50,
+				StructureBspSize = 0xAC,
+				StructureBspDesign = -1,
+				StructureBspDefaultSky = 0x52,
+				StructureBspCubemaps = 0x58,
+				StructureDesigns = 0x5C,
+				StructureDesignSize = 0x20,
+				LightmapDataReferenceSize = 0x20,
+				BspChecksumOffset = 0x30,
+				BspWorldBoundsZ = 0x100,
+				BspClusters = 0x138,
+				BspClusterSize = 0x8C,
+				BspInstancesInTag = false,
+				ObjectModelOffset = 0x64,
+				Skies = 0x88,
+				SkySize = 0x30,
+				SkyNameIndex = 0x2C,
+				SkyBspMask = 0x2E,
+				SkyCloudParams = 0x10,
+				PotentiallyVisibleSets = 0x94,
+				PvsStructureSize = 0x48,
+				PvsDenseBsps = true,
+				ZoneSets = 0xAC,
+				ZoneSetSize = 0x13C,
+				ZoneSetPvsIndex = 0x104,
+				ZoneSetFlags = 0x108,
+				ZoneSetAuthoredBspMask = 0x10C,
+				ZoneSetBspMask = 0x114,
+				ZoneSetDesignMask = 0x118,
+				ZoneSetRequiredDesignerZones = 0x11C,
+				ZoneSetForbiddenDesignerZones = 0x120,
+				ZoneSetCinematicZones = 0x124,
+				ObjectNames = 0xF0,
+				ObjectNameSize = 0x08,
+				ObjectNameIsStringId = true,
+				DeviceGroups = 0x174,
+				DeviceGroupSize = 0x2C,
+				PlacementNeverPlacedMask = 0x40,
+				PlacementBspPolicy = 0x33,
+				PlacementManualBsps = 0x34,
+				PlacementObjectId = 0x3C,
+				PlacementParent = 0x4A,
+				PlacementParentMarker = 0x4C,
+				PlacementConnectionMarker = 0x50,
+				PlacementBspMask = 0x54,
+				PlacementVariant = 0x58,
+				PlacementActiveChangeColors = 0x5C,
+				PlacementActiveChangeColorsIsByte = true,
+				PlacementChangeColors = 0x60,
+				PlacementDevicePositionGroup = 0x72,
+				PlacementDeviceFlags = 0x74,
+				PlacementMultiplayerIsReach = true,
+				Placements =
+				[
+					new( Tags.PlacementKind.Scenery, "scenery", 0x0FC, 0xDC, 0x108, true, 0x84, Tags.ObjectType.Scenery, "scen" ),
+					new( Tags.PlacementKind.Biped, "biped", 0x114, 0x78, 0x120, true, -1, Tags.ObjectType.Biped, "bipd" ),
+					new( Tags.PlacementKind.Vehicle, "vehicle", 0x12C, 0xD0, 0x138, true, 0x78, Tags.ObjectType.Vehicle, "vehi" ),
+					new( Tags.PlacementKind.Equipment, "equipment", 0x144, 0xB4, 0x150, false, 0x5C, Tags.ObjectType.Equipment, "eqip" ),
+					new( Tags.PlacementKind.Weapon, "weapon", 0x15C, 0xD0, 0x168, true, 0x78, Tags.ObjectType.Weapon, "weap" ),
+					new( Tags.PlacementKind.Machine, "machine", 0x180, 0xE4, 0x18C, true, 0x8C, Tags.ObjectType.Machine, "mach" ),
+					new( Tags.PlacementKind.Terminal, "terminal", 0x198, 0x7C, 0x1A4, true, -1, Tags.ObjectType.Terminal, "term" ),
+					new( Tags.PlacementKind.Control, "control", 0x1B0, 0xDC, 0x1BC, true, 0x84, Tags.ObjectType.Control, "ctrl" ),
+					new( Tags.PlacementKind.SoundScenery, "sound scenery", 0x1C8, 0x8C, 0x1D4, false, -1, Tags.ObjectType.SoundScenery, "ssce" ),
+					new( Tags.PlacementKind.Giant, "giant", 0x1E0, 0x88, 0x1EC, true, -1, Tags.ObjectType.Giant, "gint" ),
+					new( Tags.PlacementKind.EffectScenery, "effect scenery", 0x1F8, 0xB0, 0x204, false, 0x58, Tags.ObjectType.EffectScenery, "efsc" ),
+					new( Tags.PlacementKind.LightVolume, "light volume", 0x210, 0x90, 0x21C, false, -1, null, "ligh" ),
+					new( Tags.PlacementKind.Crate, "crate", 0x600, 0xD8, 0x60C, true, 0x80, Tags.ObjectType.Crate, "bloc" ),
+				],
+				MapVariantPalettes = [],
+				MapVariantPaletteCategories = 0x228,
+				PlayerStartingLocations = 0x274,
+				PlayerStartingLocationSize = 0x1C,
+				PlayerStartingLocationIsInsertionPoint = true,
+				TriggerVolumes = 0x280,
+				TriggerVolumeSize = 0x7C,
+				TriggerVolumeBox = 0x10,
+				TriggerVolumeKillIndex = 0x78,
+				TriggerVolumeHasType = true,
+				TriggerVolumePrismSize = SectorVolume.ReachPrismSize,
+				ZoneSetSwitchVolumes = 0x2C8,
+				ZoneSetSwitchVolumeSize = 0x08,
+				Decals = 0x35C,
+				DecalSize = 0x28,
+				DecalBspIsMask = true,
+				DecalPalette = 0x368,
+				ScriptStrings = 0x41C,
+				Scripts = 0x430,
+				ScriptSize = 0x18,
+				ScriptNameIsStringId = true,
+				ScriptHasFreeSlots = true,
+				ScriptGlobals = 0x43C,
+				CutsceneFlags = 0x46C,
+				CutsceneFlagSize = 0x20,
+				CutsceneFlagName = 0x04,
+				CutsceneFlagPosition = 0x08,
+				CutsceneFlagYaw = 0x14,
+				CutsceneFlagPitch = 0x18,
+				KillTriggers = 0x4C8,
+				KillTriggerSize = 0x04,
+				SafeZoneTriggers = 0x4D4,
+				SafeZoneTriggerSize = 0x04,
+				SoftCeilings = 0x40,
+				WaterGroups = 0x58,
+				WaterInstances = 0x64,
+				WaterInstanceSize = 0x54,
+				WaterInstancePlanes = 0x24,
+				WaterInstanceHasFog = true,
+				ScriptExpressions = 0x504,
+				AtmospherePalette = 0x534,
+				AtmospherePaletteSize = 0x18,
+				CameraFxPalette = 0x540,
+				WeatherPalette = 0x54C,
+				ClusterData = 0x558,
+				CameraFx = 0x6A8,
+				ScreenEffect = 0x6B8,
+				AmbientOcclusion = 0x6C8,
+				SkyParameters = 0x6D8,
+				AtmosphereGlobals = 0x6E8,
+				GlobalLighting = 0x6F8,
+				Lightmap = 0x708,
+				SoftSurfaces = 0x7AC,
+				Cubemaps = 0x7B8,
+				CubemapSize = 0x20,
+				CubemapPosition = 0x04,
 			},
 			Effect = Halo3.Offsets.Effect with
 			{
@@ -329,6 +477,8 @@ public sealed record Gen3Game
 			TriggerVolumeSize = 0x7C,
 			TriggerVolumeBox = 0x10,
 			TriggerVolumeKillIndex = 0x78,
+			TriggerVolumeHasType = true,
+			TriggerVolumePrismSize = SectorVolume.OdstPrismSize,
 			ZoneSetSwitchVolumes = 0x2A4,
 			ZoneSetSwitchVolumeSize = 0xC,
 			Decals = 0x37C,

@@ -143,7 +143,7 @@ public static class DeviceReader
 				DenySound: isControl ? ResolveSound( tc.GetTagReference( ta + 0x138 ) ) : null ) );
 		}
 
-		return new DeviceMapData( "halo2", cache.Name, groups, machines, controls );
+		return DeviceMapData.FromPlacements( "halo2", cache.Name, cache.Type == CacheType.Campaign, groups, machines, controls );
 	}
 
 	static string ResolveSound( TagEntry tag )

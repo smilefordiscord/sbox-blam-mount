@@ -1,6 +1,8 @@
 using System;
 using System.Numerics;
 using Blam.Halo3;
+using Blam.Halo3.Tags;
+using Blam.Tests.Support;
 using Xunit;
 
 namespace Blam.Tests.Tier1;
@@ -100,6 +102,33 @@ public sealed class HazardsAndWaterTests
 		Assert.False( h3.IsFatal( safePoint ) );
 		Assert.True( h3.IsFatal( inPit ) );
 		Assert.True( h3.IsFatal( belowAbyss ) );
+	}
+
+	// 120_halo: disable_kill_vols turns the Warthog run volumes off at the start, trench_killer turns them back on; 'kill' is a name several volumes share, so the index decides.
+	[Fact]
+	public void ScriptsNameTheTriggerVolumesTheyTurnOff()
+	{
+		var volumes = new[] { "kill", "kill", "kill_100_01", "kill_100_02" };
+		var b = new ScriptBuilder();
+		b.Script( "disable_kill_vols", ScenarioScripts.ScriptType.Dormant, b.Begin(
+			b.Do( "kill_volume_disable", b.NamedAt( Hs.TriggerVolume, "kill_100_01", 2 ) ),
+			b.Do( "kill_volume_disable", b.NamedAt( Hs.TriggerVolume, "kill", 1 ) ),
+			b.Do( "kill_volume_disable", b.Named( Hs.TriggerVolume, "kill_100_02" ) ) ) );
+		b.Script( "trench_killer", ScenarioScripts.ScriptType.Dormant, b.Do( "kill_volume_enable", b.NamedAt( Hs.TriggerVolume, "kill_100_01", 2 ) ) );
+		var scripts = b.Build();
+
+		Assert.Equal( new[] { 1, 2, 3 }, scripts.TriggerVolumeArguments( "kill_volume_disable", volumes ).Order() );
+		Assert.Equal( new[] { 2 }, scripts.TriggerVolumeArguments( "kill_volume_enable", volumes ) );
+		Assert.Empty( scripts.TriggerVolumeArguments( "volume_test_players", volumes ) );
+	}
+
+	// 030_outskirts: BSPs 0-1, 1-2, 2-3 close seams 0, 1, 2; a seam only one scene BSP closes (120_halo's into a left-out copy) stays shut.
+	[Fact]
+	public void SeamsTwoSceneBspsCloseAreOpen()
+	{
+		var shared = StructureSeams.Shared( [[0], [0, 1, 1], [1, 2], [2, 5], [-1]] );
+		Assert.Equal( new[] { 0, 1, 2 }, shared.Order() );
+		Assert.Empty( StructureSeams.Shared( [[3, 3], [4]] ) );
 	}
 
 	[Theory]

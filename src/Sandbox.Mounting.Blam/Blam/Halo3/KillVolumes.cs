@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Blam.Halo3;
 
@@ -108,20 +109,18 @@ public static class ConvexPlaneBounds
 /// safe zone triggers, <c>sddt</c> soft-kill ceilings (<c>sddt +0x10, Type == 1</c>),
 /// and fallback BSP cluster minimum-Z abyss threshold.
 /// </summary>
+// Campaign Volumes leave out the kill volumes a script turns off (ScriptDisabled), since the mount runs no campaign scripts.
 public sealed class KillVolumes
 {
 	public const float AbyssMarginWu = 15f;
-	const int StructureBspsBlock = 0x18;
-	const int StructureBspSize = 0x6C;
-	const int SoftCeilingsBlock = 0x10;
 	const int SoftCeilingSize = 0x14;
 	const int SoftCeilingTrianglesBlock = 0x8;
 	const int SoftCeilingTriangleSize = 0x44;
 	const int SoftKillType = 1;
-	const int ClusterSize = 0x118;
 	const float MaxFiniteCoord = 1_000_000f;
 
 	public IReadOnlyList<KillVolumeBox> Volumes { get; }
+	public IReadOnlyList<KillVolumeBox> ScriptDisabled { get; }
 	public IReadOnlyList<KillVolumeBox> SafeZones { get; }
 	public IReadOnlyList<SoftKillTriangle> SoftKillTriangles { get; }
 	public float? AbyssZ { get; }
@@ -130,9 +129,11 @@ public sealed class KillVolumes
 		IReadOnlyList<KillVolumeBox> volumes,
 		IReadOnlyList<KillVolumeBox> safeZones,
 		IReadOnlyList<SoftKillTriangle> softKillTriangles,
-		float? abyssZ )
+		float? abyssZ,
+		IReadOnlyList<KillVolumeBox> scriptDisabled = null )
 	{
 		Volumes = volumes ?? [];
+		ScriptDisabled = scriptDisabled ?? [];
 		SafeZones = safeZones ?? [];
 		SoftKillTriangles = softKillTriangles ?? [];
 		AbyssZ = abyssZ;
@@ -162,68 +163,68 @@ public sealed class KillVolumes
 		foreach ( var e in scenario.Block( at.TriggerVolumes, at.TriggerVolumeSize ) )
 		{
 			var name = e.StringId( 0x00 ) ?? "";
-			var box = KillVolumeBox.Create(
-				name,
-				e.Vec3( at.TriggerVolumeBox ),
-				e.Vec3( at.TriggerVolumeBox + 0xC ),
-				e.Vec3( at.TriggerVolumeBox + 0x18 ),
-				e.Vec3( at.TriggerVolumeBox + 0x24 ) );
+			KillVolumeBox box;
+			if ( at.TriggerVolumeHasType && e.U16( 0x0C ) == 1 )
+				box = KillVolumeBox.FromSector( SectorVolume.Read( e, name, at.TriggerVolumePrismSize ) );
+			else
+				box = KillVolumeBox.Create(
+					name,
+					e.Vec3( at.TriggerVolumeBox ),
+					e.Vec3( at.TriggerVolumeBox + 0xC ),
+					e.Vec3( at.TriggerVolumeBox + 0x18 ),
+					e.Vec3( at.TriggerVolumeBox + 0x24 ) );
 			var killIndex = e.I16( at.TriggerVolumeKillIndex );
 			allVolumes.Add( (box, killIndex) );
 		}
 
+		// 120_halo's scripts turn its Warthog run volumes off at the start and back on behind the player during the run.
+		var scriptDisabled = cache.Type == CacheType.Campaign ? ScriptDisabledVolumes( cache, allVolumes.Select( v => v.Box.Name ).ToList() ) : null;
 		var addedKill = new HashSet<int>();
 		var volumes = new List<KillVolumeBox>();
-		foreach ( var e in scenario.Block( at.KillTriggers, 2 ) )
+		var disabled = new List<KillVolumeBox>();
+		void AddKill( int index, bool softKill = false )
+		{
+			if ( !addedKill.Add( index ) || !allVolumes[index].Box.IsValid )
+				return;
+			var box = softKill ? allVolumes[index].Box with { IsSoftKill = true } : allVolumes[index].Box;
+			(scriptDisabled?.Contains( index ) == true ? disabled : volumes).Add( box );
+		}
+		foreach ( var e in scenario.Block( at.KillTriggers, at.KillTriggerSize ) )
 		{
 			var index = (int)e.I16( 0 );
-			if ( index >= 0 && index < allVolumes.Count && addedKill.Add( index ) && allVolumes[index].Box.IsValid )
-				volumes.Add( allVolumes[index].Box );
+			if ( index >= 0 && index < allVolumes.Count )
+				AddKill( index, at.KillTriggerSize >= 4 && (e.U8( 2 ) & 1) != 0 );
 		}
 		for ( var i = 0; i < allVolumes.Count; i++ )
 		{
-			if ( allVolumes[i].KillIndex >= 0 && addedKill.Add( i ) && allVolumes[i].Box.IsValid )
-				volumes.Add( allVolumes[i].Box );
+			if ( allVolumes[i].KillIndex >= 0 )
+				AddKill( i );
 		}
 
 		var addedSafe = new HashSet<int>();
 		var safeZones = new List<KillVolumeBox>();
-		foreach ( var e in scenario.Block( at.SafeZoneTriggers, 2 ) )
+		foreach ( var e in scenario.Block( at.SafeZoneTriggers, at.SafeZoneTriggerSize ) )
 		{
 			var index = (int)e.I16( 0 );
 			if ( index >= 0 && index < allVolumes.Count && addedSafe.Add( index ) && allVolumes[index].Box.IsValid )
-				safeZones.Add( allVolumes[index].Box );
+			{
+				var box = allVolumes[index].Box;
+				if ( at.SafeZoneTriggerSize >= 4 && (e.U8( 2 ) & 1) != 0 )
+					box = box with { IsSoftKill = true };
+				safeZones.Add( box );
+			}
 		}
 
 		var softKills = new List<SoftKillTriangle>();
 		var minClusterZ = float.PositiveInfinity;
 		var minWorldZ = float.PositiveInfinity;
+		var clusterBlock = at.BspClusters >= 0 ? at.BspClusters : cache.Game.Offsets.StructureBsp.Clusters;
 
-		foreach ( var bspEntry in scenario.Block( StructureBspsBlock, StructureBspSize ) )
+		void ReadSoftCeilings( TagEntry design )
 		{
-			var sbsp = bspEntry.Reference( 0x00 );
-			if ( sbsp is not null && !sbsp.Data.IsNull )
-			{
-				var d = sbsp.Data;
-				var wzMin = d.F32( 0x50 );
-				var wzMax = d.F32( 0x54 );
-				if ( float.IsFinite( wzMin ) && float.IsFinite( wzMax ) && MathF.Abs( wzMin ) < MaxFiniteCoord && wzMin <= wzMax )
-					minWorldZ = MathF.Min( minWorldZ, wzMin );
-
-				foreach ( var cluster in d.Block( cache.Game.Offsets.StructureBsp.Clusters, ClusterSize ) )
-				{
-					var zMin = cluster.F32( 0x10 );
-					var zMax = cluster.F32( 0x14 );
-					if ( float.IsFinite( zMin ) && float.IsFinite( zMax ) && MathF.Abs( zMin ) < MaxFiniteCoord && zMin <= zMax )
-						minClusterZ = MathF.Min( minClusterZ, zMin );
-				}
-			}
-
-			var design = bspEntry.Reference( 0x10 );
 			if ( design is null || design.Data.IsNull )
-				continue;
-
-			foreach ( var sc in design.Data.Block( SoftCeilingsBlock, SoftCeilingSize ) )
+				return;
+			foreach ( var sc in design.Data.Block( at.SoftCeilings, SoftCeilingSize ) )
 			{
 				if ( sc.I16( 0x04 ) != SoftKillType )
 					continue;
@@ -244,8 +245,51 @@ public sealed class KillVolumes
 			}
 		}
 
+		foreach ( var bspEntry in scenario.Block( at.StructureBsps, at.StructureBspSize ) )
+		{
+			var sbsp = bspEntry.Reference( 0x00 );
+			if ( sbsp is not null && !sbsp.Data.IsNull )
+			{
+				var d = sbsp.Data;
+				var wzMin = d.F32( at.BspWorldBoundsZ );
+				var wzMax = d.F32( at.BspWorldBoundsZ + 4 );
+				if ( float.IsFinite( wzMin ) && float.IsFinite( wzMax ) && MathF.Abs( wzMin ) < MaxFiniteCoord && wzMin <= wzMax )
+					minWorldZ = MathF.Min( minWorldZ, wzMin );
+
+				foreach ( var cluster in d.Block( clusterBlock, at.BspClusterSize ) )
+				{
+					var zMin = cluster.F32( 0x10 );
+					var zMax = cluster.F32( 0x14 );
+					if ( float.IsFinite( zMin ) && float.IsFinite( zMax ) && MathF.Abs( zMin ) < MaxFiniteCoord && zMin <= zMax )
+						minClusterZ = MathF.Min( minClusterZ, zMin );
+				}
+			}
+
+			if ( at.StructureDesigns < 0 && at.StructureBspDesign >= 0 )
+				ReadSoftCeilings( bspEntry.Reference( at.StructureBspDesign ) );
+		}
+
+		if ( at.StructureDesigns >= 0 )
+		{
+			foreach ( var designEntry in scenario.Block( at.StructureDesigns, at.StructureDesignSize ) )
+				ReadSoftCeilings( designEntry.Reference( 0 ) );
+		}
+
 		var baseZ = float.IsFinite( minClusterZ ) ? minClusterZ : minWorldZ;
 		float? abyssZ = float.IsFinite( baseZ ) ? baseZ - AbyssMarginWu : null;
-		return new KillVolumes( volumes, safeZones, softKills, abyssZ );
+		return new KillVolumes( volumes, safeZones, softKills, abyssZ, disabled );
+	}
+
+	// The trigger volumes the scenario's scripts pass to kill_volume_disable; none if the scripts don't decode.
+	static HashSet<int> ScriptDisabledVolumes( CacheFile cache, IReadOnlyList<string> volumeNames )
+	{
+		try
+		{
+			return Tags.ScenarioScripts.Read( cache.Scenario ).TriggerVolumeArguments( "kill_volume_disable", volumeNames );
+		}
+		catch ( Exception )
+		{
+			return null;
+		}
 	}
 }
