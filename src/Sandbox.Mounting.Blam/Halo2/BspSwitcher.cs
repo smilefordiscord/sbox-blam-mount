@@ -136,7 +136,7 @@ sealed class BspSwitcher
 
 		try
 		{
-			if ( Halo2Mount.Current?.GetMap( map ) is not { } cache || cache.Scenario is null )
+			if ( MccMount.Find<Halo2Mount>( "halo2" )?.GetMap( map ) is not { } cache || cache.Scenario is null )
 				return;
 
 			var scenario = new ScenarioTag( cache.Scenario );
@@ -184,7 +184,7 @@ sealed class BspSwitcher
 		}
 		catch ( Exception e )
 		{
-			Halo2Mount.Current?.Logger.Warning( e, $"Halo 2 BSP switcher couldn't read {map}: {e.Message}" );
+			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( e, $"Halo 2 BSP switcher couldn't read {map}: {e.Message}" );
 			_singleBsp = true;
 			_loaded = true;
 		}

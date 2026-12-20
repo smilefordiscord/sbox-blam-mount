@@ -274,7 +274,7 @@ public static class HaloSounds {
 	internal static LoopingSoundPlayer CreateLoop( string lsndTag, object source ) {
 		if ( Application.IsHeadless || string.IsNullOrEmpty( lsndTag ) ) return null;
 		var key = HaloEffects.WithoutExtension( lsndTag ).Replace( '/', '\\' );
-		if ( global::Sandbox.Mounting.Blam.Halo2.Halo2Mount.Current?.Sounds?.GetPlayable( key ) is not { } asset ) return null;
+		if ( global::Sandbox.Mounting.Blam.MccMount.Find<global::Sandbox.Mounting.Blam.Halo2.Halo2Mount>( "halo2" )?.Sounds?.GetPlayable( key ) is not { } asset ) return null;
 		return new LoopingSoundPlayer( LoopingGame.Instance, asset, source );
 	}
 

@@ -29,9 +29,9 @@ sealed class Halo3AnimationData : AnimationDocuments<Halo3Mount, Halo3AnimationD
 		}
 	}
 
-	protected override Source Read( string mapPath, uint id )
+	protected override Source Read( Halo3Mount mount, string mapPath, uint id )
 	{
-		var tag = Halo3Mount.Current.GetCache( mapPath ).GetTag( id );
+		var tag = mount.GetCache( mapPath ).GetTag( id );
 		var hlmt = new ModelTag( tag );
 		return hlmt.RenderModel is { } renderModel && ModelAnimationSet.For( new RenderModelTag( renderModel ), hlmt ) is { } set ? new Source( tag, set ) : null;
 	}

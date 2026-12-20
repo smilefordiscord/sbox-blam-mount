@@ -545,7 +545,7 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 			}
 			catch ( Exception e )
 			{
-				HaloCeMount.Current?.Logger.Warning( $"Couldn't draw {entry.Effect?.GameObject?.Name}: {e.Message}" );
+				MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"Couldn't draw {entry.Effect?.GameObject?.Name}: {e.Message}" );
 			}
 		}
 
@@ -588,7 +588,7 @@ sealed class ParticleSprites : Component, Component.ExecuteInEditor, IPreRenderS
 
 	// The frame behind the sprites, grabbed once per view and kept for the groups after (each group draws in a render block of its own, which lets go of what it grabbed); at most 4 grabs a view, past which groups over others use the last grab (a little off in how much they brighten or cover, see halo1_sprite.shader, but not one full screen copy per puff of a vehicle's dust trail).
 	static int _renderFrame;
-	static readonly FrameBehind Behind = new( "Halo sprites", BehindAttribute, 4, () => HaloCeMount.Current?.Logger );
+	static readonly FrameBehind Behind = new( "Halo sprites", BehindAttribute, 4, () => MccMount.Find<HaloCeMount>( "haloce" )?.Logger );
 
 	/// <summary>
 	/// Where a run of items is on screen (see FrameBehind.ScreenRect): its particle objects' bounds.

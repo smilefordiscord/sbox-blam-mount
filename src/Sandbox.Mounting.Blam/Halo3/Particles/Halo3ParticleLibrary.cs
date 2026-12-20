@@ -229,8 +229,8 @@ static class Halo3ParticleLibrary
 				return null;
 		}
 
-		var registered = Halo3Mount.Current?.GetCache( source.Map )?.GetTag( source.Id );
-		if ( registered is not null && mapName is not null && Halo3Mount.Current?.GetMap( mapName ) is { } map && map != registered.Cache
+		var registered = MccMount.Find<Halo3Mount>( "halo3" )?.GetCache( source.Map )?.GetTag( source.Id );
+		if ( registered is not null && mapName is not null && MccMount.Find<Halo3Mount>( "halo3" )?.GetMap( mapName ) is { } map && map != registered.Cache
 			&& map.FindTag( registered.Path, registered.Class.ToString() ) is { } own )
 			return Effect( own, firstPerson );
 
@@ -259,7 +259,7 @@ static class Halo3ParticleLibrary
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read the effect {tag.Path}: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the effect {tag.Path}: {e.Message}" );
 		}
 
 		lock ( Effects )
@@ -462,7 +462,7 @@ static class Halo3ParticleLibrary
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read the particle {tag.Path}: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the particle {tag.Path}: {e.Message}" );
 		}
 
 		lock ( Particles )
@@ -521,7 +521,7 @@ static class Halo3ParticleLibrary
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Couldn't read the light volume {tag.Path}: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't read the light volume {tag.Path}: {e.Message}" );
 		}
 
 		var array = result.ToArray();

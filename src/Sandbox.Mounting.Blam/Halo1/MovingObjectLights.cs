@@ -488,7 +488,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 				}
 				catch ( Exception e )
 				{
-					HaloCeMount.Current?.Logger.Warning( e, $"Couldn't light objects in {reference.Tag?.Path}: {e.Message}" );
+					MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( e, $"Couldn't light objects in {reference.Tag?.Path}: {e.Message}" );
 					return;
 				}
 

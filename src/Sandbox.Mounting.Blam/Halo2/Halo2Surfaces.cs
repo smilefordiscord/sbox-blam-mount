@@ -56,7 +56,7 @@ static class Halo2Surfaces
 		new( "bounds", 0.6f, 0.20f, 1000, AudioSurface.Generic, "bounds" ),
 	];
 
-	static readonly MaterialSurfaces<Halo2Mount> Surfaces = new( "Halo 2", "halo2", Kinds );
+	static readonly MaterialSurfaces<Halo2Mount> Surfaces = new( "halo2", "Halo 2", "halo2", Kinds );
 
 	/// <summary>
 	/// The surface's resource name: <c>halo2_</c> and the global material's name.
@@ -123,7 +123,7 @@ static class Halo2Surfaces
 		if ( !climbable )
 			return Surfaces.Get( material );
 
-		return ResourceName( material, true ) is { } name && Halo2Mount.Current is { } host
+		return ResourceName( material, true ) is { } name && MccMount.Find<Halo2Mount>( "halo2" ) is { } host
 			? Surface.FindByName( $"mount://{host.Ident}/surfaces/{name}.surface" )
 			: null;
 	}

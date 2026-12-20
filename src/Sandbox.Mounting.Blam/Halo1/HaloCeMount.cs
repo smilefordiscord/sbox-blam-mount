@@ -7,7 +7,7 @@ namespace Sandbox.Mounting.Blam.Halo1;
 /// <summary>
 /// Halo: Combat Evolved, from <c>halo1/maps</c> in MCC.
 /// </summary>
-public sealed class HaloCeMount : MccMount<HaloCeMount>
+public sealed class HaloCeMount : MccMount
 {
 	public override string Ident => "haloce";
 	public override string Title => "Halo: Combat Evolved";
@@ -391,7 +391,7 @@ public sealed class HaloCeMount : MccMount<HaloCeMount>
 	{
 		DeviceCatalog.Clear( Ident );
 		HaloEffectLibrary.Clear();
-		ScenarioSceneLoader.ForgetModels();
+		ForgetSceneModels();
 	}
 
 	protected override void CloseFiles()

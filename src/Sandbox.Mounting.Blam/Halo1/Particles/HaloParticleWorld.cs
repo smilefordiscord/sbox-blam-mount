@@ -74,7 +74,7 @@ sealed partial class HaloParticleWorld : Component, Component.ExecuteInEditor, I
 		}
 		catch ( Exception e )
 		{
-			HaloCeMount.Current?.Logger.Warning( e, $"Halo particles: {e.Message}" );
+			MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( e, $"Halo particles: {e.Message}" );
 		}
 	}
 

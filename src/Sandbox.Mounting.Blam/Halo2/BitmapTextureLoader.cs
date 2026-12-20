@@ -14,10 +14,10 @@ sealed class BitmapTextureLoader( BitmapData bitmap ) : Halo2Loader
 		var host = Host;
 		var textures = host.Textures;
 		var upload = BitmapUpload.Stream( bitmap, ( offset, length ) => textures.ReadRange( bitmap.PixelDataOffset, offset, length ) );
-		return TextureUploads.Create( upload ?? BitmapUpload.Create( bitmap, ReadPixels( bitmap ) ), Path, host );
+		return TextureUploads.Create( upload ?? BitmapUpload.Create( bitmap, textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize ) ), Path, host );
 	}
 
-	static byte[] ReadPixels( BitmapData bitmap ) => Halo2Mount.Current.Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
+	static byte[] ReadPixels( BitmapData bitmap ) => MccMount.Find<Halo2Mount>( "halo2" ).Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
 
 	// Same sized 2D bitmaps (the emblems' images, Emblems) as one atlas (see BitmapUpload.Flipbook), or null.
 	public static Texture LoadFlipbook( string name, IReadOnlyList<BitmapData> frames, int columns = 0 ) =>

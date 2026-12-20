@@ -109,7 +109,7 @@ static class HaloSurfaces
 	/// plain surface without a material. Main thread only: the first use loads it.
 	/// </summary>
 	public static Surface Get( MaterialType? type, bool climbable ) =>
-		ResourceName( type, climbable ) is { } name && HaloCeMount.Current is { } host ? Surface.FindByName( $"mount://{host.Ident}/surfaces/{name}.surface" ) : null;
+		ResourceName( type, climbable ) is { } name && MccMount.Find<HaloCeMount>( "haloce" ) is { } host ? Surface.FindByName( $"mount://{host.Ident}/surfaces/{name}.surface" ) : null;
 
 	/// <summary>
 	/// Adds the surfaces these triangles are made of to a model, and returns each triangle's index

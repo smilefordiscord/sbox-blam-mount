@@ -50,10 +50,11 @@ static class Emblems
 
 		lock ( Atlases )
 		{
-			if ( _atlasMount != Halo2Mount.Current )
+			var mount = MccMount.Find<Halo2Mount>( "halo2" );
+			if ( _atlasMount != mount )
 			{
 				Atlases.Clear();
-				_atlasMount = Halo2Mount.Current;
+				_atlasMount = mount;
 			}
 
 			if ( !Atlases.TryGetValue( tag.Path, out var atlas ) )
