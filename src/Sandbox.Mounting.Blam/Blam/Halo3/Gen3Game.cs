@@ -377,7 +377,8 @@ public sealed record Gen3Game
 	}
 
 	// Halo 3, ODST or Reach by mount ident, or null.
-	public static Gen3Game For( string ident ) => ident switch
+	// Idents typed in the inspector may differ in case.
+	public static Gen3Game For( string ident ) => ident?.ToLowerInvariant() switch
 	{
 		"halo3" => Halo3,
 		"halo3odst" => Halo3Odst,

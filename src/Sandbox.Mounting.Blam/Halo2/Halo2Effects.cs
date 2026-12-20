@@ -51,7 +51,7 @@ static class Halo2Effects
 	/// Registers the effects and particles whose data this map holds (shared.map's for the multiplayer maps), unless
 	/// an earlier map registered them.
 	/// </summary>
-	public static void Register( MountContext context, CacheFile cache, Halo2Sounds sounds, HashSet<string> registered )
+	public static void Register( Halo2Mount mount, MountContext context, CacheFile cache, HashSet<string> registered )
 	{
 		var mapPath = cache.FilePath;
 		foreach ( var tag in cache.Tags )
@@ -77,7 +77,7 @@ static class Halo2Effects
 			else if ( ObjectTag.IsObject( tag ) )
 			{
 				// What the object carries, for games (ObjectEffects); a projectile also with its model.
-				var attachments = ObjectEffects.Read( tag );
+				var attachments = ObjectEffects.Read( mount, tag );
 				var carries = attachments.Count > 0;
 				var name = ObjectEffects.PrefabName( tag.Path );
 				if ( carries && registered.Add( name ) )
@@ -88,7 +88,7 @@ static class Halo2Effects
 				if ( attachments.Any( a => EffectTag.IsEffect( a.Type ) && new EffectTag( a.Type ).DiffersInFirstPerson ) && registered.Add( firstPerson ) )
 					context.Add( ResourceType.PrefabFile, firstPerson, new ObjectAttachmentsPrefabLoader( mapPath, tag.Id, firstPerson: true ) );
 
-				RegisterRoles( context, tag, sounds, registered );
+				RegisterRoles( context, tag, mount.Sounds, registered );
 
 				var projectile = ProjectilePrefabName( tag.Path );
 				if ( new ObjectTag( tag ).Type == ObjectType.Projectile && (carries || ObjectEffects.ModelPath( tag ) is not null) && registered.Add( projectile ) )
@@ -230,7 +230,7 @@ sealed class Halo2ParticleSpriteLoader( string mapPath, uint tagId ) : Halo2Load
 				return null;
 			if ( !pages.TryGetValue( index, out var page ) )
 			{
-				var decoded = Decode( bitmap.Bitmaps[index] );
+				var decoded = Decode( Host, bitmap.Bitmaps[index] );
 				if ( decoded is null )
 					return null;
 				pages[index] = page = decoded.Value;
@@ -282,7 +282,7 @@ sealed class Halo2ParticleSpriteLoader( string mapPath, uint tagId ) : Halo2Load
 	/// <summary>
 	/// The top level of a 2D bitmap as RGBA rows, or null for formats that can't be decoded.
 	/// </summary>
-	internal static (int Width, int Height, byte[] Pixels)? Decode( BitmapData bitmap )
+	internal static (int Width, int Height, byte[] Pixels)? Decode( Halo2Mount mount, BitmapData bitmap )
 	{
 		if ( bitmap.Type != BitmapType.Texture2D || bitmap.Width <= 0 || bitmap.Height <= 0 || bitmap.ElementSize <= 0 )
 			return null;
@@ -291,7 +291,7 @@ sealed class Halo2ParticleSpriteLoader( string mapPath, uint tagId ) : Halo2Load
 		if ( (ushort)bitmap.Format > (ushort)Halo1Format.A8R8G8B8 && !bitmap.IsBlockCompressed || !global::Blam.Halo1.BitmapDecoder.CanDecodeImage( format ) )
 			return null;
 
-		var pixels = MccMount.Find<Halo2Mount>( "halo2" ).Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
+		var pixels = BitmapTextureLoader.ReadPixels( mount, bitmap );
 		var rgba = new byte[bitmap.Width * bitmap.Height * 4];
 		global::Blam.Halo1.BitmapDecoder.DecodeImage( format, pixels.AsSpan( 0, bitmap.GetLevelSize( 0 ) ), rgba, bitmap.Width, bitmap.Height );
 		return (bitmap.Width, bitmap.Height, rgba);
