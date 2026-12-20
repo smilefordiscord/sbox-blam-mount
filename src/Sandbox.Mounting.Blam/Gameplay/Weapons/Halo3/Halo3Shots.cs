@@ -111,7 +111,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	readonly record struct Pending( Source Source, string Path, Vector3 Origin, Vector3 Direction, float Speed,
 		int Seed, float Scale, int Generation, int Delay );
 	readonly List<Pending> _pending = new();
-	static Halo3CombatData Data => MccMount.Find<Halo3Mount>( "halo3" )?.Combat;
+	static Halo3CombatData Data => Gen3Mount.Find( Halo3Game.Ident )?.Combat;
 	const float Dt = WorldUnits.TickInterval;
 	const string GrenadeRoot = "objects/weapons/grenade/";
 	static readonly string[] Grenades = [
@@ -253,7 +253,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 			if ( shot.Attachment?.Type is { } trail )
 			{
 				var token = Halo3ParticleLibrary.Token( HaloPaths.WithoutExtension( trail ).Replace( '/', '\\' ) );
-				var events = Halo3ParticleLibrary.Get( token )?.Tag?.Events;
+				var events = Halo3ParticleLibrary.Of( token )?.Get( token )?.Tag?.Events;
 				// Tracer spacing applies to ribbons. A plasma bolt's light volume is the bolt itself.
 				shot.Tracer = events is { Count: > 0 } && events.All( e => e.ParticleSystems.Count == 0
 					&& e.Parts.Count > 0 && e.Parts.All( part => part.Type?.Class.ToString() == "cntl" ) );

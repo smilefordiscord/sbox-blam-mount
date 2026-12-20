@@ -588,7 +588,7 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't draw Halo 3 particles: {e.Message}" );
+			Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident )?.Logger.Warning( $"Couldn't draw Halo 3 particles: {e.Message}" );
 		}
 	}
 
@@ -609,7 +609,7 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Couldn't draw Halo 3 overlay particles: {e.Message}" );
+			Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident )?.Logger.Warning( $"Couldn't draw Halo 3 overlay particles: {e.Message}" );
 		}
 	}
 
@@ -664,7 +664,7 @@ sealed partial class Halo3ParticleWorld
 				if ( !_warnedInvalidMaterial )
 				{
 					_warnedInvalidMaterial = true;
-					MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"Halo 3 particles: material {next.Name} is no longer valid" );
+					Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident )?.Logger.Warning( $"Halo 3 particles: material {next.Name} is no longer valid" );
 				}
 				continue;
 			}

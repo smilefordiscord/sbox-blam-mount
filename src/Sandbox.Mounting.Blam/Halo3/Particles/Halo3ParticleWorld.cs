@@ -86,7 +86,7 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Halo 3 particles: {e.Message}" );
+			Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident )?.Logger.Warning( e, $"Halo 3 particles: {e.Message}" );
 		}
 	}
 
@@ -100,7 +100,7 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		var map = tags.FirstOrDefault( t => t.StartsWith( Halo3ParticleEffects.MapTagPrefix, StringComparison.Ordinal ) )?[Halo3ParticleEffects.MapTagPrefix.Length..];
 		foreach ( var tag in tags )
 		{
-			if ( Halo3ParticleLibrary.IsToken( tag ) && Halo3ParticleLibrary.Get( tag, map, root.Tags.Has( Halo3ParticleEffects.FirstPersonTag ) ) is { } effect )
+			if ( Halo3ParticleLibrary.IsToken( tag ) && Halo3ParticleLibrary.Of( tag )?.Get( tag, map, root.Tags.Has( Halo3ParticleEffects.FirstPersonTag ) ) is { } effect )
 			{
 				StartEffect( effect, root, null );
 				return true;

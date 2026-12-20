@@ -56,7 +56,7 @@ sealed class Halo3ScriptClock
 			}
 			if ( RealTime.Now - _created < ClientWait )
 				return;
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( $"{_map}: the host published no script clock, so its scripts run out of step with the host's" );
+			Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident )?.Logger.Warning( $"{_map}: the host published no script clock, so its scripts run out of step with the host's" );
 		}
 		_start = now;
 		Seed = System.Random.Shared.Next();

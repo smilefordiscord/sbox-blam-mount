@@ -4,7 +4,7 @@ using Blam.Halo3.Tags;
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // Materials for the decals of decal systems (decs): each decal's render method (shaders\decal) is embedded in the decs, so it goes through Standard here rather than Create's tag cache.
-static partial class Halo3Materials
+sealed partial class Halo3Materials
 {
 	// Multiply decals with a plain base map are drawn as the surface under them with the decal in its albedo rather than over the lit frame: MCC multiplies its albedo buffer with them before lighting, so the surface's specular and fog stay. Post-lighting ones too (Sandtrap's Behemoth stains, post_lighting, draw into the albedo buffer with the pre-lighting decals).
 	public static bool IsAlbedoDecal( DecalSystemEntry decal ) => IsAlbedoDecal( decal.RenderMethod );
@@ -14,9 +14,9 @@ static partial class Halo3Materials
 		&& tag.Option( "tinting" ) is null or "none" && !DecalAlbedo.NeedsComposite( tag ) && tag.Texture( "base_map" ) is not null;
 
 	// A level surface's material (a copy) with such a decal as its albedo layer 0, 1 or 2 (halo3_shader's H3DecalAlbedo), pulled toward the camera so it draws over the surface itself.
-	public static void AddDecalAlbedo( Material surface, int layer, DecalSystemEntry decal ) => AddDecalAlbedo( surface, layer, decal.RenderMethod );
+	public void AddDecalAlbedo( Material surface, int layer, DecalSystemEntry decal ) => AddDecalAlbedo( surface, layer, decal.RenderMethod );
 
-	public static void AddDecalAlbedo( Material surface, int layer, ShaderTag tag )
+	public void AddDecalAlbedo( Material surface, int layer, ShaderTag tag )
 	{
 		SetTexture( surface, $"DecalAlbedoMap{layer}", tag.Texture( "base_map" ), tag );
 		surface.SetParam( $"g_flDecalAlbedo{layer}", tag.Option( "blend_mode" ) == "double_multiply" ? 2f : 1f );
@@ -25,7 +25,7 @@ static partial class Halo3Materials
 	}
 
 	// A render model's multiply decal in a copy of the surface material under it: its uv in the second uv set (objects light by probe, so it's free), the surface's in the first.
-	public static void AddModelDecalAlbedo( Material surface, ShaderTag decal )
+	public void AddModelDecalAlbedo( Material surface, ShaderTag decal )
 	{
 		AddDecalAlbedo( surface, 0, decal );
 		surface.SetParam( "g_flDecalAlbedoUv1", 1f );
@@ -70,7 +70,7 @@ static partial class Halo3Materials
 	}
 
 	// A decal's material, lit like the surface under it (its BSP material, null for the decal's own terms); null if its render method isn't drawn. Not cached: Halo3DecalBuilder shares them per scene.
-	public static Material CreateDecal( string name, DecalSystemEntry decal, Halo3Lighting lighting, Halo3Lightmap lightmap, ShaderTag surface = null )
+	public Material CreateDecal( string name, DecalSystemEntry decal, Halo3Lighting lighting, Halo3Lightmap lightmap, ShaderTag surface = null )
 	{
 		var tag = decal.RenderMethod;
 		if ( tag?.Definition is null || tag.Kind != "decal" )
@@ -110,7 +110,7 @@ static partial class Halo3Materials
 		}
 		catch ( Exception e )
 		{
-			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Decal material {name}: {e.Message}" );
+			mount.Logger.Warning( e, $"Decal material {name}: {e.Message}" );
 			return null;
 		}
 

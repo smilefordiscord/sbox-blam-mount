@@ -35,11 +35,11 @@ public sealed class ModelAnimationSet
 
 	public RenderModelAnimation Find( string name ) => name is not null && _byName.TryGetValue( name, out var a ) ? a : null;
 
-	// The animation a label of the graph (combat:unarmed:any:idle as mode, class, type, label) points at, or null.
+	// The animation a label of the graph (combat:unarmed:any:idle as mode, class, type, label) points at, or null; on Reach, from the weapon type's "any" set before its others (cover, sync actions).
 	public RenderModelAnimation FindLabel( string mode, string weaponClass, string weaponType, string label )
 	{
-		var entry = Graph.Labels.FirstOrDefault( l => !l.Animation.IsNone && Same( l.Mode, mode ) && Same( l.WeaponClass, weaponClass )
-			&& Same( l.WeaponType, weaponType ) && Same( l.Label, label ) );
+		var entry = Graph.Labels.Where( l => !l.Animation.IsNone && Same( l.Mode, mode ) && Same( l.WeaponClass, weaponClass )
+			&& Same( l.WeaponType, weaponType ) && Same( l.Label, label ) ).OrderBy( l => l.Set is null || Same( l.Set, "any" ) ? 0 : 1 ).FirstOrDefault();
 		return entry is null ? null : Resolve( entry.Animation );
 	}
 
@@ -74,6 +74,7 @@ public sealed class ModelAnimationSet
 		var animations = new List<RenderModelAnimation>();
 		var names = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		var graphs = new Dictionary<uint, AnimationGraphTag>();
+		var sharedNodes = new Dictionary<uint, int[]>();
 		Collect( graph, nodeOfGraphNode, false, 1 );
 		return new ModelAnimationSet( model, graph, animations, graphs );
 
@@ -84,10 +85,19 @@ public sealed class ModelAnimationSet
 
 			foreach ( var animation in g.Animations )
 			{
-				if ( !animation.HasData || string.IsNullOrEmpty( animation.Name ) || animation.NodeCount > nodes.Length || !names.Add( animation.Name ) )
+				// A Reach animation another graph holds is in that graph's node order (civilian_female's in civilian_male's), so its nodes find the model's by name.
+				var map = nodes;
+				if ( animation.SharedGraph is not null && animation.HasData )
+				{
+					var data = animation.DataGraph;
+					if ( !sharedNodes.TryGetValue( data.Tag.Id, out map ) )
+						sharedNodes[data.Tag.Id] = map = data.Nodes.Select( n => byName.TryGetValue( n.Name ?? "", out var i ) ? i : -1 ).ToArray();
+				}
+
+				if ( !animation.HasData || string.IsNullOrEmpty( animation.Name ) || animation.NodeCount > map.Length || !names.Add( animation.Name ) )
 					continue;
 
-				animations.Add( new RenderModelAnimation( animation.Name, animation, nodes, inherited, rootZ ) );
+				animations.Add( new RenderModelAnimation( animation.Name, animation, map, inherited, rootZ ) );
 			}
 
 			foreach ( var entry in g.Inheritance )
