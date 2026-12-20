@@ -196,7 +196,8 @@ public sealed class HaloPowerupEffects : Component {
 	static bool _ceShieldChecked;
 
 	public bool HasOvershield => OvershieldCharge > 0.1f;
-	public bool HasActiveCamo => CamoRemaining > 0.05f;
+	public bool HasActiveCamo => CamoRemaining > 0.05f || ExternalCamoStrength > 0.05f;
+	internal float ExternalCamoStrength { get; set; }
 
 	public static HaloPowerupEffects Ensure( PlayerController player ) {
 		if ( !player.IsValid() ) return null;
@@ -389,7 +390,7 @@ public sealed class HaloPowerupEffects : Component {
 		_player ??= Components.Get<PlayerController>();
 		if ( !_player.IsValid() ) return;
 
-		var camoStrength = ComputeCamoStrength();
+		var camoStrength = MathF.Max( ComputeCamoStrength(), Math.Clamp( ExternalCamoStrength, 0f, 1f ) );
 		var shieldStrength = OvershieldCharge > 0.1f
 			? Math.Clamp( (OvershieldCharge / OvershieldChargeMax) * MathF.Max( 0.25f, OvershieldRamp ), 0f, 1f )
 			: 0f;
