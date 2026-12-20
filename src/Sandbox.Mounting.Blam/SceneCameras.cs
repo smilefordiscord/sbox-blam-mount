@@ -60,10 +60,11 @@ sealed class MapMarker( string tag, string prefix )
 {
 	public string Tag => tag;
 
-	public void Leave( string map )
+	public GameObject Leave( string map )
 	{
 		var go = new GameObject( true, prefix + map );
 		go.Tags.Add( tag );
+		return go;
 	}
 
 	public GameObject Find( Scene scene ) =>

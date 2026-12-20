@@ -13,6 +13,10 @@ namespace HaloWeapons;
 public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 {
 	[Property] public override string WeaponTag { get; set; } = "objects/weapons/rifle/assault_rifle/assault_rifle.weap";
+	/// <summary>
+	/// The Gen3 mount the weapon comes from: halo3, halo3odst or haloreach.
+	/// </summary>
+	[Property] public string GameIdent { get; set; } = "halo3";
 	[Sync] public int Loaded { get; set; } = -1;
 	[Sync] public int Reserve { get; set; } = -1;
 	[Sync] public float Age { get; set; }
@@ -29,10 +33,11 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	};
 	public float ChargeLevel { get; private set; }
 
-	static Halo3CombatData Data => Gen3Mount.Find( Halo3Game.Ident )?.Combat;
-	static FirstPersonViews Views => Gen3Mount.Find( Halo3Game.Ident )?.FirstPerson;
+	Gen3Mount Mount => Gen3Mount.Find( GameIdent );
+	Halo3CombatData Data => Mount?.Combat;
+	FirstPersonViews Views => Mount?.FirstPerson;
 	public WeaponTag Tag => Data?.Weapon( WeaponTag );
-	protected override Model HaloModel => MountResources<Halo3Game>.LoadModel( Tag?.Model );
+	protected override Model HaloModel => MountResources.LoadModel( GameIdent, Tag?.Model );
 	protected override bool HasTag => Tag is not null;
 	protected override int? MagazineSize => Tag?.Magazine( 0 )?.RoundsLoadedMaximum;
 	protected override (int Loaded, int Reserve, float Age) Ammo => (Loaded, Reserve, Age);
@@ -85,7 +90,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 			Reserve = Math.Clamp( magazine.RoundsTotalInitial - Loaded, 0, Math.Max( 0, magazine.RoundsInventoryMaximum ) );
 		}
 		if ( !IsProxy && !string.IsNullOrEmpty( Tag?.PickupSound ) )
-			Halo3SoundPlayer.Play( Tag.PickupSound, EyePosition, firstPerson: true, source: GameObject.Id, scale: 1f );
+			Halo3SoundPlayer.Play( GameIdent, Tag.PickupSound, EyePosition, firstPerson: true, source: GameObject.Id, scale: 1f );
 	}
 
 	protected override void Ready()
@@ -109,7 +114,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		_airborneTicks = 0;
 		ResetZoom();
 		StopMelee();
-		if ( !IsProxy ) Halo3SoundPlayer.PreloadWeapon( Data, WeaponTag );
+		if ( !IsProxy ) Halo3SoundPlayer.PreloadWeapon( GameIdent, Data, WeaponTag );
 	}
 
 	protected override void PutAway()
@@ -192,7 +197,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		var levels = own ? tag.MagnificationLevels : (player?.BinocularsZoomCount ?? 0);
 		var scale = level >= 0 && levels > 1 ? (float)level / (levels - 1) : 1f;
 		if ( !string.IsNullOrEmpty( sound ) )
-			Halo3SoundPlayer.Play( sound, EyePosition, firstPerson: true, source: GameObject.Id, scale: scale );
+			Halo3SoundPlayer.Play( GameIdent, sound, EyePosition, firstPerson: true, source: GameObject.Id, scale: scale );
 	}
 
 	protected override void SendClip( int loaded ) => HostSetClip( loaded );
@@ -361,7 +366,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		var view = ViewRenderer( hand ).IsValid() ? ViewOf( hand ) : null;
 		renderer ??= view?.Gun;
 		var dualPan = ownLocalSound && DualWielding ? (hand == Hand.Left ? -1 : 1) : 0;
-		var effect = Play( tag, position, direction, firstPerson: ownFirstPerson, localSound: ownLocalSound, dualPan: dualPan, source: (GameObject.Id, hand) );
+		var effect = Play( GameIdent, tag, position, direction, firstPerson: ownFirstPerson, localSound: ownLocalSound, dualPan: dualPan, source: (GameObject.Id, hand) );
 		if ( !effect.IsValid() ) return;
 		if ( beamChildEnd is { } endPos )
 		{
@@ -473,7 +478,7 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 		ViewMessage( "throw_grenade" );
 		BodyAction( BodyAct.Throw );
 		if ( Data?.GrenadeThrowingEffects is { Length: > 0 } effects && (uint)type < effects.Length && !string.IsNullOrEmpty( effects[type] ) )
-			Play( effects[type], EyePosition, EyeAngles.Forward, firstPerson: !IsProxy, source: GameObject.Id );
+			Play( GameIdent, effects[type], EyePosition, EyeAngles.Forward, firstPerson: !IsProxy, source: GameObject.Id );
 	}
 	void ICombatEvents.GrenadeToHand( int type ) { }
 	void ICombatEvents.GrenadeReleased( int type )
@@ -494,18 +499,19 @@ public sealed partial class Halo3Weapon : HaloSandboxWeapon, ICombatEvents
 	void ICombatEvents.Swap() { }
 	void ICombatEvents.DualPickup() { }
 
-	internal static GameObject Play( string tag, Vector3 position, Vector3 forward, Vector3 velocity = default,
+	// Plays one of a Gen3 game's effect or sound tags.
+	internal static GameObject Play( string game, string tag, Vector3 position, Vector3 forward, Vector3 velocity = default,
 		bool looping = false, bool firstPerson = false, int dualPan = 0, object source = null, bool? localSound = null )
 	{
 		if ( string.IsNullOrEmpty( tag ) || Application.IsDedicatedServer ) return null;
 		var isLocalSound = localSound ?? firstPerson;
 		if ( tag.EndsWith( ".snd!", StringComparison.OrdinalIgnoreCase ) )
 		{
-			Halo3SoundPlayer.Play( tag, position, firstPerson: isLocalSound, source: source, scale: 1f, dualPan: dualPan );
+			Halo3SoundPlayer.Play( game, tag, position, firstPerson: isLocalSound, source: source, scale: 1f, dualPan: dualPan );
 			return null;
 		}
 		var path = HaloPaths.WithoutExtension( tag ) + (looping ? "__loop" : "");
-		if ( !tag.EndsWith( ".effe", StringComparison.OrdinalIgnoreCase ) || Data?.Effects.Get( path ) is not { } prefab ) return null;
+		if ( !tag.EndsWith( ".effe", StringComparison.OrdinalIgnoreCase ) || Gen3Mount.Find( game )?.Combat?.Effects.Get( path ) is not { } prefab ) return null;
 		if ( forward.LengthSquared < 0.0001f ) forward = Vector3.Up;
 		var go = GameObject.Clone( prefab, new Transform( position, Rotation.LookAt( forward ) ), null, false );
 		if ( !go.IsValid() ) return null;

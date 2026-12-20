@@ -32,8 +32,13 @@ public sealed class HaloTerminals : GameObjectSystem<HaloTerminals> {
 			if ( !go.Tags.Has( "halo3_terminal", false ) ) continue;
 			if ( !_attached.Add( go ) ) continue;
 
+			// Only games whose profile asks for interactive terminals.
+			var game = HaloSceneMarkers.GameAt( go );
+			if ( Gen3Mount.Find( game ) is not { Profile.Terminals: true } ) continue;
+
 			if ( go.Components.Get<HaloTerminal>() is null ) {
 				var terminal = go.AddComponent<HaloTerminal>();
+				terminal.GameIdent = game;
 				terminal.ConfigureFromPlacement( go.Name );
 			}
 		}
@@ -56,6 +61,8 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 		new( "TERMINAL 07 // 120_HALO", "00-00 // INSTALLATION 04B ARCHIVE", "Fragment detected. Forgive me, Reclaimer — I have brought you here so you may finish what we began." ),
 	];
 
+	/// <summary>Ident of the Gen3 game whose map placed this terminal.</summary>
+	[Property] public string GameIdent { get; set; } = "halo3";
 	[Property] public int TerminalIndex { get; set; } = -1;
 
 	TimeUntil _cooldown;
@@ -89,7 +96,7 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 
 	void StartAmbientLoop() {
 		if ( Application.IsHeadless || _ambientLoop.IsValid() ) return;
-		var resources = Gen3Mount.Find( Halo3Game.Ident )?.Sounds.GetLoopingSound( "sound/device_machines/terminals/terminal_loop/terminal_loop" );
+		var resources = Gen3Mount.Find( GameIdent )?.Sounds.GetLoopingSound( "sound/device_machines/terminals/terminal_loop/terminal_loop" );
 		if ( resources is null ) return;
 
 		_ambientLoop = Scene.CreateLocalObject( "halo3_terminal_loop" );
@@ -130,12 +137,12 @@ public sealed class HaloTerminal : Component, Component.IPressable {
 
 		// Play Halo 3 terminal activation / read sound + Forerunner holographic pulse light.
 		var sound = _accessed
-			? "mount://halo3/sound/device_machines/terminals/read.sound"
-			: "mount://halo3/sound/device_machines/terminals/activation.sound";
+			? $"mount://{GameIdent}/sound/device_machines/terminals/read.sound"
+			: $"mount://{GameIdent}/sound/device_machines/terminals/activation.sound";
 		HaloMountAssets.PlaySound( pos, isLocal,
 			sound,
-			"mount://halo3/sound/device_machines/terminals/translation.sound",
-			"mount://halo3/sound/device_machines/terminals/activation.sound" );
+			$"mount://{GameIdent}/sound/device_machines/terminals/translation.sound",
+			$"mount://{GameIdent}/sound/device_machines/terminals/activation.sound" );
 
 		var lightColor = entry.Corrupted ? new Color( 1.0f, 0.25f, 0.18f ) : new Color( 0.28f, 0.85f, 1.0f );
 		HaloMountAssets.FlashLight( Scene, pos, lightColor, 180f, 0.45f );

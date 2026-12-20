@@ -9,9 +9,9 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Mount component types can't be saved in a mounted scene, so the loader leaves a marker object (Mark) and Watch adds this to each live scene that has one, on a hidden object that isn't saved, as Halo2/SceneUpkeep does.
 sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderSubscriber, IUpdateSubscriber, IFixedUpdateSubscriber
 {
-	// The marker the scene loader leaves, named after the map.
-	public const string MarkerTag = "halo3_screen_effects";
-	static readonly MapMarker Marker = new( MarkerTag, "halo3 screen effects: " );
+	// The marker the scene loader leaves, named after the map and tagged with its game (HaloSceneMarkers).
+	public const string MarkerTag = HaloSceneMarkers.Gen3Tag;
+	static readonly MapMarker Marker = new( MarkerTag, HaloSceneMarkers.Gen3Prefix );
 
 #if DEBUG
 	[ConVar( "halo3_shadow_debug", Help = "Draws halo3_shader's sun shadow terms instead of the scene: 1 the visibility used, 2 the raw shadow map visibility, 3 the caster volume reach, 4 the sun's share of the diffuse light." )]
@@ -96,7 +96,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// Leaves the marker in the scene being built and starts watching for it.
 	public static void Mark( CacheFile cache )
 	{
-		Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) );
+		Marker.Leave( System.IO.Path.GetFileNameWithoutExtension( cache.FilePath ) ).Tags.Add( HaloSceneMarkers.GameTag( cache.Game.Ident ) );
 		Watch();
 	}
 
@@ -179,11 +179,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
 			_water = new WaterVolumes( cache );
 			ReadMotionBlur( cache );
-			_scriptClock = new Halo3ScriptClock( cache.Name, Scene );
+			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		catch ( Exception e )
 		{
-			(Mount ?? Gen3Mount.Find( Gen3Game.Halo3.Ident ))?.Logger.Warning( e, $"Couldn't read the Halo 3 screen effects: {e.Message}" );
+			(Mount ?? Gen3Mount.First)?.Logger.Warning( e, $"Couldn't read the Halo 3 screen effects: {e.Message}" );
 			_atmospherics = null;
 		}
 		return _atmospherics is not null;
@@ -192,7 +192,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	(GameObject Marker, CacheFile Cache)? FindMap()
 	{
 		var marker = Marker.Find( Scene );
-		return marker is not null && Gen3Mount.Find( Gen3Game.Halo3.Ident ) is { } mount && mount.GetMap( Marker.MapOf( marker ) ) is { } cache ? (marker, cache) : null;
+		return marker is not null && Gen3Mount.Find( HaloSceneMarkers.GameOf( marker ) ) is { } mount && mount.GetMap( Marker.MapOf( marker ) ) is { } cache ? (marker, cache) : null;
 	}
 
 	// A map changed under a MapInstance takes its marker with it: going too lets Watch add a fresh upkeep for the next map.
@@ -231,7 +231,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		if ( _scriptClock is null && FindMap() is (var marker, var cache) )
 		{
 			(_marker, _cache) = (marker, cache);
-			_scriptClock = new Halo3ScriptClock( cache.Name, Scene );
+			_scriptClock = new Halo3ScriptClock( cache.Game.Ident, cache.Name, Scene );
 		}
 		_scriptClock?.Elapsed( Time.NowDouble );
 	}
@@ -549,8 +549,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		_envmapChecked = false;
 	}
 
-	// Watching for scenes with the marker.
-	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", typeof( Halo3Mount ), scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );
+	// Watching for scenes with the marker; every Gen3 mount shares it.
+	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", null, scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );
 
 	public static void Watch() => SceneWatcher.Watch( Feature );
 }

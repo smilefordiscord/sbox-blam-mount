@@ -627,7 +627,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 	/// The tag a map's scene carries, with <c>halo_map_&lt;map name&gt;</c> beside it (see
 	/// ScenarioSceneLoader), so the lighting follows the scene's map.
 	/// </summary>
-	public const string MapTag = "halo_map";
+	public const string MapTag = HaloSceneMarkers.CeTag;
 
 	/// <summary>
 	/// The lighting of the last map built (for scenes that aren't a map's, see <see cref="LevelFor"/>).
@@ -677,7 +677,7 @@ sealed class MovingObjectLights : Component, Component.ExecuteInEditor, IPreRend
 
 		entry.OtherCheckedAt = now;
 		entry.OtherMarker = scene.FindAllWithTag( Halo2.SceneUpkeep.MapTag ).FirstOrDefault( g => g.Active )
-			?? scene.FindAllWithTag( Halo3.Halo3SceneUpkeep.MarkerTag ).FirstOrDefault( g => g.Active );
+			?? HaloSceneMarkers.Gen3Markers( scene ).FirstOrDefault( g => g.Active );
 		return entry.OtherMarker is not null;
 	}
 

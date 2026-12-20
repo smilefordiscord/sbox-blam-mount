@@ -23,6 +23,8 @@ public enum Halo3EquipmentKind {
 // Right-Click deploys at feet) AND when placed in the world / on Halo 3 maps (Use / IPressable picks up or deploys).
 [Title( "Halo 3 Equipment" ), Icon( "deployed_code" )]
 public sealed class Halo3EquipmentItem : BaseCombatWeapon {
+	/// <summary>Ident of the Gen3 game whose equipment this is.</summary>
+	[Property] public string GameIdent { get; set; } = "halo3";
 	[Property] public Halo3EquipmentKind Kind { get; set; } = Halo3EquipmentKind.BubbleShield;
 	[Property] public string PickupModelPath { get; set; } = "";
 
@@ -60,16 +62,20 @@ public sealed class Halo3EquipmentItem : BaseCombatWeapon {
 		_ => "Halo 3 Equipment",
 	};
 
-	public static string DefaultPickupModel( Halo3EquipmentKind kind ) => kind switch {
-		Halo3EquipmentKind.BubbleShield => "mount://halo3/objects/equipment/bubbleshield_equipment/bubbleshield_equipment.vmdl",
-		Halo3EquipmentKind.GravityLift => "mount://halo3/objects/equipment/gravlift_equipment/gravlift_equipment.vmdl",
-		Halo3EquipmentKind.Regenerator => "mount://halo3/objects/equipment/regenerator_equipment/regenerator_equipment.vmdl",
-		Halo3EquipmentKind.PowerDrain => "mount://halo3/objects/equipment/powerdrain_equipment/powerdrain_equipment.vmdl",
-		Halo3EquipmentKind.TripMine => "mount://halo3/objects/equipment/tripmine_equipment/tripmine_equipment.vmdl",
-		Halo3EquipmentKind.Flare => "mount://halo3/objects/equipment/superflare_equipment/superflare_equipment.vmdl",
-		Halo3EquipmentKind.DeployableCover => "mount://halo3/objects/equipment/instantcover_equipment/instantcover_equipment.vmdl",
-		_ => "",
+	// Folder name of each kind under objects/equipment.
+	public static string ModelFolder( Halo3EquipmentKind kind ) => kind switch {
+		Halo3EquipmentKind.BubbleShield => "bubbleshield",
+		Halo3EquipmentKind.GravityLift => "gravlift",
+		Halo3EquipmentKind.Regenerator => "regenerator",
+		Halo3EquipmentKind.PowerDrain => "powerdrain",
+		Halo3EquipmentKind.TripMine => "tripmine",
+		Halo3EquipmentKind.Flare => "superflare",
+		Halo3EquipmentKind.DeployableCover => "instantcover",
+		_ => null,
 	};
+
+	public static string DefaultPickupModel( Halo3EquipmentKind kind, string game ) =>
+		ModelFolder( kind ) is { } folder ? $"mount://{game}/objects/equipment/{folder}_equipment/{folder}_equipment.vmdl" : "";
 
 	public static Color AccentColor( Halo3EquipmentKind kind ) => kind switch {
 		Halo3EquipmentKind.BubbleShield => new Color( 1.0f, 0.72f, 0.25f ),
@@ -96,7 +102,7 @@ public sealed class Halo3EquipmentItem : BaseCombatWeapon {
 		_droppedVisual.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved;
 
 		var renderer = _droppedVisual.AddComponent<ModelRenderer>();
-		var model = HaloMountAssets.LoadModel( PickupModelPath, DefaultPickupModel( Kind ) );
+		var model = HaloMountAssets.LoadModel( PickupModelPath, DefaultPickupModel( Kind, GameIdent ) );
 		if ( model is not null ) {
 			renderer.Model = model;
 		}
@@ -128,7 +134,7 @@ public sealed class Halo3EquipmentItem : BaseCombatWeapon {
 		_deployRequested = false;
 		base.OnAdded( inventory );
 		HaloMountAssets.PlaySound( WorldPosition, !IsProxy,
-			"mount://halo3/sound/weapons/equipment/equipment_pickup.sound" );
+			$"mount://{GameIdent}/sound/weapons/equipment/equipment_pickup.sound" );
 	}
 
 	protected override void OnEquipped() {
@@ -146,7 +152,7 @@ public sealed class Halo3EquipmentItem : BaseCombatWeapon {
 		go.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
 		go.Tags.Add( "firstperson-hidden" );
 		var mr = go.AddComponent<ModelRenderer>();
-		var model = HaloMountAssets.LoadModel( PickupModelPath, DefaultPickupModel( Kind ) );
+		var model = HaloMountAssets.LoadModel( PickupModelPath, DefaultPickupModel( Kind, GameIdent ) );
 		if ( model is not null ) {
 			mr.Model = model;
 		}
@@ -245,7 +251,7 @@ public sealed class Halo3EquipmentItem : BaseCombatWeapon {
 			launchVelocity = ownerVelocity * 0.35f + (dir + Vector3.Up * 0.22f).Normal * speed;
 		}
 
-		Halo3DeployedEquipment.Spawn( Scene, Kind, spawnPos, facing, launchVelocity, owner?.GameObject );
+		Halo3DeployedEquipment.Spawn( Scene, GameIdent, Kind, spawnPos, facing, launchVelocity, owner?.GameObject );
 
 		// Remove the consumed equipment from the player's inventory (holsters, destroys and switches to best weapon).
 		if ( Inventory.IsValid() ) Inventory.Remove( this );
@@ -256,6 +262,8 @@ public sealed class Halo3EquipmentItem : BaseCombatWeapon {
 // Standalone world Halo 3 equipment pod deployable directly in place with Use (IPressable).
 [Title( "Halo 3 Equipment Pod" ), Icon( "bolt" )]
 public sealed class Halo3EquipmentPod : Component, Component.IPressable {
+	/// <summary>Ident of the Gen3 game whose equipment this is.</summary>
+	[Property] public string GameIdent { get; set; } = "halo3";
 	[Property] public Halo3EquipmentKind Kind { get; set; } = Halo3EquipmentKind.BubbleShield;
 	[Property] public string PickupModelPath { get; set; } = "";
 
@@ -267,7 +275,7 @@ public sealed class Halo3EquipmentPod : Component, Component.IPressable {
 		_visual.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved;
 
 		var renderer = _visual.AddComponent<ModelRenderer>();
-		var model = HaloMountAssets.LoadModel( PickupModelPath, Halo3EquipmentItem.DefaultPickupModel( Kind ) );
+		var model = HaloMountAssets.LoadModel( PickupModelPath, Halo3EquipmentItem.DefaultPickupModel( Kind, GameIdent ) );
 		if ( model is not null ) {
 			renderer.Model = model;
 		}
@@ -301,7 +309,7 @@ public sealed class Halo3EquipmentPod : Component, Component.IPressable {
 	void HostDeploy( GameObject deployer ) {
 		if ( !GameObject.IsValid() ) return;
 		var yaw = deployer.IsValid() ? deployer.WorldRotation.Yaw() : WorldRotation.Yaw();
-		Halo3DeployedEquipment.Spawn( Scene, Kind, WorldPosition + Vector3.Up * 6f, Rotation.FromYaw( yaw ), Vector3.Up * 25f, deployer );
+		Halo3DeployedEquipment.Spawn( Scene, GameIdent, Kind, WorldPosition + Vector3.Up * 6f, Rotation.FromYaw( yaw ), Vector3.Up * 25f, deployer );
 		GameObject.Destroy();
 	}
 }
@@ -328,6 +336,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	static Model _bubbleShellColliderModel;
 	internal static readonly HashSet<Halo3DeployedEquipment> ActiveFlares = new();
 
+	[Sync( SyncFlags.FromHost )] public string GameIdent { get; set; } = "halo3";
 	[Sync( SyncFlags.FromHost )] public int KindValue { get; set; }
 	[Sync( SyncFlags.FromHost ), Change( nameof( OnActivatedChanged ) )] public bool Activated { get; set; }
 	[Sync( SyncFlags.FromHost ), Change( nameof( OnPhysicsLockedChanged ) )] public bool PhysicsLocked { get; set; }
@@ -358,7 +367,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	bool _finished;
 	bool? _usesHalo3MapPhantoms;
 
-	public static Halo3DeployedEquipment Spawn( Scene scene, Halo3EquipmentKind kind, Vector3 position, Rotation rotation, Vector3 velocity, GameObject deployer ) {
+	public static Halo3DeployedEquipment Spawn( Scene scene, string game, Halo3EquipmentKind kind, Vector3 position, Rotation rotation, Vector3 velocity, GameObject deployer ) {
 		if ( !Networking.IsHost || scene is null ) return null;
 
 		var go = new GameObject( false, $"halo3_{kind.ToString().ToLowerInvariant()}" );
@@ -370,6 +379,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		go.Tags.Add( "halo3_deployed_equipment" );
 
 		var eq = go.AddComponent<Halo3DeployedEquipment>();
+		eq.GameIdent = game;
 		eq.KindValue = (int)kind;
 		eq.DeployerId = deployer.IsValid() ? deployer.Id : Guid.Empty;
 		eq.Duration = DefaultDuration( kind );
@@ -487,8 +497,8 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		// Show the compact pickup pod while flying through the air; swap to the full deployed model on activation
 		// (prevents Bubble Shield's 343"-wide dome from flying through the air before landing).
 		var model = deployed
-			? LoadDeployedModel( Kind )
-			: HaloMountAssets.LoadModel( Halo3EquipmentItem.DefaultPickupModel( Kind ) ) ?? LoadDeployedModel( Kind );
+			? LoadDeployedModel( Kind, GameIdent )
+			: HaloMountAssets.LoadModel( Halo3EquipmentItem.DefaultPickupModel( Kind, GameIdent ) ) ?? LoadDeployedModel( Kind, GameIdent );
 		if ( model is not null ) {
 			_modelGo.LocalScale = Vector3.One;
 			_podRenderer.Tint = Color.White;
@@ -562,30 +572,10 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		return null;
 	}
 
-	static Model LoadDeployedModel( Halo3EquipmentKind kind ) => kind switch {
-		Halo3EquipmentKind.BubbleShield => HaloMountAssets.LoadModel(
-			"mount://halo3/objects/equipment/bubbleshield/bubbleshield.vmdl",
-			"mount://halo3/objects/equipment/bubbleshield_equipment/bubbleshield_equipment.vmdl" ),
-		Halo3EquipmentKind.GravityLift => HaloMountAssets.LoadModel(
-			"mount://halo3/objects/equipment/gravlift/gravlift.vmdl",
-			"mount://halo3/objects/equipment/gravlift_equipment/gravlift_equipment.vmdl" ),
-		Halo3EquipmentKind.Regenerator => HaloMountAssets.LoadModel(
-			"mount://halo3/objects/equipment/regenerator/regenerator.vmdl",
-			"mount://halo3/objects/equipment/regenerator_equipment/regenerator_equipment.vmdl" ),
-		Halo3EquipmentKind.PowerDrain => HaloMountAssets.LoadModel(
-			"mount://halo3/objects/equipment/powerdrain/powerdrain.vmdl",
-			"mount://halo3/objects/equipment/powerdrain_equipment/powerdrain_equipment.vmdl" ),
-		Halo3EquipmentKind.TripMine => HaloMountAssets.LoadModel(
-			"mount://halo3/objects/equipment/tripmine/tripmine.vmdl",
-			"mount://halo3/objects/equipment/tripmine_equipment/tripmine_equipment.vmdl" ),
-		Halo3EquipmentKind.Flare => HaloMountAssets.LoadModel(
-			"mount://halo3/objects/equipment/superflare/superflare.vmdl",
-			"mount://halo3/objects/equipment/superflare_equipment/superflare_equipment.vmdl" ),
-		Halo3EquipmentKind.DeployableCover => HaloMountAssets.LoadModel(
-			"mount://halo3/objects/equipment/instantcover/instantcover.vmdl",
-			"mount://halo3/objects/equipment/instantcover_equipment/instantcover_equipment.vmdl" ),
-		_ => null,
-	};
+	static Model LoadDeployedModel( Halo3EquipmentKind kind, string game ) =>
+		Halo3EquipmentItem.ModelFolder( kind ) is { } folder
+			? HaloMountAssets.LoadModel( $"mount://{game}/objects/equipment/{folder}/{folder}.vmdl", Halo3EquipmentItem.DefaultPickupModel( kind, game ) )
+			: null;
 
 	void SetupActiveVisuals() {
 		if ( _domeGo.IsValid() || _activeEffect.IsValid() || _glowLight.IsValid() ) return;
@@ -632,7 +622,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 			case Halo3EquipmentKind.Regenerator:
 				_activeEffect = PlayHalo3Effect( "objects/equipment/regenerator/fx/active", looping: false );
-				HaloMountAssets.PlaySound( pos, false, "mount://halo3/sound/weapons/equipment/regenerator/regenerator_arm.sound" );
+				HaloMountAssets.PlaySound( pos, false, $"mount://{GameIdent}/sound/weapons/equipment/regenerator/regenerator_arm.sound" );
 				StartLoopingSound( "sound/weapons/equipment/regenerator/regenerator_looping/regenerator_looping" );
 				break;
 
@@ -643,7 +633,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 			case Halo3EquipmentKind.TripMine:
 				PlayHalo3Effect( "objects/equipment/tripmine/tripmine_creation_effect_for_sound", looping: false );
-				HaloMountAssets.PlaySound( pos, false, "mount://halo3/sound/weapons/equipment/tripmine/tripmine_armed.sound" );
+				HaloMountAssets.PlaySound( pos, false, $"mount://{GameIdent}/sound/weapons/equipment/tripmine/tripmine_armed.sound" );
 				StartLoopingSound( "sound/weapons/equipment/tripmine/tripmine_beep/tripmine_beep" );
 				break;
 
@@ -651,14 +641,14 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 				ActiveFlares.Add( this );
 				HaloFlareScreenOverlay.Ensure( Scene );
 				_activeEffect = PlayHalo3Effect( "objects/equipment/superflare/fx/active", looping: false );
-				HaloMountAssets.PlaySound( pos, false, "mount://halo3/sound/weapons/equipment/superflare/superflare_arm.sound" );
+				HaloMountAssets.PlaySound( pos, false, $"mount://{GameIdent}/sound/weapons/equipment/superflare/superflare_arm.sound" );
 				StartLoopingSound( "sound/weapons/equipment/superflare/superflare_loop/superflare_loop" );
 				break;
 
 			case Halo3EquipmentKind.DeployableCover:
 				BuildDeployableCoverBarrier();
 				PlayHalo3Effect( "objects/equipment/instantcover/fx/shield_recharge", looping: false );
-				HaloMountAssets.PlaySound( pos, false, "mount://halo3/sound/weapons/equipment/instantcover/shield_redeploy.sound" );
+				HaloMountAssets.PlaySound( pos, false, $"mount://{GameIdent}/sound/weapons/equipment/instantcover/shield_redeploy.sound" );
 				StartLoopingSound( "sound/weapons/equipment/instantcover/instantcover_loop/instantcover_loop" );
 				break;
 		}
@@ -726,7 +716,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		absorber.Destructible = false;
 
 		// Visual fallback translucent dome only if Halo 3's bubbleshield.vmdl isn't mounted.
-		if ( !HaloMountAssets.MountHas( "mount://halo3/objects/equipment/bubbleshield/bubbleshield.vmdl" ) ) {
+		if ( !HaloMountAssets.MountHas( $"mount://{GameIdent}/objects/equipment/bubbleshield/bubbleshield.vmdl" ) ) {
 			var vis = new GameObject( _domeGo, true, "fallback_dome" );
 			vis.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved;
 			vis.LocalScale = BubbleRadius / 25f;
@@ -755,7 +745,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		wallDamage.OwnerEquipment = this;
 		wallDamage.Destructible = true;
 
-		if ( !HaloMountAssets.MountHas( "mount://halo3/objects/equipment/instantcover/instantcover.vmdl" ) ) {
+		if ( !HaloMountAssets.MountHas( $"mount://{GameIdent}/objects/equipment/instantcover/instantcover.vmdl" ) ) {
 			var vis = new GameObject( _domeGo, true, "fallback_shield" );
 			vis.Flags |= GameObjectFlags.NotNetworked | GameObjectFlags.NotSaved;
 			vis.LocalScale = new Vector3( 0.28f, 3.0f, 2.1f );
@@ -770,7 +760,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	}
 
 	GameObject PlayHalo3Effect( string effectPath, bool looping ) {
-		var fx = HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", effectPath, WorldPosition, WorldRotation, looping, muteSounds: false, parent: GameObject );
+		var fx = HaloExplosiveBarrel.SpawnEffectPrefab( GameIdent, effectPath, WorldPosition, WorldRotation, looping, muteSounds: false, parent: GameObject );
 		if ( fx.IsValid() && _podRenderer.IsValid() ) {
 			GameObject Marker( string name ) => _podRenderer.IsValid() ? _podRenderer.GetAttachmentObject( name ) : null;
 			EffectLocations.Place( fx, Marker, '_' );
@@ -780,7 +770,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 	void StartLoopingSound( string lsndPath ) {
 		if ( Application.IsHeadless || _loopSound is not null ) return;
-		_loopSound = Halo3SoundPlayer.StartLoop( lsndPath, WorldPosition, firstPerson: false, source: this );
+		_loopSound = Halo3SoundPlayer.StartLoop( GameIdent, lsndPath, WorldPosition, firstPerson: false, source: this );
 	}
 
 	void CleanupLocalVisuals() {
@@ -810,7 +800,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		if ( _coverShield <= 0f ) {
 			_coverShield = 0f;
 			CoverShieldUp = false;
-			BroadcastCoverShieldState( WorldPosition, WorldRotation, up: false );
+			BroadcastCoverShieldState( GameIdent, WorldPosition, WorldRotation, up: false );
 		}
 	}
 
@@ -877,7 +867,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 	// Halo 3 maps drive gravlift.vmdl via PhantomVolumes automatically once activated.
 	bool UsesHalo3MapPhantoms =>
-		_usesHalo3MapPhantoms ??= Scene is not null && Scene.FindAllWithTag( Halo3SceneUpkeep.MarkerTag ).Any();
+		_usesHalo3MapPhantoms ??= HaloSceneMarkers.HasGen3Map( Scene );
 
 	protected override void OnFixedUpdate() {
 		if ( !Game.IsPlaying || Scene.IsEditor ) return;
@@ -1166,7 +1156,7 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 
 		_coverShield = 220f;
 		CoverShieldUp = true;
-		BroadcastCoverShieldState( WorldPosition, WorldRotation, up: true );
+		BroadcastCoverShieldState( GameIdent, WorldPosition, WorldRotation, up: true );
 	}
 
 	void DetonateTripMine( GameObject detonatedBy ) {
@@ -1176,14 +1166,14 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 		var pos = WorldPosition + Vector3.Up * 6f;
 		var attacker = detonatedBy.IsValid() ? detonatedBy : (DeployerId != Guid.Empty ? Scene.Directory.FindByGuid( DeployerId ) : null);
 		ApplyBlastDamage( pos, TripMineBlastRadius, maxDamage: 165f, pushWu: 5.5f, shock: false, attacker );
-		BroadcastEndEffect( (int)Kind, pos, WorldRotation, exploded: true );
+		BroadcastEndEffect( GameIdent, (int)Kind, pos, WorldRotation, exploded: true );
 		GameObject.Destroy();
 	}
 
 	void SelfDestructTripMine() {
 		if ( _finished ) return;
 		_finished = true;
-		BroadcastEndEffect( (int)Kind, WorldPosition, WorldRotation, exploded: false );
+		BroadcastEndEffect( GameIdent, (int)Kind, WorldPosition, WorldRotation, exploded: false );
 		GameObject.Destroy();
 	}
 
@@ -1200,14 +1190,14 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 				Halo3VehicleEmp.Apply( vehicle, 4.5f );
 		}
 
-		BroadcastEndEffect( (int)Kind, pos, WorldRotation, exploded: true );
+		BroadcastEndEffect( GameIdent, (int)Kind, pos, WorldRotation, exploded: true );
 		GameObject.Destroy();
 	}
 
 	void ExpireEquipment() {
 		if ( _finished ) return;
 		_finished = true;
-		BroadcastEndEffect( (int)Kind, WorldPosition, WorldRotation, exploded: false );
+		BroadcastEndEffect( GameIdent, (int)Kind, WorldPosition, WorldRotation, exploded: false );
 		GameObject.Destroy();
 	}
 
@@ -1294,56 +1284,56 @@ public sealed class Halo3DeployedEquipment : Component, Component.IDamageable {
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastCoverShieldState( Vector3 position, Rotation rotation, bool up ) {
+	static void BroadcastCoverShieldState( string game, Vector3 position, Rotation rotation, bool up ) {
 		var effect = up ? "objects/equipment/instantcover/fx/shield_recharge" : "objects/equipment/instantcover/fx/shield_down";
-		HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", effect, position, rotation, looping: false, muteSounds: false, parent: null );
+		HaloExplosiveBarrel.SpawnEffectPrefab( game, effect, position, rotation, looping: false, muteSounds: false, parent: null );
 		var sound = up
-			? "mount://halo3/sound/weapons/equipment/instantcover/shield_redeploy.sound"
-			: "mount://halo3/sound/weapons/equipment/instantcover/shield_down/shield_down/in.sound";
+			? $"mount://{game}/sound/weapons/equipment/instantcover/shield_redeploy.sound"
+			: $"mount://{game}/sound/weapons/equipment/instantcover/shield_down/shield_down/in.sound";
 		HaloMountAssets.PlaySound( position, false, sound );
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastEndEffect( int kindInt, Vector3 position, Rotation rotation, bool exploded ) {
+	static void BroadcastEndEffect( string game, int kindInt, Vector3 position, Rotation rotation, bool exploded ) {
 		var kind = (Halo3EquipmentKind)kindInt;
 		switch ( kind ) {
 			case Halo3EquipmentKind.BubbleShield:
-				HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", "objects/equipment/bubbleshield/fx/detonation", position, rotation, looping: false, muteSounds: false, parent: null );
-				HaloMountAssets.PlaySound( position, false, "mount://halo3/sound/weapons/equipment/bubble_shield/bubble_deativate.sound" );
+				HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/bubbleshield/fx/detonation", position, rotation, looping: false, muteSounds: false, parent: null );
+				HaloMountAssets.PlaySound( position, false, $"mount://{game}/sound/weapons/equipment/bubble_shield/bubble_deativate.sound" );
 				HaloMountAssets.FlashLight( Game.ActiveScene, position + Vector3.Up * 64f, Halo3EquipmentItem.AccentColor( kind ), 240f, 0.22f );
 				break;
 
 			case Halo3EquipmentKind.GravityLift:
-				HaloMountAssets.PlaySound( position, false, "mount://halo3/sound/weapons/equipment/gravlift/gravlift_death.sound" );
+				HaloMountAssets.PlaySound( position, false, $"mount://{game}/sound/weapons/equipment/gravlift/gravlift_death.sound" );
 				break;
 
 			case Halo3EquipmentKind.Regenerator:
-				HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", "objects/equipment/regenerator/fx/transition", position, rotation, looping: false, muteSounds: false, parent: null );
-				HaloMountAssets.PlaySound( position, false, "mount://halo3/sound/weapons/equipment/regenerator/regenerator_expl.sound" );
+				HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/regenerator/fx/transition", position, rotation, looping: false, muteSounds: false, parent: null );
+				HaloMountAssets.PlaySound( position, false, $"mount://{game}/sound/weapons/equipment/regenerator/regenerator_expl.sound" );
 				HaloMountAssets.FlashLight( Game.ActiveScene, position + Vector3.Up * 16f, Halo3EquipmentItem.AccentColor( kind ), 220f, 0.25f );
 				break;
 
 			case Halo3EquipmentKind.PowerDrain:
-				HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", "objects/equipment/powerdrain/fx/transition", position, rotation, looping: false, muteSounds: false, parent: null );
-				HaloMountAssets.PlaySound( position, false, "mount://halo3/sound/weapons/equipment/power_drain/power_drain_flash.sound" );
+				HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/powerdrain/fx/transition", position, rotation, looping: false, muteSounds: false, parent: null );
+				HaloMountAssets.PlaySound( position, false, $"mount://{game}/sound/weapons/equipment/power_drain/power_drain_flash.sound" );
 				HaloMountAssets.FlashLight( Game.ActiveScene, position + Vector3.Up * 24f, new Color( 0.4f, 0.75f, 1.0f ), 360f, 0.35f );
 				break;
 
 			case Halo3EquipmentKind.TripMine:
 				if ( exploded ) {
-					HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", "objects/equipment/tripmine/fx/detonation", position, rotation, looping: false, muteSounds: false, parent: null );
-					HaloMountAssets.PlaySound( position, false, "mount://halo3/sound/weapons/equipment/tripmine/tripmine_explosion.sound" );
+					HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/tripmine/fx/detonation", position, rotation, looping: false, muteSounds: false, parent: null );
+					HaloMountAssets.PlaySound( position, false, $"mount://{game}/sound/weapons/equipment/tripmine/tripmine_explosion.sound" );
 					HaloMountAssets.FlashLight( Game.ActiveScene, position + Vector3.Up * 24f, new Color( 1.0f, 0.55f, 0.15f ), 420f, 0.35f );
 				}
 				break;
 
 			case Halo3EquipmentKind.Flare:
-				HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", "objects/equipment/superflare/fx/transition", position, rotation, looping: false, muteSounds: false, parent: null );
-				HaloMountAssets.PlaySound( position, false, "mount://halo3/sound/weapons/equipment/superflare/superflare_expl.sound" );
+				HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/superflare/fx/transition", position, rotation, looping: false, muteSounds: false, parent: null );
+				HaloMountAssets.PlaySound( position, false, $"mount://{game}/sound/weapons/equipment/superflare/superflare_expl.sound" );
 				break;
 
 			case Halo3EquipmentKind.DeployableCover:
-				HaloExplosiveBarrel.SpawnEffectPrefab( "halo3", "objects/equipment/instantcover/fx/shield_collapse", position, rotation, looping: false, muteSounds: false, parent: null );
+				HaloExplosiveBarrel.SpawnEffectPrefab( game, "objects/equipment/instantcover/fx/shield_collapse", position, rotation, looping: false, muteSounds: false, parent: null );
 				break;
 		}
 	}

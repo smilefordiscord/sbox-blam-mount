@@ -25,7 +25,6 @@ public sealed partial class HavokVehicle
 		_testHavokGunFor = seconds;
 	}
 
-	bool IsHalo3 => string.Equals( GameIdent, "halo3", StringComparison.OrdinalIgnoreCase );
 	GameObject RootVehicleObject => ParentVehicle.IsValid() ? ParentVehicle.GameObject : GameObject;
 	int GunShooter => Math.Abs( GameObject.Id.GetHashCode() ) % 4096;
 
@@ -75,7 +74,7 @@ public sealed partial class HavokVehicle
 
 	void EnsureWeaponData()
 	{
-		if ( !IsHalo3 && _halo2DataGen != HaloDataStore.Generation )
+		if ( !IsGen3 && _halo2DataGen != HaloDataStore.Generation )
 		{
 			_halo2DataGen = HaloDataStore.Generation;
 			_weaponReady = false;
@@ -89,8 +88,8 @@ public sealed partial class HavokVehicle
 			return;
 		}
 
-		ICombatData inner = IsHalo3 ? Gen3Mount.Find( GameIdent )?.Combat : GameCombatData.Instance;
-		if ( inner is null || (!IsHalo3 && !HaloDataStore.IsAvailable) ) return;
+		ICombatData inner = IsGen3 ? Gen3Mount.Find( GameIdent )?.Combat : GameCombatData.Instance;
+		if ( inner is null || (!IsGen3 && !HaloDataStore.IsAvailable) ) return;
 
 		_primaryPath = def.WeaponPaths[0];
 		_primaryTag = ResolveWeaponTag( inner, _primaryPath );
@@ -121,7 +120,7 @@ public sealed partial class HavokVehicle
 			}
 		}
 
-		_combatData = new VehicleCombatData( inner, !IsHalo3 );
+		_combatData = new VehicleCombatData( inner, !IsGen3 );
 		if ( _secondaryFromSecondTrigger )
 		{
 			_primarySimKey = _primaryPath + "#0";
@@ -144,12 +143,12 @@ public sealed partial class HavokVehicle
 
 		if ( !Application.IsDedicatedServer )
 		{
-			if ( IsHalo3 )
+			if ( IsGen3 )
 			{
 				var h3 = Gen3Mount.Find( GameIdent )?.Combat;
-				Halo3SoundPlayer.PreloadWeapon( h3, _primaryPath );
+				Halo3SoundPlayer.PreloadWeapon( GameIdent, h3, _primaryPath );
 				if ( !string.IsNullOrEmpty( _secondaryPath ) && _secondaryPath != _primaryPath )
-					Halo3SoundPlayer.PreloadWeapon( h3, _secondaryPath );
+					Halo3SoundPlayer.PreloadWeapon( GameIdent, h3, _secondaryPath );
 			}
 			else
 			{
@@ -166,7 +165,7 @@ public sealed partial class HavokVehicle
 	{
 		if ( string.IsNullOrEmpty( path ) ) return null;
 		var tag = inner.Weapon( path );
-		if ( tag is not null || IsHalo3 ) return tag;
+		if ( tag is not null || IsGen3 ) return tag;
 		return HaloDataStore.Tag<WeaponTag>( path );
 	}
 
@@ -292,7 +291,7 @@ public sealed partial class HavokVehicle
 		var gunnerUnit = _gunner.IsValid() ? Halo2Unit.For( _gunner.GameObject ) : null;
 		var tick = (int)HaloTick.Count;
 		var effectChannel = Math.Clamp( slotIndex * 2 + barrelIndex, 0, 3 );
-		var autoaimWidth = IsHalo3 ? Gen3Mount.Find( GameIdent )?.Combat?.Spartan?.AutoaimWidth : null;
+		var autoaimWidth = IsGen3 ? Gen3Mount.Find( GameIdent )?.Combat?.Spartan?.AutoaimWidth : null;
 		var playEffect = shotCount <= 1 || !barrel.HasFlag( "use 1 firing effect per burst" );
 		var tracer = IsTracerShot( barrel.RoundsBetweenTracers, shotCount );
 
@@ -313,7 +312,7 @@ public sealed partial class HavokVehicle
 				}
 			}
 
-			if ( !IsHalo3 && !string.IsNullOrEmpty( barrel.Projectile ) )
+			if ( !IsGen3 && !string.IsNullOrEmpty( barrel.Projectile ) )
 				origin = ClearOwnVehicleHull( origin, aim );
 
 			var seed = SetTracerBit( CombatSim.ShotSeed( tick, GunShooter, slotIndex * 2 + barrelIndex ) + i * 7919, tracer );
@@ -360,14 +359,14 @@ public sealed partial class HavokVehicle
 
 		if ( !string.IsNullOrEmpty( barrel.Projectile ) )
 		{
-			if ( IsHalo3 )
+			if ( IsGen3 )
 			{
 				var projectile = Gen3Mount.Find( GameIdent )?.Combat?.Projectile( barrel.Projectile );
 				if ( projectile is not null )
 				{
 					var gunnerObj = gunner != Guid.Empty ? Scene.Directory.FindByGuid( gunner ) : null;
 					var tracer = (seed & 1) == 1;
-					Halo3Shots.Get( Scene )?.FireFromVehicle( gunnerObj, GameObject, RootVehicleObject, path, barrel, projectile, origin, aim, inherit, seed, Math.Clamp( error, -1f, 1f ), tracer, target );
+					Halo3Shots.Get( Scene )?.FireFromVehicle( GameIdent, gunnerObj, GameObject, RootVehicleObject, path, barrel, projectile, origin, aim, inherit, seed, Math.Clamp( error, -1f, 1f ), tracer, target );
 				}
 			}
 			else
@@ -393,20 +392,20 @@ public sealed partial class HavokVehicle
 			: FiringEffectEntry.ForShot( barrel.FiringEffects, shotCount );
 		var effectTag = entry?.FiringEffect;
 
-		if ( IsHalo3 )
+		if ( IsGen3 )
 		{
 			if ( string.IsNullOrEmpty( effectTag ) ) return;
 			if ( effectTag.EndsWith( ".lsnd", StringComparison.OrdinalIgnoreCase ) )
 			{
-				Halo3SoundPlayer.StartLoop( effectTag, origin, firstPerson: own, source: source, follow: GameObject );
+				Halo3SoundPlayer.StartLoop( GameIdent, effectTag, origin, firstPerson: own, source: source, follow: GameObject );
 				return;
 			}
 			if ( effectTag.EndsWith( ".snd!", StringComparison.OrdinalIgnoreCase ) )
 			{
-				Halo3SoundPlayer.Play( effectTag, origin, firstPerson: own, source: source, follow: GameObject );
+				Halo3SoundPlayer.Play( GameIdent, effectTag, origin, firstPerson: own, source: source, follow: GameObject );
 				return;
 			}
-			CarryOnGun( Halo3Weapon.Play( effectTag, origin, forward, firstPerson: false, localSound: own, source: source ), barrel, barrelIndex, origin );
+			CarryOnGun( Halo3Weapon.Play( GameIdent, effectTag, origin, forward, firstPerson: false, localSound: own, source: source ), barrel, barrelIndex, origin );
 			return;
 		}
 
@@ -444,9 +443,9 @@ public sealed partial class HavokVehicle
 		var own = gunner != Guid.Empty && PlayerController.FindLocalPlayer()?.Controller?.GameObject.Id == gunner;
 		var source = (GameObject.Id, "overheat", slotIndex);
 
-		if ( IsHalo3 )
+		if ( IsGen3 )
 		{
-			CarryOnGun( Halo3Weapon.Play( weapon.Overheated, origin, forward, firstPerson: false, localSound: own, source: source ), weapon.Barrel( 0 ), 0, origin );
+			CarryOnGun( Halo3Weapon.Play( GameIdent, weapon.Overheated, origin, forward, firstPerson: false, localSound: own, source: source ), weapon.Barrel( 0 ), 0, origin );
 			return;
 		}
 
@@ -654,7 +653,7 @@ public sealed partial class HavokVehicle
 	partial void DrawWeaponHud()
 	{
 		if ( Application.IsDedicatedServer || SeatOf( PlayerController.FindLocalPlayer() ) is null ) return;
-		if ( IsHalo3 ) global::Halo3.UI.Halo3WeaponHud.Ensure( Scene );
+		if ( IsGen3 ) global::Halo3.UI.Halo3WeaponHud.Ensure( Scene );
 		else global::Halo2.UI.Halo2WeaponHud.Ensure( Scene );
 	}
 
@@ -745,13 +744,13 @@ public sealed partial class HavokVehicle
 // Vehicle firing extension on Halo3Shots so vehicle projectiles launch from muzzle markers and ignore their own vehicle hull.
 public sealed partial class Halo3Shots
 {
-	internal void FireFromVehicle( GameObject attacker, GameObject vehicle, GameObject ignoreRoot, string weaponPath,
+	internal void FireFromVehicle( string game, GameObject attacker, GameObject vehicle, GameObject ignoreRoot, string weaponPath,
 		BarrelTag barrel, WeaponProjectile projectile, Vector3 origin, Vector3 aim, Vector3 inheritVelocity,
 		int seed, float error, bool tracer, Guid target = default, float damageScale = 1f )
 	{
-		if ( Data is null || barrel is null || projectile is null ) return;
+		var source = new Source( attacker.IsValid() ? attacker : vehicle, vehicle, weaponPath, game );
+		if ( DataOf( source ) is null || barrel is null || projectile is null ) return;
 
-		var source = new Source( attacker.IsValid() ? attacker : vehicle, vehicle, weaponPath );
 		var cone = projectile.ConicalSpread.FirstOrDefault();
 		var count = cone?.Count ?? Math.Max( 1, barrel.ProjectilesPerShot );
 		var identicalError = barrel.HasFlag( "projectiles have identical error" );
@@ -789,6 +788,7 @@ public sealed partial class Halo3Shots
 	void LaunchVehicleShot( Source source, GameObject ignoreRoot, WeaponProjectile p, Vector3 position, Vector3 velocity,
 		int seed, bool tracer, Guid target, float scale )
 	{
+		if ( DataOf( source ) is not { } data ) return;
 		var random = new HaloRandom( seed );
 		var shot = new Shot
 		{
@@ -810,7 +810,7 @@ public sealed partial class Halo3Shots
 		if ( Networking.IsHost && p.Timer is [> 0, ..] )
 			foreach ( var attachment in p.Attachments )
 				if ( attachment.Type?.EndsWith( ".effe" ) == true )
-					foreach ( var (part, _) in Data.ShotParts( attachment.Type ) )
+					foreach ( var (part, _) in data.ShotParts( attachment.Type ) )
 						if ( part.Type.Class.ToString() == "jpt!" ) shot.Burn = part.Type.ToString().Replace( '\\', '/' );
 
 		if ( !Application.IsDedicatedServer )
@@ -818,19 +818,19 @@ public sealed partial class Halo3Shots
 			shot.Attachment = p.TrailAttachment( false );
 			if ( shot.Attachment?.Type is { } trail )
 			{
-				var token = Halo3ParticleLibrary.Token( HaloPaths.WithoutExtension( trail ).Replace( '/', '\\' ) );
+				var token = Halo3ParticleLibrary.Token( source.Game, HaloPaths.WithoutExtension( trail ).Replace( '/', '\\' ) );
 				var events = Halo3ParticleLibrary.Of( token )?.Get( token )?.Tag?.Events;
 				shot.Tracer = events is { Count: > 0 } && events.All( e => e.ParticleSystems.Count == 0
 					&& e.Parts.Count > 0 && e.Parts.All( part => part.Type?.Class.ToString() == "cntl" ) );
 				if ( (tracer || !shot.Tracer) && events?.Any( e => e.ParticleSystems.Count > 0 || e.Parts.Count > 0 ) != false )
-					shot.Trail = Halo3Weapon.Play( trail, position, velocity.Normal, looping: true );
+					shot.Trail = Halo3Weapon.Play( source.Game, trail, position, velocity.Normal, looping: true );
 				if ( shot.Trail.IsValid() )
 				{
 					shot.Controls = EffectControls.Find( shot.Trail, Halo3ParticleEffects.ControlsName );
 					if ( shot.Tracer ) Halo3ParticleWorld.SeedTracer( shot.Trail, position );
 				}
 			}
-			if ( MountResources<Halo3Game>.LoadModel( p.Model ) is { } model )
+			if ( MountResources.LoadModel( source.Game, p.Model ) is { } model )
 			{
 				shot.Model = Scene.CreateLocalObject( "projectile" );
 				shot.Model.Tags.Add( "projectile" );

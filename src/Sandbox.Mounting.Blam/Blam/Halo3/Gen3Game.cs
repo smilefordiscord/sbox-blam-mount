@@ -147,5 +147,8 @@ public sealed record Gen3Game
 
 	public static bool IsGen3( string ident ) => For( ident ) is not null;
 
+	// Every Gen3 game, Halo 3 first.
+	public static IReadOnlyList<Gen3Game> All { get; } = [Halo3, Halo3Odst, HaloReach];
+
 	public override string ToString() => Ident;
 }

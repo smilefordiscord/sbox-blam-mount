@@ -45,10 +45,16 @@ public abstract class Gen3Mount : MccMount
 	}
 
 	// The active mount serving a game, or null.
-	internal static Gen3Mount Find( string ident ) => Find<Gen3Mount>( ident );
+	internal static Gen3Mount Find( string ident ) => string.IsNullOrEmpty( ident ) ? null : Find<Gen3Mount>( ident );
 
 	// The active mount a cache file belongs to, or null.
 	internal static Gen3Mount Of( CacheFile cache ) => cache is null ? null : Find( cache.Game.Ident );
+
+	// Every active Gen3 mount, Halo 3 first.
+	internal static IEnumerable<Gen3Mount> Active => Gen3Game.All.Select( g => Find( g.Ident ) ).Where( m => m is not null );
+
+	// The first active Gen3 mount, whose logger reports for what the games share (particles, the scene upkeep).
+	internal static Gen3Mount First => Active.FirstOrDefault();
 
 	internal string MapsDirectory => System.IO.Path.Combine( GameDirectory, "maps" );
 	internal string FmodDirectory => System.IO.Path.Combine( GameDirectory, "fmod", "pc" );
@@ -137,8 +143,9 @@ public abstract class Gen3Mount : MccMount
 		firstPerson.Register( context );
 		animationData.Register( context );
 		tagData.Register( context );
-		Profile.RegisterEquipment( context );
+		Profile.RegisterEquipment( context, Ident );
 		HavokVehicleCatalog.RegisterReader( Ident, ReadVehicleDefinition );
+		DeviceCatalog.RegisterReader( Ident, ReadDevices );
 		_vehicles.Register( context, Ident, Profile.Vehicles, unlisted: new( Profile.UnlistedVehicles, StringComparer.OrdinalIgnoreCase ) );
 		ShowInSpawnMenus( models.Paths );
 		IsMounted = true;
@@ -160,7 +167,7 @@ public abstract class Gen3Mount : MccMount
 				continue;
 
 			var icon = WeaponGlyph.Find( tag ) is { } glyph ? new WeaponIconLoader( cache.FilePath, glyph ) : null;
-			SandboxWeapons.Register<Halo3Weapon>( context, entry, ModelPath( model.Path ), icon );
+			SandboxWeapons.Register<Halo3Weapon>( context, entry, ModelPath( model.Path ), icon, setup: weapon => weapon.GameIdent = Ident );
 			registered.Add( entry.Tag );
 		}
 	}
@@ -174,6 +181,23 @@ public abstract class Gen3Mount : MccMount
 			if ( tag.Address == 0 || string.IsNullOrEmpty( tag.Path ) ) continue;
 			var preview = new ObjectTag( tag ).Model is { Address: not 0, Path.Length: > 0 } model ? ModelPath( model.Path ) : null;
 			_vehicles.Add( tag.Path, cache.FilePath, tag.Id, preview, preferred: cache.Type == CacheType.Multiplayer );
+		}
+	}
+
+	// A map's doors, switches, elevators and bridges (DeviceCatalog).
+	global::Blam.DeviceMapData ReadDevices( string mapName )
+	{
+		if ( !IsActive || IsClosed )
+			return null;
+
+		try
+		{
+			return Read( () => GetMap( mapName ) is { } cache ? global::Blam.Halo3.DeviceReader.Read( cache ) : null );
+		}
+		catch ( Exception e )
+		{
+			Logger.Warning( e, $"DeviceCatalog: couldn't read {Game.Title} devices for {mapName}: {e.Message}" );
+			return null;
 		}
 	}
 

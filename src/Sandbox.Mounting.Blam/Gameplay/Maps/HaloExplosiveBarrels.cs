@@ -148,8 +148,8 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 	// What blast LOS traces skip: units, triggers, shots, debris and ragdolls.
 	static readonly string[] BlastSightSkip = ["playercontroller", "player", "npc", "trigger", "projectile", "debris", "ragdoll", "viewmodel"];
 
-	static readonly Dictionary<string, PrefabFile> Halo3Prefabs = new( StringComparer.OrdinalIgnoreCase );
-	static readonly Dictionary<string, PrefabFile> Halo2Prefabs = new( StringComparer.OrdinalIgnoreCase );
+	// Effect prefabs by full mount path, null when not mounted.
+	static readonly Dictionary<string, PrefabFile> EffectPrefabs = new( StringComparer.OrdinalIgnoreCase );
 
 	sealed class ActiveAcceleration {
 		public BarrelAcceleration Data;
@@ -561,7 +561,7 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 		// Attach any effect-level looping sound (e.g. Halo 3 propane_tank venting_gas hiss, Halo 2 battery damage crackle).
 		var def = Definition ?? ExplosiveBarrelCatalog.Find( gameIdent, modelPath );
 		if ( def?.Effects.TryGetValue( effectPath, out var meta ) == true && !string.IsNullOrEmpty( meta.LoopingSound ) ) {
-			var resources = gameIdent == "halo3"
+			var resources = HaloGames.IsGen3( gameIdent )
 				? Gen3Mount.Find( gameIdent )?.Sounds.GetLoopingSound( meta.LoopingSound )
 				: gameIdent == "halo2"
 					? MccMount.Find<Halo2Mount>( "halo2" )?.Sounds?.GetLoopingSound( meta.LoopingSound )
@@ -601,13 +601,11 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 				return h2;
 		}
 
-		var key = looping ? $"{effectPath}__loop" : effectPath;
-		var cache = gameIdent == "halo3" ? Halo3Prefabs : Halo2Prefabs;
-		if ( !cache.TryGetValue( key, out var prefab ) || (prefab is not null && !prefab.IsValid) ) {
-			var full = $"mount://{gameIdent}/{key}.prefab";
+		var full = $"mount://{gameIdent}/{(looping ? $"{effectPath}__loop" : effectPath)}.prefab";
+		if ( !EffectPrefabs.TryGetValue( full, out var prefab ) || (prefab is not null && !prefab.IsValid) ) {
 			var mount = Sandbox.Mounting.Directory.Get( gameIdent );
 			prefab = mount?.GetByPath( full ) is not null ? PrefabFile.Load( full ) : null;
-			cache[key] = prefab;
+			EffectPrefabs[full] = prefab;
 		}
 		if ( prefab is null ) return null;
 
@@ -616,7 +614,7 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 
 		go.NetworkMode = NetworkMode.Never;
 		go.Tags.Add( LocalObjects.Tag );
-		if ( muteSounds && gameIdent == "halo3" )
+		if ( muteSounds && HaloGames.IsGen3( gameIdent ) )
 			go.Tags.Add( Halo3ParticleEffects.MuteSoundsTag );
 
 		go.Enabled = true;

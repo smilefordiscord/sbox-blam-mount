@@ -13,7 +13,8 @@ public sealed partial class Halo3Shots
 	{
 		var tag = weapon.Tag;
 		if ( tag?.DamagePyramidAngles is not [var yaw, var pitch, ..] || tag.DamagePyramidDepth <= 0 ) return false;
-		var source = new Source( weapon.Owner.GameObject, weapon.GameObject, weapon.WeaponTag );
+		var source = new Source( weapon.Owner.GameObject, weapon.GameObject, weapon.WeaponTag, weapon.GameIdent );
+		if ( DataOf( source ) is not { } data ) return false;
 		var eye = weapon.EyePosition;
 		var rotation = Rotation.LookAt( aim );
 		var reach = WorldUnits.ToInches( tag.DamagePyramidDepth );
@@ -37,12 +38,12 @@ public sealed partial class Halo3Shots
 		{
 			var victim = Halo2Unit.For( closest.GameObject );
 			var alive = victim is { IsAlive: true };
-			var material = Surface( closest, victim );
+			var material = Surface( data, closest, victim );
 			var damage = (empty ? tag.EmptyMeleeDamage : primary ? tag.LungeMeleeDamage : null)
 				?? tag.FirstHitMeleeDamage ?? tag.PlayerMeleeDamage;
-			var hadSound = Impact( tag.MaterialEffects, material, "melee", closest.HitPosition, closest.Normal, aim );
-			if ( !hadSound && Data.Damage( damage )?.Sound is { Length: > 0 } meleeSound )
-				Halo3Weapon.Play( meleeSound, closest.HitPosition + closest.Normal * 6f, closest.Normal );
+			var hadSound = Impact( data, tag.MaterialEffects, material, "melee", closest.HitPosition, closest.Normal, aim );
+			if ( !hadSound && data.Damage( damage )?.Sound is { Length: > 0 } meleeSound )
+				Halo3Weapon.Play( source.Game, meleeSound, closest.HitPosition + closest.Normal * 6f, closest.Normal );
 			var backsmack = victim is not null && IsBacksmack( aim, victim );
 			Damage( source, victim?.GameObject ?? closest.GameObject, damage, closest.HitPosition,
 				aim, MathF.Max( 1f, meleeScale ), (int)random.NextUInt(), "melee", material, backsmack: backsmack );
@@ -54,7 +55,7 @@ public sealed partial class Halo3Shots
 		{
 			var point = closest.Hit ? closest.HitPosition + closest.Normal : eye + aim * reach;
 			var normal = closest.Hit ? closest.Normal : -aim;
-			Halo3Weapon.Play( HammerImpact, point, normal );
+			Halo3Weapon.Play( source.Game, HammerImpact, point, normal );
 			EffectParts( source, HammerImpact, point, normal, ref random, 0, 1 );
 		}
 		return closest.Hit;
@@ -69,9 +70,9 @@ public sealed partial class Halo3Shots
 		return Vector3.Dot( facing.Normal, strike.Normal ) > 0.7f;
 	}
 
-	static string Surface( SceneTraceResult hit, Halo2Unit unit )
+	static string Surface( Halo3CombatData data, SceneTraceResult hit, Halo2Unit unit )
 	{
-		if ( unit is not null && Data.Spartan is { } spartan )
+		if ( unit is not null && data.Spartan is { } spartan )
 		{
 			var player = unit.Player;
 			var maximum = player?.MaxHealth > 0 ? player.MaxHealth : 100;
@@ -105,7 +106,7 @@ public sealed partial class Halo3Shots
 		return null;
 	}
 
-	static bool Impact( string foot, string material, string action, Vector3 point, Vector3 normal, Vector3 velocity,
+	static bool Impact( Halo3CombatData data, string foot, string material, string action, Vector3 point, Vector3 normal, Vector3 velocity,
 		string detonation = null )
 	{
 		if ( Application.IsDedicatedServer || foot is null ) return false;
@@ -123,21 +124,21 @@ public sealed partial class Halo3Shots
 			16 or 17 => MaterialEffectsTag.ProjectileImpact,
 			_ => -1
 		};
-		var (sound, effect) = Data.Impact( foot, material, kind );
+		var (sound, effect) = data.Impact( foot, material, kind );
 		for ( var fk = FallbackKind( kind ); fk >= 0 && (sound is null || effect is null); fk = FallbackKind( fk ) )
 		{
-			var (fs, fe) = Data.Impact( foot, material, fk );
+			var (fs, fe) = data.Impact( foot, material, fk );
 			sound ??= fs;
 			effect ??= fe;
 		}
 		if ( (sound is null || effect is null) && string.IsNullOrEmpty( material ) )
 		{
-			var (cs, ce) = Data.Impact( foot, "hard_terrain_concrete", kind );
+			var (cs, ce) = data.Impact( foot, "hard_terrain_concrete", kind );
 			sound ??= cs;
 			effect ??= ce;
 			for ( var fk = FallbackKind( kind ); fk >= 0 && (sound is null || effect is null); fk = FallbackKind( fk ) )
 			{
-				var (fs, fe) = Data.Impact( foot, "hard_terrain_concrete", fk );
+				var (fs, fe) = data.Impact( foot, "hard_terrain_concrete", fk );
 				sound ??= fs;
 				effect ??= fe;
 			}
@@ -145,11 +146,11 @@ public sealed partial class Halo3Shots
 		// Offset impact sounds slightly off the hit surface along the normal to avoid surface self-attenuation.
 		var soundPos = point + (normal.LengthSquared > 0.001f ? normal.Normal : Vector3.Up) * 6f;
 		// The laser's material response and ground detonation reference the same impact.
-		if ( effect?.Tag != detonation ) Halo3Weapon.Play( effect?.Tag, point, normal, velocity );
+		if ( effect?.Tag != detonation ) Halo3Weapon.Play( data.Game, effect?.Tag, point, normal, velocity );
 		if ( effect?.SecondaryTag != detonation && effect?.SecondaryTag != effect?.Tag )
-			Halo3Weapon.Play( effect?.SecondaryTag, point, normal, velocity );
-		Halo3Weapon.Play( sound?.Tag, soundPos, normal );
-		Halo3Weapon.Play( sound?.SecondaryTag, soundPos, normal );
+			Halo3Weapon.Play( data.Game, effect?.SecondaryTag, point, normal, velocity );
+		Halo3Weapon.Play( data.Game, sound?.Tag, soundPos, normal );
+		Halo3Weapon.Play( data.Game, sound?.SecondaryTag, soundPos, normal );
 		return sound?.Tag is not null || sound?.SecondaryTag is not null;
 	}
 
@@ -161,7 +162,7 @@ public sealed partial class Halo3Shots
 
 	void Area( Source source, string damage, Vector3 origin, Vector3 normal, float scale, int seed )
 	{
-		if ( !Networking.IsHost || !(scale > 0) || Data.Damage( damage ) is not { CutoffRadius: > 0 } tag ) return;
+		if ( !Networking.IsHost || !(scale > 0) || DataOf( source )?.Damage( damage ) is not { CutoffRadius: > 0 } tag ) return;
 		var cutoff = WorldUnits.ToInches( tag.CutoffRadius );
 		void Apply( GameObject target, Vector3 point, Vector3 center )
 		{
@@ -206,7 +207,8 @@ public sealed partial class Halo3Shots
 	static void Damage( Source source, GameObject target, string damage, Vector3 point, Vector3 direction, float scale,
 		int seed, string kind, string material = null, bool head = false, Vector3? origin = null, float falloff = 1, bool backsmack = false )
 	{
-		if ( !Networking.IsHost || !target.IsValid() || !(scale > 0) || Data?.Damage( damage ) is not { } tag ) return;
+		var data = DataOf( source );
+		if ( !Networking.IsHost || !target.IsValid() || !(scale > 0) || data?.Damage( damage ) is not { } tag ) return;
 		var random = new HaloRandom( seed );
 		var points = HaloDamage.Amount( tag, falloff, ref random ) * scale;
 		var headshot = false;
@@ -216,7 +218,7 @@ public sealed partial class Halo3Shots
 		if ( tag.SideEffect == "emp" && target.GetComponentInParent<HaloVehicle>() is { } vehicle )
 			Halo3VehicleEmp.Apply( vehicle, 3.5f );
 
-		if ( unit is not null && Data.Spartan is { } spartan )
+		if ( unit is not null && data.Spartan is { } spartan )
 		{
 			var player = unit.Player;
 			var maximum = player?.MaxHealth > 0 ? player.MaxHealth : 100;

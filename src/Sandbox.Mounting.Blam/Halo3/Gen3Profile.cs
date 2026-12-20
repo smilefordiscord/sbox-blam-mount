@@ -30,7 +30,7 @@ sealed record Gen3Profile
 	public required IReadOnlySet<string> UnlistedVehicles { get; init; }
 
 	// Registers the game's grenades, powerups and equipment.
-	public required Action<MountContext> RegisterEquipment { get; init; }
+	public required Action<MountContext, string> RegisterEquipment { get; init; }
 
 	// Readable names for well-known bipeds; the rest are titled after their render model tag.
 	public required IReadOnlyDictionary<string, string> PlayerModelTitles { get; init; }
@@ -54,7 +54,7 @@ sealed record Gen3Profile
 			"warthog_snow", "warthog_gauss_snow", "mongoose_snow", "ghost_snow", "scorpion_snow",
 			"hornet_lite", "machinegun_turret", "plasma_cannon", "missile_pod",
 		},
-		RegisterEquipment = SandboxEquipment.RegisterHalo3,
+		RegisterEquipment = SandboxEquipment.RegisterGen3,
 		PlayerModelTitles = new Dictionary<string, string>( StringComparer.OrdinalIgnoreCase )
 		{
 			["masterchief"] = "Master Chief",

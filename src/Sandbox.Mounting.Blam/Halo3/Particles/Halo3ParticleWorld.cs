@@ -86,7 +86,7 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		}
 		catch ( Exception e )
 		{
-			Gen3Mount.Find( global::Blam.Halo3.Gen3Game.Halo3.Ident )?.Logger.Warning( e, $"Halo 3 particles: {e.Message}" );
+			Gen3Mount.First?.Logger.Warning( e, $"Halo 3 particles: {e.Message}" );
 		}
 	}
 
@@ -110,8 +110,8 @@ sealed partial class Halo3ParticleWorld : Component, Component.ExecuteInEditor, 
 		return false;
 	}
 
-	// Watching for scenes with Halo 3 effects.
-	static readonly SceneFeature Feature = SceneFeature.Of<Halo3ParticleWorld>( "halo 3 particles", typeof( Halo3Mount ), scene => scene.FindAllWithTag( Halo3ParticleEffects.RootTag ).Any(), "Couldn't add Halo 3 particles", prefabScenes: false );
+	// Watching for scenes with Gen3 effects; every Gen3 mount shares it.
+	static readonly SceneFeature Feature = SceneFeature.Of<Halo3ParticleWorld>( "halo 3 particles", null, scene => scene.FindAllWithTag( Halo3ParticleEffects.RootTag ).Any(), "Couldn't add Halo 3 particles", prefabScenes: false );
 
 	public static void Watch() => SceneWatcher.Watch( Feature );
 }

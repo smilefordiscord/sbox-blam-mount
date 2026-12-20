@@ -2,6 +2,7 @@ using System;
 using Blam;
 using Halo.Vehicles;
 using HaloShared;
+using Sandbox.Mounting.Blam;
 using Sandbox.Mounting.Blam.Halo1;
 using Sandbox.Mounting.Blam.Halo2;
 using Sandbox.Mounting.Blam.Halo3;
@@ -9,14 +10,12 @@ using WorldUnits = HaloShared.WorldUnits;
 
 namespace HaloWeapons;
 
-// Enforces Halo CE, Halo 2 and Halo 3 scenario kill trigger volumes and abyss fall-death thresholds
+// Enforces Halo CE, Halo 2 and Gen3 scenario kill trigger volumes and abyss fall-death thresholds
 // on the host during play, and configures Snowbound's shield doors (airlock_field*) on every peer
 // so players pass through while bullets and projectiles are blocked.
 public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	[ConVar( "halo_kill_volumes", ConVarFlags.Replicated | ConVarFlags.Saved, Help = "Kills players, NPCs and vehicles entering Halo map kill trigger volumes or falling below the map abyss floor." )]
 	public static bool KillVolumesEnabled { get; set; } = true;
-
-	enum HazardGame { None, Halo1, Halo2, Halo3 }
 
 	sealed record MapHazards( IReadOnlyList<KillVolumeBox> Volumes, float? AbyssZ ) {
 		public bool HasAny => Volumes.Count > 0 || AbyssZ.HasValue;
@@ -44,7 +43,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 	readonly List<HaloVehicle> _vehicleBuffer = new();
 	readonly List<GameObject> _pruneBuffer = new();
 	GameObject _marker;
-	HazardGame _game;
+	string _game;
 	string _mapName;
 	MapHazards _hazards;
 	bool _shieldDoorsConfigured;
@@ -65,7 +64,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 
 		// Snowbound shield doors are non-networked map placements, so tag them locally on every peer
 		// (host + clients) so client-side PlayerController prediction walks smoothly through them.
-		if ( _game == HazardGame.Halo3 && !_shieldDoorsConfigured && _nextDoorScan <= 0 ) {
+		if ( HaloGames.IsGen3( _game ) && !_shieldDoorsConfigured && _nextDoorScan <= 0 ) {
 			_nextDoorScan = ShieldDoorScanInterval;
 			ConfigureShieldDoors();
 		}
@@ -93,72 +92,36 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		_lastDamageAt.Clear();
 	}
 
-	(GameObject Marker, HazardGame Game, string MapName) FindMapMarker() {
-		var found = ScanRoot( Scene );
-		if ( found.Game != HazardGame.None ) return found;
+	(GameObject Marker, string Game, string MapName) FindMapMarker() {
+		if ( HaloSceneMarkers.FindIn( Scene ) is { } found ) return (found.Object, found.Game, found.Map);
 
 		foreach ( var instance in Scene.GetAllComponents<MapInstance>() ) {
 			if ( !instance.IsValid() || !instance.IsLoaded ) continue;
-			found = ScanRoot( instance.GameObject );
-			if ( found.Game != HazardGame.None ) return found;
+			if ( HaloSceneMarkers.FindIn( instance.GameObject ) is { } inside ) return (inside.Object, inside.Game, inside.Map);
 		}
 
 		// Fallback to Scene.Source path (e.g. mount://halo2/maps/lockout.scene).
-		if ( Scene.Source?.ResourcePath is { Length: > 0 } path ) {
-			if ( TryParseScenePath( path, "haloce", out var ce ) ) return (null, HazardGame.Halo1, ce);
-			if ( TryParseScenePath( path, "halo2", out var h2 ) ) return (null, HazardGame.Halo2, h2);
-			if ( TryParseScenePath( path, "halo3", out var h3 ) ) return (null, HazardGame.Halo3, h3);
-		}
+		if ( Scene.Source?.ResourcePath is { Length: > 0 } path && TryParseScenePath( path, out var game, out var map ) )
+			return (null, game, map);
 
-		return (null, HazardGame.None, null);
+		return (null, null, null);
 	}
 
-	static (GameObject Marker, HazardGame Game, string MapName) ScanRoot( GameObject root ) {
-		if ( !root.IsValid() ) return (null, HazardGame.None, null);
-
-		foreach ( var child in root.Children ) {
-			if ( !child.IsValid() ) continue;
-
-			if ( child.Tags.Has( "halo_map", false ) ) {
-				const string prefix = "halo_map_";
-				var tag = child.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) );
-				var map = tag is not null ? tag[prefix.Length..] : child.Name;
-				if ( !string.IsNullOrEmpty( map ) )
-					return (child, HazardGame.Halo1, map);
-			}
-
-			if ( child.Tags.Has( "halo2_map", false ) ) {
-				const string prefix = "halo2 map: ";
-				var map = child.Name.StartsWith( prefix, StringComparison.OrdinalIgnoreCase )
-					? child.Name[prefix.Length..]
-					: child.Name;
-				if ( !string.IsNullOrEmpty( map ) )
-					return (child, HazardGame.Halo2, map);
-			}
-
-			if ( child.Tags.Has( "halo3_screen_effects", false ) ) {
-				const string prefix = "halo3 screen effects: ";
-				var map = child.Name.StartsWith( prefix, StringComparison.OrdinalIgnoreCase )
-					? child.Name[prefix.Length..]
-					: child.Name;
-				if ( !string.IsNullOrEmpty( map ) )
-					return (child, HazardGame.Halo3, map);
-			}
-		}
-
-		return (null, HazardGame.None, null);
-	}
-
-	static bool TryParseScenePath( string path, string ident, out string mapName ) {
+	static bool TryParseScenePath( string path, out string game, out string mapName ) {
+		game = null;
 		mapName = null;
-		var prefix = $"mount://{ident}/maps/";
-		if ( !path.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) ) return false;
-		mapName = System.IO.Path.GetFileNameWithoutExtension( path[prefix.Length..] );
+		const string scheme = "mount://";
+		var slash = path.StartsWith( scheme, StringComparison.OrdinalIgnoreCase ) ? path.IndexOf( '/', scheme.Length ) : -1;
+		if ( slash < 0 || !path[(slash + 1)..].StartsWith( "maps/", StringComparison.OrdinalIgnoreCase ) ) return false;
+		var ident = path[scheme.Length..slash].ToLowerInvariant();
+		if ( ident is not ("haloce" or "halo2") && !HaloGames.IsGen3( ident ) ) return false;
+		game = ident;
+		mapName = System.IO.Path.GetFileNameWithoutExtension( path[(slash + 1 + "maps/".Length)..] );
 		return !string.IsNullOrEmpty( mapName );
 	}
 
-	static MapHazards LoadHazards( HazardGame game, string mapName ) {
-		if ( game == HazardGame.None || string.IsNullOrWhiteSpace( mapName ) )
+	static MapHazards LoadHazards( string game, string mapName ) {
+		if ( game is null || string.IsNullOrWhiteSpace( mapName ) )
 			return null;
 
 		var key = $"{game}:{mapName}";
@@ -170,7 +133,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		MapHazards loaded = null;
 		try {
 			switch ( game ) {
-				case HazardGame.Halo1: {
+				case "haloce": {
 					var mount = Sandbox.Mounting.Blam.MccMount.Find<HaloCeMount>( "haloce" );
 					var mapsDir = System.IO.Path.GetDirectoryName( mount?.Bitmaps?.FilePath );
 					if ( mount is not null && !string.IsNullOrEmpty( mapsDir ) ) {
@@ -182,15 +145,15 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					}
 					break;
 				}
-				case HazardGame.Halo2: {
+				case "halo2": {
 					if ( Sandbox.Mounting.Blam.MccMount.Find<Halo2Mount>( "halo2" )?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo2.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
 					}
 					break;
 				}
-				case HazardGame.Halo3: {
-					if ( Gen3Mount.Find( Halo3Game.Ident )?.GetMap( mapName ) is { } cache ) {
+				default: {
+					if ( Gen3Mount.Find( game )?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo3.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
 					}

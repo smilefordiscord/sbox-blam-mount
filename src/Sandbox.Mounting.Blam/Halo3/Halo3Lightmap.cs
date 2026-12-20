@@ -366,14 +366,27 @@ sealed class Halo3ObjectLighting
 		|| renderer.GameObject.Tags.Has( "viewmodel" )
 		|| renderer.GameObject.Tags.Has( "firstperson" );
 
-	// Mounted Halo 3 object models (mount://halo3/...) use probe lighting; without a scenario placement tag they belong to Halo3DynamicObjectLights rather than an unlit Halo3ObjectRecords row.
+	// Mounted Gen3 object models (mount://<gen3 ident>/...) use probe lighting; without a scenario placement tag they belong to Halo3DynamicObjectLights rather than an unlit Halo3ObjectRecords row.
 	static bool IsDynamicObjectModel( ModelRenderer renderer )
 	{
 		var path = renderer.Model?.ResourcePath;
 		if ( string.IsNullOrEmpty( path ) )
 			return false;
-		return path.StartsWith( "mount://halo3/", StringComparison.OrdinalIgnoreCase )
-			|| path.Contains( "_fp", StringComparison.OrdinalIgnoreCase );
+		return IsGen3MountPath( path ) || path.Contains( "_fp", StringComparison.OrdinalIgnoreCase );
+	}
+
+	static bool IsGen3MountPath( string path )
+	{
+		const string scheme = "mount://";
+		if ( !path.StartsWith( scheme, StringComparison.OrdinalIgnoreCase ) )
+			return false;
+		var rest = path.AsSpan( scheme.Length );
+		foreach ( var game in Gen3Game.All )
+		{
+			if ( rest.Length > game.Ident.Length && rest[game.Ident.Length] == '/' && rest.StartsWith( game.Ident, StringComparison.OrdinalIgnoreCase ) )
+				return true;
+		}
+		return false;
 	}
 
 	static string TagOf( GameObject go ) => go?.Tags.TryGetAll().FirstOrDefault( t => t.StartsWith( PlacementTagPrefix, StringComparison.Ordinal ) );

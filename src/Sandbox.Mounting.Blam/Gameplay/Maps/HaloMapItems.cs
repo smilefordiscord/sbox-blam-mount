@@ -3,6 +3,7 @@ using Halo;
 using Halo.Data;
 using Halo.Vehicles;
 using HaloShared;
+using Sandbox.Mounting.Blam;
 
 namespace HaloWeapons;
 
@@ -12,10 +13,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	[ConVar( "halo_map_items", ConVarFlags.Replicated | ConVarFlags.Saved, Help = "Halo maps' own weapons and vehicles in Sandbox: 0 leaves them out, 1 makes them real ones to pick up and drive." )]
 	public static bool Enabled { get; set; }
 
-	enum MapGame { HaloCe, Halo2, Halo3 }
-
-	// The marker each game's scene loader leaves at a map's root (CE's also tagged halo_map_<map name>), and the groups its placed objects are in.
-	static readonly (string Tag, MapGame Game)[] Markers = [("halo_map", MapGame.HaloCe), ("halo2_map", MapGame.Halo2), ("halo3_screen_effects", MapGame.Halo3)];
+	// The groups a map's placed objects are in, beside its HaloSceneMarkers marker.
 	static readonly string[] Groups = ["objects", "netgame items", "multiplayer"];
 
 	// How far (wu) a multiplayer item may lie from its spawn and still hold it.
@@ -48,7 +46,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 
 	readonly List<Map> _maps = new();
 	readonly List<MapInstance> _mapInstances = new();
-	readonly List<(GameObject Marker, MapGame Game)> _pendingMarkers = new();
+	readonly List<(GameObject Marker, string Game)> _pendingMarkers = new();
 	readonly List<GameObject> _groups = new();
 	TimeUntil _nextUpdate;
 	bool _shown;
@@ -88,15 +86,9 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		return false;
 	}
 
-	static bool TryGetMarkerGame( GameObject marker, out MapGame game ) {
-		for ( var i = 0; i < Markers.Length; i++ ) {
-			if ( marker.Tags.Has( Markers[i].Tag ) ) {
-				game = Markers[i].Game;
-				return true;
-			}
-		}
-		game = default;
-		return false;
+	static bool TryGetMarkerGame( GameObject marker, out string game ) {
+		game = HaloSceneMarkers.Read( marker )?.Game;
+		return game is not null;
 	}
 
 	static bool IsGroupName( string name ) {
@@ -125,7 +117,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		for ( var i = 0; i < _pendingMarkers.Count; i++ ) {
 			var (marker, game) = _pendingMarkers[i];
 			var map = new Map { Marker = marker };
-			var data = game == MapGame.HaloCe ? CeMap( marker ) : null;
+			var data = game == "haloce" ? CeMap( marker ) : null;
 			for ( var g = 0; g < _groups.Count; g++ ) {
 				var group = _groups[g];
 				foreach ( var placed in group.Children )
@@ -151,13 +143,14 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	}
 
 	// A placed weapon, vehicle or piece of equipment, with what makes it real if the mount can. Null for anything else, or one placed off (another game type's, or only a script creates it).
-	static Item Find( MapGame game, HaloMapData data, GameObject placed ) {
+	static Item Find( string game, HaloMapData data, GameObject placed ) {
 		if ( !placed.Enabled ) return null;
-		var prefix = game == MapGame.Halo3 ? "halo3_" : "";
+		var gen3 = HaloGames.IsGen3( game );
+		var prefix = gen3 ? "halo3_" : "";
 		var vehicle = placed.Tags.Has( prefix + "vehicle" );
 		var weapon = placed.Tags.Has( prefix + "weapon" );
 		var equipment = placed.Tags.Has( prefix + "equipment" )
-			|| (game == MapGame.Halo3 && (placed.Tags.Has( "halo3_mp_powerup" ) || placed.Tags.Has( "halo3_mp_equipment" )));
+			|| (gen3 && (placed.Tags.Has( "halo3_mp_powerup" ) || placed.Tags.Has( "halo3_mp_equipment" )));
 		if ( !vehicle && !weapon && !equipment ) return null;
 
 		var item = new Item {
@@ -168,41 +161,41 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 			RespawnSeconds = IndexOf( placed, "respawn_" ) ?? 0,
 		};
 
-		if ( game == MapGame.HaloCe ) {
+		if ( game == "haloce" ) {
 			var tag = data is not null ? TagOf( data, placed, vehicle ) : null;
 			if ( vehicle && tag is not null && VehicleDefinition.Get( tag ) is not null ) {
-				item.Prefab = Prefab<HaloCeGame>( SandboxVehicles.PrefabPath( tag ) );
+				item.Prefab = Prefab( game, SandboxVehicles.PrefabPath( tag ) );
 				if ( item.Prefab is null ) item.VehicleTag = tag;
 			}
 			else if ( weapon && tag is not null && HaloDataStore.Game?.Weapon( tag ) is not null ) {
-				item.Prefab = Prefab<HaloCeGame>( $"entities/weapons/{FileName( tag ).Replace( ' ', '_' )}.prefab" );
+				item.Prefab = Prefab( game, $"entities/weapons/{FileName( tag ).Replace( ' ', '_' )}.prefab" );
 			}
 			else if ( equipment && EquipmentPrefabPath( game, tag ?? placed.Name ) is { } eqPath ) {
-				item.Prefab = Prefab<HaloCeGame>( eqPath );
+				item.Prefab = Prefab( game, eqPath );
 			}
 		}
 		else if ( vehicle ) {
 			var file = PlacementName( placed );
 			// Halo 2 uses one Warthog tag and places the variant's turret as a named child.
-			if ( game == MapGame.Halo2 && file.Contains( "warthog", StringComparison.OrdinalIgnoreCase )
+			if ( game == "halo2" && file.Contains( "warthog", StringComparison.OrdinalIgnoreCase )
 				&& (placed.Name.Contains( "gauss", StringComparison.OrdinalIgnoreCase ) || placed.Tags.Has( "variant_gauss" )
 					|| placed.Children.Any( child => child.Tags.Has( "attached" ) && child.Name.Equals( "gauss", StringComparison.OrdinalIgnoreCase ) )) )
 				file = "warthog_gauss";
 
 			var path = SandboxVehicles.PrefabPath( file );
-			item.Prefab = game == MapGame.Halo2 ? Prefab<Halo2.Combat.Halo2Game>( path ) : Prefab<Halo3Game>( path );
+			item.Prefab = Prefab( game, path );
 		}
-		else if ( game == MapGame.Halo2 ) {
+		else if ( game == "halo2" ) {
 			if ( weapon )
-				item.Prefab = Prefab<Halo2.Combat.Halo2Game>( $"entities/weapons/{placed.Name.Replace( ' ', '_' )}.prefab" );
+				item.Prefab = Prefab( game, $"entities/weapons/{placed.Name.Replace( ' ', '_' )}.prefab" );
 			else if ( equipment && EquipmentPrefabPath( game, placed.Name ) is { } eqPath )
-				item.Prefab = Prefab<Halo2.Combat.Halo2Game>( eqPath );
+				item.Prefab = Prefab( game, eqPath );
 		}
-		else if ( game == MapGame.Halo3 ) {
+		else if ( gen3 ) {
 			if ( weapon )
-				item.Prefab = Prefab<Halo3Game>( SandboxWeapons.PrefabPath( PlacementName( placed ) ) );
+				item.Prefab = Prefab( game, SandboxWeapons.PrefabPath( PlacementName( placed ) ) );
 			else if ( equipment && EquipmentPrefabPath( game, placed.Name ) is { } h3Path )
-				item.Prefab = Prefab<Halo3Game>( h3Path );
+				item.Prefab = Prefab( game, h3Path );
 		}
 
 		return item;
@@ -215,7 +208,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	}
 
 	// Maps a placed Halo CE, Halo 2 or Halo 3 equipment/powerup tag or object name to its SandboxEquipment prefab path, or null.
-	static string EquipmentPrefabPath( MapGame game, string nameOrTag ) {
+	static string EquipmentPrefabPath( string game, string nameOrTag ) {
 		if ( string.IsNullOrEmpty( nameOrTag ) ) return null;
 		var key = nameOrTag.ToLowerInvariant().Replace( '\\', '/' );
 
@@ -229,7 +222,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 			return SandboxEquipment.ActiveCamoPath;
 
 		// Halo CE / Halo 2 grenades placed as equipment.
-		if ( game is MapGame.HaloCe or MapGame.Halo2 ) {
+		if ( game is "haloce" or "halo2" ) {
 			if ( key.Contains( "frag" ) && key.Contains( "grenade" ) )
 				return SandboxEquipment.FragGrenadePath;
 			if ( key.Contains( "plasma" ) && key.Contains( "grenade" ) )
@@ -237,7 +230,7 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 		}
 
 		// Halo 3 deployable MP equipment.
-		if ( game == MapGame.Halo3 ) {
+		if ( HaloGames.IsGen3( game ) ) {
 			for ( int i = 0; i < SandboxEquipment.Halo3Grenades.Length; i++ )
 				if ( key.Contains( SandboxEquipment.Halo3Grenades[i].Tag ) )
 					return SandboxEquipment.Halo3GrenadePath( i );
@@ -285,9 +278,9 @@ public sealed class HaloMapItems : GameObjectSystem<HaloMapItems> {
 	static string FileName( string tagPath ) => System.IO.Path.GetFileNameWithoutExtension( tagPath.Replace( '\\', '/' ) );
 
 	// A prefab the game's mount registers (mount://<ident>/<path>), or null.
-	static GameObject Prefab<TGame>( string path ) where TGame : IHaloGame {
-		var full = $"mount://{TGame.Ident}/{path}";
-		return GameMount<TGame>.Mount?.GetByPath( full ) is not null ? GameObject.GetPrefab( full ) : null;
+	static GameObject Prefab( string game, string path ) {
+		var full = $"mount://{game}/{path}";
+		return Sandbox.Mounting.Directory.Get( game )?.GetByPath( full ) is not null ? GameObject.GetPrefab( full ) : null;
 	}
 
 	// Shows the map's items as halo_map_items says: hidden, or the real ones in place of their models.

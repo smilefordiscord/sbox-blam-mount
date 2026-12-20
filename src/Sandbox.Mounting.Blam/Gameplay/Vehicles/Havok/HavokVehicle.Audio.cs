@@ -28,7 +28,7 @@ public sealed partial class HavokVehicle
 		foreach ( var attachment in def.Attachments )
 		{
 			if ( attachment.Kind != "lsnd" || string.IsNullOrEmpty( attachment.TagPath ) ) continue;
-			var player = IsHalo2 ? Halo2Sounds.CreateLoop( attachment.TagPath, this ) : Halo3SoundPlayer.CreateLoop( attachment.TagPath, this );
+			var player = !IsGen3 ? Halo2Sounds.CreateLoop( attachment.TagPath, this ) : Halo3SoundPlayer.CreateLoop( GameIdent, attachment.TagPath, this );
 			if ( player is not null ) _loops.Add( new VehicleLoop( attachment, player ) );
 		}
 	}
@@ -36,9 +36,9 @@ public sealed partial class HavokVehicle
 	void PlayVehicleSound( string tag, Vector3 position, float scale )
 	{
 		if ( string.IsNullOrEmpty( tag ) ) return;
-		var handle = IsHalo2
+		var handle = !IsGen3
 			? Halo2Sounds.Play( tag, position, source: this, scale: scale )
-			: Halo3SoundPlayer.Play( tag, position, source: this, scale: scale );
+			: Halo3SoundPlayer.Play( GameIdent, tag, position, source: this, scale: scale );
 		if ( handle is not null ) _oneShots.Add( handle );
 	}
 

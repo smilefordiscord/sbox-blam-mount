@@ -749,7 +749,7 @@ sealed partial class Halo3ParticleWorld
 		}
 		catch ( Exception e )
 		{
-			Gen3Mount.Find( Gen3Game.Halo3.Ident )?.Logger.Warning( $"Couldn't draw Halo 3 beam/contrail: {e.Message}" );
+			Gen3Mount.First?.Logger.Warning( $"Couldn't draw Halo 3 beam/contrail: {e.Message}" );
 		}
 	}
 

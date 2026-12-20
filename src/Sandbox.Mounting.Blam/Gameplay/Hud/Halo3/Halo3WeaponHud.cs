@@ -33,6 +33,11 @@ public sealed class Halo3WeaponHud : Component
 
 	static readonly ConditionalWeakTable<Scene, Halo3WeaponHud> _byScene = new();
 
+	/// <summary>
+	/// The Gen3 mount whose HUD it draws: the held weapon's, or the ridden vehicle's.
+	/// </summary>
+	[Property] public string GameIdent { get; set; } = "halo3";
+
 	public static void Ensure( Scene scene )
 	{
 		if ( scene is null ) return;
@@ -57,6 +62,7 @@ public sealed class Halo3WeaponHud : Component
 	readonly Dictionary<PageKey, Texture> _textures = new();
 	readonly Dictionary<(string Path, int Sequence), Texture> _highResScopes = new();
 	HighResScopes _scopeSource;
+	string _scopeGame;
 	HaloHudRenderer _renderer;
 	WeaponHudData _data;
 	Vector2 _screen;
@@ -93,12 +99,14 @@ public sealed class Halo3WeaponHud : Component
 	{
 		var player = PlayerController.FindLocalPlayer();
 		var weapon = player?.GetComponent<BaseInventoryComponent>()?.ActiveItem as Halo3Weapon;
-		var combat = Gen3Mount.Find( Halo3Game.Ident )?.Combat;
 		var camera = Scene.Camera;
 		// A passenger's weapon keeps its HUD in the seat's third person camera; a driver's or gunner's is put away.
 		var seated = HavokRiderHud.For( player );
 		if ( weapon?.Tag is null || (seated is null ? !weapon.IsSupportWeapon && HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) : !seated.AllowsWeapons) ) weapon = null;
-		var rider = seated is { IsHalo3: true } ? seated : null;
+		var rider = seated is { IsGen3: true } ? seated : null;
+		if ( (rider?.Game ?? weapon?.GameIdent) is { } game )
+			GameIdent = game;
+		var combat = Gen3Mount.Find( GameIdent )?.Combat;
 		if ( combat is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) )
 		{
 			_renderer?.Clear();
@@ -460,7 +468,11 @@ public sealed class Halo3WeaponHud : Component
 		if ( string.IsNullOrEmpty( path ) ) return null;
 		var key = (path, sprite.Sequence);
 		if ( _highResScopes.TryGetValue( key, out var cached ) ) return cached;
-		_scopeSource ??= Gen3Mount.Find( Halo3Game.Ident ) is { } scopeMount ? HighResScopes.LoadFromMcc( scopeMount.MccDirectory, scopeMount.Profile.HighResScopes ) : HighResScopes.LoadFromMcc( null );
+		if ( _scopeGame != GameIdent )
+		{
+			_scopeGame = GameIdent;
+			_scopeSource = Gen3Mount.Find( GameIdent ) is { } scopeMount ? HighResScopes.LoadFromMcc( scopeMount.MccDirectory, scopeMount.Profile.HighResScopes ) : HighResScopes.LoadFromMcc( null );
+		}
 		Texture texture = null;
 		if ( _scopeSource.TryGet( path, sprite.Sequence, out var pixels ) )
 		{

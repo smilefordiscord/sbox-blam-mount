@@ -7,7 +7,7 @@ namespace Sandbox.Mounting.Blam.Halo3;
 // Built from engine components and tags only (Halo3ParticleEffects marks the root, Halo3ParticleWorld plays it). The root's +X is the effect's forward; each location (marker) the effect names is a child of that name ("" is the root) for a game to move onto its model's marker.
 static class Halo3Effects
 {
-	public static string PrefabName( string tagPath, bool looping ) => $"{Halo3Mount.ResourcePath( tagPath )}{(looping ? "__loop" : "")}.prefab";
+	public static string PrefabName( string tagPath, bool looping ) => $"{Gen3Mount.ResourcePath( tagPath )}{(looping ? "__loop" : "")}.prefab";
 
 	// Every effect of the map, unless an earlier map registered it.
 	public static void Register( Gen3Mount mount, MountContext context, CacheFile cache, HashSet<string> registered )
@@ -71,7 +71,7 @@ static class Halo3Effects
 				go.LocalRotation = Rotation.LookAt( Vector3.Backward, Vector3.Up );
 		}
 
-		Halo3ParticleEffects.Mark( root, effect.Tag.Path, looping, a, b, mapName );
+		Halo3ParticleEffects.Mark( root, effect.Tag.Cache.Game.Ident, effect.Tag.Path, looping, a, b, mapName );
 		var definition = Gen3Mount.Of( effect.Tag.Cache )?.Particles.Effect( effect.Tag );
 		return (definition?.LongestRun ?? 0) + (definition?.LongestLife ?? 0);
 	}
@@ -233,7 +233,7 @@ sealed class LevelEffects( Gen3Mount mount )
 					}
 				}
 				else
-					Halo3ParticleEffects.Mark( site, attachment.Type.Path, looping: true, mapName: attachment.Type.Cache.Name );
+					Halo3ParticleEffects.Mark( site, attachment.Type.Cache.Game.Ident, attachment.Type.Path, looping: true, mapName: attachment.Type.Cache.Name );
 				count++;
 			}
 		}

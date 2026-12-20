@@ -87,6 +87,9 @@ sealed class Halo3CombatData( FirstPersonViews views, string ident ) : ICombatDa
 	public int GrenadeTypes => 4;
 	public readonly MountPrefabs Effects = new( () => Gen3Mount.Find( ident ), ident, waitsForMount: true );
 
+	// The mount ident of the game the data comes from.
+	public string Game => ident;
+
 	public void Collect( CacheFile cache ) {
 		Hud.Collect( cache );
 		foreach ( var tag in cache.Tags ) {

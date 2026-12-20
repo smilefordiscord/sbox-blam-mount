@@ -57,7 +57,7 @@ public sealed class Halo2WeaponHud : Component {
 		// A passenger's weapon keeps its HUD in the seat's third person camera; a driver's or gunner's is put away.
 		var seated = HavokRiderHud.For( player );
 		if ( weapon?.Tag is null || (seated is null ? HaloSandboxWeapon.SeenFromOutside( weapon.Owner?.Controller, Scene ) : !seated.AllowsWeapons) ) weapon = null;
-		var rider = seated is { IsHalo3: false } ? seated : null;
+		var rider = seated is { IsGen3: false } ? seated : null;
 		if ( hud is null || (weapon is null && rider is null) || player.Health <= 0 || !camera.IsValid() || camera.RenderExcludeTags.Has( "ui" ) ) {
 			_renderer.Clear();
 			return;

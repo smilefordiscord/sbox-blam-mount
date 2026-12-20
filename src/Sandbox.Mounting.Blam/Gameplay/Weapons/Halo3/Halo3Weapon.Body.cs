@@ -12,7 +12,7 @@ public sealed partial class Halo3Weapon
 {
 	SpartanAnimation BodyAnimation => Body?.Halo2Animation;
 
-	protected override HaloBodyPose CreateBody() => HaloBodyPose.CreateHalo3();
+	protected override HaloBodyPose CreateBody() => HaloBodyPose.CreateGen3( GameIdent );
 
 	// Without Halo 3's Spartan model mounted, weapons still fall back to Sandbox's hold bone.
 	protected override bool HoldsWithoutBody => true;
