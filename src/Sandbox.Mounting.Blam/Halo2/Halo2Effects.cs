@@ -51,7 +51,7 @@ static class Halo2Effects
 	/// Registers the effects and particles whose data this map holds (shared.map's for the multiplayer maps), unless
 	/// an earlier map registered them.
 	/// </summary>
-	public static void Register( MountContext context, CacheFile cache, HashSet<string> registered )
+	public static void Register( MountContext context, CacheFile cache, Halo2Sounds sounds, HashSet<string> registered )
 	{
 		var mapPath = cache.FilePath;
 		foreach ( var tag in cache.Tags )
@@ -88,7 +88,7 @@ static class Halo2Effects
 				if ( attachments.Any( a => EffectTag.IsEffect( a.Type ) && new EffectTag( a.Type ).DiffersInFirstPerson ) && registered.Add( firstPerson ) )
 					context.Add( ResourceType.PrefabFile, firstPerson, new ObjectAttachmentsPrefabLoader( mapPath, tag.Id, firstPerson: true ) );
 
-				RegisterRoles( context, tag, registered );
+				RegisterRoles( context, tag, sounds, registered );
 
 				var projectile = ProjectilePrefabName( tag.Path );
 				if ( new ObjectTag( tag ).Type == ObjectType.Projectile && (carries || ObjectEffects.ModelPath( tag ) is not null) && registered.Add( projectile ) )
@@ -112,7 +112,7 @@ static class Halo2Effects
 	}
 
 	// The object's role aliases (EffectRoles): <object>__<role>.prefab for an effect, .sound for a sound.
-	static void RegisterRoles( MountContext context, TagEntry tag, HashSet<string> registered )
+	static void RegisterRoles( MountContext context, TagEntry tag, Halo2Sounds sounds, HashSet<string> registered )
 	{
 		foreach ( var role in EffectRoles.For( tag ) )
 		{
@@ -124,7 +124,7 @@ static class Halo2Effects
 			}
 			else if ( registered.Add( $"{role.Name}.sound" ) )
 			{
-				Halo2Mount.Current.Sounds?.Alias( context, $"{role.Name}.sound", role.Tag.Path );
+				sounds?.Alias( context, $"{role.Name}.sound", role.Tag.Path );
 			}
 		}
 	}
@@ -291,7 +291,7 @@ sealed class Halo2ParticleSpriteLoader( string mapPath, uint tagId ) : Halo2Load
 		if ( (ushort)bitmap.Format > (ushort)Halo1Format.A8R8G8B8 && !bitmap.IsBlockCompressed || !global::Blam.Halo1.BitmapDecoder.CanDecodeImage( format ) )
 			return null;
 
-		var pixels = Halo2Mount.Current.Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
+		var pixels = MccMount.Find<Halo2Mount>( "halo2" ).Textures.Read( bitmap.PixelDataOffset, bitmap.PixelDataSize );
 		var rgba = new byte[bitmap.Width * bitmap.Height * 4];
 		global::Blam.Halo1.BitmapDecoder.DecodeImage( format, pixels.AsSpan( 0, bitmap.GetLevelSize( 0 ) ), rgba, bitmap.Width, bitmap.Height );
 		return (bitmap.Width, bitmap.Height, rgba);

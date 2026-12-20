@@ -7,7 +7,7 @@ using HaloWeapons;
 namespace Sandbox.Mounting.Blam.Halo3;
 
 // Halo 3, from halo3/maps in MCC.
-public sealed class Halo3Mount : MccMount<Halo3Mount>
+public sealed class Halo3Mount : MccMount
 {
 	public override string Ident => "halo3";
 	public override string Title => "Halo 3";
@@ -72,7 +72,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 					playerModels.Find( cache );
 					animationData.Collect( cache );
 					tagData.Collect( cache );
-					Halo3Sounds.Register( context, cache, registered );
+					Halo3Sounds.Register( this, context, cache, registered );
 					Halo3Surfaces.Register( context, cache, registered );
 					Halo3Effects.Register( context, cache, registered ); // h3-effects
 					ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
@@ -242,7 +242,7 @@ public sealed class Halo3Mount : MccMount<Halo3Mount>
 		Halo3Sounds.Shutdown();
 		Halo3Materials.Clear();
 		Halo3Effects.Shutdown(); // h3-effects
-		ScenarioSceneLoader.ForgetModels();
+		ForgetSceneModels();
 	}
 
 	protected override void CloseFiles()

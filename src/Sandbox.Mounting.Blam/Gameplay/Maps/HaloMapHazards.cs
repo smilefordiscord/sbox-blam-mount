@@ -171,7 +171,7 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 		try {
 			switch ( game ) {
 				case HazardGame.Halo1: {
-					var mount = HaloCeMount.Current;
+					var mount = Sandbox.Mounting.Blam.MccMount.Find<HaloCeMount>( "haloce" );
 					var mapsDir = System.IO.Path.GetDirectoryName( mount?.Bitmaps?.FilePath );
 					if ( mount is not null && !string.IsNullOrEmpty( mapsDir ) ) {
 						var mapPath = System.IO.Path.Combine( mapsDir, $"{mapName}.map" );
@@ -183,14 +183,14 @@ public sealed class HaloMapHazards : GameObjectSystem<HaloMapHazards> {
 					break;
 				}
 				case HazardGame.Halo2: {
-					if ( Halo2Mount.Current?.GetMap( mapName ) is { } cache ) {
+					if ( Sandbox.Mounting.Blam.MccMount.Find<Halo2Mount>( "halo2" )?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo2.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
 					}
 					break;
 				}
 				case HazardGame.Halo3: {
-					if ( Halo3Mount.Current?.GetMap( mapName ) is { } cache ) {
+					if ( Sandbox.Mounting.Blam.MccMount.Find<Halo3Mount>( "halo3" )?.GetMap( mapName ) is { } cache ) {
 						var kv = global::Blam.Halo3.KillVolumes.Read( cache );
 						loaded = new MapHazards( kv.Volumes, kv.AbyssZ );
 					}

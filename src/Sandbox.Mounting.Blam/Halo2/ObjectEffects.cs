@@ -47,7 +47,7 @@ static class ObjectEffects
 		}
 		catch ( Exception e )
 		{
-			Halo2Mount.Current?.Logger.Warning( $"{objectEntry.Path}: couldn't read attachments: {e.Message}" );
+			MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{objectEntry.Path}: couldn't read attachments: {e.Message}" );
 			return [];
 		}
 	}
@@ -129,7 +129,7 @@ static class ObjectEffects
 						{
 							var model = Model.Load( path );
 							if ( model is null || model.IsError )
-								Halo2Mount.Current?.Logger.Warning( $"{objectEntry.Path}: {path} didn't load ({(model is null ? "null" : "error")})" );
+								MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{objectEntry.Path}: {path} didn't load ({(model is null ? "null" : "error")})" );
 							if ( model is not null )
 							{
 								var renderer = at.AddComponent<ModelRenderer>();
@@ -148,7 +148,7 @@ static class ObjectEffects
 				}
 				catch ( Exception e )
 				{
-					Halo2Mount.Current?.Logger.Warning( $"{objectEntry.Path}: couldn't build {attachment.Type.Path}: {e.Message}" );
+					MccMount.Find<Halo2Mount>( "halo2" )?.Logger.Warning( $"{objectEntry.Path}: couldn't build {attachment.Type.Path}: {e.Message}" );
 				}
 			}
 		}
@@ -183,7 +183,7 @@ static class ObjectEffects
 
 	// A looping sound attachment's resources, or null for anything else or a looping sound without samples.
 	static LoopingSoundResources LoopingSound( TagEntry type ) =>
-		type is not null && type.Class == LoopingSoundTag.Class ? Halo2Mount.Current?.Sounds?.GetLoopingSound( type.Path ) : null;
+		type is not null && type.Class == LoopingSoundTag.Class ? MccMount.Find<Halo2Mount>( "halo2" )?.Sounds?.GetLoopingSound( type.Path ) : null;
 
 	// A projectile's initial velocity (world units per second), which spaces its contrails' texture; 0 for other objects.
 	static float Speed( TagEntry objectEntry ) => new ObjectTag( objectEntry ).Type == ObjectType.Projectile

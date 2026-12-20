@@ -459,7 +459,7 @@ sealed partial class HaloParticleWorld
 		}
 		catch ( Exception e )
 		{
-			HaloCeMount.Current?.Logger.Warning( $"Couldn't draw Halo particles: {e.Message}" );
+			MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"Couldn't draw Halo particles: {e.Message}" );
 		}
 	}
 
@@ -734,5 +734,5 @@ sealed partial class HaloParticleWorld
 	}
 
 	// The frame behind the sprites, for halo1_sprite.shader's gamma space blend (see FrameBehind).
-	static readonly FrameBehind Behind = new( "Halo particles", BehindAttribute, 6, () => HaloCeMount.Current?.Logger );
+	static readonly FrameBehind Behind = new( "Halo particles", BehindAttribute, 6, () => MccMount.Find<HaloCeMount>( "haloce" )?.Logger );
 }

@@ -111,7 +111,7 @@ public sealed partial class Halo3Shots : GameObjectSystem<Halo3Shots>
 	readonly record struct Pending( Source Source, string Path, Vector3 Origin, Vector3 Direction, float Speed,
 		int Seed, float Scale, int Generation, int Delay );
 	readonly List<Pending> _pending = new();
-	static Halo3CombatData Data => Halo3Mount.Current?.Combat;
+	static Halo3CombatData Data => MccMount.Find<Halo3Mount>( "halo3" )?.Combat;
 	const float Dt = WorldUnits.TickInterval;
 	const string GrenadeRoot = "objects/weapons/grenade/";
 	static readonly string[] Grenades = [

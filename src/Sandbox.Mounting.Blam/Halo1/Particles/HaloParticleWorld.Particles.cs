@@ -455,7 +455,7 @@ sealed partial class HaloParticleWorld
 		}
 		catch ( Exception e )
 		{
-			HaloCeMount.Current?.Logger.Warning( $"Couldn't play {path ?? sound?.Event}: {e.Message}" );
+			MccMount.Find<HaloCeMount>( "haloce" )?.Logger.Warning( $"Couldn't play {path ?? sound?.Event}: {e.Message}" );
 		}
 	}
 

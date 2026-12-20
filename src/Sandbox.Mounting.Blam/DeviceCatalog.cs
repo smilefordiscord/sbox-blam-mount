@@ -74,7 +74,7 @@ public static class DeviceCatalog
 
 	static DeviceMapData LoadHaloCe( string mapName )
 	{
-		var mount = HaloCeMount.Current;
+		var mount = MccMount.Find<HaloCeMount>( "haloce" );
 		if ( mount is null || mount.IsClosed )
 			return null;
 
@@ -106,7 +106,7 @@ public static class DeviceCatalog
 
 	static DeviceMapData LoadHalo2( string mapName )
 	{
-		var mount = Halo2Mount.Current;
+		var mount = MccMount.Find<Halo2Mount>( "halo2" );
 		if ( mount is null || mount.IsClosed )
 			return null;
 
@@ -123,7 +123,7 @@ public static class DeviceCatalog
 
 	static DeviceMapData LoadHalo3( string mapName )
 	{
-		var mount = Halo3Mount.Current;
+		var mount = MccMount.Find<Halo3Mount>( "halo3" );
 		if ( mount is null || mount.IsClosed )
 			return null;
 

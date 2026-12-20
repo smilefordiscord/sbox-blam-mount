@@ -171,10 +171,11 @@ static class WaterMaterial
 
 		lock ( Flipbooks )
 		{
-			if ( _flipbookMount != Halo2Mount.Current )
+			var mount = MccMount.Find<Halo2Mount>( "halo2" );
+			if ( _flipbookMount != mount )
 			{
 				Flipbooks.Clear();
-				_flipbookMount = Halo2Mount.Current;
+				_flipbookMount = mount;
 			}
 
 			if ( !Flipbooks.TryGetValue( tag.Path, out var texture ) )

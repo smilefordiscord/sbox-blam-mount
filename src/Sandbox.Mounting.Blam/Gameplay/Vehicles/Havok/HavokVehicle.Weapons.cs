@@ -89,7 +89,7 @@ public sealed partial class HavokVehicle
 			return;
 		}
 
-		ICombatData inner = IsHalo3 ? Halo3Mount.Current?.Combat : GameCombatData.Instance;
+		ICombatData inner = IsHalo3 ? MccMount.Find<Halo3Mount>( "halo3" )?.Combat : GameCombatData.Instance;
 		if ( inner is null || (!IsHalo3 && !HaloDataStore.IsAvailable) ) return;
 
 		_primaryPath = def.WeaponPaths[0];
@@ -146,7 +146,7 @@ public sealed partial class HavokVehicle
 		{
 			if ( IsHalo3 )
 			{
-				var h3 = Halo3Mount.Current?.Combat;
+				var h3 = MccMount.Find<Halo3Mount>( "halo3" )?.Combat;
 				Halo3SoundPlayer.PreloadWeapon( h3, _primaryPath );
 				if ( !string.IsNullOrEmpty( _secondaryPath ) && _secondaryPath != _primaryPath )
 					Halo3SoundPlayer.PreloadWeapon( h3, _secondaryPath );
@@ -292,7 +292,7 @@ public sealed partial class HavokVehicle
 		var gunnerUnit = _gunner.IsValid() ? Halo2Unit.For( _gunner.GameObject ) : null;
 		var tick = (int)HaloTick.Count;
 		var effectChannel = Math.Clamp( slotIndex * 2 + barrelIndex, 0, 3 );
-		var autoaimWidth = IsHalo3 ? Halo3Mount.Current?.Combat?.Spartan?.AutoaimWidth : null;
+		var autoaimWidth = IsHalo3 ? MccMount.Find<Halo3Mount>( "halo3" )?.Combat?.Spartan?.AutoaimWidth : null;
 		var playEffect = shotCount <= 1 || !barrel.HasFlag( "use 1 firing effect per burst" );
 		var tracer = IsTracerShot( barrel.RoundsBetweenTracers, shotCount );
 
@@ -362,7 +362,7 @@ public sealed partial class HavokVehicle
 		{
 			if ( IsHalo3 )
 			{
-				var projectile = Halo3Mount.Current?.Combat?.Projectile( barrel.Projectile );
+				var projectile = MccMount.Find<Halo3Mount>( "halo3" )?.Combat?.Projectile( barrel.Projectile );
 				if ( projectile is not null )
 				{
 					var gunnerObj = gunner != Guid.Empty ? Scene.Directory.FindByGuid( gunner ) : null;

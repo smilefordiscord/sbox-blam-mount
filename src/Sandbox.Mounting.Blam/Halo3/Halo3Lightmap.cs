@@ -337,7 +337,7 @@ sealed class Halo3ObjectLighting
 				}
 				catch ( Exception e )
 				{
-					Halo3Mount.Current?.Logger.Warning( e, $"Couldn't colour {go.Name}: {e.Message}" );
+					MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Couldn't colour {go.Name}: {e.Message}" );
 				}
 			}
 		}

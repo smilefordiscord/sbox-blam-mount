@@ -4,13 +4,13 @@ namespace Sandbox.Mounting.Blam;
 
 // A game's animations as JSON text resources with their decoded frames, for games that pose bones themselves: a graph document (bones and the animations without frames) and one per animation.
 // Only the names are registered when mounting; a graph's source (what the game decodes from) is read once, from the map copy kept for it, when one of its documents loads.
-abstract class AnimationDocuments<TMount, TSource> where TMount : MccMount<TMount> where TSource : class
+abstract class AnimationDocuments<TMount, TSource> where TMount : MccMount where TSource : class
 {
 	readonly Dictionary<string, (string MapPath, uint Id, long Rank, string[] Animations)> _graphs = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<(string MapPath, uint Id), TSource> _sources = new();
 
 	// The graph and animation documents of the graph read from a tag.
-	protected abstract TSource Read( string mapPath, uint id );
+	protected abstract TSource Read( TMount mount, string mapPath, uint id );
 	protected abstract byte[] Graph( TSource source );
 
 	// One animation's document; null when the source has no such animation.
@@ -43,12 +43,12 @@ abstract class AnimationDocuments<TMount, TSource> where TMount : MccMount<TMoun
 		}
 	}
 
-	TSource Source( string mapPath, uint id )
+	TSource Source( TMount mount, string mapPath, uint id )
 	{
 		lock ( _sources )
 		{
 			if ( !_sources.TryGetValue( (mapPath, id), out var source ) )
-				_sources[(mapPath, id)] = source = Read( mapPath, id );
+				_sources[(mapPath, id)] = source = Read( mount, mapPath, id );
 
 			return source;
 		}
@@ -56,7 +56,7 @@ abstract class AnimationDocuments<TMount, TSource> where TMount : MccMount<TMoun
 
 	sealed class GraphLoader( AnimationDocuments<TMount, TSource> documents, string mapPath, uint id ) : MccLoader<TMount>
 	{
-		protected override object Load() => documents.Source( mapPath, id ) is { } source ? Encoding.UTF8.GetString( documents.Graph( source ) ) : null;
+		protected override object Load() => documents.Source( Host, mapPath, id ) is { } source ? Encoding.UTF8.GetString( documents.Graph( source ) ) : null;
 	}
 
 	sealed class AnimationLoader( AnimationDocuments<TMount, TSource> documents, string mapPath, uint id, int index ) : MccLoader<TMount>
@@ -65,7 +65,7 @@ abstract class AnimationDocuments<TMount, TSource> where TMount : MccMount<TMoun
 		{
 			try
 			{
-				if ( documents.Source( mapPath, id ) is not { } source )
+				if ( documents.Source( Host, mapPath, id ) is not { } source )
 					return null;
 
 				lock ( source )

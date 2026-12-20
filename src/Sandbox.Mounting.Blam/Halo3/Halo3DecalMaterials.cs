@@ -110,7 +110,7 @@ static partial class Halo3Materials
 		}
 		catch ( Exception e )
 		{
-			Halo3Mount.Current?.Logger.Warning( e, $"Decal material {name}: {e.Message}" );
+			MccMount.Find<Halo3Mount>( "halo3" )?.Logger.Warning( e, $"Decal material {name}: {e.Message}" );
 			return null;
 		}
 
