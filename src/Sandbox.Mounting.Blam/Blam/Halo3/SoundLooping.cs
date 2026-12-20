@@ -20,7 +20,31 @@ public sealed record LoopingSoundDetail( string Name, TagEntry Sound, float Peri
 	public bool PlaysWith( bool alternate ) => alternate ? (Flags & 1) == 0 : (Flags & 2) == 0;
 }
 
-// A looping sound (lsnd, 0x40; Assembly's Halo3 plugin, checked on MCC maps): flags 0x0 (bit 1 not a loop), distance bounds 0xC, sound class 0x24, tracks 0x28 (0x90), detail sounds 0x34 (0x3C).
+// Per-game layout of lsnd tracks and detail sounds; defaults are Halo 3's.
+public sealed record LoopingSoundOffsets
+{
+	public int SoundClass { get; init; } = 0x24;
+	public int TracksBlock { get; init; } = 0x28;
+	public int TrackSize { get; init; } = 0x90;
+	public bool TrackFlagsIsU16 { get; init; }
+	public int TrackFadeInDuration { get; init; } = 0x0C;
+	public int TrackFadeOutDuration { get; init; } = 0x10;
+	public int TrackStart { get; init; } = 0x14;
+	public int TrackLoop { get; init; } = 0x24;
+	public int TrackEnd { get; init; } = 0x34;
+	public int TrackAlternateLoop { get; init; } = 0x44;
+	public int TrackAlternateEnd { get; init; } = 0x54;
+	public int DetailsBlock { get; init; } = 0x34;
+	public int DetailSize { get; init; } = 0x3C;
+	public int DetailPeriodBounds { get; init; } = 0x14;
+	public int DetailGain { get; init; } = 0x1C;
+	public int DetailFlags { get; init; } = 0x20;
+	public int DetailYawBounds { get; init; } = 0x24;
+	public int DetailPitchBounds { get; init; } = 0x2C;
+	public int DetailDistanceBounds { get; init; } = 0x34;
+}
+
+// A looping sound (lsnd): flags 0x0 (bit 1 not a loop), distance bounds 0xC, sound class, tracks, detail sounds.
 public sealed class LoopingSoundTag
 {
 	public static readonly TagClass Class = new( "lsnd" );
@@ -41,45 +65,65 @@ public sealed class LoopingSoundTag
 	{
 		Tag = tag;
 		var data = tag.Data;
+		var o = tag.Cache.Game.Offsets.LoopingSound;
 		Flags = data.U32( 0x0 );
 		DistanceMin = data.F32( 0xC );
 		DistanceMax = data.F32( 0x10 );
-		SoundClass = data.I16( 0x24 );
+		SoundClass = data.I16( o.SoundClass );
 
-		Tracks = data.Block( 0x28, 0x90 ).Select( t => new LoopingSoundTrack(
+		Tracks = data.Block( o.TracksBlock, o.TrackSize ).Select( t => new LoopingSoundTrack(
 			Name: t.StringId( 0x0 ) ?? "",
-			Flags: t.U32( 0x4 ),
+			Flags: o.TrackFlagsIsU16 ? t.U16( 0x4 ) : t.U32( 0x4 ),
 			GainDecibels: t.F32( 0x8 ),
-			FadeInDuration: t.F32( 0xC ),
-			FadeOutDuration: t.F32( 0x10 ),
-			Start: Sound( t.Reference( 0x14 ) ),
-			Loop: Sound( t.Reference( 0x24 ) ),
-			End: Sound( t.Reference( 0x34 ) ),
-			AlternateLoop: Sound( t.Reference( 0x44 ) ),
-			AlternateEnd: Sound( t.Reference( 0x54 ) ) ) ).ToList();
+			FadeInDuration: t.F32( o.TrackFadeInDuration ),
+			FadeOutDuration: t.F32( o.TrackFadeOutDuration ),
+			Start: Sound( t.Reference( o.TrackStart ) ),
+			Loop: Sound( t.Reference( o.TrackLoop ) ),
+			End: Sound( t.Reference( o.TrackEnd ) ),
+			AlternateLoop: Sound( t.Reference( o.TrackAlternateLoop ) ),
+			AlternateEnd: Sound( t.Reference( o.TrackAlternateEnd ) ) ) ).ToList();
 
-		DetailSounds = data.Block( 0x34, 0x3C )
+		DetailSounds = data.Block( o.DetailsBlock, o.DetailSize )
 			.Select( d => (d, sound: Sound( d.Reference( 0x4 ) )) )
 			.Where( x => x.sound is not null )
 			.Select( x => new LoopingSoundDetail(
 				Name: x.d.StringId( 0x0 ) ?? "",
 				Sound: x.sound,
-				PeriodMin: x.d.F32( 0x14 ),
-				PeriodMax: x.d.F32( 0x18 ),
-				GainDecibels: x.d.F32( 0x1C ),
-				Flags: x.d.U32( 0x20 ),
-				YawMin: x.d.F32( 0x24 ),
-				YawMax: x.d.F32( 0x28 ),
-				PitchMin: x.d.F32( 0x2C ),
-				PitchMax: x.d.F32( 0x30 ),
-				DistanceMin: x.d.F32( 0x34 ),
-				DistanceMax: x.d.F32( 0x38 ) ) ).ToList();
+				PeriodMin: x.d.F32( o.DetailPeriodBounds ),
+				PeriodMax: x.d.F32( o.DetailPeriodBounds + 4 ),
+				GainDecibels: x.d.F32( o.DetailGain ),
+				Flags: x.d.U32( o.DetailFlags ),
+				YawMin: x.d.F32( o.DetailYawBounds ),
+				YawMax: x.d.F32( o.DetailYawBounds + 4 ),
+				PitchMin: x.d.F32( o.DetailPitchBounds ),
+				PitchMax: x.d.F32( o.DetailPitchBounds + 4 ),
+				DistanceMin: x.d.F32( o.DetailDistanceBounds ),
+				DistanceMax: x.d.F32( o.DetailDistanceBounds + 4 ) ) ).ToList();
 	}
 
 	static TagEntry Sound( TagEntry tag ) => tag is not null && tag.Class == SoundTag.Class && tag.Address != 0 ? tag : null;
 }
 
-// A looping sound an object (sound scenery, a machine) attaches: object attachments block 0xBC (0x20: type ref 0x0, marker 0x10, primary scale 0x18).
+// Per-game layout of object sound attachments and cluster acoustics; defaults are Halo 3's.
+public sealed record SoundPlacementsOffsets
+{
+	public int AttachmentsBlock { get; init; } = 0xBC;
+	public int AttachmentSize { get; init; } = 0x20;
+	public int AttachmentType { get; init; } = 0x0;
+	public int AttachmentMarker { get; init; } = 0x10;
+	public int AttachmentPrimaryScale { get; init; } = 0x18;
+	public bool AcousticsInBsp { get; init; }
+	public int AcousticsBlock { get; init; } = 0x4C0;
+	public int AcousticsSize { get; init; } = 0x54;
+	public int AcousticsSoundEnvironment { get; init; } = 0x04;
+	public int AcousticsBackgroundSound { get; init; } = 0x1C;
+	public int AcousticsInsideSound { get; init; } = 0x2C;
+	public int BspClustersBlock { get; init; } = 0xC4;
+	public int BspClusterSize { get; init; } = 0x118;
+	public int ClusterAcousticsIndex { get; init; } = 0x1C;
+}
+
+// A looping sound an object (sound scenery, a machine) attaches.
 public sealed record ObjectSoundAttachment( TagEntry LoopingSound, string Marker, string PrimaryScale );
 
 // A placed sound scenery (scnr +0x180, 0x70): palette 0x0, placement flags 0x4, position 0x8, override distance bounds 0x5C.
@@ -89,7 +133,7 @@ public sealed record SoundSceneryPlacement( int Index, TagEntry Object, uint Fla
 	public bool IsPlaced => (Flags & 0x9) == 0;
 }
 
-// A structure BSP cluster's acoustics (sbsp clusters +0xC4, 0x118: bounds 0x0, acoustics index 0x1C into scnr's acoustics palette +0x4C0, 0x54: sound environment 0x4, background sound 0x1C, inside cluster sound 0x2C).
+// A structure BSP cluster's acoustics: bounds, background sound, inside cluster sound, and sound environment.
 public sealed record ClusterSound( int Cluster, Vector3 BoundsMin, Vector3 BoundsMax, TagEntry BackgroundSound, TagEntry InsideSound, TagEntry SoundEnvironment );
 
 public static class SoundPlacements
@@ -99,10 +143,11 @@ public static class SoundPlacements
 		if ( objectTag is null || objectTag.Address == 0 )
 			return [];
 
-		return objectTag.Data.Block( 0xBC, 0x20 )
-			.Select( a => (Type: a.Reference( 0x0 ), a) )
+		var o = objectTag.Cache.Game.Offsets.SoundPlacements;
+		return objectTag.Data.Block( o.AttachmentsBlock, o.AttachmentSize )
+			.Select( a => (Type: a.Reference( o.AttachmentType ), a) )
 			.Where( x => x.Type is not null && x.Type.Class == LoopingSoundTag.Class && x.Type.Address != 0 )
-			.Select( x => new ObjectSoundAttachment( x.Type, x.a.StringId( 0x10 ) ?? "", x.a.StringId( 0x18 ) ?? "" ) )
+			.Select( x => new ObjectSoundAttachment( x.Type, x.a.StringId( o.AttachmentMarker ) ?? "", x.a.StringId( o.AttachmentPrimaryScale ) ?? "" ) )
 			.ToList();
 	}
 
@@ -142,26 +187,51 @@ public static class SoundPlacements
 		return scenario.Data.Block( 0x18, 0x6C ).Select( b => b.Reference( 0x0 ) ).Select( t => t is not null && t.Address != 0 ? t : null ).ToList();
 	}
 
-	public static IReadOnlyList<ClusterSound> ReadClusterSounds( TagEntry scenario, TagEntry bsp )
+	// Cluster acoustics stored directly on the BSP (Reach: sbsp +0x18C palette and +0x138 clusters).
+	public static IReadOnlyList<ClusterSound> ReadClusterSounds( TagEntry bsp )
 	{
-		if ( scenario is null || bsp is null || bsp.Address == 0 )
+		if ( bsp is null || bsp.Address == 0 )
 			return [];
 
-		var acoustics = scenario.Data.Block( 0x4C0, 0x54 );
-		var clusters = bsp.Data.Block( 0xC4, 0x118 );
+		var o = bsp.Cache.Game.Offsets.SoundPlacements;
+		if ( !o.AcousticsInBsp )
+			return [];
+
+		return ReadClusterSounds( bsp.Data.Block( o.AcousticsBlock, o.AcousticsSize ), bsp, o );
+	}
+
+	public static IReadOnlyList<ClusterSound> ReadClusterSounds( TagEntry scenario, TagEntry bsp )
+	{
+		if ( bsp is null || bsp.Address == 0 )
+			return [];
+
+		var o = bsp.Cache.Game.Offsets.SoundPlacements;
+		if ( o.AcousticsInBsp )
+			return ReadClusterSounds( bsp.Data.Block( o.AcousticsBlock, o.AcousticsSize ), bsp, o );
+
+		if ( scenario is null || scenario.Address == 0 )
+			return [];
+
+		return ReadClusterSounds( scenario.Data.Block( o.AcousticsBlock, o.AcousticsSize ), bsp, o );
+	}
+
+	static IReadOnlyList<ClusterSound> ReadClusterSounds( IReadOnlyList<TagView> acoustics, TagEntry bsp, SoundPlacementsOffsets o )
+	{
+		var clusters = bsp.Data.Block( o.BspClustersBlock, o.BspClusterSize );
 		var sounds = new List<ClusterSound>();
 		for ( var c = 0; c < clusters.Count; c++ )
 		{
 			var cluster = clusters[c];
-			var index = cluster.I16( 0x1C );
+			var index = cluster.I16( o.ClusterAcousticsIndex );
 			if ( index < 0 || index >= acoustics.Count )
 				continue;
 
 			var entry = acoustics[index];
 			var min = new Vector3( cluster.F32( 0x0 ), cluster.F32( 0x8 ), cluster.F32( 0x10 ) );
 			var max = new Vector3( cluster.F32( 0x4 ), cluster.F32( 0xC ), cluster.F32( 0x14 ) );
-			sounds.Add( new ClusterSound( c, min, max, Live( entry.Reference( 0x1C ), LoopingSoundTag.Class ), Live( entry.Reference( 0x2C ), LoopingSoundTag.Class ),
-				Live( entry.Reference( 0x4 ), new TagClass( "snde" ) ) ) );
+			sounds.Add( new ClusterSound( c, min, max, Live( entry.Reference( o.AcousticsBackgroundSound ), LoopingSoundTag.Class ),
+				Live( entry.Reference( o.AcousticsInsideSound ), LoopingSoundTag.Class ),
+				Live( entry.Reference( o.AcousticsSoundEnvironment ), new TagClass( "snde" ) ) ) );
 		}
 
 		return sounds;
