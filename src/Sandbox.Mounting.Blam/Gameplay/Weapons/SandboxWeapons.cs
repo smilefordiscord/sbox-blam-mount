@@ -72,6 +72,14 @@ static class SandboxWeapons
 		new( "objects/weapons/turret/plasma_cannon/plasma_cannon.weap", "Plasma Cannon", 4, 28, 35 ),
 	];
 
+	// ODST's scenarios place its own silenced SMG and automag beside every Halo 3 multiplayer weapon, so it lists them all under ODST's names.
+	public static readonly Entry[] Halo3Odst =
+	[
+		new( "objects/weapons/rifle/smg_silenced/smg_silenced.weap", "M7S SMG", 2, 31, 15 ),
+		new( "objects/weapons/pistol/automag/automag.weap", "M6C/SOCOM", 1, 31, 10 ),
+		.. Halo3.Where( e => !e.Tag.Contains( "/smg_silenced/" ) && !e.Tag.Contains( "/automag/" ) ).Select( e => e with { Order = e.Order + 11 } ),
+	];
+
 	// entities/weapons/<the weapon tag's name>.prefab
 	public static string PrefabPath( string weaponTag ) => $"entities/weapons/{Name( weaponTag )}.prefab";
 

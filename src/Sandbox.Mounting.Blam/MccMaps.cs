@@ -122,6 +122,22 @@ sealed class MccMaps
 		["zanzibar"] = ("Last Resort", "H3MP_LASTRESORT_LARGE"),
 	} );
 
+	// ODST's hub, scene and cinematic maps are all campaign maps; firefight is zone sets inside them.
+	public static readonly MccMaps Halo3Odst = new( new()
+	{
+		["c100"] = ("Prepare to Drop", "H3ODST_C01_PREPARETODROP_LARGE"),
+		["h100"] = ("Mombasa Streets", "H3ODST_C02_MOMBASASTREETS_LARGE"),
+		["sc100"] = ("Tayari Plaza", "H3ODST_C03_TAYARIPLAZA_LARGE"),
+		["sc110"] = ("Uplift Reserve", "H3ODST_C04_UPLIFTRESERVE_LARGE"),
+		["sc120"] = ("Kizingo Boulevard", "H3ODST_C05_KIZINGOBOULEVARD_LARGE"),
+		["sc130"] = ("ONI Alpha Site", "H3ODST_C06_ONIALPHASITE_LARGE"),
+		["sc140"] = ("NMPD HQ", "H3ODST_C07_NMPDHQ_LARGE"),
+		["sc150"] = ("Kikowani Station", "H3ODST_C08_KIKOWANISTATION_LARGE"),
+		["l200"] = ("Data Hive", "H3ODST_C09_DATAHIVE_LARGE"),
+		["l300"] = ("Coastal Highway", "H3ODST_C10_COASTALHIGHWAY_LARGE"),
+		["c200"] = ("Epilogue", "H3ODST_C11_EPILOGUE_LARGE"),
+	} );
+
 	readonly Dictionary<string, (string Title, string Image)> _maps;
 
 	MccMaps( Dictionary<string, (string Title, string Image)> maps ) => _maps = new( maps, StringComparer.OrdinalIgnoreCase );
@@ -136,7 +152,7 @@ sealed class MccMaps
 
 		try
 		{
-			// Map files sit two folders into the MCC install (halo1/maps, halo2/h2_maps_win64_dx11, halo3/maps).
+			// Map files sit two folders into the MCC install (halo1/maps, halo2/h2_maps_win64_dx11, halo3/maps, halo3odst/maps).
 			var mccDirectory = System.IO.Path.GetDirectoryName( System.IO.Path.GetDirectoryName( System.IO.Path.GetDirectoryName( mapPath ) ) );
 			return LevelPictures.Read( mccDirectory, map.Image );
 		}

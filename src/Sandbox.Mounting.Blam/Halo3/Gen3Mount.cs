@@ -106,15 +106,15 @@ public abstract class Gen3Mount : MccMount
 
 					Halo3Textures.Register( context, cache, registered );
 					models.Find( cache );
-					FindVehicles( cache );
+					FindVehicles( cache, sandboxSource );
 					playerModels.Find( cache );
 					animationData.Collect( cache );
 					tagData.Collect( cache );
 					Sounds.Register( context, cache, registered );
 					Surfaces.Register( context, cache, registered );
 					Halo3Effects.Register( this, context, cache, registered ); // h3-effects
-					ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
-					DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: cache.Type == CacheType.Multiplayer );
+					ExplosiveBarrelCatalog.AddRange( global::Blam.Halo3.ExplosiveBarrelReader.Read( cache ), preferred: sandboxSource );
+					DestructiblePropCatalog.AddRange( global::Blam.Halo3.DestructiblePropReader.Read( cache ), preferred: sandboxSource );
 					context.Add( ResourceType.Scene, $"maps/{cache.Name}", new ScenarioSceneLoader( mapPath, Profile.Maps ) );
 					// Sky scenes are sub-scenes for Skybox3D, marked DeveloperOnly so map pickers only list the playable maps.
 					context.Add( ResourceType.Scene, ScenarioObjectsBuilder.SkyScenePath( cache ), new ScenarioSceneLoader( mapPath, Profile.Maps, sky: true ) { Flags = ResourceFlags.DeveloperOnly } );
@@ -172,15 +172,15 @@ public abstract class Gen3Mount : MccMount
 		}
 	}
 
-	// Include child turrets in the index even when they have no standalone prefab.
-	void FindVehicles( CacheFile cache )
+	// Include child turrets in the index even when they have no standalone prefab. The sandbox source maps' copies win.
+	void FindVehicles( CacheFile cache, bool preferred )
 	{
 		if ( cache.Type is not (CacheType.Multiplayer or CacheType.Campaign) ) return;
 		foreach ( var tag in cache.TagsOf( "vehi" ) )
 		{
 			if ( tag.Address == 0 || string.IsNullOrEmpty( tag.Path ) ) continue;
 			var preview = new ObjectTag( tag ).Model is { Address: not 0, Path.Length: > 0 } model ? ModelPath( model.Path ) : null;
-			_vehicles.Add( tag.Path, cache.FilePath, tag.Id, preview, preferred: cache.Type == CacheType.Multiplayer );
+			_vehicles.Add( tag.Path, cache.FilePath, tag.Id, preview, preferred );
 		}
 	}
 

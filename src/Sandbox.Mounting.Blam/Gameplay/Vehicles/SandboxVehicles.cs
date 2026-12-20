@@ -50,6 +50,23 @@ static class SandboxVehicles
 		new( "objects/levels/multi/shrine/behemoth/behemoth.vehi", "M312 Elephant" ),
 	];
 
+	// ODST's drivable vehicles are Halo 3's, without the troop warthog and the Elephant.
+	public static readonly HavokEntry[] Halo3Odst =
+	[
+		new( "objects/vehicles/warthog/warthog.vehi", "M12 Warthog" ),
+		new( "objects/vehicles/warthog/warthog_gauss.vehi", "M12G1 Gauss Warthog" ),
+		new( "objects/vehicles/mongoose/mongoose.vehi", "M274 Mongoose" ),
+		new( "objects/vehicles/ghost/ghost.vehi", "Ghost" ),
+		new( "objects/vehicles/brute_chopper/brute_chopper.vehi", "Brute Chopper" ),
+		new( "objects/vehicles/mauler/mauler.vehi", "Prowler" ),
+		new( "objects/vehicles/scorpion/scorpion.vehi", "M808B Scorpion" ),
+		new( "objects/vehicles/wraith/wraith.vehi", "Wraith" ),
+		new( "objects/vehicles/wraith/wraith_anti_air.vehi", "Anti-Air Wraith" ),
+		new( "objects/vehicles/banshee/banshee.vehi", "Banshee" ),
+		new( "objects/vehicles/hornet/hornet.vehi", "AV-14 Hornet" ),
+		new( "objects/vehicles/shade/shade.vehi", "Shade Turret" ),
+	];
+
 	public static string HavokPrefabPath( HavokEntry entry ) => PrefabPath( entry.PrefabName ?? entry.Tag );
 
 	public static void RegisterHavok( MountContext context, string gameIdent, HavokEntry entry, string previewModel, bool listed )
