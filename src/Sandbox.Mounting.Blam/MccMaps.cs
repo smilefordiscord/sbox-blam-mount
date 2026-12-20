@@ -138,6 +138,53 @@ sealed class MccMaps
 		["c200"] = ("Epilogue", "H3ODST_C11_EPILOGUE_LARGE"),
 	} );
 
+	// Reach's multiplayer maps (the Noble, Defiant and Anniversary packs too), then firefight, then the campaign in mission order.
+	public static readonly MccMaps HaloReach = new( new()
+	{
+		["20_sword_slayer"] = ("Sword Base", "HREACHMP_SWORDBASELARGE"),
+		["30_settlement"] = ("Powerhouse", "HREACHMP_POWERHOUSELARGE"),
+		["35_island"] = ("Spire", "HREACHMP_SPIRELARGE"),
+		["45_aftship"] = ("Zealot", "HREACHMP_ZEALOTLARGE"),
+		["45_launch_station"] = ("Countdown", "HREACHMP_COUNTDOWNLARGE"),
+		["50_panopticon"] = ("Boardwalk", "HREACHMP_BOARDWALKLARGE"),
+		["52_ivory_tower"] = ("Reflection", "HREACHMP_REFLECTIONLARGE"),
+		["70_boneyard"] = ("Boneyard", "HREACHMP_BONEYARDLARGE"),
+		["forge_halo"] = ("Forge World", "HREACHMP_FORGEWORLDLARGE"),
+		["trainingpreserve"] = ("Highlands", "HREACHMP_HIGHLANDSLARGE"),
+		["dlc_slayer"] = ("Anchor 9", "HREACHMP_ANCHOR9LARGE"),
+		["dlc_invasion"] = ("Breakpoint", "HREACHMP_BREAKPOINTLARGE"),
+		["dlc_medium"] = ("Tempest", "HREACHMP_TEMPESTLARGE"),
+		["condemned"] = ("Condemned", "HREACHMP_CONDEMNEDLARGE"),
+		["cex_beaver_creek"] = ("Battle Canyon", "HREACHMP_BATTLECANYONLARGE"),
+		["cex_damnation"] = ("Penance", "HREACHMP_PENANCELARGE"),
+		["cex_hangemhigh"] = ("High Noon", "HREACHMP_HIGHNOONLARGE"),
+		["cex_headlong"] = ("Breakneck", "HREACHMP_BREAKNECKLARGE"),
+		["cex_prisoner"] = ("Solitary", "HREACHMP_SOLITARYLARGE"),
+		["cex_timberland"] = ("Ridgeline", "HREACHMP_RIDGELINELARGE"),
+		["ff50_park"] = ("Beachhead", "REACHFIREFIGHT_BEACHHEADLARGE"),
+		["ff45_corvette"] = ("Corvette", "REACHFIREFIGHT_CORVETTELARGE"),
+		["ff20_courtyard"] = ("Courtyard", "REACHFIREFIGHT_COURTYARDLARGE"),
+		["ff60_icecave"] = ("Glacier", "REACHFIREFIGHT_GLACIERLARGE"),
+		["ff70_holdout"] = ("Holdout", "REACHFIREFIGHT_HOLDOUTLARGE"),
+		["ff60_airview"] = ("Outpost", "REACHFIREFIGHT_OUTPOSTLARGE"),
+		["ff10_prototype"] = ("Overlook", "REACHFIREFIGHT_OVERLOOKLARGE"),
+		["ff30_waterfront"] = ("Waterfront", "REACHFIREFIGHT_WATERFRONTLARGE"),
+		["ff_unearthed"] = ("Unearthed", "REACHFIREFIGHT_UNEARTHEDLARGE"),
+		["cex_ff_halo"] = ("Installation 04", "REACHFIREFIGHT_INSTALLATION04LARGE"),
+		["m05"] = ("Noble Actual", "HREACH_C01_NOBLEACTUAL_LARGE"),
+		["m10"] = ("Winter Contingency", "HREACH_C02_WINTERCONTINGENCY_LARGE"),
+		["m20"] = ("ONI: Sword Base", "HREACH_C03_ONISWORDBASE_LARGE"),
+		["m30"] = ("Nightfall", "HREACH_C04_NIGHTFALL_LARGE"),
+		["m35"] = ("Tip of the Spear", "HREACH_C05_TIPOFTHESPEAR_LARGE"),
+		["m45"] = ("Long Night of Solace", "HREACH_C06_LONGNIGHTOFSOLACE_LARGE"),
+		["m50"] = ("Exodus", "HREACH_C07_EXODUS_LARGE"),
+		["m52"] = ("New Alexandria", "HREACH_C08_NEWALEXANDRIA_LARGE"),
+		["m60"] = ("The Package", "HREACH_C09_THEPACKAGE_LARGE"),
+		["m70"] = ("The Pillar of Autumn", "HREACH_C10_THEPILLAROFAUTUMN_LARGE"),
+		["m70_a"] = ("Epilogue", "HREACH_C10A_EPILOGUE_LARGE"),
+		["m70_bonus"] = ("Lone Wolf", "HREACH_C11_LONEWOLF_LARGE"),
+	} );
+
 	readonly Dictionary<string, (string Title, string Image)> _maps;
 
 	MccMaps( Dictionary<string, (string Title, string Image)> maps ) => _maps = new( maps, StringComparer.OrdinalIgnoreCase );
@@ -152,7 +199,7 @@ sealed class MccMaps
 
 		try
 		{
-			// Map files sit two folders into the MCC install (halo1/maps, halo2/h2_maps_win64_dx11, halo3/maps, halo3odst/maps).
+			// Map files sit two folders into the MCC install (halo1/maps, halo2/h2_maps_win64_dx11, halo3/maps, halo3odst/maps, haloreach/maps).
 			var mccDirectory = System.IO.Path.GetDirectoryName( System.IO.Path.GetDirectoryName( System.IO.Path.GetDirectoryName( mapPath ) ) );
 			return LevelPictures.Read( mccDirectory, map.Image );
 		}

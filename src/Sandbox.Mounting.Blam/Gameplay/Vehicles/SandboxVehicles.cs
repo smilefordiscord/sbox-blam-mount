@@ -67,6 +67,31 @@ static class SandboxVehicles
 		new( "objects/vehicles/shade/shade.vehi", "Shade Turret" ),
 	];
 
+	// Reach's Forge World vehicles: the multiplayer palette, then MCC's additions (Falcon loadouts, troop Warthog, Fuel Rod Shade and the civilian vehicles).
+	public static readonly HavokEntry[] HaloReach =
+	[
+		new( "objects/vehicles/human/warthog/warthog.vehi", "M12 Warthog", "default", "warthog" ),
+		new( "objects/vehicles/human/warthog/warthog.vehi", "M12G1 Gauss Warthog", "gauss", "warthog_gauss_variant" ),
+		new( "objects/vehicles/human/warthog/warthog.vehi", "M12R Rocket Warthog", "rocket", "warthog_rocket_variant" ),
+		new( "objects/vehicles/human/warthog/warthog.vehi", "M12 Troop Warthog", "troop", "warthog_troop_variant" ),
+		new( "objects/vehicles/human/mongoose/mongoose.vehi", "M274 Mongoose" ),
+		new( "objects/vehicles/human/scorpion/scorpion.vehi", "M808B Scorpion" ),
+		new( "objects/vehicles/human/falcon/falcon.vehi", "UH-144 Falcon", "multiplayer", "falcon" ),
+		new( "objects/vehicles/human/falcon/falcon.vehi", "UH-144 Falcon (Grenadier)", "grenade", "falcon_grenade" ),
+		new( "objects/vehicles/human/falcon/falcon.vehi", "UH-144 Falcon (Transport)", "no_guns", "falcon_transport" ),
+		new( "objects/vehicles/covenant/ghost/ghost.vehi", "Ghost" ),
+		new( "objects/vehicles/covenant/revenant/revenant.vehi", "Revenant" ),
+		new( "objects/vehicles/covenant/wraith/wraith.vehi", "Wraith" ),
+		new( "objects/vehicles/covenant/banshee/banshee.vehi", "Banshee" ),
+		new( "objects/vehicles/covenant/turrets/shade/shade.vehi", "Shade Turret", "plasma_cannon", "shade" ),
+		new( "objects/vehicles/covenant/turrets/shade/shade.vehi", "Fuel Rod Shade", "flak_cannon", "shade_fuel_rod" ),
+		new( "objects/vehicles/human/civilian/cart_electric/cart_electric.vehi", "Electric Cart" ),
+		new( "objects/vehicles/human/civilian/forklift/forklift.vehi", "Forklift" ),
+		new( "objects/vehicles/human/civilian/pickup/pickup.vehi", "Pickup" ),
+		new( "objects/vehicles/human/civilian/truck_cab_large/truck_cab_large.vehi", "Truck Cab", "bed_long", "truck_cab_large" ),
+		new( "objects/vehicles/human/civilian/oni_van/oni_van.vehi", "ONI Van" ),
+	];
+
 	public static string HavokPrefabPath( HavokEntry entry ) => PrefabPath( entry.PrefabName ?? entry.Tag );
 
 	public static void RegisterHavok( MountContext context, string gameIdent, HavokEntry entry, string previewModel, bool listed )

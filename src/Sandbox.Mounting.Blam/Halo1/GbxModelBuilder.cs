@@ -59,6 +59,7 @@ static class GbxModelBuilder
 		public int GlassPass;
 		public string Group;
 		public int Choice;
+		public string ChoiceName;
 		public int Lods;
 		public readonly List<HaloVertex> Vertices = new();
 		public readonly List<HaloSkinnedVertex> Skinned = new();
@@ -88,13 +89,14 @@ static class GbxModelBuilder
 		var collisionIndices = new List<int>();
 		var skinnedVertices = new List<HaloSkinnedVertex>();
 		var allSkinnedVertices = new List<HaloSkinnedVertex>();
+		string choiceName = null;
 
 		void AddToBatch( TagEntry shader, int permutation, int pass, string group, int choice, int lods, List<HaloVertex> vertices, List<HaloSkinnedVertex> weighted, List<int> indices )
 		{
 			var key = parts == Parts.DepthPrepass ? (0u, 0, 0, group, choice, lods) : (shader.Id, permutation, pass, group, choice, lods);
 			if ( !batchesByKey.TryGetValue( key, out var batch ) )
 			{
-				batch = new PreparedBatch { Shader = shader, Permutation = permutation, GlassPass = pass, Group = group, Choice = choice, Lods = lods };
+				batch = new PreparedBatch { Shader = shader, Permutation = permutation, GlassPass = pass, Group = group, Choice = choice, ChoiceName = choiceName, Lods = lods };
 				batchesByKey[key] = batch;
 				batches.Add( batch );
 			}
@@ -119,6 +121,7 @@ static class GbxModelBuilder
 			for ( var choice = 0; choice < choices; choice++ )
 			{
 				var permutation = modelRegion.Permutations[choice];
+				choiceName = permutation.Name;
 				foreach ( var (geometry, lods) in Geometries( model, permutation, levels ) )
 				{
 					if ( geometry < 0 || geometry >= model.Geometries.Count )
@@ -301,16 +304,18 @@ static class GbxModelBuilder
 			return materials[key] = material;
 		}
 
+		var grouped = prepared.Flags is { Count: > 0 } || prepared.Batches.Any( b => b.Group is not null );
 		foreach ( var batch in prepared.Batches )
 		{
-			var mesh = new Mesh( GetMaterial( batch ) );
+			var (group, choiceName) = BodyGroupOf( batch.Group, batch.ChoiceName, grouped );
+			var mesh = new Mesh( choiceName, GetMaterial( batch ) );
 			if ( batch.Skinned.Count > 0 )
 				mesh.CreateVertexBuffer( batch.Skinned.Count, batch.Skinned );
 			else
 				mesh.CreateVertexBuffer( batch.Vertices.Count, batch.Vertices );
 			mesh.CreateIndexBuffer( batch.Indices.Count, batch.Indices );
 			mesh.Bounds = batch.Bounds;
-			AddMesh( builder, mesh, batch.Lods, batch.Group, batch.Choice );
+			AddMesh( builder, mesh, batch.Lods, group, batch.Choice );
 		}
 
 		if ( prepared.AllLevels )
@@ -449,6 +454,10 @@ static class GbxModelBuilder
 			builder.AddMesh( mesh, Math.Min( first, 7 ), group, choice );
 	}
 
+	// A mesh's body group and name: in a model with body groups the always-drawn parts get a one-choice group, since s&box gives an ungrouped mesh every choice's mask, and a choice is named after its first mesh.
+	static (string Group, string Name) BodyGroupOf( string group, string choiceName, bool grouped ) =>
+		group is not null ? (group, choiceName) : grouped ? (Halo2.RenderModelBuilder.FixedGroup, Halo2.RenderModelBuilder.FixedGroup) : (null, null);
+
 	/// <summary>
 	/// Adds the meshes of one or more gbxmodels to a model builder: every permutation of every region,
 	/// with a material per shader (shared between parts and models), and a trace (and optionally
@@ -479,6 +488,7 @@ static class GbxModelBuilder
 			public Material Material;
 			public string Group;
 			public int Choice;
+			public string ChoiceName;
 			public int Lods;
 			public readonly List<HaloVertex> Vertices = new();
 			public readonly List<HaloSkinnedVertex> Skinned = new();
@@ -486,6 +496,7 @@ static class GbxModelBuilder
 		}
 
 		readonly List<Batch> _batches = new();
+		string _choiceName;
 		readonly Dictionary<(Material, string, int, int), Batch> _batchesByKey = new();
 
 		/// <summary>
@@ -594,6 +605,7 @@ static class GbxModelBuilder
 				for ( var choice = 0; choice < choices; choice++ )
 				{
 					var permutation = modelRegion.Permutations[choice];
+					_choiceName = permutation.Name;
 					foreach ( var (geometry, lods) in Geometries( model, permutation ) )
 					{
 						if ( geometry < 0 || geometry >= model.Geometries.Count )
@@ -740,7 +752,7 @@ static class GbxModelBuilder
 		{
 			if ( !_batchesByKey.TryGetValue( (material, group, choice, lods), out var batch ) )
 			{
-				batch = new Batch { Material = material, Group = group, Choice = choice, Lods = lods };
+				batch = new Batch { Material = material, Group = group, Choice = choice, ChoiceName = _choiceName, Lods = lods };
 				_batchesByKey[(material, group, choice, lods)] = batch;
 				_batches.Add( batch );
 			}
@@ -780,16 +792,18 @@ static class GbxModelBuilder
 				whole = new BBox( bounds.Mins - BoundsPadding, bounds.Maxs + BoundsPadding );
 			}
 
+			var grouped = _batches.Any( b => b.Group is not null );
 			foreach ( var batch in _batches )
 			{
-				var mesh = new Mesh( batch.Material );
+				var (group, choiceName) = BodyGroupOf( batch.Group, batch.ChoiceName, grouped );
+				var mesh = new Mesh( choiceName, batch.Material );
 				if ( batch.Skinned.Count > 0 )
 					mesh.CreateVertexBuffer( batch.Skinned.Count, batch.Skinned );
 				else
 					mesh.CreateVertexBuffer( batch.Vertices.Count, batch.Vertices );
 				mesh.CreateIndexBuffer( batch.Indices.Count, batch.Indices );
 				mesh.Bounds = whole ?? _meshBounds ?? BBox.FromPoints( batch.Vertices.Select( x => x.Position ) );
-				AddMesh( _builder, mesh, batch.Lods, batch.Group, batch.Choice );
+				AddMesh( _builder, mesh, batch.Lods, group, batch.Choice );
 			}
 
 			if ( AllLevels )
