@@ -644,6 +644,7 @@ public sealed record Gen3Game
 				Prismatics = 0x184,
 				Phantoms = 0x190,
 			},
+			RasterizerGlobals = Tags.RasterizerGlobalsOffsets.OdstAndReach,
 		},
 	};
 
@@ -756,6 +757,8 @@ public sealed record Gen3Game
 				AttachmentSize = 0x24,
 				AttachmentType = 0x4,
 				AttachmentMarker = 0x14,
+				AttachmentChangeColor = 0x18,
+				AttachmentChangeColorIsByte = true,
 				AttachmentPrimaryScale = 0x1C,
 				AttachmentSecondaryScale = 0x20,
 				AcousticsBlock = 0x500,
@@ -802,12 +805,11 @@ public sealed record Gen3Game
 				TextureTransform = 0x15,
 			},
 
-			// effe emitters gained a custom emitter points reference at 0x8; a particle system's location index is the second of two shorts.
+			// effe emitters gained a custom emitter points reference at 0x8.
 			Effect = h3.Effect with
 			{
 				EmitterSize = 0x2EC,
 				EmitterShifts = [(0x8, 0x10)],
-				ParticleSystemLocation = 0x16,
 				BeamSize = 0x1F4,
 				ContrailSize = 0x258,
 				LightVolumeSize = 0x168,
@@ -822,17 +824,28 @@ public sealed record Gen3Game
 			},
 
 			CameraFx = h3.CameraFx with { Size = 0xE4 },
+			RasterizerGlobals = Tags.RasterizerGlobalsOffsets.OdstAndReach,
+			// chdt: state data gained skull, survival and PDA state before the unit masks, render data texture coordinates at the end; chgd has one ODST palette row; the unit HUD is the ODST's.
+			Hud = h3.Hud with
+			{
+				StateSize = 0x3C,
+				StateUnitShift = 0x10,
+				StatePda = 0x20,
+				RenderSize = 0x48,
+				GlobalsRowSize = 0x1FC,
+				UnitHud = @"ui\chud\odst_recon",
+			},
 			// jmad: an animation's effect events carry 4 more bytes (checked on all 11 maps).
 			AnimationGraph = h3.AnimationGraph with { EffectEventSize = 0xC },
-			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override or scale curves.
+			// lens: no occlusion reflection index; reflections are the older 0x30 element with radius and brightness bounds and no bitmap override, axis offset or scale curves.
 			LensFlare = h3.LensFlare with
 			{
 				Shifts = [(0x8, -0x4)],
 				ReflectionSize = 0x30,
-				ReflectionBitmapIndex = 0x2,
+				ReflectionBitmapIndex = 0x4,
 				ReflectionBitmapOverride = -1,
-				ReflectionRotationOffset = 0x4,
-				ReflectionAxisOffset = 0x8,
+				ReflectionRotationOffset = 0x8,
+				ReflectionAxisOffset = -1,
 				ReflectionColor = 0x20,
 				ReflectionModulationFactor = 0x1C,
 				ReflectionTintPower = 0x2C,

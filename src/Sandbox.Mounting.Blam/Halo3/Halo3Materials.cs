@@ -175,6 +175,7 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 				"terrain" => Terrain( name, tag ),
 				"standard" => Standard( name, tag ),
 				"water" => Water( name, tag ),
+				"black" => Black( name ),
 				_ => null,
 			};
 		}
@@ -417,6 +418,18 @@ sealed partial class Halo3Materials( Gen3Mount mount )
 			material.SetParam( "g_vPlasmaThinness", new Vector3( tag.Scalar( "thinness_medium", 1 ), tag.Scalar( "thinness_wide", 1 ), tag.Scalar( "thinness_sharp", 1 ) ) );
 
 		Halo3ShaderFunctions.Register( mount.Ident, material, tag );
+		return material;
+	}
+
+	// shaders\black (ODST's rmbk, rasterizer\black): an opaque surface drawn plain black.
+	Material Black( string name )
+	{
+		var material = Material.Create( name, ShaderPath, anonymous: true );
+		if ( material is null )
+			return null;
+		SetDefaults( material, StandardSlots );
+		material.SetParam( "g_flAlbedoMode", 2f );
+		material.SetParam( "g_vAlbedoColor", new Vector4( 0, 0, 0, 1 ) );
 		return material;
 	}
 
