@@ -14,6 +14,9 @@ public sealed record BitmapOffsets
 	public int InteropSize { get; init; } = 68;
 	public int InteropDxgiFormat { get; init; } = 0x30;
 	public int InteropCurve { get; init; } = 0x35;
+
+	// Tag formats MCC binds as SNORM textures (Halo 3: V8U8, Q8W8V8U8, V16U16, DXN and DXN mono alpha).
+	public IReadOnlyList<int> SignedFormats { get; init; } = [22, 26, 29, 33, 39];
 }
 
 public enum BitmapType : short
