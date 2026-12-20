@@ -475,8 +475,12 @@ sealed partial class Gen3ParticleWorld
 				if ( !place.Valid )
 					continue;
 				var position = place.Frame.Position;
-				var offset = place.Object is { } follow ? follow.WorldTransform.PointToLocal( position * Units ) / Units : default;
-				screen.Add( part.Tag, position, place.Object, offset );
+				// Follow the carrier parent of a one-shot effect root so finite screen effects survive the root's cleanup.
+				var follow = place.Object is { } obj && obj == effect.Root
+					? (obj.Parent is { IsValid: true } parent && parent != Scene ? parent : null)
+					: place.Object;
+				var offset = follow is not null ? follow.WorldTransform.PointToLocal( position * Units ) / Units : default;
+				screen.Add( part.Tag, position, follow, offset );
 			}
 		}
 	}

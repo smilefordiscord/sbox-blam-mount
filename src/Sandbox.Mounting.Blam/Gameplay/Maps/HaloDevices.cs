@@ -104,8 +104,11 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 			for ( var c = 0; c < map.Controls.Length; c++ )
 			{
 				var comp = map.Controls[c];
-				if ( comp.IsValid() )
-					comp.ApplyPosition( map.Runtime.Controls[c].VisualPosition );
+				if ( !comp.IsValid() )
+					continue;
+				var ctrlState = map.Runtime.Controls[c];
+				comp.ApplyPosition( ctrlState.VisualPosition );
+				comp.ApplyAvailability( !ctrlState.IsUnavailable );
 			}
 
 			// Play machine open/close/opened/closed audio locally in exact lockstep with the transition, only where a door is there to move.
@@ -287,6 +290,7 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 			var comp = go.Components.Get<HaloDeviceControl>() ?? go.AddComponent<HaloDeviceControl>();
 			comp.Initialize( this, map, i, def );
 			comp.ApplyPosition( map.Runtime.Controls[i].VisualPosition );
+			comp.ApplyAvailability( !map.Runtime.Controls[i].IsUnavailable );
 			map.Controls[i] = comp;
 		}
 	}
@@ -419,16 +423,50 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 
 	// Host-authoritative operations
 
-	internal void HostActivateControl( string mapKey, int controlIndex )
+	internal void HostActivateControl( string mapKey, int controlIndex, GameObject user = null )
 	{
 		if ( !Networking.IsHost || !_byKey.TryGetValue( mapKey, out var map ) )
 			return;
 		if ( controlIndex < 0 || controlIndex >= map.Data.Controls.Count )
 			return;
 
+		var ctrlDef = map.Data.Controls[controlIndex];
+		if ( ctrlDef.IsHealthStation )
+		{
+			HostActivateHealthStation( map, controlIndex, ctrlDef, user );
+			return;
+		}
+
 		_events.Clear();
 		var activated = map.Runtime.ActivateControl( controlIndex, _events );
 		FinishHostControlAction( map, controlIndex, activated );
+	}
+
+	// Validates range and injury before healing body health only and starting the station cooldown.
+	void HostActivateHealthStation( ActiveMap map, int controlIndex, ControlDef ctrlDef, GameObject user )
+	{
+		var player = user.IsValid() ? user.GetComponent<PlayerController>() : null;
+		if ( !player.IsValid() || player.Health <= 0f )
+			return;
+
+		var stationPos = map.Controls[controlIndex].IsValid()
+			? map.Controls[controlIndex].WorldPosition
+			: ToWorld( ctrlDef.Position );
+		if ( player.WorldPosition.Distance( stationPos ) > 192f )
+			return;
+
+		if ( !map.Runtime.CanActivateControl( controlIndex, out _ ) )
+			return;
+
+		var maxHealth = HaloPlayerVitals.GetMaxHealth( player );
+		if ( !HaloPlayerVitals.TryHeal( player, maxHealth ) )
+			return;
+
+		_events.Clear();
+		var activated = map.Runtime.ActivateControl( controlIndex, _events );
+		FinishHostControlAction( map, controlIndex, activated );
+		if ( activated )
+			HaloDevicesNet.BroadcastHealthEffect( map.GameIdent, ctrlDef.RechargeEffect, player.GameObject, stationPos );
 	}
 
 	internal void HostTriggerControlDestroyed( string mapKey, int controlIndex )
@@ -449,7 +487,7 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 		var ctrlState = map.Runtime.Controls[controlIndex];
 		if ( activated )
 		{
-			HaloDevicesNet.BroadcastControlState( map.Key, controlIndex, ctrlState.LocalDesiredPosition, ctrlState.UsedOnce );
+			HaloDevicesNet.BroadcastControlState( map.Key, controlIndex, ctrlState.LocalDesiredPosition, ctrlState.UsedOnce, ctrlState.CooldownRemaining );
 			BroadcastChangedTargets( map );
 		}
 
@@ -496,8 +534,8 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 		for ( var c = 0; c < map.Runtime.Controls.Count; c++ )
 		{
 			var ctrl = map.Runtime.Controls[c];
-			if ( ctrl.UsedOnce || MathF.Abs( ctrl.LocalDesiredPosition - (ctrl.Def.InitiallyOpen ? 1f : 0f) ) > 1e-4f )
-				HaloDevicesNet.BroadcastControlState( map.Key, c, ctrl.LocalDesiredPosition, ctrl.UsedOnce );
+			if ( ctrl.UsedOnce || ctrl.IsCoolingDown || MathF.Abs( ctrl.LocalDesiredPosition - (ctrl.Def.InitiallyOpen ? 1f : 0f) ) > 1e-4f )
+				HaloDevicesNet.BroadcastControlState( map.Key, c, ctrl.LocalDesiredPosition, ctrl.UsedOnce, ctrl.CooldownRemaining );
 		}
 	}
 
@@ -545,11 +583,17 @@ public sealed class HaloDevices : GameObjectSystem<HaloDevices>
 			map.Machines[machineIndex].ApplyPosition( map.Runtime.Machines[machineIndex].VisualPosition );
 	}
 
-	internal void ReceiveControlState( string mapKey, int controlIndex, float localDesiredPosition, bool usedOnce )
+	internal void ReceiveControlState( string mapKey, int controlIndex, float localDesiredPosition, bool usedOnce, float cooldownRemaining )
 	{
 		if ( Networking.IsHost || !_byKey.TryGetValue( mapKey, out var map ) )
 			return;
-		map.Runtime.ApplySyncedControl( controlIndex, localDesiredPosition, usedOnce );
+		map.Runtime.ApplySyncedControl( controlIndex, localDesiredPosition, usedOnce, cooldownRemaining );
+		if ( controlIndex >= 0 && controlIndex < map.Controls.Length && map.Controls[controlIndex].IsValid() )
+		{
+			var ctrlState = map.Runtime.Controls[controlIndex];
+			map.Controls[controlIndex].ApplyPosition( ctrlState.VisualPosition );
+			map.Controls[controlIndex].ApplyAvailability( !ctrlState.IsUnavailable );
+		}
 	}
 
 	// Sound playback helper
@@ -747,8 +791,10 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 	int _controlIndex = -1;
 	ControlDef _def;
 	SkinnedModelRenderer _renderer;
+	ModelRenderer _modelRenderer;
 	string _positionSequence;
 	float _lastAppliedPosition = -1f;
+	bool _lastAvailable = true;
 	TimeUntil _nextPressAllowed;
 
 	public ControlDef Definition => _def;
@@ -761,6 +807,8 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 		_def = def;
 
 		_renderer = Components.Get<SkinnedModelRenderer>();
+		_modelRenderer = (ModelRenderer)_renderer ?? Components.Get<ModelRenderer>();
+		_lastAvailable = true;
 		if ( _renderer.IsValid() && _renderer.Model is { AnimationCount: > 0 } model )
 		{
 			_positionSequence = HaloDeviceMachine.FindPositionSequence( model, _renderer.Sequence.Name, map.GameIdent );
@@ -828,6 +876,17 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 		_renderer.Sequence.Time = time;
 	}
 
+	// Hides an un-animated health station medkit while cooling down or consumed so only its cabinet remains visible.
+	internal void ApplyAvailability( bool available )
+	{
+		if ( _def is null || !_def.IsHealthStation || !string.IsNullOrEmpty( _positionSequence ) )
+			return;
+		if ( !_modelRenderer.IsValid() || _lastAvailable == available )
+			return;
+		_lastAvailable = available;
+		_modelRenderer.Enabled = available;
+	}
+
 	bool IPressable.CanPress( IPressable.Event e ) =>
 		Enabled && _def is not null && !_def.NotUsableFromAnySide && _def.TriggersWhen != DeviceControlTrigger.Destroyed;
 
@@ -839,6 +898,15 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 		var canActivate = _map.Runtime.CanActivateControl( _controlIndex, out var reason );
 		if ( !canActivate )
 		{
+			if ( reason == ControlDenyReason.CoolingDown )
+			{
+				var seconds = Math.Max( 1, (int)MathF.Ceiling( _map.Runtime.Controls[_controlIndex].CooldownRemaining ) );
+				return new IPressable.Tooltip( _def.IsHealthStation ? $"Recharging ({seconds}s)" : $"Wait ({seconds}s)", "hourglass_empty", null, Enabled: false, Pressable: this );
+			}
+
+			if ( _def.IsHealthStation && reason == ControlDenyReason.AlreadyUsed )
+				return new IPressable.Tooltip( "Health Station Empty", "local_hospital", null, Enabled: false, Pressable: this );
+
 			return reason switch
 			{
 				ControlDenyReason.Unpowered => new IPressable.Tooltip( "No Power", "lock", null, Enabled: false, Pressable: this ),
@@ -846,6 +914,13 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 				ControlDenyReason.AlreadyAtTarget => new IPressable.Tooltip( "Activated", "check_circle", null, Enabled: false, Pressable: this ),
 				_ => null,
 			};
+		}
+
+		if ( _def.IsHealthStation )
+		{
+			if ( e.Source is PlayerController player && HaloPlayerVitals.GetHealth( player ) >= HaloPlayerVitals.GetMaxHealth( player ) - 0.01f )
+				return new IPressable.Tooltip( "Health Full", "local_hospital", null, Enabled: false, Pressable: this );
+			return new IPressable.Tooltip( BuildPromptTitle(), "local_hospital", null, Enabled: true, Pressable: this );
 		}
 
 		return new IPressable.Tooltip( BuildPromptTitle(), "touch_app", null, Enabled: true, Pressable: this );
@@ -856,12 +931,24 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 		if ( _def is null || _system is null || _map is null || _nextPressAllowed > 0 )
 			return false;
 
+		GameObject user = null;
+		if ( _def.IsHealthStation )
+		{
+			if ( e.Source is not PlayerController player || player.Health <= 0f )
+				return false;
+			if ( !_map.Runtime.CanActivateControl( _controlIndex, out _ ) )
+				return false;
+			if ( HaloPlayerVitals.GetHealth( player ) >= HaloPlayerVitals.GetMaxHealth( player ) - 0.01f )
+				return false;
+			user = player.GameObject;
+		}
+
 		_nextPressAllowed = PressCooldownSeconds;
 
 		if ( Networking.IsHost )
-			_system.HostActivateControl( _map.Key, _controlIndex );
+			_system.HostActivateControl( _map.Key, _controlIndex, user );
 		else
-			HaloDevicesNet.RequestControlPress( _map.Key, _controlIndex );
+			HaloDevicesNet.RequestControlPress( _map.Key, _controlIndex, user );
 
 		return true;
 	}
@@ -922,6 +1009,7 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 		{
 			DeviceControlType.OffButton => "Deactivate Switch",
 			DeviceControlType.CallButton => "Call",
+			DeviceControlType.Health => "Use Health Station",
 			_ => "Activate Switch",
 		};
 	}
@@ -929,6 +1017,8 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 	static string FormatActionString( string actionString, bool opening )
 	{
 		var clean = actionString.Trim();
+		if ( clean.Equals( "device_health", StringComparison.OrdinalIgnoreCase ) )
+			return "Use Health Station";
 		if ( clean.Equals( "generic_switch", StringComparison.OrdinalIgnoreCase )
 			|| clean.Equals( "switch", StringComparison.OrdinalIgnoreCase )
 			|| clean.Equals( "use", StringComparison.OrdinalIgnoreCase ) )
@@ -963,9 +1053,11 @@ public sealed class HaloDeviceControl : Component, Component.IPressable, Compone
 public static class HaloDevicesNet
 {
 	[Rpc.Host]
-	public static void RequestControlPress( string mapKey, int controlIndex )
+	public static void RequestControlPress( string mapKey, int controlIndex, GameObject user = null )
 	{
-		Game.ActiveScene?.GetSystem<HaloDevices>()?.HostActivateControl( mapKey, controlIndex );
+		if ( Rpc.Caller is not null && !Rpc.Caller.IsHost && user.IsValid() && user.Network.Owner != Rpc.Caller )
+			return;
+		Game.ActiveScene?.GetSystem<HaloDevices>()?.HostActivateControl( mapKey, controlIndex, user );
 	}
 
 	[Rpc.Host]
@@ -999,14 +1091,22 @@ public static class HaloDevicesNet
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
-	public static void BroadcastControlState( string mapKey, int controlIndex, float localDesiredPosition, bool usedOnce )
+	public static void BroadcastControlState( string mapKey, int controlIndex, float localDesiredPosition, bool usedOnce, float cooldownRemaining )
 	{
-		Game.ActiveScene?.GetSystem<HaloDevices>()?.ReceiveControlState( mapKey, controlIndex, localDesiredPosition, usedOnce );
+		Game.ActiveScene?.GetSystem<HaloDevices>()?.ReceiveControlState( mapKey, controlIndex, localDesiredPosition, usedOnce, cooldownRemaining );
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
 	public static void BroadcastSound( string gameIdent, string soundPath, Vector3 position )
 	{
 		HaloDevices.PlaySound( gameIdent, soundPath, position );
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly )]
+	public static void BroadcastHealthEffect( string gameIdent, string effectPath, GameObject recipient, Vector3 stationPos )
+	{
+		if ( recipient.IsValid() && !string.IsNullOrEmpty( effectPath ) )
+			HaloExplosiveBarrel.SpawnEffectPrefab( gameIdent, effectPath, recipient.WorldPosition, recipient.WorldRotation, looping: false, muteSounds: false, parent: recipient );
+		HaloMountAssets.FlashLight( Game.ActiveScene, stationPos, new Color( 0.29f, 0.55f, 1.0f ), 100f, 0.25f );
 	}
 }

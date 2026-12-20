@@ -418,9 +418,13 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	{
 		var view = camera.WorldTransform;
 		var eye = view.Position / Halo3Mount.WorldScale;
+		var localPlayer = PlayerController.FindLocalPlayer();
+		var firstPersonTarget = localPlayer.IsValid() && !HaloWeapons.HaloSandboxWeapon.SeenFromOutside( localPlayer, Scene )
+			? localPlayer.GameObject
+			: null;
 		var frame = _reachGrading is { } grading
-			? _screenEffects.EvaluateReach( grading, eye, view.Rotation.Forward )
-			: _screenEffects.Evaluate( eye, view.Rotation.Forward );
+			? _screenEffects.EvaluateReach( grading, eye, view.Rotation.Forward, firstPersonTarget: firstPersonTarget )
+			: _screenEffects.Evaluate( eye, view.Rotation.Forward, firstPersonTarget: firstPersonTarget );
 
 		// Under water (inside one of the structure design's water volumes), MCC fogs the frame and its LDR alpha of 1 stops the motion blur.
 		var water = _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) );

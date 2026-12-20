@@ -411,6 +411,123 @@ public sealed class DeviceTests
 		Assert.Equal( 0f, state.Machines[4].ActualPosition, 4 );
 	}
 
+	[Fact]
+	public void HealthStationActivatesCoolsDownAndRecharges()
+	{
+		var data = new DeviceMapData(
+			"haloreach",
+			"20_sword_slayer",
+			[],
+			[],
+			[MakeControl(
+				type: DeviceControlType.Health,
+				actionString: "device_health",
+				onSound: "sound/game_sfx/multiplayer/pickup_health",
+				cooldownSeconds: 15f,
+				rechargeEffect: "fx/fx_library/health_pickup/health_pickup" )] );
+
+		var state = new DeviceRuntimeState( data );
+		var events = new List<DeviceEvent>();
+
+		Assert.True( state.Controls[0].Def.IsHealthStation );
+		Assert.False( state.Controls[0].IsUnavailable );
+		Assert.True( state.CanActivateControl( 0, out var reason ) );
+		Assert.Equal( ControlDenyReason.None, reason );
+
+		Assert.True( state.ActivateControl( 0, events ) );
+		Assert.Contains( events, e => e.Kind == DeviceEventKind.ControlOn && e.SoundPath == "sound/game_sfx/multiplayer/pickup_health" );
+		Assert.True( state.Controls[0].IsCoolingDown );
+		Assert.True( state.Controls[0].IsUnavailable );
+		Assert.Equal( 15f, state.Controls[0].CooldownRemaining, 3 );
+		Assert.Equal( 1f, state.Controls[0].VisualPosition, 4 );
+
+		// Second use during cooldown is denied without resetting the timer.
+		events.Clear();
+		state.Step( 10f );
+		Assert.Equal( 5f, state.Controls[0].CooldownRemaining, 3 );
+		Assert.False( state.CanActivateControl( 0, out reason ) );
+		Assert.Equal( ControlDenyReason.CoolingDown, reason );
+		Assert.False( state.ActivateControl( 0, events ) );
+		Assert.Contains( events, e => e.Kind == DeviceEventKind.ControlDenied );
+		Assert.Equal( 5f, state.Controls[0].CooldownRemaining, 3 );
+
+		// Just before cooldown ends it is still unavailable.
+		state.Step( 4.9f );
+		Assert.True( state.Controls[0].IsUnavailable );
+		Assert.False( state.CanActivateControl( 0, out _ ) );
+
+		// Once cooldown finishes it becomes usable again and can be reactivated.
+		state.Step( 0.2f );
+		Assert.False( state.Controls[0].IsCoolingDown );
+		Assert.False( state.Controls[0].IsUnavailable );
+		Assert.Equal( 0f, state.Controls[0].VisualPosition, 4 );
+		Assert.True( state.CanActivateControl( 0, out reason ) );
+		Assert.Equal( ControlDenyReason.None, reason );
+
+		events.Clear();
+		Assert.True( state.ActivateControl( 0, events ) );
+		Assert.Equal( 15f, state.Controls[0].CooldownRemaining, 3 );
+		Assert.Contains( events, e => e.Kind == DeviceEventKind.ControlOn );
+	}
+
+	[Fact]
+	public void HealthStationCanChangeOnlyOnceLocksPermanently()
+	{
+		var data = new DeviceMapData(
+			"haloreach",
+			"m60",
+			[],
+			[],
+			[MakeControl(
+				type: DeviceControlType.Health,
+				deviceFlags: DevicePlacementFlags.CanChangeOnlyOnce,
+				cooldownSeconds: 15f,
+				onSound: "sound/game_sfx/multiplayer/pickup_health" )],
+			Campaign: true );
+
+		var state = new DeviceRuntimeState( data );
+		Assert.True( state.ActivateControl( 0 ) );
+		Assert.True( state.Controls[0].IsUnavailable );
+		Assert.False( state.Controls[0].IsCoolingDown );
+
+		state.Step( 60f );
+		Assert.True( state.Controls[0].IsUnavailable );
+		Assert.False( state.CanActivateControl( 0, out var reason ) );
+		Assert.Equal( ControlDenyReason.AlreadyUsed, reason );
+	}
+
+	[Fact]
+	public void HealthStationRespectsPowerGatingAndClientSync()
+	{
+		var data = new DeviceMapData(
+			"haloreach",
+			"70_boneyard",
+			[new DeviceGroupDef( 0, "power", 0f, DeviceGroupFlags.None )],
+			[],
+			[MakeControl(
+				type: DeviceControlType.Health,
+				powerGroup: 0,
+				cooldownSeconds: 15f )] );
+
+		var host = new DeviceRuntimeState( data );
+		Assert.False( host.CanActivateControl( 0, out var reason ) );
+		Assert.Equal( ControlDenyReason.Unpowered, reason );
+
+		host.TrySetGroupValue( 0, 1f );
+		Assert.True( host.ActivateControl( 0 ) );
+
+		// Synced client mirrors cooldown and restores availability once elapsed.
+		var client = new DeviceRuntimeState( data );
+		client.ApplySyncedGroup( 0, 1f, true );
+		client.ApplySyncedControl( 0, host.Controls[0].LocalDesiredPosition, host.Controls[0].UsedOnce, host.Controls[0].CooldownRemaining );
+		Assert.True( client.Controls[0].IsUnavailable );
+		Assert.Equal( 15f, client.Controls[0].CooldownRemaining, 3 );
+
+		client.Step( 15.1f );
+		Assert.False( client.Controls[0].IsUnavailable );
+		Assert.True( client.CanActivateControl( 0, out _ ) );
+	}
+
 	static MachineDef MakeMachine(
 		DeviceMachineType type = DeviceMachineType.Door,
 		string name = null,
@@ -468,7 +585,9 @@ public sealed class DeviceTests
 		string onSound = null,
 		string offSound = null,
 		string denySound = null,
-		bool notAutomatically = false ) => new(
+		bool notAutomatically = false,
+		float cooldownSeconds = 0f,
+		string rechargeEffect = null ) => new(
 			PlacementIndex: 0,
 			Name: null,
 			TagPath: "devices/test_control",
@@ -487,5 +606,9 @@ public sealed class DeviceTests
 			ActionString: actionString,
 			OnSound: onSound,
 			OffSound: offSound,
-			DenySound: denySound );
+			DenySound: denySound )
+		{
+			CooldownSeconds = cooldownSeconds,
+			RechargeEffect = rechargeEffect,
+		};
 }
