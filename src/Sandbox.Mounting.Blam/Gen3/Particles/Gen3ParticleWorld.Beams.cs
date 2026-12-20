@@ -978,10 +978,7 @@ sealed partial class Gen3ParticleWorld
 		material.Set( "g_flExposureStops", mount.Materials.CameraExposure( cache ) );
 		material.Set( "g_flAltExposure", 1f );
 
-		var fog = fogOption == "on";
-		material.Set( "g_flFog", fog ? 1f : 0f );
-		if ( fog && mount.Materials.Atmosphere( cache ) is { } atmosphere )
-			atmosphere.Apply( material );
+		mount.Materials.ApplyEffectFog( material, fogOption == "on", cache );
 
 		var baseLoaded = baseMap is not null ? Texture.Load( mount.TexturePath( baseMap.Path, Math.Max( 0, baseMapIndex ) ) ) : null;
 		if ( baseLoaded is not null && !baseLoaded.IsError )

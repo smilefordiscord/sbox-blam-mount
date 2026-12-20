@@ -133,6 +133,7 @@ float g_flExposureState < Attribute( "Halo3ExposureStateIndex" ); Default( -1.0 
 #include "halo/halo3_tone.slangh"
 #include "halo/halo3_exposure.slangh"
 #include "halo/halo3_atmosphere.slangh"
+#include "halo/reach_fog.slangh"
 
 float4 Read( Texture2D t, float srgb, float2 uv )
 {
@@ -157,7 +158,10 @@ float g_flAltExposure < Default( 0.0 ); >;
 // 1 for render_targets ldr_only: MCC writes them only to its 8-bit LDR target, so each write holds at most 1 and adds nothing to the HDR value bloom reads.
 float g_flLdrOnly < Default( 0.0 ); >;
 
-// 1 for render methods with fog on. The map's atmosphere as halo3_shader's (Halo3Atmosphere.Apply), in Halo world units: sun direction and distance bias, sun colour x intensity and max fog thickness, Mie beta and phase g, Rayleigh beta and sea level, Rayleigh theta prefix and height scale, Mie theta prefix and height scale; g_vFogScale x = 1 / s&box units per world unit, y = 1 to fog.
+// 1 on Reach's materials: fogged by ReachFog and finished with Reach's gamma 2 curve when post-processing is off.
+float g_flReachLook < Default( 0.0 ); >;
+
+// 1 for render methods with fog on (2 for Reach extinction-only fog on additive cheap particles).
 float g_flFog < Default( 0.0 ); >;
 float4 g_vFogSun < Default4( 0.0, 0.0, 1.0, 0.0 ); >;
 float4 g_vFogSunColor < Default4( 1.0, 1.0, 1.0, 65536.0 ); >;
@@ -167,11 +171,18 @@ float4 g_vFogRayleighTheta < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
 float4 g_vFogMieTheta < Default4( 0.0, 0.0, 0.0, 1.0 ); >;
 float2 g_vFogScale < Default2( 1.0, 0.0 ); >;
 
-// Rayleigh + Mie single scattering between the camera and a point (before exposure), as halo3_shader's H3Atmosphere: returns the inscattered light, the extinction through out.
+// Rayleigh + Mie single scattering (or Reach height fog) between the camera and a point before exposure.
 float3 H3Atmosphere( float3 positionWs, out float3 extinction )
 {
 	extinction = 1;
-	if ( g_flFog < 0.5 || g_vFogScale.y < 0.5 || g_vFogSunColor.w <= 0 )
+	if ( g_flFog < 0.5 )
+		return 0;
+	if ( g_flReachLook > 0.5 )
+	{
+		float3 inscatter = ReachFog( positionWs, g_vCameraPositionWs, extinction );
+		return g_flFog > 1.5 ? 0 : inscatter;
+	}
+	if ( g_vFogScale.y < 0.5 || g_vFogSunColor.w <= 0 )
 		return 0;
 
 	return H3Scattering( positionWs, g_vFogSun, g_vFogSunColor, g_vFogMie, g_vFogRayleigh, g_vFogRayleighTheta, g_vFogMieTheta, g_vFogScale.x, extinction );
@@ -199,6 +210,8 @@ float3 H3FinishColor( float3 c )
 	float3 x = max( c * exp2( stops ) / H3WhitePoint, 0 );
 	if ( g_flHdr > 0.5 )
 		return min( x, g_flLdrOnly > 0.5 ? 1 : 128 );
+	if ( g_flReachLook > 0.5 )
+		return GammaToLinear( saturate( sqrt( x * H3WhitePoint ) ) );
 	return H3ToneCurve( saturate( x ), g_vToneCurve ) * ( 15.0 / 16.0 );
 }
 

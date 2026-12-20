@@ -64,7 +64,7 @@ sealed class Gen3ScreenEffects
 				}
 				instance.Position = instance.Attached.WorldTransform.PointToWorld( instance.Offset * Halo3Mount.WorldScale ) / Halo3Mount.WorldScale;
 			}
-			if ( instance.Tag.Effects.All( e => e.Lifetime > 0 && e.Lifetime < instance.Age ) )
+			if ( instance.Tag.Effects.All( e => e.Lifetime > 0 && e.GetDelay() + e.Lifetime < instance.Age ) )
 				_instances.RemoveAt( i );
 		}
 	}
@@ -138,6 +138,35 @@ sealed class Gen3ScreenEffects
 		}
 
 		return Compose( a );
+	}
+
+	// Reach composite values: folds every active transient screen effect into the map's global grading before building one colour matrix, gamma and noise.
+	public PostFrame EvaluateReach( ReachGrading global, Vector3 eye, Vector3 forward, bool firstPerson = false )
+	{
+		var g = global;
+		var dir = forward.Normal;
+		foreach ( var instance in _instances )
+		{
+			if ( !instance.Tag.IsReachEnabled() )
+				continue;
+			var to = instance.Position - eye;
+			var distance = to.Length;
+			var angle = distance > 1e-6f ? MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, dir ), -1, 1 ) ) : 0;
+			var attached = instance.Attached is not null;
+			foreach ( var e in instance.Tag.Effects )
+				g = g.AddElement( e, distance, angle, instance.Age, attached, firstPerson );
+		}
+
+		var m = g.ColorMatrix();
+		return new PostFrame(
+			new Vector4( m[0].X, m[0].Y, m[0].Z, m[0].W ),
+			new Vector4( m[1].X, m[1].Y, m[1].Z, m[1].W ),
+			new Vector4( m[2].X, m[2].Y, m[2].Z, m[2].W ),
+			1,
+			g.ExposureStops )
+		{
+			Reach = new Vector4( 1, 0.5f * g.Gamma, g.DarknessNoise, g.AdditiveNoise ),
+		};
 	}
 
 	// c' = Hue( Filter( Saturation( c ) ) ) as row vectors, its transpose's first three rows for the shader's dot( row, ( c, 1 ) ).
