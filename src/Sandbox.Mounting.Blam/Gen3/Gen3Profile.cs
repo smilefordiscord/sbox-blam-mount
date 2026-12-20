@@ -142,6 +142,7 @@ sealed record Gen3Profile
 		},
 		// ODST ships Halo 3's scope bitmaps unchanged.
 		HighResScopes = global::Blam.Gen3.HighResScopes.Halo3,
+		Terminals = true,
 	};
 
 	// Readable names for Reach's bipeds, by render model name.

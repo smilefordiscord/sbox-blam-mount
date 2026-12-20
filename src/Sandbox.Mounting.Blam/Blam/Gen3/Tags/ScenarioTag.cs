@@ -267,6 +267,9 @@ public sealed record ScenarioOffsets
 		new( PlacementKind.Crate, "crate", 0x5BC, 0xB0, 0x5C8, true, 0x7C, ObjectType.Crate, "bloc" ),
 	];
 
+	// ODST alternate-reality devices (argd: Mombasa Streets audio-log kiosks and payphones); null on Halo 3 and Reach.
+	public PlacementBlock ArgDevices { get; init; }
+
 	public IReadOnlyList<(string Name, int Block)> MapVariantPalettes { get; init; } =
 		[("vehicle", 0x1E0), ("weapon", 0x1EC), ("equipment", 0x1F8), ("scenery", 0x204), ("teleporter", 0x210), ("goal", 0x21C), ("spawner", 0x228)];
 	public int MapVariantPaletteCategories { get; init; } = -1;
@@ -405,6 +408,7 @@ public sealed class ScenarioTag
 	readonly TagEntry _screenEffect;
 	readonly IReadOnlyList<(string Name, TagEntry Fog)> _fogPalette;
 	readonly IReadOnlyList<(string Name, TagEntry Weather)> _weatherPalette;
+	readonly IReadOnlyList<ScenarioPlacement> _argDevices;
 
 	// Scenario header flags (+0x2); bit 13 (0x2000) marks Reach Firefight (Survival).
 	public ushort ScenarioFlags() => _flags;
@@ -446,6 +450,9 @@ public sealed class ScenarioTag
 	public TagEntry DefaultScreenEffect() => _screenEffect;
 	public IReadOnlyList<(string Name, TagEntry Fog)> FogPalette() => _fogPalette;
 	public IReadOnlyList<(string Name, TagEntry Weather)> WeatherPalette() => _weatherPalette;
+
+	// ODST audio-log kiosk/payphone placements (argd), exposed as a method so Tier 2 tag snapshots stay unchanged.
+	public IReadOnlyList<ScenarioPlacement> ArgDevices() => _argDevices;
 
 	public ScenarioTag( TagEntry tag )
 	{
@@ -538,6 +545,20 @@ public sealed class ScenarioTag
 
 		Palettes = palettes;
 		Placements = Attach( placements, at );
+
+		if ( at.ArgDevices is { } argBlock )
+		{
+			var argPalette = data.Block( argBlock.Palette, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
+			var argElements = data.Block( argBlock.Block, argBlock.Size );
+			var argList = new List<ScenarioPlacement>( argElements.Count );
+			for ( var i = 0; i < argElements.Count; i++ )
+				argList.Add( ReadPlacement( argBlock, i, argElements[i], argPalette, at ) );
+			_argDevices = Attach( argList, at );
+		}
+		else
+		{
+			_argDevices = [];
+		}
 
 		PlayerStartingLocations = data.Block( at.PlayerStartingLocations, at.PlayerStartingLocationSize )
 			.Select( e => new PlayerStartingLocation( e.Vec3( 0 ), e.F32( 0xC ), e.F32( 0x10 ), e.I16( 0x14 ), e.U16( 0x16 ) ) )

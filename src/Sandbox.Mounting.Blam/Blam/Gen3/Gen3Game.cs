@@ -741,6 +741,7 @@ public sealed record Gen3Game
 			DeviceGroups = 0x148,
 			DeviceGroupSize = 0x2C,
 			Placements = [.. h3.Scenario.Placements.Select( b => b with { Block = Scenario( b.Block ), Palette = Scenario( b.Palette ) } )],
+			ArgDevices = new( Tags.PlacementKind.Terminal, "arg device", 0x184, 0xB8, 0x190, true, -1, Tags.ObjectType.Terminal, "argd" ),
 			MapVariantPalettes = [.. h3.Scenario.MapVariantPalettes.Select( p => (p.Name, Scenario( p.Block )) )],
 			PlayerStartingLocations = 0x280,
 			PlayerStartingLocationSize = 0x1C,

@@ -21,14 +21,18 @@ sealed class Gen3ScreenEffects
 	readonly List<Instance> _instances = new();
 	ScreenEffectTag _visionEffect;
 	float _visionIntensity;
+	float _visionStaminaDamage;
+	float _visionHealthDamage;
 
 	public Gen3ScreenEffects( ScreenEffectTag global ) => _global = global;
 
-	// Sets the active ODST VISR screen effect and its 0..1 flashlight intensity ramp.
-	public void SetVisionEffect( ScreenEffectTag tag, float intensity )
+	// Sets the active ODST VISR screen effect, its 0..1 flashlight intensity ramp, and recent stamina/health damage pulses.
+	public void SetVisionEffect( ScreenEffectTag tag, float intensity, float staminaDamage = 0f, float healthDamage = 0f )
 	{
 		_visionEffect = tag;
 		_visionIntensity = Math.Clamp( intensity, 0f, 1f );
+		_visionStaminaDamage = Math.Clamp( staminaDamage, 0f, 1f );
+		_visionHealthDamage = Math.Clamp( healthDamage, 0f, 1f );
 	}
 
 	// Each Halo 3 scene's (Gen3SceneUpkeep registers it), for the particle runtime's effect events.
@@ -102,10 +106,32 @@ sealed class Gen3ScreenEffects
 		{
 			foreach ( var e in _visionEffect.Effects )
 			{
-				if ( e.Disabled || !string.Equals( e.GetInputVariable(), "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) || !string.IsNullOrEmpty( e.GetRangeVariable() ) )
+				if ( e.Disabled )
 					continue;
+				var input = e.GetInputVariable();
+				var range = e.GetRangeVariable();
+				float x, y;
+				if ( string.Equals( input, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) && string.IsNullOrEmpty( range ) )
+				{
+					x = _visionIntensity;
+					y = 0f;
+				}
+				else if ( string.Equals( input, "odst_damage_stamina", StringComparison.OrdinalIgnoreCase ) && _visionStaminaDamage > 0f )
+				{
+					x = _visionStaminaDamage;
+					y = string.Equals( range, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) ? _visionIntensity : 0f;
+				}
+				else if ( string.Equals( input, "odst_damage_health", StringComparison.OrdinalIgnoreCase ) && _visionHealthDamage > 0f )
+				{
+					x = _visionHealthDamage;
+					y = string.Equals( range, "flashlight_intensity", StringComparison.OrdinalIgnoreCase ) ? _visionIntensity : 0f;
+				}
+				else
+				{
+					continue;
+				}
 				var falloff = e.GetObjectFalloff();
-				var w = falloff.IsEmpty ? _visionIntensity : Math.Clamp( falloff.Evaluate( _visionIntensity, 0f ), 0f, 1f );
+				var w = falloff.IsEmpty ? x : Math.Clamp( falloff.Evaluate( x, y ), 0f, 1f );
 				if ( w > 0f )
 					a.Add( e, w );
 			}

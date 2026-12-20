@@ -64,6 +64,10 @@ SamplerState g_sVisrLinearClamp < Filter( Bilinear ); AddressU( CLAMP ); Address
 SamplerState g_sVisrLinearWrap < Filter( Bilinear ); AddressU( WRAP ); AddressV( WRAP ); >;
 
 int g_nPass < Attribute( "Halo3VisrPass" ); Default( 0 ); >;
+float4 g_vNoiseConfig < Attribute( "Halo3VisrNoiseConfig" ); Default4( 0.0, 0.0, 0.0, 1.0 ); >;
+float4 g_vNoiseFlags < Attribute( "Halo3VisrNoiseFlags" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+float4 g_vNoiseWarpXform < Attribute( "Halo3VisrNoiseWarpXform" ); Default4( 1.0, 1.0, 0.0, 0.0 ); >;
+float4 g_vNoiseDetailXform < Attribute( "Halo3VisrNoiseDetailXform" ); Default4( 1.0, 1.0, 0.0, 0.0 ); >;
 
 // Inverse linear view depth (proportional to infinite-far reverse-Z) from world-only g_tDepthChain; 0 for sky.
 float WorldInvViewZ( int2 pixel )
@@ -159,24 +163,19 @@ float4 OutlinePass( float2 uv, float2 pixel )
 
 float4 NoisePass( float2 uv )
 {
-	float4 p12 = g_tParams.Load( int3( 12, 0, 0 ) );
-	float4 warpXform = g_tParams.Load( int3( 13, 0, 0 ) );
-	float4 detailXform = g_tParams.Load( int3( 14, 0, 0 ) );
-	float4 p15 = g_tParams.Load( int3( 15, 0, 0 ) );
-
-	float2 warpSample = g_tWarpMap.SampleLevel( g_sVisrLinearWrap, uv * warpXform.xy + warpXform.zw, 0 ).xy;
-	if ( p12.z > 0.5 )
+	float2 warpSample = g_tWarpMap.SampleLevel( g_sVisrLinearWrap, uv * g_vNoiseWarpXform.xy + g_vNoiseWarpXform.zw, 0 ).xy;
+	if ( g_vNoiseConfig.x > 0.5 )
 		warpSample = warpSample * 2.0 - 1.0;
-	float2 warp = warpSample * p12.w;
+	float2 warp = warpSample * g_vNoiseConfig.y;
 
 	float4 base = g_tSource.SampleLevel( g_sVisrLinearClamp, saturate( uv + warp ), 0 );
 
 	float2 warpedUv = uv + warp;
-	float4 detail = g_tDetailMap.SampleLevel( g_sVisrLinearWrap, warpedUv * detailXform.xy + detailXform.zw, 0 );
-	detail.rgb *= p15.y;
+	float4 detail = g_tDetailMap.SampleLevel( g_sVisrLinearWrap, warpedUv * g_vNoiseDetailXform.xy + g_vNoiseDetailXform.zw, 0 );
+	detail.rgb *= g_vNoiseConfig.w;
 
-	float maskA = p15.z > 0.5 ? g_tDetailMask.SampleLevel( g_sVisrLinearClamp, warpedUv, 0 ).a : 1.0;
-	float fade = saturate( maskA * p15.x );
+	float maskA = g_vNoiseFlags.x > 0.5 ? g_tDetailMask.SampleLevel( g_sVisrLinearClamp, warpedUv, 0 ).a : 1.0;
+	float fade = saturate( maskA * g_vNoiseConfig.z );
 	return float4( base.rgb * lerp( float3( 1.0, 1.0, 1.0 ), detail.rgb, fade ), base.a );
 }
 

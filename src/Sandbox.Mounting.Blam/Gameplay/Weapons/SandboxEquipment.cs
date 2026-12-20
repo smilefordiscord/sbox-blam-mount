@@ -83,11 +83,13 @@ public static class SandboxEquipment {
 		RegisterGen3Equipment( context, ident );
 	}
 
-	// ODST has no multiplayer powerups; its health pack is the campaign's.
+	// ODST has no multiplayer powerups; its health pack and active camouflage come from the campaign tags.
 	public static void RegisterOdst( MountContext context, string ident ) {
 		RegisterGen3Grenades( context, ident, Halo3Grenades.Length );
 		RegisterPowerup( context, HealthPackPath, "Health Pack", HaloPowerupKind.HealthPack, ident,
 			$"mount://{ident}/objects/gear/atlas/military/health_pack/health_pack.vmdl" );
+		RegisterPowerup( context, ActiveCamoPath, "Active Camouflage", HaloPowerupKind.ActiveCamo, ident,
+			$"mount://{ident}/objects/equipment/invisibility_equipment/invisibility_equipment.vmdl" );
 		RegisterGen3Equipment( context, ident );
 	}
 
