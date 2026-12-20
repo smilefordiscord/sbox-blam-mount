@@ -24,7 +24,7 @@ public sealed partial class HavokVehicleSimulation
 	{
 		var p = Definition.Jeep;
 		var t = throttle.X;
-		var wheelSpeed = DriveEngine( t, locked: false );
+		var wheelSpeed = DriveEngine( t, locked: false, overrideGear: parentJeepGear );
 		foreach ( var point in Physics.FrictionPoints )
 		{
 			point.WheelSpeed = wheelSpeed;
@@ -32,7 +32,7 @@ public sealed partial class HavokVehicleSimulation
 		}
 		Physics.SteerPoints( state, steeringAngle );
 		PowerAntiGravity();
-		ApplyForces( world, StopFraction, Vector3.Zero, Vector3.Zero );
+		ApplyForces( world, EffectiveStopFraction, Vector3.Zero, Vector3.Zero );
 		FinishEngine();
 		UpdateStopCounter( MathF.Abs( t ), braking );
 
@@ -213,10 +213,10 @@ public sealed partial class HavokVehicleSimulation
 	}
 
 	// Gear choice and engine update for a jeep or Chopper; returns the wheel speed every point is driven at.
-	float DriveEngine( float throttle, bool locked )
+	float DriveEngine( float throttle, bool locked, int? overrideGear = null )
 	{
 		if ( Engine is null ) return 0f;
-		var gear = Engine.DesiredGear( throttle, braking, input.HasDriver, locked );
+		var gear = overrideGear ?? Engine.DesiredGear( throttle, braking, input.HasDriver, locked );
 		Engine.Update( MathF.Abs( throttle ), gear, braking );
 		return braking ? 0f : Engine.WheelSpeed;
 	}

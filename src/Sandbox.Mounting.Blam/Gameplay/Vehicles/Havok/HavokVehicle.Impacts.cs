@@ -48,7 +48,7 @@ public sealed partial class HavokVehicle
 		if ( !Networking.IsHost || _sim is null || Definition is not { } def ) return;
 		var other = collision.Other.GameObject;
 		if ( !other.IsValid() || collision.Other.IsTrigger || other == GameObject || other.IsDescendant( GameObject ) || GameObject.IsDescendant( other ) ) return;
-		if ( IsRider( other ) ) return;
+		if ( IsRider( other ) || IsCoupledVehicle( other ) ) return;
 
 		if ( !_contacts.TryGetValue( other, out var contact ) )
 		{
@@ -83,6 +83,10 @@ public sealed partial class HavokVehicle
 	}
 
 	bool IsRider( GameObject other ) => AllSeats().Any( s => s.GetOccupant() is { IsValid: true } rider && (rider.GameObject == other || other.IsDescendant( rider.GameObject )) );
+
+	bool IsCoupledVehicle( GameObject other ) =>
+		(ParentVehicle.IsValid() && (other == ParentVehicle.GameObject || other.IsDescendant( ParentVehicle.GameObject )))
+		|| _childTrailers.Any( t => t.Vehicle.IsValid() && (other == t.Vehicle.GameObject || other.IsDescendant( t.Vehicle.GameObject )) );
 
 	// Host, once per Halo tick: each contact's impact sound state, and the collision damage of the strongest impacts.
 	void TickImpacts()
@@ -122,7 +126,12 @@ public sealed partial class HavokVehicle
 			contact.Approach = 0;
 		}
 
-		if ( dynamic is not null ) StruckByObject( def, dynamic );
+		if ( def.ReachCollisionDamage is not null )
+		{
+			if ( dynamic is not null ) StruckByObjectReach( def, dynamic, environment, bodySpeed.Length );
+			else if ( environment is not null ) StruckWorldReach( def, environment, bodySpeed.Length );
+		}
+		else if ( dynamic is not null ) StruckByObject( def, dynamic );
 		else if ( environment is not null ) StruckWorld( def, environment, bodySpeed.Length );
 
 		var kind = loudest?.Tracker.Loop ?? VehicleImpactLoop.None;
@@ -141,6 +150,9 @@ public sealed partial class HavokVehicle
 	CollisionDamageDefinition HitterDamage( HavokVehicleDefinition def ) =>
 		BoostFraction != 0 && def.BoostCollisionDamage is { } boost ? boost : def.CollisionDamage;
 
+	ReachCollisionDamageDefinition ReachHitterDamage( HavokVehicleDefinition def ) =>
+		BoostFraction != 0 && def.ReachBoostCollisionDamage is { } boost ? boost : def.ReachCollisionDamage;
+
 	// A unit the hull runs into takes the impact Halo gives a keyframed body: the hull's whole approach, its own velocity counted as still.
 	void StrikeUnit( HavokVehicleDefinition def, Halo2Unit unit, Contact contact )
 	{
@@ -148,9 +160,61 @@ public sealed partial class HavokVehicle
 		if ( (!IsGen3 && !def.CausesCollisionDamage) || Dead ) return;
 		if ( ReachArmorAbilityController.HandleVehicleImpact( unit.GameObject, this, contact.Impulse ) )
 			return;
-		var impact = VehicleCollisionDamage.Impact( contact.Impulse, Point.Zero, (Point)(SimVelocity / WorldUnits.WorldScale), HitterDamage( def ), allies: false );
-		var amount = VehicleCollisionDamage.ImpactAmount( impact, def.PlayerCollisionDamage );
+		float amount;
+		if ( def.ReachCollisionDamage is not null && def.ReachPlayerCollisionDamage is not null )
+		{
+			var impact = VehicleCollisionDamage.ReachImpact( contact.Impulse, 0f, WorldUnits.ToWorldUnits( SimVelocity.Length ), def.ReachPlayerCollisionDamage, ReachHitterDamage( def ), allies: false );
+			amount = VehicleCollisionDamage.ReachImpactAmount( impact, def.ReachPlayerCollisionDamage );
+		}
+		else
+		{
+			var impact = VehicleCollisionDamage.Impact( contact.Impulse, Point.Zero, (Point)(SimVelocity / WorldUnits.WorldScale), HitterDamage( def ), allies: false );
+			amount = VehicleCollisionDamage.ImpactAmount( impact, def.PlayerCollisionDamage );
+		}
 		DamageUnit( unit, amount, contact.Point, Driver?.GameObject ?? GameObject );
+	}
+
+	// Reach: a dynamic hitter deals curve-evaluated impact damage to the vehicle and riders, plus absolute damage from max(dynamic * hitter absolute scale, environment).
+	void StruckByObjectReach( HavokVehicleDefinition def, Contact dynamic, Contact environment, float speed )
+	{
+		var otherVehicle = dynamic.Other.GetComponentInParent<HavokVehicle>();
+		var hitter = otherVehicle?.Definition is { ReachCollisionDamage: not null } otherDef ? otherVehicle.ReachHitterDamage( otherDef ) : def.ReachDefaultCollisionDamage;
+		var ownSpeed = WorldUnits.ToWorldUnits( SimVelocity.Length );
+		var hitterSpeed = dynamic.Body.IsValid() ? WorldUnits.ToWorldUnits( dynamic.Body.Velocity.Length ) : 0f;
+		var attacker = otherVehicle?.Driver?.GameObject ?? dynamic.Other;
+		var ownCddf = ReachHitterDamage( def );
+		var impact = VehicleCollisionDamage.ReachImpact( dynamic.Impulse, ownSpeed, hitterSpeed, ownCddf, hitter, allies: false );
+		var amount = VehicleCollisionDamage.ReachImpactAmount( impact, ownCddf );
+		if ( amount > 0 && DamageState is { } state )
+			ApplyHaloDamage( VehicleCollisionDamage.ImpactPoints( amount, state.BodyHealth * state.Definition.MaximumVitality, def.CollisionDamageUpperBound ), false, attacker );
+
+		if ( def.ReachPlayerCollisionDamage is { } playerCddf )
+		{
+			var riderImpact = VehicleCollisionDamage.ReachImpact( dynamic.Impulse, ownSpeed, hitterSpeed, playerCddf, hitter, allies: false );
+			var riderAmount = VehicleCollisionDamage.ReachImpactAmount( riderImpact, playerCddf );
+			foreach ( var seat in AllSeats() )
+				if ( seat.GetOccupant() is { IsValid: true } rider && !seat.Tag.IsBoarding && Halo2Unit.For( rider.GameObject ) is { IsAlive: true } unit )
+					DamageUnit( unit, riderAmount, dynamic.Point, attacker );
+		}
+
+		if ( DamageState is { Dead: false } absState )
+		{
+			var absAmount = VehicleCollisionDamage.ReachAbsoluteAmount( speed, environment?.Impulse ?? 0f, dynamic.Impulse, ownCddf, hitter, allies: false );
+			var maximum = absState.Definition.MaximumVitality;
+			var points = VehicleCollisionDamage.ReachAbsolutePoints( absAmount, absState.BodyHealth * maximum, maximum, def.CollisionDamageUpperBound );
+			if ( points > 0 ) ApplyHaloDamage( points, false, attacker );
+		}
+	}
+
+	// Reach absolute damage against the world: uses the vehicle's own cddf absolute curve, minimum velocity, 5% non-lethal floor and lethal 0.2 bonus.
+	void StruckWorldReach( HavokVehicleDefinition def, Contact contact, float speed )
+	{
+		if ( DamageState is not { Dead: false } state ) return;
+		var ownCddf = ReachHitterDamage( def );
+		var amount = VehicleCollisionDamage.ReachAbsoluteAmount( speed, contact.Impulse, 0f, ownCddf );
+		var maximum = state.Definition.MaximumVitality;
+		var points = VehicleCollisionDamage.ReachAbsolutePoints( amount, state.BodyHealth * maximum, maximum, def.CollisionDamageUpperBound );
+		if ( points > 0 ) ApplyHaloDamage( points, false, null );
 	}
 
 	// A dynamic body striking the hull deals Halo's impact to the vehicle and each rider, by the other object's definition.

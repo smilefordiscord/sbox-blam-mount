@@ -1,4 +1,5 @@
 using System;
+using Blam.Gen3.Tags;
 
 namespace Blam.Vehicles;
 
@@ -36,6 +37,75 @@ public readonly record struct CollisionDamageDefinition(
 			absoluteMax,
 			Pick( AbsoluteScaleMinimum, defaults.AbsoluteScaleMinimum ),
 			Pick( AbsoluteScaleMaximum, defaults.AbsoluteScaleMaximum ) );
+	}
+}
+
+// Reach's cddf (0x50): symmetric game and absolute halves, each with apply/friendly scales, a minimum speed, a mapping function and acceleration bounds.
+public sealed record ReachCollisionDamageDefinition(
+	float ApplyDamageScale,
+	float FriendlyApplyDamageScale,
+	float MinimumVelocity,
+	byte[] GameDamageFunction,
+	float GameAccelerationMinimum,
+	float GameAccelerationMaximum,
+	float AbsoluteApplyDamageScale,
+	float AbsoluteFriendlyApplyDamageScale,
+	float AbsoluteMinimumVelocity,
+	byte[] AbsoluteDamageFunction,
+	float AbsoluteAccelerationMinimum,
+	float AbsoluteAccelerationMaximum )
+{
+	Gen3Function _gameFunction;
+	Gen3Function _absoluteFunction;
+
+	// Evaluates the game damage mapping curve at normalized acceleration t (0-1).
+	public float EvaluateGameDamage( float t ) => (_gameFunction ??= new Gen3Function( GameDamageFunction ?? [] )).Evaluate( t );
+
+	// Evaluates the absolute damage mapping curve at normalized acceleration t (0-1).
+	public float EvaluateAbsoluteDamage( float t ) => (_absoluteFunction ??= new Gen3Function( AbsoluteDamageFunction ?? [] )).Evaluate( t );
+
+	// Reach replaces zero/negative scales and min speeds from the globals default cddf, replaces accel bounds only when both ends are <= 0, and clamps each min below max - 0.001.
+	public ReachCollisionDamageDefinition Resolve( ReachCollisionDamageDefinition defaults )
+	{
+		static float Pick( float own, float fallback ) => own > 0f ? own : fallback;
+		var apply = ApplyDamageScale;
+		var friendly = FriendlyApplyDamageScale;
+		var minVel = MinimumVelocity;
+		var gameMin = GameAccelerationMinimum;
+		var gameMax = GameAccelerationMaximum;
+		var absMinVel = AbsoluteMinimumVelocity;
+		var absMin = AbsoluteAccelerationMinimum;
+		var absMax = AbsoluteAccelerationMaximum;
+
+		if ( defaults is not null )
+		{
+			apply = Pick( apply, defaults.ApplyDamageScale );
+			friendly = Pick( friendly, defaults.FriendlyApplyDamageScale );
+			minVel = Pick( minVel, defaults.MinimumVelocity );
+			absMinVel = Pick( absMinVel, defaults.AbsoluteMinimumVelocity );
+			if ( !(gameMin > 0f) && !(gameMax > 0f) )
+			{
+				gameMin = defaults.GameAccelerationMinimum;
+				gameMax = defaults.GameAccelerationMaximum;
+			}
+			if ( !(absMin > 0f) && !(absMax > 0f) )
+			{
+				absMin = defaults.AbsoluteAccelerationMinimum;
+				absMax = defaults.AbsoluteAccelerationMaximum;
+			}
+		}
+
+		return this with
+		{
+			ApplyDamageScale = apply,
+			FriendlyApplyDamageScale = friendly,
+			MinimumVelocity = minVel,
+			GameAccelerationMinimum = MathF.Min( gameMin, gameMax - 0.001f ),
+			GameAccelerationMaximum = gameMax,
+			AbsoluteMinimumVelocity = absMinVel,
+			AbsoluteAccelerationMinimum = MathF.Min( absMin, absMax - 0.001f ),
+			AbsoluteAccelerationMaximum = absMax,
+		};
 	}
 }
 
@@ -102,6 +172,54 @@ public static class VehicleCollisionDamage
 		var target = maximumVitality * (1 - amount);
 		if ( currentVitality < maximumVitality ) target = MathF.Max( target, maximumVitality * 0.05f );
 		return MathF.Max( 0, currentVitality - target );
+	}
+
+	// Reach impact strength: gates on each object's own MinimumVelocity using raw speeds, then scales the impulse by hitterSpeed / max and the hitter's apply or friendly scale.
+	public static float ReachImpact( float impulse, float victimSpeed, float hitterSpeed, ReachCollisionDamageDefinition victim, ReachCollisionDamageDefinition hitter, bool allies )
+	{
+		if ( victim is null || hitter is null ) return 0f;
+		if ( victimSpeed < victim.MinimumVelocity && hitterSpeed < hitter.MinimumVelocity ) return 0f;
+		var maximum = MathF.Max( victimSpeed, hitterSpeed );
+		if ( maximum < 0.001f ) return 0f;
+		var scale = allies ? hitter.FriendlyApplyDamageScale : hitter.ApplyDamageScale;
+		return impulse * (hitterSpeed / maximum) * scale;
+	}
+
+	// Reach game impact amount: evaluates the victim's cddf game mapping curve over its acceleration bounds, clamped to 0-1.
+	public static float ReachImpactAmount( float impact, ReachCollisionDamageDefinition victim )
+	{
+		if ( victim is null ) return 0f;
+		var range = victim.GameAccelerationMaximum - victim.GameAccelerationMinimum;
+		if ( !(impact > victim.GameAccelerationMinimum) || range < MinimumRange ) return 0f;
+		var t = Math.Clamp( (impact - victim.GameAccelerationMinimum) / range, 0f, 1f );
+		return Math.Clamp( victim.EvaluateGameDamage( t ), 0f, 1f );
+	}
+
+	// Reach absolute damage amount: takes max(dynamicImpulse * hitter absolute scale, environmentImpulse) above AbsoluteMinimumVelocity and evaluates the victim's absolute curve.
+	public static float ReachAbsoluteAmount( float victimSpeed, float environmentImpulse, float dynamicImpulse, ReachCollisionDamageDefinition victim, ReachCollisionDamageDefinition hitter = null, bool allies = false )
+	{
+		if ( victim is null ) return 0f;
+		var scaledDynamic = hitter is not null
+			? dynamicImpulse * (allies ? hitter.AbsoluteFriendlyApplyDamageScale : hitter.AbsoluteApplyDamageScale)
+			: dynamicImpulse;
+		var deltaV = MathF.Max( scaledDynamic, environmentImpulse );
+		var range = victim.AbsoluteAccelerationMaximum - victim.AbsoluteAccelerationMinimum;
+		if ( !(victimSpeed > victim.AbsoluteMinimumVelocity) || !(deltaV > victim.AbsoluteAccelerationMinimum) || range < MinimumRange ) return 0f;
+		var t = Math.Clamp( (deltaV - victim.AbsoluteAccelerationMinimum) / range, 0f, 1f );
+		return Math.Clamp( victim.EvaluateAbsoluteDamage( t ), 0f, 1f );
+	}
+
+	// Reach absolute damage points: non-lethal hits always keep a 5% floor, while lethal hits (amount >= 1) clear the floor and add 0.2 * upper * amount.
+	public static float ReachAbsolutePoints( float amount, float currentVitality, float maximumVitality, float damageUpperBound )
+	{
+		if ( !(amount > 0f) || !(maximumVitality > 0f) ) return 0f;
+		var target = maximumVitality * (1f - amount);
+		if ( amount < 1f ) target = MathF.Max( target, maximumVitality * 0.05f );
+		if ( !(currentVitality > target) ) return 0f;
+		var baseDamage = damageUpperBound * amount;
+		if ( !(baseDamage > MinimumRange) ) return 0f;
+		var multiplier = (currentVitality - target) / baseDamage + (amount >= 1f ? 0.2f : 0f);
+		return baseDamage * multiplier;
 	}
 }
 
