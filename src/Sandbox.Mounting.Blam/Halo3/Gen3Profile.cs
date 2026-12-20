@@ -187,7 +187,7 @@ sealed record Gen3Profile
 		PlayerModelTitles = ReachPlayerModels,
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
-		// TODO: drop StructureBsp and Objects from Pending as their Reach readers land. Objects needs Reach TagLayouts too, with matg's player representations at +0x474 (0x6C, third person unit +0x34) for PlayerRepresentation.
-		Pending = Gen3Parts.StructureBsp | Gen3Parts.Objects,
+		// TODO: drop Objects from Pending when its Reach reader lands; it needs Reach TagLayouts too, with matg's player representations at +0x474 (0x6C, third person unit +0x34) for PlayerRepresentation. The structure BSP's baked decal strips (PreplacedDecals) still need a builder.
+		Pending = Gen3Parts.Objects,
 	};
 }

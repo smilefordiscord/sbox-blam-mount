@@ -33,6 +33,10 @@ public sealed record Gen3Offsets
 	public VisionModeOffsets VisionMode { get; init; } = new();
 	public PhysicsModelOffsets PhysicsModel { get; init; } = new();
 
+	// Structure BSP readers whose fields Reach moved (docs/reach/geometry.md).
+	public LightmapBspOffsets LightmapBsp { get; init; } = new();
+	public DecoratorSetOffsets DecoratorSet { get; init; } = new();
+
 	// A Halo 3 offset moved by a list of (from which Halo 3 offset, how many bytes later) shifts in order.
 	public static int Shift( IReadOnlyList<(int From, int Shift)> shifts, int offset )
 	{

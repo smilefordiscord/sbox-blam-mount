@@ -37,6 +37,8 @@ public sealed class ScenarioStructureBsps
 			{
 				if ( e.Reference( 0 ) is { Address: not 0 } lightmap )
 					lightmaps.Add( lightmap );
+				else if ( at.LightmapBspsInOrder )
+					lightmaps.Add( null );
 			}
 		}
 
@@ -47,7 +49,10 @@ public sealed class ScenarioStructureBsps
 			var index = bsps.Count;
 			var bsp = e.Reference( 0 ) is { Address: not 0 } b ? b : null;
 			TagEntry lightmap = null;
-			if ( bsp is not null )
+			// Reach's placeholder Lbsps of BSPs that keep their geometry in the sbsp carry no index or checksum.
+			if ( bsp is not null && at.LightmapBspsInOrder )
+				lightmap = index < lightmaps.Count ? lightmaps[index] : null;
+			else if ( bsp is not null )
 			{
 				var checksum = bsp.Data.U32( at.BspChecksumOffset );
 				bool Matches( TagEntry t ) => t.Data.I16( 2 ) == index && t.Data.U32( 4 ) == checksum;
@@ -107,11 +112,11 @@ public sealed class ScenarioStructureBsps
 	static HashSet<(int, int, int)> InstanceSpots( TagEntry bsp )
 	{
 		var spots = new HashSet<(int, int, int)>();
-		if ( bsp is null || !bsp.Cache.Game.Offsets.Scenario.BspInstancesInTag )
+		if ( bsp is null )
 			return spots;
-		foreach ( var i in bsp.Data.Block( bsp.Cache.Game.Offsets.StructureBsp.Instances, 0x78 ) )
+		foreach ( var i in new StructureBspTag( bsp ).Instances )
 		{
-			var p = i.Vec3( 0x28 );
+			var p = i.Position;
 			spots.Add( ((int)MathF.Round( p.X * 100 ), (int)MathF.Round( p.Y * 100 ), (int)MathF.Round( p.Z * 100 )) );
 		}
 		return spots;
