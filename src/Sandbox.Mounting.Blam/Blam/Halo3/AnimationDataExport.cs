@@ -237,6 +237,8 @@ public static class AnimationDataExport
 				json.WriteString( "Mode", label.Mode );
 				json.WriteString( "WeaponClass", label.WeaponClass );
 				json.WriteString( "WeaponType", label.WeaponType );
+				if ( label.Set is not null )
+					json.WriteString( "Set", label.Set );
 				json.WriteString( "Label", label.Label );
 				json.WriteBoolean( "Overlay", label.Overlay );
 				json.WriteString( "Animation", set.Resolve( label.Animation )?.Name );

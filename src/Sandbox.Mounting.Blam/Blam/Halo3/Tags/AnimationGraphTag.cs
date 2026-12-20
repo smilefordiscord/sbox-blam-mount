@@ -35,7 +35,10 @@ public sealed record InheritedGraph( TagEntry Graph, IReadOnlyList<int> NodeMap,
 // A labelled animation: actions and overlays of a weapon type, under a weapon class, under a mode (mode:class:type:label).
 public sealed record AnimationLabel( string Mode, string WeaponClass, string WeaponType, string Label, bool Overlay, AnimationReference Animation )
 {
-	public string Path => $"{Mode}:{WeaponClass}:{WeaponType}:{Label}";
+	// Reach's level under the weapon type (null on Halo 3); internal so Halo 3's tag snapshots stay as they were.
+	internal string Set { get; init; }
+
+	public string Path => Set is null ? $"{Mode}:{WeaponClass}:{WeaponType}:{Label}" : $"{Mode}:{WeaponClass}:{WeaponType}:{Set}:{Label}";
 }
 
 // An animation a function of the object plays (a machine's position, a light's flicker). FunctionControls: 0 the function picks the frame, 1 it scales the animation.
@@ -66,6 +69,11 @@ public sealed class GraphAnimation
 	public uint ProductionChecksum { get; init; }
 	public int ObjectSpaceParentNodes { get; init; }
 
+	// Reach: the graph whose resource groups hold the data of an entry that shares another graph's animation (null: its own graph).
+	internal Lazy<AnimationGraphTag> SharedGraph { get; init; }
+
+	internal AnimationGraphTag DataGraph => SharedGraph?.Value ?? Graph;
+
 	// Halo 3 animations run at 30 frames per second.
 	public float FrameRate => 30;
 
@@ -85,7 +93,7 @@ public sealed class GraphAnimation
 			throw new InvalidDataException( $"{Name} has no data" );
 
 		// The member's node count can be larger than the graph's (020_base's Lord Hood cinematics: 53 in the graph, 116 in the data, with the checksum of the 116 node skeleton's animations).
-		var member = Graph.Member( ResourceGroup, ResourceMember );
+		var member = DataGraph.Member( ResourceGroup, ResourceMember );
 		if ( member.FrameCount != FrameCount || member.Checksum != ProductionChecksum || member.NodeCount < NodeCount )
 			throw new InvalidDataException( $"{Name}: resource member (checksum {member.Checksum:X8}) has {member.FrameCount} frames of {member.NodeCount} nodes, the graph (checksum {ProductionChecksum:X8}) says {FrameCount} of {NodeCount}" );
 
@@ -270,23 +278,23 @@ public sealed class AnimationData
 // vehicle suspension 0x68 (0x28), object overlays 0x74 (0x14: label, graph 0x4, animation 0x6, function controls 0xA, function 0xC), inheritance list 0x80 (0x30: graph, node map 0x10 (i16), node map flags 0x1C, root z scale 0x28, flags 0x2C),
 // weapon list 0x8C, arm node masks 0x98/0xB8, additional node data 0xEC (empty: default poses come from the render model), tag resource groups 0xF8 (0xC: reference count, resource handle 0x4).
 // Field names from Assembly's Halo3 jmad plugin (read as documentation), checked against the maps.
-public sealed class AnimationGraphTag
+public sealed partial class AnimationGraphTag
 {
 	public static readonly TagClass Class = new( "jmad" );
 
 	public TagEntry Tag { get; }
-	public TagEntry ParentGraph { get; }
-	public int CodecPack { get; }
-	public IReadOnlyList<AnimationGraphNode> Nodes { get; }
-	public IReadOnlyList<BlendScreen> BlendScreens { get; }
-	public IReadOnlyList<GraphAnimation> Animations { get; }
-	public IReadOnlyList<AnimationLabel> Labels { get; }
-	public IReadOnlyList<ObjectOverlay> ObjectOverlays { get; }
-	public IReadOnlyList<VehicleSuspensionEntry> VehicleSuspension { get; }
-	public IReadOnlyList<InheritedGraph> Inheritance { get; }
-	public IReadOnlyList<uint> ResourceGroups { get; }
-	public IReadOnlyList<int> LeftArmNodes { get; }
-	public IReadOnlyList<int> RightArmNodes { get; }
+	public TagEntry ParentGraph { get; private set; }
+	public int CodecPack { get; private set; }
+	public IReadOnlyList<AnimationGraphNode> Nodes { get; private set; }
+	public IReadOnlyList<BlendScreen> BlendScreens { get; private set; }
+	public IReadOnlyList<GraphAnimation> Animations { get; private set; }
+	public IReadOnlyList<AnimationLabel> Labels { get; private set; }
+	public IReadOnlyList<ObjectOverlay> ObjectOverlays { get; private set; }
+	public IReadOnlyList<VehicleSuspensionEntry> VehicleSuspension { get; private set; }
+	public IReadOnlyList<InheritedGraph> Inheritance { get; private set; }
+	public IReadOnlyList<uint> ResourceGroups { get; private set; }
+	public IReadOnlyList<int> LeftArmNodes { get; private set; }
+	public IReadOnlyList<int> RightArmNodes { get; private set; }
 
 	readonly Dictionary<int, AnimationResourceMember[]> _groups = new();
 
@@ -325,6 +333,12 @@ public sealed class AnimationGraphTag
 
 		Tag = tag;
 		var d = tag.Data;
+		if ( tag.Cache.Game.AnimationGraph == Gen3AnimationGraph.Reach )
+		{
+			ReadReach( d );
+			return;
+		}
+
 		ParentGraph = IsGraph( d.Reference( 0 ) ) ? d.Reference( 0 ) : null;
 		CodecPack = d.I16( 0x12 );
 
@@ -440,6 +454,9 @@ public sealed class AnimationGraphTag
 			?? throw new InvalidDataException( $"{Tag}: resource group {group} (0x{ResourceGroups[group]:X8}) is dead" );
 		if ( !resource.HasPrimary )
 			throw new InvalidDataException( $"{Tag}: resource group {group} has no page data" );
+
+		if ( Tag.Cache.Game.AnimationGraph == Gen3AnimationGraph.Reach )
+			return ReachMembers( resource );
 
 		var members = new List<AnimationResourceMember>();
 		foreach ( var m in resource.Block( resource.Root, 0x30 ) )

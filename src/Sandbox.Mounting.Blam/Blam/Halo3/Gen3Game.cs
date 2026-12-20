@@ -26,6 +26,9 @@ public sealed record Gen3Game
 
 	public required TagLayouts Layouts { get; init; }
 
+	// How the game lays out its jmad tags and their resource members (Reach's are a different structure, read by AnimationGraphTag.Reach.cs).
+	public Tags.Gen3AnimationGraph AnimationGraph { get; init; } = Tags.Gen3AnimationGraph.Halo3;
+
 	public static Gen3Game Halo3 { get; } = new()
 	{
 		Ident = "halo3",
@@ -51,6 +54,7 @@ public sealed record Gen3Game
 		TagsMarkerOffset = 0x48,
 		DllName = "haloreach.dll",
 		Layouts = new TagLayouts(),
+		AnimationGraph = Tags.Gen3AnimationGraph.Reach,
 	};
 
 	// Halo 3, ODST or Reach by mount ident, or null.
