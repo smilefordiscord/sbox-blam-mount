@@ -126,7 +126,7 @@ internal sealed class Gen3WeaponAttachments
 	}
 
 	public void Update( in Inputs input, Vector3 fallbackPos, Vector3 fallbackForward, ModelRenderer visualRenderer, GameObject soundFollow,
-		bool visualsEnabled = true, bool audioEnabled = true )
+		bool visualsEnabled = true, bool audioEnabled = true, PlayerController owner = null )
 	{
 		if ( Application.IsDedicatedServer ) return;
 		_lastInput = input;
@@ -174,7 +174,7 @@ internal sealed class Gen3WeaponAttachments
 						if ( !e.WasActive )
 						{
 							if ( e.Effect.IsValid() ) e.Effect.Destroy();
-							e.Effect = Gen3Weapon.Play( _data.Game, e.Def.Tag, pos, fwd, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
+							e.Effect = Gen3Weapon.Play( _data.Game, e.Def.Tag, pos, fwd, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource, owner: owner );
 							e.Placed = false;
 							if ( e.Effect.IsValid() )
 							{
@@ -191,7 +191,7 @@ internal sealed class Gen3WeaponAttachments
 					{
 						if ( !e.Effect.IsValid() )
 						{
-							e.Effect = Gen3Weapon.Play( _data.Game, e.Def.Tag, pos, fwd, looping: true, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource );
+							e.Effect = Gen3Weapon.Play( _data.Game, e.Def.Tag, pos, fwd, looping: true, firstPerson: _firstPerson, localSound: _localSound, dualPan: _dualPan, source: _soundSource, owner: owner );
 							e.Controls = e.Effect.IsValid() ? EffectControls.Find( e.Effect, Gen3ParticleEffects.ControlsName ) : null;
 							e.Placed = false;
 							if ( e.Effect.IsValid() && !audioEnabled )

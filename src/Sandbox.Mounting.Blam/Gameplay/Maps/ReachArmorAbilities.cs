@@ -823,7 +823,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 			if ( def.HasFlag( ReachEquipmentFlags.DropsSupportWeaponsOnActivation ) )
 				DropSupportWeaponHost();
 			if ( !string.IsNullOrEmpty( def.ActivateEffectTag ) )
-				BroadcastEffect( GameIdent, def.ActivateEffectTag, _player.WorldPosition, _player.WorldRotation );
+				BroadcastEffect( GameIdent, def.ActivateEffectTag, _player.WorldPosition, _player.WorldRotation, _player.GameObject );
 			if ( AbilityKind == ReachArmorAbilityKind.ArmorLock )
 				EnterArmorLockHost( health, armour );
 		}
@@ -839,7 +839,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 				if ( def.HasFlag( ReachEquipmentFlags.DropsSupportWeaponsOnActivation ) )
 					DropSupportWeaponHost();
 				if ( !string.IsNullOrEmpty( def.ActivateEffectTag ) )
-					BroadcastEffect( GameIdent, def.ActivateEffectTag, _player.WorldPosition, _player.WorldRotation );
+					BroadcastEffect( GameIdent, def.ActivateEffectTag, _player.WorldPosition, _player.WorldRotation, _player.GameObject );
 			}
 			OnAbilityActivatedHost( def, health, armour );
 		}
@@ -860,7 +860,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 		if ( result.Deactivated )
 		{
 			if ( !string.IsNullOrEmpty( def.DeactivationEffectTag ) )
-				BroadcastEffect( GameIdent, def.DeactivationEffectTag, _player.WorldPosition, _player.WorldRotation );
+				BroadcastEffect( GameIdent, def.DeactivationEffectTag, _player.WorldPosition, _player.WorldRotation, _player.GameObject );
 			if ( AbilityKind == ReachArmorAbilityKind.ArmorLock )
 				ExitArmorLockHost( def, result.EnergyBurned, result.TriggeredThreshold );
 		}
@@ -925,7 +925,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	{
 		if ( threshold is not null && !string.IsNullOrEmpty( threshold.EffectTag ) )
 		{
-			BroadcastEffect( GameIdent, threshold.EffectTag, _player.WorldPosition + Vector3.Up * 36f, _player.WorldRotation );
+			BroadcastEffect( GameIdent, threshold.EffectTag, _player.WorldPosition + Vector3.Up * 36f, _player.WorldRotation, _player.GameObject );
 			if ( threshold.Damage is { } dmg )
 				ApplyArmorLockEmp( dmg );
 		}
@@ -1609,7 +1609,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 
 		if ( !string.IsNullOrEmpty( def.LoopingEffectTag ) )
 		{
-			var fx = HaloExplosiveBarrel.SpawnEffectPrefab( GameIdent, def.LoopingEffectTag, pos, WorldRotation, looping: true, muteSounds: false, parent: parent );
+			var fx = HaloExplosiveBarrel.SpawnEffectPrefab( GameIdent, def.LoopingEffectTag, pos, WorldRotation, looping: true, muteSounds: false, parent: parent, owner: _player );
 			if ( fx.IsValid() ) _activeEffects.Add( fx );
 		}
 
@@ -1633,7 +1633,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 			}
 			else if ( att.TagClass == "effe" )
 			{
-				var fx = HaloExplosiveBarrel.SpawnEffectPrefab( GameIdent, att.TagPath, pos, WorldRotation, looping: true, muteSounds: false, parent: parent );
+				var fx = HaloExplosiveBarrel.SpawnEffectPrefab( GameIdent, att.TagPath, pos, WorldRotation, looping: true, muteSounds: false, parent: parent, owner: _player );
 				if ( fx.IsValid() ) _activeEffects.Add( fx );
 			}
 		}
@@ -1737,7 +1737,7 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]
-	static void BroadcastEffect( string game, string effectTag, Vector3 position, Rotation rotation )
+	static void BroadcastEffect( string game, string effectTag, Vector3 position, Rotation rotation, GameObject subject = null )
 	{
 		if ( string.IsNullOrEmpty( effectTag ) ) return;
 		if ( effectTag.StartsWith( "sound/", StringComparison.OrdinalIgnoreCase ) )
@@ -1745,7 +1745,8 @@ public sealed class ReachArmorAbilityController : Component, ICameraModifier, Pl
 			Gen3SoundPlayer.Play( game, effectTag, position, firstPerson: false );
 			return;
 		}
-		HaloExplosiveBarrel.SpawnEffectPrefab( game, effectTag, position, rotation, looping: false, muteSounds: false, parent: null );
+		var owner = subject.IsValid() ? subject.Components.Get<PlayerController>() : null;
+		HaloExplosiveBarrel.SpawnEffectPrefab( game, effectTag, position, rotation, looping: false, muteSounds: false, parent: null, owner: owner );
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly )]

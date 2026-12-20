@@ -592,7 +592,7 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 		_attachedEffects.Clear();
 	}
 
-	internal static GameObject SpawnEffectPrefab( string gameIdent, string effectPath, Vector3 position, Rotation rotation, bool looping, bool muteSounds, GameObject parent ) {
+	internal static GameObject SpawnEffectPrefab( string gameIdent, string effectPath, Vector3 position, Rotation rotation, bool looping, bool muteSounds, GameObject parent, PlayerController owner = null ) {
 		if ( string.IsNullOrEmpty( effectPath ) ) return null;
 
 		if ( gameIdent == "halo2" && !looping ) {
@@ -616,6 +616,8 @@ public sealed class HaloExplosiveBarrel : Component, Component.IDamageable, Comp
 		go.Tags.Add( LocalObjects.Tag );
 		if ( muteSounds && HaloGames.IsGen3( gameIdent ) )
 			go.Tags.Add( Gen3ParticleEffects.MuteSoundsTag );
+		if ( owner is not null && HaloGames.IsGen3( gameIdent ) )
+			Gen3ParticleEffects.SetOwner( go, owner );
 
 		go.Enabled = true;
 		if ( parent.IsValid() ) {

@@ -418,13 +418,12 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	{
 		var view = camera.WorldTransform;
 		var eye = view.Position / Halo3Mount.WorldScale;
-		var localPlayer = PlayerController.FindLocalPlayer();
-		var firstPersonTarget = localPlayer.IsValid() && !HaloWeapons.HaloSandboxWeapon.SeenFromOutside( localPlayer, Scene )
-			? localPlayer.GameObject
-			: null;
+		var viewer = LocalViewer();
+		// First person as the weapons see it (a vehicle's or the player's third-person camera is outside).
+		var firstPerson = viewer.IsValid() && !HaloWeapons.HaloSandboxWeapon.SeenFromOutside( viewer, Scene ) && !camera.RenderExcludeTags.Has( "firstperson" );
 		var frame = _reachGrading is { } grading
-			? _screenEffects.EvaluateReach( grading, eye, view.Rotation.Forward, firstPersonTarget: firstPersonTarget )
-			: _screenEffects.Evaluate( eye, view.Rotation.Forward, firstPersonTarget: firstPersonTarget );
+			? _screenEffects.EvaluateReach( grading, eye, view.Rotation.Forward, firstPerson, viewer )
+			: _screenEffects.Evaluate( eye, view.Rotation.Forward, firstPerson, viewer );
 
 		// Under water (inside one of the structure design's water volumes), MCC fogs the frame and its LDR alpha of 1 stops the motion blur.
 		var water = _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) );
@@ -436,6 +435,11 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			FogColor = water is null ? default : new Vector3( water.Color.X, water.Color.Y, water.Color.Z ),
 		};
 	}
+
+	// Returns the local player driving this scene's view, or null in the editor.
+	PlayerController LocalViewer() => Scene.IsEditor
+		? null
+		: Scene.GetAllComponents<PlayerController>().FirstOrDefault( p => !p.IsProxy && (p.Network.Owner is null || p.Network.Owner == Connection.Local) );
 
 	void ReadMotionBlur( CacheFile cache )
 	{

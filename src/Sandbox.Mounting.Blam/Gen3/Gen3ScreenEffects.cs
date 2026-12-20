@@ -7,13 +7,16 @@ sealed class Gen3ScreenEffects
 {
 	const int MaximumInstances = 64;
 
-	// A live screen effect: where it is (world units, or following an object), how old it is.
+	// A live screen effect: where it is (world units, or following an object), who owns it, and how old it is.
 	sealed class Instance
 	{
 		public ScreenEffectTag Tag;
 		public Vector3 Position;
 		public GameObject Attached;
 		public Vector3 Offset;
+		public PlayerController Owner;
+		public bool IsAttached;
+		public bool LocalOwnerHint;
 		public float Age;
 	}
 
@@ -43,13 +46,29 @@ sealed class Gen3ScreenEffects
 	public static void Register( Scene scene, Gen3ScreenEffects effects ) => Scenes.AddOrUpdate( scene, effects );
 
 	// Starts an effect part's screen effect at a world position (world units), or attached to an object at an offset in its space.
-	public void Add( ScreenEffectTag tag, Vector3 position, GameObject attached = null, Vector3 offset = default )
+	public void Add( ScreenEffectTag tag, Vector3 position, GameObject attached = null, Vector3 offset = default, PlayerController owner = null, bool? isAttached = null, bool localOwnerHint = false )
 	{
 		if ( tag is null || tag.Effects.Count == 0 )
 			return;
 		if ( _instances.Count >= MaximumInstances )
 			_instances.RemoveAt( 0 );
-		_instances.Add( new Instance { Tag = tag, Position = position, Attached = attached, Offset = offset } );
+		_instances.Add( new Instance
+		{
+			Tag = tag,
+			Position = position,
+			Attached = attached,
+			Offset = offset,
+			Owner = owner,
+			IsAttached = isAttached ?? (owner is not null || localOwnerHint || attached is not null),
+			LocalOwnerHint = localOwnerHint,
+		} );
+	}
+
+	static bool IsOwnedByViewer( Instance instance, PlayerController viewer )
+	{
+		if ( instance.Owner is not null )
+			return viewer is not null && instance.Owner.IsValid() && instance.Owner == viewer;
+		return instance.LocalOwnerHint && viewer is not null;
 	}
 
 	// Ages the instances; one goes when none of its elements lives on (a lifetime-0 element lives while its object does) or its object is gone.
@@ -95,8 +114,8 @@ sealed class Gen3ScreenEffects
 		}
 	}
 
-	// This frame's composite values for a camera at eye looking along forward (world units).
-	public PostFrame Evaluate( Vector3 eye, Vector3 forward, bool firstPerson = false, GameObject firstPersonTarget = null )
+	// This frame's composite values for a camera at eye looking along forward (world units); firstPerson and viewer route elements restricted to first/third person or the owning player.
+	public PostFrame Evaluate( Vector3 eye, Vector3 forward, bool firstPerson = false, PlayerController viewer = null )
 	{
 		var a = new Accumulator { Filter = Vector3.One };
 		if ( _global is { Effects.Count: > 0 } )
@@ -142,16 +161,13 @@ sealed class Gen3ScreenEffects
 			var to = instance.Position - eye;
 			var distance = to.Length;
 			var angle = distance > 1e-6f ? MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, forward.Normal ), -1, 1 ) ) : 0;
-			var instanceFirstPerson = firstPerson || (firstPersonTarget is not null && IsAttachedTo( instance.Attached, firstPersonTarget ));
+			var ownedByLocal = IsOwnedByViewer( instance, viewer );
 			foreach ( var e in instance.Tag.Effects )
 			{
 				if ( e.Lifetime > 0 && instance.Age > e.Lifetime )
 					continue;
-				if ( e.FirstPersonOnly || e.ThirdPersonOnly )
-				{
-					if ( instance.Attached is null || (e.FirstPersonOnly && !instanceFirstPerson) || (e.ThirdPersonOnly && instanceFirstPerson) )
-						continue;
-				}
+				if ( !e.MatchesView( instance.IsAttached, firstPerson, ownedByLocal ) )
+					continue;
 				if ( !e.AllowOutsideRadius && distance > e.MaximumDistance )
 					continue;
 
@@ -168,7 +184,7 @@ sealed class Gen3ScreenEffects
 	}
 
 	// Reach composite values: folds every active transient screen effect into the map's global grading before building one colour matrix, gamma and noise.
-	public PostFrame EvaluateReach( ReachGrading global, Vector3 eye, Vector3 forward, bool firstPerson = false, GameObject firstPersonTarget = null )
+	public PostFrame EvaluateReach( ReachGrading global, Vector3 eye, Vector3 forward, bool firstPerson = false, PlayerController viewer = null )
 	{
 		var g = global;
 		var dir = forward.Normal;
@@ -179,10 +195,9 @@ sealed class Gen3ScreenEffects
 			var to = instance.Position - eye;
 			var distance = to.Length;
 			var angle = distance > 1e-6f ? MathF.Acos( Math.Clamp( Vector3.Dot( to / distance, dir ), -1, 1 ) ) : 0;
-			var attached = instance.Attached is not null;
-			var instanceFirstPerson = firstPerson || (firstPersonTarget is not null && IsAttachedTo( instance.Attached, firstPersonTarget ));
+			var ownedByLocal = IsOwnedByViewer( instance, viewer );
 			foreach ( var e in instance.Tag.Effects )
-				g = g.AddElement( e, distance, angle, instance.Age, attached, instanceFirstPerson );
+				g = g.AddElement( e, distance, angle, instance.Age, instance.IsAttached, firstPerson, ownedByLocal );
 		}
 
 		var m = g.ColorMatrix();
@@ -195,17 +210,6 @@ sealed class Gen3ScreenEffects
 		{
 			Reach = new Vector4( 1, 0.5f * g.Gamma, g.DarknessNoise, g.AdditiveNoise ),
 		};
-	}
-
-	// True when attached is target or one of its descendants in the scene hierarchy.
-	static bool IsAttachedTo( GameObject attached, GameObject target )
-	{
-		for ( var cur = attached; cur.IsValid(); cur = cur.Parent )
-		{
-			if ( cur == target )
-				return true;
-		}
-		return false;
 	}
 
 	// c' = Hue( Filter( Saturation( c ) ) ) as row vectors, its transpose's first three rows for the shader's dot( row, ( c, 1 ) ).

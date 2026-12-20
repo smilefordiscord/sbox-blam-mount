@@ -14,6 +14,7 @@ static class Gen3ParticleEffects
 	public const string ControlsName = "halo controls";
 
 	static readonly ConditionalWeakTable<GameObject, object> _soundSources = new();
+	static readonly ConditionalWeakTable<GameObject, PlayerController> _owners = new();
 
 	public static void SetSoundSource( GameObject root, object source )
 	{
@@ -23,6 +24,26 @@ static class Gen3ParticleEffects
 
 	public static object GetSoundSource( GameObject root ) =>
 		root is not null && _soundSources.TryGetValue( root, out var source ) ? source : null;
+
+	// Records which player owns a spawned effect root so owner-restricted screen effects route only to that viewer.
+	public static void SetOwner( GameObject root, PlayerController owner )
+	{
+		if ( root is not null && owner is not null )
+			_owners.AddOrUpdate( root, owner );
+	}
+
+	public static PlayerController GetOwner( GameObject root ) =>
+		root is not null && _owners.TryGetValue( root, out var owner ) ? owner : null;
+
+	// Resolves the player owning an effect root from an explicit tag or a parent PlayerController in its hierarchy.
+	public static PlayerController ResolveOwner( GameObject root )
+	{
+		if ( root is null )
+			return null;
+		if ( _owners.TryGetValue( root, out var owner ) )
+			return owner;
+		return root.IsValid() ? root.GetComponentInParent<PlayerController>( true ) : null;
+	}
 
 	// halo3_map_<map>: play the named map's copy of the effect (scenes tag their level's effects so).
 	public const string MapTagPrefix = "halo3_map_";

@@ -405,7 +405,8 @@ public sealed partial class HavokVehicle
 				Gen3SoundPlayer.Play( GameIdent, effectTag, origin, firstPerson: own, source: source, follow: GameObject );
 				return;
 			}
-			CarryOnGun( Gen3Weapon.Play( GameIdent, effectTag, origin, forward, firstPerson: false, localSound: own, source: source ), barrel, barrelIndex, origin );
+			var gunnerPlayer = gunner != Guid.Empty ? Scene.Directory.FindByGuid( gunner )?.Components.Get<PlayerController>() : null;
+			CarryOnGun( Gen3Weapon.Play( GameIdent, effectTag, origin, forward, firstPerson: false, localSound: own, source: source, owner: gunnerPlayer ), barrel, barrelIndex, origin );
 			return;
 		}
 
@@ -445,7 +446,8 @@ public sealed partial class HavokVehicle
 
 		if ( IsGen3 )
 		{
-			CarryOnGun( Gen3Weapon.Play( GameIdent, weapon.Overheated, origin, forward, firstPerson: false, localSound: own, source: source ), weapon.Barrel( 0 ), 0, origin );
+			var gunnerPlayer = gunner != Guid.Empty ? Scene.Directory.FindByGuid( gunner )?.Components.Get<PlayerController>() : null;
+			CarryOnGun( Gen3Weapon.Play( GameIdent, weapon.Overheated, origin, forward, firstPerson: false, localSound: own, source: source, owner: gunnerPlayer ), weapon.Barrel( 0 ), 0, origin );
 			return;
 		}
 

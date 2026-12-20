@@ -20,7 +20,7 @@ public enum Gen3MaterialMatch
 // How Gen3 render method options land on the mount's material shaders (halo3_shader and its terrain and water variants), by option name, shared by the materials and the headless surveys.
 public static class Gen3MaterialModes
 {
-	// The builder a definition's render methods go to: standard (Reach's glass, fur and mux with modes of their own), terrain or water; effect and screen for those drawn by the particle and screen effect paths; stencil for Reach's fur stencil, whose template only clips by its mask and writes no colour (docs/reach/shader-groups.md), so it isn't drawn; null for an unknown definition.
+	// The builder a definition's render methods go to: standard (Reach's glass, fur and mux with modes of their own), terrain, water or stencil (Reach's fur stencil pre-pass); effect and screen for those drawn by the particle and screen effect paths; null for an unknown definition.
 	public static string Builder( string kind ) => kind switch
 	{
 		"shader" or "foliage" or "halogram" or "custom" or "cortana" or "decal" or "glass" or "fur" or "mux" => "standard",
@@ -225,6 +225,7 @@ public static class Gen3MaterialModes
 				"standard" => Standard( tag.Kind, category.Name, option ),
 				"terrain" => Terrain( category.Name, option ),
 				"water" => Water( category.Name, option ),
+				"stencil" => Stencil( category.Name, option ),
 				_ => Gen3MaterialMatch.Unmapped,
 			};
 			yield return (category.Name, option, match);
@@ -325,6 +326,12 @@ public static class Gen3MaterialModes
 		"global_shape" => option is "none" or "paint" or "depth" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"foam" => option is "none" or "auto" or "paint" or "both" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		"appearance" => Gen3MaterialMatch.Native,
+		_ => Off( option ),
+	};
+
+	static Gen3MaterialMatch Stencil( string category, string option ) => category switch
+	{
+		"alpha_test" => option is "none" or "off" or "on" ? Gen3MaterialMatch.Native : Gen3MaterialMatch.Unmapped,
 		_ => Off( option ),
 	};
 

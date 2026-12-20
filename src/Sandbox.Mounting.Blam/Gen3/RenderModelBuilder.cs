@@ -384,7 +384,7 @@ static class RenderModelBuilder
 
 					void AddPiece( Material material, PreparedPiece data )
 					{
-						if ( firstHalo3Material is null && material.Shader?.ResourcePath is Gen3Materials.ShaderPath or Gen3Materials.TransparentShaderPath or Gen3Materials.TerrainShaderPath or Gen3Materials.WaterShaderPath )
+						if ( firstHalo3Material is null && material.Shader?.ResourcePath is Gen3Materials.ShaderPath or Gen3Materials.TransparentShaderPath or Gen3Materials.TerrainShaderPath or Gen3Materials.WaterShaderPath or Gen3Materials.FurShaderPath )
 							firstHalo3Material = material;
 						var drawn = new Mesh( choice.Name, material );
 						if ( prepared.Skinned )
@@ -1052,7 +1052,7 @@ static class RenderModelBuilder
 			if ( opaque.TryGetValue( index, out var known ) )
 				return known;
 			var tag = index >= 0 && index < model.Materials.Count && model.Materials[index] is { Address: not 0 } shader ? ShaderTag.Get( shader ) : null;
-			return opaque[index] = tag?.Definition is not null && tag.Kind != "decal" && Gen3MaterialModes.Option( tag, "blend_mode" ) is null or "opaque";
+			return opaque[index] = tag?.Definition is not null && tag.Kind is not ("decal" or "fur_stencil") && Gen3MaterialModes.Option( tag, "blend_mode" ) is null or "opaque";
 		}
 
 		var triangles = new List<SurfaceTriangle>();

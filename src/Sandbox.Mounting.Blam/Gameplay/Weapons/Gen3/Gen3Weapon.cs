@@ -434,7 +434,7 @@ public sealed partial class Gen3Weapon : HaloSandboxWeapon, ICombatEvents
 		var view = ViewRenderer( hand ).IsValid() ? ViewOf( hand ) : null;
 		renderer ??= view?.Gun;
 		var dualPan = ownLocalSound && DualWielding ? (hand == Hand.Left ? -1 : 1) : 0;
-		var effect = Play( GameIdent, tag, position, direction, firstPerson: ownFirstPerson, localSound: ownLocalSound, dualPan: dualPan, source: (GameObject.Id, hand) );
+		var effect = Play( GameIdent, tag, position, direction, firstPerson: ownFirstPerson, localSound: ownLocalSound, dualPan: dualPan, source: (GameObject.Id, hand), owner: Owner?.Controller );
 		if ( !effect.IsValid() ) return;
 		if ( beamChildEnd is { } endPos )
 		{
@@ -548,7 +548,7 @@ public sealed partial class Gen3Weapon : HaloSandboxWeapon, ICombatEvents
 		ViewMessage( "throw_grenade" );
 		BodyAction( BodyAct.Throw );
 		if ( Data?.GrenadeThrowingEffects is { Length: > 0 } effects && (uint)type < effects.Length && !string.IsNullOrEmpty( effects[type] ) )
-			Play( GameIdent, effects[type], EyePosition, EyeAngles.Forward, firstPerson: !IsProxy, source: GameObject.Id );
+			Play( GameIdent, effects[type], EyePosition, EyeAngles.Forward, firstPerson: !IsProxy, source: GameObject.Id, owner: Owner?.Controller );
 	}
 	void ICombatEvents.GrenadeToHand( int type ) { }
 	void ICombatEvents.GrenadeReleased( int type )
@@ -587,7 +587,7 @@ public sealed partial class Gen3Weapon : HaloSandboxWeapon, ICombatEvents
 
 	// Plays one of a Gen3 game's effect or sound tags.
 	internal static GameObject Play( string game, string tag, Vector3 position, Vector3 forward, Vector3 velocity = default,
-		bool looping = false, bool firstPerson = false, int dualPan = 0, object source = null, bool? localSound = null )
+		bool looping = false, bool firstPerson = false, int dualPan = 0, object source = null, bool? localSound = null, PlayerController owner = null )
 	{
 		if ( string.IsNullOrEmpty( tag ) || Application.IsDedicatedServer ) return null;
 		var isLocalSound = localSound ?? firstPerson;
@@ -604,6 +604,8 @@ public sealed partial class Gen3Weapon : HaloSandboxWeapon, ICombatEvents
 		go.MakeLocal();
 		if ( source is not null )
 			Gen3ParticleEffects.SetSoundSource( go, source );
+		if ( owner is not null )
+			Gen3ParticleEffects.SetOwner( go, owner );
 		if ( firstPerson )
 			go.Tags.Add( Gen3ParticleEffects.FirstPersonTag );
 		if ( isLocalSound )
