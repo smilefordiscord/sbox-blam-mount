@@ -1,5 +1,8 @@
+using System.Buffers.Binary;
 using System.Numerics;
+using Blam.Halo1.Tags;
 using Blam.Halo3;
+using Blam.Halo3.Tags;
 using Xunit;
 
 namespace Blam.Tests.Tier1;
@@ -78,6 +81,43 @@ public sealed class CurveCodecTests
 		var block = new CurveBlock( rotated: 1, translated: 0, scaled: 0 );
 		block.Rotation( Track( keyCount: 3, perFrame: false ), [1, 1, 1], [.. Identity] );
 		Assert.Throws<InvalidDataException>( () => AnimationCodecs.Decode( block.Build(), 4 ) );
+	}
+
+	[Fact]
+	public void RejectsNanRotationInAnimationData()
+	{
+		var animation = new GraphAnimation { Name = "nan_test", FrameCount = 1, NodeCount = 1 };
+		bool[][] none = [[false], [false], [false]];
+		bool[][] rot = [[true], [false], [false]];
+		var tracks = new CodecTracks { Codec = AnimationCodecs.Curve, Rotations = [[Quaternion.Normalize( default )]], Translations = [], Scales = [] };
+		Assert.Throws<InvalidDataException>( () => new AnimationData( animation, 1, rot, none, tracks, null ) );
+	}
+
+	[Fact]
+	public void DecodesFrameInfoType4RodriguesMovement()
+	{
+		var animation = new GraphAnimation { Name = "trick", FrameCount = 2, NodeCount = 0 };
+		bool[][] empty = [[], [], []];
+		var data = new AnimationData( animation, 0, empty, empty, null, null );
+
+		// Two 24-byte frames: pitch-up backflip (-Y) and zero rotation.
+		var raw = new byte[48];
+		float[] values = [1.5f, -0.25f, 0.5f, 0f, -MathF.PI / 2, 0f, 2f, 0f, 0f, 0f, 0f, 0f];
+		for ( var i = 0; i < values.Length; i++ )
+			BinaryPrimitives.WriteSingleLittleEndian( raw.AsSpan( i * 4 ), values[i] );
+
+		data.ReadMovement( raw, AnimationFrameInfoType.DxDyDzDangleAxis );
+		Assert.Equal( 2, data.Movement.Length );
+		Assert.Equal( new Vector3( 1.5f, -0.25f, 0.5f ), data.Movement[0].Translation );
+		Assert.Equal( new Vector3( 0, -MathF.PI / 2, 0 ), data.Movement[0].Rotation );
+		AssertRotation( Quaternion.CreateFromAxisAngle( -Vector3.UnitY, MathF.PI / 2 ), data.Movement[0].DeltaRotation() );
+		AssertRotation( Quaternion.Identity, data.Movement[1].DeltaRotation() );
+
+		// Types 2-3 still populate Yaw and (0, 0, yaw) consistently.
+		var yawOnly = new AnimationFrameInfo( new Vector3( 1, 2, 3 ), MathF.PI / 2 );
+		Assert.Equal( MathF.PI / 2, yawOnly.Yaw );
+		Assert.Equal( new Vector3( 0, 0, MathF.PI / 2 ), yawOnly.Rotation );
+		AssertRotation( Quaternion.CreateFromAxisAngle( Vector3.UnitZ, MathF.PI / 2 ), yawOnly.DeltaRotation() );
 	}
 
 	static void AssertRotation( Quaternion expected, Quaternion actual )

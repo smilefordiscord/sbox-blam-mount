@@ -30,6 +30,11 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	// rasg's default bitmap 7, the auto exposure measure's weights.
 	Texture _exposureWeights;
 	Halo3ScreenEffects _screenEffects;
+	Halo3Visr _visr;
+	TagEntry _visrCameraFx;
+	// Reach's look (Gen3Look.Reach): its global screen effect's grading for the composite and its fogg height fog.
+	ReachGrading? _reachGrading;
+	AtmosphereFogTag _reachFog;
 	Halo3Distortion _distortion;
 	Halo3PatchyFog _patchyFog;
 	WaterVolumes _water;
@@ -109,6 +114,8 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		_zoneSets = null;
 		RemoveFallbackEnvmap();
 		RemovePostFx();
+		_visr?.Delete();
+		_visr = null;
 		_postFx.Delete();
 		_distortion?.Delete();
 		_patchyFog?.Delete();
@@ -172,8 +179,12 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			_zoneSets = new ZoneSetSwitcher( cache, _atmospherics );
 			_weather = new Halo3Weather( cache );
 			_bloomSettings = BloomSettings.From( _cameraFx );
-			_screenEffects = new Halo3ScreenEffects( ScreenEffectTag.ForScenario( cache ) );
+			var reach = cache.Game.Look == Gen3Look.Reach;
+			_screenEffects = new Halo3ScreenEffects( reach ? null : ScreenEffectTag.ForScenario( cache ) );
+			_reachGrading = reach ? ReachScreenEffectTag.ForScenario( cache )?.Grading() ?? ReachGrading.Neutral : null;
+			_reachFog = reach ? AtmosphereFogTag.ForScenario( cache ) : null;
 			Halo3ScreenEffects.Register( Scene, _screenEffects );
+			_visr = Halo3Visr.For( cache, Scene, marker );
 			_distortion = new Halo3Distortion();
 			Halo3Distortion.Register( Scene, _distortion );
 			_patchyFog = Halo3PatchyFog.For( cache, Scene.SceneWorld );
@@ -279,6 +290,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			return;
 		}
 
+		KeepReachFog( eye );
 		Halo3ObjectLighting.ApplyOnce( Scene, _cache );
 		Halo3ObjectLighting.Keep( Scene );
 		_ceObjectLights.Update( Scene, _cache, camera );
@@ -293,7 +305,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 			var p = eye / Halo3Mount.WorldScale;
 			_cluster = _atmospherics.Locate( new System.Numerics.Vector3( p.x, p.y, p.z ) ) ?? _cluster;
 			_weather.SetActive( _atmospherics.WeatherOf( _cluster ) );
-			_bloomSettings = BloomSettings.From( _cameraFx, _atmospherics.CameraFxOf( _cluster ) );
+			_bloomSettings = EffectiveBloomSettings();
 		}
 
 		try
@@ -308,10 +320,20 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 
 		if ( camera is not null )
 		{
+			if ( _visr is not null )
+			{
+				_visr.Step( Scene, camera, _screenEffects, Exposure, dt );
+				if ( _visr.CameraFxOverride != _visrCameraFx )
+				{
+					_visrCameraFx = _visr.CameraFxOverride;
+					_bloomSettings = EffectiveBloomSettings();
+				}
+			}
 			KeepPostFx( camera );
 			_screenEffects.Step( dt );
 			var frame = Frame( camera, frameTime );
 			_postFx.Update( frame );
+			_visr?.KeepPass( Scene, camera, _postFx, _bloomSettings );
 			KeepUnderwater( camera, frame );
 			_patchyFog?.Update( camera, SettingOf( _cluster ), dt );
 		}
@@ -321,6 +343,17 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		// The camera fx's self-illumination exposure (halo3_shader's H3SelfIllumExposure).
 		if ( _cameraFx is not null )
 			Scene.RenderAttributes.Set( "Halo3SelfIllumExposure", new Vector2( _cameraFx.SelfIllumPreferredExposure, _cameraFx.SelfIllumExposureChange ) );
+	}
+
+	BloomSettings EffectiveBloomSettings()
+	{
+		var entry = _atmospherics.CameraFxOf( _cluster );
+		if ( _visr?.CameraFxOverride is { } visrFx )
+		{
+			var clusterFx = entry?.CameraFx is { } own ? CameraFxTag.Get( own, _cameraFx ) : _cameraFx;
+			return BloomSettings.From( CameraFxTag.Get( visrFx, clusterFx ) );
+		}
+		return BloomSettings.From( _cameraFx, entry );
 	}
 
 	// The camera cluster's sky atmosphere setting, read once per setting; the map's own when the cluster names none, as the atmosphere fog does (all of Guardian's clusters).
@@ -333,12 +366,47 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 		return atmosphere;
 	}
 
+	// Reach's fog table constants for the camera's height (ReachFogConstants), on the scene for halo3_shader's ReachFog.
+	void KeepReachFog( Vector3 eye )
+	{
+		if ( _reachFog is null )
+			return;
+		var c = ReachFogConstants.Build( _reachFog, eye.z / Halo3Mount.WorldScale );
+		var a = Scene.RenderAttributes;
+		static Vector4 V( System.Numerics.Vector4 v ) => new( v.X, v.Y, v.Z, v.W );
+		a.Set( "Halo3ReachFogAtm0", V( c.Atm0 ) );
+		a.Set( "Halo3ReachFogAtm1", V( c.Atm1 ) );
+		a.Set( "Halo3ReachFogAtm2", V( c.Atm2 ) );
+		a.Set( "Halo3ReachFogAtm3", V( c.Atm3 ) );
+		a.Set( "Halo3ReachFogLight0", V( c.Fog0 ) );
+		a.Set( "Halo3ReachFogLight1", V( c.Fog1 ) );
+		a.Set( "Halo3ReachFogLight2", V( c.Fog2 ) );
+		a.Set( "Halo3ReachFogLut0", V( c.Lut0 ) );
+		a.Set( "Halo3ReachFogLut1", V( c.Lut1 ) );
+		a.Set( "Halo3ReachFogLut2", V( c.Lut2 ) );
+		a.Set( "Halo3ReachFogScale", new Vector4( 1 / Halo3Mount.WorldScale, 1, c.HasFogLight ? 1 : 0, 0 ) );
+	}
+
 	// This frame's screen effects and motion blur for the camera.
 	PostFrame Frame( CameraComponent camera, float frameTime )
 	{
 		var view = camera.WorldTransform;
 		var eye = view.Position / Halo3Mount.WorldScale;
 		var frame = _screenEffects.Evaluate( eye, view.Rotation.Forward );
+		if ( _reachGrading is { } grading )
+		{
+			// Reach's composite: the colour matrix in place of Halo 3's hue/saturation rows, no contrast curve, its gamma and noise in row 9.
+			var m = grading.ColorMatrix();
+			frame = frame with
+			{
+				HueSaturation0 = new Vector4( m[0].X, m[0].Y, m[0].Z, m[0].W ),
+				HueSaturation1 = new Vector4( m[1].X, m[1].Y, m[1].Z, m[1].W ),
+				HueSaturation2 = new Vector4( m[2].X, m[2].Y, m[2].Z, m[2].W ),
+				Contrast = 1,
+				ExposureBoost = frame.ExposureBoost + grading.ExposureStops,
+				Reach = new Vector4( 1, 0.5f * grading.Gamma, grading.DarknessNoise, grading.AdditiveNoise ),
+			};
+		}
 
 		// Under water (inside one of the structure design's water volumes), MCC fogs the frame and its LDR alpha of 1 stops the motion blur.
 		var water = _water?.At( new System.Numerics.Vector3( eye.x, eye.y, eye.z ) );
@@ -550,7 +618,7 @@ sealed class Halo3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRender
 	}
 
 	// Watching for scenes with the marker; every Gen3 mount shares it.
-	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", null, scene => scene.FindAllWithTag( MarkerTag ).Any(), "Couldn't add the Halo 3 scene upkeep" );
+	static readonly SceneFeature Feature = SceneFeature.Of<Halo3SceneUpkeep>( "halo3 scene upkeep", null, scene => HaloSceneMarkers.HasGen3Map( scene ), "Couldn't add the Halo 3 scene upkeep" );
 
 	public static void Watch() => SceneWatcher.Watch( Feature );
 }

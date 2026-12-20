@@ -71,7 +71,7 @@ Texture2D g_tFrameDepth < Attribute( "Halo3PostDepth" ); SrgbRead( false ); >;
 // The LDR value after motion blur (pass 10), for the bright pass and the composite.
 Texture2D g_tLdr < Attribute( "Halo3PostLdr" ); SrgbRead( false ); >;
 Texture2D g_tWeights < Attribute( "Halo3PostWeights" ); SrgbRead( false ); >;
-// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows, 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 0, s&box's motion blur strength ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ).
+// What changes from frame to frame (Halo3PostFx.Update): texels 0-2 the hue/saturation matrix rows (Reach's colour matrix), 3 = ( contrast, exposure boost, 0, 0 ), 4 = ( motion blur's expected / last frame time, 1 to blur, crosshair NDC x, y ), 5 = ( max blur x, y, blur scale x, y ), 6 = ( taps, centre falloff, 0, s&box's motion blur strength ), 7 = ( 1 underwater, murkiness, world units per s&box unit, 0 ), 8 = ( underwater fog colour, 0 ), 9 = ( 1 for Reach's composite, half its gamma, darkness noise, additive noise ).
 Texture2D g_tParams < Attribute( "Halo3PostParams" ); SrgbRead( false ); >;
 SamplerState g_sLinear < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >;
@@ -96,6 +96,7 @@ int g_nDebug < Attribute( "Halo3PostDebug" ); Default( 0 ); >;
 
 #define Luma float3( 0.299, 0.587, 0.114 )
 #include "halo/halo3_tone.slangh"
+#include "halo/color.slangh"
 #include "halo/motion_blur.slangh"
 static const int History = 60;
 
@@ -253,6 +254,19 @@ float4 Composite( float2 uv )
 		return float4( saturate( dot( frame.rgb, Luma ) / 16 ).xxx, frame.a );
 	if ( g_nDebug == 7 )
 		return float4( saturate( frame.rgb ), frame.a );
+
+	// Reach's composite (docs/reach/fog-composite.md §4.2): the exposed colour (x times the white point the materials divide by) plus bloom to the power of half its gamma, through its screen effects' colour matrix, then film grain; it shows that value as it is, so it goes out as the light the display would make of it.
+	float4 reach = g_tParams.Load( int3( 9, 0, 0 ) );
+	if ( reach.x > 0.5 )
+	{
+		float3 exposed = ( g_tLdr.SampleLevel( g_sPoint, uv, 0 ).rgb + bloom ) * H3WhitePoint;
+		float4 encoded = float4( pow( max( exposed, 0 ), reach.y ), 1 );
+		float3 matrixed = saturate( float3( dot( encoded, g_tParams.Load( int3( 0, 0, 0 ) ) ), dot( encoded, g_tParams.Load( int3( 1, 0, 0 ) ) ), dot( encoded, g_tParams.Load( int3( 2, 0, 0 ) ) ) ) );
+		// White noise per pixel and frame in place of Reach's tiled noise texture.
+		float2 pixel = floor( uv * g_vViewportSize ) + frac( g_flTime * float2( 61.7, 97.3 ) ) * 4096;
+		float n = frac( sin( dot( pixel, float2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+		return float4( GammaToLinear( matrixed * ( 1 + ( 2 * n - 1 ) * reach.z ) + n * reach.w ), frame.a );
+	}
 
 	// The LDR target holds x up to 1, motion blurred.
 	float4 c = float4( g_tLdr.SampleLevel( g_sPoint, uv, 0 ).rgb + bloom, 1 );

@@ -33,10 +33,7 @@ struct LevelVertex
 	/// </summary>
 	[VertexLayout.TexCoord( 6 )] public Vector3 LodCenter;
 
-	/// <summary>
-	/// That sphere's radius (s&amp;box units, 0 for no LOD switching) and the part's LOD magic number (x, y), and 1 if
-	/// the geometry is in its BSP's planar fog (z: MCC fogs only clusters that are, see halo2_opaque.shader).
-	/// </summary>
+	// That sphere's radius (s&box units, 0 for no LOD switching) and the part's LOD magic number (x, y), and the planar fog the geometry is in (z: PlanarFog.VertexValue of its cluster's fog plane, 0 for none).
 	[VertexLayout.TexCoord( 7 )] public Vector3 LodSize;
 
 	/// <summary>

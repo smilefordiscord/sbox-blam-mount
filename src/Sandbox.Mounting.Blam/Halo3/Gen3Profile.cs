@@ -184,6 +184,6 @@ sealed record Gen3Profile
 		// Reach's scope bitmaps have no Halo 2 originals.
 		HighResScopes = [],
 		// TODO: drop each part from Pending as its Reach reader lands. Objects read through ReachTagLayouts; Reach vehicles have no physics reader yet (VehicleReader skips them).
-		Pending = Gen3Parts.Scenario | Gen3Parts.StructureBsp | Gen3Parts.Effects | Gen3Parts.Shaders,
+		Pending = Gen3Parts.StructureBsp | Gen3Parts.Effects,
 	};
 }

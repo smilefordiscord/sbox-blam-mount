@@ -11,7 +11,7 @@
 // times its lightmap colour (times the light on a model's normal, worked out by the mount), drawn where the texture's
 // alpha is over 0.502. Then Halo's planar and atmospheric fog, as halo2_opaque.shader.
 //
-// Vertex: position = full size, world; TexCoord4 = the point it stands on (world); TexCoord5 = colour (gamma);
+// Vertex: position = full size, world; TexCoord4 = the point it stands on (world); TexCoord5 = colour (gamma), w the planar fog of its cluster (Halo2/PlanarFog.cs VertexValue);
 // TexCoord6 = (fade k per s&box unit, kind: 0 model 1 card, card side offset, card up offset (s&box units)).
 //
 
@@ -31,7 +31,7 @@ Feature( F_ALPHA_TEST, 0..1, "Rendering" );
 struct VertexInput
 {
 	float3 vAnchor : TEXCOORD4 < Semantic( None ); >;
-	float3 vDecoratorColor : TEXCOORD5 < Semantic( None ); >;
+	float4 vDecoratorColor : TEXCOORD5 < Semantic( None ); >;
 	float4 vDecorator : TEXCOORD6 < Semantic( None ); >;
 	#include "sbox/common_vertex_input.slangh"
 };
@@ -39,6 +39,7 @@ struct VertexInput
 struct PixelInput
 {
 	float3 vDecoratorColor : TEXCOORD14;
+	nointerpolation float vHaloPlanarFog : TEXCOORD15;
 	#include "sbox/common_pixel_input.slangh"
 };
 
@@ -63,7 +64,8 @@ struct PixelInput
 	}
 
 	PixelInput i = ProcessVertex( v );
-	i.vDecoratorColor = v.vDecoratorColor;
+	i.vDecoratorColor = v.vDecoratorColor.rgb;
+	i.vHaloPlanarFog = v.vDecoratorColor.w;
 	return FinalizeVertex( i );
 }
 
@@ -77,10 +79,9 @@ Texture2D g_tMap < SrgbRead( false ); >;
 
 #include "halo/fog.slangh"
 
-// Halo 2's planar fog, as in halo2_opaque.shader (Halo2/PlanarFog.cs sets these on every model).
-float4 g_vHaloPlanarFogPlane < Attribute( "HaloPlanarFogPlane" ); Default4( 0.0, 0.0, 1.0, 0.0 ); >;
-float4 g_vHaloPlanarFogColor < Attribute( "HaloPlanarFogColor" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
-float4 g_vHaloPlanarFogDepths < Attribute( "HaloPlanarFogDepths" ); Default4( 1.0, 1.0, 103.2258, 0.0 ); >;
+// Halo 2's planar fog, as in halo2_opaque.shader (Halo2/PlanarFog.cs sets these on the scene), by the fog of the decorator's cluster.
+Texture2D g_tHaloPlanarFogVolumes < Attribute( "HaloPlanarFogVolumes" ); SrgbRead( false ); >;
+float4 g_vHaloPlanarFogTable < Attribute( "HaloPlanarFogTable" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
 Texture2D g_tHaloPlanarFogGradient < Attribute( "HaloPlanarFogGradient" ); SrgbRead( false ); >;
 SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); AddressV( CLAMP ); >;
 
@@ -101,7 +102,9 @@ SamplerState g_sHaloPlanarFogGradient < Filter( Bilinear ); AddressU( CLAMP ); A
 	float3 color = min( 2 * t.rgb * saturate( i.vDecoratorColor ), 1 );
 
 	float3 positionWs = i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz;
-	color = lerp( color, g_vHaloPlanarFogColor.rgb, Halo2PlanarFogAmount( positionWs ) );
+	float3 planarFogColor;
+	float planarFog = Halo2PlanarFogAmount( positionWs, i.vHaloPlanarFog, planarFogColor );
+	color = lerp( color, planarFogColor, planarFog );
 	float4 result = float4( SrgbGammaToLinear( lerp( color, HaloFogColor(), Halo2FogAmount( positionWs, false ) ) ), 1 );
 
 	if ( ToolsVis::WantsToolsVis() )

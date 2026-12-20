@@ -14,6 +14,10 @@ public sealed record BitmapOffsets
 	public int InteropSize { get; init; } = 68;
 	public int InteropDxgiFormat { get; init; } = 0x30;
 	public int InteropCurve { get; init; } = 0x35;
+	public bool ReachFormatEnum { get; init; }
+
+	// Tag formats MCC binds as SNORM textures (Halo 3: V8U8, Q8W8V8U8, V16U16, DXN and DXN mono alpha).
+	public IReadOnlyList<int> SignedFormats { get; init; } = [22, 26, 29, 33, 39];
 }
 
 public enum BitmapType : short
@@ -59,6 +63,7 @@ public enum BitmapFormat : short
 	Dxt5AAlpha = 37,
 	Dxt5AMono = 38,
 	DxnMonoAlpha = 39,
+	Q16W16V16U16 = 40,
 }
 
 public enum BitmapCurve : byte
@@ -166,11 +171,34 @@ public sealed class BitmapTag
 			var e = images[i];
 			var handle = i < handles.Count ? handles[i].U32( 0 ) : 0xFFFFFFFF;
 			var type = o.ImageTypeIsByte ? (BitmapType)e.U8( 0x0A + s ) : (BitmapType)e.I16( 0x0A + s );
+			var rawFormat = e.I16( 0x0C + s );
+			var format = o.ReachFormatEnum ? MapReachFormat( rawFormat ) : (BitmapFormat)rawFormat;
 			list[i] = new BitmapImage( tag, i, e.I16( 0x04 + s ), e.I16( 0x06 + s ), e.U8( 0x08 + s ), e.U8( 0x09 + s ), type,
-				(BitmapFormat)e.I16( 0x0C + s ), e.U16( 0x0E + s ), e.U8( 0x14 + s ), (BitmapCurve)e.U8( 0x15 + s ), handle );
+				format, e.U16( 0x0E + s ), e.U8( 0x14 + s ), (BitmapCurve)e.U8( 0x15 + s ), handle );
 		}
 		Images = list;
 	}
+
+	// Reach's tag format enum shifted formats from 26 up (docs/reach/bitmaps.md section 4).
+	internal static BitmapFormat MapReachFormat( short raw ) => raw switch
+	{
+		28 => BitmapFormat.Q8W8V8U8,
+		29 => BitmapFormat.A2R10G10B10,
+		30 => BitmapFormat.A16B16G16R16,
+		31 => BitmapFormat.V16U16,
+		34 => BitmapFormat.Q16W16V16U16,
+		35 => BitmapFormat.Dxt3A,
+		36 => BitmapFormat.Dxt5A,
+		37 => BitmapFormat.Dxt3A1111,
+		38 => BitmapFormat.Dxn,
+		39 => BitmapFormat.Ctx1,
+		40 => BitmapFormat.Dxt3AAlpha,
+		41 => BitmapFormat.Dxt3AMono,
+		42 => BitmapFormat.Dxt5AAlpha,
+		43 => BitmapFormat.Dxt5AMono,
+		44 => BitmapFormat.DxnMonoAlpha,
+		_ => (BitmapFormat)raw,
+	};
 
 	public static IReadOnlyList<BitmapImage> ImagesOf( TagEntry tag ) => new BitmapTag( tag ).Images;
 

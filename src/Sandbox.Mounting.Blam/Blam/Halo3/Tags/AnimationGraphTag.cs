@@ -41,8 +41,13 @@ public sealed record AnimationLabel( string Mode, string WeaponClass, string Wea
 	public string Path => Set is null ? $"{Mode}:{WeaponClass}:{WeaponType}:{Label}" : $"{Mode}:{WeaponClass}:{WeaponType}:{Set}:{Label}";
 }
 
-// An animation a function of the object plays (a machine's position, a light's flicker). FunctionControls: 0 the function picks the frame, 1 it scales the animation.
-public sealed record ObjectOverlay( string Label, AnimationReference Animation, int FunctionControls, string Function );
+// An animation a function of the object plays (a machine's position, a light's flicker). FunctionControls: 0 the function picks the frame, 1 it scales the animation, 2 it drives playback speed (Reach).
+public sealed record ObjectOverlay( string Label, AnimationReference Animation, int FunctionControls, string Function )
+{
+	// Reach's new function overlays (jmad +0xAC) can also name playback speed and blend weight functions; internal so Halo 3's tag snapshots stay as they were.
+	internal string PlaybackSpeedFunction { get; init; }
+	internal string BlendWeightFunction { get; init; }
+}
 
 public sealed record BlendScreen( string Label, AimingScreenBounds Bounds );
 
@@ -208,7 +213,7 @@ public sealed class AnimationData
 			for ( var f = 0; f < track.Length; f++ )
 			{
 				var length = track[f].Length();
-				if ( length < 0.5f || length > 1.5f )
+				if ( !(length >= 0.5f && length <= 1.5f) )
 					throw new InvalidDataException( $"{animation.Name}: node {n} frame {f} rotation of length {length}" );
 				track[f] = Quaternion.Multiply( track[f], 1 / length );
 			}
@@ -241,6 +246,7 @@ public sealed class AnimationData
 			AnimationFrameInfoType.DxDy => 2,
 			AnimationFrameInfoType.DxDyDyaw => 3,
 			AnimationFrameInfoType.DxDyDzDyaw => 4,
+			AnimationFrameInfoType.DxDyDzDangleAxis => 6,
 			_ => 0,
 		};
 
@@ -248,7 +254,7 @@ public sealed class AnimationData
 			return;
 
 		var frames = new AnimationFrameInfo[Animation.FrameCount];
-		Span<float> v = stackalloc float[4];
+		Span<float> v = stackalloc float[6];
 		for ( var f = 0; f < frames.Length; f++ )
 		{
 			for ( var i = 0; i < per; i++ )
@@ -258,7 +264,8 @@ public sealed class AnimationData
 			{
 				2 => new AnimationFrameInfo( new Vector3( v[0], v[1], 0 ), 0 ),
 				3 => new AnimationFrameInfo( new Vector3( v[0], v[1], 0 ), v[2] ),
-				_ => new AnimationFrameInfo( new Vector3( v[0], v[1], v[2] ), v[3] ),
+				4 => new AnimationFrameInfo( new Vector3( v[0], v[1], v[2] ), v[3] ),
+				_ => new AnimationFrameInfo( new Vector3( v[0], v[1], v[2] ), new Vector3( v[3], v[4], v[5] ) ),
 			};
 		}
 

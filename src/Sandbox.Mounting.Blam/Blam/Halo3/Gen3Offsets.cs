@@ -28,9 +28,10 @@ public sealed record Gen3Offsets
 	public CameraFxOffsets CameraFx { get; init; } = new();
 	public LensFlareOffsets LensFlare { get; init; } = new();
 	public AnimationGraphOffsets AnimationGraph { get; init; } = new();
+	public VisionModeOffsets VisionMode { get; init; } = new();
+	public PhysicsModelOffsets PhysicsModel { get; init; } = new();
 
 	// Readers whose fields Reach moved (docs/reach/objects.md).
-	public PhysicsModelOffsets PhysicsModel { get; init; } = new();
 	public HudInterfaceOffsets HudInterface { get; init; } = new();
 
 	// A Halo 3 offset moved by a list of (from which Halo 3 offset, how many bytes later) shifts in order.

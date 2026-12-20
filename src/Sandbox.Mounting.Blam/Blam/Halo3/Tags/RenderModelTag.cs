@@ -24,6 +24,10 @@ public sealed record RenderModelOffsets
 	public int LightingRed { get; init; } = 0xF4;
 	public int LightingGreen { get; init; } = 0x134;
 	public int LightingBlue { get; init; } = 0x174;
+
+	// Reach's sky lighting as a dual-vMF probe (float4 x4) and its sun (direction toward it, then intensity RGB); -1 where the game has none.
+	public int VmfProbe { get; init; } = -1;
+	public int VmfSun { get; init; } = -1;
 }
 
 // A render_model (mode) tag (geometry.md §3).
@@ -90,6 +94,17 @@ public sealed class RenderModelTag
 	}
 
 	public RenderGeometry Geometry() => new( Tag.Data, Tag.Cache.Game.Offsets.RenderGeometry.RenderModelOffset );
+
+	// The model's dual-vMF lighting with its sun as the analytic light (ReachVmf.Probe), what Reach lights the sky and objects with no lightmap under them with; null where the game has none.
+	public LightProbe VmfLighting()
+	{
+		var o = Tag.Cache.Game.Offsets.RenderModel;
+		if ( o.VmfProbe < 0 || o.VmfSun < 0 )
+			return null;
+		var d = Tag.Data;
+		System.Numerics.Vector4 C( int k ) => new( d.F32( o.VmfProbe + 16 * k ), d.F32( o.VmfProbe + 16 * k + 4 ), d.F32( o.VmfProbe + 16 * k + 8 ), d.F32( o.VmfProbe + 16 * k + 12 ) );
+		return ReachVmf.Probe( C( 0 ), C( 1 ), C( 2 ), C( 3 ), true, d.Vec3( o.VmfSun ), d.Vec3( o.VmfSun + 12 ) );
+	}
 
 	// The mesh a decorator set or other instanced model draws its instances with (mode +0x1C), or -1.
 	public int InstanceMeshIndex() => Tag.Data.I32( 0x1C );

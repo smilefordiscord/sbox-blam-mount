@@ -162,7 +162,7 @@ public static class DeviceReader
 				DenySound: isControl ? ResolveSound( cache, cache.GetTagReference( d, ta + cl["deny"] ) ) : null ) );
 		}
 
-		return new DeviceMapData( "haloce", cache.Name, groups, machines, controls );
+		return DeviceMapData.FromPlacements( "haloce", cache.Name, cache.ScenarioType == ScenarioType.Singleplayer, groups, machines, controls );
 	}
 
 	static string ResolveSound( CacheFile cache, TagEntry tag )

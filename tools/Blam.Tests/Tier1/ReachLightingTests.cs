@@ -1,0 +1,104 @@
+using System.Numerics;
+using Blam.Halo3;
+using Blam.Halo3.Tags;
+using Xunit;
+
+namespace Blam.Tests.Tier1;
+
+// Reach's vMF light records, fog table constants and composite grading against the worked 20_sword_slayer numbers in docs/reach/fog-composite.md §6.
+public sealed class ReachLightingTests
+{
+	static readonly AtmosphereFogTag SwordSlayerFog = new( -15, 0.008f,
+		new FogLayer( 0, 5555, 0.15f, 1414, new Vector3( 0.198378f, 0.333432f, 0.336222f ) ),
+		new FogLayer( -30, 60, 40, 30, new Vector3( 0.255070f, 0.349270f, 0.361349f ) ),
+		new Vector3( -0.195043f, -0.232443f, 0.622129f ), new Vector3( 6.51624f, 4.87375f, 2.98980f ), 1, 30, 2, 0 );
+
+	[Fact]
+	public void FogConstantsMatchSwordSlayerMidAtrium()
+	{
+		var c = ReachFogConstants.Build( SwordSlayerFog, 27.4f );
+		Assert.Equal( 2.486f, c.Lut0.Z, 2 );
+		Assert.Equal( 5555f, c.Lut0.W, 2 );
+		Assert.Equal( 3.083476f, c.Lut1.X, 3 );
+		Assert.Equal( 7.656807f, c.Lut1.Y, 3 );
+		Assert.Equal( 27.4f, c.Lut1.Z, 3 );
+		Assert.Equal( 30f, c.Lut1.W, 3 );
+		Assert.Equal( 0.130603f, c.Lut2.X, 4 );
+		Assert.Equal( 1.624558f, c.Lut2.Y, 3 );
+		Assert.Equal( 1.51750, c.Fog0.W, 1e-4 );
+		Assert.Equal( -0.51901, c.Fog1.W, 1e-4 );
+		Assert.Equal( 0.0015f, c.Atm0.W, 6 );
+		Assert.Equal( 0.4f, c.Atm2.W, 6 );
+		Assert.True( c.HasFogLight );
+	}
+
+	[Fact]
+	public void FogEvaluatesSwordSlayerAcrossTheAtrium()
+	{
+		var camera = new Vector3( 0, 0, 27.4f );
+		var c = ReachFogConstants.Build( SwordSlayerFog, camera.Z );
+
+		var (near, nearT) = c.Evaluate( new Vector3( 10, 0, 27.4f ), camera );
+		Assert.Equal( 1f, nearT, 3 );
+		Assert.True( near.Length() < 1e-3f );
+
+		var (across, acrossT) = c.Evaluate( new Vector3( 30, 0, 27.4f ), camera );
+		// The doc's inscatter is the table's (half floats, 256 texels), within 2e-4 of the function itself.
+		Assert.Equal( 0.9668, acrossT, 2e-4 );
+		Assert.Equal( 0.0073, across.X, 2e-4 );
+		Assert.Equal( 0.0113, across.Y, 2e-4 );
+		Assert.Equal( 0.0115, across.Z, 2e-4 );
+
+		var (_, farT) = c.Evaluate( new Vector3( 80, 0, 27.4f ), camera );
+		Assert.Equal( 0.8869, farT, 2e-4 );
+	}
+
+	[Fact]
+	public void GradingMatrixIsSwordSlayersSquareRootedTint()
+	{
+		var grading = ReachGrading.Neutral.Add( ReachGrading.Neutral with { TintMultiply = new Vector3( 0.896269f, 0.913099f, 1 ), AdditiveNoise = 0.022f }, 1 );
+		var m = grading.ColorMatrix();
+		Assert.Equal( 1f, grading.Gamma, 6 );
+		Assert.Equal( 0.022f, grading.AdditiveNoise, 6 );
+		var expected = new[] { new Vector4( 0.946715f, 0, 0, 0 ), new Vector4( 0, 0.955562f, 0, 0 ), new Vector4( 0, 0, 1, 0 ) };
+		for ( var r = 0; r < 3; r++ )
+			Assert.True( Vector4.Distance( expected[r], m[r] ) < 1e-4f, $"row {r}: {m[r]}" );
+	}
+
+	[Fact]
+	public void GradingTakesTheWeakestTintAndStrongestValues()
+	{
+		var a = ReachGrading.Neutral with { TintMultiply = new Vector3( 0.5f, 1, 1 ), GammaIncrease = 0.2f };
+		var b = ReachGrading.Neutral with { TintMultiply = new Vector3( 1, 0.25f, 1 ), GammaIncrease = 0.1f };
+		var g = ReachGrading.Neutral.Add( a, 1 ).Add( b, 0.5f );
+		Assert.Equal( new Vector3( 0.5f, 0.625f, 1 ), g.TintMultiply );
+		Assert.Equal( 1.2f, g.Gamma, 5 );
+	}
+
+	[Fact]
+	public void VmfProbeWithoutAnalyticLightHasNoVisibilityOrSun()
+	{
+		var probe = ReachVmf.Probe( new Vector4( 0, 0, 1, 0.8f ), new Vector4( 1, 2, 3, 0.6f ), Vector4.Zero, new Vector4( 0.1f, 0.2f, 0.3f, 0 ), false, Vector3.UnitX, Vector3.One );
+		Assert.Equal( Vector3.UnitZ, probe.Coefficients[0] );
+		Assert.Equal( new Vector3( 1, 2, 3 ), probe.Coefficients[1] );
+		Assert.Equal( new Vector3( 0.1f, 0.2f, 0.3f ), probe.Coefficients[2] );
+		Assert.Equal( new Vector3( 0, 0.6f, 0 ), probe.Coefficients[3] );
+		Assert.Equal( Vector3.Zero, probe.DominantIntensity );
+
+		var lit = ReachVmf.Probe( new Vector4( 0, 0, 1, 0.8f ), new Vector4( 1, 2, 3, 0.6f ), Vector4.Zero, Vector4.Zero, true, Vector3.UnitX, Vector3.One );
+		Assert.Equal( new Vector3( 0.8f, 0.6f, 1 ), lit.Coefficients[3] );
+		Assert.Equal( Vector3.UnitX, lit.DominantDirection );
+	}
+
+	[Fact]
+	public void PerVertexVmfScalesLobeAndAmbientAndLooksUpTheDirection()
+	{
+		var directions = new[] { Vector3.UnitZ, Vector3.UnitX };
+		var lit = ReachVmf.PerVertex( [new ReachVertexLighting( 1, 4f / 9f, new Vector3( 1, 0.5f, 0 ), new Vector3( 0.25f, 0, 1 ) )], 2, directions );
+		Assert.Equal( Vector3.UnitX, lit[0].C0 );
+		Assert.Equal( new Vector3( 2, 1, 0 ), lit[0].C1 );
+		Assert.Equal( new Vector3( 0.5f, 0, 2 ), lit[0].C2 );
+		Assert.Equal( new Vector3( 4f / 9f, 1, 1 ), lit[0].C3 );
+		Assert.Equal( Vector3.Zero, lit[0].Intensity );
+	}
+}

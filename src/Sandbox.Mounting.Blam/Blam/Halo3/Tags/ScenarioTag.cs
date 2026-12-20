@@ -6,6 +6,7 @@ namespace Blam.Halo3.Tags;
 
 // Inside the namespace so these win over s&box's global vector types when this compiles into the mount.
 using Quaternion = System.Numerics.Quaternion;
+using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 using Vector4 = System.Numerics.Vector4;
 
@@ -30,11 +31,24 @@ public enum PlacementKind
 // Where a placement block and its palette are in the scnr: element size, whether elements carry a variant (+0x54), the offset of their multiplayer properties (-1 none), the object type (null for light volumes, whose palette is light tags).
 public sealed record PlacementBlock( PlacementKind Kind, string Name, int Block, int Size, int Palette, bool HasVariant, int Multiplayer, ObjectType? Type, string Group );
 
-// A placement's multiplayer properties (0x34). Boundary is width or radius, box length, positive height, negative height.
+// A placement's multiplayer properties (0x34 in Halo 3, 0x58 in Reach). Boundary is width or radius, box length, positive height, negative height.
 public sealed record PlacementMultiplayer( int Symmetry, GameEngines GameEngines, int Team, int SpawnOrder, int QuotaMin, int QuotaMax, int SpawnFlags, short SpawnTime, short AbandonTime,
 	int BoundaryShape, int TeleporterChannel, Vector4 Boundary, float RespawnWeight )
 {
 	public const int NeutralTeam = 8;
+
+	internal string MegaloLabelValue { get; init; }
+	internal string LocationNameValue { get; init; }
+	internal bool HasReachFlags { get; init; }
+
+	// Reach Megalo label (32-byte ASCII string at +0x00), or null on Halo 3 and ODST.
+	public string MegaloLabel() => MegaloLabelValue;
+
+	// Reach HUD callout location string id (+0x44), or null.
+	public string LocationName() => LocationNameValue;
+
+	// Reach SpawnFlags bit 2 (0x04): hidden unless the active Megalo game variant requires this label.
+	public bool HideUnlessMegaloRequired() => HasReachFlags && (SpawnFlags & 0x04) != 0;
 }
 
 // An object placed in the scenario. ChangeColors are the placement's four colours (RGB 0..1, used where ActiveChangeColors has their bit), null for blocks without them; DevicePosition is where a device starts (0 closed, 1 open, as its position animation shows it: reversed devices already turned round), -1 for other objects.
@@ -66,9 +80,11 @@ public sealed record ScenarioPlacement( PlacementKind Kind, int Index, TagEntry 
 	// 0 structure, 1 editor, 2 dynamic, 3 legacy, 4 sky, 5 parent.
 	public int Source => (byte)(ObjectId >> 56);
 
+	internal uint NeverPlacedMask { get; init; } = 8;
+
 	// Only scripts create it.
 	public bool NotAutomatically => (Flags & 1) != 0;
-	public bool NeverPlaced => (Flags & 8) != 0;
+	public bool NeverPlaced => (Flags & NeverPlacedMask) != 0;
 
 	// Whether it's placed with a BSP; objects without an attach mask go with every BSP.
 	public bool InBsp( int bsp ) => BspMask == 0 || (BspMask >> bsp & 1) != 0;
@@ -124,14 +140,30 @@ public sealed record ScenarioPlacement( PlacementKind Kind, int Index, TagEntry 
 	public override string ToString() => $"{Kind} {Index} {Object}";
 }
 
+// Reach sky scrolling cloud layer parameters (scnr sky +0x10..0x2B).
+public readonly record struct SkyClouds( float Scale, float Speed, float Direction, TagEntry Texture );
+
 // A sky: a scenery object around the level, shown with the BSPs in its mask.
 public sealed record ScenarioSky( TagEntry Object, int NameIndex, ushort BspMask )
 {
+	internal SkyClouds? CloudsData { get; init; }
+
 	public bool InBsp( int bsp ) => BspMask == 0 || (BspMask >> bsp & 1) != 0;
+	public SkyClouds? Clouds() => CloudsData;
 }
 
-// BSPs loaded together. Multiplayer maps have one, holding their one BSP.
-public sealed record ZoneSet( string Name, int PvsIndex, uint Flags, uint BspMask, uint RequiredDesignerZones, uint ForbiddenDesignerZones, uint CinematicZones );
+// BSPs loaded together. Multiplayer maps have one, holding their one BSP (or active non-hidden BSPs in Reach).
+public sealed record ZoneSet( string Name, int PvsIndex, uint Flags, uint BspMask, uint RequiredDesignerZones, uint ForbiddenDesignerZones, uint CinematicZones )
+{
+	internal uint DesignMaskValue { get; init; }
+	internal uint AuthoredBspMaskValue { get; init; }
+
+	// Reach runtime structure design bitmask (scnr zone set +0x118), or 0 on Halo 3 and ODST.
+	public uint DesignMask() => DesignMaskValue;
+
+	// Authored BSP mask before runtime clamping (+0x10C in Reach; equals BspMask on Halo 3 and ODST).
+	public uint AuthoredBspMask() => AuthoredBspMaskValue != 0 ? AuthoredBspMaskValue : BspMask;
+}
 
 public sealed record PlayerStartingLocation( Vector3 Position, float Facing, float Pitch, int Bsp, int CampaignPlayerType );
 
@@ -139,17 +171,78 @@ public sealed record PlayerStartingLocation( Vector3 Position, float Facing, flo
 public sealed record MapVariantPaletteEntry( TagEntry Object, string DisplayName, int MaximumAllowed, float Price );
 
 // Rotation is a unit quaternion (x, y, z, w); dead entries (zero quaternion, scale 0) are left out.
-public sealed record ScenarioDecal( TagEntry Decal, int Bsp, Quaternion Rotation, Vector3 Position, float Scale );
+public sealed record ScenarioDecal( TagEntry Decal, int Bsp, Quaternion Rotation, Vector3 Position, float Scale )
+{
+	internal float? ScaleYValue { get; init; }
+
+	// Anisotropic 2D scale (Reach stores point2 at +0x20; Halo 3 and ODST repeat uniform Scale).
+	public Vector2 Scale2D() => new( Scale, ScaleYValue ?? Scale );
+}
 
 // Where a game keeps the scenario (scnr) blocks the readers use; Halo 3's by default.
 public sealed record ScenarioOffsets
 {
+	public int CampaignId { get; init; } = 0x8;
+	public int MapId { get; init; } = 0xC;
+	public int SandboxBudget { get; init; } = 0x14;
+	public int StructureBsps { get; init; } = 0x18;
+	public int StructureBspSize { get; init; } = 0x6C;
+	public int StructureBspDesign { get; init; } = 0x10;
+	public int StructureBspDefaultSky { get; init; } = 0x42;
+	public int StructureBspCubemaps { get; init; } = 0x48;
+	public int StructureDesigns { get; init; } = -1;
+	public int StructureDesignSize { get; init; } = 0x20;
+	public int LightmapDataReferenceSize { get; init; } = 0x10;
+	public int BspChecksumOffset { get; init; } = 0x0;
+	public int BspWorldBoundsZ { get; init; } = 0x50;
+	public int BspClusters { get; init; } = -1;
+	public int BspClusterSize { get; init; } = 0x118;
+	public bool BspInstancesInTag { get; init; } = true;
+
 	public int Skies { get; init; } = 0x34;
+	public int SkySize { get; init; } = 0x14;
+	public int SkyNameIndex { get; init; } = 0x10;
+	public int SkyBspMask { get; init; } = 0x12;
+	public int SkyCloudParams { get; init; } = -1;
+
 	public int PotentiallyVisibleSets { get; init; } = 0x40;
+	public int PvsStructureSize { get; init; } = 0x54;
+	public bool PvsDenseBsps { get; init; }
+
 	public int ZoneSets { get; init; } = 0x58;
+	public int ZoneSetSize { get; init; } = 0x28;
+	public int ZoneSetPvsIndex { get; init; } = 0x4;
+	public int ZoneSetFlags { get; init; } = 0x8;
+	public int ZoneSetAuthoredBspMask { get; init; } = 0xC;
+	public int ZoneSetBspMask { get; init; } = 0xC;
+	public int ZoneSetDesignMask { get; init; } = -1;
+	public int ZoneSetRequiredDesignerZones { get; init; } = 0x10;
+	public int ZoneSetForbiddenDesignerZones { get; init; } = 0x14;
+	public int ZoneSetCinematicZones { get; init; } = 0x18;
+
 	public int ObjectNames { get; init; } = 0xA8;
+	public int ObjectNameSize { get; init; } = 0x24;
+	public bool ObjectNameIsStringId { get; init; }
+
 	public int DeviceGroups { get; init; } = 0x12C;
 	public int DeviceGroupSize { get; init; } = 0x28;
+
+	// Placement common header and per-block offsets.
+	public uint PlacementNeverPlacedMask { get; init; } = 0x8;
+	public int PlacementBspPolicy { get; init; } = 0x40;
+	public int PlacementManualBsps { get; init; } = 0x32;
+	public int PlacementObjectId { get; init; } = 0x38;
+	public int PlacementParent { get; init; } = 0x46;
+	public int PlacementParentMarker { get; init; } = 0x48;
+	public int PlacementConnectionMarker { get; init; } = 0x4C;
+	public int PlacementBspMask { get; init; } = 0x50;
+	public int PlacementVariant { get; init; } = 0x54;
+	public int PlacementActiveChangeColors { get; init; } = 0x58;
+	public bool PlacementActiveChangeColorsIsByte { get; init; }
+	public int PlacementChangeColors { get; init; } = 0x5C;
+	public int PlacementDevicePositionGroup { get; init; } = 0x6E;
+	public int PlacementDeviceFlags { get; init; } = 0x70;
+	public bool PlacementMultiplayerIsReach { get; init; }
 
 	public IReadOnlyList<PlacementBlock> Placements { get; init; } =
 	[
@@ -170,38 +263,65 @@ public sealed record ScenarioOffsets
 
 	public IReadOnlyList<(string Name, int Block)> MapVariantPalettes { get; init; } =
 		[("vehicle", 0x1E0), ("weapon", 0x1EC), ("equipment", 0x1F8), ("scenery", 0x204), ("teleporter", 0x210), ("goal", 0x21C), ("spawner", 0x228)];
+	public int MapVariantPaletteCategories { get; init; } = -1;
 
 	public int PlayerStartingLocations { get; init; } = 0x24C;
 	public int PlayerStartingLocationSize { get; init; } = 0x18;
+	public bool PlayerStartingLocationIsInsertionPoint { get; init; }
 
-	// Trigger volumes: the element, where its forward, up, position and extents start, and its kill trigger index.
+	// Trigger volumes: the element, where its forward, up, position and extents start, its kill trigger index, and sector prism element size (0x50 ODST, 0x70 Reach).
 	public int TriggerVolumes { get; init; } = 0x258;
 	public int TriggerVolumeSize { get; init; } = 0x44;
 	public int TriggerVolumeBox { get; init; } = 0xC;
 	public int TriggerVolumeKillIndex { get; init; } = 0x40;
+	public bool TriggerVolumeHasType { get; init; }
+	public int TriggerVolumePrismSize { get; init; } = SectorVolume.ReachPrismSize;
 
 	public int ZoneSetSwitchVolumes { get; init; } = 0x270;
 	public int ZoneSetSwitchVolumeSize { get; init; } = 0x8;
 	public int Decals { get; init; } = 0x348;
+	public int DecalSize { get; init; } = 0x24;
+	public bool DecalBspIsMask { get; init; }
 	public int DecalPalette { get; init; } = 0x354;
 	public int ScriptStrings { get; init; } = 0x3D8;
 	public int Scripts { get; init; } = 0x3EC;
+	public int ScriptSize { get; init; } = 0x34;
+	public bool ScriptNameIsStringId { get; init; }
+	public bool ScriptHasFreeSlots { get; init; }
 	public int ScriptGlobals { get; init; } = 0x3F8;
 	public int CutsceneFlags { get; init; } = 0x428;
+	public int CutsceneFlagSize { get; init; } = 0x1C;
+	public int CutsceneFlagName { get; init; } = 0x0;
+	public int CutsceneFlagPosition { get; init; } = 0x4;
+	public int CutsceneFlagYaw { get; init; } = 0x10;
+	public int CutsceneFlagPitch { get; init; } = 0x14;
 	public int KillTriggers { get; init; } = 0x484;
+	public int KillTriggerSize { get; init; } = 0x2;
 	public int SafeZoneTriggers { get; init; } = 0x490;
+	public int SafeZoneTriggerSize { get; init; } = 0x2;
+	public int SoftCeilings { get; init; } = 0x10;
+	public int WaterGroups { get; init; } = 0x28;
+	public int WaterInstances { get; init; } = 0x34;
+	public int WaterInstanceSize { get; init; } = 0x2C;
+	public int WaterInstancePlanes { get; init; } = 0x14;
+	public bool WaterInstanceHasFog { get; init; }
 	public int ScriptExpressions { get; init; } = 0x49C;
-	public int AtmospherePalette
- { get; init; } = 0x4F0;
+	public int AtmospherePalette { get; init; } = 0x4F0;
+	public int AtmospherePaletteSize { get; init; } = 0x8;
 	public int CameraFxPalette { get; init; } = 0x4FC;
+	public int WeatherPalette { get; init; } = -1;
 	public int ClusterData { get; init; } = 0x508;
 	public int CameraFx { get; init; } = 0x660;
 	public int ScreenEffect { get; init; } = 0x670;
+	public int AmbientOcclusion { get; init; } = -1;
 	public int SkyParameters { get; init; } = 0x680;
+	public int AtmosphereGlobals { get; init; } = -1;
 	public int GlobalLighting { get; init; } = 0x690;
 	public int Lightmap { get; init; } = 0x6AC;
 	public int SoftSurfaces { get; init; } = 0x738;
 	public int Cubemaps { get; init; } = 0x744;
+	public int CubemapSize { get; init; } = 0x10;
+	public int CubemapPosition { get; init; } = 0x0;
 
 	public PlacementBlock Placement( PlacementKind kind ) => Placements.First( b => b.Kind == kind );
 }
@@ -251,6 +371,30 @@ public sealed class ScenarioTag
 
 	public bool IsMultiplayer => Type == 1;
 
+	readonly ushort _flags;
+	readonly IReadOnlyList<TagEntry> _structureDesigns;
+	readonly TagEntry _atmosphereGlobals;
+	readonly TagEntry _ambientOcclusion;
+	readonly TagEntry _cameraFx;
+	readonly TagEntry _screenEffect;
+	readonly IReadOnlyList<(string Name, TagEntry Fog)> _fogPalette;
+	readonly IReadOnlyList<(string Name, TagEntry Weather)> _weatherPalette;
+
+	// Scenario header flags (+0x2); bit 13 (0x2000) marks Reach Firefight (Survival).
+	public ushort ScenarioFlags() => _flags;
+	public bool IsSurvival() => (_flags & 0x2000) != 0;
+
+	// Structure design (sddt) tags: scnr +0x5C on Reach, or each BSP element's +0x10 reference on Halo 3 and ODST.
+	public IReadOnlyList<TagEntry> StructureDesigns() => _structureDesigns;
+
+	// Atmosphere and weather tag references (readers for atgf/fogg/rain come later).
+	public TagEntry AtmosphereGlobals() => _atmosphereGlobals;
+	public TagEntry AmbientOcclusion() => _ambientOcclusion;
+	public TagEntry DefaultCameraFx() => _cameraFx;
+	public TagEntry DefaultScreenEffect() => _screenEffect;
+	public IReadOnlyList<(string Name, TagEntry Fog)> FogPalette() => _fogPalette;
+	public IReadOnlyList<(string Name, TagEntry Weather)> WeatherPalette() => _weatherPalette;
+
 	public ScenarioTag( TagEntry tag )
 	{
 		Tag = tag;
@@ -259,15 +403,52 @@ public sealed class ScenarioTag
 
 		// ODST keeps a sub type in the second byte.
 		Type = data.U8( 0 );
-		CampaignId = data.I32( 8 );
-		MapId = data.I32( 0xC );
-		SandboxBudget = data.F32( 0x14 );
+		_flags = data.U16( 2 );
+		CampaignId = data.I32( at.CampaignId );
+		MapId = data.I32( at.MapId );
+		SandboxBudget = data.F32( at.SandboxBudget );
 
-		StructureBspCount = data.Count( 0x18 );
-		StructureBspDefaultSkies = data.Block( 0x18, 0x6C ).Select( e => (int)e.I16( 0x42 ) ).ToList();
-		Skies = data.Block( at.Skies, 0x14 ).Select( e => new ScenarioSky( e.Reference( 0 ), e.I16( 0x10 ), e.U16( 0x12 ) ) ).ToList();
-		ZoneSets = data.Block( at.ZoneSets, 0x28 ).Select( e => new ZoneSet( e.StringId( 0 ), e.I32( 4 ), e.U32( 8 ), e.U32( 0xC ), e.U32( 0x10 ), e.U32( 0x14 ), e.U32( 0x18 ) ) ).ToList();
-		ObjectNames = data.Block( at.ObjectNames, 0x24 ).Select( e => CString( e.Bytes( 0, 32 ) ) ).ToList();
+		var bspBlock = data.Block( at.StructureBsps, at.StructureBspSize );
+		StructureBspCount = bspBlock.Count;
+		StructureBspDefaultSkies = bspBlock.Select( e => (int)e.I16( at.StructureBspDefaultSky ) ).ToList();
+
+		_structureDesigns = at.StructureDesigns >= 0
+			? data.Block( at.StructureDesigns, at.StructureDesignSize ).Select( e => e.Reference( 0 ) ).ToList()
+			: at.StructureBspDesign >= 0
+				? bspBlock.Select( e => e.Reference( at.StructureBspDesign ) ).ToList()
+				: [];
+
+		Skies = data.Block( at.Skies, at.SkySize ).Select( e =>
+		{
+			SkyClouds? clouds = null;
+			if ( at.SkyCloudParams >= 0 )
+			{
+				var scale = e.F32( at.SkyCloudParams );
+				var speed = e.F32( at.SkyCloudParams + 4 );
+				var direction = e.F32( at.SkyCloudParams + 8 );
+				var texture = e.Reference( at.SkyCloudParams + 0xC );
+				if ( scale != 0 || speed != 0 || direction != 0 || texture is { Address: not 0 } )
+					clouds = new SkyClouds( scale, speed, direction, texture );
+			}
+			return new ScenarioSky( e.Reference( 0 ), e.I16( at.SkyNameIndex ), e.U16( at.SkyBspMask ) ) { CloudsData = clouds };
+		} ).ToList();
+
+		ZoneSets = data.Block( at.ZoneSets, at.ZoneSetSize ).Select( e => new ZoneSet(
+			e.StringId( 0 ),
+			e.I32( at.ZoneSetPvsIndex ),
+			e.U32( at.ZoneSetFlags ),
+			e.U32( at.ZoneSetBspMask ),
+			e.U32( at.ZoneSetRequiredDesignerZones ),
+			e.U32( at.ZoneSetForbiddenDesignerZones ),
+			e.U32( at.ZoneSetCinematicZones ) )
+		{
+			DesignMaskValue = at.ZoneSetDesignMask >= 0 ? e.U32( at.ZoneSetDesignMask ) : 0,
+			AuthoredBspMaskValue = e.U32( at.ZoneSetAuthoredBspMask ),
+		} ).ToList();
+
+		ObjectNames = at.ObjectNameIsStringId
+			? data.Block( at.ObjectNames, at.ObjectNameSize ).Select( e => e.StringId( 0 ) ?? "" ).ToList()
+			: data.Block( at.ObjectNames, at.ObjectNameSize ).Select( e => CString( e.Bytes( 0, 32 ) ) ).ToList();
 
 		DeviceGroupValues = data.Block( at.DeviceGroups, at.DeviceGroupSize ).Select( e => e.F32( 0x20 ) ).ToList();
 
@@ -280,31 +461,75 @@ public sealed class ScenarioTag
 
 			var elements = data.Block( block.Block, block.Size );
 			for ( var i = 0; i < elements.Count; i++ )
-				placements.Add( ReadPlacement( block, i, elements[i], palette ) );
+				placements.Add( ReadPlacement( block, i, elements[i], palette, at ) );
 		}
 
 		Palettes = palettes;
-		Placements = Attach( placements );
+		Placements = Attach( placements, at );
 
 		PlayerStartingLocations = data.Block( at.PlayerStartingLocations, at.PlayerStartingLocationSize )
 			.Select( e => new PlayerStartingLocation( e.Vec3( 0 ), e.F32( 0xC ), e.F32( 0x10 ), e.I16( 0x14 ), e.U16( 0x16 ) ) )
 			.ToList();
 
-		MapVariantPalettes = at.MapVariantPalettes.ToDictionary( b => b.Name, b => (IReadOnlyList<MapVariantPaletteEntry>)data.Block( b.Block, 0x1C )
-			.Select( e => new MapVariantPaletteEntry( e.Reference( 0 ), e.StringId( 0x10 ), e.I32( 0x14 ), e.F32( 0x18 ) ) ).ToList() );
+		if ( at.MapVariantPaletteCategories >= 0 )
+		{
+			var mapPalettes = new Dictionary<string, IReadOnlyList<MapVariantPaletteEntry>>();
+			var categories = data.Block( at.MapVariantPaletteCategories, 0x14 );
+			for ( var ci = 0; ci < categories.Count; ci++ )
+			{
+				var cat = categories[ci];
+				var catName = cat.StringId( 0 );
+				if ( string.IsNullOrEmpty( catName ) )
+					catName = $"category_{ci}";
+				var entries = mapPalettes.TryGetValue( catName, out var existing ) ? (List<MapVariantPaletteEntry>)existing : new List<MapVariantPaletteEntry>();
+				foreach ( var entry in cat.Block( 0x8, 0x1C ) )
+				{
+					var entryName = entry.StringId( 0 );
+					var maxAllowed = entry.I32( 0x10 );
+					var price = (float)entry.I32( 0x14 );
+					foreach ( var variant in entry.Block( 0x4, 0x18 ) )
+					{
+						var displayName = variant.StringId( 0 );
+						entries.Add( new MapVariantPaletteEntry( variant.Reference( 4 ), string.IsNullOrEmpty( displayName ) ? entryName : displayName, maxAllowed, price ) );
+					}
+				}
+				mapPalettes[catName] = entries;
+			}
+			MapVariantPalettes = mapPalettes;
+		}
+		else
+		{
+			MapVariantPalettes = at.MapVariantPalettes.ToDictionary( b => b.Name, b => (IReadOnlyList<MapVariantPaletteEntry>)data.Block( b.Block, 0x1C )
+				.Select( e => new MapVariantPaletteEntry( e.Reference( 0 ), e.StringId( 0x10 ), e.I32( 0x14 ), e.F32( 0x18 ) ) ).ToList() );
+		}
 
 		var decalPalette = data.Block( at.DecalPalette, 0x10 ).Select( e => e.Reference( 0 ) ).ToList();
-		Decals = data.Block( at.Decals, 0x24 )
-			.Where( e => e.F32( 0x20 ) != 0 || e.Vec4( 4 ) != Vector4.Zero )
-			.Select( e => new ScenarioDecal( At( decalPalette, e.I16( 0 ) ), e.I8( 2 ), new Quaternion( e.F32( 4 ), e.F32( 8 ), e.F32( 0xC ), e.F32( 0x10 ) ), e.Vec3( 0x14 ), e.F32( 0x20 ) ) )
-			.ToList();
+		Decals = at.DecalBspIsMask
+			? data.Block( at.Decals, at.DecalSize )
+				.Where( e => e.F32( 0x20 ) != 0 || e.F32( 0x24 ) != 0 || e.Vec4( 4 ) != Vector4.Zero )
+				.Select( e => new ScenarioDecal( At( decalPalette, e.I16( 0 ) ), e.U16( 2 ), new Quaternion( e.F32( 4 ), e.F32( 8 ), e.F32( 0xC ), e.F32( 0x10 ) ), e.Vec3( 0x14 ), e.F32( 0x20 ) ) { ScaleYValue = e.F32( 0x24 ) } )
+				.ToList()
+			: data.Block( at.Decals, at.DecalSize )
+				.Where( e => e.F32( 0x20 ) != 0 || e.Vec4( 4 ) != Vector4.Zero )
+				.Select( e => new ScenarioDecal( At( decalPalette, e.I16( 0 ) ), e.I8( 2 ), new Quaternion( e.F32( 4 ), e.F32( 8 ), e.F32( 0xC ), e.F32( 0x10 ) ), e.Vec3( 0x14 ), e.F32( 0x20 ) ) )
+				.ToList();
 
 		SkyParameters = data.Reference( at.SkyParameters );
 		GlobalLighting = data.Reference( at.GlobalLighting );
 		Lightmaps = data.Reference( at.Lightmap );
+		_atmosphereGlobals = at.AtmosphereGlobals >= 0 ? data.Reference( at.AtmosphereGlobals ) : null;
+		_ambientOcclusion = at.AmbientOcclusion >= 0 ? data.Reference( at.AmbientOcclusion ) : null;
+		_cameraFx = data.Reference( at.CameraFx );
+		_screenEffect = data.Reference( at.ScreenEffect );
+		_fogPalette = at.AtmospherePaletteSize >= 0x18
+			? data.Block( at.AtmospherePalette, at.AtmospherePaletteSize ).Select( e => (e.StringId( 0 ) ?? "", e.Reference( 8 )) ).ToList()
+			: [];
+		_weatherPalette = at.WeatherPalette >= 0
+			? data.Block( at.WeatherPalette, 0x14 ).Select( e => (e.StringId( 0 ) ?? "", e.Reference( 4 )) ).ToList()
+			: [];
 	}
 
-	ScenarioPlacement ReadPlacement( PlacementBlock block, int index, TagView e, IReadOnlyList<TagEntry> palette )
+	ScenarioPlacement ReadPlacement( PlacementBlock block, int index, TagView e, IReadOnlyList<TagEntry> palette, ScenarioOffsets at )
 	{
 		var nameIndex = e.I16( 2 );
 		var scale = e.F32( 0x20 );
@@ -312,46 +537,56 @@ public sealed class ScenarioTag
 		if ( block.Multiplayer >= 0 )
 		{
 			var m = e.At( block.Multiplayer );
-			multiplayer = new PlacementMultiplayer( (int)m.U32( 0 ), (GameEngines)m.U16( 4 ), m.U16( 6 ), m.I8( 8 ), m.I8( 9 ), m.I8( 0xA ), m.U8( 0xB ), m.I16( 0xC ), m.I16( 0xE ),
-				m.U8( 0x11 ), m.I8( 0x12 ), m.Vec4( 0x20 ), m.F32( 0x30 ) );
+			multiplayer = at.PlacementMultiplayerIsReach
+				? new PlacementMultiplayer( (int)m.U32( 0x20 ), (GameEngines)m.U8( 0x24 ), m.U8( 0x25 ), m.I8( 0x28 ), m.I8( 0x29 ), m.I8( 0x2A ), m.U8( 0x2B ), m.I16( 0x2C ), m.I16( 0x2E ),
+					m.U8( 0x40 ), m.U8( 0x42 ), m.Vec4( 0x30 ), m.F32( 0x54 ) )
+				{
+					MegaloLabelValue = NullIfEmpty( CString( m.Bytes( 0, 32 ) ) ),
+					LocationNameValue = NullIfEmpty( m.StringId( 0x44 ) ),
+					HasReachFlags = true,
+				}
+				: new PlacementMultiplayer( (int)m.U32( 0 ), (GameEngines)m.U16( 4 ), m.U16( 6 ), m.I8( 8 ), m.I8( 9 ), m.I8( 0xA ), m.U8( 0xB ), m.I16( 0xC ), m.I16( 0xE ),
+					m.U8( 0x11 ), m.I8( 0x12 ), m.Vec4( 0x20 ), m.F32( 0x30 ) );
 		}
 
-		var variant = block.HasVariant ? e.StringId( 0x54 ) : null;
+		var variant = block.HasVariant ? e.StringId( at.PlacementVariant ) : null;
 
-		// Colours: color32 x4 at +0x5C (b, g, r, a bytes).
+		// Colours: color32 x4 at +0x5C in Halo 3 (+0x60 in Reach) (b, g, r, a bytes).
 		Vector3[] colors = null;
 		if ( block.HasVariant )
 		{
 			colors = new Vector3[4];
 			for ( var k = 0; k < 4; k++ )
-				colors[k] = new Vector3( e.U8( 0x5C + 4 * k + 2 ), e.U8( 0x5C + 4 * k + 1 ), e.U8( 0x5C + 4 * k ) ) / 255f;
+				colors[k] = new Vector3( e.U8( at.PlacementChangeColors + 4 * k + 2 ), e.U8( at.PlacementChangeColors + 4 * k + 1 ), e.U8( at.PlacementChangeColors + 4 * k ) ) / 255f;
 		}
 
-		// Device data (+0x6C): i16 power group, i16 position group, u32 flags (1 initially open, 2 initially off, 8 position reversed); a position group's initial value wins over the flag.
+		// Device data (+0x6C in Halo 3, +0x70 in Reach): i16 power group, i16 position group, u32 flags (1 initially open, 2 initially off, 8 position reversed); a position group's initial value wins over the flag.
 		var devicePosition = -1f;
 		if ( block.Kind is PlacementKind.Machine or PlacementKind.Control or PlacementKind.Terminal )
 		{
-			var flags = e.U32( 0x70 );
-			var group = e.I16( 0x6E );
+			var flags = e.U32( at.PlacementDeviceFlags );
+			var group = e.I16( at.PlacementDevicePositionGroup );
 			devicePosition = group >= 0 && group < DeviceGroupValues.Count ? DeviceGroupValues[group] : (flags & 1) != 0 ? 1 : 0;
 			devicePosition = Math.Clamp( devicePosition, 0, 1 );
 			if ( (flags & 8) != 0 )
 				devicePosition = 1 - devicePosition;
 		}
+		var activeChangeColors = !block.HasVariant ? 0u : at.PlacementActiveChangeColorsIsByte ? e.U8( at.PlacementActiveChangeColors ) : e.U32( at.PlacementActiveChangeColors );
 		return new ScenarioPlacement(
 			block.Kind, index, At( palette, e.I16( 0 ) ),
 			nameIndex >= 0 && nameIndex < ObjectNames.Count ? ObjectNames[nameIndex] : null,
 			e.U32( 4 ), e.Vec3( 8 ), e.Vec3( 0x14 ), scale > 0 ? scale : 1,
-			(ulong)e.U32( 0x38 ) | (ulong)e.U32( 0x3C ) << 32,
-			e.U8( 0x40 ), e.U16( 0x32 ), e.U16( 0x50 ),
+			(ulong)e.U32( at.PlacementObjectId ) | (ulong)e.U32( at.PlacementObjectId + 4 ) << 32,
+			e.U8( at.PlacementBspPolicy ), e.U16( at.PlacementManualBsps ), e.U16( at.PlacementBspMask ),
 			string.IsNullOrEmpty( variant ) ? null : variant,
-			block.HasVariant ? e.U32( 0x58 ) : 0,
+			activeChangeColors,
 			multiplayer, colors, devicePosition )
 		{
 			NameIndex = nameIndex,
-			Parent = e.I16( 0x46 ),
-			ParentMarker = NullIfEmpty( e.StringId( 0x48 ) ),
-			ConnectionMarker = NullIfEmpty( e.StringId( 0x4C ) ),
+			Parent = e.I16( at.PlacementParent ),
+			ParentMarker = NullIfEmpty( e.StringId( at.PlacementParentMarker ) ),
+			ConnectionMarker = NullIfEmpty( e.StringId( at.PlacementConnectionMarker ) ),
+			NeverPlacedMask = at.PlacementNeverPlacedMask,
 		};
 	}
 
@@ -359,7 +594,7 @@ public sealed class ScenarioTag
 
 	// Objects attached to a parent (object datum +0x46 parent name, +0x48 its marker, +0x4C the child's connection marker) go where Halo attaches them: the child's connection marker (else its origin) on the parent's marker (else its origin), both models in their default pose.
 	// The position the placement stores is stale (Standoff's dishes, hung on the sky's markers hundreds of world units out, all store one spot in the middle of the map). Skies are at the origin.
-	List<ScenarioPlacement> Attach( List<ScenarioPlacement> placements )
+	List<ScenarioPlacement> Attach( List<ScenarioPlacement> placements, ScenarioOffsets at )
 	{
 		if ( !placements.Any( p => p.Parent >= 0 ) )
 			return placements;
