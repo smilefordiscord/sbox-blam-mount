@@ -127,7 +127,7 @@ public sealed class Gen3Function
 		if ( IsEmpty )
 			return 0;
 
-		x = Math.Clamp( x, 0, 1 );
+		x = Type == Periodic ? MathF.Max( x, 0 ) : Math.Clamp( x, 0, 1 );
 		var v = Finish( CurveAt( 0, x ) );
 		if ( IsRange )
 			v += (Finish( CurveAt( 1, x ) ) - v) * y;

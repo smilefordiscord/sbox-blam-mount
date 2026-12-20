@@ -41,21 +41,46 @@ public enum ParticleInput : byte
 	ReachSystemCorrelation4 = 27,
 }
 
-// A property of an emitter, particle or movement (0x20 bytes): u8 input, u8 range input, u8 output modifier (1 plus, 2 times), u8 modifier input, the function's data reference, a runtime constant and flags.
+// A property of an emitter, particle or movement (0x20 bytes): inputs, output modifier, function data, runtime constant and flags.
 public sealed record ParticleProperty( ParticleInput Input, ParticleInput Range, int Modifier, ParticleInput ModifierInput, Gen3Function Function )
 {
 	public const int Size = 0x20;
+	const ushort RuntimeConstantFlag = 0x20;
 
 	public static readonly ParticleProperty None = new( 0, 0, 0, 0, Gen3Function.Empty );
 
-	public static ParticleProperty Read( TagView view, int field ) =>
-		new( (ParticleInput)view.U8( field ), (ParticleInput)view.U8( field + 1 ), view.U8( field + 2 ), (ParticleInput)view.U8( field + 3 ), new Gen3Function( view.Data( field + 4 ).ToArray() ) );
+	readonly bool _hasRuntimeConstant;
+	readonly float _runtimeConstant;
 
-	public bool IsEmpty => Function.IsEmpty;
+	internal bool HasRuntimeConstant => _hasRuntimeConstant;
+	internal float RuntimeConstant => _runtimeConstant;
+
+	ParticleProperty( ParticleInput input, ParticleInput range, int modifier, ParticleInput modifierInput, Gen3Function function, bool hasRuntimeConstant, float runtimeConstant )
+		: this( input, range, modifier, modifierInput, function )
+	{
+		_hasRuntimeConstant = hasRuntimeConstant;
+		_runtimeConstant = runtimeConstant;
+	}
+
+	internal static ParticleProperty WithRuntimeConstant( ParticleInput input, ParticleInput range, int modifier, ParticleInput modifierInput, Gen3Function function, float runtimeConstant ) =>
+		new( input, range, modifier, modifierInput, function, true, runtimeConstant );
+
+	public static ParticleProperty Read( TagView view, int field )
+	{
+		var fn = new Gen3Function( view.Data( field + 4 ).ToArray() );
+		var isReach = view.Cache?.Game.Look == Gen3Look.Reach;
+		var hasConstant = isReach && !fn.IsColor && (view.U16( field + 0x1C ) & RuntimeConstantFlag) != 0;
+		var constant = hasConstant ? view.F32( field + 0x18 ) : 0f;
+		return new( (ParticleInput)view.U8( field ), (ParticleInput)view.U8( field + 1 ), view.U8( field + 2 ), (ParticleInput)view.U8( field + 3 ), fn, hasConstant, constant );
+	}
+
+	public bool IsEmpty => !_hasRuntimeConstant && Function.IsEmpty;
 
 	// The property for the inputs (indexed by ParticleInput), or empty when it has no function.
 	public float Evaluate( ReadOnlySpan<float> inputs, float empty = 0 )
 	{
+		if ( _hasRuntimeConstant )
+			return _runtimeConstant;
 		if ( Function.IsEmpty )
 			return empty;
 
@@ -77,7 +102,7 @@ public sealed record ParticleProperty( ParticleInput Input, ParticleInput Range,
 		return Gen3Function.ToVector( Function.ColorAt( Function.Curve( Get( inputs, Input ), Get( inputs, Range ) ) ) );
 	}
 
-	public bool Uses( ParticleInput input ) => !Function.IsEmpty &&
+	public bool Uses( ParticleInput input ) => !_hasRuntimeConstant && !Function.IsEmpty &&
 		(Input == input || (Function.IsRange && Range == input) || (Modifier != 0 && ModifierInput == input));
 
 	static float Get( ReadOnlySpan<float> inputs, ParticleInput input ) => (int)input < inputs.Length ? inputs[(int)input] : 0;
@@ -267,9 +292,11 @@ public sealed class EffectEmitter
 	public (bool IsVector, Vector3 From, Vector3 To) GetDirectionVectors() => (_directionIsVector, _directionVectorFrom, _directionVectorTo);
 	public TagEntry GetTurbulenceTexture() => _turbulenceTexture;
 
-	// Movement flags: 0 physics, 1 collide with structure, 2 media, 3 scenery, 4 vehicles, 5 bipeds, 6 swarm, 7 wind.
+	// Movement flags: 0 physics, 1 collide with structure, 2 media, 3 scenery, 4 vehicles, 5 bipeds, 6 swarm, 7 wind, 8 turbulence.
 	public bool HasPhysics => (MovementFlags & 0x1) != 0;
 	public bool CollidesWithStructure => (MovementFlags & 0x2) != 0;
+	internal int CollisionFlags => MovementFlags & Gen3ParticleMovement.CollideAny;
+	internal bool Collides => CollisionFlags != 0;
 
 	public ParticleProperty MovementParameter( int type, int id ) =>
 		Movements.Where( m => m.Type == type ).Select( m => m.Parameters.GetValueOrDefault( id ) ).FirstOrDefault( p => p is not null ) ?? ParticleProperty.None;
@@ -559,6 +586,8 @@ public sealed class ParticleTag
 
 	public bool DiesAtRest => (Flags & 0x1) != 0;
 	public bool DiesOnStructureCollision => (Flags & 0x2) != 0;
+	internal bool DiesInMedia => (Flags & 0x4) != 0;
+	internal bool DiesInAir => (Flags & 0x8) != 0;
 	public bool RandomUMirror => (AppearanceFlags & 0x1) != 0;
 	public bool RandomVMirror => (AppearanceFlags & 0x2) != 0;
 	public bool RandomStartingRotation => (AppearanceFlags & 0x4) != 0;

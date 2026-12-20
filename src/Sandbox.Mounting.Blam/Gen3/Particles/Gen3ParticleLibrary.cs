@@ -19,7 +19,8 @@ sealed class Gen3ParticleDefinition
 	public Vector4 SpriteRect;
 	public bool FrameBlend;
 
-	// Effects it makes at a collision and at its death (prt3 attachments with triggers 1 and 2).
+	// Effects it makes at its first collision, collision and death (prt3 attachments with triggers 3, 1 and 2).
+	public TagEntry FirstCollisionEffect;
 	public TagEntry CollisionEffect;
 	public TagEntry DeathEffect;
 
@@ -129,7 +130,7 @@ sealed class Gen3VectorField
 	}
 }
 
-// What an emitter's movement does: physics (gravity scale, air friction, rotational friction), a collider (friction, elasticity), and Reach turbulence (amplitude, scroll, 2D texture), each a property of the particle.
+// What an emitter's movement does: physics (gravity, drag, angular drag), collider (friction, elasticity) and Reach turbulence (amplitude, UV offsets/scales, 2D vector texture).
 sealed class Gen3Movement
 {
 	public ParticleProperty Gravity = ParticleProperty.None;
@@ -138,8 +139,12 @@ sealed class Gen3Movement
 	public ParticleProperty Friction = ParticleProperty.None;
 	public ParticleProperty Elasticity = ParticleProperty.None;
 	public ParticleProperty TurbulenceAmplitude = ParticleProperty.None;
-	public ParticleProperty TurbulenceScroll = ParticleProperty.None;
+	public ParticleProperty TurbulenceUOffset = ParticleProperty.None;
+	public ParticleProperty TurbulenceVOffset = ParticleProperty.None;
+	public ParticleProperty TurbulenceUScale = ParticleProperty.None;
+	public ParticleProperty TurbulenceVScale = ParticleProperty.None;
 	public Gen3VectorField TurbulenceField;
+	public int CollisionFlags;
 	public bool Physics;
 	public bool Collides;
 	public bool Turbulence;
@@ -661,7 +666,7 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 		var emitters = system.Emitters.Select( e => new Gen3EmitterDefinition
 		{
 			Emitter = e,
-			Movement = Movement( e ),
+			Movement = Movement( e, isReach ),
 			CustomPoints = e.Shape == EmissionShape.CustomPoints && ParticleEmitterCustomPointsTag.IsCustomPoints( e.GetCustomShape() )
 				? new ParticleEmitterCustomPointsTag( e.GetCustomShape() ).Points.ToArray()
 				: null,
@@ -690,21 +695,27 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 	}
 
 	// The emitter's own copy of its movement (the template's, copied in by the tools).
-	Gen3Movement Movement( EffectEmitter e )
+	Gen3Movement Movement( EffectEmitter e, bool isReach )
 	{
-		var hasTurbulence = e.Movements.Any( m => m.Type == 4 );
+		var turbulenceTexture = e.GetTurbulenceTexture();
+		var hasTurbulence = e.Movements.Any( m => m.Type == Gen3ParticleMovement.TurbulenceType ) && turbulenceTexture is { Address: not 0 };
+		var collisionFlags = isReach ? e.CollisionFlags : (e.CollidesWithStructure ? Gen3ParticleMovement.CollideStructure : 0);
 		return new()
 		{
-			Gravity = e.MovementParameter( 0, 0 ),
-			Drag = e.MovementParameter( 0, 1 ),
-			AngularDrag = e.MovementParameter( 0, 2 ),
-			Friction = e.MovementParameter( 1, 0 ),
-			Elasticity = e.MovementParameter( 1, 1 ),
-			TurbulenceAmplitude = e.MovementParameter( 4, 0 ),
-			TurbulenceScroll = e.MovementParameter( 4, 1 ),
-			TurbulenceField = hasTurbulence ? VectorField( e.GetTurbulenceTexture() ) : null,
-			Physics = e.HasPhysics && e.Movements.Any( m => m.Type == 0 ),
-			Collides = e.CollidesWithStructure && e.Movements.Any( m => m.Type == 1 ),
+			Gravity = e.MovementParameter( Gen3ParticleMovement.PhysicsType, 0 ),
+			Drag = e.MovementParameter( Gen3ParticleMovement.PhysicsType, 1 ),
+			AngularDrag = e.MovementParameter( Gen3ParticleMovement.PhysicsType, 2 ),
+			Friction = e.MovementParameter( Gen3ParticleMovement.ColliderType, Gen3ParticleMovement.ColliderFriction ),
+			Elasticity = e.MovementParameter( Gen3ParticleMovement.ColliderType, Gen3ParticleMovement.ColliderElasticity ),
+			TurbulenceAmplitude = e.MovementParameter( Gen3ParticleMovement.TurbulenceType, Gen3ParticleMovement.TurbulenceAmplitude ),
+			TurbulenceUOffset = e.MovementParameter( Gen3ParticleMovement.TurbulenceType, Gen3ParticleMovement.TurbulenceUOffset ),
+			TurbulenceVOffset = e.MovementParameter( Gen3ParticleMovement.TurbulenceType, Gen3ParticleMovement.TurbulenceVOffset ),
+			TurbulenceUScale = e.MovementParameter( Gen3ParticleMovement.TurbulenceType, Gen3ParticleMovement.TurbulenceUScale ),
+			TurbulenceVScale = e.MovementParameter( Gen3ParticleMovement.TurbulenceType, Gen3ParticleMovement.TurbulenceVScale ),
+			TurbulenceField = hasTurbulence ? VectorField( turbulenceTexture ) : null,
+			CollisionFlags = collisionFlags,
+			Physics = e.HasPhysics && e.Movements.Any( m => m.Type == Gen3ParticleMovement.PhysicsType ),
+			Collides = collisionFlags != 0 && e.Movements.Any( m => m.Type == Gen3ParticleMovement.ColliderType ),
 			Turbulence = hasTurbulence,
 		};
 	}
@@ -1109,6 +1120,7 @@ sealed class Gen3ParticleLibrary( Gen3Mount mount )
 			Frames = frames.Length > 0 ? frames : [new Vector4( 0, 0, 1, 1 )],
 			SpriteRect = new Vector4( particle.SpriteRectangle.X, particle.SpriteRectangle.Y, particle.SpriteRectangle.Z, particle.SpriteRectangle.W ),
 			FrameBlend = shader.Option( "frame_blend" ) == "on",
+			FirstCollisionEffect = particle.Attachments.FirstOrDefault( a => a.Trigger == 3 && EffectTag.IsEffect( a.Type ) )?.Type,
 			CollisionEffect = particle.Attachments.FirstOrDefault( a => a.Trigger == 1 && EffectTag.IsEffect( a.Type ) )?.Type,
 			DeathEffect = particle.Attachments.FirstOrDefault( a => a.Trigger == 2 && EffectTag.IsEffect( a.Type ) )?.Type,
 		};
