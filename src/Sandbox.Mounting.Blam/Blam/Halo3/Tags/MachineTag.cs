@@ -46,7 +46,7 @@ public sealed record MachineTag(
 			DoorOpenTime: d.F32( at.Object( 0x194 ) ),
 			DelayTime: d.F32( at.Object( 0x178 ) ),
 			AutomaticActivationRadius: d.F32( at.Object( 0x18C ) ),
-			BoundingRadius: d.F32( 0x04 ),
+			BoundingRadius: d.F32( tag.Cache.Layouts.ObjectDefinition.Offset( "bounding radius" ) ),
 			OpenEffect: d.Reference( at.Object( 0x118 ) ),
 			CloseEffect: d.Reference( at.Object( 0x128 ) ),
 			OpenedEffect: d.Reference( at.Object( 0x138 ) ),

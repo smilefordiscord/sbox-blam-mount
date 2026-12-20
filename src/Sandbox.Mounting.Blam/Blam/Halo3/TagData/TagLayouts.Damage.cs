@@ -21,7 +21,7 @@ public partial class TagLayouts
 		.Float( 0x58, "sound effect duration" )
 		.ByteData( 0x5C, "sound effect scale function" );
 
-	public TagStruct DamageEffect => field ??= new TagStruct( "damage effect", 0xF0 )
+	public virtual TagStruct DamageEffect => field ??= new TagStruct( "damage effect", 0xF0 )
 		.FloatBounds( 0x0, "radius" )
 		.Float( 0x8, "cutoff scale" )
 		.Flags32( 0xC, "effect flags", ["don't scale damage by distance", "area damage players only"] )

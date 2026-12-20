@@ -7,6 +7,17 @@ namespace Blam.Halo3;
 // The outlined weapon schematic Halo 3's HUD draws: each weapon's chdt references a sequence in
 // ui\chud\bitmaps\weapon_scematics (already facing left). Sprites sit in uniform 224x66 cells, so
 // pistols are tight-cropped to their non-zero alpha bounds before framing to 512x256.
+// Where a game keeps a chdt's widgets and their bitmap widgets (bitmap and sprite index); Reach's widgets are a different structure the weapon HUD can't parse.
+public sealed record HudInterfaceOffsets
+{
+	public int WidgetSize { get; init; } = 0x50;
+	public int BitmapWidgets { get; init; } = 0x38;
+	public int BitmapWidgetSize { get; init; } = 0x54;
+	public int Bitmap { get; init; } = 0x40;
+	public int Sprite { get; init; } = 0x50;
+	public bool WeaponHud { get; init; } = true;
+}
+
 public static class WeaponGlyph
 {
 	public readonly record struct Source( uint BitmapId, int Image, int Sequence, float Left, float Top, float Right, float Bottom );
@@ -18,16 +29,17 @@ public static class WeaponGlyph
 		var hud = weapon.Data.Reference( weapon.Cache.Layouts.Weapon.Offset( "hud interface" ) );
 		if ( hud is not { Address: not 0 } ) return null;
 
-		foreach ( var group in hud.Data.Block( 0, 0x50 ) )
+		var at = weapon.Cache.Game.Offsets.HudInterface;
+		foreach ( var group in hud.Data.Block( 0, at.WidgetSize ) )
 		{
-			foreach ( var bw in group.Block( 0x38, 0x54 ) )
+			foreach ( var bw in group.Block( at.BitmapWidgets, at.BitmapWidgetSize ) )
 			{
-				var bitmap = bw.Reference( 0x40 );
+				var bitmap = bw.Reference( at.Bitmap );
 				if ( bitmap is not { Address: not 0 } || bitmap.Path is null
 					|| !bitmap.Path.EndsWith( "weapon_scematics", StringComparison.OrdinalIgnoreCase ) )
 					continue;
 
-				var seq = bw.U8( 0x50 );
+				var seq = bw.U8( at.Sprite );
 				if ( HudSprite.Read( bitmap, seq ) is not { } sprite ) continue;
 				return new Source( bitmap.Id, sprite.Image, seq, sprite.Left, sprite.Top, sprite.Right, sprite.Bottom );
 			}

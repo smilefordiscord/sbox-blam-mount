@@ -117,6 +117,11 @@ public readonly struct PhysicsTagReader
 
 	public int Count( int field ) => Math.Max( 0, I32( field ) );
 
+	// The phmo layout of the game the tag comes from; Halo 3's for a byte buffer.
+	public PhysicsModelOffsets Offsets => _bytes is null && !_tag.IsNull ? _tag.Cache.Game.Offsets.PhysicsModel : Halo3Offsets;
+
+	static readonly PhysicsModelOffsets Halo3Offsets = new();
+
 	public IReadOnlyList<PhysicsTagReader> Block( int field, int elementSize )
 	{
 		if ( _bytes is null )
@@ -380,7 +385,8 @@ public sealed class PhysicsModelPlan
 	// Decodes the rigid bodies from a Halo 3 phmo tag together with their shapes, inertia tensors, flags and default-permutation membership.
 	static List<PhysicsModelBodyData> ReadRigidBodies( PhysicsModelTag physics, PhysicsTagReader data, IReadOnlyDictionary<string, string> permutations )
 	{
-		var rawBodies = data.Block( RigidBodiesBlockOffset, RigidBodySize );
+		var at = data.Offsets;
+		var rawBodies = data.Block( at.Move( RigidBodiesBlockOffset ), at.RigidBodySize );
 		var defaults = ReadDefaultBodies( data, physics.RigidBodies, permutations );
 
 		// Map PhysicsModelTag.ReadBodyShapes() back to rigid body indices in order.
@@ -401,10 +407,10 @@ public sealed class PhysicsModelPlan
 			var hasRaw = i < rawBodies.Count;
 			var raw = hasRaw ? rawBodies[i] : default;
 			var flags = hasRaw ? raw.U16( 0x18 ) : 0;
-			var com = hasRaw ? raw.Vec3( 0x70 ) : Vector3.Zero;
-			var ix = hasRaw ? raw.Vec3( 0x80 ) : Vector3.UnitX;
-			var iy = hasRaw ? raw.Vec3( 0x90 ) : Vector3.UnitY;
-			var iz = hasRaw ? raw.Vec3( 0xA0 ) : Vector3.UnitZ;
+			var com = hasRaw ? raw.Vec3( at.RigidBodyCenterOfMass ) : Vector3.Zero;
+			var ix = hasRaw ? raw.Vec3( at.RigidBodyInertia ) : Vector3.UnitX;
+			var iy = hasRaw ? raw.Vec3( at.RigidBodyInertia + 0x10 ) : Vector3.UnitY;
+			var iz = hasRaw ? raw.Vec3( at.RigidBodyInertia + 0x20 ) : Vector3.UnitZ;
 			var shapes = shapesByBody[i] ?? Array.Empty<PhysicsSolidShape>();
 			var isDefault = defaults is null || defaults.Contains( i );
 
@@ -417,7 +423,8 @@ public sealed class PhysicsModelPlan
 	// Rigid body indices in each region's chosen permutation (the one permutations names for the region, else its first), plus any body no permutation lists; null for all bodies.
 	public static HashSet<int> ReadDefaultBodies( PhysicsTagReader data, IReadOnlyList<PhysicsRigidBody> rigidBodies = null, IReadOnlyDictionary<string, string> permutations = null )
 	{
-		var regions = data.Block( RegionsBlockOffset, RegionSize );
+		var at = data.Offsets;
+		var regions = data.Block( at.Move( RegionsBlockOffset ), RegionSize );
 		if ( regions.Count == 0 )
 			return null;
 
@@ -442,7 +449,7 @@ public sealed class PhysicsModelPlan
 			}
 		}
 
-		var total = rigidBodies?.Count ?? data.Count( RigidBodiesBlockOffset );
+		var total = rigidBodies?.Count ?? data.Count( at.Move( RigidBodiesBlockOffset ) );
 		for ( var i = 0; i < total; i++ )
 		{
 			if ( !listed.Contains( i ) )
@@ -457,7 +464,8 @@ public sealed class PhysicsModelPlan
 	{
 		var rigid = new HashSet<(int Kind, int Index)>();
 		var edgeFriction = new Dictionary<(int Edge, int Kind, int Index), float>();
-		var edges = data.Block( NodeEdgesBlockOffset, NodeEdgeSize );
+		var at = data.Offsets;
+		var edges = data.Block( at.Move( NodeEdgesBlockOffset ), NodeEdgeSize );
 		for ( var edgeIndex = 0; edgeIndex < edges.Count; edgeIndex++ )
 		{
 			foreach ( var c in edges[edgeIndex].Block( NodeEdgeConstraintsOffset, NodeEdgeConstraintSize ) )
@@ -473,7 +481,7 @@ public sealed class PhysicsModelPlan
 		var constraints = new List<PhysicsModelConstraint>();
 		void Add( PhysicsModelConstraintKind kind, int blockOffset, int elementSize, Func<PhysicsTagReader, float, PhysicsModelConstraint, PhysicsModelConstraint> extra = null )
 		{
-			var block = data.Block( blockOffset, elementSize );
+			var block = data.Block( at.Move( blockOffset ), elementSize );
 			for ( var i = 0; i < block.Count; i++ )
 			{
 				var c = block[i];
