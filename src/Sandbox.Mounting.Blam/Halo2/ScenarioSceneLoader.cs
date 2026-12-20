@@ -49,7 +49,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 			go.Tags.Add( BspSwitcher.BspTag( bspIndex ) );
 		}
 
-		var aggregates = DecalModels.BuildDecorators( modelName, decorators );
+		var aggregates = DecalModels.BuildDecorators( modelName, bsp, decorators, bspIndex );
 		if ( aggregates.Count == 0 )
 			return;
 
@@ -161,7 +161,7 @@ sealed class ScenarioSceneLoader( string mapPath ) : MccSceneLoader<Halo2Mount>(
 					transparentRenderer.GameObject.Tags.Add( BspSwitcher.BspTag( reference.Index ) );
 				}
 
-				var parts = StructureBspModel.Build( $"halo2/{name}.vmdl", bsp, lightmap, globals );
+				var parts = StructureBspModel.Build( $"halo2/{name}.vmdl", bsp, lightmap, globals, reference.Index );
 				if ( parts is null )
 					continue;
 
