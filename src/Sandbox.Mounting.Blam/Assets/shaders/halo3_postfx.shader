@@ -17,6 +17,10 @@
 // 14 motion velocity, frame -> full res: per-pixel blur vector, linear depth and overlay flag.
 // 12 motion tiles, velocity -> 1/16: the longest blur in each 16x16 block. 13 the longest of a tile's 3x3 neighbours.
 // 11 underwater, frame -> frame, after the opaque world and the sky (Halo3PostFx.BuildUnderwater): MCC's underwater fog, before the water surfaces (which fog themselves) and the transparent things.
+// 15 Reach's bright pass (docs/reach/bloom.md), frame -> quarter: c = min( 4x4 block of the exposed colour E = x * 1.4938, 8 ), b = min( 2 c ( highlight bloom * lum( c ) + inherent bloom ), 64 ) with no threshold; alpha lum( c ) in frame units for the exposure measure.
+// 16 Reach's downsample (downsample_4x4_gaussian), source -> quarter of it: an 8x8 box, rgb at most Halo3BloomClamp, alpha at most the measure rule's clamp.
+// 17 resample: one bilinear tap (Reach's copy from the quarter screen to its fixed 288x180 level).
+// Reach clamps every blur and add at Halo3BloomClamp (2 in E units); its levels hold E, and its composite adds the bloom to E.
 // 9 composite: the LDR value + bloom, hue/saturation matrix, contrast, tone curve, MCC's identity colour grading LUT (* 15/16); written as linear light (MCC's composite goes to an sRGB target shown as is).
 //
 
@@ -79,8 +83,12 @@ SamplerState g_sPoint < Filter( Point ); AddressU( CLAMP ); AddressV( CLAMP ); >
 int g_nPass < Attribute( "Halo3PostPass" ); Default( 0 ); >;
 float4 g_vScale < Attribute( "Halo3PostScale" ); Default4( 1.0, 1.0, 1.0, 1.0 ); >;
 
-// Bloom point, inherent bloom, anti-bloom (camera fx).
+// Bloom point, inherent bloom, anti-bloom (camera fx); Reach: highlight bloom, inherent bloom, 0.
 float3 g_vBloomThreshold < Attribute( "Halo3BloomThreshold" ); Default3( 1.2, 0.2, 0.0 ); >;
+// What every Reach bloom blur and add stops at (E units); none on Halo 3.
+float g_flBloomClamp < Attribute( "Halo3BloomClamp" ); Default( 1000000000.0 ); >;
+// 1 when the bloom is Reach's, held in E units (the composite adds it to E).
+float g_flReachBloom < Attribute( "Halo3ReachBloom" ); Default( 0.0 ); >;
 // The HDR target's range: MCC writes x / 128 into a unorm target (2^render_HDR_target_stops, g_exposure.y).
 float g_flHdrRange < Attribute( "Halo3HdrRange" ); Default( 128.0 ); >;
 // Exposure measure: the share of log2( mean luminance ) (cfxs +0x24); 1 when Halo3PostWeights holds the weight bitmap.
@@ -127,12 +135,12 @@ float4 KeepBright( float3 c, float threshold )
 	return float4( c * keep, m );
 }
 
-float4 BrightPass( float2 uv, float2 texel )
+// The 4x4 block average of the HDR value (each texel up to the HDR range) about a quarter-res pixel, as MCC's bilinear taps between 2x2 texels average the target's clamped values.
+float3 HdrBlock( float2 uv, float2 texel )
 {
-	float3 hdr = 0, ldr = 0;
+	float3 hdr = 0;
 	[unroll] for ( int k = 0; k < 4; k++ )
 	{
-		// MCC's bilinear taps between 2x2 texels average the targets' clamped values.
 		float2 at = uv + float2( ( k & 1 ) ? 1 : -1, ( k & 2 ) ? 1 : -1 ) * texel;
 		float2 base = ( floor( at / texel - 0.5 ) + 0.5 ) * texel;
 		float2 f = frac( at / texel - 0.5 );
@@ -142,10 +150,38 @@ float4 BrightPass( float2 uv, float2 texel )
 		float3 x11 = g_tSource.SampleLevel( g_sPoint, base + texel, 0 ).rgb;
 		float4 w = float4( ( 1 - f.x ) * ( 1 - f.y ), f.x * ( 1 - f.y ), ( 1 - f.x ) * f.y, f.x * f.y );
 		hdr += clamp( x00, 0, g_flHdrRange ) * w.x + clamp( x10, 0, g_flHdrRange ) * w.y + clamp( x01, 0, g_flHdrRange ) * w.z + clamp( x11, 0, g_flHdrRange ) * w.w;
-		ldr += g_tLdr.SampleLevel( g_sLinear, at, 0 ).rgb;
 	}
+	return hdr * 0.25;
+}
+
+// downsample_2x2_block_bloom: a multiplier rising with luminance, in E units, capped at 64 (8 stored).
+float4 ReachBrightPass( float2 uv, float2 texel )
+{
+	float3 c = min( HdrBlock( uv, texel ) * H3WhitePoint, 8 );
+	float lum = dot( c, Luma );
+	return float4( min( 2 * c * ( g_vBloomThreshold.x * lum + g_vBloomThreshold.y ), 64 ), lum / H3WhitePoint );
+}
+
+// downsample_4x4_gaussian: 16 bilinear taps at +-1 and +-3 source texels, an 8x8 box.
+float4 ReachDownsample( float2 uv, float2 texel )
+{
+	float4 sum = 0;
+	[unroll] for ( int x = -3; x <= 3; x += 2 )
+	{
+		[unroll] for ( int y = -3; y <= 3; y += 2 )
+			sum += Tap( uv + float2( x, y ) * texel );
+	}
+	sum /= 16;
+	return float4( min( sum.rgb, g_flBloomClamp ), min( sum.a, g_vMeasureRule.x ) );
+}
+
+float4 BrightPass( float2 uv, float2 texel )
+{
+	float3 ldr = 0;
+	[unroll] for ( int k = 0; k < 4; k++ )
+		ldr += g_tLdr.SampleLevel( g_sLinear, uv + float2( ( k & 1 ) ? 1 : -1, ( k & 2 ) ? 1 : -1 ) * texel, 0 ).rgb;
 	float threshold = g_vBloomThreshold.x * max( 1, exp2( Stops() * g_vBloomThreshold.z ) ) / H3WhitePoint;
-	return max( KeepBright( hdr * 0.25, threshold ), KeepBright( ldr * 0.25, threshold ) );
+	return max( KeepBright( HdrBlock( uv, texel ), threshold ), KeepBright( ldr * 0.25, threshold ) );
 }
 
 float4 Downsample( float2 uv, float2 texel )
@@ -227,7 +263,7 @@ float4 BlurHorizontal( float2 uv, float2 texel )
 	sum += Tap( uv + texel * float2( -0.5, 0.5 ) ) * 252;
 	sum += Tap( uv + texel * float2( 1.3, 0.5 ) ) * 120;
 	sum += Tap( uv + texel * float2( 3.1, 0.5 ) ) * 10;
-	return sum / 512;
+	return min( sum / 512, g_flBloomClamp );
 }
 
 float4 BlurVertical( float2 uv, float2 texel )
@@ -237,7 +273,7 @@ float4 BlurVertical( float2 uv, float2 texel )
 	sum += Tap( uv + texel * float2( 0.5, -0.5 ) ) * 0.492188;
 	sum += Tap( uv + texel * float2( 0.5, 1.3 ) ) * 0.234375;
 	sum += Tap( uv + texel * float2( 0.5, 3.1 ) ) * 0.0195312;
-	return sum * g_vScale;
+	return min( sum * g_vScale, g_flBloomClamp );
 }
 
 float4 Composite( float2 uv )
@@ -261,7 +297,7 @@ float4 Composite( float2 uv )
 	float4 reach = g_tParams.Load( int3( 9, 0, 0 ) );
 	if ( reach.x > 0.5 )
 	{
-		float3 exposed = ( g_tLdr.SampleLevel( g_sPoint, uv, 0 ).rgb + bloom ) * H3WhitePoint;
+		float3 exposed = g_tLdr.SampleLevel( g_sPoint, uv, 0 ).rgb * H3WhitePoint + bloom * ( g_flReachBloom > 0.5 ? 1 : H3WhitePoint );
 		float4 encoded = float4( pow( max( exposed, 0 ), reach.y ), 1 );
 		float3 matrixed = saturate( float3( dot( encoded, g_tParams.Load( int3( 0, 0, 0 ) ) ), dot( encoded, g_tParams.Load( int3( 1, 0, 0 ) ) ), dot( encoded, g_tParams.Load( int3( 2, 0, 0 ) ) ) ) );
 		// White noise per pixel and frame in place of Reach's tiled noise texture.
@@ -333,7 +369,10 @@ float4 MotionBlur( float2 uv, float2 pixel )
 		case 4: return g_tSource.Load( int3( (int)i.vPositionSs.x, (int)i.vPositionSs.y, 0 ) );
 		case 5: return BlurHorizontal( uv, texel );
 		case 6: return BlurVertical( uv, texel );
-		case 7: return float4( g_tSource.SampleLevel( g_sLinear, uv, 0 ).rgb * g_vScale.rgb + g_tAdd.SampleLevel( g_sLinear, uv, 0 ).rgb, 1 );
+		case 7: return float4( min( g_tSource.SampleLevel( g_sLinear, uv, 0 ).rgb * g_vScale.rgb + g_tAdd.SampleLevel( g_sLinear, uv, 0 ).rgb, g_flBloomClamp ), 1 );
+		case 15: return ReachBrightPass( uv, texel );
+		case 16: return ReachDownsample( uv, texel );
+		case 17: return g_tSource.SampleLevel( g_sLinear, uv, 0 );
 		case 10: return MotionBlur( uv, i.vPositionSs.xy );
 		case 12: return MotionTile( i.vPositionSs.xy );
 		case 13: return MotionNeighbours( i.vPositionSs.xy );

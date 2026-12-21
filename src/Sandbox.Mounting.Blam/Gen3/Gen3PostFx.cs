@@ -14,7 +14,7 @@ sealed class Gen3PostFx
 	public const string HdrAttribute = "Halo3Hdr";
 	public const string StateAttribute = "Halo3ExposureStateIndex";
 
-	enum Pass { Bright, Downsample, Measure, State, Copy, BlurHorizontal, BlurVertical, Add, AddAlpha, Composite, MotionBlur, Underwater, MotionTiles, MotionNeighbours, MotionVelocity }
+	enum Pass { Bright, Downsample, Measure, State, Copy, BlurHorizontal, BlurVertical, Add, AddAlpha, Composite, MotionBlur, Underwater, MotionTiles, MotionNeighbours, MotionVelocity, ReachBright, ReachDownsample, Resample }
 
 	static Material _material;
 
@@ -33,6 +33,12 @@ sealed class Gen3PostFx
 
 	// The game's exposure measure rule for halo3_postfx: the frame value each tap stops at and the stops it reads more (CameraFxOffsets.MeasureClamp, MeasureStops).
 	public Vector2 MeasureRule { get; set; } = new( 1e9f, 0 );
+
+	// Reach's bloom (docs/reach/bloom.md) in place of Halo 3's: no threshold, fixed level sizes, every pass clamped, held in E units.
+	public bool ReachBloom { get; set; }
+
+	// Reach's bloom levels above 720p (the Xbox 360's 1152x720 over 4, 16 and 64), whatever the screen size.
+	static readonly (int Width, int Height)[] ReachLevels = [(288, 180), (72, 45), (18, 11)];
 
 	// The command list for a camera, to run at Stage.BeforePostProcess; null if the shader can't be loaded. startStops: where auto exposure starts from when the state is new.
 	public CommandList Build( BloomSettings bloom, float startStops, Texture exposureWeights, Gen3Distortion distortion = null )
@@ -55,16 +61,22 @@ sealed class Gen3PostFx
 		commands.Attributes.GrabDepthTexture( "Halo3PostDepth" );
 		var format = ImageFormat.RGBA16161616F;
 		var ldr = commands.GetRenderTarget( "halo3_post_ldr", 1, format, ImageFormat.None );
-		var bright = commands.GetRenderTarget( "halo3_post_4a", 4, format, ImageFormat.None );
-		var work = commands.GetRenderTarget( "halo3_post_4b", 4, format, ImageFormat.None );
-		var medium = commands.GetRenderTarget( "halo3_post_16a", 16, format, ImageFormat.None );
-		var mediumWork = commands.GetRenderTarget( "halo3_post_16b", 16, format, ImageFormat.None );
-		var large = commands.GetRenderTarget( "halo3_post_64a", 64, format, ImageFormat.None );
-		var largeWork = commands.GetRenderTarget( "halo3_post_64b", 64, format, ImageFormat.None );
+		var reach = ReachBloom;
+		RenderTargetHandle Level( string name, int divisor, int level ) => reach
+			? commands.GetRenderTarget( $"reach_post_{name}", ReachLevels[level].Width, ReachLevels[level].Height, format, ImageFormat.None )
+			: commands.GetRenderTarget( $"halo3_post_{divisor}{name[^1]}", divisor, format, ImageFormat.None );
+		var bright = Level( "small_a", 4, 0 );
+		var work = Level( "small_b", 4, 0 );
+		var medium = Level( "medium_a", 16, 1 );
+		var mediumWork = Level( "medium_b", 16, 1 );
+		var large = Level( "large_a", 64, 2 );
+		var largeWork = Level( "large_b", 64, 2 );
 		var measure = commands.GetRenderTarget( "halo3_post_measure", 1, 1, ImageFormat.RGBA16161616F, ImageFormat.None );
 
 		var exposure = bloom.Exposure;
-		commands.Attributes.Set( "Halo3BloomThreshold", new Vector3( bloom.BloomPoint, bloom.InherentBloom, bloom.AntiBloom ) );
+		commands.Attributes.Set( "Halo3BloomThreshold", new Vector3( bloom.BloomPoint, bloom.InherentBloom, reach ? 0 : bloom.AntiBloom ) );
+		commands.Attributes.Set( "Halo3BloomClamp", reach ? 2f : 1e9f );
+		commands.Attributes.Set( "Halo3ReachBloom", reach ? 1f : 0f );
 		commands.Attributes.Set( "Halo3ExposureControl", new Vector4( exposure.Auto ? Math.Clamp( startStops, exposure.Min, exposure.Max ) : exposure.Fixed, exposure.Auto ? 1 : 0, exposure.AgreeFrames, exposure.Rate ) );
 		commands.Attributes.Set( "Halo3ExposureRange", new Vector3( exposure.Min, exposure.Max, exposure.TargetBrightness ) );
 		commands.Attributes.Set( "Halo3ExposureMeasureMix", exposure.MeasureMix );
@@ -111,10 +123,19 @@ sealed class Gen3PostFx
 		if ( distortionMaterial is not null )
 			commands.ReleaseRenderTarget( offsets );
 
-		// Bright pass to a quarter, then a quarter of that twice (MCC: 320x180, 80x45, 20x11 at 1280x720).
-		Draw( commands, Pass.Bright, frame, bright );
-		Draw( commands, Pass.Downsample, bright, medium );
-		Draw( commands, Pass.Downsample, medium, large );
+		// Bright pass to a quarter, then a quarter of that twice (MCC: 320x180, 80x45, 20x11 at 1280x720); Reach's goes through a quarter of the screen into its fixed 288x180 level with one bilinear tap.
+		if ( reach )
+		{
+			var quarter = commands.GetRenderTarget( "reach_post_quarter", 4, format, ImageFormat.None );
+			Draw( commands, Pass.ReachBright, frame, quarter );
+			Draw( commands, Pass.Resample, quarter, bright );
+			commands.ReleaseRenderTarget( quarter );
+		}
+		else
+			Draw( commands, Pass.Bright, frame, bright );
+		var downsample = reach ? Pass.ReachDownsample : Pass.Downsample;
+		Draw( commands, downsample, bright, medium );
+		Draw( commands, downsample, medium, large );
 
 		// The exposure for the next frame, kept in _state (the materials' and next frame's bright pass) with a copy to read from.
 		Draw( commands, Pass.Measure, large, measure );
@@ -135,9 +156,10 @@ sealed class Gen3PostFx
 		Scale( commands, Vector3.One );
 		Draw( commands, Pass.BlurVertical, medium, mediumWork );
 
+		// Reach's add multiplies by 8 x the medium level's alpha, which bloom_add_alpha1 set to 1/8.
 		Scale( commands, bloom.Intensity * Vec( bloom.SmallColor ) );
 		commands.Attributes.Set( "Halo3PostAdd", mediumWork.ColorTexture );
-		Draw( commands, Pass.AddAlpha, bright, work );
+		Draw( commands, reach ? Pass.Add : Pass.AddAlpha, bright, work );
 		Draw( commands, Pass.BlurHorizontal, work, bright );
 		Scale( commands, Vector3.One );
 		Draw( commands, Pass.BlurVertical, bright, work );

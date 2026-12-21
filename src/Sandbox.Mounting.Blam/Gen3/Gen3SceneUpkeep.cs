@@ -261,6 +261,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			}
 			var measure = cache.Game.Offsets.CameraFx;
 			_postFx.MeasureRule = new Vector2( float.IsFinite( measure.MeasureClamp ) ? measure.MeasureClamp : 1e9f, measure.MeasureStops );
+			_postFx.ReachBloom = cache.Game.Look == Gen3Look.Reach;
 			Gen3ScreenEffects.Register( Scene, _screenEffects );
 			_visr = Gen3Visr.For( cache, Scene, marker );
 			_distortion = new Gen3Distortion();
