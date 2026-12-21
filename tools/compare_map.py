@@ -1,4 +1,4 @@
-# One MCC vs s&box comparison for a multiplayer map: python -I compare_map.py <game> <ident> <map> <folder name> [views] [--settle=SEC] [--pitch=DEG]
+# One MCC vs s&box comparison for a multiplayer map: python -I compare_map.py <game> <ident> <map> <folder name> [views] [--settle=SEC] [--pitch=DEG] [--variant=file.bin]
 # e.g. compare_map.py reach haloreach 30_settlement 30_settlement-powerhouse 5
 # Plays the map in the running halo_sandbox editor, picks spread-out multiplayer spawn points as views (eye height, their facing),
 # shoots them with mcchost (MCC's renderer) and in s&box Play, and files the pairs under scratch/<ident>/compare/<folder name>/.
@@ -13,6 +13,8 @@ count = int(sys.argv[5]) if len(sys.argv) > 5 and not sys.argv[5].startswith("--
 settle = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--settle=")), "20")
 # Halo pitch, up positive (-3 looks just below the horizon; 25 frames the sky).
 pitch = float(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--pitch=")), "-3"))
+# MCC's game variant: a plain gameplay one, as mcc.py's default editing variants draw Forge's spawn and objective markers.
+variant = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--variant=")), {"reach": "slayer_054.bin"}.get(game))
 folder = os.path.join(ROOT, "scratch", ident, "compare", folder_name)
 os.makedirs(folder, exist_ok=True)
 script = os.path.join(ROOT, "scratch", "compare_map.cs")
@@ -55,6 +57,6 @@ views = {f"{i + 1:02d}_spawn{i + 1}": [[round(x, 3), round(y, 3), round(z + 0.62
 with open(os.path.join(folder, "views.json"), "w") as f:
     json.dump(views, f, indent=1)
 
-subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "mcc", "mcchost", "mcc.py"), "capture", game, map_name, os.path.join(folder, "views.json"), os.path.join(folder, "mcc_raw")], check=True)
+subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "mcc", "mcchost", "mcc.py"), "capture", game, map_name, os.path.join(folder, "views.json"), os.path.join(folder, "mcc_raw")] + ([f"--variant={variant}"] if variant else []), check=True)
 subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "sbox_compare.py"), os.path.join(folder, "views.json"), os.path.join(folder, "sbox_raw"), f"--settle={settle}", "--play"], check=True)
 subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "compare_pairs.py"), folder], check=True)
