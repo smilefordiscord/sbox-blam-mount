@@ -282,7 +282,16 @@ public sealed unsafe class ScratchMemory : IDisposable
 			Dedicated = dedicated;
 			// Unix only unlinks a DeleteOnClose file on Dispose, so a crash would leave it behind; unlinked now, it lives only as long as its handle and mapping.
 			var unlink = !OperatingSystem.IsWindows();
-			_file = new FileStream( path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, unlink ? FileOptions.None : FileOptions.DeleteOnClose );
+			// Reserved up front so a full temp folder (a RAM-backed tmpfs on Linux) fails here with an IOException, not later with SIGBUS when a sparse page is first touched.
+			_file = new FileStream( path, new FileStreamOptions
+			{
+				Mode = FileMode.CreateNew,
+				Access = FileAccess.ReadWrite,
+				Share = FileShare.None,
+				BufferSize = 0,
+				Options = unlink ? FileOptions.None : FileOptions.DeleteOnClose,
+				PreallocationSize = capacity,
+			} );
 			try
 			{
 				if ( unlink )
