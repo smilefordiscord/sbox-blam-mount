@@ -4,7 +4,7 @@ using Blam.Gen3.Tags;
 namespace Sandbox.Mounting.Blam.Gen3;
 
 /// <summary>
-/// Builds s&amp;box <c>water</c> trigger <see cref="BoxCollider"/> volumes for Halo 3's <c>sddt</c> water physics
+/// Builds s&amp;box <c>water</c> trigger <see cref="HullCollider"/> volumes for Halo 3's <c>sddt</c> water physics
 /// volumes (<see cref="WaterVolumes"/>), tagged <c>water</c> and <c>halo3_water</c> with Halo 3's water physics
 /// surface so s&amp;box swimming (<c>MoveModeSwim</c>), Sandbox buoyancy (<c>WaterVolume</c>), and splashes work.
 /// </summary>
@@ -54,13 +54,16 @@ static class WaterVolumeTriggers
 			go.Tags.Add( Tag );
 			go.Tags.Add( Halo3Tag );
 			go.Tags.Add( LevelNavMesh.ExcludedTag );
-			go.WorldPosition = (min + max) * 0.5f;
+			var center = (min + max) * 0.5f;
+			go.WorldPosition = center;
 
-			var box = go.AddComponent<BoxCollider>();
-			box.Scale = size;
-			box.IsTrigger = true;
-			box.Static = true;
-			box.Surface = surface;
+			// The volume's own convex shape: its bounding box reaches over land wherever the volume is a slanted wedge (Forge World's sea).
+			var hull = go.AddComponent<HullCollider>();
+			hull.Type = HullCollider.PrimitiveType.Points;
+			hull.Points = global::Blam.Gen3.ConvexPlaneBounds.ComputeVertices( volume.Planes ).Select( v => (Vector3)v * Halo3Mount.WorldScale - center ).ToList();
+			hull.IsTrigger = true;
+			hull.Static = true;
+			hull.Surface = surface;
 		}
 	}
 }

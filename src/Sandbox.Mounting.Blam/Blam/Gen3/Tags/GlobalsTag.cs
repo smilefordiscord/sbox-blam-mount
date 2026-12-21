@@ -49,7 +49,26 @@ public static class GlobalsTag
 	public static IReadOnlyList<GlobalMaterial> Materials( CacheFile cache )
 	{
 		var at = cache.Game.Offsets.Globals;
-		return cache.Globals?.Data.Block( at.Move( 0x464 ), at.MaterialSize ).Select( m => new GlobalMaterial( m.StringId( 0 ), m.StringId( 4 ), m.F32( at.MaterialFriction ) ) ).ToList() ?? [];
+		var entries = cache.Globals?.Data.Block( at.Move( 0x464 ), at.MaterialSize ).Select( m => (Name: m.StringId( 0 ), Parent: m.StringId( 4 ), Friction: m.F32( at.MaterialFriction ), Unset: m.F32( at.MaterialFriction ) == 0 && m.F32( at.MaterialFriction + 4 ) == 0 && m.F32( at.MaterialFriction + 8 ) == 0) ).ToList();
+		if ( entries is null )
+			return [];
+
+		// Reach leaves a child material's physics (friction, restitution, density) all zero to take its parent's (soft_terrain_beach takes soft_terrain's 0.85); Halo 3 writes them into every material.
+		var byName = new Dictionary<string, int>( StringComparer.Ordinal );
+		for ( var i = 0; i < entries.Count; i++ )
+		{
+			if ( entries[i].Name is { Length: > 0 } name )
+				byName.TryAdd( name, i );
+		}
+
+		float Friction( int i )
+		{
+			for ( var depth = 0; depth < 16 && entries[i].Unset && entries[i].Parent is { Length: > 0 } parent && byName.TryGetValue( parent, out var up ); depth++ )
+				i = up;
+			return entries[i].Friction;
+		}
+
+		return entries.Select( ( e, i ) => new GlobalMaterial( e.Name, e.Parent, Friction( i ) ) ).ToList();
 	}
 
 	public static PlayerInformation PlayerInformation( CacheFile cache )

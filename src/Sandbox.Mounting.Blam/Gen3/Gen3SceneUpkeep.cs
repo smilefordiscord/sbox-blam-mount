@@ -266,6 +266,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			_distortion = new Gen3Distortion();
 			Gen3Distortion.Register( Scene, _distortion );
 			_patchyFog = Gen3PatchyFog.For( cache, Scene.SceneWorld );
+			_levelSpan = LevelSpan( cache );
 			_water = new WaterVolumes( cache );
 			ReadMotionBlur( cache );
 			_scriptClock = fixedZoneSet ? null : new Gen3ScriptClock( cache.Game.Ident, cache.Name, Scene );
@@ -396,6 +397,9 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		UploadShadowCasters( eye );
 		_zoneSets?.Update( Scene, eye );
 		EnsureFallbackEnvmap( camera, eye );
+		// Halo draws the whole level however far it reaches (Forge World's mountains are kilometres out), past the game camera's own far plane.
+		if ( camera is not null && camera.ZFar < _levelSpan )
+			camera.ZFar = _levelSpan;
 
 		try
 		{
@@ -779,6 +783,29 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 	}
 
 	CameraComponent Camera() => SceneCameras.Main( Scene );
+
+	float _levelSpan;
+
+	// The diagonal of every BSP's world bounds in inches, with a margin: the farthest any level geometry can be from a camera inside it.
+	static float LevelSpan( CacheFile cache )
+	{
+		var at = cache.Game.Offsets.StructureBsp;
+		var min = new Vector3( float.MaxValue );
+		var max = new Vector3( float.MinValue );
+		foreach ( var bsp in new ScenarioStructureBsps( cache ).Bsps )
+		{
+			if ( bsp.Bsp is not { Data.IsNull: false } tag )
+				continue;
+			var d = tag.Data;
+			var lo = new Vector3( d.F32( at.WorldBounds ), d.F32( at.WorldBounds + 8 ), d.F32( at.WorldBounds + 0x10 ) );
+			var hi = new Vector3( d.F32( at.WorldBounds + 4 ), d.F32( at.WorldBounds + 0xC ), d.F32( at.WorldBounds + 0x14 ) );
+			if ( !float.IsFinite( lo.x + lo.y + lo.z + hi.x + hi.y + hi.z ) || hi.x < lo.x || hi.y < lo.y || hi.z < lo.z || (hi - lo).Length > 100_000 )
+				continue;
+			min = Vector3.Min( min, lo );
+			max = Vector3.Max( max, hi );
+		}
+		return max.x < min.x ? 0 : (max - min).Length * Halo3Mount.WorldScale * 1.1f;
+	}
 
 	// Places one lightweight realtime EnvmapProbe (rendered once on enable) in play scenes without one so stock metallic s&box props get environment reflections (dynamic probes don't run in editor scenes).
 	void EnsureFallbackEnvmap( CameraComponent camera, Vector3 eye )
