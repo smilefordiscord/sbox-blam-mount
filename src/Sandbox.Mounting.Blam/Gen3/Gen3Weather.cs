@@ -135,14 +135,18 @@ sealed class Gen3Weather
 		return _object;
 	}
 
-	// Keeps the object's bounds around the camera, so it is never culled and sorts nearest (drawn last); everywhere until a view has drawn it.
+	// Keeps the object's bounds around the camera, so it is never culled and sorts nearest (drawn last); everywhere until a view has drawn it, and again whenever no view drew it since the last call (a camera that jumped out of the bounds would otherwise leave LastCamera behind for good).
 	public void KeepAround( SceneWorld world, Vector3? camera )
 	{
 		var o = ObjectIn( world );
-		o.Bounds = (LastCamera ?? camera) is { } eye
+		var drawn = _drawn;
+		_drawn = false;
+		o.Bounds = drawn && (LastCamera ?? camera) is { } eye
 			? BBox.FromPositionAndSize( eye, 4 * MaximumBox * Halo3Mount.WorldScale )
 			: BBox.FromPositionAndSize( Vector3.Zero, 1e7f );
 	}
+
+	volatile bool _drawn;
 
 	public void Delete()
 	{
@@ -156,6 +160,7 @@ sealed class Gen3Weather
 		{
 			LastCamera = Graphics.CameraPosition;
 			_lastForward = Graphics.CameraRotation.Forward;
+			_drawn = true;
 			if ( _material is null )
 				return;
 			foreach ( var effect in Effects() )

@@ -140,7 +140,7 @@ public readonly record struct ReachFogConstants( Vector4 Atm0, Vector4 Atm1, Vec
 		var view = point - camera;
 		var distance = view.Length();
 		var zClamped = Math.Clamp( point.Z, Lut0.Z, Lut0.W );
-		var u = MathF.Min( MathF.Sqrt( distance * Lut0.Y * (MathF.Abs( zClamped - Lut1.Z ) + 1e-4f) / (MathF.Abs( view.Z ) + 1e-4f) ), 1 );
+		var u = MathF.Min( MathF.Sqrt( distance * Lut0.Y * (MathF.Abs( zClamped - Math.Clamp( camera.Z, Lut0.Z, Lut0.W ) ) + 1e-4f) / (MathF.Abs( view.Z ) + 1e-4f) ), 1 );
 		var v = MathF.Min( MathF.Pow( 2, MathF.Log2( MathF.Max( point.Z - Lut0.Z, 1e-4f ) ) * Lut2.X - Lut2.Y ), 1 );
 		var (inscatter, transmittance) = Texel( u, v, camera.Z );
 		if ( HasFogLight && distance > 1e-6f )

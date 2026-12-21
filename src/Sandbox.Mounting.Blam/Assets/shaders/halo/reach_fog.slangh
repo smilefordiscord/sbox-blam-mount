@@ -67,9 +67,12 @@ float3 ReachFog( float3 positionWs, float3 cameraWs, out float3 extinction )
 	float3 view = p - cameraWs * g_vReachFogScale.x;
 	float distance = length( view );
 	float zClamped = clamp( p.z, g_vReachFogLut0.z, g_vReachFogLut0.w );
-	float u = min( sqrt( distance * g_vReachFogLut0.y * ( abs( zClamped - g_vReachFogLut1.z ) + 1e-4 ) / ( abs( view.z ) + 1e-4 ) ), 1 );
+	// The reference height is the drawing camera's, as MCC builds the table per view: another view's height (lut_data[1].z) makes a full-fog line along this view's eye level.
+	float cameraZ = cameraWs.z * g_vReachFogScale.x;
+	float zCamera = clamp( cameraZ, g_vReachFogLut0.z, g_vReachFogLut0.w );
+	float u = min( sqrt( distance * g_vReachFogLut0.y * ( abs( zClamped - zCamera ) + 1e-4 ) / ( abs( view.z ) + 1e-4 ) ), 1 );
 	float v = min( exp2( log2( max( p.z - g_vReachFogLut0.z, 1e-4 ) ) * g_vReachFogLut2.x - g_vReachFogLut2.y ), 1 );
-	float4 fog = ReachFogTexel( u, v, cameraWs.z * g_vReachFogScale.x );
+	float4 fog = ReachFogTexel( u, v, cameraZ );
 	float3 inscatter = fog.rgb;
 	if ( g_vReachFogScale.z > 0.5 && distance > 1e-6 )
 	{
