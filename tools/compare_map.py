@@ -1,4 +1,4 @@
-# One MCC vs s&box comparison for a multiplayer map: python -I compare_map.py <game> <ident> <map> <folder name> [views] [--settle=SEC]
+# One MCC vs s&box comparison for a multiplayer map: python -I compare_map.py <game> <ident> <map> <folder name> [views] [--settle=SEC] [--pitch=DEG]
 # e.g. compare_map.py reach haloreach 30_settlement 30_settlement-powerhouse 5
 # Plays the map in the running halo_sandbox editor, picks spread-out multiplayer spawn points as views (eye height, their facing),
 # shoots them with mcchost (MCC's renderer) and in s&box Play, and files the pairs under scratch/<ident>/compare/<folder name>/.
@@ -11,6 +11,8 @@ from sbox_compare import Editor  # noqa: E402
 game, ident, map_name, folder_name = sys.argv[1:5]
 count = int(sys.argv[5]) if len(sys.argv) > 5 and not sys.argv[5].startswith("--") else 5
 settle = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--settle=")), "20")
+# Halo pitch, up positive (-3 looks just below the horizon; 25 frames the sky).
+pitch = float(next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--pitch=")), "-3"))
 folder = os.path.join(ROOT, "scratch", ident, "compare", folder_name)
 os.makedirs(folder, exist_ok=True)
 script = os.path.join(ROOT, "scratch", "compare_map.cs")
@@ -25,7 +27,10 @@ def run_cs(ed, code):
 ed = Editor()
 try:
     run_cs(ed, f'HaloSandboxMaps.Map = "mount://{ident}/maps/{map_name}.scene";\nreturn HaloSandboxMaps.Map;')
-    ed.tool("play_stop", {})
+    try:
+        ed.tool("play_stop", {})
+    except SystemExit:
+        pass  # not playing
     ed.tool("play_start", {})
     # Wait for the map's spawn points to exist (the map scene loads after Play starts).
     spawns = []
@@ -46,7 +51,7 @@ finally:
 picked = [spawns[0]]
 while len(picked) < min(count, len(spawns)):
     picked.append(max(spawns, key=lambda s: min((s[0] - p[0]) ** 2 + (s[1] - p[1]) ** 2 + (s[2] - p[2]) ** 2 for p in picked)))
-views = {f"{i + 1:02d}_spawn{i + 1}": [[round(x, 3), round(y, 3), round(z + 0.62, 3)], round(yaw, 1), -3, 90] for i, (x, y, z, yaw) in enumerate(picked)}
+views = {f"{i + 1:02d}_spawn{i + 1}": [[round(x, 3), round(y, 3), round(z + 0.62, 3)], round(yaw, 1), pitch, 90] for i, (x, y, z, yaw) in enumerate(picked)}
 with open(os.path.join(folder, "views.json"), "w") as f:
     json.dump(views, f, indent=1)
 

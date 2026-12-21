@@ -3456,7 +3456,8 @@ float4 H3MainPs( PixelInput i )
 		}
 		else
 		{
-			color = (int)round( g_flLightingMode ) == 4 ? s.Albedo * max( i.vSh0.rgb, 0 ) * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) : H3Shade( s, light, ao );
+			// material_model none with self_illumination from_diffuse takes its albedo as self-illumination only: MCC's static_per_vertex_color templates add no albedo x vertex colour there (Forge World's ring carries vertex colour 1).
+			color = (int)round( g_flLightingMode ) == 4 ? ( (int)round( g_flMaterialModel ) == 5 && (int)round( g_flSelfIllumMode ) == 4 ? 0 : s.Albedo * max( i.vSh0.rgb, 0 ) * HaloDiffuseAmbientOcclusion( ao, s.Albedo ) ) : H3Shade( s, light, ao );
 			if ( (int)round( g_flMaterialModel ) != 5 )
 				color += H3DynamicLights( s, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vPositionSs, g_flDiffuseCoefficient, H3MaterialLightSpecular( s ) );
 			color = H3ApplyReachWetness( color, s, light, i.vPositionWithOffsetWs.xyz + g_vHighPrecisionLightingOffsetWs.xyz, i.vSh3.z );

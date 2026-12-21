@@ -500,8 +500,16 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		if ( fog is null )
 			return;
 
-		var c = ReachFogConstants.Build( fog, eyeWu.Z );
-		var a = Scene.RenderAttributes;
+		_reachFog = ReachFogConstants.Build( fog, eyeWu.Z );
+		SetReachFog( Scene.RenderAttributes, _reachFog.Value, 1 / Halo3Mount.WorldScale );
+	}
+
+	// The camera's Reach fog constants this frame (KeepReachFog), which ShareHdrWithSky passes on to the 3D skybox.
+	ReachFogConstants? _reachFog;
+
+	// unitsPerInch: Halo world units per s&box unit of the positions the draws see.
+	static void SetReachFog( RenderAttributes a, ReachFogConstants c, float unitsPerInch )
+	{
 		static Vector4 V( System.Numerics.Vector4 v ) => new( v.X, v.Y, v.Z, v.W );
 		a.Set( "Halo3ReachFogAtm0", V( c.Atm0 ) );
 		a.Set( "Halo3ReachFogAtm1", V( c.Atm1 ) );
@@ -513,7 +521,7 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 		a.Set( "Halo3ReachFogLut0", V( c.Lut0 ) );
 		a.Set( "Halo3ReachFogLut1", V( c.Lut1 ) );
 		a.Set( "Halo3ReachFogLut2", V( c.Lut2 ) );
-		a.Set( "Halo3ReachFogScale", new Vector4( 1 / Halo3Mount.WorldScale, 1, c.HasFogLight ? 1 : 0, 0 ) );
+		a.Set( "Halo3ReachFogScale", new Vector4( unitsPerInch, 1, c.HasFogLight ? 1 : 0, 0 ) );
 	}
 
 	// Halo 3 and ODST cluster-to-cluster skya fog blending using portal distances from skya +0x20..+0x28 with smooth fallback across non-portal transitions.
@@ -703,6 +711,12 @@ sealed class Gen3SceneUpkeep : Component, Component.ExecuteInEditor, IPreRenderS
 			{
 				renderer.Attributes.Set( Gen3PostFx.HdrAttribute, hdr );
 				renderer.Attributes.Set( Gen3PostFx.StateAttribute, state );
+				// MCC draws the sky with the level's self-illumination exposure; Reach's skies are self-illumination alone.
+				if ( _cameraFx is not null )
+					renderer.Attributes.Set( "Halo3SelfIllumExposure", new Vector2( _cameraFx.SelfIllumPreferredExposure, _cameraFx.SelfIllumExposureChange ) );
+				// Reach's height fog, at the sky's true distances (the skybox scene is SkyboxScale times smaller): without it the sky lost MCC's haze over its cloud layers (Boneyard's storm, Powerhouse's clouds came out raw, dark and contrasty).
+				if ( _reachFog is { } reachFog )
+					SetReachFog( renderer.Attributes, reachFog, ScenarioObjectsBuilder.SkyboxScale / Halo3Mount.WorldScale );
 				// cook_torrance's area specular tables: without them the sky water's environment map took the Schlick stand-in, far darker at a grazing view than MCC's.
 				if ( _cookTorranceCc is not null && _cookTorranceDd is not null )
 				{
